@@ -23,20 +23,39 @@ export type ReplayTimeline = {
 export const REPLAY_SPEEDS = [0.5, 1, 2, 4, 8, 16] as const;
 
 export function replayTimeline(events: readonly EventRecord[]): ReplayTimeline {
+  const len = events.length;
   const steps: ReplayTimeline["steps"] = [];
   const tools: ReplayMark[] = [];
   const turnEnds: ReplayTimeline["turnEnds"] = [];
+  let sorted = true;
+  for (let i = 1; i < len; i += 1) {
+    if (events[i]!.seq < events[i - 1]!.seq) {
+      sorted = false;
+      break;
+    }
+  }
+  const ordered = sorted ? events : [...events].sort((a, b) => a.seq - b.seq);
   let time = 0;
   let previous: number | undefined;
-  for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
+  for (let i = 0; i < len; i += 1) {
+    const event = ordered[i]!;
     const at = Number.isFinite(event.at) ? event.at : (previous ?? 0);
-    if (previous !== undefined) time += Math.min(Math.max(at - previous, 0), IDLE_GAP_MS);
+    if (previous !== undefined) {
+      const delta = at - previous;
+      if (delta > 0) time += delta < IDLE_GAP_MS ? delta : IDLE_GAP_MS;
+    }
     previous = at;
     steps.push({ seq: event.seq, time });
-    const update = event.dir === "in" && event.msg?.method === "session/update" ? event.msg.params?.update : undefined;
-    if (update?.sessionUpdate === "tool_call")
-      tools.push({ seq: event.seq, time, label: String(update.title ?? update.kind ?? "") });
-    if (event.dir === "mux" && event.kind === "turn_result") turnEnds.push({ seq: event.seq, time });
+    if (event.dir === "in") {
+      const msg = event.msg;
+      if (msg?.method === "session/update") {
+        const update = msg.params?.update;
+        if (update?.sessionUpdate === "tool_call")
+          tools.push({ seq: event.seq, time, label: String(update.title ?? update.kind ?? "") });
+      }
+    } else if (event.dir === "mux" && event.kind === "turn_result") {
+      turnEnds.push({ seq: event.seq, time });
+    }
   }
   return { steps, duration: time, tools, turnEnds };
 }
@@ -57,7 +76,9 @@ export function seqAt(timeline: ReplayTimeline, time: number): number {
 /** `m:ss` for the replay clock. */
 export function clockLabel(ms: number): string {
   const seconds = Math.floor(Math.max(ms, 0) / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const rem = seconds % 60;
+  const mins = (seconds - rem) / 60;
+  return rem < 10 ? `${mins}:0${rem}` : `${mins}:${rem}`;
 }
 
 /// Within this much after a tool call's start, previous goes to the call before it (a media
@@ -70,15 +91,41 @@ export function toolMark(
   time: number,
   direction: "next" | "previous",
 ): ReplayMark | undefined {
-  if (direction === "next") return timeline.tools.find((mark) => mark.time > time);
-  let previous: ReplayMark | undefined;
-  for (const mark of timeline.tools) if (mark.time < time - RESTART_WINDOW_MS) previous = mark;
-  return previous;
+  const { tools } = timeline;
+  const len = tools.length;
+  if (len === 0 || Number.isNaN(time)) return undefined;
+  if (direction === "next") {
+    let low = 0;
+    let high = len;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (tools[middle]!.time <= time) low = middle + 1;
+      else high = middle;
+    }
+    return low < len ? tools[low] : undefined;
+  }
+  const cutoff = time - RESTART_WINDOW_MS;
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (tools[middle]!.time < cutoff) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 ? tools[low - 1] : undefined;
 }
 
 /** The last turn finished by replay time `time`, which Continue from here forks through. */
 export function continueSeq(timeline: ReplayTimeline, time: number): number | undefined {
-  let seq: number | undefined;
-  for (const end of timeline.turnEnds) if (end.time <= time) seq = end.seq;
-  return seq;
+  const { turnEnds } = timeline;
+  const len = turnEnds.length;
+  if (len === 0 || Number.isNaN(time)) return undefined;
+  let low = 0;
+  let high = len;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (turnEnds[middle]!.time <= time) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 ? turnEnds[low - 1]!.seq : undefined;
 }

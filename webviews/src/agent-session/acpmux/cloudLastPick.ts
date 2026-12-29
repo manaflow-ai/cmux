@@ -51,16 +51,21 @@ function createPageStore() {
 function parse(value: unknown): CloudLastPick | undefined {
   const pick = value as Partial<CloudLastPick> | null;
   if (typeof pick?.harness !== "string" || pick.harness === "" || pick.harness.length > 128) return undefined;
-  const model =
-    typeof pick.model === "string" && pick.model !== "" && pick.model.length <= 256 ? pick.model : undefined;
-  const effort =
-    typeof pick.effort === "string" && pick.effort !== "" && pick.effort !== "default" && pick.effort.length <= 128
-      ? pick.effort
-      : undefined;
-  return { harness: pick.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  const out: CloudLastPick = { harness: pick.harness };
+  if (typeof pick.model === "string" && pick.model !== "" && pick.model.length <= 256) out.model = pick.model;
+  if (typeof pick.effort === "string" && pick.effort !== "" && pick.effort !== "default" && pick.effort.length <= 128)
+    out.effort = pick.effort;
+  return out;
 }
 
 type Stored = { pick?: CloudLastPick; picked?: boolean };
+
+function buildStored(pick: CloudLastPick | undefined, picked: boolean): Stored {
+  const out: Stored = {};
+  if (pick) out.pick = pick;
+  if (picked) out.picked = true;
+  return out;
+}
 
 let cachedRead: { raw: string | null; stored: Stored } | undefined;
 
@@ -69,8 +74,7 @@ function read(): Stored {
     const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
     if (cachedRead && cachedRead.raw === raw) return cachedRead.stored;
     const parsed = JSON.parse(raw ?? "{}") as Stored | null;
-    const pick = parse(parsed?.pick);
-    const stored: Stored = { ...(pick ? { pick } : {}), ...(parsed?.picked === true ? { picked: true } : {}) };
+    const stored = buildStored(parse(parsed?.pick), parsed?.picked === true);
     cachedRead = { raw, stored };
     return stored;
   } catch {
@@ -84,8 +88,7 @@ function write(stored: Stored): void {
     if (storage) {
       const raw = JSON.stringify(stored);
       if (storage.getItem(STORAGE_KEY) !== raw) storage.setItem(STORAGE_KEY, raw);
-      const pick = parse(stored.pick);
-      cachedRead = { raw, stored: { ...(pick ? { pick } : {}), ...(stored.picked === true ? { picked: true } : {}) } };
+      cachedRead = { raw, stored: buildStored(parse(stored.pick), stored.picked === true) };
     }
   } catch {
     // Storage unavailable: the next Cloud page starts on This Mac's last pick, as before.
@@ -126,14 +129,16 @@ export function rememberCloudPick(
   const same = before?.harness === kept.harness ? before : undefined;
   const model = kept.model ?? same?.model;
   const effort = kept.effort ?? same?.effort;
-  const next: CloudLastPick = { harness: kept.harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  const next: CloudLastPick = { harness: kept.harness };
+  if (model) next.model = model;
+  if (effort) next.effort = effort;
   write({ pick: next, picked: true });
-  const params = {
+  const params: Record<string, unknown> = {
     agent: next.harness,
-    ...(next.model ? { model: next.model } : {}),
-    ...(next.effort ? { effort: next.effort } : {}),
     place: "cloud",
   };
+  if (next.model) params.model = next.model;
+  if (next.effort) params.effort = next.effort;
   const direct = post ? undefined : globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   try {

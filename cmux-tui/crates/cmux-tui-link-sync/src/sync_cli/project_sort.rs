@@ -6,8 +6,9 @@
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::collections::binary_heap::PeekMut;
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use anyhow::Context as _;
@@ -66,6 +67,25 @@ pub(super) struct StagedRecord {
 }
 
 impl StagedRecord {
+    pub(super) fn empty() -> Self {
+        Self {
+            nul_key: Vec::new(),
+            priority: 0,
+            rec_kind: 0,
+            origin_kind: 0,
+            has_id: false,
+            mode: 0,
+            size: 0,
+            mtime_ns: 0,
+            dev: 0,
+            ino: 0,
+            aux_a: 0,
+            aux_b: 0,
+            text_a: Vec::new(),
+            text_b: Vec::new(),
+        }
+    }
+
     pub(super) fn key_bytes(relative: &str) -> Vec<u8> {
         relative.bytes().map(|b| if b == b'/' { 0 } else { b }).collect()
     }
@@ -88,85 +108,101 @@ impl StagedRecord {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "text_a too long"))?;
         let text_b_len = u32::try_from(self.text_b.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "text_b too long"))?;
+        let flags_u32 = u32::from_le_bytes([
+            self.priority,
+            self.rec_kind,
+            self.origin_kind,
+            u8::from(self.has_id),
+        ]);
+        let aux_b_u32 = u32::try_from(self.aux_b).unwrap_or(u32::MAX);
+        let words: [[u8; 8]; 8] = [
+            ((u64::from(flags_u32) << 32) | u64::from(key_len)).to_le_bytes(),
+            ((u64::from(text_a_len) << 32) | u64::from(self.mode)).to_le_bytes(),
+            self.size.to_le_bytes(),
+            self.mtime_ns.to_le_bytes(),
+            self.dev.to_le_bytes(),
+            self.ino.to_le_bytes(),
+            self.aux_a.to_le_bytes(),
+            ((u64::from(text_b_len) << 32) | u64::from(aux_b_u32)).to_le_bytes(),
+        ];
         let mut header = [0u8; 64];
-        write_u32(&mut header, 0, key_len);
-        if let Some(slot) = header.get_mut(4) {
-            *slot = self.priority;
+        for (dst, src) in header.chunks_exact_mut(8).zip(words) {
+            dst.copy_from_slice(&src);
         }
-        if let Some(slot) = header.get_mut(5) {
-            *slot = self.rec_kind;
-        }
-        if let Some(slot) = header.get_mut(6) {
-            *slot = self.origin_kind;
-        }
-        if let Some(slot) = header.get_mut(7) {
-            *slot = u8::from(self.has_id);
-        }
-        write_u32(&mut header, 8, self.mode);
-        write_u32(&mut header, 12, text_a_len);
-        write_u64(&mut header, 16, self.size);
-        write_i64(&mut header, 24, self.mtime_ns);
-        write_u64(&mut header, 32, self.dev);
-        write_u64(&mut header, 40, self.ino);
-        write_u64(&mut header, 48, self.aux_a);
-        write_u32(&mut header, 56, u32::try_from(self.aux_b).unwrap_or(u32::MAX));
-        write_u32(&mut header, 60, text_b_len);
         out.write_all(&header)?;
-        out.write_all(&self.nul_key)?;
-        out.write_all(&self.text_a)?;
-        out.write_all(&self.text_b)?;
+        if !self.nul_key.is_empty() {
+            out.write_all(&self.nul_key)?;
+        }
+        if !self.text_a.is_empty() {
+            out.write_all(&self.text_a)?;
+        }
+        if !self.text_b.is_empty() {
+            out.write_all(&self.text_b)?;
+        }
         Ok(())
     }
 
-    pub(super) fn read_from(input: &mut impl Read) -> io::Result<Option<Self>> {
+    /// Reads the next staged record into `self`, reusing the existing `nul_key`, `text_a`, and
+    /// `text_b` allocations across calls. Returns `Ok(false)` on clean EOF.
+    pub(super) fn read_into(&mut self, input: &mut impl Read) -> io::Result<bool> {
         let mut header = [0u8; 64];
         if !read_exact_or_eof(input, &mut header)? {
-            return Ok(None);
+            return Ok(false);
         }
-        let key_len = read_u32(&header, 0)? as usize;
-        let priority = *header.get(4).ok_or_else(|| io::Error::other("short header"))?;
-        let rec_kind = *header.get(5).ok_or_else(|| io::Error::other("short header"))?;
-        let origin_kind = *header.get(6).ok_or_else(|| io::Error::other("short header"))?;
-        let has_id = *header.get(7).ok_or_else(|| io::Error::other("short header"))? != 0;
-        let mode = read_u32(&header, 8)?;
-        let text_a_len = read_u32(&header, 12)? as usize;
-        let size = read_u64(&header, 16)?;
-        let mtime_ns = read_i64(&header, 24)?;
-        let dev = read_u64(&header, 32)?;
-        let ino = read_u64(&header, 40)?;
-        let aux_a = read_u64(&header, 48)?;
-        let aux_b = u64::from(read_u32(&header, 56)?);
-        let text_b_len = read_u32(&header, 60)? as usize;
+        let (chunks, _) = header.as_chunks::<8>();
+        let [c0, c1, c2, c3, c4, c5, c6, c7] =
+            *chunks.first_chunk::<8>().ok_or_else(|| io::Error::other("short header"))?;
+        let w0 = u64::from_le_bytes(c0);
+        let w1 = u64::from_le_bytes(c1);
+        let w7 = u64::from_le_bytes(c7);
+        let key_len = (w0 as u32) as usize;
+        let flags = (w0 >> 32) as u32;
+        self.priority = flags as u8;
+        self.rec_kind = (flags >> 8) as u8;
+        self.origin_kind = (flags >> 16) as u8;
+        self.has_id = (flags >> 24) as u8 != 0;
+        self.mode = w1 as u32;
+        let text_a_len = (w1 >> 32) as usize;
+        self.size = u64::from_le_bytes(c2);
+        self.mtime_ns = i64::from_le_bytes(c3);
+        self.dev = u64::from_le_bytes(c4);
+        self.ino = u64::from_le_bytes(c5);
+        self.aux_a = u64::from_le_bytes(c6);
+        self.aux_b = u64::from(w7 as u32);
+        let text_b_len = (w7 >> 32) as usize;
 
-        let mut nul_key = vec![0u8; key_len];
-        if key_len > 0 {
-            input.read_exact(&mut nul_key)?;
-        }
-        let mut text_a = if text_a_len > 0 { vec![0u8; text_a_len] } else { Vec::new() };
-        if text_a_len > 0 {
-            input.read_exact(&mut text_a)?;
-        }
-        let mut text_b = if text_b_len > 0 { vec![0u8; text_b_len] } else { Vec::new() };
-        if text_b_len > 0 {
-            input.read_exact(&mut text_b)?;
-        }
-        Ok(Some(Self {
-            nul_key,
-            priority,
-            rec_kind,
-            origin_kind,
-            has_id,
-            mode,
-            size,
-            mtime_ns,
-            dev,
-            ino,
-            aux_a,
-            aux_b,
-            text_a,
-            text_b,
-        }))
+        read_vec_exact(input, &mut self.nul_key, key_len)?;
+        read_vec_exact(input, &mut self.text_a, text_a_len)?;
+        read_vec_exact(input, &mut self.text_b, text_b_len)?;
+        Ok(true)
     }
+
+    pub(super) fn read_from(input: &mut impl Read) -> io::Result<Option<Self>> {
+        let mut rec = Self::empty();
+        if rec.read_into(input)? { Ok(Some(rec)) } else { Ok(None) }
+    }
+}
+
+#[inline]
+fn read_vec_exact(input: &mut impl Read, buf: &mut Vec<u8>, len: usize) -> io::Result<()> {
+    buf.resize(len, 0);
+    if len > 0 {
+        input.read_exact(buf)?;
+    }
+    Ok(())
+}
+
+/// Total payload bytes (`nul_key` + `text_a` + `text_b`) encoded after a 64-byte record header.
+#[inline]
+fn header_body_len(header: &[u8; 64]) -> usize {
+    let (chunks, _) = header.as_chunks::<8>();
+    let Some([c0, c1, _, _, _, _, _, c7]) = chunks.first_chunk::<8>() else {
+        return 0;
+    };
+    let key_len = (u64::from_le_bytes(*c0) as u32) as usize;
+    let text_a_len = (u64::from_le_bytes(*c1) >> 32) as usize;
+    let text_b_len = (u64::from_le_bytes(*c7) >> 32) as usize;
+    key_len.saturating_add(text_a_len).saturating_add(text_b_len)
 }
 
 /// Buffers staged records up to [`SORT_CHUNK_BYTES`], spills sorted runs to unlinked temp files,
@@ -218,15 +254,21 @@ impl RunSorter {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn spill_now(&mut self) -> anyhow::Result<()> {
+        self.spill()
+    }
+
     fn spill(&mut self) -> anyhow::Result<()> {
         if self.chunk.is_empty() {
             return Ok(());
         }
         self.chunk.sort_unstable_by(StagedRecord::cmp_order);
         let mut writer = BufWriter::with_capacity(128 * 1024, tempfile::tempfile()?);
-        for rec in self.chunk.drain(..) {
+        for rec in &self.chunk {
             rec.write_to(&mut writer)?;
         }
+        self.chunk.clear();
         writer.flush()?;
         let mut file = writer.into_inner().map_err(|err| err.into_error())?;
         file.seek(SeekFrom::Start(0))?;
@@ -345,15 +387,19 @@ impl MergeIter<'_> {
                 Ok(Some(rec.clone()))
             }
             Self::Disk { readers, heap } => {
-                let Some(top) = heap.pop() else {
+                let Some(mut top) = heap.peek_mut() else {
                     return Ok(None);
                 };
-                if let Some(reader) = readers.get_mut(top.run)
-                    && let Some(next) = StagedRecord::read_from(reader)?
+                let run = top.run;
+                if let Some(reader) = readers.get_mut(run)
+                    && let Some(mut next) = StagedRecord::read_from(reader)?
                 {
-                    heap.push(HeapEntry { record: next, run: top.run });
+                    std::mem::swap(&mut top.record, &mut next);
+                    drop(top);
+                    return Ok(Some(next));
                 }
-                Ok(Some(top.record))
+                let popped = PeekMut::pop(top);
+                Ok(Some(popped.record))
             }
         }
     }
@@ -382,6 +428,11 @@ fn coalesce_runs(mut runs: Vec<File>) -> anyhow::Result<Vec<File>> {
     Ok(runs)
 }
 
+#[cfg(test)]
+pub(super) fn merge_batch_for_test(batch: &mut [File]) -> anyhow::Result<File> {
+    merge_batch(batch)
+}
+
 fn merge_batch(batch: &mut [File]) -> anyhow::Result<File> {
     let mut readers = Vec::with_capacity(batch.len());
     let mut heap = BinaryHeap::with_capacity(batch.len());
@@ -394,12 +445,15 @@ fn merge_batch(batch: &mut [File]) -> anyhow::Result<File> {
         readers.push(reader);
     }
     let mut out = BufWriter::with_capacity(128 * 1024, tempfile::tempfile()?);
-    while let Some(top) = heap.pop() {
+    while let Some(mut top) = heap.peek_mut() {
         top.record.write_to(&mut out)?;
-        if let Some(reader) = readers.get_mut(top.run)
-            && let Some(next) = StagedRecord::read_from(reader)?
-        {
-            heap.push(HeapEntry { record: next, run: top.run });
+        let run = top.run;
+        let has_more = match readers.get_mut(run) {
+            Some(reader) => top.record.read_into(reader)?,
+            None => false,
+        };
+        if !has_more {
+            PeekMut::pop(top);
         }
     }
     out.flush()?;
@@ -428,45 +482,6 @@ fn read_exact_or_eof(input: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> 
         }
     }
     Ok(true)
-}
-
-fn write_u32(buf: &mut [u8], off: usize, value: u32) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(4)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn write_u64(buf: &mut [u8], off: usize, value: u64) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(8)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn write_i64(buf: &mut [u8], off: usize, value: i64) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(8)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn read_u32(buf: &[u8], off: usize) -> io::Result<u32> {
-    buf.get(off..off.saturating_add(4))
-        .and_then(|s| s.try_into().ok())
-        .map(u32::from_le_bytes)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "short u32"))
-}
-
-fn read_u64(buf: &[u8], off: usize) -> io::Result<u64> {
-    buf.get(off..off.saturating_add(8))
-        .and_then(|s| s.try_into().ok())
-        .map(u64::from_le_bytes)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "short u64"))
-}
-
-fn read_i64(buf: &[u8], off: usize) -> io::Result<i64> {
-    buf.get(off..off.saturating_add(8))
-        .and_then(|s| s.try_into().ok())
-        .map(i64::from_le_bytes)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "short i64"))
 }
 
 const DIRECT_DEPTH_LIMIT: usize = 96;
@@ -597,16 +612,37 @@ impl DepthBuckets {
         let mut out = BufWriter::with_capacity(32 * 1024, tempfile::tempfile()?);
         let target = u32::try_from(depth).unwrap_or(u32::MAX);
         let mut depth_buf = [0u8; 4];
+        let mut header = [0u8; 64];
+        let mut body_buf = Vec::new();
         loop {
             if !read_exact_or_eof(&mut reader, &mut depth_buf)? {
                 break;
             }
             let d = u32::from_le_bytes(depth_buf);
-            let Some(rec) = StagedRecord::read_from(&mut reader)? else {
+            if !read_exact_or_eof(&mut reader, &mut header)? {
                 break;
-            };
+            }
+            let body_len = header_body_len(&header);
             if d == target {
-                rec.write_to(&mut out)?;
+                out.write_all(&header)?;
+                if body_len > 0 {
+                    read_vec_exact(&mut reader, &mut body_buf, body_len)?;
+                    out.write_all(&body_buf)?;
+                }
+            } else if body_len > 0 {
+                let mut left = body_len;
+                while left > 0 {
+                    let avail = reader.fill_buf()?.len();
+                    if avail == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "truncated staged record",
+                        ));
+                    }
+                    let take = avail.min(left);
+                    reader.consume(take);
+                    left = left.saturating_sub(take);
+                }
             }
         }
         out.flush()?;

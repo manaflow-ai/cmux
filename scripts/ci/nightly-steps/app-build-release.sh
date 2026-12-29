@@ -24,10 +24,27 @@ trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/d
 # alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
 # hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
 # matrix is another job and runs on.
+# nightly tip-compile-red: the Release build moved to nightly-next-build (and its prebuild twin), where this alert
+# never fired (it named nightly-next-one only), so the CEF shim break of 2026-12-12 failed nine nightlies in a row with
+# no alert and no record.
+nightly_next_build_job() {
+  [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]] || return 1
+  case "${GITHUB_JOB:-}" in nightly-next-one|nightly-next-build|nightly-next-prebuild) return 0 ;; esac
+  return 1
+}
 nightly_fail_fast() { # LOG
-  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
+  nightly_next_build_job || return 0
   python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
   python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+    --log "$1" --source "nightly primary build" || true
+}
+# The build's last word on a compiler error (no retry left): nightly-next/tip-compile-red on the commit and an
+# `::error title=nightly tip-compile-red::` annotation. The tick then holds every descendant that has not touched the
+# failing file (request-nightly-next.sh, red_ancestor_holds). Not before a retry: a cache retry that passes would
+# leave a false red holding the feed.
+nightly_compile_red() { # LOG
+  nightly_next_build_job || return 0
+  python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
     --log "$1" --source "nightly primary build" || true
 }
 kill_descendants() { # PID
@@ -217,6 +234,27 @@ nightly_phase "host build root (source clone, DerivedData decision)"
 # host/src, so no key of it could replay on another Mac or for another user).
 if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
   read_compilation_cache_settings "$build_root" "$derived_data"
+elif [[ "$derived_data" != /* ]]; then
+  # A slot that built in its own tree (no host build root on this runner, or the lock was held) keeps DerivedData
+  # inside the checkout, where the prefix map /^repo gave every key /^repo/build-universal while the golden compile
+  # (nightly-golden-compile.sh, DerivedData mapped to /^dd) filed /^dd: a build-nightly-app read the shared
+  # compile cache with 0 hits in 1200 lookups. Map it to /^dd too so the keys agree.
+  read_compilation_cache_settings "" "$PWD/$derived_data"
+fi
+# The kept host root disables caching even when the socket exists. A compiler error
+# there would repeat the same uncached build on the fleet-to-local retry. Keep the
+# independent stall, CAS diagnostic and build-service crash recovery paths below.
+if [[ "${host_root_compilation_cache:-YES}" == NO ]]; then
+  build_cache=host_disabled
+fi
+# Recheck the socket after the prefix maps without changing retry policy for enabled caches.
+reported_cache="$build_cache"
+if [[ "$reported_cache" != cold && "$reported_cache" != host_disabled ]]; then
+  if [[ " ${fleet_cache_settings[*]} " == *" COMPILATION_CACHE_REMOTE_SERVICE_PATH="* ]]; then
+    reported_cache=fleet
+  else
+    reported_cache=unavailable
+  fi
 fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
@@ -271,7 +309,8 @@ fi
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
   local settings=()
-  local caching=YES
+  # The host root builds without the cache: a replayed job is never in the driver's record (app-host-build-root.sh).
+  local caching="${host_root_compilation_cache:-YES}"
   if [[ "$disable_fleet_cache" == 2 ]]; then
     caching=NO
   elif [[ "$disable_fleet_cache" != 1 ]]; then
@@ -302,6 +341,8 @@ run_release_build() (
 # The job summary's build lines (LOG CACHE). They never fail the build, and a tree without the helper (a test
 # harness that copies only the helpers it knows) skips them.
 summarize_release_build() {
+  set -- "$@" "${phase_setup:-unknown}" "${phase_host:-unknown}" "${phase_seed:-unknown}" \
+    "${phase_preflight:-unknown}" "${phase_build:-unknown}" "${phase_retry:-unknown}"
   [[ -f scripts/ci/nightly-steps/release-build-summary.sh ]] && bash scripts/ci/nightly-steps/release-build-summary.sh "$@" || true
 }
 # The host root's products go to this workspace while the lock is still held.
@@ -333,7 +374,7 @@ finalize_release_products() {
       nightly_phase "universal fallback xcodebuild (status $fallback_status)"
       set -e
       [[ "$fallback_status" -eq 0 ]] || { fail_host_build "$fallback_status"; exit "$fallback_status"; }
-      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$build_cache"
+      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$reported_cache"
     fi
   fi
   finish_host_build
@@ -391,8 +432,9 @@ fi
 if [[ -n "$release_retry" ]] && cmux_next_build_service_crashed "$RUNNER_TEMP/nightly-release-build.log"; then
   retry_mode=2
 fi
+[[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build.log"
 if [[ -n "$release_retry" ]]; then
-  echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 ]] && echo 'without the compilation cache' || echo 'with the local cache')"
+  echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 || "$reported_cache" == host_disabled ]] && echo 'without the compilation cache' || echo 'with the local cache')"
   # The one retry. Its failure ends the step red; there is no third build.
   set +e
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
@@ -404,13 +446,24 @@ if [[ -n "$release_retry" ]]; then
     stall_samples="$(find "$CMUX_XCODEBUILD_STALL_DIR" -name '*.sample.txt' 2>/dev/null | sort | paste -sd' ' - || true)"
     echo "::error::the Release build stalled again on its retry, with a new build service; the build service's stacks: ${stall_samples:-none taken (see $CMUX_XCODEBUILD_STALL_DIR)}"
   fi
+  [[ "$retry_status" -eq 0 ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"
   [[ "$retry_status" -eq 0 ]] || { fail_host_build "$retry_status"; exit "$retry_status"; }
-  summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$([[ $build_cache == fleet ]] && echo fallback || echo "$build_cache")"
+  retry_cache="$reported_cache"
+  if [[ "$retry_mode" == 2 ]]; then retry_cache=disabled
+  elif [[ "$reported_cache" == fleet ]]; then retry_cache=fallback
+  fi
+  summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$retry_cache"
   finalize_release_products
 elif [[ "$release_status" -eq 0 ]]; then
-  summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$build_cache"
+  summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$reported_cache"
   finalize_release_products
 else
   fail_host_build "$release_status"
   exit "$release_status"
+fi
+
+# A successful thin compile can supply RC input evidence to the existing pack step.
+if [[ -n "${GITHUB_ENV:-}" && "${BUILD_TRACK:-}" == nightly-next &&
+      ("${GITHUB_JOB:-}" == nightly-next-build || "${GITHUB_JOB:-}" == nightly-next-prebuild) ]]; then
+  bash scripts/ci/nightly-arm64-product.sh handoff-key || echo "::notice::ARM compile key unavailable"
 fi

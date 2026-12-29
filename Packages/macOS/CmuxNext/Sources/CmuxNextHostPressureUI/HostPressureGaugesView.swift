@@ -93,13 +93,19 @@ final class HostPressureGaugeBar: NSView {
     private let segments: Int
     private let fills: [CALayer]
     private let theme: HostPressureGaugeTheme
+    private var lastLayoutSize: CGSize?
 
     init(gauge: HostPressureGauge, segments: Int, theme: HostPressureGaugeTheme) {
         self.theme = theme
         fraction = CGFloat(min(max(gauge.percent / 100, 0), 1))
         level = gauge.level
         self.segments = segments
-        fills = (0 ..< max(segments, 1) * 2).map { _ in CALayer() }
+        let cornerRadius: CGFloat = segments == 0 ? Self.height / 2 : 1.5
+        fills = (0 ..< max(segments, 1) * 2).map { _ in
+            let sub = CALayer()
+            sub.cornerRadius = cornerRadius
+            return sub
+        }
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -116,7 +122,10 @@ final class HostPressureGaugeBar: NSView {
 
     override func layout() {
         super.layout()
-        needsDisplay = true
+        if lastLayoutSize != bounds.size {
+            lastLayoutSize = bounds.size
+            needsDisplay = true
+        }
     }
 
     override func updateLayer() {
@@ -124,15 +133,13 @@ final class HostPressureGaugeBar: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let radius = Self.height / 2
         if segments == 0 {
             // fills[0] the track, fills[1] the fill.
-            fills[0].frame = bounds
-            fills[1].frame = CGRect(x: 0, y: 0, width: (bounds.width * fraction).rounded(), height: bounds.height)
-            for (index, layer) in fills.enumerated() {
-                layer.cornerRadius = radius
-                layer.backgroundColor = index == 0 ? track : fill
-            }
+            let fillFrame = CGRect(x: 0, y: 0, width: (bounds.width * fraction).rounded(), height: bounds.height)
+            if fills[0].frame != bounds { fills[0].frame = bounds }
+            if fills[1].frame != fillFrame { fills[1].frame = fillFrame }
+            fills[0].backgroundColor = track
+            fills[1].backgroundColor = fill
             return
         }
         // Each cell: one track layer, and its fill layer drawn when the gauge reaches it.
@@ -142,10 +149,8 @@ final class HostPressureGaugeBar: NSView {
         for index in 0 ..< segments {
             let frame = CGRect(x: CGFloat(index) * (cell + gap), y: 0, width: max(cell, 0), height: bounds.height)
             let (back, front) = (fills[2 * index], fills[2 * index + 1])
-            back.frame = frame
-            front.frame = frame
-            back.cornerRadius = 1.5
-            front.cornerRadius = 1.5
+            if back.frame != frame { back.frame = frame }
+            if front.frame != frame { front.frame = frame }
             back.backgroundColor = track
             front.backgroundColor = index < lit ? fill : nil
         }
@@ -170,7 +175,8 @@ final class HostPressureGaugeChip: NSStackView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.cornerRadius = bounds.height / 2
+        let radius = bounds.height / 2
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         layer?.backgroundColor = theme.chipFill(self)
     }
 }

@@ -74,29 +74,30 @@ final class TabBarPlaygroundNewTabControl: NSView {
         }
     }
 
+    private func place(_ view: NSView?, _ rect: NSRect) { if let view, view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        let side = TitlebarBandButton.side
-        let y = ((bounds.height - side) / 2).rounded()
+        let side = TitlebarBandButton.side, y = ((bounds.height - side) / 2).rounded()
         let chevronWidth = Metrics.smallIconSize + Metrics.space2
         switch style {
         case .chevronFirst:
-            chevron?.frame = NSRect(x: Metrics.space1, y: y, width: chevronWidth, height: side)
-            plus.frame = NSRect(x: Metrics.space1 + chevronWidth, y: y, width: side, height: side)
+            place(chevron, NSRect(x: Metrics.space1, y: y, width: chevronWidth, height: side))
+            place(plus, NSRect(x: Metrics.space1 + chevronWidth, y: y, width: side, height: side))
         case .chevronOnHover, .segmented:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
-            chevron?.frame = NSRect(x: Metrics.space1 + side, y: y, width: chevronWidth, height: side)
+            place(plus, NSRect(x: Metrics.space1, y: y, width: side, height: side))
+            place(chevron, NSRect(x: Metrics.space1 + side, y: y, width: chevronWidth, height: side))
         case .cornerBadge:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
+            place(plus, NSRect(x: Metrics.space1, y: y, width: side, height: side))
             let badge = Metrics.space5
-            chevron?.frame = NSRect(x: plus.frame.maxX - badge + Metrics.space1, y: y, width: badge, height: badge)
+            place(chevron, NSRect(x: plus.frame.maxX - badge + Metrics.space1, y: y, width: badge, height: badge))
         case .labeled:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: plus.preferredWidth, height: side)
+            place(plus, NSRect(x: Metrics.space1, y: y, width: plus.preferredWidth, height: side))
         case .largePlus:
             let large = side + Metrics.space2
-            plus.frame = NSRect(x: Metrics.space1, y: ((bounds.height - large) / 2).rounded(), width: large, height: large)
+            place(plus, NSRect(x: Metrics.space1, y: ((bounds.height - large) / 2).rounded(), width: large, height: large))
         case .plusOnly, .plusOpensMenu, .filledPlus:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
+            place(plus, NSRect(x: Metrics.space1, y: y, width: side, height: side))
         }
     }
 
@@ -105,8 +106,8 @@ final class TabBarPlaygroundNewTabControl: NSView {
         keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow], enabled: style == .chevronOnHover)
     }
 
-    override func mouseEntered(with event: NSEvent) { chevron?.alphaValue = 1 }
-    override func mouseExited(with event: NSEvent) { chevron?.alphaValue = 0 }
+    override func mouseEntered(with event: NSEvent) { if let chevron, chevron.alphaValue != 1 { chevron.alphaValue = 1 } }
+    override func mouseExited(with event: NSEvent) { if let chevron, chevron.alphaValue != 0 { chevron.alphaValue = 0 } }
 
     @objc private func newTab() { model.send(.newTab(after: model.selectedID)) }
 

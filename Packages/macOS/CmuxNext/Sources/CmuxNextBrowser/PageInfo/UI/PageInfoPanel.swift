@@ -24,11 +24,43 @@ final class PageInfoPanel: NativePopupPanel {
 /// Glass card that hosts one page and reports the size it needs. The host draws the popup shadow
 /// around it (``PopupHostView``).
 final class PageInfoCardView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let material: OverlayMaterial
+        let isDark: Bool
+        let drawsLines: Bool
+        let glassTint: ColorKey
+        let windowBackground: ColorKey
+        let textPrimary: ColorKey
+        let textSecondary: ColorKey
+        let hoverFill: ColorKey
+        let separator: ColorKey
+        let scale: CGFloat
+        let opaqueOverlayLift: Double
+        let cardOpacity: Double
+    }
+
     private let body: OverlayBackingView
     /// The card's material: the menu glass every cmux menu and popover is (no rim), or opaque
     /// under Reduce Transparency.
     let glass: OverlaySurfaceView
     private var content: NSView?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         let body = OverlayBackingView()
@@ -43,6 +75,11 @@ final class PageInfoCardView: NSView {
         applyColors()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -50,8 +87,45 @@ final class PageInfoCardView: NSView {
 
     /// The glass tint of the bubble's theme scope (the panel adopts the omnibar's scope when it
     /// opens).
-    private func applyColors() {
-        performWithTheme { glass.applyTheme() }
+    func applyColors() {
+        let material = glass.material
+        let isDark = themeTokens.isDark
+        let drawsLines = Borders.drawsLines
+        let scale = window?.backingScaleFactor ?? 2
+        let opaqueOverlayLift = ChromeTunables.opaqueOverlayLift.value
+        let cardOpacity = ChromeTunables.cardOpacity.value
+        let shouldApply: Bool = performWithTheme {
+            let key: AppliedThemeKey?
+            if let glassTint = ColorKey(Palette.glassTint),
+               let windowBackground = ColorKey(Palette.windowBackground),
+               let textPrimary = ColorKey(Palette.textPrimary),
+               let textSecondary = ColorKey(Palette.textSecondary),
+               let hoverFill = ColorKey(Palette.hoverFill),
+               let separator = ColorKey(Palette.separator) {
+                key = AppliedThemeKey(
+                    material: material,
+                    isDark: isDark,
+                    drawsLines: drawsLines,
+                    glassTint: glassTint,
+                    windowBackground: windowBackground,
+                    textPrimary: textPrimary,
+                    textSecondary: textSecondary,
+                    hoverFill: hoverFill,
+                    separator: separator,
+                    scale: scale,
+                    opaqueOverlayLift: opaqueOverlayLift,
+                    cardOpacity: cardOpacity
+                )
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return false }
+            appliedThemeKey = key
+            return true
+        }
+        guard shouldApply else { return }
+        glass.applyTheme()
+        onApplyColors?()
     }
 
     @available(*, unavailable)

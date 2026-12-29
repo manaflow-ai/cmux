@@ -463,7 +463,9 @@ impl Store {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .ok_or_else(|| refuse(format!("{}: no verified package marker", dir.display())))?;
-        if marker["sha256"] != package.sha256.as_str() || marker["name"] != package.name.as_str() {
+        if marker.get("sha256").and_then(serde_json::Value::as_str) != Some(package.sha256.as_str())
+            || marker.get("name").and_then(serde_json::Value::as_str) != Some(package.name.as_str())
+        {
             return Err(refuse(format!("{}: the marker names another package", dir.display())));
         }
         let real_dir = fs::canonicalize(&dir).map_err(|e| Error::io(dir.display(), e))?;
