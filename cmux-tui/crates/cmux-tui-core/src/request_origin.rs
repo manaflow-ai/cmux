@@ -386,44 +386,118 @@ pub(crate) fn valid_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn map_keys_sorted(map: &serde_json::Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in map.keys() {
+        if let Some(last) = prev
+            && last > key.as_str()
+        {
+            return false;
+        }
+        prev = Some(key.as_str());
+    }
+    true
+}
+
+fn write_canonical_json_bytes<W: std::io::Write>(value: &Value, out: &mut W) {
+    match value {
+        Value::Object(map) => {
+            let _ = out.write_all(b"{");
+            if map_keys_sorted(map) {
+                for (index, (key, member)) in map.iter().enumerate() {
+                    if index > 0 {
+                        let _ = out.write_all(b",");
+                    }
+                    let _ = serde_json::to_writer(&mut *out, key);
+                    let _ = out.write_all(b":");
+                    write_canonical_json_bytes(member, out);
+                }
+            } else {
+                let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                for (index, (key, member)) in entries.into_iter().enumerate() {
+                    if index > 0 {
+                        let _ = out.write_all(b",");
+                    }
+                    let _ = serde_json::to_writer(&mut *out, key);
+                    let _ = out.write_all(b":");
+                    write_canonical_json_bytes(member, out);
+                }
+            }
+            let _ = out.write_all(b"}");
+        }
+        Value::Array(items) => {
+            let _ = out.write_all(b"[");
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    let _ = out.write_all(b",");
+                }
+                write_canonical_json_bytes(item, out);
+            }
+            let _ = out.write_all(b"]");
+        }
+        scalar => {
+            let _ = serde_json::to_writer(out, scalar);
+        }
+    }
+}
+
 /// SHA-256 (lowercase hex) of `params` in canonical JSON.
 pub(crate) fn params_sha256(params: &Value) -> String {
-    let mut canonical = String::new();
-    write_canonical_json(params, &mut canonical);
-    Sha256::digest(canonical.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    struct Sha256Writer {
+        hasher: Sha256,
+        buf: [u8; 256],
+        len: usize,
+    }
+    impl Sha256Writer {
+        #[inline]
+        fn flush_buf(&mut self) {
+            if self.len > 0 {
+                if let Some(filled) = self.buf.get(..self.len) {
+                    self.hasher.update(filled);
+                }
+                self.len = 0;
+            }
+        }
+    }
+    impl std::io::Write for Sha256Writer {
+        #[inline]
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.len() > self.buf.len().saturating_sub(self.len) {
+                self.flush_buf();
+                if data.len() >= self.buf.len() {
+                    self.hasher.update(data);
+                    return Ok(data.len());
+                }
+            }
+            let end = self.len.saturating_add(data.len());
+            if let Some(dst) = self.buf.get_mut(self.len..end) {
+                dst.copy_from_slice(data);
+                self.len = end;
+            } else {
+                self.hasher.update(data);
+            }
+            Ok(data.len())
+        }
+        #[inline]
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flush_buf();
+            Ok(())
+        }
+    }
+    let mut writer = Sha256Writer { hasher: Sha256::new(), buf: [0u8; 256], len: 0 };
+    write_canonical_json_bytes(params, &mut writer);
+    writer.flush_buf();
+    crate::workspace_delta::hex_lower(&writer.hasher.finalize())
 }
 
 /// Canonical JSON: object keys sorted by code point, no whitespace, strings
 /// and numbers as serde_json writes them (no `/` escape, UTF-8 kept).
 pub(crate) fn write_canonical_json(value: &Value, out: &mut String) {
-    match value {
-        Value::Object(map) => {
-            let mut keys = map.keys().collect::<Vec<_>>();
-            keys.sort();
-            out.push('{');
-            for (index, key) in keys.into_iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::String(key.clone()).to_string());
-                out.push(':');
-                if let Some(member) = map.get(key) {
-                    write_canonical_json(member, out);
-                }
-            }
-            out.push('}');
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        scalar => out.push_str(&scalar.to_string()),
+    let mut buf = Vec::with_capacity(256);
+    write_canonical_json_bytes(value, &mut buf);
+    if let Ok(text) = std::str::from_utf8(&buf) {
+        out.push_str(text);
     }
 }
 

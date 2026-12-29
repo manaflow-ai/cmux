@@ -325,8 +325,8 @@ fn list_workspaces_reply_seen(
     });
     let mut digest = std::collections::hash_map::DefaultHasher::new();
     let field = |key: &str| reply.get(key).unwrap_or(&Value::Null);
-    field("workspaces").to_string().hash(&mut digest);
-    field("groups").to_string().hash(&mut digest);
+    crate::workspace_delta::hash_json_value(field("workspaces"), &mut digest);
+    crate::workspace_delta::hash_json_value(field("groups"), &mut digest);
     sidebar_ids.hash(&mut digest);
     let boot = daemon_revision.split_once('.').map_or(daemon_revision.as_str(), |(boot, _)| boot);
     let tree_revision = format!("{boot}.v{:016x}", digest.finish());

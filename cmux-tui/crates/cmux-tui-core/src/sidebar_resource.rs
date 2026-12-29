@@ -30,8 +30,10 @@ pub(crate) fn sidebar_view_id(
     digest.update(b"cmux.protocol/2/sidebar-view/");
     digest.update(session_id.as_str().as_bytes());
     let digest = digest.finalize();
-    let payload = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    SidebarViewPublicId::parse(format!("sidebar_view_{payload}"))
+    let mut id = String::with_capacity("sidebar_view_".len() + 32);
+    id.push_str("sidebar_view_");
+    crate::workspace_delta::push_hex_lower(&mut id, digest.get(..16).unwrap_or_default());
+    SidebarViewPublicId::parse(id)
 }
 
 pub(crate) fn resolve_sidebar_view(

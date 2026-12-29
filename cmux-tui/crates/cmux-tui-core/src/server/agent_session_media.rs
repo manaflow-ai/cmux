@@ -10,10 +10,11 @@ pub(super) fn media(attachment: &Attachment, path: String) -> Result<Value, Refu
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp"
-            )
+            extension.eq_ignore_ascii_case("png")
+                || extension.eq_ignore_ascii_case("jpg")
+                || extension.eq_ignore_ascii_case("jpeg")
+                || extension.eq_ignore_ascii_case("gif")
+                || extension.eq_ignore_ascii_case("webp")
         });
     if !image_extension {
         return Err(Refusal::BadRequest);
@@ -78,7 +79,10 @@ const MAX_HANDLE: usize = 128;
 fn is_video_path(path: &str) -> bool {
     std::path::Path::new(path).extension().and_then(|extension| extension.to_str()).is_some_and(
         |extension| {
-            matches!(extension.to_ascii_lowercase().as_str(), "mp4" | "mov" | "m4v" | "webm")
+            extension.eq_ignore_ascii_case("mp4")
+                || extension.eq_ignore_ascii_case("mov")
+                || extension.eq_ignore_ascii_case("m4v")
+                || extension.eq_ignore_ascii_case("webm")
         },
     )
 }

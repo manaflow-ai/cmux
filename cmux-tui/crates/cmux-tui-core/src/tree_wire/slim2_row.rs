@@ -82,7 +82,7 @@ pub(crate) fn slim2_digest(workspace: &Value) -> u64 {
         for field in fields.iter().filter(|field| **field != children) {
             if let Some(value) = object.get(*field) {
                 field.hash(hasher);
-                value.to_string().hash(hasher);
+                crate::workspace_delta::hash_json_value(value, hasher);
             }
         }
         let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -97,18 +97,32 @@ pub(crate) fn slim2_digest(workspace: &Value) -> u64 {
                 for field in SLIM_TAB.iter().filter(|field| !SLIM2_TAB_LEFT_OUT.contains(field)) {
                     // A parked tab as its slim row says it: what it reads once started.
                     // A started tab's null `relaunch` and a missing one are the same row.
-                    let value = match (parked, *field) {
-                        (true, "dead") => Some(Value::Bool(false)),
-                        (true, "relaunch") => None,
-                        (true, "cwd") => Some(parked_cwd(tab)),
-                        (false, "relaunch") => {
-                            tab.get(*field).filter(|kept| !kept.is_null()).cloned()
+                    match (parked, *field) {
+                        (true, "dead") => {
+                            field.hash(&mut hasher);
+                            crate::workspace_delta::hash_json_value(
+                                &Value::Bool(false),
+                                &mut hasher,
+                            );
                         }
-                        _ => tab.get(*field).cloned(),
-                    };
-                    if let Some(value) = value {
-                        field.hash(&mut hasher);
-                        value.to_string().hash(&mut hasher);
+                        (true, "relaunch") => {}
+                        (true, "cwd") => {
+                            let cwd = parked_cwd(tab);
+                            field.hash(&mut hasher);
+                            crate::workspace_delta::hash_json_value(&cwd, &mut hasher);
+                        }
+                        (false, "relaunch") => {
+                            if let Some(value) = tab.get(*field).filter(|kept| !kept.is_null()) {
+                                field.hash(&mut hasher);
+                                crate::workspace_delta::hash_json_value(value, &mut hasher);
+                            }
+                        }
+                        _ => {
+                            if let Some(value) = tab.get(*field) {
+                                field.hash(&mut hasher);
+                                crate::workspace_delta::hash_json_value(value, &mut hasher);
+                            }
+                        }
                     }
                 }
             }

@@ -335,12 +335,81 @@ pub(crate) fn random_epoch() -> String {
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
         bytes = (nanos ^ u64::from(std::process::id())).to_le_bytes();
     }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex_lower(&bytes)
+}
+
+/// Appends lowercase hex for `bytes` into `out` using a stack LUT (no per-byte `format!`).
+pub(crate) fn push_hex_lower(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.reserve(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+}
+
+/// Encodes `bytes` as lowercase hex in a single pre-sized allocation.
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    push_hex_lower(&mut out, bytes);
+    out
+}
+
+/// Hashes `value`'s compact JSON serialization directly into `hasher` without
+/// allocating an intermediate `String`, matching `value.to_string().hash(hasher)`
+/// bit-for-bit.
+pub(crate) fn hash_json_value<H: Hasher>(value: &Value, hasher: &mut H) {
+    struct HasherWriter<'a, H: Hasher> {
+        hasher: &'a mut H,
+        buf: [u8; 256],
+        len: usize,
+    }
+    impl<H: Hasher> HasherWriter<'_, H> {
+        #[inline]
+        fn flush_buf(&mut self) {
+            if self.len > 0 {
+                if let Some(filled) = self.buf.get(..self.len) {
+                    self.hasher.write(filled);
+                }
+                self.len = 0;
+            }
+        }
+    }
+    impl<H: Hasher> std::io::Write for HasherWriter<'_, H> {
+        #[inline]
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.len() > self.buf.len().saturating_sub(self.len) {
+                self.flush_buf();
+                if data.len() >= self.buf.len() {
+                    self.hasher.write(data);
+                    return Ok(data.len());
+                }
+            }
+            let end = self.len.saturating_add(data.len());
+            if let Some(dst) = self.buf.get_mut(self.len..end) {
+                dst.copy_from_slice(data);
+                self.len = end;
+            } else {
+                self.hasher.write(data);
+            }
+            Ok(data.len())
+        }
+        #[inline]
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flush_buf();
+            Ok(())
+        }
+    }
+    let mut writer = HasherWriter { hasher, buf: [0u8; 256], len: 0 };
+    let _ = serde_json::to_writer(&mut writer, value);
+    writer.flush_buf();
+    // Matches `str::hash` trailing 0xff terminator.
+    writer.hasher.write_u8(0xff);
 }
 
 fn digest(value: &Value) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.to_string().hash(&mut hasher);
+    hash_json_value(value, &mut hasher);
     hasher.finish()
 }
 
@@ -555,4 +624,139 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
 
 fn present_in_order(entries: &[Value]) -> Vec<u64> {
     entries.iter().filter_map(entry_id).collect()
+}
+
+#[cfg(test)]
+mod wave166_ab_bench {
+    use super::*;
+    use serde_json::json;
+    use sha2::{Digest as _, Sha256};
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn old_digest(value: &Value) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        value.to_string().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn old_params_sha256(params: &Value) -> String {
+        fn write_old(value: &Value, out: &mut String) {
+            match value {
+                Value::Object(map) => {
+                    let mut keys = map.keys().collect::<Vec<_>>();
+                    keys.sort();
+                    out.push('{');
+                    for (index, key) in keys.into_iter().enumerate() {
+                        if index > 0 { out.push(','); }
+                        out.push_str(&Value::String(key.clone()).to_string());
+                        out.push(':');
+                        if let Some(member) = map.get(key) { write_old(member, out); }
+                    }
+                    out.push('}');
+                }
+                Value::Array(items) => {
+                    out.push('[');
+                    for (index, item) in items.iter().enumerate() {
+                        if index > 0 { out.push(','); }
+                        write_old(item, out);
+                    }
+                    out.push(']');
+                }
+                scalar => out.push_str(&scalar.to_string()),
+            }
+        }
+        let mut canonical = String::new();
+        write_old(params, &mut canonical);
+        Sha256::digest(canonical.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn old_hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn bench_ab<F1, F2>(name: &str, iters: usize, mut old_f: F1, mut new_f: F2)
+    where
+        F1: FnMut() -> u64,
+        F2: FnMut() -> u64,
+    {
+        assert_eq!(old_f(), new_f(), "parity mismatch on {name}");
+        let mut old_ns = Vec::with_capacity(7);
+        let mut new_ns = Vec::with_capacity(7);
+        for t in 0..7 {
+            if t % 2 == 0 {
+                let s = Instant::now();
+                for _ in 0..iters { black_box(old_f()); }
+                old_ns.push(s.elapsed().as_nanos() as f64 / iters as f64);
+                let s = Instant::now();
+                for _ in 0..iters { black_box(new_f()); }
+                new_ns.push(s.elapsed().as_nanos() as f64 / iters as f64);
+            } else {
+                let s = Instant::now();
+                for _ in 0..iters { black_box(new_f()); }
+                new_ns.push(s.elapsed().as_nanos() as f64 / iters as f64);
+                let s = Instant::now();
+                for _ in 0..iters { black_box(old_f()); }
+                old_ns.push(s.elapsed().as_nanos() as f64 / iters as f64);
+            }
+        }
+        old_ns.sort_by(f64::total_cmp);
+        new_ns.sort_by(f64::total_cmp);
+        let b = old_ns[3];
+        let a = new_ns[3];
+        let x = b / a;
+        let pct = (1.0 - a / b) * 100.0;
+        eprintln!("BENCH | {name} | before={b:.2} ns | after={a:.2} ns | {x:.2}x ({pct:+.1}%)");
+    }
+
+    #[test]
+    fn run_wave166_ab_benches() {
+        let tabs: Vec<Value> = (0..8)
+            .map(|i| json!({
+                "id": format!("tab-{i}"),
+                "title": format!("Terminal {i} — café \"quoted\" \\path"),
+                "cwd": format!("/Users/alice/Projects/cmux/worktree-{i}"),
+                "dead": false,
+                "active": i == 0,
+                "relaunch": {"argv": ["/bin/zsh", "-l"], "cwd": "/Users/alice"},
+                "badge": {"count": i, "level": "info"}
+            }))
+            .collect();
+        let workspace = json!({
+            "id": 42,
+            "public_id": "ws_0123456789abcdef",
+            "title": "Main Workspace 🚀",
+            "screens": [{"id": 1, "panes": [{"id": 10, "tabs": tabs}]}],
+            "status": {"branch": "feat-cmux-next", "dirty": true, "ahead": 3}
+        });
+
+        assert_eq!(old_digest(&workspace), digest(&workspace), "exact u64 hash parity failed!");
+        bench_ab("workspace_delta::digest (8-tab workspace)", 20_000, || {
+            old_digest(black_box(&workspace))
+        }, || {
+            digest(black_box(&workspace))
+        });
+
+        let params = json!({
+            "workspace": "ws_0123456789abcdef",
+            "surface": "surf_99",
+            "command": "git status --porcelain=v2",
+            "env": {"TERM": "xterm-256color", "LANG": "en_US.UTF-8", "RUST_LOG": "info"},
+            "flags": [true, false, null, 12345, "unicode: 日本語 \"esc\""]
+        });
+        assert_eq!(old_params_sha256(&params), crate::request_origin::params_sha256(&params));
+        bench_ab("request_origin::params_sha256 (nested params)", 20_000, || {
+            old_params_sha256(black_box(&params)).len() as u64
+        }, || {
+            crate::request_origin::params_sha256(black_box(&params)).len() as u64
+        });
+
+        let raw = [0xab_u8; 32];
+        assert_eq!(old_hex(&raw), hex_lower(&raw));
+        bench_ab("workspace_delta::hex_lower (32B digest)", 200_000, || {
+            old_hex(black_box(&raw)).len() as u64
+        }, || {
+            hex_lower(black_box(&raw)).len() as u64
+        });
+    }
 }

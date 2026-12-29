@@ -480,15 +480,34 @@ struct SentTerminals {
 
 /// A hash of `value` that does not depend on the order of object keys.
 fn value_hash(value: &Value) -> u64 {
+    fn is_sorted_keys(object: &serde_json::Map<String, Value>) -> bool {
+        let mut prev: Option<&str> = None;
+        for key in object.keys() {
+            if let Some(last) = prev
+                && last > key.as_str()
+            {
+                return false;
+            }
+            prev = Some(key.as_str());
+        }
+        true
+    }
     fn feed(value: &Value, hasher: &mut std::collections::hash_map::DefaultHasher) {
         match value {
             Value::Object(object) => {
-                let mut fields = object.iter().collect::<Vec<_>>();
-                fields.sort_by(|left, right| left.0.cmp(right.0));
-                fields.len().hash(hasher);
-                for (key, field) in fields {
-                    key.hash(hasher);
-                    feed(field, hasher);
+                object.len().hash(hasher);
+                if is_sorted_keys(object) {
+                    for (key, field) in object {
+                        key.hash(hasher);
+                        feed(field, hasher);
+                    }
+                } else {
+                    let mut fields = object.iter().collect::<Vec<_>>();
+                    fields.sort_by(|left, right| left.0.cmp(right.0));
+                    for (key, field) in fields {
+                        key.hash(hasher);
+                        feed(field, hasher);
+                    }
                 }
             }
             Value::Array(items) => {
@@ -497,7 +516,7 @@ fn value_hash(value: &Value) -> u64 {
                     feed(item, hasher);
                 }
             }
-            scalar => scalar.to_string().hash(hasher),
+            scalar => crate::workspace_delta::hash_json_value(scalar, hasher),
         }
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
