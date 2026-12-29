@@ -29,10 +29,12 @@ function seconds(value: string): number {
   return text.endsWith("ms") ? number / 1000 : number;
 }
 
+const ZERO_SHIFT = { x: 0, y: 0 } as const;
+
 /// The translation a running slide draws `element` at now.
-function drawnShift(element: HTMLElement): { x: number; y: number } {
+function drawnShift(element: HTMLElement): { readonly x: number; readonly y: number } {
   const transform = getComputedStyle(element).transform;
-  if (!transform || transform === "none") return { x: 0, y: 0 };
+  if (!transform || transform === "none") return ZERO_SHIFT;
   const matrix = new DOMMatrixReadOnly(transform);
   return { x: matrix.m41, y: matrix.m42 };
 }
@@ -72,7 +74,7 @@ type Size = { width: number; height: number };
 /// Reads each row's place in the list, and the list's own size into `size`.
 function measure(
   root: HTMLElement,
-  elements: HTMLElement[],
+  elements: ArrayLike<HTMLElement>,
   keys: readonly string[],
   size: { current: Size | null },
 ): Places {
@@ -166,7 +168,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
           timer = undefined;
           dueAt = 0;
           stale.current = false;
-          const elements = [...root.querySelectorAll<HTMLElement>(`:scope > ${rows}`)];
+          const elements = root.querySelectorAll<HTMLElement>(`:scope > ${rows}`);
           if (shown.current !== "" && elements.length === shownKeys.current.length)
             places.current = measure(root, elements, shownKeys.current, measuredSize);
         };
@@ -216,8 +218,8 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
         };
       }
     }
-    const elements = root ? [...root.querySelectorAll<HTMLElement>(`:scope > ${rows}`)] : [];
-    if (!root || elements.length !== currentKeys.length) {
+    const elements = root ? root.querySelectorAll<HTMLElement>(`:scope > ${rows}`) : null;
+    if (!root || !elements || elements.length !== currentKeys.length) {
       cancelRunning(running);
       places.current = new Map();
       shown.current = "";
@@ -244,9 +246,12 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
       !stale.current && shown.current !== "" && shown.current !== signature && !isLoad(shownKeys.current, currentKeys);
     const before = places.current;
     // Reads: where each row is drawn now (running slides included), then its new place.
-    const drawn = new Map<string, { x: number; y: number }>();
-    for (let index = 0; index < elements.length; index += 1) {
-      drawn.set(currentKeys[index]!, drawnShift(elements[index]!));
+    let drawn: Map<string, { readonly x: number; readonly y: number }> | undefined;
+    if (changed) {
+      drawn = new Map();
+      for (let index = 0; index < elements.length; index += 1) {
+        drawn.set(currentKeys[index]!, drawnShift(elements[index]!));
+      }
     }
     if (shown.current !== signature) cancelRunning(running);
     const after = measure(root, elements, currentKeys, measuredSize);
@@ -285,7 +290,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
       const is = after.get(key);
       // A row that just arrived is already in its place: it moves nothing.
       if (!was || !is) continue;
-      const shift = drawn.get(key) ?? { x: 0, y: 0 };
+      const shift = drawn?.get(key) ?? ZERO_SHIFT;
       const x = was.x + shift.x - is.x;
       const y = was.y + shift.y - is.y;
       if (move > 0 && (Math.abs(x) > 0.5 || Math.abs(y) > 0.5)) {
