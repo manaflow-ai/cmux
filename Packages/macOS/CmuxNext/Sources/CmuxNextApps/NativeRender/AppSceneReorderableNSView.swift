@@ -3,9 +3,32 @@ import CmuxNextDesign
 
 /// The gesture belongs to this list. Its app owns the order and sends new children after a move.
 final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerDelegate {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct InsertionKey: Equatable {
+        let isHidden: Bool
+        let frame: CGRect
+        let color: ColorKey?
+    }
+
     private weak var source: AppSceneNodeNSView?
     private let insertion = CALayer()
     private lazy var pan = NSPanGestureRecognizer(target: self, action: #selector(reorder(_:)))
+    private var appliedInsertionKey: InsertionKey?
+    var onUpdateInsertion: (@MainActor () -> Void)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -22,7 +45,8 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        pan.isEnabled = node.flag("onMove") && !node.flag("disabled")
+        let enabled = node.flag("onMove") && !node.flag("disabled")
+        if pan.isEnabled != enabled { pan.isEnabled = enabled }
     }
 
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
@@ -51,25 +75,45 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
         return (index, index < others.count ? others[index].frame.minY : others.last?.frame.maxY ?? 0)
     }
 
-    @objc private func reorder(_ sender: NSPanGestureRecognizer) {
-        let place = source.flatMap { placement(of: $0, at: sender.location(in: self)) }
+    func updateInsertion(edge: CGFloat?) {
+        if let edge {
+            let nextFrame = CGRect(x: 0, y: max(0, min(bounds.height - 1, edge)), width: bounds.width, height: 1)
+            let ink = performWithTheme { Palette.textPrimary } // the theme's ink, not the system accent
+            let key = InsertionKey(isHidden: false, frame: nextFrame, color: ColorKey(ink))
+            guard appliedInsertionKey != key else { return }
+            appliedInsertionKey = key
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            insertion.backgroundColor = ink.cgColor
+            insertion.frame = nextFrame
+            insertion.isHidden = false
+            CATransaction.commit()
+            onUpdateInsertion?()
+            return
+        }
+        let hiddenKey = InsertionKey(isHidden: true, frame: .zero, color: nil)
+        guard appliedInsertionKey != hiddenKey else { return }
+        appliedInsertionKey = hiddenKey
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         insertion.isHidden = true
+        CATransaction.commit()
+        onUpdateInsertion?()
+    }
+
+    @objc private func reorder(_ sender: NSPanGestureRecognizer) {
+        let place = source.flatMap { placement(of: $0, at: sender.location(in: self)) }
         switch sender.state {
         case .began, .changed:
-            if let place {
-                insertion.backgroundColor = performWithTheme { Palette.textPrimary }.cgColor // the theme's ink, not the system accent
-                insertion.frame = CGRect(x: 0, y: max(0, min(bounds.height - 1, place.edge)), width: bounds.width, height: 1)
-                insertion.isHidden = false
-            }
+            updateInsertion(edge: place?.edge)
         case .ended:
+            updateInsertion(edge: nil)
             if let place, let key = source?.node.string("reorderKey") {
                 send("move", ["id": .string(key), "index": .number(Double(place.index))])
             }
             source = nil
         default:
+            updateInsertion(edge: nil)
             source = nil
         }
     }
