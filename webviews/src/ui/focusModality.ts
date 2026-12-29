@@ -26,6 +26,8 @@
 // Cost: three listeners per page, each a compare and at most one attribute write. The pointer-move
 // listener is attached only while the ring is earned, so moving the mouse costs nothing otherwise.
 
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
 /** The root attribute: `keyboard` while a navigation key earned the ring, `pointer` otherwise. */
 export const FOCUS_MODALITY_ATTRIBUTE = "data-focus-modality";
 
@@ -181,10 +183,14 @@ export function installFocusModality(doc: Document = document): () => void {
       navigationKeyAt = now();
       const token = (keyToken += 1);
       cancelFrames();
-      if (view.requestAnimationFrame) {
+      if (!isPageHidden(doc) && view.requestAnimationFrame) {
         frame1 = view.requestAnimationFrame(() => {
           frame1 = undefined;
           if (token !== keyToken) return;
+          if (isPageHidden(doc)) {
+            navigationKeyAt = Number.NEGATIVE_INFINITY;
+            return;
+          }
           frame2 = view.requestAnimationFrame(() => {
             frame2 = undefined;
             if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
@@ -214,9 +220,13 @@ export function installFocusModality(doc: Document = document): () => void {
   view.addEventListener("pointerdown", clear, true);
   view.addEventListener("wheel", clear, { capture: true, passive: true });
   view.addEventListener("blur", clear);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clear();
+  }, doc);
   return () => {
     keyToken += 1;
     cancelFrames();
+    stopVisibility();
     view.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("focusin", onFocusIn, true);
     view.removeEventListener("pointerdown", clear, true);
