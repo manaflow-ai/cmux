@@ -39,15 +39,25 @@ export const TRANSCRIPT_LOOKS = data.looks as unknown as readonly TranscriptLook
 export const DEFAULT_TRANSCRIPT_LOOK = "cmux";
 export const DEFAULT_RESOLVED_TRANSCRIPT_LOOK: ResolvedTranscriptLook = { look: DEFAULT_TRANSCRIPT_LOOK, tokens: {} };
 
-const SPECS = new Map(TRANSCRIPT_TOKENS.map((spec) => [spec.name, spec]));
-const LOOKS = new Map(TRANSCRIPT_LOOKS.map((look) => [look.name, look]));
+const SPECS = new Map<string, TranscriptTokenSpec>();
+const CHOICE_SETS = new Map<string, ReadonlySet<string>>();
+for (let i = 0; i < TRANSCRIPT_TOKENS.length; i += 1) {
+  const spec = TRANSCRIPT_TOKENS[i]!;
+  SPECS.set(spec.name, spec);
+  if (spec.kind === "choice") CHOICE_SETS.set(spec.name, new Set(spec.choices));
+}
+const LOOKS = new Map<string, TranscriptLookSpec>();
+for (let i = 0; i < TRANSCRIPT_LOOKS.length; i += 1) {
+  const look = TRANSCRIPT_LOOKS[i]!;
+  LOOKS.set(look.name, look);
+}
 
 /// `value` when it is valid for token `name` (one of its choices, or a finite number in its range),
 /// else undefined: an unknown token, a wrong type or an out-of-range number is dropped, never clamped.
 export function validTokenValue(name: string, value: unknown): TranscriptTokenValue | undefined {
   const spec = SPECS.get(name);
   if (!spec) return undefined;
-  if (spec.kind === "choice") return typeof value === "string" && spec.choices.includes(value) ? value : undefined;
+  if (spec.kind === "choice") return typeof value === "string" && CHOICE_SETS.get(name)!.has(value) ? value : undefined;
   return typeof value === "number" && Number.isFinite(value) && value >= spec.min && value <= spec.max
     ? value
     : undefined;
@@ -59,17 +69,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /// The host's `display` map (anything else: the cmux look). Per token: the override if valid, else
 /// the look's value, else nothing.
 export function resolveTranscriptLook(raw: unknown): ResolvedTranscriptLook {
-  const values = isRecord(raw) ? raw : {};
-  const name = values[TRANSCRIPT_LOOK_KEY];
+  if (!isRecord(raw)) return DEFAULT_RESOLVED_TRANSCRIPT_LOOK;
+  const name = raw[TRANSCRIPT_LOOK_KEY];
+  const rawOverrides = raw[TRANSCRIPT_TOKENS_KEY];
+  if (name === undefined && !isRecord(rawOverrides)) return DEFAULT_RESOLVED_TRANSCRIPT_LOOK;
   const look = (typeof name === "string" && LOOKS.get(name)) || LOOKS.get(DEFAULT_TRANSCRIPT_LOOK)!;
-  const overrides = isRecord(values[TRANSCRIPT_TOKENS_KEY])
-    ? (values[TRANSCRIPT_TOKENS_KEY] as Record<string, unknown>)
-    : {};
+  const overrides = isRecord(rawOverrides) ? rawOverrides : undefined;
   const tokens: TranscriptTokens = {};
-  for (const spec of TRANSCRIPT_TOKENS) {
+  for (let i = 0; i < TRANSCRIPT_TOKENS.length; i += 1) {
+    const tokenName = TRANSCRIPT_TOKENS[i]!.name;
     const value =
-      validTokenValue(spec.name, overrides[spec.name]) ?? validTokenValue(spec.name, look.tokens[spec.name]);
-    if (value !== undefined) tokens[spec.name] = value;
+      (overrides ? validTokenValue(tokenName, overrides[tokenName]) : undefined) ??
+      validTokenValue(tokenName, look.tokens[tokenName]);
+    if (value !== undefined) tokens[tokenName] = value;
   }
   return { look: look.name, tokens };
 }

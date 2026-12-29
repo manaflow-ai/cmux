@@ -135,7 +135,7 @@ fn display_name(model: &Model) -> String {
 
 /// "Opus 5.5 · 1M context" for `[1m]`; another suffix shows as the harness wrote it.
 fn variant_title(base: &str, id: &str, strings: &Strings) -> String {
-    let start = id.rfind('[').map_or(0, |open| open + 1);
+    let start = id.rfind('[').map_or(0, |open| open.saturating_add(1));
     let mut suffix: String = id.get(start..).unwrap_or_default().to_owned();
     suffix.pop();
     let suffix = suffix.to_lowercase();

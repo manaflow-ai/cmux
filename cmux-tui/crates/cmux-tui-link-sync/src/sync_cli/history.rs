@@ -38,7 +38,7 @@
 //! is not touched: the next push sends what the restore put back.
 
 use cmux_tui_util::sort::SliceSortErased as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -157,8 +157,15 @@ fn make_dir(path: &Path) -> anyhow::Result<()> {
         .with_context(|| format!("cannot make {}", path.display()))
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(HEX_LOWER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'));
+        out.push(HEX_LOWER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0'));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Keeps the file at `relative` under `root` (read through folder handles,
@@ -291,9 +298,6 @@ pub(super) fn paths_of(manifest: &Manifest) -> BTreeMap<String, Held> {
 
 /// The git state of the working copy at `local` now; None outside git.
 pub(super) fn git_now(local: &Path) -> Option<GitAt> {
-    if !matches!(GitDirs::of(local), Ok(Some(_))) {
-        return None;
-    }
     let dirs = GitDirs::of(local).ok().flatten()?;
     let base = git_back::base_of(local).ok()?;
     let index = keep_file(&dirs.own.join("index"));
@@ -313,8 +317,7 @@ fn read_dir_snapshots(dir: &Path) -> anyhow::Result<Vec<Snapshot>> {
     };
     let mut snapshots = Vec::new();
     for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".json") {
+        if !entry.file_name().as_encoded_bytes().ends_with(b".json") {
             continue;
         }
         let Ok(bytes) = std::fs::read(entry.path()) else { continue };
@@ -326,9 +329,51 @@ fn read_dir_snapshots(dir: &Path) -> anyhow::Result<Vec<Snapshot>> {
     Ok(snapshots)
 }
 
+fn parse_seq_filename(name: &std::ffi::OsStr) -> Option<u64> {
+    let stem = name.to_str()?.strip_suffix(".json")?;
+    if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    stem.parse::<u64>().ok()
+}
+
+fn read_newest_snapshot(dir: &Path) -> anyhow::Result<Option<Snapshot>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("cannot read {}", dir.display())),
+    };
+    let mut best: Option<(u64, PathBuf)> = None;
+    let mut has_non_seq = false;
+    for entry in entries.filter_map(Result::ok) {
+        let fname = entry.file_name();
+        if !fname.as_encoded_bytes().ends_with(b".json") {
+            continue;
+        }
+        if let Some(seq) = parse_seq_filename(&fname) {
+            if best.as_ref().is_none_or(|(top, _)| seq > *top) {
+                best = Some((seq, entry.path()));
+            }
+        } else {
+            has_non_seq = true;
+            break;
+        }
+    }
+    if !has_non_seq
+        && let Some((seq, path)) = best
+        && let Ok(bytes) = std::fs::read(&path)
+        && let Ok(snapshot) = serde_json::from_slice::<Snapshot>(&bytes)
+        && snapshot.seq == seq
+    {
+        return Ok(Some(snapshot));
+    }
+    Ok(read_dir_snapshots(dir)?.pop())
+}
+
 /// The newest snapshot of `local` synced to `remote_root`.
 pub(super) fn newest(local: &Path, remote_root: &str) -> Option<Snapshot> {
-    list(local, remote_root).ok().and_then(|mut all| all.pop())
+    let dir = history_dir(local, remote_root).ok()?;
+    read_newest_snapshot(&dir).ok().flatten()
 }
 
 /// What a sync changed here: its paths, and whether it moved git.
@@ -435,8 +480,8 @@ fn sweep_blobs() {
     for prefix in prefixes.filter_map(Result::ok) {
         let Ok(blobs) = std::fs::read_dir(prefix.path()) else { continue };
         for blob in blobs.filter_map(Result::ok) {
-            let name = blob.file_name().to_string_lossy().into_owned();
-            if named.contains(&name) {
+            let fname = blob.file_name();
+            if fname.to_str().is_some_and(|name| named.contains(name)) {
                 continue;
             }
             let old = blob
@@ -509,20 +554,70 @@ fn refused(code: &'static str, error: String, paths: Vec<String>) -> anyhow::Err
 /// What putting `target` back changes, out of `all` (oldest first, ending
 /// with the newest): the paths that differ between it and the newest that a
 /// sync after it changed here, and whether a sync after it moved git.
-fn plan(all: &[Snapshot], target: &Snapshot) -> (Vec<String>, bool) {
-    let Some(newest) = all.last() else { return (Vec::new(), false) };
-    let since: Vec<&Snapshot> = all.iter().filter(|snapshot| snapshot.seq > target.seq).collect();
-    let touched: BTreeSet<&String> = since.iter().flat_map(|snapshot| &snapshot.touched).collect();
-    let changing = touched
-        .into_iter()
-        .filter(|relative| newest.paths.get(*relative) != target.paths.get(*relative))
-        .cloned()
-        .collect();
-    let git = since.iter().any(|snapshot| snapshot.moved_git)
+fn since_slice<'a>(all: &'a [Snapshot], target_seq: u64) -> &'a [Snapshot] {
+    let start = all.partition_point(|snapshot| snapshot.seq <= target_seq);
+    all.get(start..).unwrap_or(&[])
+}
+
+fn git_differs(since: &[Snapshot], newest: &Snapshot, target: &Snapshot) -> bool {
+    since.iter().any(|snapshot| snapshot.moved_git)
         && match (&newest.git, &target.git) {
             (Some(now), Some(then)) => !now.same(then),
             _ => false,
-        };
+        }
+}
+
+fn has_changes(all: &[Snapshot], newest: &Snapshot, target: &Snapshot) -> bool {
+    let since = since_slice(all, target.seq);
+    if git_differs(since, newest, target) {
+        return true;
+    }
+    if since.len() <= 1 {
+        return since
+            .iter()
+            .flat_map(|snapshot| &snapshot.touched)
+            .any(|relative| newest.paths.get(relative) != target.paths.get(relative));
+    }
+    let mut seen: HashSet<&str> = HashSet::new();
+    for snapshot in since {
+        for relative in &snapshot.touched {
+            if seen.insert(relative.as_str())
+                && newest.paths.get(relative) != target.paths.get(relative)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn plan(all: &[Snapshot], target: &Snapshot) -> (Vec<String>, bool) {
+    let Some(newest) = all.last() else { return (Vec::new(), false) };
+    let since = since_slice(all, target.seq);
+    let mut changing = Vec::new();
+    if since.len() <= 1 {
+        // Each snapshot's `touched` is already a sorted, deduplicated BTreeSet.
+        for snapshot in since {
+            for relative in &snapshot.touched {
+                if newest.paths.get(relative) != target.paths.get(relative) {
+                    changing.push(relative.clone());
+                }
+            }
+        }
+    } else {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for snapshot in since {
+            for relative in &snapshot.touched {
+                if seen.insert(relative.as_str())
+                    && newest.paths.get(relative) != target.paths.get(relative)
+                {
+                    changing.push(relative.clone());
+                }
+            }
+        }
+        changing.sort_unstable();
+    }
+    let git = git_differs(since, newest, target);
     (changing, git)
 }
 
@@ -542,10 +637,7 @@ fn target<'a>(all: &'a [Snapshot], which: &Which) -> anyhow::Result<&'a Snapshot
                 .rev()
                 .filter(|snapshot| snapshot.seq < from && snapshot.action != "restore")
                 .filter(|snapshot| !snapshot.same_state(newest))
-                .find(|snapshot| {
-                    let (changing, git) = plan(all, snapshot);
-                    !changing.is_empty() || git
-                })
+                .find(|snapshot| has_changes(all, newest, snapshot))
                 .ok_or_else(|| {
                     refused(
                         "sync_no_snapshot",
@@ -570,16 +662,19 @@ pub(super) fn restore(local: &Path, remote_root: &str, which: &Which) -> anyhow:
             Vec::new(),
         ));
     }
-    let newest = all.last().context("no snapshot")?.clone();
-    let target = target(&all, which)?.clone();
+    let newest = all.last().context("no snapshot")?;
+    let target = target(&all, which)?;
     let root = Dir::open(&local)?;
 
     // The paths a sync since changed that differ, each here still as the
     // newest snapshot says.
-    let (changing, git_changing) = plan(&all, &target);
+    let (changing, git_changing) = plan(&all, target);
     let mut changed_here = Vec::new();
     for relative in &changing {
-        if held_here(&root, relative)? != Ok(newest.paths.get(relative).cloned()) {
+        if !matches!(
+            held_here(&root, relative)?,
+            Ok(ref found) if found.as_ref() == newest.paths.get(relative)
+        ) {
             changed_here.push(relative.clone());
         }
     }
@@ -612,7 +707,7 @@ pub(super) fn restore(local: &Path, remote_root: &str, which: &Which) -> anyhow:
     let git = GitDirs::of(&local)?;
     let staging = super::pull::Staging::make(git.as_ref().map_or(&local, |dirs| &dirs.own))?;
     let mut transaction = Transaction::new(&local, &staging.0)?;
-    let applied = apply(&mut transaction, &staging, &changing, &newest, &target);
+    let applied = apply(&mut transaction, &staging, &changing, newest, target);
     let (written, deleted) = match applied {
         Ok(counts) => counts,
         Err(error) => return Err(rolled_back(transaction, &staging, error)),
@@ -639,7 +734,7 @@ pub(super) fn restore(local: &Path, remote_root: &str, which: &Which) -> anyhow:
         paths,
         git_after,
         Some(target.seq),
-        Changed { paths: changing.iter().cloned().collect(), git: git_moved },
+        Changed { paths: changing.into_iter().collect(), git: git_moved },
     )?;
     Ok(json!({
         "ok": true,
@@ -857,3 +952,7 @@ pub(super) fn on_top(
     }
     paths
 }
+
+#[cfg(test)]
+#[path = "history_perf_tests.rs"]
+mod history_perf_tests;

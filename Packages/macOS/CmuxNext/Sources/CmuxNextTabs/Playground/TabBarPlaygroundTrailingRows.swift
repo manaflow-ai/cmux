@@ -1,12 +1,24 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
+import QuartzCore
 
 /// DEV and NIGHTLY (the Debug menu): a browser pane's top: the real tab strip with a trailing group (+, ⌄, ⋮) above a browser
 /// toolbar row (Back, Reload, an address field, Extensions, DevTools, ⋮), laid out by a
 /// ``TabBarPlaygroundTrailingSpec``. A faint line marks each row's last control center, so a gallery
 /// shows whether the two ⋮ share one column.
 final class TabBarPlaygroundTrailingRows: NSView, TabBarPlaygroundRow {
+    struct LayoutKey: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let barHeight: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let space4: CGFloat
+        let paneChromeInset: CGFloat
+        let smallIconSize: CGFloat
+    }
+
     private let spec: TabBarPlaygroundTrailingSpec
     private let strip: TabStripView
     private let tabBarButtons: [TitlebarBandButton]
@@ -14,6 +26,7 @@ final class TabBarPlaygroundTrailingRows: NSView, TabBarPlaygroundRow {
     private let navigation: [TitlebarBandButton]
     private let address = NSView()
     private let guide = CALayer()
+    private(set) var cachedLayoutKey: LayoutKey?
 
     init(spec: TabBarPlaygroundTrailingSpec, strip: TabStripView) {
         self.spec = spec
@@ -62,7 +75,10 @@ final class TabBarPlaygroundTrailingRows: NSView, TabBarPlaygroundRow {
         performWithTheme {
             address.layer?.backgroundColor = Palette.secondarySelectionFill.cgColor
             guide.backgroundColor = NSColor.systemPink.withAlphaComponent(0.35).cgColor
-            for button in tabBarButtons + toolbarButtons + navigation { button.contentTintColor = Palette.textSecondary }
+            let tint = Palette.textSecondary
+            for button in tabBarButtons where button.contentTintColor != tint { button.contentTintColor = tint }
+            for button in toolbarButtons where button.contentTintColor != tint { button.contentTintColor = tint }
+            for button in navigation where button.contentTintColor != tint { button.contentTintColor = tint }
         }
     }
 
@@ -70,36 +86,60 @@ final class TabBarPlaygroundTrailingRows: NSView, TabBarPlaygroundRow {
         super.layout()
         let width = bounds.width
         let barHeight = TabStripView.preferredHeight
+        let key = LayoutKey(
+            width: width,
+            height: bounds.height,
+            barHeight: barHeight,
+            space1: Metrics.space1,
+            space2: Metrics.space2,
+            space4: Metrics.space4,
+            paneChromeInset: Metrics.paneChromeInset,
+            smallIconSize: Metrics.smallIconSize
+        )
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
         // Tab bar: the trailing group from the column leftward, the strip in the rest.
         let side = spec.tabBarButtonSide
         let gap = Metrics.space1 / 2
         var x = width - spec.tabBarColumn + side / 2
         var tabBarColumns: [CGFloat] = []
+        if spec.sharesColumns { tabBarColumns.reserveCapacity(tabBarButtons.count) }
         for button in tabBarButtons.reversed() {
             let w = button.symbol == "chevron.down" ? Metrics.smallIconSize + Metrics.space2 : side
-            button.frame = NSRect(x: x - w, y: ((barHeight - side) / 2).rounded(), width: w, height: side)
-            tabBarColumns.append(button.frame.midX)
+            let frame = NSRect(x: x - w, y: ((barHeight - side) / 2).rounded(), width: w, height: side)
+            if button.frame != frame { button.frame = frame }
+            if spec.sharesColumns { tabBarColumns.append(frame.midX) }
             x -= w + gap
         }
-        strip.frame = NSRect(x: 0, y: 0, width: max(0, x - Metrics.space1), height: barHeight)
+        let stripFrame = NSRect(x: 0, y: 0, width: max(0, x - Metrics.space1), height: barHeight)
+        if strip.frame != stripFrame { strip.frame = stripFrame }
         // Toolbar: navigation, the address field, then the trailing buttons from the column leftward.
         let top = barHeight + Metrics.space2
         let button = spec.toolbarButtonSide
         var cursor = Metrics.paneChromeInset
         for item in navigation {
-            item.frame = NSRect(x: cursor, y: top, width: button, height: button)
+            let frame = NSRect(x: cursor, y: top, width: button, height: button)
+            if item.frame != frame { item.frame = frame }
             cursor += button + Metrics.space1
         }
         var trailing = width - spec.toolbarColumn + button / 2
         for (index, item) in toolbarButtons.reversed().enumerated() {
             let center = spec.sharesColumns && index < tabBarColumns.count ? tabBarColumns[index] : trailing - button / 2
-            item.frame = NSRect(x: center - button / 2, y: top, width: button, height: button)
-            trailing = item.frame.minX - Metrics.space1
+            let frame = NSRect(x: center - button / 2, y: top, width: button, height: button)
+            if item.frame != frame { item.frame = frame }
+            trailing = frame.minX - Metrics.space1
         }
-        address.frame = NSRect(x: cursor + Metrics.space2, y: top + Metrics.space1, width: max(0, trailing - cursor - Metrics.space4),
-                               height: button - Metrics.space2)
+        let addressFrame = NSRect(x: cursor + Metrics.space2, y: top + Metrics.space1, width: max(0, trailing - cursor - Metrics.space4),
+                                  height: button - Metrics.space2)
+        if address.frame != addressFrame { address.frame = addressFrame }
         let column = (tabBarButtons.last?.frame.midX ?? toolbarButtons.last?.frame.midX ?? width).rounded()
-        guide.frame = CGRect(x: column, y: 0, width: 1, height: bounds.height)
+        let guideFrame = CGRect(x: column, y: 0, width: 1, height: bounds.height)
+        if guide.frame != guideFrame {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            guide.frame = guideFrame
+            CATransaction.commit()
+        }
     }
 
     @objc private func newTab() { strip.model.send(.newTab(after: strip.model.selectedID)) }

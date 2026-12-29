@@ -349,7 +349,7 @@ impl Machine {
             self.configure(None, identity, false);
             return;
         }
-        self.s.leasing += 1;
+        self.s.leasing = self.s.leasing.saturating_add(1);
         self.fx.push(Effect::Sync { expected_user_id: link.user_id.clone(), link });
     }
 
@@ -423,7 +423,7 @@ impl Machine {
         let Some(current) = self.s.last.clone().filter(|l| l.has_endpoint) else {
             return;
         };
-        self.s.leasing += 1;
+        self.s.leasing = self.s.leasing.saturating_add(1);
         self.fx.push(Effect::Renew {
             force_refresh: is_forced(&reason),
             reason,
@@ -462,9 +462,9 @@ impl Machine {
         self.s.forced_wait_ms = if self.s.forced_wait_ms == 0 {
             FIRST_RETRY_MS
         } else {
-            (self.s.forced_wait_ms * 2).min(MAX_RETRY_MS)
+            self.s.forced_wait_ms.saturating_mul(2).min(MAX_RETRY_MS)
         };
-        let rest_ms = self.s.forced_wait_ms - FIRST_RETRY_MS;
+        let rest_ms = self.s.forced_wait_ms.saturating_sub(FIRST_RETRY_MS);
         self.s.cooldown = Cooldown::Floor { rest_ms, proven: false };
         self.fx.push(Effect::ScheduleCooldown { after_ms: FIRST_RETRY_MS });
     }
@@ -505,7 +505,7 @@ impl Machine {
                     return;
                 }
                 let delay = self.s.retry_delay_ms;
-                self.s.retry_delay_ms = (delay * 2).min(MAX_RETRY_MS);
+                self.s.retry_delay_ms = delay.saturating_mul(2).min(MAX_RETRY_MS);
                 self.s.retry_reason = Some(reason.to_owned());
                 self.fx.push(Effect::ScheduleRetry { after_ms: delay });
             }

@@ -309,21 +309,17 @@ pub enum Decision {
     Refuse(String),
 }
 
-fn dollars(usd: f64) -> String {
-    format!("${usd:.2}")
-}
-
 fn cost_line(cost: Cost) -> String {
     if cost.usd_per_hour <= 0.0 {
         return "No added cost.".to_owned();
     }
     match cost.hours {
         Some(hours) => format!(
-            "{} per hour for {hours:.0} h, about {}.",
-            dollars(cost.usd_per_hour),
-            dollars(cost.expected_usd())
+            "${:.2} per hour for {hours:.0} h, about ${:.2}.",
+            cost.usd_per_hour,
+            cost.expected_usd()
         ),
-        None => format!("{} per hour while it runs.", dollars(cost.usd_per_hour)),
+        None => format!("${:.2} per hour while it runs.", cost.usd_per_hour),
     }
 }
 
@@ -334,11 +330,25 @@ fn who(caller: Caller) -> &'static str {
     }
 }
 
+fn concat2(a: &str, b: &str) -> String {
+    let mut out = String::with_capacity(a.len().saturating_add(b.len()));
+    out.push_str(a);
+    out.push_str(b);
+    out
+}
+
 fn card(request: &Request<'_>, why: String, buttons: Vec<Button>) -> Decision {
+    let mut title = String::with_capacity(
+        request.action.what.len().saturating_add(request.target.len()).saturating_add(2),
+    );
+    title.push_str(request.action.what);
+    title.push(' ');
+    title.push_str(request.target);
+    title.push('?');
     Decision::Ask(Card {
         action: request.action.id,
         class: request.action.class,
-        title: format!("{} {}?", request.action.what, request.target),
+        title,
         why,
         cost: cost_line(request.cost),
         buttons,
@@ -364,44 +374,46 @@ pub fn decide(request: &Request<'_>, policy: &Policy<'_>) -> Decision {
         Class::Money => money(request, policy),
         Class::Outside => {
             if policy.outside == OutsideSetting::Never {
-                return Decision::Refuse(format!(
-                    "{} is turned off: your settings keep agents inside your own machines.",
-                    request.action.what
+                return Decision::Refuse(concat2(
+                    request.action.what,
+                    " is turned off: your settings keep agents inside your own machines.",
                 ));
             }
             if granted(request, policy.grants) {
                 return Decision::Allow;
             }
-            let mut buttons = vec![Button::AllowOnce, Button::AlwaysThisChat];
-            if request.action.id != "mac-control" {
-                buttons.push(Button::AlwaysMe);
-            }
-            buttons.push(Button::Deny);
+            let buttons = if request.action.id != "mac-control" {
+                vec![Button::AllowOnce, Button::AlwaysThisChat, Button::AlwaysMe, Button::Deny]
+            } else {
+                vec![Button::AllowOnce, Button::AlwaysThisChat, Button::Deny]
+            };
             card(
                 request,
-                format!("{} wants to reach outside your own machines.", who(request.caller)),
+                concat2(who(request.caller), " wants to reach outside your own machines."),
                 buttons,
             )
         }
         Class::Destroy => card(
             request,
-            format!("{} asked for this. It cannot be undone.", who(request.caller)),
+            concat2(who(request.caller), " asked for this. It cannot be undone."),
             vec![Button::AllowOnce, Button::Deny],
         ),
     }
 }
 
 fn money(request: &Request<'_>, policy: &Policy<'_>) -> Decision {
-    let once = vec![Button::AllowOnce, Button::Deny];
     if policy.money == MoneySetting::Never {
-        return Decision::Refuse(format!(
-            "{} is turned off: your settings do not let agents create or resize machines.",
-            request.action.what
+        return Decision::Refuse(concat2(
+            request.action.what,
+            " is turned off: your settings do not let agents create or resize machines.",
         ));
     }
     if policy.money == MoneySetting::Ask || policy.mode == ChatMode::AskEverything {
-        let why = format!("{} wants to do this, and this chat asks first.", who(request.caller));
-        return card(request, why, once);
+        return card(
+            request,
+            concat2(who(request.caller), " wants to do this, and this chat asks first."),
+            vec![Button::AllowOnce, Button::Deny],
+        );
     }
     let budget = policy.budget;
     let after = budget.spent_usd + request.cost.expected_usd();
@@ -409,10 +421,10 @@ fn money(request: &Request<'_>, policy: &Policy<'_>) -> Decision {
         return card(
             request,
             format!(
-                "{} stopped here: this would pass your Cloud budget of {} for the month ({} used).",
+                "{} stopped here: this would pass your Cloud budget of ${:.2} for the month (${:.2} used).",
                 who(request.caller),
-                dollars(budget.month_usd),
-                dollars(budget.spent_usd)
+                budget.month_usd,
+                budget.spent_usd
             ),
             vec![Button::AllowOnce, Button::RaiseBudget, Button::Deny],
         );
@@ -421,11 +433,11 @@ fn money(request: &Request<'_>, policy: &Policy<'_>) -> Decision {
         return card(
             request,
             format!(
-                "{} wants a size past what one action may add without asking ({} per hour).",
+                "{} wants a size past what one action may add without asking (${:.2} per hour).",
                 who(request.caller),
-                dollars(budget.action_usd_per_hour)
+                budget.action_usd_per_hour
             ),
-            once,
+            vec![Button::AllowOnce, Button::Deny],
         );
     }
     Decision::Allow
