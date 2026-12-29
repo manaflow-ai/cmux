@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct SidebarHeaderFastPathTests {
     @Test func folderHeaderDeduplicatesConfigureAndLayoutWithoutSpuriousDisplay() {
-        let row = FolderHeaderRowView(key: .folderHeader("src/ui"))
+        let row = FolderHeaderRowView(key: .folder(.pinned, "src/ui"))
         row.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
         row.configure(folder: "src/ui")
         row.layoutSubtreeIfNeeded()
