@@ -10,6 +10,7 @@
 //   - the page's own writes to the transcript's offset during the input (an anchor or follow
 //     correction while the reader scrolls, which can jolt a native scroll) and the largest move.
 // The watch ends itself after MAX_MS, so a bench that never stops it leaves nothing running.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { acpmuxPerf, frameStats, median, round2, summary } from "./perf";
 import { isWheelNotch } from "./wheelGlide";
 
@@ -40,6 +41,8 @@ export function tickWatch(options: { stop?: boolean; nominal_ms?: number } = {})
   finish();
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
   if (!scroller) return { error: "no transcript" };
+  const doc = scroller.ownerDocument;
+  if (isPageHidden(doc)) return { error: "page hidden" };
   acpmuxPerf.enable();
   acpmuxPerf.resetFrames();
   const offset = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
@@ -95,14 +98,24 @@ export function tickWatch(options: { stop?: boolean; nominal_ms?: number } = {})
     }
     frame = requestAnimationFrame(tick);
   };
-  frame = requestAnimationFrame(tick);
+  let stopVisibility = () => {};
   current.stop = () => {
+    stopVisibility();
+    stopVisibility = () => {};
     cancelAnimationFrame(frame);
     channel.port1.close();
     scroller.removeEventListener("wheel", onWheel, { capture: true });
     delete (scroller as unknown as Record<string, unknown>).scrollTop;
   };
   watch = current;
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden && watch === current) finish();
+  }, doc);
+  if (isPageHidden(doc)) {
+    finish();
+    return { error: "page hidden" };
+  }
+  frame = requestAnimationFrame(tick);
   return { started: true };
 }
 
