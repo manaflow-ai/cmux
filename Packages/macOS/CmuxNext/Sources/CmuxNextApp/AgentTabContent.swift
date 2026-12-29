@@ -45,7 +45,7 @@ struct AgentTabContent {
             // A quote from the file's viewer comes back to this chat (viewer-comments-DESIGN.md).
             pane.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
             if target == .tab {
-                let tab = pane.services.locateTab(chat, onMachine: machine)?.0 ?? pane.selectedTab
+                guard let tab = pane.services.locateTab(chat, onMachine: machine)?.0 else { return false }
                 switch pane.services.machines.toolMachine(for: tab, listedOn: pane.daemon, tabs: pane.services.agentTabs) {
                 case .local: return pane.services.linkOpener.openFile(url, from: pane)
                 case .remote(let daemon): return pane.services.linkOpener.openFile(url, on: daemon, from: pane, at: line.map { FilePosition(line: $0) }, noFollow: true)

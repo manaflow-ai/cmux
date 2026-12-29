@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextDaemon
 
 /// A new terminal opened from a tab that shows another machine's terminal
@@ -32,10 +33,13 @@ extension RemoteTerminalService {
         case .local: return false
         case .unresolvedRemote: services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true
         case .remote(let machine):
-            let run: (ActionWorkFailure?) -> Bool = { if let f = $0 { self.services.registry.refuse(failure: f); return false }; return true }
+            var abort: (@MainActor () -> Void)?
+            let run: @MainActor (ActionWorkFailure?) -> Bool = { if let f = $0 { self.services.registry.refuse(failure: f); return false }; return true }
             _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, focusing: .content, split: { target, dir, done in
                 run(self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, finished: { done($0) }))
-            }) { target, placed in run(self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed)) }
+            }, onFail: { abort = $0 }) { target, placed in
+                let cancel = abort; return run(self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed, finished: { if $0 == nil { cancel?() } }))
+            }
             return true
         }
     }
