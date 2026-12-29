@@ -398,31 +398,34 @@ export function DrillList<T>(props: DrillListProps<T>) {
         const { start } = places[place]!;
         const rest = windowed ? (section.items.length - (segments.at(-1)?.end ?? 0)) * rowPitch : 0;
         // One flat keyed array: a row that moves between segments keeps its element.
-        const items = [
-          ...segments.flatMap((segment, at) => [
-            segment.before > 0 && <div key={`\0space-${at}`} aria-hidden="true" style={{ height: segment.before }} />,
-            ...section.items.slice(segment.start, segment.end).map((item, step) => {
-              const index = start + segment.start + step;
-              return (
-                <DrillRow
-                  key={getKey(item)}
-                  item={item}
-                  index={index}
-                  id={optionId(index)}
-                  className={rowClassName}
-                  selected={index === current}
-                  setSize={windowed ? total : undefined}
-                  renderItem={renderItem}
-                  itemAttributes={itemAttributes}
-                  onPress={pressRow}
-                  onHover={hoverRow}
-                  onActivate={activateRow}
-                />
-              );
-            }),
-          ]),
-          rest > 0 && <div key="\0space-rest" aria-hidden="true" style={{ height: rest }} />,
-        ];
+        const items: ReactNode[] = [];
+        for (let at = 0; at < segments.length; at += 1) {
+          const segment = segments[at]!;
+          if (segment.before > 0) {
+            items.push(<div key={`\0space-${at}`} aria-hidden="true" style={{ height: segment.before }} />);
+          }
+          for (let offset = segment.start; offset < segment.end; offset += 1) {
+            const item = section.items[offset]!;
+            const index = start + offset;
+            items.push(
+              <DrillRow
+                key={getKey(item)}
+                item={item}
+                index={index}
+                id={optionId(index)}
+                className={rowClassName}
+                selected={index === current}
+                setSize={windowed ? total : undefined}
+                renderItem={renderItem}
+                itemAttributes={itemAttributes}
+                onPress={pressRow}
+                onHover={hoverRow}
+                onActivate={activateRow}
+              />,
+            );
+          }
+        }
+        if (rest > 0) items.push(<div key="\0space-rest" aria-hidden="true" style={{ height: rest }} />);
         if (!section.label) return items;
         const labelId = `${id}-section-${section.id}`;
         return (

@@ -67,22 +67,28 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
     const seenSingle = new Set<ElementResizeListener>();
     const batchEntries = new Map<BatchResizeListener, ResizeObserverEntry[]>();
 
+    const recordOne = (set: Set<ListenerRecord>, rec: ListenerRecord, entry: ResizeObserverEntry | undefined) => {
+      if (rec.kind === "single") {
+        if (seenSingle.has(rec.fn)) return;
+        seenSingle.add(rec.fn);
+        singleCalls.push({ set, rec, entry });
+      } else {
+        let list = batchEntries.get(rec.fn);
+        if (!list) {
+          list = [];
+          batchEntries.set(rec.fn, list);
+        }
+        if (entry) list.push(entry);
+      }
+    };
+
     const collect = (set: Set<ListenerRecord> | undefined, entry: ResizeObserverEntry | undefined) => {
       if (!set || set.size === 0) return;
-      for (const rec of Array.from(set)) {
-        if (rec.kind === "single") {
-          if (seenSingle.has(rec.fn)) continue;
-          seenSingle.add(rec.fn);
-          singleCalls.push({ set, rec, entry });
-        } else {
-          let list = batchEntries.get(rec.fn);
-          if (!list) {
-            list = [];
-            batchEntries.set(rec.fn, list);
-          }
-          if (entry) list.push(entry);
-        }
+      if (set.size === 1) {
+        recordOne(set, set.values().next().value!, entry);
+        return;
       }
+      for (const rec of Array.from(set)) recordOne(set, rec, entry);
     };
 
     if (!entries || entries.length === 0) {

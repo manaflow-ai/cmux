@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   createContext,
@@ -791,18 +792,26 @@ function LazyStackChildren({
     () => (scroll.host ? (origin?.current ?? null) : (scroller ?? null)),
     [scroll.host, origin, scroller],
   );
-  const measureMargin = useCallback(() => {
-    const element = stack.current;
-    const viewport = frame();
-    if (!windowed || !element || !viewport) return;
-    const next = scroll.host
-      ? element.getBoundingClientRect().top - viewport.getBoundingClientRect().top
-      : element.getBoundingClientRect().top -
-        viewport.getBoundingClientRect().top +
-        viewport.scrollTop -
-        viewport.clientTop;
+  const readMargin = useCallback(
+    (fromObserver = false): number | undefined => {
+      const element = stack.current;
+      const viewport = frame();
+      if (!windowed || !element || !viewport) return undefined;
+      const viewRect = viewport.getBoundingClientRect();
+      if (fromObserver && viewRect.width <= 0 && viewRect.height <= 0) return undefined;
+      return scroll.host
+        ? element.getBoundingClientRect().top - viewRect.top
+        : element.getBoundingClientRect().top - viewRect.top + viewport.scrollTop - viewport.clientTop;
+    },
+    [windowed, stack, frame, scroll.host],
+  );
+  const applyMargin = useCallback((next: number | undefined) => {
+    if (next === undefined) return;
     setMargin((previous) => (previous === next ? previous : next));
-  }, [windowed, stack, frame, scroll.host]);
+  }, []);
+  const measureMargin = useCallback(() => {
+    applyMargin(readMargin(false));
+  }, [applyMargin, readMargin]);
   useLayoutEffect(measureMargin);
 
   const indexOf = useMemo(() => new Map(items.map((id, index) => [id, index])), [items]);
@@ -924,19 +933,46 @@ function LazyStackChildren({
   useLayoutEffect(() => {
     const viewport = frame();
     if (!windowed || !viewport) return;
+    const doc = viewport.ownerDocument;
     const targets: Element[] = [];
     for (let element: HTMLElement | null = stack.current; element; element = element.parentElement) {
       targets.push(element);
       if (element === viewport) break;
     }
-    return observeElementsResize(targets, () => {
-      measureMargin();
+    let pending = false;
+    const measureAndApply = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      pending = false;
+      const nextMargin = readMargin(true);
+      const resizes: { index: number; height: number }[] = [];
       for (const wrapper of wrappers.current) {
         if (!wrapper.isConnected) wrappers.current.delete(wrapper);
-        else virtualizer.resizeItem(Number(wrapper.dataset.index), childHeight(wrapper, gap));
+        else resizes.push({ index: Number(wrapper.dataset.index), height: childHeight(wrapper, gap) });
       }
-    });
-  }, [windowed, frame, measureMargin, stack, virtualizer, gap]);
+      if (nextMargin === undefined && resizes.length === 0) return undefined;
+      return () => {
+        applyMargin(nextMargin);
+        for (let i = 0; i < resizes.length; i += 1) {
+          const { index, height } = resizes[i]!;
+          virtualizer.resizeItem(index, height);
+        }
+      };
+    };
+    const stopResize = observeElementsResize(targets, () => measureAndApply());
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        const apply = measureAndApply();
+        apply?.();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
+  }, [windowed, frame, readMargin, applyMargin, stack, virtualizer, gap]);
   const measure = useCallback(
     (element: HTMLElement | null) => {
       const type = element?.dataset.appType;

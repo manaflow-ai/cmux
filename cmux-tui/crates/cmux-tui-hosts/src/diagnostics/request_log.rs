@@ -104,7 +104,7 @@ enum End {
 /// One request, from its line's arrival to its end.
 struct Data {
     /// The connection's open flag (`MessageWriter::open`): its identity, and whether it is closed.
-    connection: Arc<AtomicBool>,
+    connection: Option<Arc<AtomicBool>>,
     client: u64,
     client_name: Option<Label>,
     client_kind: Option<Label>,
@@ -141,7 +141,7 @@ impl Scope {
     fn end(&mut self, end: End) {
         let Some(mut data) = self.data.take() else { return };
         let now = Instant::now();
-        let open = data.connection.load(Ordering::Acquire);
+        let open = data.connection.as_ref().is_some_and(|c| c.load(Ordering::Acquire));
         let failed = data.error.is_some();
         let verdict = if failed { ("error", true) } else { ("ok", false) };
         let (outcome, always) = match end {
@@ -160,6 +160,7 @@ impl Scope {
         };
         data.total = now.saturating_duration_since(data.arrived);
         if !always && data.total <= SLOW_REQUEST_THRESHOLD {
+            recycle_data(data);
             return;
         }
         data.outcome = outcome;
@@ -181,8 +182,63 @@ impl Drop for Scope {
     }
 }
 
+const MAX_RECYCLED_DATA: usize = 8;
+
+struct RecycledPool {
+    slots: [Option<Box<Data>>; MAX_RECYCLED_DATA],
+    len: usize,
+}
+
+impl RecycledPool {
+    const fn new() -> Self {
+        Self { slots: [const { None }; MAX_RECYCLED_DATA], len: 0 }
+    }
+
+    #[inline]
+    fn push(&mut self, data: Box<Data>) {
+        if let Some(slot) = self.slots.get_mut(self.len) {
+            *slot = Some(data);
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Box<Data>> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        self.slots.get_mut(self.len).and_then(Option::take)
+    }
+}
+
+/// Process-wide pool so writer threads (`mux-line-out`, `mux-ws-out`) that finish a
+/// request return its `Box<Data>` for the reader thread's next `begin`.
+static RECYCLED_DATA: parking_lot::Mutex<RecycledPool> =
+    parking_lot::Mutex::new(RecycledPool::new());
+
 thread_local! {
     static CURRENT: RefCell<Option<Scope>> = const { RefCell::new(None) };
+}
+
+#[inline]
+fn recycle_data(mut data: Box<Data>) {
+    data.connection = None;
+    if let Some(mut pool) = RECYCLED_DATA.try_lock() {
+        pool.push(data);
+    }
+}
+
+#[inline]
+fn alloc_data(data: Data) -> Box<Data> {
+    let reused = RECYCLED_DATA.try_lock().and_then(|mut pool| pool.pop());
+    match reused {
+        Some(mut boxed) => {
+            *boxed = data;
+            boxed
+        }
+        None => Box::new(data),
+    }
 }
 
 fn take_current() -> Option<Scope> {
@@ -343,7 +399,8 @@ pub fn reply_mark(connection: &Arc<AtomicBool>, reply_bytes: usize) -> Option<Re
             let mut current = current.try_borrow_mut().ok()?;
             let own =
                 current.as_ref().and_then(|scope| scope.data.as_deref()).is_some_and(|data| {
-                    data.reply_follows && Arc::ptr_eq(&data.connection, connection)
+                    data.reply_follows
+                        && data.connection.as_ref().is_some_and(|c| Arc::ptr_eq(c, connection))
                 });
             if own { current.take() } else { None }
         })
@@ -486,8 +543,8 @@ impl RequestLog {
         let now = Instant::now();
         install(Some(Scope {
             log: self.clone(),
-            data: Some(Box::new(Data {
-                connection: connection.clone(),
+            data: Some(alloc_data(Data {
+                connection: Some(connection.clone()),
                 client,
                 client_name: labels.0,
                 client_kind: labels.1,

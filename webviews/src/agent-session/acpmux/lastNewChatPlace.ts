@@ -8,7 +8,7 @@
 /// from a folder's history or an automation's run mode never is. Sandboxed is a one-off run, never
 /// a place, so it leaves what is kept as it was. Auto (autoWhereModel.ts) is kept as itself: the next
 /// new chat is Auto too, and its Send asks where.
-import type { RunLocation } from "./runLocationDefault";
+import { runLocationPeer, type RunLocation } from "./runLocationDefault";
 
 export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
 
@@ -105,7 +105,9 @@ export function pickedStartMachine(
   peerConnected?: Readonly<Record<string, boolean>>,
   defaultMachine?: string | null,
 ): string | undefined {
-  const effective = place ?? defaultMachinePlace(defaultMachine, peers);
+  const folderPeer = runLocationPeer(runDefault);
+  const effective =
+    place ?? (folderPeer ? { kind: "machine" as const, peer: folderPeer } : defaultMachinePlace(defaultMachine, peers));
   if (effective?.kind !== "machine" || runDefault === "cloud") return undefined;
   if (
     !peers?.includes(effective.peer) ||
