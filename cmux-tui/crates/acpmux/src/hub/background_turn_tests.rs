@@ -218,9 +218,10 @@ async fn background_recovery_survives_daemon_handoff() {
     hub.background_turn_update(&session, &chunk("recovered", "Working again."));
     hub.background_turn_line(&session, "claude.result.success", &json!({"is_error": false}));
     let recovered = session.meta.lock().unwrap().last_turn.clone().unwrap();
-    assert!(recovered["recoveredAt"].is_u64(), "{recovered}");
-    assert_eq!(recovered["status"], "failed");
-    assert_eq!(recovered["error"]["message"], "earlier failure");
+    let recovered_val = recovered.to_value();
+    assert!(recovered_val["recoveredAt"].is_u64(), "{recovered_val}");
+    assert_eq!(recovered_val["status"], "failed");
+    assert_eq!(recovered_val["error"]["message"], "earlier failure");
     assert_ne!(hub.session_summary(&session)["indicator"], "failed");
     assert_eq!(
         hub.store.load(&meta.id).unwrap().unwrap().last_turn,

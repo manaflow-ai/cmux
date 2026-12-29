@@ -48,11 +48,19 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         FocusRoute(.person, "a click on the menu's name field box").moveKeyboard(in: window, to: field)
     }
 
+    private var cachedFieldBoxPath: (rect: NSRect, path: NSBezierPath)?
+
     /// The field's box: a faint fill in the label's ink, so it reads in a light or dark menu.
     public override func draw(_ dirtyRect: NSRect) {
         guard field != nil else { return }
+        let box = fieldBox
+        let path: NSBezierPath
+        if let cached = cachedFieldBoxPath, cached.rect == box { path = cached.path } else {
+            path = NSBezierPath(roundedRect: box, xRadius: Self.boxRadius, yRadius: Self.boxRadius)
+            cachedFieldBoxPath = (box, path)
+        }
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        NSBezierPath(roundedRect: fieldBox, xRadius: Self.boxRadius, yRadius: Self.boxRadius).fill()
+        path.fill()
     }
 
     public override func layout() {

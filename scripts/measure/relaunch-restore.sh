@@ -30,6 +30,10 @@
 #                (sidebar_film in l5.json; a bench-hooks build); shift_gate=1 also fails a round on any shift
 # Prints L5-ROUND lines per relaunch and one L5 {json} verdict; keeps l5.json, report.json and app.log in report.tgz.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/relaunch-restore"
 rm -rf "$out" && mkdir -p "$out"
@@ -190,6 +194,7 @@ elif [[ "$dmg" == build ]]; then
     fi
     ./scripts/download-prebuilt-ghosttykit.sh || exit 3
   fi
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches relaunch-restore; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag l5relaunch --no-global-cli-links ${configuration[@]+"${configuration[@]}"} >"$out/reload.log" 2>&1
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

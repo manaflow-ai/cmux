@@ -28,6 +28,11 @@ pub use acpmux_claude_stdio::{
     tool_call_fields, usage_limit_reached,
 };
 
+mod usage_limits_compact;
+#[cfg(all(test, acpmux_tests_rest))]
+mod usage_limits_compact_tests;
+pub use usage_limits_compact::usage_limit_reached_compact;
+
 struct AcpmuxStopContinuation(crate::stop_continue::Continuation);
 
 impl StopContinuation for AcpmuxStopContinuation {

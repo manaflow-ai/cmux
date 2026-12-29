@@ -246,11 +246,11 @@ async fn a_turn_after_a_failed_one_clears_the_failed_badge() {
     let failed = || json!({"turnId": "t0", "status": "failed", "errorText": "429", "endedAt": 1});
     for trigger in [false, true] {
         let (hub, session) = fixture().await;
-        session.meta.lock().unwrap().last_turn = Some(failed());
+        session.meta.lock().unwrap().last_turn = Some(failed().into());
         hub.prompt_with(&session, blocks("after the reset"), "test", false, options(trigger))
             .await
             .unwrap();
-        let last = session.meta().last_turn.expect("a last turn");
+        let last = session.meta().last_turn.expect("a last turn").to_value();
         assert_eq!(last["status"], "completed", "trigger={trigger}: {last}");
         let summary = json!({"status": "ready", "lastTurn": last});
         assert_eq!(super::views::status_indicator(&summary), Some("done"), "trigger={trigger}");

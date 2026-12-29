@@ -41,6 +41,7 @@ function observeSpinnerVisibility(element: Element): () => void {
     const targets = new Set<Element>();
     const observer = new Observer(
       (entries) => {
+        if (isPageHidden(doc)) return;
         for (let i = 0; i < entries.length; i += 1) {
           const entry = entries[i]!;
           if (entry.isIntersecting) entry.target.removeAttribute(OFFSCREEN_ATTR);
@@ -60,6 +61,7 @@ function observeSpinnerVisibility(element: Element): () => void {
         if (entry.paused) return;
         entry.paused = true;
         entry.observer.disconnect();
+        for (const target of entry.targets) target.setAttribute(OFFSCREEN_ATTR, "");
       } else {
         if (!entry.paused) return;
         entry.paused = false;
@@ -70,7 +72,8 @@ function observeSpinnerVisibility(element: Element): () => void {
     spinnerObservers.set(doc, shared);
   }
   shared.targets.add(element);
-  if (!shared.paused) shared.observer.observe(element);
+  if (shared.paused) element.setAttribute(OFFSCREEN_ATTR, "");
+  else shared.observer.observe(element);
   return () => {
     element.removeAttribute(OFFSCREEN_ATTR);
     shared.targets.delete(element);

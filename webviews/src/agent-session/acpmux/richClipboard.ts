@@ -255,11 +255,13 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
  * where a plain one would have worked. */
 async function copyEntry(entry: Record<string, string>): Promise<boolean> {
   try {
-    await navigator.clipboard.write([
-      new ClipboardItem(
-        Object.fromEntries(Object.entries(entry).map(([type, text]) => [type, new Blob([text], { type })])),
-      ),
-    ]);
+    const blobs: Record<string, Blob> = {};
+    for (const type in entry) {
+      if (Object.prototype.hasOwnProperty.call(entry, type)) {
+        blobs[type] = new Blob([entry[type]!], { type });
+      }
+    }
+    await navigator.clipboard.write([new ClipboardItem(blobs)]);
     return true;
   } catch {}
   return copyEvent(entry) || copyTextResult(entry["text/plain"] ?? "");

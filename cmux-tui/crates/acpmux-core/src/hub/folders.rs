@@ -58,7 +58,7 @@ fn continuation_bytes(row: &FolderRow) -> usize {
 }
 
 fn envelope_reserve(sid: &str) -> Result<usize, HubError> {
-    Ok(8192 + serde_json::to_vec(sid).map_err(FrameError::Encode)?.len())
+    Ok(8192usize.saturating_add(crate::encode::json_str_len(sid).map_err(FrameError::Encode)?))
 }
 
 impl Hub {
@@ -167,7 +167,7 @@ impl Hub {
             // an oversized frame merely by attaching its continuation.
             let key_costs = keys
                 .iter()
-                .map(|key| serde_json::to_vec(key).map(|bytes| bytes.len() + 1))
+                .map(|key| serde_json::to_vec(key).map(|bytes| bytes.len().saturating_add(1)))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(FrameError::Encode)?;
             let mut used = key_costs.iter().copied().sum::<usize>();
@@ -179,7 +179,7 @@ impl Hub {
                     .folders()
                     .get(&FolderKey::new(key.origin.as_str(), key.folder.as_str()))
                     .filter(|row| visible(&index, row));
-                let cost = row.as_ref().map_or(key_cost, |row| row.encoded_len() + 1);
+                let cost = row.as_ref().map_or(key_cost, |row| row.encoded_len().saturating_add(1));
                 let next_used = used.saturating_sub(key_cost).saturating_add(cost);
                 if next_used > budget {
                     if n == 0 {
@@ -236,7 +236,7 @@ impl Hub {
 }
 
 pub(super) fn decode_item(bytes: Vec<u8>, seq: u64) -> Option<ListItem> {
-    let mut array = Vec::with_capacity(bytes.len() + 2);
+    let mut array = Vec::with_capacity(bytes.len().saturating_add(2));
     array.push(b'[');
     array.extend_from_slice(&bytes);
     array.push(b']');

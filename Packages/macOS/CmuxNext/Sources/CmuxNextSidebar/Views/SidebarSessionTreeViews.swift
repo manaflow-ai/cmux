@@ -8,10 +8,11 @@ import CmuxNextIcons
 /// redesign tehm to be better"). Hidden without pull requests. Hovering it opens the pull
 /// requests' card (`SidebarPullRequestCard`), which says each one's state.
 final class SidebarPullRequestBadgeView: NSView {
-    private let glyph = NSImageView()
+    let glyph = NSImageView()
     private let count = SidebarRowView.label(font: SidebarStyle.subtitleFont)
     private(set) var badge: SidebarPullRequestBadge?
     private var tracking: NSTrackingArea?
+    private var renderedGlyphSize: CGFloat?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,7 +35,11 @@ final class SidebarPullRequestBadgeView: NSView {
         }
         if badge == nil { pointedAt = false }
         guard let badge else { return }
-        glyph.image = NSImage.icon(.gitPullrequest, size: Self.glyphSize)
+        let glyphSize = Self.glyphSize
+        if glyph.image == nil || renderedGlyphSize != glyphSize {
+            glyph.image = NSImage.icon(.gitPullrequest, size: glyphSize)
+            renderedGlyphSize = glyphSize
+        }
         count.setString(String(badge.count))
         count.isHidden = !Self.showsCount(badge)
         tint()
@@ -116,10 +121,14 @@ final class SidebarPullRequestBadgeView: NSView {
 
     override func layout() {
         super.layout()
-        let side = Self.glyphSize, text = count.naturalSize
+        let side = Self.glyphSize
         glyph.frame = NSRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
-        count.frame = count.isHidden ? .zero
-            : NSRect(x: side + Metrics.space1, y: (bounds.height - text.height) / 2, width: ceil(text.width), height: ceil(text.height))
+        guard !count.isHidden else {
+            count.frame = .zero
+            return
+        }
+        let text = count.naturalSize
+        count.frame = NSRect(x: side + Metrics.space1, y: (bounds.height - text.height) / 2, width: ceil(text.width), height: ceil(text.height))
     }
 }
 

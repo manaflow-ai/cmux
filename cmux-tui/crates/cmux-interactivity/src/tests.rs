@@ -151,3 +151,45 @@ fn linux_follower_goes_back_to_its_base_and_never_above_it() {
     assert_eq!(linux_target(5, Qos::UserInteractive), 5, "never above the base");
     assert_eq!(linux_target(5, Qos::Utility), 5);
 }
+
+#[test]
+fn submillisecond_and_combined_active_until_match_per_kind_decay() {
+    let epoch = Instant::now();
+    let state = InteractionState::with_epoch(epoch);
+    assert!(!state.is_interacting(epoch));
+
+    // Note Scroll (300ms) at t = 10.7ms -> ms = 10, active until 310ms.
+    let t_note = epoch + Duration::from_micros(10_700);
+    state.note(InteractionKind::Scroll, t_note);
+    assert!(state.is_interacting(epoch + Duration::from_nanos(309_999_999)));
+    assert!(!state.is_interacting(epoch + Duration::from_millis(310)));
+    assert!(!state.is_interacting(epoch + Duration::from_nanos(310_000_001)));
+
+    // Overlap Typing (500ms) at t = 100ms -> active until 600ms even after Scroll expires at 310ms.
+    state.note(InteractionKind::Typing, epoch + Duration::from_millis(100));
+    assert!(!state.is_kind_active(InteractionKind::Scroll, epoch + Duration::from_millis(310)));
+    assert!(state.is_kind_active(InteractionKind::Typing, epoch + Duration::from_millis(310)));
+    assert!(state.is_interacting(epoch + Duration::from_millis(599)));
+    assert!(!state.is_interacting(epoch + Duration::from_millis(600)));
+
+    // Older note must never shorten active_until.
+    state.note(InteractionKind::Focus, epoch + Duration::from_millis(50));
+    assert!(state.is_interacting(epoch + Duration::from_millis(599)));
+    assert!(!state.is_interacting(epoch + Duration::from_millis(600)));
+
+    // Fixed-policy classes match policy_for regardless of interaction state.
+    for class in WorkClass::ALL {
+        assert_eq!(
+            policy(class, &state, epoch + Duration::from_millis(599)),
+            policy_for(class, true)
+        );
+        assert_eq!(
+            policy(class, &state, epoch + Duration::from_millis(600)),
+            policy_for(class, false)
+        );
+    }
+
+    // Extreme rlimit values do not overflow.
+    assert!(rlimit_allows(u64::MAX, -20));
+    assert!(!rlimit_allows(0, 19));
+}

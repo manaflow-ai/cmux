@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 // Shared by the run sheet and the full inline transcript; every stored step stays in order.
 import { memo, useMemo } from "react";
 import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
@@ -23,19 +24,29 @@ export const RunSteps = memo(function RunSteps({
 }) {
   const parts = detail ? detailParts(detail) : undefined;
   const blocks = useMemo(() => runBlocks(run, steps), [run, steps]);
-  const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
-  const stepLinks = (step: HomeRunStep) =>
-    step.links.some((link) => safeLink(link.url)) && (
-      <p className="lg-run-links">
-        {step.links
-          .filter((link) => safeLink(link.url))
-          .map((link, index) => (
-            <UrlChip key={`${index}-${link.url}`} href={link.url} target="_blank">
-              {link.label}
-            </UrlChip>
-          ))}
-      </p>
-    );
+  const byId = useMemo(() => {
+    const map = new Map<string, HomeRunStep>();
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      map.set(step.id, step);
+    }
+    return map;
+  }, [steps]);
+  const stepLinks = (step: HomeRunStep) => {
+    if (step.links.length === 0) return false;
+    let chips: ReactNode[] | null = null;
+    for (let index = 0; index < step.links.length; index += 1) {
+      const link = step.links[index]!;
+      if (!safeLink(link.url)) continue;
+      if (chips === null) chips = [];
+      chips.push(
+        <UrlChip key={`${index}-${link.url}`} href={link.url} target="_blank">
+          {link.label}
+        </UrlChip>,
+      );
+    }
+    return chips !== null && <p className="lg-run-links">{chips}</p>;
+  };
   // Links and pictures of tool steps go after their block (the agent pane's rows draw the call).
   const extras = (block: (typeof blocks)[number]) => {
     if (block.kind !== "tools") return null;
