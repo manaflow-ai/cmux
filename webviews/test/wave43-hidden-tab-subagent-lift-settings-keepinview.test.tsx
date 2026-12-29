@@ -320,6 +320,44 @@ describe("Wave 43: hidden-tab streaming scroll, composer lift, and keep-in-view 
     expect(env.getVisibilityCounts().active).toBe(0);
   });
 
+  test("SubagentTranscript keeps reader place when child output expands and reader scrolls before hiding", async () => {
+    const env = setupDom(false);
+
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first")]} running />);
+    });
+
+    const scroller = env.container.querySelector<HTMLDivElement>(".acpmux-bg__transcript")!;
+    let scrollHeight = 1000;
+    const clientHeight = 200;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => clientHeight });
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first"), makeRow("r2", "second")]} running />);
+    });
+
+    // A child ToolLine expands output (scrollHeight grows 1000 -> 1600 without re-rendering SubagentTranscript),
+    // reader scrolls to 900 (above the new bottom 1400), and hides before the scroll rAF fires.
+    scrollHeight = 1600;
+    scroller.scrollTop = 900;
+    await act(async () => {
+      scroller.dispatchEvent(new env.win.Event("scroll"));
+    });
+    await act(async () => {
+      env.setHidden(true);
+    });
+    await act(async () => {
+      env.root.render(
+        <SubagentTranscript rows={[makeRow("r1", "first"), makeRow("r2", "second"), makeRow("r3", "third")]} running />,
+      );
+    });
+    await act(async () => {
+      env.setHidden(false);
+    });
+    expect(scroller.scrollTop).toBe(900);
+    expect(env.getVisibilityCounts().active).toBe(0);
+  });
+
   test("SubagentTranscript registers zero idle visibility listeners when mounted visible", async () => {
     const env = setupDom(false);
     await act(async () => {
