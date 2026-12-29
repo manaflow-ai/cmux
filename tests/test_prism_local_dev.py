@@ -1385,6 +1385,87 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             self.assertEqual(p_fb.returncode, 0, p_fb.stderr)
             self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v1\n")
 
+    def test_verify_local_caches_passing_checks_even_when_sibling_fails_and_gc_prunes_apfs(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "cmux.xcodeproj").mkdir(parents=True)
+            (repo / "cmux.xcodeproj/project.pbxproj").write_text("// pbxproj\n", encoding="utf-8")
+
+            c1 = root / "c1.txt"
+            c2 = root / "c2.txt"
+            fail_flag = root / "fail-c2.flag"
+            fail_flag.write_text("1\n", encoding="utf-8")
+            s1 = repo / "tests/test_ci_pbxproj_test_wiring.sh"
+            s1.write_text(f"#!/bin/sh\necho x >> '{c1}'\necho wiring ok\n", encoding="utf-8")
+            os.chmod(s1, 0o755)
+            s2 = repo / "scripts/lint-feature-flags.py"
+            s2.write_text(
+                f"import os, sys\nwith open({str(c2)!r}, 'a') as f: f.write('x\\n')\n"
+                f"if os.path.exists({str(fail_flag)!r}): print('fail', file=sys.stderr); sys.exit(1)\n"
+                "print('flags ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True, timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                # Run 1: test-wiring PASSES while feature-flags FAILS -> test-wiring MUST still be cached!
+                p1 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertNotEqual(p1.returncode, 0)
+                self.assertEqual(len(srv.ac_store), 1, srv.ac_store)
+
+                # Fix feature-flags and re-run: test-wiring MUST hit cache (c1 stays at 1 exec), feature-flags runs & passes!
+                fail_flag.unlink()
+                p2 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                execs = {e["id"]: e for e in json.loads(p2.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs["test-wiring"].get("cache"), "prismd")
+                self.assertIsNone(execs["feature-flags"].get("cache"))
+                self.assertEqual(len(c1.read_text().splitlines()), 1)
+                self.assertEqual(len(c2.read_text().splitlines()), 2)
+
+                # Verify setup gc sweeps stale apfs-trees entries alongside prismd /v1/gc
+                store = root / "store"
+                apfs_dir = store / "apfs-trees"
+                apfs_dir.mkdir(parents=True)
+                old_tmp = apfs_dir / ".tmp-orphan"
+                old_tmp.mkdir()
+                import time as _time
+                old_ts = _time.time() - 7200
+                os.utime(old_tmp, (old_ts, old_ts))
+                p_gc = subprocess.run(
+                    ["bash", str(SETUP_SH), "gc", "--socket", sock, "--store", str(store)],
+                    env=env, capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertEqual(p_gc.returncode, 0, p_gc.stderr)
+                gc_out = json.loads(p_gc.stdout)
+                self.assertEqual(gc_out["reclaimed_bytes"], 512)
+                self.assertEqual(gc_out["apfs_tree_gc"]["tmp_reaped"], 1)
+                self.assertFalse(old_tmp.exists())
+            finally:
+                srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()
