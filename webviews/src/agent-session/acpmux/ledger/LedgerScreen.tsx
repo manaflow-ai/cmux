@@ -386,7 +386,7 @@ export function LedgerScreen({
         )}
         <span className="cst-fill" />
         {/* What the marks after a cost mean, for the marks this list shows. */}
-        {LEGEND.filter((source) => lines.some((line) => line.source === source)).map((source) => (
+        {visibleLegendSources(lines).map((source) => (
           <span key={source} className="cst-legend">
             <SourceMark source={source} />
             {t(SOURCE_KEY[source]!)}
@@ -479,6 +479,20 @@ const SOURCE_KEY: Record<
 };
 
 const LEGEND: readonly CostSource[] = ["table", "mixed", "unpriced"];
+
+function visibleLegendSources(lines: readonly { source: string }[]): (typeof LEGEND)[number][] {
+  if (lines.length === 0) return [];
+  const seen = new Set<string>();
+  for (let i = 0; i < lines.length; i += 1) {
+    seen.add(lines[i]!.source);
+  }
+  const out: (typeof LEGEND)[number][] = [];
+  for (let i = 0; i < LEGEND.length; i += 1) {
+    const source = LEGEND[i]!;
+    if (seen.has(source)) out.push(source);
+  }
+  return out;
+}
 
 /// One row. Memoized: a row redraws only when its own numbers change.
 const Line = memo(function Line({
