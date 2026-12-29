@@ -138,10 +138,9 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
         if let field = next.search, let search {
             // Keep descriptor changes live even when the stable search ID is unchanged.
             // Consumers update placeholder/disabled state while retaining IME focus.
-            if search.stringValue != field.value { search.stringValue = field.value }
-            if search.placeholderString != field.placeholder { search.placeholderString = field.placeholder }
-            let enabled = field.disabled != true
-            if search.isEnabled != enabled { search.isEnabled = enabled }
+            search.stringValue = field.value
+            search.placeholderString = field.placeholder
+            search.isEnabled = field.disabled != true
         }
         if let selection, let focusedID, let editor = fields[focusedID]?.currentEditor() as? NSTextView {
             let count = (editor.string as NSString).length
@@ -293,13 +292,8 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
         let bodyX = inset + layout.railWidth
         let bodyWidth = max(0, bounds.width - bodyX - inset)
         var y = inset
-        if let title {
-            placePopupView(title, NSRect(x: bodyX + 7, y: y, width: max(0, bodyWidth - 14), height: 24))
-            y += 24
-        }
-        if let search {
-            placePopupView(search, NSRect(x: bodyX + 4, y: y, width: max(0, bodyWidth - 8), height: 28))
-        }
+        if let title { title.frame = NSRect(x: bodyX + 7, y: y, width: max(0, bodyWidth - 14), height: 24); y += 24 }
+        if let search { search.frame = NSRect(x: bodyX + 4, y: y, width: max(0, bodyWidth - 8), height: 28) }
         placeMountedRows()
         contentHeight = layout.height
         if frame.height != contentHeight { setFrameSize(NSSize(width: frame.width, height: contentHeight)) }

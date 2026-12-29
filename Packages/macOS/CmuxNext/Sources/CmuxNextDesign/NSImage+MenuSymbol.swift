@@ -2,6 +2,18 @@ public import AppKit
 import CmuxNextIcons
 
 extension NSImage {
+    private static let menuSymbolCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static let menuConfigCache: NSCache<NSNumber, NSImage.SymbolConfiguration> = {
+        let cache = NSCache<NSNumber, NSImage.SymbolConfiguration>()
+        cache.countLimit = 8
+        return cache
+    }()
+
     /// A menu row's icon: the SF Symbol `name` as a template, at the menu font's size, so AppKit
     /// inks it like the row's title (white in dark mode, black in light) and follows its highlight. Every right-click menu's
     /// icons are system symbols, the ones Finder and Safari use, never the icon pack's drawings
@@ -11,13 +23,15 @@ extension NSImage {
     /// `name` may also be an icon pack name (`browser.menu.cast`): it draws as the SF Symbol the
     /// icon catalog pairs with it (`airplayvideo`). Nil when neither names a symbol.
     public static func menuSymbol(_ name: String) -> NSImage? {
-        if let drawn = packOverride(forSymbol: name, pointSize: NSFont.menuFont(ofSize: 0).pointSize) { return drawn }
-        let symbol = isSystemSymbol(name) ? name : IconCatalog.bundled.entry(for: IconName(name))?.sf
-        guard let symbol,
-              let image = systemSymbol(symbol, fallback: nil)?
-                  .withSymbolConfiguration(menuSymbolConfiguration)
-        else { return nil }
+        let pointSize = NSFont.menuFont(ofSize: 0).pointSize
+        if let drawn = packOverride(forSymbol: name, pointSize: pointSize) { return drawn }
+        let cacheKey = "\(pointSize):\(name)" as NSString
+        if let cached = menuSymbolCache.object(forKey: cacheKey) { return cached }
+        let raw = systemSymbol(name, fallback: nil)
+            ?? IconCatalog.bundled.entry(for: IconName(name))?.sf.flatMap { systemSymbol($0, fallback: nil) }
+        guard let image = raw?.withSymbolConfiguration(menuSymbolConfiguration(pointSize: pointSize)) else { return nil }
         image.isTemplate = true
+        menuSymbolCache.setObject(image, forKey: cacheKey)
         return image
     }
 
@@ -31,7 +45,11 @@ extension NSImage {
     }
 
     /// Native menus' symbol size: the menu font's point size, regular weight, medium scale.
-    private static var menuSymbolConfiguration: NSImage.SymbolConfiguration {
-        NSImage.SymbolConfiguration(pointSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular, scale: .medium)
+    private static func menuSymbolConfiguration(pointSize: CGFloat) -> NSImage.SymbolConfiguration {
+        let key = NSNumber(value: Double(pointSize))
+        if let cached = menuConfigCache.object(forKey: key) { return cached }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
+        menuConfigCache.setObject(config, forKey: key)
+        return config
     }
 }
