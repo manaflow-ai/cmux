@@ -14,7 +14,7 @@ struct BackdropAgentGlowZeroShiftTests {
             #expect(gradient.action(forKey: key) is NSNull, "gradient should disable implicit action for \(key)")
         }
 
-        view.show(BackdropAgentGlow(level: .needsYou, color: ThemeColor(r: 0.9, g: 0.2, b: 0.2, a: 1)), fades: false)
+        view.show(BackdropAgentGlow(level: .needsYou, color: ThemeRGB(hex: 0xFF0000)), fades: false)
         view.setFrameSize(NSSize(width: 400, height: 220))
         #expect(gradient.animationKeys() ?? [] == [])
     }

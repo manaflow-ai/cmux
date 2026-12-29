@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct AppSceneProgressShapeZeroShiftTests {
     @Test func progressBarsDisableImplicitHiddenAction() throws {
-        let initial = AppSceneNode(type: .progressView, props: ["value": 0.4])
+        let initial = AppSceneNode(type: .progressView, props: ["value": .number(0.4)])
         let view = AppSceneProgressNSView(id: "prog", node: initial)
         view.frame = NSRect(x: 0, y: 0, width: 160, height: 20)
         view.layoutSubtreeIfNeeded()
@@ -28,9 +28,9 @@ struct AppSceneProgressShapeZeroShiftTests {
 
     @Test func shapeGradientAndMaskDisableImplicitActions() throws {
         let gradientNode = AppSceneNode(type: .circle, props: [
-            "size": 32,
-            "stroke": "accent",
-            "strokeWidth": 2,
+            "size": .number(32),
+            "stroke": .string("accent"),
+            "strokeWidth": .number(2),
             "gradient": .object(["colors": .array([.string("accent"), .string("secondary")])]),
         ])
         let view = AppSceneShapeNSView(id: "ring", node: gradientNode)
