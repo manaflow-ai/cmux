@@ -2129,6 +2129,9 @@ exit "$status"
 job = "linux"
 tier = "push"
 timeout = 300
+# reads_diff = false: pure-tree Rust fmt/clippy/test + TS type generation check on Native/DiffSidecar and cmux-git
+# (never reads HEAD^1, git diff, or CI_PATHS_FILE; feat-cmux-next PRs and pushes take the identical lint branch).
+reads_diff = false
 title = "Diff sidecar checks"
 about = "the diff sidecar's Rust tests and generated protocol types pass, with fmt and clippy reported as warnings on feat-cmux-next"
 needs = ["bun", "rust"]
@@ -5696,6 +5699,10 @@ job = "ios"
 alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit iOS simulator tests (same closed inputs as
+# ios-kit-macos via ios_app_package_paths.py --check; git diff --exit-code checks dirty working tree only;
+# ios_macos_leg.py only fails early on a red macOS leg and never stores a green pass without passing simulator tests).
+reads_diff = false
 title = "CmuxMobileKit tests (iOS simulator)"
 about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
