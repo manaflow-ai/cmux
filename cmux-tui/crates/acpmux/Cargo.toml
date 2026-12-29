@@ -323,6 +323,8 @@ cmux-image-linear.workspace = true
 unicode-normalization.workspace = true
 wait-timeout.workspace = true
 # The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
+acpmux-rpc = { path = "../acpmux-rpc" }
+acpmux-claude-stdio = { path = "../acpmux-claude-stdio" }
 acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
@@ -385,6 +387,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+acpmux-claude-stdio = { path = "../acpmux-claude-stdio", features = ["test-support"] }
 cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
 schemars = "1"
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }

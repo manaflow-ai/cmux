@@ -26,9 +26,12 @@ function readRecentCommandNames(): { raw: string | null | undefined; list: reado
     try {
       const value: unknown = JSON.parse(raw);
       if (Array.isArray(value)) {
-        list = value
-          .filter((name): name is string => typeof name === "string" && name.length > 0)
-          .slice(0, RECENT_COMMANDS_LIMIT);
+        const cleaned: string[] = [];
+        for (let i = 0; i < value.length && cleaned.length < RECENT_COMMANDS_LIMIT; i += 1) {
+          const item = value[i];
+          if (typeof item === "string" && item.length > 0) cleaned.push(item);
+        }
+        list = cleaned;
       }
     } catch {
       list = EMPTY_RECENT_COMMANDS;
@@ -54,10 +57,14 @@ export function rememberRecentCommand(name: string): string[] {
       break;
     }
   }
-  const next =
-    existing[0] === name && !hasLaterDuplicate
-      ? existing.slice()
-      : [name, ...existing.filter((entry) => entry !== name)].slice(0, RECENT_COMMANDS_LIMIT);
+  if (existing[0] === name && !hasLaterDuplicate && currentRaw !== null && currentRaw !== undefined) {
+    return existing.slice();
+  }
+  const next: string[] = [name];
+  for (let i = 0; i < existing.length && next.length < RECENT_COMMANDS_LIMIT; i += 1) {
+    const entry = existing[i]!;
+    if (entry !== name) next.push(entry);
+  }
   const serialized = JSON.stringify(next);
   try {
     const storage = globalThis.localStorage;
@@ -77,7 +84,7 @@ export function recentCommands(
   names: readonly string[],
   commands: readonly SlashCommand[] | undefined,
 ): SlashCommand[] {
-  if (!commands?.length) return [];
+  if (!names.length || !commands?.length) return [];
   const byName = new Map<string, SlashCommand>();
   for (let i = 0; i < commands.length; i += 1) {
     const command = commands[i]!;

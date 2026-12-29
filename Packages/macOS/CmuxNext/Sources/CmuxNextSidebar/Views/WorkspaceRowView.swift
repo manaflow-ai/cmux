@@ -88,8 +88,7 @@ final class WorkspaceRowView: SidebarRowView {
     /// `experiments.agentBadges` (WorkspaceRowView+AgentPill): the setting this row drew with, the pill it shows (nil:
     /// none) and for which workspace (a pill cross-fades only when the same workspace's state changes). The views are
     /// made the first time the experiment is on; off, the row has neither.
-    var agentBadges = AgentBadgesExperiment.off
-    var agentPill: SidebarAgentPill?
+    var agentBadges = AgentBadgesExperiment.off, agentPill: SidebarAgentPill?, timeWidthCache = SidebarLabelWidthCache()
     var shownAgentPill: (workspace: WorkspaceID, pill: SidebarAgentPill?)?
     var agentPillView: SidebarAgentPillView?, agentBeamView: SidebarAgentBeamView?
     /// The agents acting in the workspace (`sidebar.presenceDots`, cx-gg84).

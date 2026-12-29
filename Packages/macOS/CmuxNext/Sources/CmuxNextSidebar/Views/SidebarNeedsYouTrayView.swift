@@ -12,9 +12,13 @@ final class SidebarNeedsYouTrayView: NSView {
     static let shownItems = 3
     /// Goes to a session: an item, or the first finished unread one.
     var onOpen: ((WorkspaceID) -> Void)?
+    /// The workspace the pointer currently hovers in the tray (nil on leave or when hidden/removed).
+    var onHover: ((WorkspaceID?) -> Void)?
     /// Answers a waiting item's pending tool permission (by its request id): allow once (true) or deny.
     var onAnswer: ((WorkspaceID, String, Bool) -> Void)?
     private(set) var tray = SidebarNeedsYou()
+    private(set) var hoveredID: WorkspaceID?
+    private weak var hoveredLine: SidebarNeedsYouTrayLine?
     /// The workspaces whose waiting session the App can answer from here, each with its pending
     /// request's id (``SidebarView/showAnswerable(_:)``).
     private(set) var answerable: [WorkspaceID: String] = [:]
@@ -71,10 +75,20 @@ final class SidebarNeedsYouTrayView: NSView {
         for (n, row) in rows.enumerated() {
             let item = n < tray.items.count ? tray.items[n] : nil
             row.isHidden = item == nil
-            guard let item else { continue }
+            guard let item else {
+                row.targetID = nil
+                row.onClick = nil
+                row.onHover = nil
+                continue
+            }
+            row.targetID = item.id
             row.configure(title: item.title, reason: Strings.needsYouReason(item), detail: item.path.joined(separator: " › "),
                           failed: item.reason == .failed)
             row.onClick = { [weak self] in self?.onOpen?(item.id) }
+            row.onHover = { [weak self, weak row] hovering in
+                guard let row else { return }
+                self?.noteHover(line: row, hovering: hovering)
+            }
             row.setAccessibilityLabel([item.title, Strings.needsYouReason(item), item.path.joined(separator: ", ")]
                 .filter { !$0.isEmpty }.joined(separator: ", "))
         }
@@ -84,10 +98,35 @@ final class SidebarNeedsYouTrayView: NSView {
         footnote.setAccessibilityLabel(footnoteText)
         // The line goes to the first session the tray has no room for, else to the first finished unread one.
         let next = tray.items.count > Self.shownItems ? tray.items[Self.shownItems].id : tray.firstUnread
+        footnote.targetID = !footnote.isHidden ? next : nil
         footnote.onClick = next.map { first in { [weak self] in self?.onOpen?(first) } }
+        footnote.onHover = (!footnote.isHidden && next != nil) ? { [weak self, weak footnote] hovering in
+            guard let footnote else { return }
+            self?.noteHover(line: footnote, hovering: hovering)
+        } : nil
+        reconcileHoveredLine()
         setAccessibilityLabel(Strings.needsYouSummary(blocked: tray.items.count, unread: tray.unread))
         tint()
         needsLayout = true
+    }
+
+    func noteHover(line: SidebarNeedsYouTrayLine, hovering: Bool) {
+        if hovering {
+            hoveredLine = line
+        } else if hoveredLine === line {
+            hoveredLine = nil
+        }
+        reconcileHoveredLine()
+    }
+
+    private func reconcileHoveredLine() {
+        if let line = hoveredLine, tray.isEmpty || line.isHidden || line.targetID == nil {
+            hoveredLine = nil
+        }
+        let next = hoveredLine?.targetID
+        guard next != hoveredID else { return }
+        hoveredID = next
+        onHover?(next)
     }
 
     /// Allow and Deny on each shown waiting item the App can answer; none on the others.
@@ -167,7 +206,10 @@ final class SidebarNeedsYouTrayView: NSView {
 /// One line of the tray: a glyph, the title, why it waits on the right, and a dim second line.
 /// An answerable line shows Allow and Deny where the reason was, and takes the keyboard focus for y and n.
 final class SidebarNeedsYouTrayLine: NSView {
+    var targetID: WorkspaceID?
     var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+    private var pointerHover: PointerHover?
     /// Set while the line's session can be answered from here: Allow (true) or Deny.
     var onAnswer: ((Bool) -> Void)? {
         didSet {
@@ -198,6 +240,7 @@ final class SidebarNeedsYouTrayLine: NSView {
         detail.lineBreakMode = .byTruncatingTail
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        pointerHover = PointerHover(self) { [weak self] hovering in self?.onHover?(hovering) }
     }
 
     @available(*, unavailable)

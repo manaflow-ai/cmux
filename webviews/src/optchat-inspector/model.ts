@@ -38,9 +38,11 @@ export function hitRate(u: Usage | null | undefined): number | null {
 
 export type NodeName = { start: number; n: number; level: number };
 
+const NODE_NAME_RE = /^(\d+)\+(\d+)$/;
+
 /** `id+n` as numbers; null when n is not a power of two or id not a multiple of n. */
 export function parseName(name: string): NodeName | null {
-  const m = /^(\d+)\+(\d+)$/.exec(name.trim());
+  const m = NODE_NAME_RE.exec(name.trim());
   if (!m) return null;
   const start = Number(m[1]);
   const n = Number(m[2]);
@@ -86,22 +88,28 @@ export function lineCuts(
   const gridSet = new Set(grid);
   const ours = new Set<number>();
   let systemEnd = -1;
-  for (const b of blocks ?? []) {
-    if (b.kind !== "view" || b.view_start == null) continue;
-    const end = b.view_start + b.bytes;
-    if (b.role === "system") systemEnd = end;
-    if (b.cache === "ours") ours.add(end);
+  if (blocks) {
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i]!;
+      if (b.kind !== "view" || b.view_start == null) continue;
+      const end = b.view_start + b.bytes;
+      if (b.role === "system") systemEnd = end;
+      if (b.cache === "ours") ours.add(end);
+    }
   }
-  return lines.map((l) => {
+  const out: LineCuts[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i]!;
     const end = l.offset + l.bytes;
-    return {
+    out.push({
       mark: markSet.has(end),
       grid: gridSet.has(end),
       marker: ours.has(end),
       systemEnd: end === systemEnd,
       unchanged: unchangedPrefix != null && end <= unchangedPrefix,
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /** One bar segment per prompt part, in send order, for the size bar. */
@@ -109,7 +117,9 @@ export type Segment = { label: string; bytes: number; tone: "system" | "view-sys
 
 export function segments(blocks: Block[] | undefined): Segment[] {
   const out: Segment[] = [];
-  for (const b of blocks ?? []) {
+  if (!blocks) return out;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const b = blocks[i]!;
     const tone: Segment["tone"] =
       b.kind === "instructions"
         ? "system"
@@ -139,8 +149,18 @@ export function turnLabel(t: TurnRow): string {
 }
 
 export function topTools(names: Record<string, number> | undefined, k = 3): string {
-  const entries = Object.entries(names ?? {}).sort((a, b) => b[1] - a[1]);
+  if (!names) return "none";
+  const entries: Array<[string, number]> = [];
+  for (const name in names) {
+    if (Object.prototype.hasOwnProperty.call(names, name)) entries.push([name, names[name]!]);
+  }
   if (entries.length === 0) return "none";
-  const shown = entries.slice(0, k).map(([n, c]) => (c > 1 ? `${n} ×${c}` : n));
+  if (entries.length > 1) entries.sort((a, b) => b[1] - a[1]);
+  const limit = entries.length < k ? entries.length : k;
+  const shown: string[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const [n, c] = entries[i]!;
+    shown.push(c > 1 ? `${n} ×${c}` : n);
+  }
   return entries.length > k ? `${shown.join(", ")} +${entries.length - k}` : shown.join(", ");
 }

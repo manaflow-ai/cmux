@@ -17,10 +17,26 @@ const LIMIT = 512;
 let cache = new Map<string, unknown>();
 let epoch = 0;
 
+function localesKeyPart(locales: unknown): string | undefined {
+  if (locales === undefined) return "u";
+  if (typeof locales === "string") return `s${locales.length}:${locales}`;
+  if (Array.isArray(locales)) {
+    let out = `a${locales.length}:`;
+    for (let i = 0; i < locales.length; i += 1) {
+      const item = locales[i];
+      if (typeof item !== "string") return undefined;
+      out += `${item.length}:${item}`;
+    }
+    return out;
+  }
+  return undefined;
+}
+
 function flatOptionsKey(options: unknown): string | undefined {
   if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
   let out = "";
   const record = options as Record<string, unknown>;
+  // Include inherited enumerable options because native Intl constructors read prototype properties.
   for (const k in record) {
     const v = record[k];
     if (v === undefined) continue;
@@ -35,27 +51,33 @@ function flatOptionsKey(options: unknown): string | undefined {
 function cached<T>(kind: string, locales: unknown, options: unknown, make: () => T): T {
   const now = Date.now();
   if (now - epoch >= EPOCH_MS || cache.size >= LIMIT) {
-    cache = new Map();
+    if (cache.size > 0) cache.clear();
     epoch = now;
   }
-  // Fast path: undefined/string locales and primitive-valued options skip JSON.stringify with
-  // disjoint, length-prefixed keys (no \u0000 vs \u0000s: vs \u0000f: vs \u0000j:).
+  // Fast path: undefined/string/string[] locales and primitive-valued options skip JSON.stringify with
+  // disjoint, length-prefixed keys (no \u0000 vs \u0000s: vs \u0000a: vs \u0000f: vs \u0000j:).
   let key: string;
   if (options === undefined) {
-    key =
-      locales === undefined
-        ? kind
-        : typeof locales === "string"
-          ? `${kind}\u0000s:${locales}`
-          : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`;
+    if (locales === undefined) {
+      key = kind;
+    } else if (typeof locales === "string") {
+      key = `${kind}\u0000s:${locales}`;
+    } else {
+      const locPart = localesKeyPart(locales);
+      key = locPart !== undefined ? `${kind}\u0000a:${locPart}` : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`;
+    }
   } else {
-    const locPart =
-      locales === undefined ? "u" : typeof locales === "string" ? `s${locales.length}:${locales}` : undefined;
+    const locPart = localesKeyPart(locales);
     const optPart = locPart !== undefined ? flatOptionsKey(options) : undefined;
-    key =
-      optPart !== undefined
-        ? `${kind}\u0000f:${locPart}|${optPart}`
-        : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+    if (optPart !== undefined) {
+      key = `${kind}\u0000f:${locPart}|${optPart}`;
+    } else {
+      if (options !== null && typeof options === "object") {
+        const proto = Object.getPrototypeOf(options);
+        if (proto !== null && proto !== Object.prototype) return make();
+      }
+      key = `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+    }
   }
   let found = cache.get(key) as T | undefined;
   if (found === undefined) {

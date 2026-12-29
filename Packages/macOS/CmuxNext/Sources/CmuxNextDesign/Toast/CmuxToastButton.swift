@@ -54,8 +54,17 @@ public final class CmuxToastButton: ClickableButton {
         }
     }
     /// The open disclosure's chevron: the close button's size and weight, so the two read as a pair.
+    private struct TitleKey: Equatable {
+        let title: String, font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
+    }
     static let disclosureChevron = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+    private static let closeSymbol = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+    private var renderedTitleKey: TitleKey?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
+        NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+    }
     /// Room between an open disclosure's title and its chevron: the layout grid's one chevron token
     /// (docs/cmux-next/ui-guidelines.md; Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
     /// for these yet?").
@@ -88,8 +97,7 @@ public final class CmuxToastButton: ClickableButton {
         case .action, .quiet, .filled, .ink:
             heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         case .close:
-            let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-            image = NSImage(systemSymbolName: "xmark", accessibilityDescription: title)?.withSymbolConfiguration(config)
+            image = Self.closeSymbol
             imagePosition = .imageOnly
             widthAnchor.constraint(equalToConstant: Self.height).isActive = true
             heightAnchor.constraint(equalToConstant: Self.height).isActive = true
@@ -128,14 +136,11 @@ public final class CmuxToastButton: ClickableButton {
             case .action:
                 // Open, it is a quiet link (secondary text, lit to primary under the pointer).
                 let color = Palette.toastText(!isOn || hover.state.hovering || hover.state.pressed ? .primary : .secondary)
-                attributedTitle = NSAttributedString(string: plainTitle, attributes: [
-                    .font: Typography.cardTitle,
-                    .foregroundColor: color,
-                ])
+                setStyledTitle(Typography.cardTitle, color: color)
                 contentTintColor = color
             case .quiet:
                 let color = Palette.toastText(hover.state.hovering || hover.state.pressed ? .primary : .secondary)
-                attributedTitle = NSAttributedString(string: plainTitle, attributes: [.font: Typography.cardMessage, .foregroundColor: color])
+                setStyledTitle(Typography.cardMessage, color: color)
                 contentTintColor = color
                 // The hover fill lives in this layer's background (ChromeHover behindContent): the resting fill
                 // goes there only while the pointer is off, and nothing here clears the hover's own fill.
@@ -154,10 +159,7 @@ public final class CmuxToastButton: ClickableButton {
                 let fill = Palette.accentFill
                 let lit = hover.state.pressed ? fill.blended(withFraction: 0.2, of: .black) : hover.state.hovering ? fill.blended(withFraction: 0.1, of: .black) : fill
                 layer?.backgroundColor = (lit ?? fill).cgColor
-                attributedTitle = NSAttributedString(string: plainTitle, attributes: [
-                    .font: Typography.cardTitle,
-                    .foregroundColor: Palette.onAccent,
-                ])
+                setStyledTitle(Typography.cardTitle, color: Palette.onAccent)
                 contentTintColor = Palette.onAccent
             case .ink:
                 // The toast's primary text color as the fill, a little lighter under the pointer and pressed (the
@@ -168,10 +170,22 @@ public final class CmuxToastButton: ClickableButton {
                 let lit = hover.state.pressed ? fill.withAlphaComponent(0.72) : hover.state.hovering ? fill.withAlphaComponent(0.86) : fill
                 layer?.backgroundColor = lit.cgColor
                 let title = Palette.toastInkTitle()
-                attributedTitle = NSAttributedString(string: plainTitle, attributes: [.font: Typography.bodyEmphasized, .foregroundColor: title])
+                setStyledTitle(Typography.bodyEmphasized, color: title)
                 contentTintColor = title
             }
         }
+    }
+
+    private func setStyledTitle(_ font: NSFont, color: NSColor) {
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+        let key = resolved.map {
+            TitleKey(title: plainTitle, font: font, red: $0.redComponent, green: $0.greenComponent,
+                     blue: $0.blueComponent, alpha: $0.alphaComponent)
+        }
+        if let key, renderedTitleKey == key, attributedTitle.length == plainTitle.utf16.count { return }
+        attributedTitle = makeAttributedTitle(plainTitle, font, color)
+        renderedTitleKey = key
     }
 
     /// Shows `title` (Details while off, Hide Details while on): VoiceOver reads it and the button

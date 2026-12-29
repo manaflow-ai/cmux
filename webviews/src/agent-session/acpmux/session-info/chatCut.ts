@@ -37,8 +37,10 @@ export function chatCut(scroller: Box, panel: Box): string | undefined {
   const top = Math.max(panel.top, scroller.top) - scroller.top;
   const bottom = Math.min(panel.bottom, scroller.bottom) - scroller.top;
   if (right - left < 1 || bottom - top < 1) return undefined;
-  const px = (n: number) => `${Math.round(n * 2) / 2}px`;
-  const [l, r, t, b] = [left, right, top, bottom].map(px);
+  const l = `${Math.round(left * 2) / 2}px`;
+  const r = `${Math.round(right * 2) / 2}px`;
+  const t = `${Math.round(top * 2) / 2}px`;
+  const b = `${Math.round(bottom * 2) / 2}px`;
   return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
 }
 
@@ -76,10 +78,6 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       return () => write(next);
     };
     const measure = () => prepareMeasure()?.();
-    measure();
-    // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
-    // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
-    // (buttons, pills, spinners) inside the panel.
     const doc = panel.ownerDocument;
     let pending = false;
     const onResize = (): (() => void) | undefined => {
@@ -96,12 +94,10 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       }
       measure();
     };
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
-        pending = false;
-        measure();
-      }
-    }, doc);
+    onChange();
+    // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
+    // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
+    // (buttons, pills, spinners) inside the panel.
     const onTransitionEnd = (event: Event) => {
       if (event.target === panel) onChange();
     };
@@ -110,7 +106,20 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
     const stopResize = observeElementsResize([panel, scroller], onResize);
     // Nodes added or removed in the panel: measured in the same task as the change, before it paints.
     const content = typeof MutationObserver === "function" ? new MutationObserver(onChange) : undefined;
-    content?.observe(panel, { childList: true, subtree: true });
+    const observeContent = () => content?.observe(panel, { childList: true, subtree: true });
+    if (!isPageHidden(doc)) observeContent();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        content?.disconnect();
+        pending = true;
+        return;
+      }
+      observeContent();
+      if (pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
     return () => {
       stopVisibility();
       panel.removeEventListener("transitionend", onTransitionEnd);
