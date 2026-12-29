@@ -26,7 +26,8 @@ final class PaletteShortcutRecorderView: NSView {
         let secondary: ColorKey
         let glassTint: ColorKey
         let separator: ColorKey
-        let popupSurface: ColorKey
+        let windowBackground: ColorKey
+        let opaqueLift: Double
         let material: OverlayMaterial
         let scale: CGFloat
     }
@@ -92,15 +93,16 @@ final class PaletteShortcutRecorderView: NSView {
             let secondary = Palette.textSecondary
             let glassTint = Palette.glassTint
             let separator = Palette.separator
-            let popupSurface = Palette.popupSurface
+            let windowBackground = Palette.windowBackground
+            let opaqueLift = ChromeTunables.opaqueOverlayLift.value
             let material = glass.material
             let key: ThemeKey?
             if let secondaryKey = ColorKey(secondary),
                let tintKey = ColorKey(glassTint),
                let separatorKey = ColorKey(separator),
-               let surfaceKey = ColorKey(popupSurface) {
+               let bgKey = ColorKey(windowBackground) {
                 key = ThemeKey(secondary: secondaryKey, glassTint: tintKey, separator: separatorKey,
-                               popupSurface: surfaceKey, material: material, scale: scale)
+                               windowBackground: bgKey, opaqueLift: opaqueLift, material: material, scale: scale)
             } else {
                 key = nil
             }
