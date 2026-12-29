@@ -89,6 +89,12 @@ export function useListFind(
     visibilityStop.current?.();
     visibilityStop.current = undefined;
   };
+  const cancelFrame = () => {
+    if (frame.current !== undefined) {
+      cancelAnimationFrame(frame.current);
+      frame.current = undefined;
+    }
+  };
   /// Holds until the reader's next input: from then the match is theirs to leave.
   const wanted = useRef<(() => boolean) | undefined>(undefined);
   useLayoutEffect(() => {
@@ -100,6 +106,7 @@ export function useListFind(
   const targetMoves = useCommittedEvent(() => {
     revealing.current = targetKey;
     hold.current = 0;
+    cancelFrame();
     stopVisibility();
     own.current = engine.jumps;
     if (!targetKey || drawnId === undefined || !wanted.current?.()) return;
@@ -192,6 +199,7 @@ export function useListFind(
           resumeHold();
         }
       };
+      cancelFrame();
       stopVisibility();
       visibilityStop.current = onPageVisibilityChange((hidden) => {
         if (hold.current !== opened) {
