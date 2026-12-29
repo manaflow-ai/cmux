@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextDesign
 @testable import CmuxNextRemoteView
 import Testing
 
@@ -10,13 +9,11 @@ import Testing
         let banner = RemoteLatencyBanner(frame: NSRect(x: 0, y: 0, width: 320, height: 48))
         banner.appearance = NSAppearance(named: .aqua)
         banner.layout()
-        let firstSurfaceFrame = banner.surface.frame
-        let firstRadius = banner.surface.cornerRadius
+        let firstSurfaceFrame = banner.subviews.first?.frame
         #expect(firstSurfaceFrame == banner.bounds)
-        #expect(firstRadius > 0)
 
         var state = RemotePaneState(hostName: "mac-studio", interactiveMaxRttMs: 80)
-        state.status = RemoteViewStatus(path: .direct, rttMs: 145, state: .live)
+        state.status = RemoteViewStatus(path: .direct, rttMs: 145, state: .streaming)
         var colors = RemotePaneColors()
         colors.textPrimary = .black
         colors.textSecondary = .darkGray
@@ -28,6 +25,7 @@ import Testing
         let firstDetail = banner.appliedDetailKey
         let firstPaint = banner.appliedPaintKey
         #expect(firstDetail?.rtt == 145)
+        #expect(firstDetail?.path == .direct)
         #expect(firstDetail?.limit == 80)
         #expect(firstPaint != nil)
 
@@ -36,11 +34,10 @@ import Testing
         banner.layout()
         #expect(banner.appliedDetailKey == firstDetail)
         #expect(banner.appliedPaintKey == firstPaint)
-        #expect(banner.surface.frame == firstSurfaceFrame)
-        #expect(banner.surface.cornerRadius == firstRadius)
+        #expect(banner.subviews.first?.frame == firstSurfaceFrame)
 
         // Latency change updates detail cache only; color change updates paint cache.
-        state.status = RemoteViewStatus(path: .direct, rttMs: 210, state: .live)
+        state.status = RemoteViewStatus(path: .direct, rttMs: 210, state: .streaming)
         banner.update(state: state, colors: colors)
         #expect(banner.appliedDetailKey?.rtt == 210)
         #expect(banner.appliedPaintKey == firstPaint)
