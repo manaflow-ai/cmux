@@ -23,7 +23,8 @@ failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
 Needs `gh` and GH_TOKEN. Every network step is best effort: an alert that cannot post prints its annotation and
 exits 0, so it never turns a compile failure into a different failure. The verdict itself is not: a status write
-refused by the installation's rate limit waits for the reset (NIGHTLY_GOLDEN_RATE_WAIT_SECONDS, default 1200)
+refused by the installation's rate limit waits for the reset (NIGHTLY_GOLDEN_RATE_WAIT_SECONDS, default the job's
+room before JOB_END_EPOCH, else 1200)
 and tries again, and a verdict that still cannot be written exits 1, so the run is red instead of a green run
 whose commit the promote never sees (12-06: aeeaaea978 compiled green at 17:47Z, its status write hit the
 rate limit, the step exited 0, and the promote refused every commit for want of the status).
@@ -39,6 +40,8 @@ import re
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:  # JOB_END_EPOCH: a rate-limit wait never sleeps past the job's deadline
@@ -57,15 +60,62 @@ def _refusal_reason(error: BaseException) -> str:
     return github_refusal.gh_reason(str(error)) or github_refusal.describe(error)
 
 STATUS_CONTEXT = "nightly-golden/compile"
+# nightly tip-compile-red (Leo, 2026-12-15: "maybe preempt some other fialure modes too ... accelerate our checks to
+# fail fast and loud"): a nightly-next build whose Release compile or bundled crate fails on a compiler error writes
+# this status on its own commit, naming the file; request-nightly-next.sh then holds every descendant that has not
+# touched that file's directory (red_ancestor_holds), so one red costs one nightly, not one per promotion.
+TIP_RED_CONTEXT = "nightly-next/tip-compile-red"
 GOLDEN_REF = "refs/golden/compile"
 LABEL = "nightly-fail-fast"
 ANNOTATION_TITLE = "nightly compile error"
+# The shared title of a step that names its own failure a host's or a service's, never the commit's (cmux#80682's
+# fleet steps, nightly_interaction_latency.py). NOW's cause key (cmuxterm-hq now_base_red_causes.INFRA_FAULT) files a
+# red with this title as `infra:infra fault (WORKFLOW)`, never as its commit's. 12-14 21:44Z, cmux run 49397634875
+# (job 152047547332): cf49c547 compiled green, every REST call of the verdict job was refused by the job token's spent
+# hour, and the annotations "nightly golden verdict lost" and "nightly golden ref not moved" read as cf49c547's red
+# for 13 h. A lost verdict or ref move whose every failure was GitHub refusing or not answering now says so.
+INFRA_FAULT_TITLE = "infra fault"
+# A failure that is GitHub's or the network's, not this script's or the commit's: a rate limit or the gh shim's
+# reserve, an auth or permission refusal (401, 403, a push without `workflows`), a 429 or 5xx, a timeout or a dropped
+# connection. A 404 or 422 (a bad request) is not one.
+_API_FAULT = re.compile(
+    r"rate limit|abuse detection|core calls left|HTTP (?:401|403|429|5\d\d)|returned error: (?:401|403|429|5\d\d)|"
+    r"Resource not accessible|without `?workflows`? permission|Permission to \S+ denied|Authentication failed|"
+    r"timed out|timeout|couldn't respond to your request in time|connection (?:reset|refused|timed out)|"
+    r"Could not resolve host|unexpected EOF|TLS|Failed to connect|network is unreachable", re.IGNORECASE)
+# The failed GitHub answers (gh api and git's network calls) since the last mark_faults(), for api_fault().
+_FAULTS: list[str] = []
+
+
+def mark_faults() -> int:
+    """Where a step's own failures start in _FAULTS."""
+    return len(_FAULTS)
+
+
+def note_fault(text: str) -> None:
+    _FAULTS.append(" ".join((text or "").split())[:300] or "no answer")
+
+
+def api_fault(since: int) -> str:
+    """GitHub's last reason when every failure since mark SINCE was GitHub's or the network's (_API_FAULT); "" when
+    there was none or one was not (a bad request is this script's, never named infra)."""
+    seen = _FAULTS[since:]
+    if not seen or not all(_API_FAULT.search(t) for t in seen):
+        return ""
+    return seen[-1]
+
+
+def infra_fault_annotation(what: str, detail: str, reason: str) -> str:
+    """`::error title=infra fault::WHAT: DETAIL ... GitHub's REASON`: one line, no workflow-command breaks."""
+    text = f"{what}: {detail} GitHub or the network refused it ({reason}); this is no verdict on the commit."
+    return f"::error title={INFRA_FAULT_TITLE}::" + text.replace("\r", " ").replace("\n", " ").replace("::", ": ")
 
 _TS = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # A Swift or clang diagnostic with a file position, or a rustc "error[E0000]: ..." / "error: ..." line.
 _DIAG = re.compile(r"^(?P<path>/\S.*?):(?P<line>\d+):(?P<col>\d+): error: (?P<msg>.+)$")
 _RUSTC = re.compile(r"^error\[E\d+\]: (?P<msg>.+)$")
+_RUSTC_AT = re.compile(r"^\s*--> (?P<path>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$")
 _PREFIXES = (
     re.compile(r"^.*?/(?=Packages/|App/|Sources/|Native/|vendor/|cmux-tui/)"),
     re.compile(r"^/Users/[^/]+/(?:[^/]+/)*?(?=Packages/|App/|Native/|vendor/|cmux-tui/)"),
@@ -78,22 +128,54 @@ def clean(line: str) -> str:
 
 
 def error_line(text: str) -> str:
-    """The first compiler error of a build log, shortened to the repo-relative path. Empty when it has none."""
-    first_rustc = ""
+    """The first compiler error of a build log, shortened to the repo-relative path. Empty when it has none.
+
+    An error in a repo file goes before one outside the checkout (nightly tip-compile-red): on 2026-12-12 the CEF
+    header's static assertion, from the runner's CEF cache, came first and browser_host_main.mm second, and only the
+    repo file tells the tick which later commit could have fixed it. A rustc error carries the file its `-->` line
+    names (cargo writes it from the crate; resolve_paths finds it in the repo)."""
+    first_diag = first_rustc = ""
+    rustc_at = False
     for raw in text.splitlines():
         line = clean(raw)
         if any(n in line for n in _NOISE):
             continue
+        if rustc_at:
+            rustc_at = False
+            at = _RUSTC_AT.match(line)
+            if at:
+                first_rustc = f"{_repo_path(at['path'])}:{at['line']}:{at['col']}: {first_rustc}"
+                continue
         m = _DIAG.match(line)
         if m:
-            path = m["path"]
-            for pattern in _PREFIXES:
-                path = pattern.sub("", path, count=1)
-            return f"{path}:{m['line']}:{m['col']}: error: {m['msg']}"
+            path = _repo_path(m["path"])
+            found = f"{path}:{m['line']}:{m['col']}: error: {m['msg']}"
+            if not path.startswith("/"):
+                return found
+            first_diag = first_diag or found
+            continue
         r = _RUSTC.match(line)
         if r and not first_rustc and "linker" not in line:
-            first_rustc = line
-    return first_rustc
+            first_rustc, rustc_at = line, True
+    return first_diag or first_rustc
+
+
+def _repo_path(path: str) -> str:
+    for pattern in _PREFIXES:
+        path = pattern.sub("", path, count=1)
+    return path
+
+
+def resolve_paths(err: str) -> str:
+    """The error line with a path relative to a crate (cargo's `src/x.rs`) replaced by the one tracked file that ends
+    with it; unchanged when the path is already a repo path, absolute, or not unique."""
+    m = re.match(r"^(?P<path>[^\s:/][^\s:]*):(?P<rest>\d+:.*)$", err, re.DOTALL)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if not m or os.path.exists(os.path.join(root, m["path"])):
+        return err
+    out = _git(["ls-files", "--", "*/" + m["path"]], dict(os.environ))
+    hits = out.stdout.split() if out is not None and out.returncode == 0 else []
+    return f"{hits[0]}:{m['rest']}" if len(hits) == 1 else err
 
 
 def has_compile_error(text: str) -> bool:
@@ -122,10 +204,12 @@ def gh_run(args: list[str], stdin: str | None = None, timeout: int = 60) -> subp
         if attempt:
             time.sleep(TRANSIENT_WAITS[attempt - 1])
         try:
-            out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+            out = run_bounded(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             out = subprocess.CompletedProcess(["gh", "api", *args], 124, "", f"gh api {args[0]} timed out after {timeout}s")
         if out.returncode == 0 or not transient(out.stderr) or attempt == len(TRANSIENT_WAITS):
+            if out.returncode != 0:
+                note_fault(out.stderr)
             return out
         print(f"nightly_golden: gh api {args[0]} transient failure (try {attempt + 1}): {out.stderr.strip()[:200]}",
               file=sys.stderr)
@@ -172,9 +256,19 @@ def rate_delay(out: subprocess.CompletedProcess, fallback: int) -> int:
     return fallback
 
 
+def wait_budget() -> int:
+    """Seconds a rate-limited write may wait in all: NIGHTLY_GOLDEN_RATE_WAIT_SECONDS when set, else the job's room
+    (JOB_END_EPOCH), else 1200. 2026-12-13: run 49120685533's verdict for 5f24e6452227 (compiled green) gave up on a
+    reset 1297 s away against a flat 1200 s budget, so that commit never got its status or golden ref."""
+    if os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS"):
+        return int(os.environ["NIGHTLY_GOLDEN_RATE_WAIT_SECONDS"])
+    room = job_deadline.room() if job_deadline is not None else None
+    return max(0, int(room)) if room is not None else 1200
+
+
 def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> bool:
     """One `gh api` write. A rate-limit refusal waits for the reset, up to wait_s in all, and tries again."""
-    budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
+    budget = wait_budget() if wait_s is None else wait_s
     deadline = time.monotonic() + budget
     backoff = 60
     while True:
@@ -263,6 +357,18 @@ def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
     return 0
 
 
+def red(repo: str, sha: str, err: str, source: str, run_url: str, *, also_alert: bool = False) -> int:
+    """nightly tip-compile-red: the loud annotation and the status the tick reads (and the fail-fast alert when asked:
+    the Release build alerts at its first failure, before a cache retry, and records the red only once it is final)."""
+    print(f"::error title=nightly tip-compile-red::{sha[:12]} {err}")
+    if re.fullmatch(r"[0-9a-f]{40}", sha):
+        if not gh_call(f"repos/{repo}/statuses/{sha}", "-f", "state=failure", "-f", f"context={TIP_RED_CONTEXT}",
+                       "-f", f"description={err[:140]}", "-f", f"target_url={run_url}", wait_s=120):
+            print(f"::warning title=tip-compile-red not recorded::{TIP_RED_CONTEXT} on {sha} could not be written; "
+                  "the tick may promote a descendant that fails the same way")
+    return alert(repo, sha, err, source, run_url) if also_alert else 0
+
+
 def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_ref: bool = False) -> int:
     if result == "success":
         state, desc = "success", "compiled in Release on the nightly's Xcode"
@@ -272,11 +378,15 @@ def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_re
         # A failure with no compiler error is the machine, the cache or the network, not the commit: it stays
         # uncompiled (never golden, never red), and the next push compiles on.
         state, desc = "pending", "inconclusive: the compile failed with no compiler error (see the run)"
+    since = mark_faults()
     posted = gh_call(f"repos/{repo}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={STATUS_CONTEXT}",
                      "-f", f"description={desc}", "-f", f"target_url={run_url}")
     if not posted:
-        print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
-              "written; the promote cannot see this compile. Re-run the verdict job.")
+        detail = (f"{STATUS_CONTEXT}={state} on {sha} could not be written; the promote cannot see this compile. "
+                  "Re-run the verdict job.")
+        reason = api_fault(since)
+        print(infra_fault_annotation("nightly golden verdict lost", detail, reason) if reason else
+              f"::error title=nightly golden verdict lost::{detail}")
     if state == "success" and not defer_ref:
         moved = move_golden(repo, sha)
         return 0 if posted and moved else 1
@@ -285,8 +395,32 @@ def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_re
     return alert(repo, sha, err, "golden compile", run_url) if state == "failure" else 0
 
 
+def _ls_remote_golden(repo: str) -> tuple[str, str] | None:
+    """GOLDEN_REF read with `git ls-remote` over HTTPS: no REST core call. None when git could not answer."""
+    out = _git(["ls-remote", _remote_url(repo), GOLDEN_REF], _git_env())
+    if out is None or out.returncode != 0:
+        note_fault("git ls-remote timed out" if out is None else out.stderr)
+        if out is not None:
+            print(f"nightly_golden: git ls-remote {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
+        return None
+    for line in out.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name.strip() == GOLDEN_REF and re.fullmatch(r"[0-9a-f]{40}", sha.strip()):
+            return "ok", sha.strip()
+    return "missing", ""
+
+
 def read_golden(repo: str) -> tuple[str, str]:
-    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
+    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref).
+
+    `git ls-remote` first, the REST read only when git cannot answer. 12-14 21:44Z (cmux run 49397634875, cf49c547
+    compiled green): every REST read of the ref came back "0 core calls left, held for NIGHTLY attest and publish"
+    (the gh shim's reserve on the job token's hour), so the ref never moved and feat-cmux-next read red with no code
+    cause. A git read spends no REST core call, so the reserve can never hold it.
+    """
+    got = _ls_remote_golden(repo)
+    if got is not None:
+        return got
     out = gh_run([f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"])
     if out.returncode == 0:
         try:
@@ -306,10 +440,40 @@ def _golden_at_or_past(repo: str, sha: str) -> bool:
         return False
     if now == sha:
         return True
+    return compare(repo, sha, now) in ("ahead", "identical")
+
+
+def _local_has(sha: str) -> bool:
+    out = _git(["cat-file", "-e", f"{sha}^{{commit}}"], {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return out is not None and out.returncode == 0
+
+
+def _local_ancestor(old: str, new: str) -> bool:
+    out = _git(["merge-base", "--is-ancestor", old, new], {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return out is not None and out.returncode == 0
+
+
+def compare(repo: str, base: str, head: str) -> str | None:
+    """GitHub's compare status of base...head ("ahead", "behind", "identical", "diverged"; None: unknown).
+
+    From this checkout's own history when it holds both commits (the verdict job's mirror checkout borrows the
+    mirror's full history), so the common case spends no REST core call; the REST compare only when it cannot say.
+    A shallow checkout proves an ancestry but never its absence, so there "diverged" is left to the REST read.
+    """
+    if base == head:
+        return "identical"
+    if _local_has(base) and _local_has(head):
+        if _local_ancestor(base, head):
+            return "ahead"
+        if _local_ancestor(head, base):
+            return "behind"
+        if not _is_shallow():
+            return "diverged"
     try:
-        return (gh_json(f"repos/{repo}/compare/{sha}...{now}") or {}).get("status") in ("ahead", "identical")
-    except Exception:  # noqa: BLE001
-        return False
+        return (gh_json(f"repos/{repo}/compare/{base}...{head}") or {}).get("status")
+    except Exception as exc:  # noqa: BLE001
+        print(f"nightly_golden: compare {base[:12]}...{head[:12]} failed: {exc}", file=sys.stderr)
+        return None
 
 
 # Seconds between the ref writes: five writes over 130 s.
@@ -317,10 +481,39 @@ MOVE_WAITS = (10, 20, 40, 60)
 PUSH_TIMEOUT_S = 90
 
 
+def _remote_url(repo: str) -> str:
+    return f"https://github.com/{repo}.git"
+
+
+def _git_tokens() -> list[str]:
+    """The tokens git may write the ref with, best first: the step's cmux-bot App token (minted with Workflows
+    write, which a ref move across a .github/workflows change needs and github.token never has: run 49390988611's
+    push with github.token was refused and only the PATCH, sent as the App, moved the ref), then the job token."""
+    out: list[str] = []
+    for name in ("GH_APP_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        tok = os.environ.get(name) or ""
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _git_env(token: str | None = None) -> dict[str, str]:
+    """git's environment for github.com: TOKEN (default the job's) in an http.extraheader from the environment, never
+    on the command line or in the log; with no token, git asks anonymously (a public repo's ls-remote answers)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if token is None:
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                    "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"})
+    return env
+
+
 def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | None:
     """`git ARGS` in this checkout within PUSH_TIMEOUT_S; None when git could not run or outran it."""
     try:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
+        return run_bounded(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
                               cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"nightly_golden: git {args[0]} failed: {exc}", file=sys.stderr)
@@ -353,29 +546,33 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
     """
     if not expect:
         return False
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    if not token:
+    tokens = _git_tokens()
+    if not tokens:
         print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
         return False
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
-           "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
-    url = f"https://github.com/{repo}.git"
-    depth = ["--depth=1"] if _is_shallow() else []
-    got = _git(["fetch", "--no-tags", *depth, url, expect], env)
-    if got is None or got.returncode != 0:
-        if got is not None:
-            print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"], env)
-    if out is None:
-        return False
-    if out.returncode != 0:
-        print(f"nightly_golden: git push {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]}", file=sys.stderr)
-    return True
+    url = _remote_url(repo)
+    if not _local_has(expect):
+        depth = ["--depth=1"] if _is_shallow() else []
+        got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], _git_env(tokens[-1]))
+        if got is None or got.returncode != 0:
+            note_fault("git fetch timed out" if got is None else got.stderr)
+            if got is not None:
+                print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
+            return False
+    for n, token in enumerate(tokens, 1):
+        out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"],
+                   _git_env(token))
+        if out is not None and out.returncode == 0:
+            print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]} (token {n} of {len(tokens)})",
+                  file=sys.stderr)
+            return True
+        note_fault("git push timed out" if out is None else out.stderr)
+        if out is not None:
+            # The whole refusal, one line: a tail cut at 300 characters showed only the URL (run 49390988611).
+            why = " | ".join(x.strip() for x in out.stderr.splitlines() if x.strip())[:600]
+            print(f"nightly_golden: git push {GOLDEN_REF} with token {n} of {len(tokens)} failed: {why}",
+                  file=sys.stderr)
+    return False
 
 
 def move_golden(repo: str, sha: str) -> bool:
@@ -390,6 +587,7 @@ def move_golden(repo: str, sha: str) -> bool:
     minutes (MOVE_WAITS) before the step fails.
     """
     ref = GOLDEN_REF.removeprefix("refs/")
+    since = mark_faults()
     for attempt in range(1, len(MOVE_WAITS) + 2):
         if attempt > 1:
             time.sleep(MOVE_WAITS[attempt - 2])
@@ -401,11 +599,7 @@ def move_golden(repo: str, sha: str) -> bool:
         elif state == "missing":
             wrote = gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
         else:
-            try:
-                status = (gh_json(f"repos/{repo}/compare/{current}...{sha}") or {}).get("status")
-            except Exception as exc:  # noqa: BLE001
-                print(f"nightly_golden: compare {current[:12]}...{sha[:12]} failed: {exc}", file=sys.stderr)
-                status = None
+            status = compare(repo, current, sha)
             if status in ("behind", "diverged", "identical"):
                 return True  # a late compile of an older commit: the ref stays
             # force=true: the compare above already proved sha is ahead of the ref, and the workflow's concurrency
@@ -421,9 +615,11 @@ def move_golden(repo: str, sha: str) -> bool:
             return True
         print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
               file=sys.stderr)
-    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
-          f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
-          "Re-run the verdict job.")
+    detail = (f"{GOLDEN_REF} did not move to {sha} after {len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; "
+              "the promote still sees the older golden commit. Re-run the verdict job.")
+    reason = api_fault(since)
+    print(infra_fault_annotation("nightly golden ref not moved", detail, reason) if reason else
+          f"::error title=nightly golden ref not moved::{detail}")
     return False
 
 
@@ -456,7 +652,7 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary"):
+    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary", "red"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
@@ -470,6 +666,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
+        if name == "red":
+            p.add_argument("--alert", action="store_true", help="also open or update the fail-fast issue")
     ns = ap.parse_args(argv)
     if ns.cmd == "advance-ref":
         if not re.fullmatch(r"[0-9a-f]{40}", ns.sha):
@@ -483,6 +681,9 @@ def main(argv: list[str]) -> int:
     if ns.cmd == "error-line":
         print(error_line(text))
         return 0
+    if ns.cmd == "red":
+        err = resolve_paths(error_line(text))
+        return red(ns.repo, ns.sha, err, ns.source, run_url, also_alert=ns.alert) if err else 0
     if ns.cmd == "alert":
         return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":
