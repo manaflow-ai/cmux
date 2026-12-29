@@ -1514,23 +1514,34 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root), "PRISM_DAEMON_SOCKET": sock}
                 cmd_str = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-next --repo "{repo}" -- "{check_sh}"'
 
-                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r1.returncode, 0, r1.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 1)
 
-                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r2.returncode, 0, r2.stderr)
                 self.assertIn("[prismd-cache hit]", r2.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 1)
 
-                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), capture_output=True, text=True, timeout=15)
+                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r3.returncode, 0, r3.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 2)
 
-                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
-                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
-                self.assertEqual(r4.returncode, 0, r4.stderr)
+                # P1 regression: different cwd subdirectories must not share a cache key
+                (repo / "sub").mkdir(exist_ok=True)
+                r_sub = subprocess.run(["bash", "-c", cmd_str], cwd=repo / "sub", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r_sub.returncode, 0, r_sub.stderr)
+                self.assertNotIn("[prismd-cache hit]", r_sub.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 3)
+                # P2 regression: piped stdin reaches command intact and bypasses cache
+                cat_cmd = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-pipe --repo "{repo}" -- cat'
+                r_pipe = subprocess.run(["bash", "-c", cat_cmd], env=env, input="hello-pipe\n", capture_output=True, text=True, timeout=15)
+                self.assertEqual(r_pipe.returncode, 0, r_pipe.stderr)
+                self.assertEqual(r_pipe.stdout, "hello-pipe\n")
+                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
+                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r4.returncode, 0, r4.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 4)
             finally:
                 srv.close()
 

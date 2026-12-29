@@ -1033,7 +1033,7 @@ def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_has
             git(path, "read-tree", "HEAD")
             git(path, "update-index", "--refresh", "-q", check=False)
         try:
-            (wt_gitdir / "prism-workspace-tree").write_text(f"{tree_hash}\n", encoding="utf-8")
+            (wt_gitdir / "prism-workspace-tree").write_text(f"{target_commit} {tree_hash}\n", encoding="utf-8")
         except OSError:
             pass
         return True
@@ -1092,17 +1092,18 @@ def sync_worktree(
             marker_wt = dest / ".prism-workspace-tree"
             marker_gd = wt_gitdir / "prism-workspace-tree"
             had_wt_marker = marker_wt.is_file()
+            cur_head = git(dest, "rev-parse", "--verify", "HEAD^{commit}", check=False).strip()
             cur_tree = ""
             if had_wt_marker:
                 cur_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
-            elif marker_gd.is_file():
-                cur_tree = marker_gd.read_text(encoding="utf-8", errors="ignore").strip()
-            if not _prism_is_hex64(cur_tree):
-                cur_head = git(dest, "rev-parse", "--verify", "HEAD^{commit}", check=False).strip()
-                if cur_head:
-                    tbc = store_dir / "trees-by-commit" / cur_head
-                    if tbc.is_file():
-                        cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
+            elif marker_gd.is_file() and cur_head:
+                parts = marker_gd.read_text(encoding="utf-8", errors="ignore").strip().split()
+                if len(parts) == 2 and parts[0] == cur_head and _prism_is_hex64(parts[1]):
+                    cur_tree = parts[1]
+            if not _prism_is_hex64(cur_tree) and cur_head:
+                tbc = store_dir / "trees-by-commit" / cur_head
+                if tbc.is_file():
+                    cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
             if not _prism_is_hex64(cur_tree):
                 reason = "registered worktree has no known prism workspace tree hash"
             else:
@@ -1119,7 +1120,7 @@ def sync_worktree(
                             new_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
                             if _prism_is_hex64(new_tree):
                                 try:
-                                    marker_gd.write_text(f"{new_tree}\n", encoding="utf-8")
+                                    marker_gd.write_text(f"{sha} {new_tree}\n", encoding="utf-8")
                                 except OSError:
                                     pass
                             if not had_wt_marker:
@@ -1191,6 +1192,11 @@ def sync_worktree(
         co.append("--force")
     co.append(sha)
     git(dest, *co)
+    if (dest / ".git").is_file():
+        try:
+            (_prism_resolve_wt_gitdir(dest) / "prism-workspace-tree").unlink(missing_ok=True)
+        except (OSError, GitError):
+            pass
     return {
         "ok": True,
         "method": "git",
