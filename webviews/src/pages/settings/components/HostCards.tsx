@@ -4,6 +4,7 @@
 // catalog actions, the palette's paths.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { deepEqual, useSettingsSelector, useStore } from "../context";
 import type { HostLists } from "../ops";
 import { settingsFileName } from "../format";
@@ -128,13 +129,38 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   // must keep focus and scroll where the person put them.
   const revealTile = (tile: HTMLButtonElement | null) => {
     if (!tile || revealedTile.current) return;
-    revealedTile.current = true;
-    tile.scrollIntoView?.({ block: "center" });
-    // The reveal's own focus previews nothing: the tile is the saved background already, and a
-    // preview here would race the person's first edit on the page (an opacity drag's preview).
-    revealing.current = true;
-    tile.focus({ preventScroll: true });
-    revealing.current = false;
+    const apply = () => {
+      if (revealedTile.current || !tile.isConnected) return;
+      revealedTile.current = true;
+      tile.scrollIntoView?.({ block: "center" });
+      // The reveal's own focus previews nothing: the tile is the saved background already, and a
+      // preview here would race the person's first edit on the page (an opacity drag's preview).
+      revealing.current = true;
+      tile.focus({ preventScroll: true });
+      revealing.current = false;
+    };
+    const doc = tile.ownerDocument;
+    if (!isPageHidden(doc)) {
+      apply();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      stop();
+    };
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      cleanup();
+      apply();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return cleanup;
   };
   const cancelDwell = () => {
     if (dwell.current !== null) clearTimeout(dwell.current);
@@ -142,8 +168,10 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   };
   const preview = (id: string, delay: number) => {
     cancelDwell();
+    if (isPageHidden()) return;
     dwell.current = setTimeout(() => {
       dwell.current = null;
+      if (isPageHidden()) return;
       previewing.current?.();
       if (own) {
         const target = own.workspace;
@@ -164,7 +192,16 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   // Closing Settings or leaving Appearance mid-preview restores the saved background.
   const endOnLeave = useRef(endPreview);
   endOnLeave.current = endPreview;
-  useEffect(() => () => endOnLeave.current(), []);
+  useEffect(() => {
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) endOnLeave.current();
+    });
+    if (isPageHidden()) endOnLeave.current();
+    return () => {
+      stop();
+      endOnLeave.current();
+    };
+  }, []);
   // What the person's own images take, read again whenever their number changes.
   const ownCount = backdrops.filter((choice) => choice.collection === YOURS).length;
   useEffect(() => {
