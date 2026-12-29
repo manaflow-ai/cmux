@@ -35,8 +35,12 @@ export function SettingsPage({ store, history }: { store: SettingsStore; history
     return router;
   });
   const offsets = useRef<number[] | null>(null);
+  const lastLocale = useRef(locale());
   const subscribe = useCallback((changed: () => void) => {
     return subscribeLocale(() => {
+      const nextLocale = locale();
+      if (nextLocale === lastLocale.current) return;
+      lastLocale.current = nextLocale;
       if (offsets.current === null) {
         const doc = globalThis.document;
         offsets.current = SCROLLERS.map((selector) => doc?.querySelector(selector)?.scrollTop ?? 0);

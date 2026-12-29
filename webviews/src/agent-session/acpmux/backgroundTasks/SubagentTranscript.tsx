@@ -178,6 +178,7 @@ export function SubagentTranscript({
       setRange((current) => sameRange(current, carryRange(before.units, units, current)));
   }
   const placed = useRef(false);
+  const pendingPlaceRead = useRef(false);
   const pendingVisibleSync = useRef(false);
   const stopVisibleSync = useRef<(() => void) | null>(null);
   const first = Math.min(range.start, Math.max(0, units.length - 1));
@@ -207,10 +208,11 @@ export function SubagentTranscript({
         else liveView.scrollTop = liveView.scrollHeight;
         return;
       }
-      // Flush any rAF-coalesced scroll read before checking pin-to-bottom or row replacement.
-      if (cancelPlaceFrame.current) {
-        cancelPlaceFrame.current();
+      // Flush any rAF-coalesced or hidden-deferred scroll read before checking pin-to-bottom or row replacement.
+      if (cancelPlaceFrame.current || pendingPlaceRead.current) {
+        cancelPlaceFrame.current?.();
         cancelPlaceFrame.current = null;
+        pendingPlaceRead.current = false;
         atBottom.current = liveView.scrollHeight - liveView.scrollTop - liveView.clientHeight <= BOTTOM_SLACK;
         if (!atBottom.current && held.current === undefined) place.current = capture(liveView, true);
       }
@@ -226,9 +228,13 @@ export function SubagentTranscript({
       if (cancelPlaceFrame.current) {
         cancelPlaceFrame.current();
         cancelPlaceFrame.current = null;
+        pendingPlaceRead.current = true;
       }
       const needsSync =
-        (!placed.current && units.length > 0) || held.current !== undefined || (atBottom.current && last === undefined);
+        pendingPlaceRead.current ||
+        (!placed.current && units.length > 0) ||
+        held.current !== undefined ||
+        (atBottom.current && last === undefined);
       if (needsSync) {
         pendingVisibleSync.current = true;
         if (!stopVisibleSync.current) {
@@ -273,6 +279,7 @@ export function SubagentTranscript({
       stopVisibleSync.current?.();
       stopVisibleSync.current = null;
       pendingVisibleSync.current = false;
+      pendingPlaceRead.current = false;
     },
     [],
   );
@@ -295,17 +302,33 @@ export function SubagentTranscript({
     const stops: Array<() => void> = [];
     const watch = (sentinel: HTMLElement | null, margin: string, grow: () => void) => {
       if (!sentinel) return;
-      stops.push(
-        observeElementIntersection(
-          sentinel,
-          (entry, stop) => {
-            if (!entry.isIntersecting || isPageHidden(view.ownerDocument)) return;
-            stop();
-            grow();
-          },
-          { root: view, rootMargin: margin },
-        ),
+      let stopVisibility: (() => void) | null = null;
+      const stopObserver = observeElementIntersection(
+        sentinel,
+        (entry, stop) => {
+          if (!entry.isIntersecting) return;
+          stop();
+          if (isPageHidden(view.ownerDocument)) {
+            if (!stopVisibility) {
+              stopVisibility = onPageVisibilityChange((hidden) => {
+                if (hidden) return;
+                const cancel = stopVisibility;
+                stopVisibility = null;
+                cancel?.();
+                if (view.isConnected && !isPageHidden(view.ownerDocument)) grow();
+              }, view.ownerDocument);
+            }
+            return;
+          }
+          grow();
+        },
+        { root: view, rootMargin: margin },
       );
+      stops.push(() => {
+        stopObserver();
+        stopVisibility?.();
+        stopVisibility = null;
+      });
     };
     // Each move keeps at most MOUNTED units: a window gained at one end unmounts as many at the other.
     if (first > 0)
@@ -353,7 +376,35 @@ export function SubagentTranscript({
         const raf = win?.requestAnimationFrame ?? globalThis.requestAnimationFrame;
         const caf = win?.cancelAnimationFrame ?? globalThis.cancelAnimationFrame;
         const readScroll = () => {
-          if (!view.isConnected || isPageHidden(view.ownerDocument)) return;
+          if (!view.isConnected) return;
+          if (isPageHidden(view.ownerDocument)) {
+            pendingPlaceRead.current = true;
+            pendingVisibleSync.current = true;
+            if (!stopVisibleSync.current) {
+              stopVisibleSync.current = onPageVisibilityChange((hidden) => {
+                if (hidden) return;
+                const stop = stopVisibleSync.current;
+                stopVisibleSync.current = null;
+                stop?.();
+                if (!view.isConnected || isPageHidden(view.ownerDocument)) return;
+                if (pendingPlaceRead.current) {
+                  pendingPlaceRead.current = false;
+                  atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+                  if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
+                }
+                if (!pendingVisibleSync.current) return;
+                pendingVisibleSync.current = false;
+                if (held.current !== undefined) {
+                  restore(view, held.current);
+                  if (held.current.settled) held.current = undefined;
+                } else if (atBottom.current && layoutState.current.last === undefined) {
+                  view.scrollTop = view.scrollHeight;
+                }
+              }, view.ownerDocument);
+            }
+            return;
+          }
+          pendingPlaceRead.current = false;
           atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
           if (!atBottom.current) place.current = capture(view, true);
         };

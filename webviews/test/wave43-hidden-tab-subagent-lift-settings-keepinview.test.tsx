@@ -237,6 +237,46 @@ describe("Wave 43: hidden-tab streaming scroll, composer lift, and keep-in-view 
     expect(env.getVisibilityCounts().active).toBe(0);
   });
 
+  test("SubagentTranscript preserves a scrolled-up reader place when hidden with a scroll frame pending", async () => {
+    const env = setupDom(false);
+
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first")]} running />);
+    });
+
+    const scroller = env.container.querySelector<HTMLDivElement>(".acpmux-bg__transcript")!;
+    let scrollHeight = 1000;
+    const clientHeight = 200;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => clientHeight });
+    scroller.scrollTop = 800;
+
+    // Reader scrolls up while visible (queues scroll rAF), then hides before that frame fires.
+    scroller.scrollTop = 120;
+    await act(async () => {
+      scroller.dispatchEvent(new env.win.Event("scroll"));
+    });
+    expect(env.getRafCount()).toBe(1);
+
+    await act(async () => {
+      env.setHidden(true);
+    });
+
+    // A streaming row arrives while hidden (cancels pending rAF without clobbering the reader place).
+    scrollHeight = 1400;
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first"), makeRow("r2", "second")]} running />);
+    });
+    expect(scroller.scrollTop).toBe(120);
+
+    // Returning to visible resolves the deferred scroll read first and keeps the reader at 120 (not 1400).
+    await act(async () => {
+      env.setHidden(false);
+    });
+    expect(scroller.scrollTop).toBe(120);
+    expect(env.getVisibilityCounts().active).toBe(0);
+  });
+
   test("SubagentTranscript registers zero idle visibility listeners when mounted visible", async () => {
     const env = setupDom(false);
     await act(async () => {

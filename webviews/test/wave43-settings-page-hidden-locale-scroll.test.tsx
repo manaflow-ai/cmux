@@ -32,6 +32,13 @@ test("SettingsPage defers scroll offset restoration on hidden locale change and 
   const sidebar = document.querySelector<HTMLElement>(".settings .sidebar-scroll-viewport")!;
   expect(content).toBeTruthy();
   expect(sidebar).toBeTruthy();
+  content.scrollTop = 10;
+  sidebar.scrollTop = 5;
+  // A no-op languagechange that resolves to the same locale must not freeze stale scroll offsets.
+  await act(async () => {
+    window.dispatchEvent(new Event("languagechange"));
+  });
+
   content.scrollTop = 240;
   sidebar.scrollTop = 95;
 
