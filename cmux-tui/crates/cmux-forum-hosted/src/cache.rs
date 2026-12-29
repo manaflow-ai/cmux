@@ -1,6 +1,7 @@
 //! The thread list the UI reads, kept current by feed events so only the feed is polled.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use serde::{Deserialize, Serialize};
 
@@ -53,39 +54,56 @@ impl ThreadCache {
     /// A row already newer than `seq` is kept.
     pub fn seed(&mut self, threads: &[Thread], seq: u64) {
         for t in threads {
-            if self.threads.get(&t.number).is_some_and(|row| row.seq > seq) {
-                continue;
+            match self.threads.entry(t.number) {
+                Entry::Occupied(mut occupied) => {
+                    let row = occupied.get_mut();
+                    if row.seq > seq {
+                        continue;
+                    }
+                    row.space.clone_from(&t.space);
+                    row.title.clone_from(&t.title);
+                    row.state = t.state;
+                    row.comments = t.comments;
+                    row.created_at.clone_from(&t.created_at);
+                    row.updated_at.clone_from(&t.updated_at);
+                    row.seq = seq;
+                }
+                Entry::Vacant(vacant) => {
+                    vacant.insert(ThreadSummary {
+                        number: t.number,
+                        space: t.space.clone(),
+                        title: t.title.clone(),
+                        state: t.state,
+                        comments: t.comments,
+                        created_at: t.created_at.clone(),
+                        updated_at: t.updated_at.clone(),
+                        last_excerpt: None,
+                        seq,
+                    });
+                }
             }
-            let last_excerpt = self.threads.get(&t.number).and_then(|row| row.last_excerpt.clone());
-            self.threads.insert(
-                t.number,
-                ThreadSummary {
-                    number: t.number,
-                    space: t.space.clone(),
-                    title: t.title.clone(),
-                    state: t.state,
-                    comments: t.comments,
-                    created_at: t.created_at.clone(),
-                    updated_at: t.updated_at.clone(),
-                    last_excerpt,
-                    seq,
-                },
-            );
         }
     }
 
     /// Applies one event; returns whether a row changed. Replayed or older events are skipped.
     pub fn apply(&mut self, event: &FeedEvent) -> bool {
-        if event.thread == 0
-            || self.threads.get(&event.thread).is_some_and(|row| row.seq >= event.seq)
-        {
+        if event.thread == 0 {
             return false;
         }
-        let row = self.threads.entry(event.thread).or_insert_with(|| ThreadSummary {
-            number: event.thread,
-            created_at: event.at.clone(),
-            ..ThreadSummary::default()
-        });
+        let row = match self.threads.entry(event.thread) {
+            Entry::Occupied(occupied) => {
+                let row = occupied.into_mut();
+                if row.seq >= event.seq {
+                    return false;
+                }
+                row
+            }
+            Entry::Vacant(vacant) => vacant.insert(ThreadSummary {
+                number: event.thread,
+                created_at: event.at.clone(),
+                ..ThreadSummary::default()
+            }),
+        };
         row.seq = event.seq;
         row.space.clone_from(&event.space);
         if !event.title.is_empty() {
@@ -98,9 +116,12 @@ impl ThreadCache {
             row.updated_at.clone_from(&event.at);
         }
         if event.kind == EventKind::CommentCreated {
-            row.comments += 1;
+            row.comments = row.comments.saturating_add(1);
             if let Some(c) = &event.comment {
-                row.last_excerpt = Some(c.excerpt.clone());
+                match &mut row.last_excerpt {
+                    Some(dst) => dst.clone_from(&c.excerpt),
+                    None => row.last_excerpt = Some(c.excerpt.clone()),
+                }
             }
         }
         true
@@ -113,17 +134,27 @@ impl ThreadCache {
 
     /// A space's threads (every space for `None`), most recently updated first.
     pub fn list(&self, space: Option<&str>, state: StateFilter) -> Vec<&ThreadSummary> {
-        let mut rows: Vec<&ThreadSummary> = self
-            .threads
-            .values()
-            .filter(|r| space.is_none_or(|s| r.space == s))
-            .filter(|r| match state {
+        let mut rows = Vec::with_capacity(if space.is_none() && state == StateFilter::All {
+            self.threads.len()
+        } else {
+            0
+        });
+        for row in self.threads.values() {
+            if space.is_some_and(|s| row.space != s) {
+                continue;
+            }
+            let state_ok = match state {
                 StateFilter::All => true,
-                StateFilter::Open => r.state == ThreadState::Open,
-                StateFilter::Closed => r.state == ThreadState::Closed,
-            })
-            .collect();
-        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.number.cmp(&a.number)));
+                StateFilter::Open => row.state == ThreadState::Open,
+                StateFilter::Closed => row.state == ThreadState::Closed,
+            };
+            if state_ok {
+                rows.push(row);
+            }
+        }
+        // Thread numbers are unique keys in `BTreeMap`, so total order is strict and unstable sort
+        // produces the exact same sequence without merge-sort scratch allocation.
+        rows.sort_unstable_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.number.cmp(&a.number)));
         rows
     }
 
@@ -133,5 +164,76 @@ impl ThreadCache {
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
+    }
+}
+
+#[cfg(test)]
+mod cache_unit_tests {
+    use super::*;
+    use crate::model::EventComment;
+
+    #[test]
+    fn seed_updates_in_place_preserving_excerpt_and_newer_seq() {
+        let mut cache = ThreadCache::new();
+        assert!(cache.apply(&FeedEvent {
+            seq: 10,
+            kind: EventKind::CommentCreated,
+            at: "2026-12-01T00:00:01Z".to_owned(),
+            space: "eng".to_owned(),
+            thread: 7,
+            title: "Original".to_owned(),
+            state: ThreadState::Open,
+            comment: Some(EventComment {
+                excerpt: "first excerpt".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        assert_eq!(cache.get(7).and_then(|r| r.last_excerpt.as_deref()), Some("first excerpt"));
+
+        // Older seed seq (5 < 10) must be ignored
+        let t_old = Thread {
+            number: 7,
+            title: "Stale".to_owned(),
+            space: "eng".to_owned(),
+            comments: 99,
+            ..Default::default()
+        };
+        cache.seed(&[t_old], 5);
+        assert_eq!(cache.get(7).map(|r| r.title.as_str()), Some("Original"));
+        assert_eq!(cache.get(7).map(|r| r.seq), Some(10));
+
+        // Newer seed seq (20 >= 10) updates fields in place and preserves last_excerpt
+        let t_new = Thread {
+            number: 7,
+            title: "Refreshed".to_owned(),
+            space: "eng".to_owned(),
+            comments: 3,
+            updated_at: "2026-12-01T00:05:00Z".to_owned(),
+            ..Default::default()
+        };
+        cache.seed(&[t_new], 20);
+        let row = cache.get(7).expect("row");
+        assert_eq!(row.title, "Refreshed");
+        assert_eq!(row.comments, 3);
+        assert_eq!(row.seq, 20);
+        assert_eq!(row.last_excerpt.as_deref(), Some("first excerpt"));
+
+        // Subsequent comment event updates excerpt in place
+        assert!(cache.apply(&FeedEvent {
+            seq: 21,
+            kind: EventKind::CommentCreated,
+            at: "2026-12-01T00:06:00Z".to_owned(),
+            space: "eng".to_owned(),
+            thread: 7,
+            comment: Some(EventComment {
+                excerpt: "second excerpt".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        let row = cache.get(7).expect("row");
+        assert_eq!(row.comments, 4);
+        assert_eq!(row.last_excerpt.as_deref(), Some("second excerpt"));
     }
 }
