@@ -483,6 +483,7 @@ fn build_harness_command(
         cmd.env("ACPMUX_ENV", "1")
             .env("ACPMUX_SESSION_ID", id)
             .env("ACPMUX_SESSION_NAME", sname)
+            .env(crate::starter_session_marks::AGENT_MARK, id)
             .env("ACPMUX_SOCKET", crate::config::socket_path())
             // With its home: a socket pairs only with an explicit home (`config::autostart_refusal`).
             .env("ACPMUX_HOME", crate::config::home())
