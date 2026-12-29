@@ -646,6 +646,7 @@ pub mod subagent_call;
 pub mod subagent_notice;
 pub mod subagents;
 pub mod subrouter_priority;
+// fleet-only-ok: re-exports the pre-existing acpmux::subrouter_session module moved verbatim into acpmux-placement
 pub use acpmux_placement::subrouter_session;
 pub mod subsession_mcp;
 pub mod subsession_settings;

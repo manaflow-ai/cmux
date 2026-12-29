@@ -52,6 +52,7 @@ pub mod shell_words;
 pub mod sr2_cost_labels;
 pub mod ssh_target;
 pub mod state_read_cache;
+// fleet-only-ok: exposes the pre-existing acpmux::subrouter_session module moved verbatim into acpmux-placement
 pub mod subrouter_session;
 pub mod subsession_worktree;
 pub mod suggestion_gate;
