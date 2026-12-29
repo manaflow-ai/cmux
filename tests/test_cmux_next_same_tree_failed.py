@@ -160,6 +160,103 @@ class PublishRecord(unittest.TestCase):
 
         self.assertEqual(notify.read_marker(Zip(), {"archive_download_url": "z"}, KEY), written)
 
+    def test_tree_notify_github_pool_concurrent_rotation_and_parallel_fanout(self):
+        import concurrent.futures
+        import io
+        import zipfile
+
+        # 1) Concurrent 403s on token 0 rotate to spare token once and succeed on both calls.
+        rot_barrier = threading.Barrier(2, timeout=5.0)
+        tokens_seen: list[str] = []
+        lock = threading.Lock()
+
+        def fake_req(req, timeout):
+            tok = (req.get_header("Authorization") or "").split()[-1]
+            with lock:
+                tokens_seen.append(tok)
+            if tok == "t0":
+                rot_barrier.wait()
+                return 403, b'{"message":"API rate limit exceeded"}', {"x-ratelimit-remaining": "0"}
+            return 200, b'{"ok":true}', {}
+
+        with unittest.mock.patch.object(notify.deadline_http, "request", side_effect=fake_req):
+            gh = notify.GitHub("t0", "https://api.github.com", spare="t1")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                res = list(ex.map(gh.get, ["a", "b"]))
+        self.assertEqual(res, [{"ok": True}, {"ok": True}])
+        self.assertEqual(tokens_seen.count("t0"), 2)
+        self.assertEqual(tokens_seen.count("t1"), 2)
+
+        # 2) notify() downloads multiple marker zips concurrently on a GitHub instance.
+        def make_marker_zip(sha: str) -> bytes:
+            buf = io.BytesIO()
+            m = {"version": 1, "key": KEY, "sha": sha, "status_sha": sha, "origin": "push",
+                 "branch": "feat-cmux-next", "tiers": ["scheme"], "dev_daily": True, "dev_daily_sha": sha}
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("marker.json", json.dumps(m))
+            return buf.getvalue()
+
+        sha1, sha2 = "1" * 40, "2" * 40
+        zips = {"https://dl/1": make_marker_zip(sha1), "https://dl/2": make_marker_zip(sha2)}
+        dl_barrier = threading.Barrier(2, timeout=5.0)
+        gh2 = notify.GitHub("t", "https://api.github.com")
+
+        def fake_get(path):
+            if "actions/artifacts?" in path:
+                return {"artifacts": [
+                    {"id": 1, "created_at": "2026-12-29T18:00:00Z", "archive_download_url": "https://dl/1",
+                     "workflow_run": {"id": 101, "repository_id": 9, "head_repository_id": 9}},
+                    {"id": 2, "created_at": "2026-12-29T18:00:01Z", "archive_download_url": "https://dl/2",
+                     "workflow_run": {"id": 102, "repository_id": 9, "head_repository_id": 9}},
+                ]}
+            if "actions/workflows/" in path:
+                return {"workflow_runs": []}
+            raise AssertionError(path)
+
+        def fake_dl(url):
+            dl_barrier.wait()
+            return zips[url]
+
+        with unittest.mock.patch.object(gh2, "get", side_effect=fake_get), \
+                unittest.mock.patch.object(gh2, "download", side_effect=fake_dl), \
+                unittest.mock.patch.object(gh2, "post", return_value=204), \
+                unittest.mock.patch.object(gh2, "delete", return_value=204):
+            started = notify.notify(gh2, repo="o/r", key=KEY, state="ready", reason="ok", log=lambda _m: None)
+        self.assertEqual(started, 2)
+
+        # 3) sweep_pending() lists both pending artifact names and checks completions concurrently.
+        list_barrier = threading.Barrier(2, timeout=5.0)
+        comp_barrier = threading.Barrier(2, timeout=5.0)
+        k1, k2 = "3" * 40, "4" * 40
+
+        def make_pending_zip(k: str) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("pending.json", json.dumps({"key": k, "keys": [k], "state": "ready"}))
+            return buf.getvalue()
+
+        p_zips = {"https://p/1": make_pending_zip(k1), "https://p/2": make_pending_zip(k2)}
+        gh3 = notify.GitHub("t", "https://api.github.com")
+
+        def fake_sweep_get(path):
+            list_barrier.wait()
+            if notify.PENDING_SWEEP_ARTIFACT in path:
+                return {"artifacts": [{"id": 20, "archive_download_url": "https://p/2",
+                                       "workflow_run": {"id": 2, "repository_id": 9, "head_repository_id": 9}}]}
+            return {"artifacts": [{"id": 10, "archive_download_url": "https://p/1",
+                                   "workflow_run": {"id": 1, "repository_id": 9, "head_repository_id": 9}}]}
+
+        def fake_comp(k):
+            comp_barrier.wait()
+            return {"key": k, "binaries": {"a": "b"}}
+
+        with unittest.mock.patch.object(gh3, "get", side_effect=fake_sweep_get), \
+                unittest.mock.patch.object(gh3, "download", side_effect=lambda u: p_zips[u]), \
+                unittest.mock.patch.object(gh3, "delete", return_value=204):
+            left = notify.sweep_pending(gh3, "o/r", log=lambda _m: None, fetch_completion=fake_comp,
+                                        make=lambda *a, **kw: 1)
+        self.assertEqual(left, [])
+
 
 class Workflow(unittest.TestCase):
     def job(self) -> dict:
