@@ -171,6 +171,7 @@ final class NativePopupRailTab: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         restyle()
+        needsDisplay = true
     }
 
     // MARK: Size

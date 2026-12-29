@@ -129,7 +129,13 @@ final class HomeHeaderButton: ClickableButton {
         let name = isOn ? (onSymbol ?? symbol) : symbol
         let tint = performWithTheme { isOn ? Palette.litGlyph : glass ? Palette.textPrimary : Palette.textSecondary }
         let tintKey = ColorKey(tint, in: effectiveAppearance)
-        let tintUnchanged = if let tintKey, let appliedTintKey { tintKey == appliedTintKey } else { tint == glyphTint }
+        let tintUnchanged = if let tintKey, let appliedTintKey {
+            tintKey == appliedTintKey
+        } else if tintKey == nil, appliedTintKey == nil {
+            tint == glyphTint
+        } else {
+            false
+        }
         guard image == nil || size != glyphSize || name != glyphName || !tintUnchanged else { return }
         glyphSize = size
         glyphName = name

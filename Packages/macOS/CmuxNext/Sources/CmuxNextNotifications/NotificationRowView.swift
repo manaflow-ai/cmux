@@ -24,8 +24,6 @@ final class NotificationRowView: NSView {
     private let context = NotificationsPanelStyle.label("", font: Typography.caption)
     private let body = NotificationsPanelStyle.label("", font: Typography.body)
     private let close = NSButton(image: NSImage.icon(.actionClose, size: .iconFloor), target: nil, action: nil)
-    /// Each label and the color it draws in, applied in the view's theme scope.
-    private var tinted: [(ChromeLabel, NotificationsPanelStyle.Tone)] { [(title, .primary), (time, .tertiary), (context, .tertiary), (body, .secondary)] }
     var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
     private struct ColorKey: Equatable {
         let red: CGFloat
@@ -132,11 +130,13 @@ final class NotificationRowView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
+        needsDisplay = true
     }
 
     private func applyColors() {

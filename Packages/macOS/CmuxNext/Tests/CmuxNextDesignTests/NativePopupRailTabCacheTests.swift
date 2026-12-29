@@ -28,8 +28,10 @@ import Testing
         // Repeat same-appearance restyle is skipped; highlight toggle and appearance flip invalidate it.
         topTab.viewDidChangeEffectiveAppearance()
         let baselineRestyles = restyles
+        topTab.needsDisplay = false
         topTab.viewDidChangeEffectiveAppearance()
         #expect(restyles == baselineRestyles)
+        #expect(topTab.needsDisplay)
 
         topTab.isHighlighted = true
         #expect(restyles == baselineRestyles + 1)

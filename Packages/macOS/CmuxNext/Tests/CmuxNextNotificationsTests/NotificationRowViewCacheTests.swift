@@ -66,8 +66,12 @@ import Testing
         view.updateLayer()
         let baselineColors = colorApplies
         let baselineLayers = layerUpdates
+        view.needsDisplay = false
         view.viewDidChangeEffectiveAppearance()
+        #expect(view.needsDisplay)
+        view.needsDisplay = false
         view.viewDidMoveToWindow()
+        #expect(view.needsDisplay)
         view.updateLayer()
         #expect(colorApplies == baselineColors)
         #expect(layerUpdates == baselineLayers)
