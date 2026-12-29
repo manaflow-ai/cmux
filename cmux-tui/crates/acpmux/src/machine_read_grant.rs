@@ -264,7 +264,6 @@ pub const APPROVAL_TTL: u64 = 10 * 60;
 
 /// The digest an owner ask and its approval name a call by: its action and params, hashed.
 pub fn call_digest(action: &str, params: &Value) -> String {
-    use sha2::Digest;
     let body = serde_json::to_vec(&serde_json::json!([action, params])).unwrap_or_default();
     crate::sha256::sha256_hex(&body)
 }
