@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52514256719",
+  "recorded_at": "2026-12-29T12:03:28Z",
+  "reason": "cmux-tui 29dab466a1c1 changes the image's cmux-tui (pinned 405d73ee56f2)",
+  "dry_run": false,
+  "cmux_tui": "29dab466a1c16d1b3d88a9bf2c14b222fde3b299",
+  "fixes": [
+    {
+      "sha": "36691ea0121379148c1070eea95f7c613ac42ed4",
+      "mergedAt": "2026-12-29T02:55:23-08:00",
+      "subject": "perf(acpmux): zero-alloc streaming RPC envelope parse, pre-sized to_line, and claude-stdio Cow/lock-order wins (PR #1l) (#91046)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T12:03:28Z",
+    "snapshot_id": "sh-c5e950d5a79d40a584014f17b1d7a403",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52514256719): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "03cf1aaeaa6ffb380ab50ac9c0b62274ef44e4e7",
+    "image": "cloud-native-auto-29dab466-52514256719-1",
+    "revision": "ci-52514256719-1",
+    "at": "2026-12-29T12:03:28Z"
+  },
+  "rolled_back": false
+}
