@@ -212,3 +212,24 @@ fn bench_sweep_and_put_stored_new_before_after() {
         write_before_ms / write_after_ms.max(0.001)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn atomic_writes_use_owner_only_permissions() {
+    use super::{KIND_EVENTS, Store, chunk_id, encode_chunk, write_atomic};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let payload = b"private transcript bytes";
+    let id = chunk_id(KIND_EVENTS, payload);
+    let stored = encode_chunk(KIND_EVENTS, payload, 1).unwrap();
+    store.put_stored_new(&id, &stored).unwrap();
+    let chunk_mode = std::fs::metadata(store.chunk_path(&id)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(chunk_mode, 0o600, "chunk files must be owner-only (0600)");
+
+    let meta_path = dir.path().join("manifest.json");
+    write_atomic(&meta_path, b"{}").unwrap();
+    let meta_mode = std::fs::metadata(&meta_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(meta_mode, 0o600, "atomic writes must be owner-only (0600)");
+}

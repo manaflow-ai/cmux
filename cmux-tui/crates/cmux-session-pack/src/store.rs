@@ -705,7 +705,14 @@ fn write_atomic_mode(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
     let (mut file, mut guard) = loop {
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_path = dir.join(format!(".tmp.{pid}.{seq}"));
-        match OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp_path) {
             Ok(f) => break (f, TempFileGuard { path: tmp_path, armed: true }),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !created_dir => {

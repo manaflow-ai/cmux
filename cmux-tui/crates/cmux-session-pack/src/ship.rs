@@ -172,7 +172,17 @@ pub fn unbundle(store: &Store, input: &mut dyn Read, lacking: Lacking) -> Result
     input.read_exact(&mut len)?;
     let json = read_bounded(input, u32::from_le_bytes(len), MAX_MANIFEST_BYTES, "manifest")?;
     let manifest = if json.is_empty() { None } else { Some(Manifest::parse(&json)?) };
-    let mut received = IdSet::with_hasher(Blake3BuildHasher);
+    // Only track manifest-referenced chunks when `Lacking::Refuse` will check completeness,
+    // so chunk-only backfills and `Lacking::Allow` imports retain zero IDs.
+    let (manifest_ids, mut needed) = match (&manifest, lacking) {
+        (Some(m), Lacking::Refuse) => {
+            let ids = m.chunk_ids()?;
+            let mut set = IdSet::with_capacity_and_hasher(ids.len(), Blake3BuildHasher);
+            set.extend(ids.iter().copied());
+            (ids, set)
+        }
+        _ => (Vec::new(), IdSet::with_hasher(Blake3BuildHasher)),
+    };
     let mut read_buf = [0u8; 64 << 10];
     let mut chunk_buf = Vec::new();
     loop {
@@ -191,12 +201,14 @@ pub fn unbundle(store: &Store, input: &mut dyn Read, lacking: Lacking) -> Result
             &mut chunk_buf,
         )?;
         store.receive(&id, &chunk_buf)?;
-        received.insert(id);
+        if !needed.is_empty() {
+            needed.remove(&id);
+        }
     }
     let Some(manifest) = manifest else { return Ok(None) };
     if lacking == Lacking::Refuse {
-        for id in manifest.chunk_ids()? {
-            if !received.contains(&id) && !store.has(&id) {
+        for id in manifest_ids {
+            if needed.contains(&id) && !store.has(&id) {
                 return Err(
                     format!("the bundle and this store together lack chunk {}", hex(&id)).into()
                 );

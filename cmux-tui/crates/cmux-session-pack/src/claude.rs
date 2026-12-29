@@ -36,6 +36,103 @@ static USER_TYPE_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
 static TOOL_RESULT_FINDER: LazyLock<memchr::memmem::Finder<'static>> =
     LazyLock::new(|| memchr::memmem::Finder::new(br#""type":"tool_result""#));
 
+/// Marks any present JSON field (including `null`) as `true`; absent fields default to `false`.
+fn deserialize_present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let _ = serde::de::IgnoredAny::deserialize(d)?;
+    Ok(true)
+}
+
+/// Borrowed JSON string field that distinguishes an absent key from a present non-string
+/// (including JSON `null`), matching `Value::get(k)` semantics without allocating a DOM.
+#[derive(Default)]
+pub(crate) enum FieldStr<'a> {
+    #[default]
+    Absent,
+    Str(Cow<'a, str>),
+    Other,
+}
+
+impl FieldStr<'_> {
+    pub(crate) fn is_present(&self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+
+    pub(crate) fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_ref()),
+            Self::Absent | Self::Other => None,
+        }
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for FieldStr<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct FieldStrVisitor<'a>(std::marker::PhantomData<&'a str>);
+
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for FieldStrVisitor<'a> {
+            type Value = FieldStr<'a>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(FieldStr::Str(Cow::Borrowed(v)))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(FieldStr::Str(Cow::Owned(v.to_owned())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(FieldStr::Str(Cow::Owned(v)))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(FieldStr::Other)
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(FieldStr::Other)
+            }
+        }
+
+        d.deserialize_any(FieldStrVisitor(std::marker::PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 struct OriginProbe<'a> {
     #[serde(borrow)]
@@ -44,8 +141,8 @@ struct OriginProbe<'a> {
 
 #[derive(Deserialize)]
 struct BlockProbe<'a> {
-    #[serde(rename = "type", borrow)]
-    kind: Option<Cow<'a, str>>,
+    #[serde(rename = "type", default, borrow)]
+    kind: FieldStr<'a>,
     #[serde(borrow)]
     text: Option<Cow<'a, str>>,
 }
@@ -72,7 +169,8 @@ struct MessageProbe<'a> {
 struct UserProbe<'a> {
     #[serde(rename = "type", borrow)]
     kind_type: Option<Cow<'a, str>>,
-    kind: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "kind", default, deserialize_with = "deserialize_present")]
+    kind_present: bool,
     #[serde(rename = "isMeta")]
     is_meta: Option<Value>,
     #[serde(rename = "isSidechain")]
@@ -81,8 +179,8 @@ struct UserProbe<'a> {
     is_compact_summary: Option<Value>,
     #[serde(rename = "isVisibleInTranscriptOnly")]
     is_visible_only: Option<Value>,
-    #[serde(rename = "toolUseResult")]
-    tool_use_result: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "toolUseResult", default, deserialize_with = "deserialize_present")]
+    tool_use_result_present: bool,
     #[serde(borrow)]
     origin: Option<OriginProbe<'a>>,
     #[serde(rename = "promptSource", borrow)]
@@ -92,7 +190,7 @@ struct UserProbe<'a> {
 }
 
 fn starts_turn_probe(p: &UserProbe<'_>) -> bool {
-    if p.kind_type.as_deref() != Some("user") || p.kind.is_some() {
+    if p.kind_type.as_deref() != Some("user") || p.kind_present {
         return false;
     }
     let is_true = |v: &Option<Value>| v.as_ref().and_then(Value::as_bool) == Some(true);
@@ -100,7 +198,7 @@ fn starts_turn_probe(p: &UserProbe<'_>) -> bool {
         || is_true(&p.is_sidechain)
         || is_true(&p.is_compact_summary)
         || is_true(&p.is_visible_only)
-        || p.tool_use_result.is_some()
+        || p.tool_use_result_present
         || p.origin.as_ref().and_then(|o| o.kind.as_deref()) == Some("task-notification")
         || p.prompt_source.as_deref() == Some("system")
     {
@@ -119,7 +217,7 @@ fn starts_turn_probe(p: &UserProbe<'_>) -> bool {
             let mut text = String::new();
             let mut image = false;
             for b in blocks {
-                match b.kind.as_deref() {
+                match b.kind.as_str() {
                     Some("text") => {
                         if !text.is_empty() {
                             text.push('\n');
@@ -136,7 +234,7 @@ fn starts_turn_probe(p: &UserProbe<'_>) -> bool {
             if text.is_empty() && image {
                 text.push_str("[image]");
             }
-            if text.is_empty() && !blocks.iter().any(|b| b.kind.is_some()) {
+            if text.is_empty() && !blocks.iter().any(|b| b.kind.is_present()) {
                 return false;
             }
             let head = text.trim_start();

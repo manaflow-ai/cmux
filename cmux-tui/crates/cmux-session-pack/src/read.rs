@@ -516,40 +516,77 @@ impl Pack {
         self.cat_inner(None)
     }
 
+    fn reconstruct_and_verify_segment(
+        &self,
+        s: &Segment,
+        e: &Events,
+        raw: &mut Vec<u8>,
+    ) -> Result<()> {
+        let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
+        let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
+        let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob_cached(n, o, &mut held, &mut last);
+        raw.clear();
+        let want_cap = usize::try_from(s.raw).unwrap_or(0).min(8 << 20);
+        if raw.capacity() < want_cap {
+            raw.reserve(want_cap.saturating_sub(raw.len()));
+        }
+        for i in 0..e.len() {
+            e.line(i, &mut blob, raw)?;
+            let next_line =
+                s.line.saturating_add(u64::try_from(i).unwrap_or(u64::MAX)).saturating_add(1);
+            if self.manifest.final_newline || next_line < self.manifest.lines {
+                raw.push(b'\n');
+            }
+        }
+        let want = unhex(&s.raw_hash).ok();
+        if want != Some(*blake3::hash(raw).as_bytes()) {
+            return Err(
+                format!("segment at line {} does not read back as it was packed", s.line).into()
+            );
+        }
+        Ok(())
+    }
+
     fn cat_inner(&self, mut out: Option<&mut dyn std::io::Write>) -> Result<()> {
-        let segs: Vec<&Segment> = self.manifest.segments.iter().collect();
-        let group_size = std::thread::available_parallelism().map_or(1, usize::from).max(4);
-        // A few segments a core at a time: the whole log is never held decoded at once.
-        for group in segs.chunks(group_size) {
+        const CAT_MAX_SEGS: usize = 4;
+        const CAT_MAX_BYTES: u64 = 16 << 20;
+        let segs = &self.manifest.segments;
+        // Respect `with_encode_workers` and keep peak memory bounded independent of core count.
+        let max_segs = crate::pack::encode_workers(CAT_MAX_SEGS).clamp(1, CAT_MAX_SEGS);
+        let mut single_buf = Vec::new();
+        let mut idx = 0usize;
+        while idx < segs.len() {
+            let mut end = idx.saturating_add(1);
+            let mut batch_bytes = segs.get(idx).map_or(0, |s| s.raw);
+            while end < segs.len() && end.saturating_sub(idx) < max_segs {
+                let next_raw = segs.get(end).map_or(0, |s| s.raw);
+                if batch_bytes.saturating_add(next_raw) > CAT_MAX_BYTES {
+                    break;
+                }
+                batch_bytes = batch_bytes.saturating_add(next_raw);
+                end = end.saturating_add(1);
+            }
+            let Some(group) = segs.get(idx..end) else { break };
+            idx = end;
+            if let [s] = group {
+                let e = self.events(s)?;
+                let parts = [(s, e)];
+                self.load_blobs(&parts, &(0..self.manifest.lines))?;
+                if let Some((s, e)) = parts.first() {
+                    self.reconstruct_and_verify_segment(s, e, &mut single_buf)?;
+                    if let Some(writer) = out.as_deref_mut() {
+                        writer.write_all(&single_buf)?;
+                    }
+                }
+                continue;
+            }
             let events = par_map(group, |s| self.events(s))?;
-            let parts: Vec<(&Segment, Events)> = group.iter().copied().zip(events).collect();
+            let parts: Vec<(&Segment, Events)> = group.iter().zip(events).collect();
             self.load_blobs(&parts, &(0..self.manifest.lines))?;
             let need_bytes = out.is_some();
             let verified = par_map(&parts, |(s, e)| {
-                let mut held: HashMap<usize, (u64, u64, Arc<Blobs>)> = HashMap::new();
-                let mut last: Option<(u64, u64, Arc<Blobs>)> = None;
-                let mut blob =
-                    |n: u64, o: &mut Vec<u8>| self.push_blob_cached(n, o, &mut held, &mut last);
-                let init_cap = usize::try_from(s.raw).unwrap_or(0).min(8 << 20);
-                let mut raw = Vec::with_capacity(init_cap);
-                for i in 0..e.len() {
-                    e.line(i, &mut blob, &mut raw)?;
-                    let next_line = s
-                        .line
-                        .saturating_add(u64::try_from(i).unwrap_or(u64::MAX))
-                        .saturating_add(1);
-                    if self.manifest.final_newline || next_line < self.manifest.lines {
-                        raw.push(b'\n');
-                    }
-                }
-                let want = unhex(&s.raw_hash).ok();
-                if want != Some(*blake3::hash(&raw).as_bytes()) {
-                    return Err(format!(
-                        "segment at line {} does not read back as it was packed",
-                        s.line
-                    )
-                    .into());
-                }
+                let mut raw = Vec::new();
+                self.reconstruct_and_verify_segment(s, e, &mut raw)?;
                 Ok(if need_bytes { raw } else { Vec::new() })
             })?;
             if let Some(writer) = out.as_deref_mut() {
