@@ -20,7 +20,7 @@
 // "full": `motionMode()`, the one reading every primitive here shares (so a zero `--agent-motion-in`
 // stills it too), taken at mount and each time the page shows; the root's motion attributes and
 // `prefers-reduced-motion` also still it in CSS, as they change.
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useEffect, useRef, useState } from "react";
 import { cx } from "../cx";
 import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { type MotionMode, motionMode } from "./motionMode";
@@ -32,6 +32,11 @@ export type DepthLook = "still" | "drift" | "parallax" | "drift-parallax";
 export const DRIFT_S = 24;
 /** The most the near wash leans toward the pointer (px); the far one leans half as far. */
 export const PARALLAX_PX = 10;
+
+const DEPTH_STYLE = {
+  "--ui-depth-drift": `${DRIFT_S}s`,
+  "--ui-depth-lean": `${PARALLAX_PX}px`,
+} as CSSProperties;
 
 export type DepthLayerProps = {
   look?: DepthLook;
@@ -134,7 +139,7 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
       className={cx("ui-depth", className)}
       data-look={look}
       data-motion={mode ?? undefined}
-      style={{ ["--ui-depth-drift" as string]: `${DRIFT_S}s`, ["--ui-depth-lean" as string]: `${PARALLAX_PX}px` }}
+      style={DEPTH_STYLE}
       aria-hidden="true"
     >
       <span className="ui-depth__wash" data-depth="far" />

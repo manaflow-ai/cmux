@@ -9,6 +9,8 @@
 // A direct `.focus()` / `.blur()` still works; scripts/cmux-next/check-focus-routes.py refuses a
 // new one at push.
 
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+
 /** Who started a move: a key, click or command of the person, or the page by itself. */
 export type FocusOrigin = "person" | "system";
 
@@ -29,6 +31,7 @@ const NON_TYPING_INPUT_TYPES = new Set(["button", "checkbox", "radio", "submit",
 let typedAt = Number.NEGATIVE_INFINITY;
 let typedInto: Element | null = null;
 let watching: Window | undefined;
+let stopWatching: (() => void) | undefined;
 
 function now(): number {
   return typeof performance === "undefined" ? Date.now() : performance.now();
@@ -36,17 +39,40 @@ function now(): number {
 
 function watch(win: Window | undefined): void {
   if (!win || watching === win) return;
+  stopWatching?.();
   watching = win;
-  win.addEventListener(
-    "keydown",
-    (event) => {
-      // A shortcut (Command, Control) is a command, not typing.
-      if (event.metaKey || event.ctrlKey) return;
-      typedAt = now();
-      typedInto = win.document.activeElement;
-    },
-    true,
-  );
+  const doc = win.document;
+  let keydownBound = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    // A shortcut (Command, Control) is a command, not typing.
+    if (event.metaKey || event.ctrlKey) return;
+    typedAt = now();
+    typedInto = doc.activeElement;
+  };
+  const syncVisibility = () => {
+    if (isPageHidden(doc)) {
+      if (keydownBound) {
+        win.removeEventListener("keydown", onKeyDown, true);
+        keydownBound = false;
+      }
+      typedInto = null;
+      typedAt = Number.NEGATIVE_INFINITY;
+      return;
+    }
+    if (!keydownBound) {
+      win.addEventListener("keydown", onKeyDown, true);
+      keydownBound = true;
+    }
+  };
+  syncVisibility();
+  const stopVisibility = onPageVisibilityChange(syncVisibility, doc);
+  stopWatching = () => {
+    stopVisibility();
+    if (keydownBound) {
+      win.removeEventListener("keydown", onKeyDown, true);
+      keydownBound = false;
+    }
+  };
 }
 
 /** Whether `value` is a DOM element (of any window: no global constructor is read). */

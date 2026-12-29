@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { HomeChannelsStore } from "./store";
 
+async function selectConversationSafe(store: HomeChannelsStore, selected: string): Promise<boolean> {
+  try {
+    await store.select(selected, false);
+    return true;
+  } catch {
+    // Keep the cached frame. A later store update may complete the failed read.
+    return false;
+  }
+}
+
 /** Keep the same endpoint's last frame until the replacement connection has read the inbox and
  * selected conversation. A handshake alone must not replace a populated page with an empty store.
  * The endpoint key in DaemonGate owns isolation: a different endpoint mounts this afresh. */
@@ -33,20 +43,23 @@ export function HomeStorePresentation({
       )
         return;
       checking = true;
-      void (async () => {
-        try {
-          if (selected && snapshot.conversations.has(selected)) await store.select(selected, false);
-          const ready = store.getSnapshot();
-          if (live && !ready.loading && !ready.error && ready.connection === "online") {
-            swapped = true;
-            displayed.current = store;
-            setShown(store);
-          }
-        } catch {
-          // Keep the cached frame. A later store update may complete the failed read.
+      const finalize = () => {
+        const ready = store.getSnapshot();
+        if (live && !ready.loading && !ready.error && ready.connection === "online") {
+          swapped = true;
+          displayed.current = store;
+          setShown(store);
         }
         checking = false;
-      })();
+      };
+      if (selected && snapshot.conversations.has(selected)) {
+        void selectConversationSafe(store, selected).then((ok) => {
+          if (ok) finalize();
+          else checking = false;
+        });
+      } else {
+        finalize();
+      }
     };
     // Keep this subscription for this candidate's lifetime, including after it becomes visible.
     // Swapping the presentation does not stop/restart the store; the next candidate or unmount

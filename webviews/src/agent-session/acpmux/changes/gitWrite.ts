@@ -58,13 +58,15 @@ export function commitParams(
   head: string | undefined,
   includeNew = false,
   sessionId?: string,
-) {
-  return {
-    ...(sessionId ? { session_id: sessionId } : {}),
-    message,
-    ...(scope === "all" ? { all: true, ...(includeNew ? { include_untracked: true } : {}) } : {}),
-    ...(head ? { expected_head: head } : {}),
-  };
+): Record<string, unknown> {
+  const params: Record<string, unknown> = { message };
+  if (sessionId) params.session_id = sessionId;
+  if (scope === "all") {
+    params.all = true;
+    if (includeNew) params.include_untracked = true;
+  }
+  if (head) params.expected_head = head;
+  return params;
 }
 
 /// The session host's limit on a commit message, in UTF-8 bytes.
@@ -90,8 +92,11 @@ export function readNewFiles(value: unknown): NewFiles | undefined {
 }
 
 /// The push params: the current branch to where `git push` would send it, never forced.
-export function pushParams(head: string | undefined, sessionId?: string) {
-  return { ...(sessionId ? { session_id: sessionId } : {}), ...(head ? { expected_head: head } : {}) };
+export function pushParams(head: string | undefined, sessionId?: string): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  if (sessionId) params.session_id = sessionId;
+  if (head) params.expected_head = head;
+  return params;
 }
 
 /// Whether two new-file lists name the same files (order aside) and skip the same count.
@@ -151,11 +156,15 @@ export function readWriteFailure(error: unknown): WriteFailure {
   const details = record(raw?.details);
   const extra = record(details?.extra);
   if (code === "operation.failed" || (code && !code.startsWith("native.") && raw?.origin !== "native")) {
+    const failure: WriteFailure = { kind: "refused", reason: text(details?.reason) ?? code };
     const output = text(extra?.output);
-    return { kind: "refused", reason: text(details?.reason) ?? code, ...(output ? { output } : {}) };
+    if (output) failure.output = output;
+    return failure;
   }
   if (code === "native.timed_out" || code === "native.failed") return { kind: "uncertain" };
-  return { kind: "notSent", ...(code ? { reason: code } : {}) };
+  const failure: WriteFailure = { kind: "notSent" };
+  if (code) failure.reason = code;
+  return failure;
 }
 
 /// Whether a failed `git.status` read says the folder is simply not in a repository (the session
@@ -176,26 +185,28 @@ export type CommitDone = { commit: string; summary: string; filesChanged: number
 export type PushDone = { upstream: string; upToDate: boolean; createdUpstream: boolean; replayed: boolean };
 
 export function readCommitDone(result: unknown): CommitDone | undefined {
-  const value = record(record(result)?.value);
+  const root = record(result);
+  const value = record(root?.value);
   const commit = text(value?.commit);
   if (!value || !commit) return undefined;
   return {
     commit,
     summary: typeof value.summary === "string" ? value.summary : "",
     filesChanged: count(value.files_changed),
-    replayed: record(result)?.replayed === true,
+    replayed: root?.replayed === true,
   };
 }
 
 export function readPushDone(result: unknown): PushDone | undefined {
-  const value = record(record(result)?.value);
+  const root = record(result);
+  const value = record(root?.value);
   const upstream = text(value?.upstream);
   if (!value || !upstream) return undefined;
   return {
     upstream,
     upToDate: value.up_to_date === true,
     createdUpstream: value.created_upstream === true,
-    replayed: record(result)?.replayed === true,
+    replayed: root?.replayed === true,
   };
 }
 

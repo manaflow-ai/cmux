@@ -19,7 +19,7 @@ export function MediaCompare({
   labels,
   mode = "slider",
   fit = "cover",
-  loading = fit === "cover" ? "lazy" : "eager",
+  loading,
 }: {
   after: { src: string; alt: string };
   before: { src: string; alt: string };
@@ -30,6 +30,7 @@ export function MediaCompare({
   /** In a page both load as they near the viewport, as a lone picture does; enlarged, at once. */
   loading?: "lazy" | "eager";
 }) {
+  const imgLoading = loading ?? (fit === "cover" ? "lazy" : "eager");
   const [split, setSplit] = useState(50);
   const [showBefore, setShowBefore] = useState(false);
   return (
@@ -43,11 +44,11 @@ export function MediaCompare({
       style={{ "--ui-compare-split": `${split}%` } as CSSProperties}
     >
       <div className="ui-compare-pane" data-side="after">
-        <img src={after.src} alt={after.alt} loading={loading} decoding="async" />
+        <img src={after.src} alt={after.alt} loading={imgLoading} decoding="async" />
         {mode !== "toggle" && <span className="ui-compare-tag">{labels.after}</span>}
       </div>
       <div className="ui-compare-pane" data-side="before">
-        <img src={before.src} alt={before.alt} loading={loading} decoding="async" />
+        <img src={before.src} alt={before.alt} loading={imgLoading} decoding="async" />
         {mode !== "toggle" && <span className="ui-compare-tag">{labels.before}</span>}
       </div>
       {mode === "slider" && (

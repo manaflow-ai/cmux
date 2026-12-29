@@ -8,6 +8,13 @@ import type { CloudStore } from "./store";
 import { format, L } from "./strings";
 import { intl } from "../../ui/intl";
 
+const NON_DIGIT_RE = /[^0-9]/g;
+const BYTE_NUMBER_OPTIONS: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+
+async function runPortSubmit(onSubmit: (port: number) => Promise<boolean>, port: number): Promise<boolean> {
+  return onSubmit(port);
+}
+
 export interface SectionProps {
   store: CloudStore;
   machine: string;
@@ -24,16 +31,18 @@ export function Unavailable({ t }: { t: (key: string) => string }) {
   return <p className="cloud-muted cloud-unavailable">{t(L.unavailable)}</p>;
 }
 
+function dispatchPlainKeys(event: KeyboardEvent, onReturn: () => void, onEscape?: () => void) {
+  if (!plain(event) || event.shiftKey) return;
+  if (event.key === "Enter") onReturn();
+  else if (event.key === "Escape" && onEscape) onEscape();
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** Calls `onKey` for plain Return (and Escape when given); chords never act (model.ts `plain`). */
 export function plainKeys(onReturn: () => void, onEscape?: () => void) {
-  return (event: KeyboardEvent) => {
-    if (!plain(event) || event.shiftKey) return;
-    if (event.key === "Enter") onReturn();
-    else if (event.key === "Escape" && onEscape) onEscape();
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  return (event: KeyboardEvent) => dispatchPlainKeys(event, onReturn, onEscape);
 }
 
 /** A port number field (1 to 65535) with a submit button; plain Return submits too. */
@@ -62,16 +71,18 @@ export function PortField({
   const busy = pending || waiting;
   const port = Number(value);
   const valid = value !== "" && Number.isInteger(port) && port > 0 && port < 65536;
-  const submit = async () => {
+  const submit = () => {
     if (!valid || busy || submitting.current) return;
     submitting.current = true;
     setWaiting(true);
-    try {
-      if (await onSubmit(port)) setValue("");
-    } finally {
-      submitting.current = false;
-      setWaiting(false);
-    }
+    void runPortSubmit(onSubmit, port)
+      .then((ok) => {
+        if (ok) setValue("");
+      })
+      .finally(() => {
+        submitting.current = false;
+        setWaiting(false);
+      });
   };
   return (
     <span className="cloud-inline-form">
@@ -83,8 +94,8 @@ export function PortField({
         aria-label={label}
         disabled={busy}
         value={value}
-        onChange={(event) => setValue(event.target.value.replace(/[^0-9]/g, ""))}
-        onKeyDown={plainKeys(() => void submit())}
+        onChange={(event) => setValue(event.target.value.replace(NON_DIGIT_RE, ""))}
+        onKeyDown={(event) => dispatchPlainKeys(event, submit)}
       />
       <button
         type="button"
@@ -94,7 +105,7 @@ export function PortField({
         aria-busy={busy}
         // tooltip-allow: the button is a glyph ("+"), with no words of its own.
         title={busy ? busyLabel : label}
-        onClick={() => void submit()}
+        onClick={submit}
       >
         {busy ? <output aria-label={busyLabel}>…</output> : button}
       </button>
@@ -104,7 +115,7 @@ export function PortField({
 
 export function formatBytes(bytes: number, strings: Strings): string {
   const { t, language } = strings;
-  const number = (value: number) => intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(value);
+  const number = (value: number) => intl.NumberFormat(language, BYTE_NUMBER_OPTIONS).format(value);
   if (bytes < 1024) return format(t(L.bytes), { value: number(bytes) });
   if (bytes < 1024 * 1024) return format(t(L.kilobytes), { value: number(bytes / 1024) });
   return format(t(L.megabytes), { value: number(bytes / (1024 * 1024)) });
