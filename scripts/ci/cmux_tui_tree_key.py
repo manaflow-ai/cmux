@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import subprocess
@@ -169,7 +170,22 @@ def tree_key(revision: str, version: str = "v2") -> str:
     entries: dict[tuple[str, ...], tuple[str, str, str]] = {}
     inputs = [tuple(line.split(maxsplit=1)) for line in (raw.strip() for raw in inputs_text(revision).splitlines())
               if line and not line.startswith("#")]
-    resolved_objects = tree_objects(revision, [path for _, path in inputs])
+    need_cmux_tui_v2 = version == "v2" and any(kind == "tree" and path == "cmux-tui" for kind, path in inputs)
+    if need_cmux_tui_v2:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_objects = pool.submit(tree_objects, revision, [path for _, path in inputs])
+            f_tui = pool.submit(
+                run_bounded,
+                ["git", "-C", str(ROOT), "ls-tree", "-z", f"{revision}:cmux-tui"],
+                env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+            )
+            resolved_objects = f_objects.result()
+            tui_res = f_tui.result()
+            cmux_tui_raw = tui_res.stdout if tui_res.returncode == 0 else None
+    else:
+        resolved_objects = tree_objects(revision, [path for _, path in inputs])
+        cmux_tui_raw = None
+    cmux_tui_runtime_lines: list[str] | None = None
     for kind, path in inputs:
         if version != "v1" and (kind, path) in V1_ONLY_INPUTS:
             continue
@@ -192,12 +208,17 @@ def tree_key(revision: str, version: str = "v2") -> str:
         if version == "v2" and kind == "tree" and path == "cmux-tui":
             # Remove only the docs entry from the immediate workspace tree.
             # This needs no parent history and keeps all other subtrees opaque.
-            raw_entries = run_bounded(
+            raw_entries = cmux_tui_raw if cmux_tui_raw is not None else run_bounded(
                 ["git", "-C", str(ROOT), "ls-tree", "-z", f"{revision}:{path}"],
                 env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS,
              stdout=subprocess.PIPE, check=True).stdout
             runtime_entries = [entry for entry in raw_entries.split(b"\0")
                                if entry and entry.split(b"\t", 1)[1] != b"docs"]
+            if all(b"\n" not in entry for entry in runtime_entries):
+                # Fold into the single `git mktree --batch --missing` process below.
+                cmux_tui_runtime_lines = [entry.decode("utf-8") for entry in runtime_entries]
+                entries[parts] = ("040000", "tree", "")
+                continue
             object_id = run_bounded(
                 ["git", "-C", str(ROOT), "mktree", "-z", "--missing"],
                 input=b"".join(entry + b"\0" for entry in runtime_entries),
@@ -222,6 +243,8 @@ def tree_key(revision: str, version: str = "v2") -> str:
     watchdog.daemon = True
     watchdog.start()
     try:
+        if cmux_tui_runtime_lines is not None:
+            entries[("cmux-tui",)] = ("040000", "tree", _write_tree(mktree, cmux_tui_runtime_lines))
         return _make_tree((), entries, mktree)
     finally:
         watchdog.cancel()

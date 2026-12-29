@@ -199,6 +199,26 @@ class Verdicts(unittest.TestCase):
         run(api, needs={"daemon-test": result("failure")})
         self.assertEqual(self.posted(api)["state"], "failure")
 
+    def test_jobs_all_fetches_remaining_pages_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        class PagedApi:
+            def get(self, path: str):
+                page = int(path.rsplit("page=", 1)[1])
+                if page > 1:
+                    barrier.wait()
+                count = 100 if page < 3 else 15
+                start = (page - 1) * 100
+                return {
+                    "total_count": 215,
+                    "jobs": [{"id": start + i, "name": f"j-{start + i}"} for i in range(count)],
+                }
+
+        listed = status.Jobs(PagedApi(), "o/r", "123", "1").all()
+        self.assertEqual([j["id"] for j in listed], list(range(215)))
+
     def test_a_pass_is_success(self):
         api = FakeApi()
         run(api, needs={"daemon-test": result("success")})

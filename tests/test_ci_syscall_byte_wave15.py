@@ -144,6 +144,131 @@ class MatrixZigAcpmuxWave15Tests(unittest.TestCase):
             self.assertEqual(list(zig_package_mirror.zons(z)), [z / "sub" / "build.zig.zon"])
 
 
+class Wave144ParallelReadoutAndTestFlightTests(unittest.TestCase):
+    def test_ci_timing_readout_overlaps_jobs_pages_and_stats_fetch(self):
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        import ci_timing_readout as ctr
+
+        # 1. fetch_jobs fetches pages 2 and 3 concurrently when total_count > 100.
+        page_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_get_pages(url: str, token=None, timeout=15):
+            page = int(url.rsplit("page=", 1)[1])
+            if page > 1:
+                page_barrier.wait()
+            count = 100 if page < 3 else 10
+            start = (page - 1) * 100
+            return {"total_count": 210, "jobs": [{"id": start + i, "name": f"j-{start + i}"} for i in range(count)]}
+
+        with mock.patch.object(ctr, "get_json", side_effect=fake_get_pages):
+            listed = ctr.fetch_jobs("https://api.github.com", "o/r", "1", "1", "tok")
+        self.assertEqual([j["id"] for j in listed], list(range(210)))
+
+        # 2. main() overlaps fetch_jobs and stats fetch concurrently.
+        main_barrier = threading.Barrier(2, timeout=5.0)
+        sample_job = {
+            "name": "build", "runner_name": "GitHub Actions 1", "labels": ["ubuntu-24.04"],
+            "conclusion": "success", "created_at": "2026-12-01T00:00:00Z",
+            "started_at": "2026-12-01T00:00:10Z", "completed_at": "2026-12-01T00:01:10Z", "steps": [],
+        }
+
+        def fake_main_get(url: str, token=None, timeout=15):
+            main_barrier.wait()
+            if "stats.example" in url:
+                return {"series": []}
+            return {"total_count": 1, "jobs": [sample_job]}
+
+        env = {
+            "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9", "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF_NAME": "lane/x", "GH_TOKEN": "tok",
+            "CI_TIMING_STATS_URL": "https://stats.example/ci-timing.json",
+        }
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ctr, "get_json", side_effect=fake_main_get), redirect_stdout(out):
+            rc = ctr.main()
+        self.assertEqual(rc, 0)
+        self.assertIn("### CI timing", out.getvalue())
+
+    def test_ios_cmux_testflight_pools_http_and_overlaps_stamp_and_distribute_reads(self):
+        import datetime as dt
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        import ios_cmux_testflight as tf
+
+        # 1. Asc.call uses the keep-alive pool by default.
+        with mock.patch.object(tf._ASC_POOL, "request", return_value=(200, b'{"data":[]}', {})) as pool_req:
+            self.assertEqual(tf.Asc("tok").get("/v1/builds"), {"data": []})
+        pool_req.assert_called_once()
+
+        # 2. cmd_stamp overlaps initial 4 ASC calls and eligible train build calls concurrently.
+        init_barrier = threading.Barrier(4, timeout=5.0)
+        train_barrier = threading.Barrier(2, timeout=5.0)
+
+        class FakeAsc:
+            def get(self, path: str, **query: str) -> dict:
+                if path == f"/v1/apps/{tf.APP_ID}":
+                    init_barrier.wait()
+                    return {"data": {"attributes": {"name": "cmux", "bundleId": tf.BUNDLE_ID}}}
+                if path.endswith("/appStoreVersions"):
+                    init_barrier.wait()
+                    return {"data": [{"attributes": {"versionString": "1.0.0"}}]}
+                if path == "/v1/preReleaseVersions":
+                    init_barrier.wait()
+                    return {"data": [{"attributes": {"version": "1.2.0"}}, {"attributes": {"version": "1.2.1"}}]}
+                if path == "/v1/builds" and "sort" in query:
+                    init_barrier.wait()
+                    return {"data": [{"attributes": {"version": "20261205000000.1"}}]}
+                if path == "/v1/builds" and "filter[preReleaseVersion.version]" in query:
+                    train_barrier.wait()
+                    v = query["filter[preReleaseVersion.version]"]
+                    return {"data": [{"attributes": {"version": "20261205000000.1" if v == "1.2.1" else "20261204000000"}}]}
+                raise AssertionError((path, query))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "project.yml"
+            proj.write_text("    MARKETING_VERSION: 1.0.0\n    AppStore:\n      MARKETING_VERSION: 1.0.0\n")
+            gh_out = Path(tmp) / "out"
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False), redirect_stdout(out):
+                rc = tf.cmd_stamp(proj, tf.APP_ID, asc=FakeAsc(),
+                                  now=dt.datetime(2026, 12, 5, 3, 15, tzinfo=dt.timezone.utc))
+            self.assertEqual(rc, 0)
+            written = dict(line.split("=", 1) for line in gh_out.read_text().splitlines())
+            self.assertEqual(written, {"marketing": "1.2.1", "build_number": "20261205031500.1"})
+
+        # 3. cmd_distribute overlaps check_record and internal_group concurrently.
+        dist_barrier = threading.Barrier(2, timeout=5.0)
+
+        class FakeDistAsc:
+            def get(self, path: str, **query: str) -> dict:
+                if path == f"/v1/apps/{tf.APP_ID}":
+                    dist_barrier.wait()
+                    return {"data": {"attributes": {"name": "cmux", "bundleId": tf.BUNDLE_ID}}}
+                if path.endswith("/betaGroups"):
+                    dist_barrier.wait()
+                    return {"data": [{"id": "g1", "attributes": {
+                        "name": tf.GROUP, "isInternalGroup": True, "hasAccessToAllBuilds": True}}]}
+                if path == "/v1/builds":
+                    return {"data": [{"id": "b1", "attributes": {
+                        "version": "20261205031500.1", "processingState": "VALID", "usesNonExemptEncryption": False}}]}
+                if path == "/v1/builds/b1":
+                    return {"data": {"attributes": {"usesNonExemptEncryption": False}}}
+                if path == "/v1/builds/b1/buildBetaDetail":
+                    return {"data": {"attributes": {"internalBuildState": "READY_FOR_BETA_TESTING",
+                                                    "externalBuildState": "READY_FOR_BETA_SUBMISSION"}}}
+                raise AssertionError((path, query))
+
+            def call(self, *args, **kwargs):
+                raise AssertionError((args, kwargs))
+
+        with io.StringIO() as out, redirect_stdout(out):
+            rc = tf.cmd_distribute(tf.APP_ID, "20261205031500.1", tf.GROUP, asc=FakeDistAsc(), sleep=lambda _: None)
+        self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -115,26 +116,41 @@ def built(api: Api, head: str, prefix: str, exclude: int = 0, key: str = "", bra
     runs = (api(f"actions/workflows/{ROUTER}/runs?head_sha={head}&event=pull_request&per_page=20") or {}).get(
         "workflow_runs", []
     )
-    others = [r for r in runs if int(r.get("id", 0)) != exclude]
-    for run in sorted(others, key=lambda r: r.get("id", 0), reverse=True)[:5]:
-        if has_both(api, int(run["id"]), prefix):
-            return int(run["id"])
+    others = sorted(
+        (r for r in runs if int(r.get("id", 0)) != exclude),
+        key=lambda r: r.get("id", 0),
+        reverse=True,
+    )[:5]
+    if len(others) > 1:
+        with ThreadPoolExecutor(max_workers=min(5, len(others))) as pool:
+            flags = list(pool.map(lambda r: has_both(api, int(r["id"]), prefix), others))
+        for run, ok in zip(others, flags):
+            if ok:
+                return int(run["id"])
+    elif others and has_both(api, int(others[0]["id"]), prefix):
+        return int(others[0]["id"])
     if not SHA.match(key or "") or not branch:
         return None
     q = urllib.parse.quote(branch, safe="")
     earlier = (api(f"actions/workflows/{ROUTER}/runs?branch={q}&event=pull_request&per_page=30") or {}).get(
         "workflow_runs", []
     )
-    artifact_reads, keyed = 0, {}
-    for run in sorted(earlier, key=lambda r: r.get("id", 0), reverse=True):
-        sha = run.get("head_sha") or ""
-        if int(run.get("id", 0)) == exclude or sha == head or not SHA.match(sha) or keyed.get(sha) is False:
+    candidates = [
+        run for run in sorted(earlier, key=lambda r: r.get("id", 0), reverse=True)
+        if int(run.get("id", 0)) != exclude
+        and (run.get("head_sha") or "") != head
+        and SHA.match(run.get("head_sha") or "")
+    ][:ARTIFACT_READS]
+    if len(candidates) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            has_flags = list(pool.map(lambda r: has_both(api, int(r["id"]), prefix), candidates))
+    else:
+        has_flags = [has_both(api, int(r["id"]), prefix) for r in candidates]
+    keyed: dict[str, bool] = {}
+    for run, ok in zip(candidates, has_flags):
+        if not ok:
             continue
-        if artifact_reads >= ARTIFACT_READS:
-            break
-        artifact_reads += 1
-        if not has_both(api, int(run["id"]), prefix):
-            continue
+        sha = run["head_sha"]
         if sha not in keyed:
             if len(keyed) >= KEY_READS:
                 break

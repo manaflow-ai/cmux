@@ -803,6 +803,94 @@ class MigratedHttpPoolTests(unittest.TestCase):
             self.assertEqual(ng.alert("o/r", "2" * 40, "A.swift:1:1: error: x", "nightly", "https://run"), 0)
         self.assertEqual(len(posted), 1)
 
+    def test_cmux_tui_tree_key_single_mktree_and_head_built_parallel(self) -> None:
+        tk = _load_script("cmux_tui_tree_key_w143", "cmux_tui_tree_key.py")
+        hb = _load_script("cmux_machine_channel_head_built_w143", "cmux_machine_channel_head_built.py")
+
+        # 1. cmux_tui_tree_key v2 folds cmux-tui docs stripping into the single `git mktree --batch`
+        #    process (no separate `git mktree -z` spawn) and produces bit-exact keys.
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            env = {
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            }
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+            for rel, body in (
+                ("foo/sub/a.txt", "sub\n"),
+                ("foo-bar", "dash\n"),
+                ("foo.txt", "dot\n"),
+                ("cmux-tui/src/lib.rs", "fn main() {}\n"),
+                ("cmux-tui/docs/readme.md", "docs\n"),
+                ("cmux-tui/Cargo.toml", "[package]\n"),
+            ):
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, env=env, check=True)
+            subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, env=env, check=True)
+
+            inputs_file = repo / "inputs.txt"
+            inputs_file.write_text("tree cmux-tui\ntree foo\nblob foo-bar\nblob foo.txt\n", encoding="utf-8")
+            spawned: list[list[str]] = []
+            orig_run = tk.run_bounded
+
+            def spy_run(cmd, *a, **kw):
+                spawned.append(list(cmd))
+                return orig_run(cmd, *a, **kw)
+
+            with mock.patch.object(tk, "ROOT", repo), \
+                    mock.patch.object(tk, "INPUTS", inputs_file), \
+                    mock.patch.object(tk, "run_bounded", side_effect=spy_run):
+                v2_key = tk.tree_key("HEAD", "v2")
+                v2_legacy = tk.tree_key("HEAD", "v2-legacy")
+            self.assertRegex(v2_key, r"^[0-9a-f]{40}$")
+            self.assertNotEqual(v2_key, v2_legacy)  # v2 strips cmux-tui/docs
+            self.assertFalse(any("mktree" in cmd for cmd in spawned), spawned)
+
+            # Verify cmux-tui docs stripping matches `git mktree -z --missing` oracle bit-for-bit.
+            raw_tui = subprocess.check_output(["git", "ls-tree", "-z", "HEAD:cmux-tui"], cwd=repo, env=env)
+            runtime = b"".join(e + b"\0" for e in raw_tui.split(b"\0") if e and e.split(b"\t", 1)[1] != b"docs")
+            tui_oid = subprocess.check_output(["git", "mktree", "-z", "--missing"], cwd=repo, env=env, input=runtime).decode().strip()
+            foo_oid = subprocess.check_output(["git", "rev-parse", "HEAD:foo"], cwd=repo, env=env, text=True).strip()
+            dash_oid = subprocess.check_output(["git", "rev-parse", "HEAD:foo-bar"], cwd=repo, env=env, text=True).strip()
+            dot_oid = subprocess.check_output(["git", "rev-parse", "HEAD:foo.txt"], cwd=repo, env=env, text=True).strip()
+            oracle = subprocess.check_output(
+                ["git", "mktree", "--missing"], cwd=repo, env=env, text=True,
+                input=f"040000 tree {tui_oid}\tcmux-tui\n040000 tree {foo_oid}\tfoo\n100755 blob {dash_oid}\tfoo-bar\n100755 blob {dot_oid}\tfoo.txt\n",
+            ).strip()
+            self.assertEqual(v2_key, oracle)
+
+        # 2. cmux_machine_channel_head_built runs head-run and earlier-branch artifact checks in parallel.
+        both = [{"name": f"machine-channel-cmux-tui-{t}", "expired": False} for t in hb.TARGETS]
+        head_barrier = threading.Barrier(2, timeout=5.0)
+        branch_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_api(path: str):
+            if "head_sha=" in path:
+                return {"workflow_runs": [{"id": 20}, {"id": 19}]}
+            if "branch=" in path:
+                return {"workflow_runs": [{"id": 15, "head_sha": "b" * 40}, {"id": 14, "head_sha": "c" * 40}]}
+            if "/runs/20/" in path or "/runs/19/" in path:
+                head_barrier.wait()
+                return {"artifacts": []}
+            if "/runs/15/" in path or "/runs/14/" in path:
+                branch_barrier.wait()
+                return {"artifacts": both}
+            raise AssertionError(path)
+
+        got = hb.built(
+            fake_api, "a" * 40, "machine-channel-", key="d" * 40, branch="lane/x",
+            key_of=lambda sha: "d" * 40 if sha == "c" * 40 else "e" * 40,
+        )
+        self.assertEqual(got, 14)
+
+
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False

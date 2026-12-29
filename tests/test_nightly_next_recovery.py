@@ -1327,6 +1327,73 @@ class RepublishSourceTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.republish.check_bytes(Path(tmp), "12301", prefix)
 
+    def test_plan_and_restore_run_metadata_compares_and_downloads_concurrently(self):
+        import hashlib
+        import threading
+        import zipfile
+        from unittest import mock
+
+        meta_barrier = threading.Barrier(3, timeout=5.0)
+        cmp_barrier = threading.Barrier(4, timeout=5.0)
+        tip = "d" * 40
+
+        def concurrent_api(path, token):
+            if path.endswith("/attempts/1"):
+                meta_barrier.wait()
+                return self.run
+            if "/jobs?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.jobs), "jobs": self.jobs}
+            if "/artifacts?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
+            if "/compare/" in path:
+                cmp_barrier.wait()
+                return {"status": "ahead", "ahead_by": 2,
+                        "base_commit": {"commit": {"committer": {"date": "2026-11-04T10:00:00Z"}}}}
+            if path.endswith(f"/commits/{tip}"):
+                cmp_barrier.wait()
+                return {"commit": {"committer": {"date": "2026-11-04T12:00:00Z"}}}
+            self.fail(f"unexpected API path: {path}")
+
+        env = {"GITHUB_REPOSITORY": REPO, "GH_TOKEN": "test", "GITHUB_REF": "refs/heads/nightly-next",
+               "GITHUB_SHA": tip, "GITHUB_EVENT_NAME": "workflow_dispatch"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(self.republish.download, "api_json", side_effect=concurrent_api):
+            receipt = self.republish.plan("123", "1")
+        self.assertEqual(receipt["build"], "12301")
+        self.assertEqual((receipt["behind"], receipt["behind_hours"]), ("2", "2.0"))
+
+        prefix = "cmux-nightly-next-macos"
+        dmg_bytes = b"verified dmg payload"
+        dmg_digest = hashlib.sha256(dmg_bytes).hexdigest()
+        dl_barrier = threading.Barrier(4, timeout=5.0)
+
+        def concurrent_download(artifact, token, dest, connections):
+            dl_barrier.wait()
+            with zipfile.ZipFile(dest, "w") as archive:
+                name = artifact["name"]
+                if name == "cmux-nightly-variant-arm64":
+                    archive.writestr(f"{prefix}-arm64.dmg", dmg_bytes)
+                    archive.writestr(f"{prefix}-arm64-12301.dmg", dmg_bytes)
+                    archive.writestr("appcast-arm64.xml", "<rss/>")
+                elif name == "cmux-nightly-tested-arm64":
+                    archive.writestr("tested-arm64.sha256",
+                                     f"{dmg_digest}  {prefix}-arm64.dmg\n{dmg_digest}  {prefix}-arm64-12301.dmg\n")
+                elif name == "cmux-nightly-remote-daemon":
+                    archive.writestr("cmuxd-remote-manifest-12301.json",
+                                     json.dumps({"appVersion": "0.1.0-nightly.12301"}))
+                else:
+                    archive.writestr("cmux-next-source-12301.tar.gz", b"tar")
+            artifact["size_in_bytes"] = Path(dest).stat().st_size
+            artifact["digest"] = "sha256:" + hashlib.sha256(Path(dest).read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GH_TOKEN": "test"}), \
+                mock.patch.object(self.republish.download, "download", side_effect=concurrent_download):
+            count = self.republish.restore(receipt, Path(tmp), prefix)
+            self.assertEqual(count, 2)
+            self.assertTrue(self.republish.has_source_tarball(Path(tmp)))
+
 
 class RepublishDecideTests(unittest.TestCase):
     @classmethod

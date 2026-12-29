@@ -220,6 +220,58 @@ class ResumeTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 resume.bundled_client_commit(Path(tmp))
 
+    def test_plan_overlaps_metadata_and_compares_and_restore_downloads_concurrently(self):
+        import threading
+
+        meta_barrier = threading.Barrier(3, timeout=5.0)
+        cmp_barrier = threading.Barrier(2, timeout=5.0)
+
+        def concurrent_api(path, token):
+            if path.endswith("/attempts/1"):
+                meta_barrier.wait()
+                return self.run
+            if "/jobs?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.jobs), "jobs": self.jobs}
+            if "/artifacts?" in path:
+                meta_barrier.wait()
+                return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
+            if "/compare/" in path:
+                cmp_barrier.wait()
+                return {"status": "ahead"}
+            self.fail(f"unexpected API path: {path}")
+
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "test",
+                                          "GITHUB_REF": "refs/heads/nightly-next", "GITHUB_SHA": "c" * 40,
+                                          "GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                mock.patch.object(resume.download, "api_json", side_effect=concurrent_api):
+            receipt = resume.plan("123", "1")
+        self.assertEqual(receipt["build"], "12301")
+
+        dl_barrier = threading.Barrier(4, timeout=5.0)
+        dl_lock = threading.Lock()
+        dl_started = 0
+
+        def concurrent_download(artifact, token, dest, connections):
+            nonlocal dl_started
+            with dl_lock:
+                dl_started += 1
+                should_wait = dl_started <= 4
+            if should_wait:
+                dl_barrier.wait()
+            with zipfile.ZipFile(dest, "w") as archive:
+                if artifact["name"] == "cmux-nightly-remote-daemon":
+                    archive.writestr("cmuxd-remote-manifest-12301.json", json.dumps({"appVersion": "0.1.0-nightly.12301"}))
+                else:
+                    archive.writestr("payload", artifact["name"])
+            artifact["size_in_bytes"] = Path(dest).stat().st_size
+            artifact["digest"] = "sha256:" + hashlib.sha256(Path(dest).read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GH_TOKEN": "test"}), \
+                mock.patch.object(resume.download, "download", side_effect=concurrent_download):
+            self.assertEqual(resume.restore(receipt, Path(tmp)), "0.1.0-nightly.12301")
+            self.assertEqual((Path(tmp) / "app/payload").read_text(), "cmux-nightly-unsigned-app")
+
 
 class WorkflowRoutingTests(unittest.TestCase):
     @classmethod

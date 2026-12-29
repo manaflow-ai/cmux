@@ -26,6 +26,7 @@ license trees, and the tarball only while CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE was 1
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from datetime import datetime
 import hashlib
 import importlib.util
@@ -34,6 +35,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("unsigned_resume", HERE / "resume-unsigned-nightly.py")
@@ -140,22 +142,44 @@ def plan(run_id, attempt):
     require(re.fullmatch(r"[0-9a-f]{40}", tip) is not None, "no workflow commit")
     prefix = f"/repos/{repo}"
     # The requested attempt, never the run's mutable latest view (resume-unsigned-nightly.py).
-    run = download.api_json(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}", token)
-    jobs = download.api_json(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", token)
-    artifacts = download.api_json(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        run_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/attempts/{attempt}", token)
+        jobs_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", token)
+        arts_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", token)
+        run = run_fut.result()
+        jobs = jobs_fut.result()
+        artifacts = arts_fut.result()
     require(jobs.get("total_count", 101) <= 100 and artifacts.get("total_count", 101) <= 100,
             "source exceeds bounded lookup; refusing partial provenance")
     receipt = validate(run, jobs["jobs"], artifacts["artifacts"], repo, run_id, attempt)
-    for base, head in ((receipt["head_sha"], tip), (receipt["build_sha"], receipt["head_sha"])):
-        comparison = download.api_json(f"{prefix}/compare/{base}...{head}", token)
-        require(comparison.get("status") in {"ahead", "identical"},
-                "source is not an ancestor of this run's nightly-next commit")
-    behind = download.api_json(f"{prefix}/compare/{receipt['build_sha']}...{tip}", token)
-    tip_commit = download.api_json(f"{prefix}/commits/{tip}", token)
+    head_sha, build_sha = receipt["head_sha"], receipt["build_sha"]
+    same_sha = build_sha == head_sha
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if same_sha else 4) as pool:
+        cmp_head_tip = pool.submit(download.api_json, f"{prefix}/compare/{head_sha}...{tip}", token)
+        cmp_build_head = pool.submit(download.api_json, f"{prefix}/compare/{build_sha}...{head_sha}", token)
+        cmp_behind = cmp_head_tip if same_sha else pool.submit(
+            download.api_json, f"{prefix}/compare/{build_sha}...{tip}", token
+        )
+        tip_commit_fut = pool.submit(download.api_json, f"{prefix}/commits/{tip}", token)
+        for comparison in (cmp_head_tip.result(), cmp_build_head.result()):
+            require(comparison.get("status") in {"ahead", "identical"},
+                    "source is not an ancestor of this run's nightly-next commit")
+        behind = cmp_behind.result()
+        tip_commit = tip_commit_fut.result()
     receipt.update(tip_sha=tip, behind=str(int(behind.get("ahead_by") or 0)),
                    behind_hours=hours_between(behind["base_commit"]["commit"]["committer"]["date"],
                                               tip_commit["commit"]["committer"]["date"]))
     return receipt
+
+
+def _sha256_file(path: Path) -> str:
+    with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def check_bytes(root: Path, build: str, prefix: str):
@@ -172,22 +196,40 @@ def check_bytes(root: Path, build: str, prefix: str):
     for path in (root / "tested").glob("*.sha256"):
         tested |= {line.strip() for line in path.read_text().splitlines() if line.strip()}
     dmgs = sorted(variant.glob("*.dmg"))
-    for dmg in dmgs:
-        digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+    if len(dmgs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(dmgs))) as pool:
+            digests = list(pool.map(_sha256_file, dmgs))
+    else:
+        digests = [_sha256_file(dmg) for dmg in dmgs]
+    for dmg, digest in zip(dmgs, digests):
         require(f"{digest}  {dmg.name}" in tested, f"{dmg.name} ({digest}) is not a DMG the source's verify job tested")
     return len(dmgs)
 
 
 def restore(receipt, root: Path, prefix: str):
     root.mkdir(parents=True, exist_ok=True)
+    items = list(receipt["artifacts"].items())
+    token = os.environ["GH_TOKEN"]
+    dest_locks: dict[Path, threading.Lock] = {}
+    for name, _ in items:
+        dest = root / ARTIFACTS[name][1]
+        dest_locks.setdefault(dest, threading.Lock())
     with tempfile.TemporaryDirectory() as tmp:
-        for name, artifact in receipt["artifacts"].items():
+        def _fetch_one(pair):
+            name, artifact = pair
             archive = str(Path(tmp) / f"{artifact['id']}.zip")
-            download.download(artifact, os.environ["GH_TOKEN"], archive, 16)
+            download.download(artifact, token, archive, 16)
             download.verify(archive, artifact)
             destination = root / ARTIFACTS[name][1]
-            destination.mkdir(parents=True, exist_ok=True)
-            resume.extract(archive, destination)
+            with dest_locks[destination]:
+                destination.mkdir(parents=True, exist_ok=True)
+                resume.extract(archive, destination)
+
+        if len(items) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
+                list(pool.map(_fetch_one, items))
+        elif items:
+            _fetch_one(items[0])
     return check_bytes(root, receipt["build"], prefix)
 
 

@@ -10,6 +10,7 @@ is needed by either command.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -103,15 +104,23 @@ def plan(run_id, attempt):
     prefix = f"/repos/{repo}"
     # A failed-job rerun must not erase the provenance of an earlier successful
     # compile. Read the requested attempt, never the run's mutable latest view.
-    run = download.api_json(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}", token)
-    jobs = download.api_json(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", token)
-    artifacts = download.api_json(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", token)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        run_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/attempts/{attempt}", token)
+        jobs_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", token)
+        arts_fut = pool.submit(download.api_json, f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", token)
+        run = run_fut.result()
+        jobs = jobs_fut.result()
+        artifacts = arts_fut.result()
     require(jobs.get("total_count", 101) <= 100 and artifacts.get("total_count", 101) <= 100,
             "source exceeds bounded lookup; refusing partial provenance")
     result = validate(run, jobs["jobs"], artifacts["artifacts"], repo, run_id, attempt)
-    for base, head in ((result["head_sha"], os.environ["GITHUB_SHA"]),
-                       (result["build_sha"], result["head_sha"])):
-        comparison = download.api_json(f"{prefix}/compare/{base}...{head}", token)
+    pairs = ((result["head_sha"], os.environ["GITHUB_SHA"]), (result["build_sha"], result["head_sha"]))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        comparisons = list(pool.map(
+            lambda pair: download.api_json(f"{prefix}/compare/{pair[0]}...{pair[1]}", token),
+            pairs,
+        ))
+    for comparison in comparisons:
         require(comparison.get("status") in {"ahead", "identical"}, "source is not an ancestor of trusted control ref")
     return result
 
@@ -128,12 +137,20 @@ def extract(archive, destination):
 def restore(receipt, root):
     root.mkdir(parents=True, exist_ok=True)
     wanted = [(artifact, root / ARTIFACTS[name][1]) for name, artifact in receipt["artifacts"].items()]
+    token = os.environ["GH_TOKEN"]
     with tempfile.TemporaryDirectory() as tmp:
-        for artifact, destination in wanted:
+        def _fetch_one(pair):
+            artifact, destination = pair
             archive = str(Path(tmp) / f"{artifact['id']}.zip")
-            download.download(artifact, os.environ["GH_TOKEN"], archive, 32)
+            download.download(artifact, token, archive, 32)
             download.verify(archive, artifact)
             extract(archive, destination)
+
+        if len(wanted) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(wanted))) as pool:
+                list(pool.map(_fetch_one, wanted))
+        elif wanted:
+            _fetch_one(wanted[0])
     manifests = list((root / "daemon").glob("cmuxd-remote-manifest-*.json"))
     require(len(manifests) == 1 and manifests[0].name == f"cmuxd-remote-manifest-{receipt['build']}.json",
             "daemon build number does not match original run/attempt")

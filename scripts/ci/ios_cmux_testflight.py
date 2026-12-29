@@ -40,6 +40,7 @@ Credentials: ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY_PATH. Prints no secre
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import importlib.util
 import json
@@ -54,6 +55,9 @@ from pathlib import Path
 CI = Path(__file__).resolve().parent
 sys.path.insert(0, str(CI))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_ASC_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 APP_ID = "6783338052"  # App Store Connect "cmux", com.cmux.app
 BUNDLE_ID = "com.cmux.app"
@@ -153,7 +157,10 @@ class Asc:
         req = urllib.request.Request(f"{API}{path}", data=data, method=method, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/json",
             **({"Content-Type": "application/json"} if data is not None else {})})
-        status, raw, _ = deadline_http.request(req, seconds)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, raw, _ = _ASC_POOL.request(req, seconds)
+        else:
+            status, raw, _ = deadline_http.request(req, seconds)
         if status >= 300:
             # Apple's error codes only; never the request.
             try:
@@ -204,23 +211,47 @@ def cmd_stamp(project_yml: Path, app_id: str, asc: Asc | None = None, now: dt.da
     text = project_yml.read_text()
     base, internal = appstore_marketing(text), internal_marketing(text)
     asc = asc or asc_from_env()
-    check_record(asc, app_id)
-    versions = asc.get(f"/v1/apps/{app_id}/appStoreVersions", **{
-        "filter[platform]": "IOS", "limit": "200", "fields[appStoreVersions]": "versionString"})["data"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        rec_fut = pool.submit(check_record, asc, app_id)
+        ver_fut = pool.submit(
+            asc.get, f"/v1/apps/{app_id}/appStoreVersions",
+            **{"filter[platform]": "IOS", "limit": "200", "fields[appStoreVersions]": "versionString"},
+        )
+        listed_fut = pool.submit(
+            asc.get, "/v1/preReleaseVersions",
+            **{"filter[app]": app_id, "filter[platform]": "IOS", "limit": "200",
+               "fields[preReleaseVersions]": "version"},
+        )
+        recent_fut = pool.submit(
+            asc.get, "/v1/builds",
+            **{"filter[app]": app_id, "sort": "-uploadedDate", "limit": "50", "fields[builds]": "version"},
+        )
+        rec_fut.result()
+        versions = ver_fut.result()["data"]
+        listed = listed_fut.result()["data"]
+        recent = recent_fut.result()["data"]
     store = [v["attributes"].get("versionString", "") for v in versions]
     # Only a train above every other floor can decide the version; read the builds of those alone.
     floor = max([parse(v) for v in [base, internal, *store] if v and VERSION.match(v)])
-    listed = asc.get("/v1/preReleaseVersions", **{"filter[app]": app_id, "filter[platform]": "IOS", "limit": "200",
-                                                  "fields[preReleaseVersions]": "version"})["data"]
-    trains = {}
-    for train in listed:
-        version = train["attributes"].get("version", "")
-        if VERSION.match(version or "") and parse(version) >= floor:
-            trains[version] = [b["attributes"].get("version", "") for b in asc.get("/v1/builds", **{
-                "filter[app]": app_id, "filter[preReleaseVersion.version]": version, "limit": "200",
-                "fields[builds]": "version"})["data"]]
-    recent = asc.get("/v1/builds", **{"filter[app]": app_id, "sort": "-uploadedDate", "limit": "50",
-                                      "fields[builds]": "version"})["data"]
+    eligible_versions = [
+        version for train in listed
+        if (version := train["attributes"].get("version", "")) and VERSION.match(version) and parse(version) >= floor
+    ]
+
+    def _train_builds(version: str) -> tuple[str, list[str]]:
+        data = asc.get("/v1/builds", **{
+            "filter[app]": app_id, "filter[preReleaseVersion.version]": version, "limit": "200",
+            "fields[builds]": "version"})["data"]
+        return version, [b["attributes"].get("version", "") for b in data]
+
+    trains: dict[str, list[str]] = {}
+    if len(eligible_versions) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(eligible_versions))) as pool:
+            for version, builds in pool.map(_train_builds, eligible_versions):
+                trains[version] = builds
+    elif eligible_versions:
+        version, builds = _train_builds(eligible_versions[0])
+        trains[version] = builds
     marketing, why = marketing_for(base, store, trains, internal)
     number = build_number(now or dt.datetime.now(dt.timezone.utc), [b["attributes"].get("version", "") for b in recent])
     _output(marketing=marketing, build_number=number)
@@ -261,8 +292,11 @@ def cmd_distribute(app_id: str, number: str, group_name: str, asc: Asc | None = 
     if not BUILD.match(number) or not number.endswith(LANE_SUFFIX):
         raise SystemExit(f"build number {number!r} is not this lane's (<yyyymmddHHMMSS>{LANE_SUFFIX})")
     asc = asc or asc_from_env()
-    check_record(asc, app_id)
-    group = internal_group(asc, app_id, group_name)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        rec_fut = pool.submit(check_record, asc, app_id)
+        group_fut = pool.submit(internal_group, asc, app_id, group_name)
+        rec_fut.result()
+        group = group_fut.result()
     build = find_build(asc, app_id, number, wait_seconds, sleep=sleep)
     build_id = build["id"]
     # Export compliance: Info.plist's ITSAppUsesNonExemptEncryption=false (testflight-build.sh checks it) normally
