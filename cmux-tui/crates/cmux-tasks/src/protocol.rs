@@ -8,7 +8,6 @@
 //! on a subscription: one `{"snapshot": …}` (when `after_seq` is absent), then
 //! `{"event": Event}` lines in sequence order.
 
-use std::borrow::Cow;
 use std::fmt;
 
 use cmux_tasks_core::ids::Principal;
@@ -134,6 +133,56 @@ pub(crate) enum ServerLineRef<'a> {
 
 impl<'de> Deserialize<'de> for ServerLine {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Id,
+            Ok,
+            Err,
+            Settled,
+            Snapshot,
+            Event,
+            Ignore,
+        }
+
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct FieldVisitor;
+
+                impl Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a ServerLine field identifier")
+                    }
+
+                    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            "id" => Field::Id,
+                            "ok" => Field::Ok,
+                            "err" => Field::Err,
+                            "settled" => Field::Settled,
+                            "snapshot" => Field::Snapshot,
+                            "event" => Field::Event,
+                            _ => Field::Ignore,
+                        })
+                    }
+
+                    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            b"id" => Field::Id,
+                            b"ok" => Field::Ok,
+                            b"err" => Field::Err,
+                            b"settled" => Field::Settled,
+                            b"snapshot" => Field::Snapshot,
+                            b"event" => Field::Event,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_identifier(FieldVisitor)
+            }
+        }
+
         struct ServerLineVisitor;
 
         impl<'de> Visitor<'de> for ServerLineVisitor {
@@ -151,45 +200,45 @@ impl<'de> Deserialize<'de> for ServerLine {
                 let mut snapshot: Option<Value> = None;
                 let mut event: Option<Event> = None;
 
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "id" => {
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Id => {
                             if id.is_some() {
                                 return Err(de::Error::duplicate_field("id"));
                             }
                             id = Some(map.next_value()?);
                         }
-                        "ok" => {
+                        Field::Ok => {
                             if ok.is_some() {
                                 return Err(de::Error::duplicate_field("ok"));
                             }
                             ok = Some(map.next_value()?);
                         }
-                        "err" => {
+                        Field::Err => {
                             if err.is_some() {
                                 return Err(de::Error::duplicate_field("err"));
                             }
                             err = Some(map.next_value()?);
                         }
-                        "settled" => {
+                        Field::Settled => {
                             if settled.is_some() {
                                 return Err(de::Error::duplicate_field("settled"));
                             }
                             settled = Some(map.next_value()?);
                         }
-                        "snapshot" => {
+                        Field::Snapshot => {
                             if snapshot.is_some() {
                                 return Err(de::Error::duplicate_field("snapshot"));
                             }
                             snapshot = Some(map.next_value()?);
                         }
-                        "event" => {
+                        Field::Event => {
                             if event.is_some() {
                                 return Err(de::Error::duplicate_field("event"));
                             }
                             event = Some(map.next_value()?);
                         }
-                        _ => {
+                        Field::Ignore => {
                             let _: IgnoredAny = map.next_value()?;
                         }
                     }
@@ -233,6 +282,56 @@ pub enum ClientLine {
 
 impl<'de> Deserialize<'de> for ClientLine {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Hello,
+            Id,
+            Op,
+            Params,
+            Key,
+            Origin,
+            Ignore,
+        }
+
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct FieldVisitor;
+
+                impl Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a ClientLine field identifier")
+                    }
+
+                    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            "hello" => Field::Hello,
+                            "id" => Field::Id,
+                            "op" => Field::Op,
+                            "params" => Field::Params,
+                            "key" => Field::Key,
+                            "origin" => Field::Origin,
+                            _ => Field::Ignore,
+                        })
+                    }
+
+                    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            b"hello" => Field::Hello,
+                            b"id" => Field::Id,
+                            b"op" => Field::Op,
+                            b"params" => Field::Params,
+                            b"key" => Field::Key,
+                            b"origin" => Field::Origin,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_identifier(FieldVisitor)
+            }
+        }
+
         struct ClientLineVisitor;
 
         impl<'de> Visitor<'de> for ClientLineVisitor {
@@ -250,45 +349,45 @@ impl<'de> Deserialize<'de> for ClientLine {
                 let mut key: Option<Option<String>> = None;
                 let mut origin: Option<Option<Origin>> = None;
 
-                while let Some(field) = map.next_key::<Cow<'de, str>>()? {
-                    match field.as_ref() {
-                        "hello" => {
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Hello => {
                             if hello.is_some() {
                                 return Err(de::Error::duplicate_field("hello"));
                             }
                             hello = Some(map.next_value()?);
                         }
-                        "id" => {
+                        Field::Id => {
                             if id.is_some() {
                                 return Err(de::Error::duplicate_field("id"));
                             }
                             id = Some(map.next_value()?);
                         }
-                        "op" => {
+                        Field::Op => {
                             if op.is_some() {
                                 return Err(de::Error::duplicate_field("op"));
                             }
                             op = Some(map.next_value()?);
                         }
-                        "params" => {
+                        Field::Params => {
                             if params.is_some() {
                                 return Err(de::Error::duplicate_field("params"));
                             }
                             params = Some(map.next_value()?);
                         }
-                        "key" => {
+                        Field::Key => {
                             if key.is_some() {
                                 return Err(de::Error::duplicate_field("key"));
                             }
                             key = Some(map.next_value()?);
                         }
-                        "origin" => {
+                        Field::Origin => {
                             if origin.is_some() {
                                 return Err(de::Error::duplicate_field("origin"));
                             }
                             origin = Some(map.next_value()?);
                         }
-                        _ => {
+                        Field::Ignore => {
                             let _: IgnoredAny = map.next_value()?;
                         }
                     }

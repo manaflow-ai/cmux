@@ -1,6 +1,5 @@
 //! Log segments: JSON lines, one committed record per line.
 
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -46,6 +45,65 @@ impl Serialize for Record {
 
 impl<'de> Deserialize<'de> for Record {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            V,
+            Seq,
+            At,
+            Actor,
+            Origin,
+            Key,
+            Grants,
+            Op,
+            Result,
+            Ignore,
+        }
+
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct FieldVisitor;
+
+                impl Visitor<'_> for FieldVisitor {
+                    type Value = Field;
+
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a Record field identifier")
+                    }
+
+                    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            "v" => Field::V,
+                            "seq" => Field::Seq,
+                            "at" => Field::At,
+                            "actor" => Field::Actor,
+                            "origin" => Field::Origin,
+                            "key" => Field::Key,
+                            "grants" => Field::Grants,
+                            "op" => Field::Op,
+                            "result" => Field::Result,
+                            _ => Field::Ignore,
+                        })
+                    }
+
+                    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                        Ok(match value {
+                            b"v" => Field::V,
+                            b"seq" => Field::Seq,
+                            b"at" => Field::At,
+                            b"actor" => Field::Actor,
+                            b"origin" => Field::Origin,
+                            b"key" => Field::Key,
+                            b"grants" => Field::Grants,
+                            b"op" => Field::Op,
+                            b"result" => Field::Result,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_identifier(FieldVisitor)
+            }
+        }
+
         struct RecordVisitor;
 
         impl<'de> Visitor<'de> for RecordVisitor {
@@ -66,63 +124,63 @@ impl<'de> Deserialize<'de> for Record {
                 let mut op: Option<Op> = None;
                 let mut result: Option<OpResult> = None;
 
-                while let Some(field) = map.next_key::<Cow<'de, str>>()? {
-                    match field.as_ref() {
-                        "v" => {
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::V => {
                             if v.is_some() {
                                 return Err(de::Error::duplicate_field("v"));
                             }
                             v = Some(map.next_value()?);
                         }
-                        "seq" => {
+                        Field::Seq => {
                             if seq.is_some() {
                                 return Err(de::Error::duplicate_field("seq"));
                             }
                             seq = Some(map.next_value()?);
                         }
-                        "at" => {
+                        Field::At => {
                             if at.is_some() {
                                 return Err(de::Error::duplicate_field("at"));
                             }
                             at = Some(map.next_value()?);
                         }
-                        "actor" => {
+                        Field::Actor => {
                             if actor.is_some() {
                                 return Err(de::Error::duplicate_field("actor"));
                             }
                             actor = Some(map.next_value()?);
                         }
-                        "origin" => {
+                        Field::Origin => {
                             if origin.is_some() {
                                 return Err(de::Error::duplicate_field("origin"));
                             }
                             origin = Some(map.next_value()?);
                         }
-                        "key" => {
+                        Field::Key => {
                             if key.is_some() {
                                 return Err(de::Error::duplicate_field("key"));
                             }
                             key = Some(map.next_value()?);
                         }
-                        "grants" => {
+                        Field::Grants => {
                             if grants.is_some() {
                                 return Err(de::Error::duplicate_field("grants"));
                             }
                             grants = Some(map.next_value()?);
                         }
-                        "op" => {
+                        Field::Op => {
                             if op.is_some() {
                                 return Err(de::Error::duplicate_field("op"));
                             }
                             op = Some(map.next_value()?);
                         }
-                        "result" => {
+                        Field::Result => {
                             if result.is_some() {
                                 return Err(de::Error::duplicate_field("result"));
                             }
                             result = Some(map.next_value()?);
                         }
-                        _ => {
+                        Field::Ignore => {
                             let _: IgnoredAny = map.next_value()?;
                         }
                     }
