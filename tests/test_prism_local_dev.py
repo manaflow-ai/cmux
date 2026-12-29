@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
+import io
 import json
 import os
+import shlex
 from pathlib import Path
 import socket
 import subprocess
@@ -1676,6 +1678,201 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 self.assertEqual(skipped_reasons[wt_branch.resolve()], "on_branch")
 
 
+
+    def test_wave12_scoped_verify_cross_commit_cache_seed_and_scoped_ac_run(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+
+            # 1. verify-local.py scoped keys survive unrelated commits & dirty edits
+            vl_py = REPO_ROOT / "scripts" / "verify-local.py"
+            if vl_py.is_file():
+                sys.path.insert(0, str(REPO_ROOT / "scripts"))
+                try:
+                    spec = importlib.util.spec_from_file_location("verify_local_w12_mod", vl_py)
+                    assert spec and spec.loader
+                    vl_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(vl_mod)
+                finally:
+                    if str(REPO_ROOT / "scripts") in sys.path:
+                        sys.path.remove(str(REPO_ROOT / "scripts"))
+
+                repo = root / "vl-repo"
+                (repo / "scripts").mkdir(parents=True)
+                (repo / "agent-chat" / "adapters").mkdir(parents=True)
+                (repo / "cmux.xcworkspace").mkdir(parents=True)
+                (repo / "Packages" / "macOS" / "PkgA").mkdir(parents=True)
+                run_log = root / "vl-runs.log"
+                (repo / "scripts" / "generate-claude-launch-environment-policy.py").write_text(
+                    "import sys\n"
+                    f"open({str(run_log)!r}, 'a').write('run\\n')\n"
+                    "print('ok')\n",
+                    encoding="utf-8",
+                )
+                (repo / "scripts" / "claude-launch-environment-policy.json").write_text("{}\n", encoding="utf-8")
+                (repo / "agent-chat" / "adapters" / "claude-environment-policy.generated.ts").write_text(
+                    "export const x = [];\n", encoding="utf-8"
+                )
+                (repo / "scripts" / "check-workspace-package-groups.py").write_text("print('ok')\n", encoding="utf-8")
+                (repo / "cmux.xcworkspace" / "contents.xcworkspacedata").write_text("<Workspace/>\n", encoding="utf-8")
+                (repo / "Packages" / "macOS" / "PkgA" / "Package.swift").write_text("// swift\n", encoding="utf-8")
+                (repo / "Packages" / "macOS" / "PkgA" / "Foo.swift").write_text("let a = 1\n", encoding="utf-8")
+                (repo / "README.md").write_text("v1\n", encoding="utf-8")
+
+                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+                subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+                subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+                subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c1"], check=True)
+
+                before1 = vl_mod.receipt.observe(repo)
+                dirty1 = vl_mod._prism_dirty_paths(repo)
+                lp_item = next(c for c in vl_mod.CHECKS if c[0] == "launch-policy")
+                pg_item = next(c for c in vl_mod.CHECKS if c[0] == "package-groups")
+                k_lp_1 = vl_mod._prism_verify_cache_key(repo, lp_item, before1, dirty_paths=dirty1)
+                k_pg_1 = vl_mod._prism_verify_cache_key(repo, pg_item, before1, dirty_paths=dirty1)
+                self.assertIsNotNone(k_lp_1)
+                self.assertIsNotNone(k_pg_1)
+
+                # Start fake prismd AF_UNIX AC server and run launch-policy on commit 1
+                sock_path = str(root / "prismd-w12.sock")
+                ac_store: dict[str, bytes] = {}
+                srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                srv.bind(sock_path)
+                srv.listen(16)
+
+                def _serve() -> None:
+                    while True:
+                        try:
+                            conn, _ = srv.accept()
+                        except OSError:
+                            break
+                        try:
+                            raw = conn.recv(65536)
+                            if not raw:
+                                continue
+                            head_txt, _, body = raw.partition(b"\r\n\r\n")
+                            parts = head_txt.decode("utf-8", errors="ignore").splitlines()[0].split()
+                            method, path = parts[0], parts[1]
+                            clen = 0
+                            for line in head_txt.decode("utf-8", errors="ignore").splitlines()[1:]:
+                                if line.lower().startswith("content-length:"):
+                                    clen = int(line.split(":", 1)[1].strip())
+                            while len(body) < clen:
+                                chunk = conn.recv(65536)
+                                if not chunk:
+                                    break
+                                body += chunk
+                            if method == "PUT":
+                                ac_store[path] = body
+                                conn.sendall(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+                            elif method == "GET" and path in ac_store:
+                                b = ac_store[path]
+                                conn.sendall(
+                                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(b)}\r\n\r\n".encode()
+                                    + b
+                                )
+                            else:
+                                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                        finally:
+                            conn.close()
+
+                threading.Thread(target=_serve, daemon=True).start()
+                orig_sock = os.environ.get("PRISM_DAEMON_SOCKET")
+                orig_dis = os.environ.get("CMUX_PRISMD_DISABLE")
+                orig_nocache = os.environ.get("CMUX_VERIFY_NO_PRISM_CACHE")
+                try:
+                    os.environ["PRISM_DAEMON_SOCKET"] = sock_path
+                    os.environ.pop("CMUX_PRISMD_DISABLE", None)
+                    os.environ.pop("CMUX_VERIFY_NO_PRISM_CACHE", None)
+
+                    res1 = vl_mod.run(repo, ["launch-policy"], timeout=30, stream=io.StringIO())
+                    self.assertEqual(res1["outcome"]["status"], "passed")
+                    self.assertEqual(len(run_log.read_text(encoding="utf-8").splitlines()), 1)
+
+                    # Commit an unrelated README edit AND edit an unrelated Swift file inside PkgA
+                    (repo / "README.md").write_text("v2 unrelated commit\n", encoding="utf-8")
+                    (repo / "Packages" / "macOS" / "PkgA" / "Foo.swift").write_text("let a = 2\n", encoding="utf-8")
+                    subprocess.run(["git", "-C", str(repo), "add", "README.md", "Packages/macOS/PkgA/Foo.swift"], check=True)
+                    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "c2 unrelated"], check=True)
+
+                    before2 = vl_mod.receipt.observe(repo)
+                    dirty2 = vl_mod._prism_dirty_paths(repo)
+                    self.assertNotEqual(before1["tree"], before2["tree"])
+                    self.assertEqual(vl_mod._prism_verify_cache_key(repo, lp_item, before2, dirty_paths=dirty2), k_lp_1)
+                    self.assertEqual(vl_mod._prism_verify_cache_key(repo, pg_item, before2, dirty_paths=dirty2), k_pg_1)
+
+                    # Warm run on commit 2 MUST hit prismd L1 AC without re-executing script!
+                    res2 = vl_mod.run(repo, ["launch-policy"], timeout=30, stream=io.StringIO())
+                    self.assertEqual(res2["outcome"]["status"], "passed")
+                    self.assertEqual(res2["evidence"]["executions"][0].get("cache"), "prismd")
+                    self.assertEqual(len(run_log.read_text(encoding="utf-8").splitlines()), 1)
+
+                    # Adding a new SwiftPM package folder changes package-groups key; editing policy JSON changes launch-policy key
+                    (repo / "Packages" / "macOS" / "PkgB").mkdir(parents=True)
+                    (repo / "Packages" / "macOS" / "PkgB" / "Package.swift").write_text("// new pkg\n", encoding="utf-8")
+                    self.assertNotEqual(vl_mod._prism_verify_cache_key(repo, pg_item, before2, dirty_paths=vl_mod._prism_dirty_paths(repo)), k_pg_1)
+                    (repo / "scripts" / "claude-launch-environment-policy.json").write_text('{"a":1}\n', encoding="utf-8")
+                    self.assertNotEqual(vl_mod._prism_verify_cache_key(repo, lp_item, before2, dirty_paths=vl_mod._prism_dirty_paths(repo)), k_lp_1)
+
+                    # 2. cmux_prism_ac_run --input-path hits L1 AC even with dirty unrelated files & across commits
+                    ac_runs = root / "ac-scoped-runs.log"
+                    (repo / "target.txt").write_text("alpha\n", encoding="utf-8")
+                    env_ac = dict(os.environ, PRISM_DAEMON_SOCKET=sock_path)
+                    env_ac.pop("CI", None)
+                    env_ac.pop("GITHUB_ACTIONS", None)
+                    cmd_str = (
+                        f"source {shlex.quote(str(REPO_ROOT / "scripts" / "lib" / "prism-local-env.sh"))} && "
+                        f"cmux_prism_ac_run --scope w12-scoped --repo {shlex.quote(str(repo))} --input-path target.txt -- "
+                        f"python3 -c \"open({str(ac_runs)!r}, 'a').write('x\\n'); print('scoped-ok')\""
+                    )
+                    r1 = subprocess.run(["bash", "-c", cmd_str], cwd=repo, env=env_ac, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(r1.returncode, 0, r1.stderr)
+                    self.assertIn("scoped-ok", r1.stdout)
+                    self.assertEqual(len(ac_runs.read_text(encoding="utf-8").splitlines()), 1)
+
+                    # Dirty an unrelated file -> still hits L1 AC!
+                    (repo / "unrelated-dirty.txt").write_text("dirty\n", encoding="utf-8")
+                    r2 = subprocess.run(["bash", "-c", cmd_str], cwd=repo, env=env_ac, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(r2.returncode, 0, r2.stderr)
+                    self.assertIn("[prismd-cache hit]", r2.stderr)
+                    self.assertEqual(len(ac_runs.read_text(encoding="utf-8").splitlines()), 1)
+
+                    # Edit target.txt -> cache misses and re-runs!
+                    (repo / "target.txt").write_text("beta\n", encoding="utf-8")
+                    r3 = subprocess.run(["bash", "-c", cmd_str], cwd=repo, env=env_ac, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(r3.returncode, 0, r3.stderr)
+                    self.assertNotIn("[prismd-cache hit]", r3.stderr)
+                    self.assertEqual(len(ac_runs.read_text(encoding="utf-8").splitlines()), 2)
+                finally:
+                    srv.close()
+                    if orig_sock is None:
+                        os.environ.pop("PRISM_DAEMON_SOCKET", None)
+                    else:
+                        os.environ["PRISM_DAEMON_SOCKET"] = orig_sock
+                    if orig_dis is not None:
+                        os.environ["CMUX_PRISMD_DISABLE"] = orig_dis
+                    if orig_nocache is not None:
+                        os.environ["CMUX_VERIFY_NO_PRISM_CACHE"] = orig_nocache
+
+            # 3. cmux_worktree._seed_prism_workspace_cache_tree_blob seeds PRISM_CACHE/blobs atomically
+            wt_py = REPO_ROOT / "scripts" / "cmux_worktree.py"
+            if wt_py.is_file():
+                spec = importlib.util.spec_from_file_location("cmux_worktree_w12_mod", wt_py)
+                assert spec and spec.loader
+                wt_mod = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = wt_mod
+                spec.loader.exec_module(wt_mod)
+
+                tree_h = "f4" + ("a" * 62)
+                store = root / "seed-store"
+                (store / "f4").mkdir(parents=True)
+                (store / "f4" / ("a" * 62)).write_bytes(b"tree-listing-bytes")
+                pcache = root / "prism-cache"
+                seeded = wt_mod._seed_prism_workspace_cache_tree_blob(store, tree_h, {"PRISM_CACHE": str(pcache)})
+                self.assertTrue(seeded)
+                dst = pcache / "blobs" / "f4" / ("a" * 62)
+                self.assertTrue(dst.is_file())
+                self.assertEqual(dst.read_bytes(), b"tree-listing-bytes")
     def test_wave11_verify_local_caches_swift_syntax_and_invalidates_on_edit_or_toolchain(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             root = Path(tmp)

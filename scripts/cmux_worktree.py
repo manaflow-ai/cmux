@@ -737,6 +737,54 @@ def _prism_daemon_env(base_env: Optional[dict] = None) -> dict:
     return env
 
 
+def _prism_workspace_cache_dir(env: dict) -> Path:
+    explicit = env.get("PRISM_CACHE", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    xdg = env.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        return Path(xdg).expanduser() / "prism"
+    home = env.get("HOME", "").strip()
+    base = Path(home).expanduser() if home else _prism_real_home()
+    return base / ".cache" / "prism"
+
+
+def _seed_prism_workspace_cache_tree_blob(store_dir: Path, tree_hash: str, env: dict) -> bool:
+    """Ensure prism-bench workspace's PRISM_CACHE/blobs has TREE_HASH seeded from STORE_DIR.
+
+    Worktrees hydrated via APFS CoW tree clone from prism-store record their tree
+    listing hash in `<wt_gitdir>/prism-workspace-tree`. On the first `--sync`,
+    `prism-bench workspace` reads the old tree listing from `$PRISM_CACHE/blobs/`
+    rather than `$PRISM_STORE/`; seeding that single ~3 MB listing blob prevents
+    first-sync fallback to plain `git checkout`.
+    """
+    if not _prism_is_hex64(tree_hash):
+        return False
+    src = store_dir / tree_hash[:2] / tree_hash[2:]
+    if not src.is_file():
+        return False
+    dst_dir = _prism_workspace_cache_dir(env) / "blobs" / tree_hash[:2]
+    dst = dst_dir / tree_hash[2:]
+    if dst.is_file():
+        return True
+    try:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".tmp-seed-{tree_hash[:12]}-", dir=str(dst_dir))
+        os.close(fd)
+        try:
+            shutil.copyfile(src, tmp_name)
+            os.replace(tmp_name, dst)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return True
+    except OSError:
+        return False
+
+
 def _prism_is_hex64(value: str) -> bool:
     return len(value) == 64 and all(ch in _PRISM_HEX64 for ch in value)
 
@@ -1107,6 +1155,7 @@ def sync_worktree(
             if not _prism_is_hex64(cur_tree):
                 reason = "registered worktree has no known prism workspace tree hash"
             else:
+                _seed_prism_workspace_cache_tree_blob(store_dir, cur_tree, env)
                 cmd = [bench, "workspace", str(common_gitdir), sha, str(dest), "--sync", "--preserve", ".git"]
                 for p in preserve or ():
                     if p and p != ".git":
