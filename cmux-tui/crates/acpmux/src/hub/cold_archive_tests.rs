@@ -684,3 +684,79 @@ async fn cold_archive_preview_streams_without_writing_search_index() {
     assert_eq!(streamed, indexed);
     hub.shutdown_all().await;
 }
+
+/// Metadata/detail reads, time-breakdown seeding (even with a saved `time-breakdown.json`),
+/// `session_log_if_warm`, and `session_auth` sibling scans must never rehydrate a cold-archived
+/// chat.
+#[tokio::test]
+async fn cold_archive_skips_rehydration_for_metadata_time_breakdown_and_auth() {
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-cold-norehyd-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "cold-chat", 2, 4);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+    let session = hub.resolve("cold-chat").unwrap();
+    // Save a real `time-breakdown.json` beside the session before archiving so the cold seed
+    // path would have read the copy and called `fold_past` if unguarded.
+    hub.seed_time_breakdown(&session, true);
+    let tb_file = root.0.join("sessions").join("cold-chat").join(crate::hub::time_breakdown::FILE);
+    assert!(tb_file.is_file(), "precondition: time-breakdown.json saved before cold archive");
+
+    hub.cold_archive_request(session.clone(), true).await.unwrap();
+    hub.store.flush().unwrap();
+    hub.shutdown_all().await;
+    drop(hub);
+
+    // Restart with deferred log loading (as the daemon runs in production).
+    let store = crate::store::open(&cfg.store, &root.0).unwrap();
+    let hub = Hub::new_deferred(cfg.clone(), store, crate::mailbox::Mailbox::memory());
+    hub.load_logs();
+    let session = hub.resolve("cold-chat").unwrap();
+    assert!(session.meta().cold.is_some() && hub.store.is_cold("cold-chat"));
+
+    // 1. `session_log_if_warm` must skip cold-archived chats without unpacking `cold.zst`.
+    hub.session_log_if_warm(&session).await;
+    assert!(
+        hub.store.is_cold("cold-chat") && session.meta().cold.is_some(),
+        "session_log_if_warm must not rehydrate a cold-archived chat"
+    );
+
+    // 2. `session_detail` and `seed_time_breakdown` must skip cold-archived chats even when
+    //    `time-breakdown.json` exists on disk.
+    let detail = hub.session_detail(&session);
+    assert!(detail.get("coldArchive").is_some_and(|v| !v.is_null()));
+    hub.seed_time_breakdown(&session, false);
+    hub.seed_time_breakdown(&session, true);
+    assert!(
+        hub.store.is_cold("cold-chat") && session.meta().cold.is_some(),
+        "session_detail / seed_time_breakdown must not rehydrate a cold-archived chat"
+    );
+
+    // 3. `session_auth` (including `sibling_turn` over chats in the same cwd/harness) must not
+    //    rehydrate cold-archived chats.
+    let cwd = session.read_meta(|m| m.cwd.clone());
+    let harness = session.read_meta(|m| m.harness.clone());
+    let _ = hub.session_auth(Some(&session), None, false).await;
+    let target =
+        crate::protocol::SessionAuthTarget { harness, cwd: Some(cwd), host: None, route_id: None };
+    let _ = hub.session_auth(None, Some(&target), false).await;
+    assert!(
+        hub.store.is_cold("cold-chat") && session.meta().cold.is_some(),
+        "session_auth must not rehydrate cold-archived chats"
+    );
+
+    // 4. After explicit unarchive (`cold_archive_request(..., false)`), `session_log_if_warm`
+    //    loads the log and restores transfer authority as before.
+    hub.cold_archive_request(session.clone(), false).await.unwrap();
+    assert!(!hub.store.is_cold("cold-chat") && session.meta().cold.is_none());
+    hub.session_log_if_warm(&session).await;
+    assert!(hub.session_log_loaded(&session));
+    assert_eq!(session.transfer_blocked(), Some(false));
+    hub.shutdown_all().await;
+}

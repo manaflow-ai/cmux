@@ -42,8 +42,8 @@ pub(super) async fn handle(
     params: &Value,
 ) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
-    // The queue a restart rebuilds from the logs.
-    hub.session_log(&s).await;
+    // The queue a restart rebuilds from the logs (cold-archived chats have none).
+    hub.session_log_if_warm(&s).await;
     let prompt_id = str_param(params, "promptId")
         .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
     // Again after the wait, right before the change (`full_access_hold`).
