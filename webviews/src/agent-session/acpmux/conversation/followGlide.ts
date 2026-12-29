@@ -22,6 +22,7 @@
 // to latest, a chat switch and unmount, and `fit` when the room it lands in shrinks below what it
 // still holds back (VirtualTranscript).
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_EASE_OUT, MOTION_EASE_SEND, MOTION_MS, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import type { AcpmuxRow } from "../model";
 import { geometryOf, type GeometrySource } from "../conversationGeometry";
@@ -65,9 +66,10 @@ export type FollowGlide = {
 /// motion scale's standard step; a send's, the send motion (`--agent-motion-send`, the scale's send
 /// step scaled as the move is). None under Reduce Motion or with cmux's motion off.
 function glideMs(node: HTMLElement, send = false): number {
-  const view = node.ownerDocument.defaultView;
-  if (!view || prefersReducedMotion(view)) return 0;
-  if (node.ownerDocument.documentElement.dataset.agentMotion === "off") return 0;
+  const doc = node.ownerDocument;
+  const view = doc.defaultView;
+  if (!view || isPageHidden(doc) || prefersReducedMotion(view)) return 0;
+  if (doc.documentElement.dataset.agentMotion === "off") return 0;
   const token = cssTimeMs(motionToken(node, send ? "--agent-motion-send" : "--agent-motion-move"));
   return token ?? (send ? MOTION_SEND_MS : MOTION_MS.standard);
 }
@@ -77,6 +79,11 @@ export function createFollowGlide(): FollowGlide {
   let from = 0;
   /// The glide in flight is a send's (`sent`): `fit` does not cut it short.
   let sending = false;
+  let stopVisibility: (() => void) | undefined;
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
   const outstanding = () => {
     if (!running) return 0;
     // The effect's easing is in its computed progress.
@@ -84,6 +91,7 @@ export function createFollowGlide(): FollowGlide {
     return typeof progress === "number" ? from * (1 - progress) : 0;
   };
   const stop = () => {
+    clearVisibility();
     const animation = running;
     running = undefined;
     from = 0;
@@ -101,6 +109,7 @@ export function createFollowGlide(): FollowGlide {
       stop();
       return false;
     }
+    clearVisibility();
     running?.cancel();
     from = lag;
     const animation = thread.animate([{ translate: `0 ${lag}px` }, { translate: "0 0" }], {
@@ -108,12 +117,21 @@ export function createFollowGlide(): FollowGlide {
       easing: send ? MOTION_EASE_SEND : MOTION_EASE_OUT,
     });
     running = animation;
-    animation.onfinish = () => {
+    const settle = () => {
       if (running !== animation) return;
+      clearVisibility();
       running = undefined;
       from = 0;
       sending = false;
     };
+    animation.onfinish = settle;
+    animation.oncancel = settle;
+    const doc = thread.ownerDocument;
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) stop();
+      }, doc);
+    }
     return true;
   };
   return {

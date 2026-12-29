@@ -21,17 +21,29 @@ export function previewsOf(processes: readonly SessionInfoProcess[]): {
   latest?: ProcessPreview;
 } {
   let byTool: Map<string, ProcessPreview> | undefined;
-  let latest: { preview: ProcessPreview; startedAt: number } | undefined;
-  for (const process of processes) {
+  let latestPreview: ProcessPreview | undefined;
+  let latestStartedAt = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < processes.length; i += 1) {
+    const process = processes[i]!;
     if (process.state !== "running" || !process.preview) continue;
-    if (process.toolCallId) (byTool ??= new Map()).set(process.toolCallId, process.preview);
-    if (!latest || process.startedAt >= latest.startedAt)
-      latest = { preview: process.preview, startedAt: process.startedAt };
+    if (process.toolCallId) {
+      if (!byTool) byTool = new Map();
+      byTool.set(process.toolCallId, process.preview);
+    }
+    if (latestPreview === undefined || process.startedAt >= latestStartedAt) {
+      latestPreview = process.preview;
+      latestStartedAt = process.startedAt;
+    }
   }
-  return { byTool: byTool ?? NONE, ...(latest ? { latest: latest.preview } : {}) };
+  if (latestPreview !== undefined) return { byTool: byTool ?? NONE, latest: latestPreview };
+  return { byTool: byTool ?? NONE };
 }
 
-const TRAILING_SLASH_RE = /\/$/;
+function stripTrailingSlash(pathname: string): string {
+  if (pathname === "" || pathname === "/") return "";
+  return pathname.charCodeAt(pathname.length - 1) === 47 ? pathname.slice(0, -1) : pathname;
+}
+
 const FAST_PREVIEW_URL_RE =
   /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-_~/:]*)?(?:[?#].*)?$/;
 
@@ -42,15 +54,13 @@ export function previewAddress(url: string): string {
     const portStr = fast[2];
     const port = portStr ? Number(portStr) : 0;
     if (port <= 65535 && port !== 80 && port !== 443) {
-      const rawPath = fast[3] ?? "";
-      const path = rawPath === "" || rawPath === "/" ? "" : rawPath.replace(TRAILING_SLASH_RE, "");
+      const path = stripTrailingSlash(fast[3] ?? "");
       return `${fast[1]!}${path}`;
     }
   }
   try {
     const parsed = new URL(url);
-    const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(TRAILING_SLASH_RE, "");
-    return `${parsed.host}${path}`;
+    return `${parsed.host}${stripTrailingSlash(parsed.pathname)}`;
   } catch {
     return url;
   }

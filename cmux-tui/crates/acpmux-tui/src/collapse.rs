@@ -14,14 +14,17 @@ fn default_open(tr: &Transcript, t: Toggle, show_thoughts: bool) -> bool {
     match t {
         // Finished work starts folded; the turn still running stays open.
         Toggle::Turn(i) => {
-            let later_user =
-                tr.items.iter().skip(i + 1).any(|x| matches!(x, Item::User { queued: false, .. }));
+            let later_user = tr
+                .items
+                .iter()
+                .skip(i.saturating_add(1))
+                .any(|x| matches!(x, Item::User { queued: false, .. }));
             running && !later_user
         }
         Toggle::Group(_) => true,
         // The streaming thought shows one line; its details start closed.
         Toggle::Item(i) => {
-            let streaming = running && i + 1 == tr.items.len();
+            let streaming = running && i.saturating_add(1) == tr.items.len();
             matches!(tr.items.get(i), Some(Item::Thought { .. })) && show_thoughts && !streaming
         }
     }
@@ -38,9 +41,9 @@ impl App {
         *set = set
             .drain()
             .map(|t| match t {
-                Toggle::Turn(i) => Toggle::Turn(i + added),
-                Toggle::Group(i) => Toggle::Group(i + added),
-                Toggle::Item(i) => Toggle::Item(i + added),
+                Toggle::Turn(i) => Toggle::Turn(i.saturating_add(added)),
+                Toggle::Group(i) => Toggle::Group(i.saturating_add(added)),
+                Toggle::Item(i) => Toggle::Item(i.saturating_add(added)),
             })
             .collect();
     }

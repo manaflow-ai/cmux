@@ -90,7 +90,7 @@ fn copilot_line_role(line: &[u8]) -> Option<&'static str> {
     let mut saw_assistant = false;
     let mut pos = 0usize;
     while let Some(rel) = TYPE_PREFIX_FINDER.find(line.get(pos..).unwrap_or_default()) {
-        let after = pos + rel + 8;
+        let after = pos.saturating_add(rel).saturating_add(8);
         let rest = line.get(after..).unwrap_or_default();
         if rest.starts_with(b"user.message\"") {
             return Some("user");
@@ -98,7 +98,7 @@ fn copilot_line_role(line: &[u8]) -> Option<&'static str> {
         if rest.starts_with(b"assistant.message\"") {
             saw_assistant = true;
         }
-        pos = pos + rel + 7;
+        pos = pos.saturating_add(rel).saturating_add(7);
     }
     saw_assistant.then_some("assistant")
 }
@@ -153,7 +153,9 @@ impl<'a> RawContent<'a> {
                         buf.push('\n');
                         buf.push_str(text);
                     } else if let Some(first) = single {
-                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        let mut buf = String::with_capacity(
+                            first.len().saturating_add(text.len()).saturating_add(1),
+                        );
                         buf.push_str(first);
                         buf.push('\n');
                         buf.push_str(text);
@@ -869,24 +871,38 @@ impl Turns {
                 };
                 if !self.last_answer_capped {
                     let had_sep = !turn.answer.is_empty();
-                    let sep_chars = if had_sep { 2 } else { 0 };
+                    let sep_chars: usize = if had_sep { 2 } else { 0 };
                     let remaining = MAX_TEXT.saturating_sub(self.last_answer_chars);
                     let text_str: &str = &text;
                     let added_chars = char_count(text_str);
-                    if sep_chars + added_chars <= remaining {
+                    let delta = sep_chars.saturating_add(added_chars);
+                    if delta <= remaining {
                         if had_sep {
                             turn.answer.push_str("\n\n");
                         }
                         turn.answer.push_str(text_str);
-                        self.last_answer_chars += sep_chars + added_chars;
+                        self.last_answer_chars = self.last_answer_chars.saturating_add(delta);
                     } else {
-                        // Overflow: take only up to `remaining` chars and append `…`.
+                        // Overflow: take only up to `remaining` chars directly without
+                        // allocating/copying an oversized tail only to truncate it.
                         if had_sep {
-                            turn.answer.push_str("\n\n");
+                            if remaining >= 2 {
+                                turn.answer.push_str("\n\n");
+                            } else if remaining == 1 {
+                                turn.answer.push('\n');
+                            }
                         }
-                        turn.answer.push_str(text_str);
-                        let trimmed = capped(std::mem::take(&mut turn.answer));
-                        turn.answer = trimmed;
+                        let text_take = remaining.saturating_sub(sep_chars);
+                        if text_take > 0 {
+                            let cut = text_str
+                                .char_indices()
+                                .nth(text_take)
+                                .map_or(text_str.len(), |(idx, _)| idx);
+                            if let Some(prefix) = text_str.get(..cut) {
+                                turn.answer.push_str(prefix);
+                            }
+                        }
+                        turn.answer.push('…');
                         self.last_answer_chars = MAX_TEXT;
                         self.last_answer_capped = true;
                     }
@@ -926,7 +942,9 @@ fn message_text(content: &Value, kinds: &[&str]) -> Option<String> {
                         buf.push('\n');
                         buf.push_str(text);
                     } else if let Some(first) = single {
-                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        let mut buf = String::with_capacity(
+                            first.len().saturating_add(text.len()).saturating_add(1),
+                        );
                         buf.push_str(first);
                         buf.push('\n');
                         buf.push_str(text);

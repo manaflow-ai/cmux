@@ -80,6 +80,28 @@ if [ "$TRACK" = nightly-next ]; then
     *) refuse "NIGHTLY_NEXT_WRITER read live is '${writer:-<empty>}', not mac" ;;
   esac
   echo "NIGHTLY_NEXT_WRITER read live: mac; this pipeline publishes nightly-next"
+  # No nightly without the Computer Use helper app: Computer Use has no in-process fallback, and seven builds
+  # (4983966561801..4987665376301, f5a96d9..f0fc2b5, 2026-12-16) shipped without it after cmux#85807, so every
+  # display look on them failed with computer_use_unavailable. The helper build itself stays a stale part (cmux#59422);
+  # the refusal names its build step and log (publish-require-computer-use-helper.sh), and report-nightly-failure files it.
+  status=0
+  # The check ships beside this script in the same overlay, so it is read there first; $PUBLISH_TOOLING is the
+  # fallback for a run with no script path (a test that inlines this body). A check found nowhere refuses naming both
+  # paths, not an unexplained exit 127.
+  cu_check="$(dirname "${BASH_SOURCE[0]:-.}")/publish-require-computer-use-helper.sh"
+  [ -f "$cu_check" ] || cu_check="${PUBLISH_TOOLING:-}/ci/nightly-steps/publish-require-computer-use-helper.sh"
+  if [ -f "$cu_check" ]; then
+    cu_note="$(bash "$cu_check")" || status=$?
+  else
+    status=127
+    cu_note="could not check for the Computer Use helper: publish-require-computer-use-helper.sh is neither beside publish-final-gate.sh nor at $cu_check"
+  fi
+  # Fails closed: any status but 0 (a missing helper, a DMG that does not mount, nothing to read, the check itself
+  # crashing) refuses; publishing an app nobody checked is how seven builds shipped without the helper.
+  case "$status" in
+    0) echo "$cu_note" ;;
+    *) refuse "${cu_note:-the Computer Use helper check exited $status without a reason}" ;;
+  esac
   # No nightly from a tree whose webview checks are red (check-nightly-webviews, beside the build): #32056's
   # TS2448 broke every agent pane and was published on 2026-11-02. A refusal publishes nothing; a later green tip does.
   # publish-nightly no longer needs check-nightly-webviews, so it reads the job in this run (source run). Under

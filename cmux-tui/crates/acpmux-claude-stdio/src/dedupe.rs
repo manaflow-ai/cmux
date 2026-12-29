@@ -252,9 +252,10 @@ impl Call {
         match self {
             Call::Read { path, .. } => file_fingerprint(path),
             Call::Shell { inputs, .. } => dedupe_shell::fingerprint(inputs),
-            Call::Search { search, .. } => {
-                dedupe_search::fingerprint(search, Instant::now() + WORK_BOUND)
-            }
+            Call::Search { search, .. } => dedupe_search::fingerprint(
+                search,
+                Instant::now().checked_add(WORK_BOUND).unwrap_or_else(Instant::now),
+            ),
         }
     }
 }
@@ -267,18 +268,36 @@ fn file_fingerprint(path: &Path) -> Option<String> {
 /// [`file_fingerprint`] and the bytes it was taken from.
 fn file_fingerprint_and_bytes(path: &Path) -> Option<(String, Vec<u8>)> {
     use sha2::Digest;
+    use std::io::Read;
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_HASHED {
         return None;
     }
-    let before = dedupe_shell::stamp(path);
-    let bytes = std::fs::read(path).ok()?;
+    let before = dedupe_shell::FileStamp::from_meta(&meta);
+    let len = usize::try_from(meta.len()).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut bytes = vec![0u8; len];
+    file.read_exact(&mut bytes).ok()?;
     // Written while it was read: no fingerprint.
-    if dedupe_shell::stamp(path) != before {
+    if dedupe_shell::FileStamp::of(path)? != before {
         return None;
     }
     let hash = sha2::Sha256::digest(&bytes);
-    Some((format!("{before}\n{hash:x}"), bytes))
+    let mut out = String::with_capacity(path.as_os_str().len().saturating_add(128));
+    dedupe_shell::push_stamp_fields(&mut out, path, before);
+    out.push('\n');
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex_buf = [0u8; 64];
+    for (pair, &byte) in hex_buf.chunks_exact_mut(2).zip(hash.iter()) {
+        if let [slot_hi, slot_lo] = pair {
+            *slot_hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            *slot_lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    if let Ok(hex) = std::str::from_utf8(&hex_buf) {
+        out.push_str(hex);
+    }
+    Some((out, bytes))
 }
 
 /// One file a prefetch block attached: its absolute path, the lines shown (1-based, inclusive),
@@ -295,31 +314,34 @@ pub struct Attached {
 /// The files of a prompt block the hub's prefetch made (`_meta.acpmux.context` and `prefetch`,
 /// marks a client cannot set: `prompt_context::strip_marks`). Empty for any other block.
 pub fn attached(block: &Value) -> Vec<Attached> {
-    let marked = |k: &str| {
-        block.pointer(&format!("/_meta/acpmux/{k}")).and_then(Value::as_bool) == Some(true)
+    let Some(acpmux) = block.get("_meta").and_then(|m| m.get("acpmux")) else {
+        return Vec::new();
     };
-    if !marked("context") || !marked("prefetch") {
+    if acpmux.get("context").and_then(Value::as_bool) != Some(true)
+        || acpmux.get("prefetch").and_then(Value::as_bool) != Some(true)
+    {
         return Vec::new();
     }
     let Some(text) = block.get("text").and_then(Value::as_str) else { return Vec::new() };
+    const OPEN: &str = "<file path=\"";
+    const CLOSE: &str = "</file>\n";
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find("<file path=\"") {
-        let after = &rest[at + "<file path=\"".len()..];
+    while let Some(at) = rest.find(OPEN) {
+        let Some(after) = rest.get(at.saturating_add(OPEN.len())..) else { break };
         let Some(head_end) = after.find("\">\n") else { break };
-        let head = &after[..head_end];
-        let Some(end) = after[head_end..].find("</file>\n") else { break };
-        let chars = "<file path=\"".len() + head_end + end + "</file>\n".len();
-        rest = &after[head_end + end + "</file>\n".len()..];
+        let Some(head) = after.get(..head_end) else { break };
+        let Some(tail) = after.get(head_end..) else { break };
+        let Some(end) = tail.find(CLOSE) else { break };
+        let chars =
+            OPEN.len().saturating_add(head_end).saturating_add(end).saturating_add(CLOSE.len());
+        let next_at = head_end.saturating_add(end).saturating_add(CLOSE.len());
+        rest = after.get(next_at..).unwrap_or("");
         // `PATH" lines="1-9,20-30" totalLines="40" blob="HEX`, read from the end: the path may
         // hold anything.
-        let attr = |h: &str, k: &str| -> Option<(String, String)> {
-            let (before, v) = h.rsplit_once(&format!("\" {k}=\""))?;
-            Some((before.to_owned(), v.to_owned()))
-        };
-        let Some((h, blob)) = attr(head, "blob") else { continue };
-        let Some((h, total)) = attr(&h, "totalLines") else { continue };
-        let Some((path, lines)) = attr(&h, "lines") else { continue };
+        let Some((h, blob)) = head.rsplit_once("\" blob=\"") else { continue };
+        let Some((h, total)) = h.rsplit_once("\" totalLines=\"") else { continue };
+        let Some((path, lines)) = h.rsplit_once("\" lines=\"") else { continue };
         let ranges: Option<Vec<(u64, u64)>> = lines
             .split(',')
             .map(|r| {
@@ -333,7 +355,7 @@ pub fn attached(block: &Value) -> Vec<Attached> {
         if !path.is_absolute() || ranges.is_empty() || blob.is_empty() {
             continue;
         }
-        out.push(Attached { path, ranges, total_lines, blob, chars });
+        out.push(Attached { path, ranges, total_lines, blob: blob.to_owned(), chars });
     }
     out
 }
@@ -349,7 +371,7 @@ fn stamp_part(call: &Call, fingerprint: &str) -> Option<String> {
     match call {
         Call::Read { path, .. } => {
             let now = dedupe_shell::stamp(path);
-            fingerprint.starts_with(&format!("{now}\n")).then_some(now)
+            fingerprint.strip_prefix(&now).is_some_and(|rest| rest.starts_with('\n')).then_some(now)
         }
         Call::Shell { inputs, .. } => {
             (dedupe_shell::fingerprint(inputs).as_deref() == Some(fingerprint)).then(String::new)
@@ -407,7 +429,7 @@ impl State {
         self.reads.clear();
         self.shells.clear();
         self.searches.clear();
-        self.epoch += 1;
+        self.epoch = self.epoch.saturating_add(1);
     }
 }
 
@@ -433,7 +455,7 @@ impl Dedupe {
             s.forget();
         }
         s.last_call = Some(now);
-        s.calls += 1;
+        s.calls = s.calls.saturating_add(1);
         let n = s.calls;
         let turn = s.turn;
         let found = match &call {
@@ -450,7 +472,7 @@ impl Dedupe {
                 })
                 .map(|r| {
                     r.stubbed = true;
-                    (n - r.at, r.chars, r.prefetched)
+                    (n.saturating_sub(r.at), r.chars, r.prefetched)
                 }),
             Call::Shell { cwd, command, .. } => s
                 .shells
@@ -458,7 +480,7 @@ impl Dedupe {
                 .filter(|r| !r.stubbed && r.turn == turn && r.fingerprint == fingerprint)
                 .map(|r| {
                     r.stubbed = true;
-                    (n - r.at, r.chars, false)
+                    (n.saturating_sub(r.at), r.chars, false)
                 }),
             Call::Search { cwd, key, .. } => s
                 .searches
@@ -466,25 +488,32 @@ impl Dedupe {
                 .filter(|r| !r.stubbed && r.fingerprint == fingerprint)
                 .map(|r| {
                     r.stubbed = true;
-                    (n - r.at, r.chars, false)
+                    (n.saturating_sub(r.at), r.chars, false)
                 }),
         };
         if let Some((ago, chars, prefetched)) = found {
             let stub = if prefetched { prefetch_stub() } else { stub(&call, ago) };
             if prefetched {
-                s.counters.reads_stubbed_prefetched += 1;
+                s.counters.reads_stubbed_prefetched =
+                    s.counters.reads_stubbed_prefetched.saturating_add(1);
             }
-            let saved = (chars.saturating_sub(stub.len()) / 4) as u64;
+            let saved = (chars.saturating_sub(stub.len()) >> 2) as u64;
             match call {
-                Call::Read { .. } => s.counters.reads_stubbed += 1,
-                Call::Shell { .. } => s.counters.calls_stubbed += 1,
-                Call::Search { .. } => s.counters.searches_stubbed += 1,
+                Call::Read { .. } => {
+                    s.counters.reads_stubbed = s.counters.reads_stubbed.saturating_add(1)
+                }
+                Call::Shell { .. } => {
+                    s.counters.calls_stubbed = s.counters.calls_stubbed.saturating_add(1)
+                }
+                Call::Search { .. } => {
+                    s.counters.searches_stubbed = s.counters.searches_stubbed.saturating_add(1)
+                }
             }
-            s.counters.est_tokens_saved += saved;
+            s.counters.est_tokens_saved = s.counters.est_tokens_saved.saturating_add(saved);
             return Some(stub);
         }
         if regretted(&mut s, agent, &call, &fingerprint) {
-            s.counters.stub_regrets += 1;
+            s.counters.stub_regrets = s.counters.stub_regrets.saturating_add(1);
         }
         if s.pending.len() >= MAX_PENDING {
             s.pending.clear();
@@ -513,9 +542,13 @@ impl Dedupe {
         if s.epoch != p.epoch {
             return;
         }
-        let total: usize = s.reads.values().map(std::collections::VecDeque::len).sum::<usize>()
-            + s.shells.len()
-            + s.searches.len();
+        let total: usize = s
+            .reads
+            .values()
+            .map(std::collections::VecDeque::len)
+            .sum::<usize>()
+            .saturating_add(s.shells.len())
+            .saturating_add(s.searches.len());
         if total >= MAX_RECORDS {
             s.reads.clear();
             s.shells.clear();
@@ -583,10 +616,14 @@ impl Dedupe {
         }
         // The idle clock runs from what entered the context last.
         s.last_call = Some(now);
-        let total: usize = s.reads.values().map(std::collections::VecDeque::len).sum::<usize>()
-            + s.shells.len()
-            + s.searches.len();
-        if total + files.len() >= MAX_RECORDS {
+        let total: usize = s
+            .reads
+            .values()
+            .map(std::collections::VecDeque::len)
+            .sum::<usize>()
+            .saturating_add(s.shells.len())
+            .saturating_add(s.searches.len());
+        if total.saturating_add(files.len()) >= MAX_RECORDS {
             s.reads.clear();
             s.shells.clear();
             s.searches.clear();
@@ -599,9 +636,9 @@ impl Dedupe {
             let spans: Vec<(u64, u64)> = if whole {
                 vec![(1, u64::MAX)]
             } else {
-                a.ranges.iter().map(|(x, y)| (*x, y + 1)).collect()
+                a.ranges.iter().map(|(x, y)| (*x, y.saturating_add(1))).collect()
             };
-            let per = a.chars / spans.len().max(1);
+            let per = a.chars.checked_div(spans.len().max(1)).unwrap_or(0);
             for lines in spans {
                 if seen.len() >= MAX_READS_PER_FILE {
                     seen.pop_front();
@@ -630,7 +667,7 @@ impl Dedupe {
     /// A turn ended: its counts (taken), and shell results stop counting.
     pub fn turn_ended(&self) -> Counters {
         let Ok(mut s) = self.state.lock() else { return Counters::default() };
-        s.turn += 1;
+        s.turn = s.turn.saturating_add(1);
         s.shells.clear();
         std::mem::take(&mut s.counters)
     }
@@ -778,7 +815,9 @@ fn regretted(s: &mut State, agent: &str, call: &Call, fingerprint: &str) -> bool
 fn names(text: &str, path: &str) -> bool {
     !path.is_empty()
         && text.match_indices(path).any(|(at, _)| {
-            !text[at + path.len()..]
+            !text
+                .get(at.saturating_add(path.len())..)
+                .unwrap_or("")
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
@@ -799,7 +838,7 @@ impl Dedupe {
     /// A tool result Claude Code saved to `path`.
     pub(super) fn spilled(&self, path: &str) {
         let Ok(mut s) = self.state.lock() else { return };
-        s.counters.spills += 1;
+        s.counters.spills = s.counters.spills.saturating_add(1);
         if s.spill_paths.len() >= MAX_SPILLS {
             s.spill_paths.clear();
         }
@@ -816,7 +855,7 @@ impl Dedupe {
         let texts: Vec<&str> = args.values().filter_map(Value::as_str).collect();
         if let Some(p) = s.spill_paths.iter().find(|p| texts.iter().any(|t| names(t, p))).cloned() {
             s.spill_paths.remove(&p);
-            s.counters.spill_read_backs += 1;
+            s.counters.spill_read_backs = s.counters.spill_read_backs.saturating_add(1);
         }
         if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
             return;
@@ -829,7 +868,7 @@ impl Dedupe {
             let Some(r) = seen.iter_mut().find(|r| r.stubbed && !r.regretted) else { continue };
             if path.to_str().is_some_and(|p| names(command, p)) {
                 r.regretted = true;
-                s.counters.stub_regrets += 1;
+                s.counters.stub_regrets = s.counters.stub_regrets.saturating_add(1);
             }
         }
     }

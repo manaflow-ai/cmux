@@ -8,8 +8,17 @@
 set -euo pipefail
 case "${1:-}" in
   key)
+    started=$SECONDS
     scripts/ci/clear-dirs.sh web-bundles-out
-    echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
+    echo "web-bundle-key: cleanup took $((SECONDS - started))s" >&2
+    started=$SECONDS
+    key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)
+    if [[ ! "$key" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "::error::web-bundle-key: expected a SHA-256 source key" >&2
+      exit 1
+    fi
+    echo "web-bundle-key: source key took $((SECONDS - started))s" >&2
+    printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
     ;;
   build)
     key="$2" restored="$3"

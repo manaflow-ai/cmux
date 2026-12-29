@@ -70,6 +70,7 @@ const EMPTY = {
 export class GitHubStore {
   private snapshot: GitHubSnapshot = { reading: false, answered: false, ...EMPTY };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** The checks' own timer, armed only while a job runs or waits and the page is shown. */
   private checksTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +88,10 @@ export class GitHubStore {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.snapshot;
@@ -223,14 +227,30 @@ export class GitHubStore {
 
   /** The open files read again from the new head; closed ones are forgotten. */
   private reloadPatches(): Record<string, FilePatch> {
-    const open = Object.keys(this.snapshot.patches);
-    queueMicrotask(() => open.forEach((file) => void this.loadPatch(file, true)));
-    return Object.fromEntries(open.map((file) => [file, { state: "loading" } as const]));
+    const prev = this.snapshot.patches;
+    const open: string[] = [];
+    const next: Record<string, FilePatch> = {};
+    for (const file in prev) {
+      if (!Object.hasOwn(prev, file)) continue;
+      open.push(file);
+      const loading: FilePatch = { state: "loading" };
+      if (file === "__proto__") {
+        Object.defineProperty(next, file, { value: loading, enumerable: true, configurable: true, writable: true });
+      } else {
+        next[file] = loading;
+      }
+    }
+    if (open.length > 0) {
+      queueMicrotask(() => {
+        for (let i = 0; i < open.length; i += 1) void this.loadPatch(open[i]!, true);
+      });
+    }
+    return next;
   }
 
   /** Expands `file` in place, or folds it when it is open. */
   toggleFile(file: string): void {
-    if (this.snapshot.patches[file]) {
+    if (Object.hasOwn(this.snapshot.patches, file)) {
       const { [file]: _, ...rest } = this.snapshot.patches;
       this.set({ ...this.snapshot, patches: rest });
       return;
@@ -241,7 +261,7 @@ export class GitHubStore {
   private async loadPatch(file: string, again = false): Promise<void> {
     const target = this.snapshot.target;
     if (!target || !this.client) return;
-    if (!again && this.snapshot.patches[file]) return;
+    if (!again && Object.hasOwn(this.snapshot.patches, file)) return;
     const generation = this.generation;
     // Only the newest ask for a file lands: a reload after a push outruns the older head's answer.
     const ask = (this.patchAsks.get(file) ?? 0) + 1;
@@ -267,7 +287,12 @@ export class GitHubStore {
       };
     }
     // Dropped when the page left the pull request, or the person folded the file meanwhile.
-    if (generation !== this.generation || !this.snapshot.patches[file] || this.patchAsks.get(file) !== ask) return;
+    if (
+      generation !== this.generation ||
+      !Object.hasOwn(this.snapshot.patches, file) ||
+      this.patchAsks.get(file) !== ask
+    )
+      return;
     this.setPatch(file, next);
   }
 
@@ -404,6 +429,20 @@ export class GitHubStore {
 
   private set(next: GitHubSnapshot) {
     this.snapshot = next;
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }

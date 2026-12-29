@@ -110,8 +110,10 @@ pub fn retired_entries() -> &'static [Retired] {
 
 fn parse() -> RetiredFile {
     // The file is compiled in; gen-settings-sources.py --check validates it in CI.
-    // crash-allow: compiled in, and the settings behavior tests parse it on every run.
-    serde_json::from_str(&EMBEDDED.inflate()).expect("retired-keys.json parses")
+    serde_json::from_str(&EMBEDDED.inflate()).unwrap_or_else(|error| {
+        eprintln!("cmux-config: embedded retired-keys.json failed to parse: {error}");
+        RetiredFile { retired: Vec::new() }
+    })
 }
 
 fn path(dotted: &str) -> Vec<String> {

@@ -20,6 +20,7 @@ export type ThemeEditToken = (typeof THEME_EDIT_TOKENS)[number];
 export type ThemeEditMap = Readonly<Record<string, string>>;
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
+const THEME_EDIT_TOKEN_SET: ReadonlySet<string> = new Set(THEME_EDIT_TOKENS);
 
 /** The key of one edit. */
 export function themeEditKey(theme: string, token: ThemeEditToken): string {
@@ -33,25 +34,36 @@ export function editsFor(
 ): Partial<Record<ThemeEditToken, string>> {
   const found: Partial<Record<ThemeEditToken, string>> = {};
   if (!edits) return found;
-  for (const [key, value] of Object.entries(edits)) {
+  for (const key in edits) {
+    if (!Object.prototype.hasOwnProperty.call(edits, key) || key === "__proto__") continue;
     const slash = key.lastIndexOf("/");
-    if (slash < 0 || key.slice(0, slash) !== theme || typeof value !== "string" || !COLOR.test(value)) continue;
+    if (slash < 0 || key.slice(0, slash) !== theme) continue;
+    const value = edits[key];
+    if (typeof value !== "string" || !COLOR.test(value)) continue;
     const token = key.slice(slash + 1);
-    if ((THEME_EDIT_TOKENS as readonly string[]).includes(token)) found[token as ThemeEditToken] = value.toLowerCase();
+    if (THEME_EDIT_TOKEN_SET.has(token)) found[token as ThemeEditToken] = value.toLowerCase();
   }
   return found;
 }
 
 /** Whether `theme` has edits: it shows as "<theme> (custom)". */
 export function isEdited(edits: ThemeEditMap | null | undefined, theme: string): boolean {
-  return Object.keys(editsFor(edits, theme)).length > 0;
+  if (!edits) return false;
+  for (const key in edits) {
+    if (!Object.prototype.hasOwnProperty.call(edits, key) || key === "__proto__") continue;
+    const slash = key.lastIndexOf("/");
+    if (slash < 0 || key.slice(0, slash) !== theme) continue;
+    const value = edits[key];
+    if (typeof value === "string" && COLOR.test(value) && THEME_EDIT_TOKEN_SET.has(key.slice(slash + 1))) return true;
+  }
+  return false;
 }
 
-/** `theme` with its edits applied; the same object when it has none. */
-export function withEdits(theme: GhosttyTheme, edits: ThemeEditMap | null | undefined): GhosttyTheme {
-  const found = editsFor(edits, theme.name);
-  if (Object.keys(found).length === 0) return theme;
-  const palette = theme.palette.map((color, index) => found[String(index) as ThemeEditToken] ?? color);
+function applyThemeEdits(theme: GhosttyTheme, found: Partial<Record<ThemeEditToken, string>>): GhosttyTheme {
+  const palette: string[] = [];
+  for (let index = 0; index < theme.palette.length; index += 1) {
+    palette.push(found[String(index) as ThemeEditToken] ?? theme.palette[index]!);
+  }
   return {
     ...theme,
     background: found.background ?? theme.background,
@@ -63,11 +75,60 @@ export function withEdits(theme: GhosttyTheme, edits: ThemeEditMap | null | unde
   };
 }
 
+/** `theme` with its edits applied; the same object when it has none. */
+export function withEdits(theme: GhosttyTheme, edits: ThemeEditMap | null | undefined): GhosttyTheme {
+  if (!edits) return theme;
+  let found: Partial<Record<ThemeEditToken, string>> | undefined;
+  for (const key in edits) {
+    if (!Object.prototype.hasOwnProperty.call(edits, key) || key === "__proto__") continue;
+    const slash = key.lastIndexOf("/");
+    if (slash < 0 || key.slice(0, slash) !== theme.name) continue;
+    const value = edits[key];
+    if (typeof value !== "string" || !COLOR.test(value)) continue;
+    const token = key.slice(slash + 1);
+    if (!THEME_EDIT_TOKEN_SET.has(token)) continue;
+    if (!found) found = {};
+    found[token as ThemeEditToken] = value.toLowerCase();
+  }
+  return found ? applyThemeEdits(theme, found) : theme;
+}
+
 /** Every theme in `colors` with its edits applied. */
 export function withAllEdits(
   colors: ReadonlyMap<string, GhosttyTheme> | null,
   edits: ThemeEditMap | null | undefined,
 ): ReadonlyMap<string, GhosttyTheme> | null {
-  if (!colors || !edits || Object.keys(edits).length === 0) return colors;
-  return new Map([...colors].map(([name, theme]) => [name, withEdits(theme, edits)]));
+  if (!colors || !edits) return colors;
+  const byTheme = new Map<string, Partial<Record<ThemeEditToken, string>>>();
+  for (const key in edits) {
+    if (!Object.prototype.hasOwnProperty.call(edits, key) || key === "__proto__") continue;
+    const slash = key.lastIndexOf("/");
+    if (slash < 0) continue;
+    const value = edits[key];
+    if (typeof value !== "string" || !COLOR.test(value)) continue;
+    const token = key.slice(slash + 1);
+    if (!THEME_EDIT_TOKEN_SET.has(token)) continue;
+    const themeName = key.slice(0, slash);
+    let found = byTheme.get(themeName);
+    if (!found) {
+      found = {};
+      byTheme.set(themeName, found);
+    }
+    found[token as ThemeEditToken] = value.toLowerCase();
+  }
+  if (byTheme.size === 0) return colors;
+  let anyMatched = false;
+  for (const theme of colors.values()) {
+    if (byTheme.has(theme.name)) {
+      anyMatched = true;
+      break;
+    }
+  }
+  if (!anyMatched) return colors;
+  const out = new Map<string, GhosttyTheme>();
+  for (const [name, theme] of colors) {
+    const found = byTheme.get(theme.name);
+    out.set(name, found ? applyThemeEdits(theme, found) : theme);
+  }
+  return out;
 }

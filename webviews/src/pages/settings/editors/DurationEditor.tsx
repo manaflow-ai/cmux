@@ -51,17 +51,53 @@ const UNIT_NAMES: Partial<Record<string, Intl.NumberFormatOptions["unit"]>> = {
   days: "day",
 };
 
+const DURATION_UNITS: ReadonlyArray<readonly [Intl.NumberFormatOptions["unit"], number]> = [
+  ["week", 7 * 86400],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+];
+
+const UNIT_FORMAT_OPTIONS: Record<string, Intl.NumberFormatOptions> = {
+  week: { style: "unit", unit: "week", unitDisplay: "long" },
+  day: { style: "unit", unit: "day", unitDisplay: "long" },
+  hour: { style: "unit", unit: "hour", unitDisplay: "long" },
+  minute: { style: "unit", unit: "minute", unitDisplay: "long" },
+  second: { style: "unit", unit: "second", unitDisplay: "long" },
+};
+
+function formatDurationUnit(unit: Intl.NumberFormatOptions["unit"], value: number): string {
+  const opts = (unit && UNIT_FORMAT_OPTIONS[unit]) || { style: "unit", unit, unitDisplay: "long" };
+  return intl.NumberFormat(locale(), opts).format(value);
+}
+
+function insertSortedUniqueNumber(values: number[], value: number): void {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const cur = values[mid]!;
+    if (cur === value) return;
+    if (cur < value) lo = mid + 1;
+    else hi = mid;
+  }
+  values.push(value);
+  for (let i = values.length - 1; i > lo; i -= 1) values[i] = values[i - 1]!;
+  values[lo] = value;
+}
+
 /** The presets a row's range and step allow, in the row's unit. */
 function presetsOf(row: SchemaRow): number[] {
   const range = row.range!;
   const factor = UNIT_SECONDS[range.unit]!;
-  const onStep = (value: number) => {
+  const out: number[] = [];
+  for (let i = 0; i < PRESETS.length; i += 1) {
+    const value = PRESETS[i]! / factor;
+    if (value < range.min || value > range.max) continue;
     const steps = (value - range.min) / range.step;
-    return Math.abs(steps - Math.round(steps)) < 1e-9;
-  };
-  return PRESETS.map((seconds) => seconds / factor).filter(
-    (value) => value >= range.min && value <= range.max && onStep(value),
-  );
+    if (Math.abs(steps - Math.round(steps)) < 1e-9) out.push(value);
+  }
+  return out;
 }
 
 /**
@@ -76,29 +112,39 @@ export function isDuration(row: SchemaRow): boolean {
   const factor = range ? UNIT_SECONDS[range.unit] : undefined;
   if (!range || factor === undefined || range.step <= 0) return false;
   if (range.min === 0 && row.default === 0) return false;
-  return (range.max - range.min) * factor >= 3600 && presetsOf(row).length >= MIN_PRESETS;
+  if ((range.max - range.min) * factor < 3600) return false;
+  let count = 0;
+  for (let i = 0; i < PRESETS.length; i += 1) {
+    const value = PRESETS[i]! / factor;
+    if (value < range.min || value > range.max) continue;
+    const steps = (value - range.min) / range.step;
+    if (Math.abs(steps - Math.round(steps)) < 1e-9) {
+      count += 1;
+      if (count >= MIN_PRESETS) return true;
+    }
+  }
+  return false;
 }
 
 /** "1 hour", "15 minutes", "2 weeks": the largest unit that holds the duration whole, in the page's
  * language; a zero reads in `zeroUnit` (the row's own unit), never as seconds of a days row. */
 export function durationLabel(seconds: number, zeroUnit: Intl.NumberFormatOptions["unit"] = "second"): string {
-  const format = (unit: Intl.NumberFormatOptions["unit"], value: number) =>
-    intl.NumberFormat(locale(), { style: "unit", unit, unitDisplay: "long" }).format(value);
-  if (seconds === 0) return format(zeroUnit, 0);
-  const units: Array<[Intl.NumberFormatOptions["unit"], number]> = [
-    ["week", 7 * 86400],
-    ["day", 86400],
-    ["hour", 3600],
-    ["minute", 60],
-  ];
-  const [unit, size] = (seconds > 0 && units.find(([, size]) => seconds % size === 0)) || ["second", 1];
-  return format(unit, seconds / size);
+  if (seconds === 0) return formatDurationUnit(zeroUnit, 0);
+  if (seconds > 0) {
+    for (let i = 0; i < DURATION_UNITS.length; i += 1) {
+      const [unit, size] = DURATION_UNITS[i]!;
+      if (seconds % size === 0) return formatDurationUnit(unit, seconds / size);
+    }
+  }
+  return formatDurationUnit("second", seconds);
 }
 
 /** The menu's values in the row's unit: the presets on its step, plus the stored value and default. */
 function durations(row: SchemaRow, current: number): number[] {
-  const fixed = [current, typeof row.default === "number" ? row.default : null].filter((v) => v !== null);
-  return [...new Set([...presetsOf(row), ...fixed])].sort((a, b) => a - b);
+  const out = presetsOf(row);
+  insertSortedUniqueNumber(out, current);
+  if (typeof row.default === "number") insertSortedUniqueNumber(out, row.default);
+  return out;
 }
 
 export function DurationEditor({ row, value, disabled, labelId }: EditorProps) {

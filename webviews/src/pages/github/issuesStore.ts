@@ -2,7 +2,7 @@
 // with its comments (`#/issue?url=<address>`). The host reads each through the GitHub host op
 // (`cmux.github.issues.list`, `cmux.github.issue.details`, GitHubPageProvider.swift); the page asks
 // once per route, again when the person comes back to the tab, and again every REFRESH_MS while shown.
-import { isPageHidden } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { REFRESH_MS } from "./store";
@@ -35,7 +35,7 @@ export interface IssuesSnapshot {
 export class IssuesStore {
   private snapshot: IssuesSnapshot = { loading: false };
   private listeners = new Set<() => void>();
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private refreshCleanup: (() => void) | undefined;
   /** Bumped by every new view, so an answer for the one before is dropped. */
   private generation = 0;
 
@@ -66,7 +66,7 @@ export class IssuesStore {
         : undefined;
     if (key(view) !== key(this.snapshot.view)) {
       this.generation += 1;
-      clearTimeout(this.timer);
+      this.clearRefresh();
       this.set({ view, loading: view !== undefined });
     }
     return this.ask();
@@ -74,7 +74,7 @@ export class IssuesStore {
 
   /** Asks the host for the routed view now (coming back to the tab, a timer). */
   async ask(): Promise<void> {
-    clearTimeout(this.timer);
+    this.clearRefresh();
     const view = this.snapshot.view;
     if (!view || !this.client) return;
     const generation = this.generation;
@@ -99,9 +99,62 @@ export class IssuesStore {
       // What the page had stays; the failure says why it did not refresh.
       this.set({ ...this.snapshot, loading: false, failure: userMessage(error) });
     }
-    this.timer = setTimeout(() => {
-      if (this.visible()) void this.ask();
-    }, REFRESH_MS);
+    this.scheduleRefresh(generation);
+  }
+
+  private clearRefresh(): void {
+    this.refreshCleanup?.();
+    this.refreshCleanup = undefined;
+  }
+
+  private scheduleRefresh(generation: number): void {
+    this.clearRefresh();
+    const start = Date.now();
+    const dueAt = start + REFRESH_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (this.refreshCleanup === cleanup) this.refreshCleanup = undefined;
+      if (generation === this.generation && this.visible()) void this.ask();
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: periodic GitHub issues refresh; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    this.refreshCleanup = cleanup;
+    if (this.visible()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else if (this.visible()) arm(Date.now());
+      });
+    }
   }
 
   /** Opens `issue` in this page. */
@@ -120,7 +173,7 @@ export class IssuesStore {
   }
 
   stop(): void {
-    clearTimeout(this.timer);
+    this.clearRefresh();
     this.generation += 1;
   }
 

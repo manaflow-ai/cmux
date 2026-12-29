@@ -120,3 +120,17 @@ fn source_serde_is_redacted_and_round_trips_from_old_and_new() {
     let spec: MintSpec = serde_json::from_str("{}").unwrap();
     assert_eq!(spec, MintSpec::default());
 }
+
+#[test]
+fn streaming_mint_parsers_match_value_semantics_and_rfc3339_boundaries() {
+    let hs = r#"{"extra":[1,2],"preAuthKey":{"id":1,"key":"first","key":"hs-secret-99","tags":["tag:a"]}}"#;
+    assert_eq!(parse_headscale_key(hs).unwrap().expose(), "hs-secret-99");
+    assert!(parse_token(r#"{"access_token":"tok"} trailing"#).is_err());
+    let err = parse_headscale_key(r#"{"preAuthKey":123}"#).unwrap_err();
+    assert!(err.0.contains("preAuthKey.key"), "{}", err.0);
+    assert!(oauth_client_id(&Secret::new("tskey-client-abc--def")).is_err());
+    assert_eq!(oauth_client_id(&Secret::new("tskey-client-abc-def-ghi")).unwrap(), "abc");
+    assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(rfc3339(253_402_300_799), "9999-12-31T23:59:59Z");
+    assert_eq!(rfc3339(253_402_300_800), "10000-01-01T00:00:00Z");
+}

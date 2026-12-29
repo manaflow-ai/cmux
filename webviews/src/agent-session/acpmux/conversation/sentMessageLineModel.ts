@@ -7,13 +7,14 @@ import { senderLabel } from "./incomingMessageCardModel";
 /// and `quote`, "Sent to tests: “<first line>”". The native host sends no value.
 export type SentLook = "sentence" | "arrow" | "quote";
 
-const LOOKS: readonly SentLook[] = ["sentence", "arrow", "quote"];
+const TARGET_SPLIT_RE = /^([^/:]+)[/:](.+)$/;
+const RECIPIENT_SPLIT_RE = /^([^/:\s]+)[/:](.+)$/;
 export let look: SentLook = "sentence";
 export const listeners = new Set<() => void>();
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureSentLook(value: unknown): void {
-  const next = LOOKS.find((one) => one === value) ?? "sentence";
+  const next: SentLook = value === "sentence" || value === "arrow" || value === "quote" ? value : "sentence";
   if (next === look) return;
   look = next;
   for (const listener of listeners) listener();
@@ -27,10 +28,12 @@ export function targetChat(store: SubsessionStore, target: string, sessionId?: s
   const listed = store.find(target);
   if (listed) return listed;
   if (store.has(target)) return target;
-  const split = /^([^/:]+)[/:](.+)$/.exec(target);
+  const split = TARGET_SPLIT_RE.exec(target);
   if (!split) return undefined;
-  const id = store.find(`${split[1]}/${split[2]}`) ?? store.find(split[2]!);
-  return id && (store.find(`${split[1]}/${split[2]}`) === id || store.host(id) === split[1]) ? id : undefined;
+  const byHost = store.find(`${split[1]}/${split[2]}`);
+  if (byHost) return byHost;
+  const byName = store.find(split[2]!);
+  return byName && store.host(byName) === split[1] ? byName : undefined;
 }
 
 /// A message's disclosure and React key: the call's id, and for one message of a batch its place
@@ -43,7 +46,7 @@ export function sendKey(id: string, index?: number): string {
 /// (IncomingMessageCard.tsx `senderLabel`): `host/name` and `host:name` name a peer's chat, and the
 /// listed chat's own machine names it otherwise. A basket (`reports:leo`) is no machine's.
 export function recipientPlace(target: string, listedHost: string | undefined): { name: string; host?: string } {
-  const split = /^([^/:\s]+)[/:](.+)$/.exec(target.trim());
+  const split = RECIPIENT_SPLIT_RE.exec(target.trim());
   if (listedHost) {
     const name = senderLabel(split && split[1] === listedHost ? split[2]! : target, listedHost);
     return { name, host: listedHost };

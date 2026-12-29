@@ -6,11 +6,14 @@ use std::io::{self, BufRead, BufReader, Write};
 
 use cmux_tasks_core::Origin;
 use cmux_tasks_core::ids::Principal;
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::engine::{Engine, system_clock};
 use crate::owner::LocalOwner;
 use crate::protocol::{ErrorBody, ErrorCode, Request, ServerLine};
+#[cfg(unix)]
+use crate::protocol::{HelloLineRef, HelloRef, RequestRef};
 use crate::store::OpenError;
 
 /// Longest wait for one request's reply.
@@ -54,7 +57,7 @@ impl Conn {
         if let Ok(stream) = std::os::unix::net::UnixStream::connect(&owner.socket) {
             let writer = stream.try_clone().map_err(|e| unreachable(e.to_string()))?;
             let mut conn = Conn::Socket { reader: BufReader::new(stream), writer, next_id: 0 };
-            conn.send_line(&serde_json::json!({"hello": {"actor": actor}}))
+            conn.send_serializable(&HelloLineRef { hello: HelloRef { actor } })
                 .map_err(|e| unreachable(e.to_string()))?;
             return Ok(conn);
         }
@@ -90,26 +93,21 @@ impl Conn {
     }
 
     #[cfg(unix)]
-    fn send_line(&mut self, value: &Value) -> io::Result<()> {
+    fn send_serializable<T: Serialize>(&mut self, value: &T) -> io::Result<()> {
         if let Conn::Socket { writer, .. } = self {
-            let mut text = serde_json::to_vec(value).map_err(io::Error::other)?;
+            let mut text = Vec::with_capacity(256);
+            serde_json::to_writer(&mut text, value).map_err(io::Error::other)?;
             text.push(b'\n');
             writer.write_all(&text)?;
         }
         Ok(())
     }
 
-    #[cfg(not(unix))]
-    fn send_line(&mut self, _value: &Value) -> io::Result<()> {
-        Ok(())
-    }
-
-    /// Next line from the owner (socket mode only).
-    pub fn read_line(&mut self) -> Result<ServerLine, ErrorBody> {
-        #[cfg(unix)]
+    #[cfg(unix)]
+    fn read_line_into(&mut self, buf: &mut String) -> Result<ServerLine, ErrorBody> {
         if let Conn::Socket { reader, .. } = self {
-            let mut text = String::new();
-            let n = reader.read_line(&mut text).map_err(|e| match e.kind() {
+            buf.clear();
+            let n = reader.read_line(buf).map_err(|e| match e.kind() {
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
                     ErrorBody::new(ErrorCode::Timeout, "deadline passed")
                 }
@@ -118,10 +116,23 @@ impl Conn {
             if n == 0 {
                 return Err(unreachable("the Tasks owner closed the connection"));
             }
-            return serde_json::from_str(&text)
+            return serde_json::from_str(buf)
                 .map_err(|e| ErrorBody::new(ErrorCode::Internal, format!("bad owner line: {e}")));
         }
         Err(ErrorBody::new(ErrorCode::Usage, "no socket connection"))
+    }
+
+    /// Next line from the owner (socket mode only).
+    pub fn read_line(&mut self) -> Result<ServerLine, ErrorBody> {
+        #[cfg(unix)]
+        {
+            let mut text = String::new();
+            self.read_line_into(&mut text)
+        }
+        #[cfg(not(unix))]
+        {
+            Err(ErrorBody::new(ErrorCode::Usage, "no socket connection"))
+        }
     }
 
     /// One request; returns the reply and the settled sequence.
@@ -155,16 +166,15 @@ impl Conn {
             }
             #[cfg(unix)]
             Conn::Socket { next_id, .. } => {
-                *next_id += 1;
+                *next_id = next_id.saturating_add(1);
                 let id = *next_id;
                 self.set_deadline(deadline);
-                let request = Request { id, op: op.to_owned(), params, key, origin };
-                let value = serde_json::to_value(&request)
-                    .map_err(|e| ErrorBody::new(ErrorCode::Internal, e.to_string()))?;
-                self.send_line(&value).map_err(|e| unreachable(e.to_string()))?;
+                let request = RequestRef { id, op, params: &params, key: key.as_deref(), origin };
+                self.send_serializable(&request).map_err(|e| unreachable(e.to_string()))?;
                 let mut reply = None;
+                let mut buf = String::with_capacity(256);
                 loop {
-                    match self.read_line()? {
+                    match self.read_line_into(&mut buf)? {
                         ServerLine::Ok { id: rid, ok } if rid == id => reply = Some(Ok(ok)),
                         ServerLine::Err { id: rid, err } if rid == id => reply = Some(Err(err)),
                         // A line the owner could not parse has no request id

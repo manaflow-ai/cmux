@@ -73,6 +73,7 @@ nonisolated public final class ChromeTextLayer: CALayer {
     private let fill = CALayer()
     private let glyphs = GlyphLayer()
     private var cachedLine: CTLine?
+    private(set) var cachedInkWidth: CGFloat?
     private var cachedEllipsisLine: (font: NSFont, line: CTLine)?
     var makeEllipsisLine: (NSFont) -> CTLine = ChromeTextLayer.defaultEllipsisLine
     private var cachedWordStarts: [TitleFadeGeometry.WordStart]?
@@ -178,9 +179,12 @@ nonisolated public final class ChromeTextLayer: CALayer {
     /// How far right the line's ink reaches from x 0: its advance or its glyphs' outlines, whichever
     /// is wider, and a point for smoothing, which spreads past the outline.
     private func inkWidth() -> CGFloat {
+        if let cachedInkWidth { return cachedInkWidth }
         let line = line()
         let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        return max(advance, CTLineGetImageBounds(line, nil).maxX) + 1
+        let width = max(advance, CTLineGetImageBounds(line, nil).maxX) + 1
+        cachedInkWidth = width
+        return width
     }
 
     override public func layoutSublayers() {
@@ -219,6 +223,7 @@ nonisolated public final class ChromeTextLayer: CALayer {
 
     private func invalidate() {
         cachedLine = nil
+        cachedInkWidth = nil
         cachedWordStarts = nil
         redraw()
     }
@@ -265,13 +270,18 @@ nonisolated public final class ChromeTextLayer: CALayer {
         let size = CGSize(width: keptWidth ?? bounds.width, height: bounds.height)
         glyphDraws &+= 1
         var line = line()
-        if let truncation, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) > size.width {
-            line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsisLine()) ?? line
+        var typographicWidth: CGFloat?
+        if let truncation {
+            let fullWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            if fullWidth > size.width {
+                line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsisLine()) ?? line
+            } else {
+                typographicWidth = fullWidth
+            }
         }
-        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x: CGFloat = switch alignmentMode {
-        case .center: (size.width - width) / 2
-        case .right: size.width - width
+        case .center: (size.width - (typographicWidth ?? CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))) / 2
+        case .right: size.width - (typographicWidth ?? CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
         default: 0
         }
         let scale = max(contentsScale, 1)

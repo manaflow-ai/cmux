@@ -32,7 +32,16 @@ export type ChipFace = {
 };
 
 type Detail = { detail?: string; detailShort?: string; detailUnfit?: string };
+type MutableFace = {
+  mark: string | undefined;
+  name: string;
+  model?: string;
+  detail?: string;
+  detailShort?: string;
+  detailUnfit?: string;
+};
 
+const EMPTY_DETAIL: Detail = {};
 const BRACKET_SUFFIX_RE = /\[[^\]]*\]$/;
 const CLAUDE_PREFIX_RE = /^(?:anthropic|claude)(?:$|-)/;
 const CLAUDE_FAMILY_RE = /^(?:opus|sonnet|haiku|fable)(?:$|plan$|[-.\d])/;
@@ -47,6 +56,15 @@ const GROK_PREFIX_RE = /^(?:xai|x-ai|grok)(?:$|-)/;
 const KIMI_PREFIX_RE = /^(?:moonshotai|moonshot|kimi)(?:$|-)/;
 const PARTICLE_PREFIX_RE = /^particle(?:$|-)/;
 const WS_CHAR_RE = /\s/;
+
+function attachDetail(face: MutableFace, detail: Detail): ChipFace {
+  if (detail.detail) {
+    face.detail = detail.detail;
+    if (detail.detailUnfit) face.detailUnfit = detail.detailUnfit;
+  }
+  if (detail.detailShort && detail.detailShort !== detail.detail) face.detailShort = detail.detailShort;
+  return face as ChipFace;
+}
 
 /// The AgentMark key of the provider whose model `id` is, from the id alone; undefined for a model
 /// no known provider makes (a custom harness's own model, "default"). A router prefix
@@ -97,22 +115,20 @@ function providerMarkFromName(name: string | undefined): string | undefined {
   return first ? markOf(first) : undefined;
 }
 
-/// The face of a chip that names `model` as `name`. Its one logo is `harnessMark` when another brand
-/// makes the model (e.g. OpenCode or Grok), except harnesses that show pure per-model brand icons in
+/// The face of a chip that names `model`. The logo is the harness's when it runs another brand's
+/// model (OpenCode, Grok), except harnesses that show pure per-model brand icons in
 /// the composer pill (Antigravity) and same-brand harnesses (Claude Code, Codex); a model no known
 /// provider makes takes `harnessMark`.
-export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
+export function modelFace(
+  model: string,
+  name: string,
+  harnessMark: string | undefined,
+  detail: Detail = EMPTY_DETAIL,
+): ChipFace {
   const provider = providerMark(model) ?? providerMarkFromName(name);
   const useProvider =
     !!provider && (!harnessMark || sameBrand(provider, harnessMark) || usesModelProviderMark(harnessMark));
-  return {
-    mark: useProvider ? provider : harnessMark,
-    name,
-    model,
-    ...(detail.detail ? { detail: detail.detail } : {}),
-    ...(detail.detailShort && detail.detailShort !== detail.detail ? { detailShort: detail.detailShort } : {}),
-    ...(detail.detail && detail.detailUnfit ? { detailUnfit: detail.detailUnfit } : {}),
-  } as ChipFace;
+  return attachDetail({ mark: useProvider ? provider : harnessMark, name, model }, detail);
 }
 
 /// Whether two marks draw one logo: Codex's mark is OpenAI's, and a router profile's mark is its family's.
@@ -128,14 +144,8 @@ function usesModelProviderMark(harnessMark: string | undefined): boolean {
 }
 
 /// The face of a chip that names no model, only a harness (or a step of its setup): its mark.
-export function harnessFace(harnessMark: string | undefined, name: string, detail: Detail = {}): ChipFace {
-  return {
-    mark: harnessMark,
-    name,
-    ...(detail.detail ? { detail: detail.detail } : {}),
-    ...(detail.detailShort && detail.detailShort !== detail.detail ? { detailShort: detail.detailShort } : {}),
-    ...(detail.detail && detail.detailUnfit ? { detailUnfit: detail.detailUnfit } : {}),
-  } as ChipFace;
+export function harnessFace(harnessMark: string | undefined, name: string, detail: Detail = EMPTY_DETAIL): ChipFace {
+  return attachDetail({ mark: harnessMark, name }, detail);
 }
 
 /// The face of a chip that names `model` when it knows one, else only its harness.
@@ -143,7 +153,7 @@ export function chipFace(
   model: string | undefined,
   name: string,
   harnessMark: string | undefined,
-  detail: Detail = {},
+  detail: Detail = EMPTY_DETAIL,
 ): ChipFace {
   return model ? modelFace(model, name, harnessMark, detail) : harnessFace(harnessMark, name, detail);
 }

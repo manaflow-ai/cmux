@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 // A press outside an open composer menu only closes it (cg-composer click polish): a macOS menu
 // and Codex's menus swallow the click that dismisses them, so the mic does not start dictation and
@@ -103,16 +104,33 @@ function install(doc: Document): { remove(): void; swallowing(): boolean } {
     // After the dismiss's own listener on the target (added in the document's capture phase).
     event.target?.addEventListener(event.type, stop, { once: true });
   };
-  view.addEventListener("pointerdown", decide, true);
-  view.addEventListener("pointercancel", cancel, true);
-  view.addEventListener("blur", blur);
-  for (const type of SWALLOWED) doc.body.addEventListener(type, swallow, true);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    view.addEventListener("pointerdown", decide, true);
+    view.addEventListener("pointercancel", cancel, true);
+    view.addEventListener("blur", blur);
+    for (const type of SWALLOWED) doc.body.addEventListener(type, swallow, true);
+  };
+  const detach = () => {
+    swallowing = null;
+    if (!attached) return;
+    attached = false;
+    view.removeEventListener("pointerdown", decide, true);
+    view.removeEventListener("pointercancel", cancel, true);
+    view.removeEventListener("blur", blur);
+    for (const type of SWALLOWED) doc.body.removeEventListener(type, swallow, true);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
   return {
     remove: () => {
-      view.removeEventListener("pointerdown", decide, true);
-      view.removeEventListener("pointercancel", cancel, true);
-      view.removeEventListener("blur", blur);
-      for (const type of SWALLOWED) doc.body.removeEventListener(type, swallow, true);
+      unsubscribe();
+      detach();
     },
     swallowing: () => swallowing !== null,
   };

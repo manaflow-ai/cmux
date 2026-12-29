@@ -136,19 +136,26 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     /// - Returns: An opaque color at least ``minimumVisibleContrast`` from `ground`.
     public static func visible(_ color: ThemeRGB, over ground: ThemeRGB) -> ThemeRGB {
         let opaque = color.withAlpha(1)
-        guard opaque.contrast(with: ground) < minimumVisibleContrast else { return opaque }
-        let lum = opaque.relativeLuminance, groundLum = ground.relativeLuminance
+        let lum = opaque.relativeLuminance
+        let groundLum = ground.relativeLuminance
+        guard contrastRatio(lum, groundLum) < minimumVisibleContrast else { return opaque }
         let first: ThemeRGB = lum < groundLum ? .black : lum > groundLum ? .white : (groundLum < 0.18 ? .white : .black)
-        for pole in [first, first == .black ? ThemeRGB.white : .black] {
+        let second: ThemeRGB = first == .black ? .white : .black
+        @inline(__always)
+        func walk(toward pole: ThemeRGB) -> ThemeRGB? {
             var step = 0.0
             var candidate = opaque
-            while step < 1, candidate.contrast(with: ground) < minimumVisibleContrast {
+            var candidateContrast = contrastRatio(lum, groundLum)
+            while step < 1, candidateContrast < minimumVisibleContrast {
                 step += 0.02
                 candidate = opaque.mixed(toward: pole, step)
+                candidateContrast = contrastRatio(candidate.relativeLuminance, groundLum)
             }
-            if candidate.contrast(with: ground) >= minimumVisibleContrast { return candidate }
+            return candidateContrast >= minimumVisibleContrast ? candidate : nil
         }
-        return opaque.contrast(with: .white) > opaque.contrast(with: .black) ? .white : .black
+        if let hit = walk(toward: first) { return hit }
+        if let hit = walk(toward: second) { return hit }
+        return contrastRatio(lum, 1.0) > contrastRatio(lum, 0.0) ? .white : .black
     }
 
     /// The translucent paint that composites to `shown` over `ground`: `opacity`, or the least opacity above it
@@ -160,14 +167,16 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     ///   - opacity: The opacity to paint at when `shown` can be reached at it; default ``glassOpacity``.
     /// - Returns: A translucent color whose source-over composite on `ground` is `shown`.
     public static func glassFill(showing shown: ThemeRGB, over ground: ThemeRGB, opacity: Double = glassOpacity) -> ThemeRGB {
-        let pairs = [(shown.red, ground.red), (shown.green, ground.green), (shown.blue, ground.blue)]
         // Each channel g + (s - g) / a must stay in 0...1: a >= (s - g) / (1 - g) going up, (g - s) / g going down.
-        let needed = pairs.map { s, g -> Double in
+        @inline(__always)
+        func need(_ s: Double, _ g: Double) -> Double {
             if s > g { return g < 1 ? (s - g) / (1 - g) : 1 }
             if s < g { return g > 0 ? (g - s) / g : 1 }
             return 0
-        }.max() ?? 0
+        }
+        let needed = max(need(shown.red, ground.red), max(need(shown.green, ground.green), need(shown.blue, ground.blue)))
         let alpha = min(1, max(opacity, needed))
+        @inline(__always)
         func channel(_ s: Double, _ g: Double) -> Double { min(1, max(0, g + (s - g) / alpha)) }
         return ThemeRGB(red: channel(shown.red, ground.red), green: channel(shown.green, ground.green),
                         blue: channel(shown.blue, ground.blue), alpha: alpha)

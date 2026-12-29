@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextDaemon
@@ -31,6 +32,14 @@ extension MachineRegistry {
         guard let id = tabs.remoteMachineID(of: chat, machine: machine) else { return nil }
         return daemon(machine: id).flatMap { $0.isLocal ? nil : $0 } ?? tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))).flatMap { $0.isLocal ? nil : $0 }
     }
+    func toolMachine(for tab: TabModel?, listedOn listed: DaemonService, tabs: AgentTabStore) -> PeerTabMachineResolution<DaemonService> {
+        guard let tab, let record = tab.agentSession else { return listed.isLocal ? .local : .remote(listed) }
+        return AgentPeerGitRoute.resolveMachine(hostKind: tabs.hostKind(record, listedHere: listed.isLocal), peer: tabs.peerName(of: tab.id, machine: listed.machineID), listedIsLocal: listed.isLocal, listed: listed, agentDaemon: { try? self.agentDaemon(forTab: tab) }, peerDaemon: { self.peerDaemon(peer: $0) })
+    }
+    func remoteFileDaemon(for tab: TabModel?, listedOn listed: DaemonService, tabs: AgentTabStore) throws -> DaemonService? {
+        switch toolMachine(for: tab, listedOn: listed, tabs: tabs) { case .local: nil; case .remote(let d): d; case .unresolvedRemote: throw ActionFailure(message: WorkspaceVerbStrings.machineNotConnected) }
+    }
+
     func gitLink(for tab: TabModel, tabs: AgentTabStore, agentGit: AgentPaneGitLinks) -> AgentPaneGitLink? {
         guard let record = tab.agentSession else { return agentGit.local }
         let listed = daemon(forTab: tab), peer = tabs.peerName(of: tab.id, machine: listed.machineID)

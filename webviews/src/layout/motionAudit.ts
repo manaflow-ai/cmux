@@ -51,7 +51,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
 
   const act = (event: MotionEvent, targets?: Element[]) => {
     const end = declareMove(
-      { event, scope: targets ? "targets" : "all", ...(targets ? { targets } : {}), by: "person" },
+      targets ? { event, scope: "targets", targets, by: "person" } : { event, scope: "all", by: "person" },
       { ms: ACT_MS },
     );
     const evicted = actsCount >= ACTS_CAP ? actsRing[actsHead] : undefined;

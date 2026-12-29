@@ -33,7 +33,39 @@ export function bgDoneNotice(msg: Record<string, unknown> | undefined): BgDone |
   if (!provenance || !taskId || provenance.kind !== "notice") return undefined;
   const notice = provenance.notice as { title?: unknown; severity?: unknown; outcome?: unknown } | undefined;
   const title = text(notice?.title) ?? "";
-  const exit = /\(exit (-?\d+)[;)]/.exec(title)?.[1];
+  let exitNum: number | undefined;
+  let directUnverified = false;
+  if (title.length >= 8) {
+    let searchFrom = 0;
+    const titleLen = title.length;
+    while (true) {
+      const idx = title.indexOf("(exit ", searchFrom);
+      if (idx < 0) break;
+      let p = idx + 6;
+      const neg = p < titleLen && title.charCodeAt(p) === 45;
+      if (neg) p += 1;
+      const digitsStart = p;
+      let value = 0;
+      while (p < titleLen) {
+        const c = title.charCodeAt(p);
+        if (c < 48 || c > 57) break;
+        value = value * 10 + (c - 48);
+        p += 1;
+      }
+      const digitCount = p - digitsStart;
+      if (digitCount > 0 && p < titleLen) {
+        const delim = title.charCodeAt(p);
+        if (delim === 41 || delim === 59) {
+          const parsed =
+            digitCount > 15 ? Number(title.slice(neg ? digitsStart - 1 : digitsStart, p)) : neg ? -value : value;
+          exitNum = parsed;
+          directUnverified = delim === 59 && !neg && digitCount === 1 && value === 0;
+          break;
+        }
+      }
+      searchFrom = idx + 6;
+    }
+  }
   // acpmux names the outcome (bg_notify.rs `end_outcome`): `failed` only for a nonzero exit or a
   // task stopped, killed or lost. An exit 0 whose command may hide a failure is `unverified`, not a
   // failure (Leo, 2026-12-04, on "Background task failed" for a task that exited 0). A notice from
@@ -41,18 +73,19 @@ export function bgDoneNotice(msg: Record<string, unknown> | undefined): BgDone |
   const outcome = text(notice?.outcome);
   const unverified =
     outcome === "unverified" ||
-    (outcome === undefined && exit !== undefined && Number(exit) === 0 && /\(exit 0;/.test(title));
+    (outcome === undefined && exitNum === 0 && (directUnverified || title.includes("(exit 0;")));
   const failed =
     outcome !== undefined
       ? outcome === "failed"
-      : !unverified && (notice?.severity === "warn" || (exit !== undefined && Number(exit) !== 0));
-  return {
+      : !unverified && (notice?.severity === "warn" || (exitNum !== undefined && exitNum !== 0));
+  const result: BgDone = {
     promptId,
     description: text(provenance.bgTaskDescription) ?? taskId,
     failed,
-    ...(unverified && { unverified: true }),
-    ...(exit !== undefined && { exit: Number(exit) }),
   };
+  if (unverified) result.unverified = true;
+  if (exitNum !== undefined) result.exit = exitNum;
+  return result;
 }
 
 /// The `background_turn` started record a background finish stands for: a result names its task, a

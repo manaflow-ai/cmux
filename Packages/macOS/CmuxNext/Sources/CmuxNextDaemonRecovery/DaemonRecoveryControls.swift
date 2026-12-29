@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextWakeups
 
@@ -31,17 +30,7 @@ enum DaemonRecoveryStrings {
                 .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
             return "Restoring sessions… \(waited)"
         },
-        describe: { error in
-            if case DaemonError.sessionRestoreTimedOut = error {
-                return "cmux is still restoring your terminals. This is taking longer than 2 minutes; cmux keeps trying."
-            }
-            if case DaemonError.missingCapabilities(let names) = error {
-                return DaemonCapability.isServedByBundledDaemon(names.first ?? "")
-                    ? "cmux’s background service is out of date. Quit and reopen cmux to update it."
-                    : "Not available in this version of cmux yet."
-            }
-            return String(describing: error)
-        })
+        describe: { String(describing: $0) })
     static var diskFull: String { diskFull(using: defaultRefusals) }
     static func diskFull(using refusals: DaemonRecoveryRefusalCopy) -> String {
         String(format: String(localized: "daemon.recovery.diskFull",
@@ -66,14 +55,14 @@ enum DaemonRecoveryStrings {
 /// is lost, and the automatic restart already runs the same replace without asking.
 enum DaemonRestart {
     /// Runs Restart cmux-tui.
-    static func restart(_ recovery: any DaemonRecovering) {
+    static func restart(_ recovery: any DaemonRecoveryControlling) {
         // task-owner: one restart per click; DaemonRecovery ignores another while one runs
         Task { await recovery.restart(automatic: false) }
     }
 
     /// What the restart shows while it runs or after it failed, or that the start failed on a
     /// full disk (restore fuzz h2); nil otherwise.
-    static func status(_ recovery: any DaemonRecovering) -> String? {
+    static func status(_ recovery: any DaemonRecoveryControlling) -> String? {
         if recovery.isRestarting { return DaemonRecoveryStrings.restarting }
         if recovery.restartFailure != nil { return DaemonRecoveryStrings.failed }
         return recovery.startFailure?.isDiskFull == true ? DaemonRecoveryStrings.diskFull(using: recovery.refusalCopy) : nil
@@ -88,15 +77,46 @@ enum DaemonRestart {
 /// 2026-11-22: "i dont know what kind of decision a "try again" would be other than "ok i guess
 /// ill click this."" The window becoming key (the person came to look) tries at once instead.
 final class DaemonRecoveryControls: NSStackView {
-    private let recovery: any DaemonRecovering
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedRefreshKey: Equatable {
+        let isHidden: Bool
+        let restartHidden: Bool
+        let restartEnabled: Bool
+        let statusText: String
+    }
+
+    private let recovery: any DaemonRecoveryControlling
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let restartButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private var observation: Task<Void, Never>?
     private weak var followedWindow: NSWindow?
+    private var appliedColorKey: ColorKey?
+    private var appliedRefreshKey: AppliedRefreshKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onRefreshControls: (@MainActor () -> Void)?
     /// The window shows a failure: the controls show only then.
-    var isOffered = false { didSet { refresh() } }
+    var isOffered = false {
+        didSet {
+            guard isOffered != oldValue else { return }
+            refresh()
+        }
+    }
 
-    init(recovery: any DaemonRecovering) {
+    init(recovery: any DaemonRecoveryControlling) {
         self.recovery = recovery
         super.init(frame: .zero)
         orientation = .vertical
@@ -114,6 +134,7 @@ final class DaemonRecoveryControls: NSStackView {
         row.spacing = Metrics.space2
         addArrangedSubview(statusLabel)
         addArrangedSubview(row)
+        applyColors()
         refresh()
         // task-owner: ends after this view is gone (weak self), at the recovery's next change
         observation = Task { [weak self, recovery] in
@@ -140,6 +161,7 @@ final class DaemonRecoveryControls: NSStackView {
     /// app's one occlusion observer.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyColors()
         if let followedWindow { FrameScheduler.unfollowSight(of: followedWindow, owner: self) }
         followedWindow = window
         guard let window else { return }
@@ -152,19 +174,43 @@ final class DaemonRecoveryControls: NSStackView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        performWithTheme { statusLabel.textColor = Palette.textSecondary }
+        applyColors()
+    }
+
+    private func applyColors() {
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            statusLabel.textColor = secondary
+            onApplyColors?()
+        }
     }
 
     /// The restart's failure, for Copy Details.
     var restartFailure: String? { recovery.restartFailure }
 
-    private func refresh() {
+    func refresh() {
         let restarting = recovery.isRestarting
-        isHidden = !isOffered || !recovery.canRetry
-        restartButton.isHidden = !(recovery.offersRestart || restarting)
-        restartButton.isEnabled = !restarting
-        statusLabel.stringValue = DaemonRestart.status(recovery) ?? ""
-        statusLabel.isHidden = statusLabel.stringValue.isEmpty
+        let nextHidden = !isOffered || !recovery.canRetry
+        let nextRestartHidden = !(recovery.offersRestart || restarting)
+        let nextRestartEnabled = !restarting
+        let nextStatus = DaemonRestart.status(recovery) ?? ""
+        let key = AppliedRefreshKey(
+            isHidden: nextHidden,
+            restartHidden: nextRestartHidden,
+            restartEnabled: nextRestartEnabled,
+            statusText: nextStatus
+        )
+        guard appliedRefreshKey != key else { return }
+        appliedRefreshKey = key
+        isHidden = nextHidden
+        restartButton.isHidden = nextRestartHidden
+        restartButton.isEnabled = nextRestartEnabled
+        statusLabel.stringValue = nextStatus
+        statusLabel.isHidden = nextStatus.isEmpty
+        onRefreshControls?()
     }
 
     @objc private func restart() {

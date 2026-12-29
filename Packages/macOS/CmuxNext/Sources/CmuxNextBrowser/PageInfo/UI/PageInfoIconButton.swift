@@ -3,8 +3,32 @@ import CmuxNextDesign
 
 /// Small square icon button (close, back) with gray hover.
 final class PageInfoIconButton: NSButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let isHovering: Bool
+        let cornerRadius: CGFloat
+        let fill: ColorKey
+        let tint: ColorKey
+    }
+
     private let handler: () -> Void
     private var tracking: NSTrackingArea?
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     init(symbol: String, label: String, handler: @escaping () -> Void) {
         self.handler = handler
@@ -35,7 +59,12 @@ final class PageInfoIconButton: NSButton {
         keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
-    private var isHovering = false { didSet { applyColors() } }
+    var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            applyColors()
+        }
+    }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
@@ -50,11 +79,23 @@ final class PageInfoIconButton: NSButton {
         applyColors()
     }
 
-    private func applyColors() {
-        layer?.cornerRadius = PageInfoStyle.buttonCornerRadius
+    func applyColors() {
+        let cornerRadius = PageInfoStyle.buttonCornerRadius
         performWithTheme {
-            layer?.backgroundColor = (isHovering ? PageInfoStyle.hover : .clear).cgColor
-            contentTintColor = PageInfoStyle.secondaryText
+            let fill: NSColor = isHovering ? PageInfoStyle.hover : .clear
+            let tint = PageInfoStyle.secondaryText
+            let key = AppliedColorKey(
+                isHovering: isHovering,
+                cornerRadius: cornerRadius,
+                fill: ColorKey(fill),
+                tint: ColorKey(tint)
+            )
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            layer?.cornerRadius = cornerRadius
+            layer?.backgroundColor = fill.cgColor
+            contentTintColor = tint
+            onApplyColors?()
         }
     }
 }

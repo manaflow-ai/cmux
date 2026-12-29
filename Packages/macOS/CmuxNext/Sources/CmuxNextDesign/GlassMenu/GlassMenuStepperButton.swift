@@ -87,6 +87,21 @@ final class GlassMenuStepperButton: NSView {
     /// The button's rounded corner radius (`Metrics.buttonCornerRadius`: 8 pt continuous squircle).
     var fillCornerRadius: CGFloat { Metrics.buttonCornerRadius }
 
+    struct FillPathKey: Equatable {
+        let bounds: NSRect
+        let radius: CGFloat
+    }
+
+    private(set) var cachedFillPath: (key: FillPathKey, path: NSBezierPath)?
+
+    private func fillPath(radius: CGFloat) -> NSBezierPath {
+        let key = FillPathKey(bounds: bounds, radius: radius)
+        if let cached = cachedFillPath, cached.key == key { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedFillPath = (key, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let radius = fillCornerRadius
         performWithTheme {
@@ -101,7 +116,7 @@ final class GlassMenuStepperButton: NSView {
             }
             guard let color else { return }
             color.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            fillPath(radius: radius).fill()
         }
     }
 

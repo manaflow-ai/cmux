@@ -10,6 +10,7 @@
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
 import { observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
@@ -704,21 +705,44 @@ function Columns({
     if (!frame || !popup) return;
     // Width is set elsewhere (longest name of every tab, or the person's own, modelMenuWidth.ts); only
     // height is held here.
+    const doc = frame.ownerDocument;
+    let active = true;
+    let pending = false;
     let height = 0;
-    sizeHold.current = observeElementResize(frame, () => {
+    const stopResize = observeElementResize(frame, () => {
       // A person's height (heightOf), a drag in progress, or an inline account panel sets its own height.
-      if (frame.style.height || frame.dataset.panel !== "models") return;
+      if (!active || frame.style.height || frame.dataset.panel !== "models") return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const box = frame.getBoundingClientRect();
       if (box.height > height) {
-        height = box.height;
-        const nextMinHeight = `min(${height}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
+        const nextHeight = box.height;
+        const nextMinHeight = `min(${nextHeight}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
         // Never past the frame's own cap: min-height beats max-height.
         return () => {
-          if (frame.style.height || frame.dataset.panel !== "models") return;
+          if (!active || frame.style.height || frame.dataset.panel !== "models") return;
+          height = nextHeight;
           frame.style.minHeight = nextMinHeight;
         };
       }
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      if (frame.style.height || frame.dataset.panel !== "models") return;
+      const box = frame.getBoundingClientRect();
+      if (box.height > height) {
+        height = box.height;
+        frame.style.minHeight = `min(${height}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
+      }
+    }, doc);
+    sizeHold.current = () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, []);
   const modelsList = useRef<HTMLDivElement | null>(null);
   // A search removes rows, which would jump to their new slots in one frame. A row moving at most two
@@ -923,43 +947,81 @@ function Columns({
   // Every row the effort column can show for every model of every tab (catalog levels, Ultracode where
   // the harness offers it, the running chat's levels, providers, Fast): the column takes the widest once,
   // so it never moves as the highlight changes model (effortColumnWidth).
-  const effortLabels = useMemo(() => {
+  const { effortLabels, effortKey } = useMemo(() => {
     const texts = new Set<string>();
     const providers = new Set<string>();
     for (const choice of effort?.levels ?? []) if (!isDefaultChoice(choice)) texts.add(choice.name);
     let anyFast = !!fast;
-    for (const family of list)
-      for (const model of [...family.models, ...family.more]) {
-        if (model.canFast) anyFast = true;
-        if (model.efforts?.length) {
-          const levels = reasoningChoices(
-            model.efforts.map((value) => ({ value })),
-            { efforts: model.efforts, ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}) },
-            t,
-          );
-          for (const choice of levels) texts.add(choice.name);
-          if (family.ultracode && model.efforts.includes("xhigh")) texts.add(t("effort.level.ultracode"));
-        }
-        if ((model.offers?.length ?? 0) > 1)
-          for (const offer of model.offers ?? []) providers.add(offer.provider ?? offer.name);
+    const visitModel = (family: QuickFamily, model: QuickFamily["models"][number]) => {
+      if (model.canFast) anyFast = true;
+      if (model.efforts?.length) {
+        const levels = reasoningChoices(
+          model.efforts.map((value) => ({ value })),
+          { efforts: model.efforts, ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}) },
+          t,
+        );
+        for (const choice of levels) texts.add(choice.name);
+        if (family.ultracode && model.efforts.includes("xhigh")) texts.add(t("effort.level.ultracode"));
       }
-    const labels: EffortLabel[] = [
-      ...[...texts].map((text) => ({ text, mark: "check" as const })),
-      ...[...providers].map((text) => ({ text, mark: "check" as const, provider: true })),
-      ...(anyFast ? [{ text: t("picker.chipFast"), mark: "switch" as const }] : []),
-    ];
-    return labels;
+      if ((model.offers?.length ?? 0) > 1)
+        for (const offer of model.offers ?? []) providers.add(offer.provider ?? offer.name);
+    };
+    for (const family of list) {
+      for (const model of family.models) visitModel(family, model);
+      for (const model of family.more) visitModel(family, model);
+    }
+    const labels: EffortLabel[] = [];
+    const labelTexts: string[] = [];
+    for (const text of texts) {
+      labels.push({ text, mark: "check" });
+      labelTexts.push(text);
+    }
+    for (const text of providers) {
+      labels.push({ text, mark: "check", provider: true });
+      labelTexts.push(text);
+    }
+    if (anyFast) {
+      const fastText = t("picker.chipFast");
+      labels.push({ text: fastText, mark: "switch" });
+      labelTexts.push(fastText);
+    }
+    // Sorted like the names: the rail's order is not the column's width.
+    labelTexts.sort();
+    return { effortLabels: labels, effortKey: labelTexts.join("\u0000") };
   }, [list, effort?.levels, fast, t]);
-  // Sorted like the names: the rail's order is not the column's width.
-  const effortKey = effortLabels
-    .map((label) => label.text)
-    .sort()
-    .join("\u0000");
   useLayoutEffect(() => {
-    widthOf(popupNode);
-    const column = popupNode?.ownerDocument.querySelector(CHAT_COLUMN);
-    if (!column) return;
-    return observeElementResize(column, () => planWidthOf(popupNode));
+    const doc = popupNode?.ownerDocument;
+    let active = true;
+    let pending = false;
+    if (doc && isPageHidden(doc)) {
+      pending = true;
+    } else {
+      widthOf(popupNode);
+    }
+    const column = doc?.querySelector(CHAT_COLUMN);
+    if (!column || !doc) return;
+    const stopResize = observeElementResize(column, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const commit = planWidthOf(popupNode);
+      if (!commit) return;
+      return () => {
+        if (active) commit();
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      widthOf(popupNode);
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [widthOf, planWidthOf, popupNode]);
   const shown =
     list.find((family) => family.id === tab) ??
@@ -1362,7 +1424,31 @@ function Columns({
   useLayoutEffect(() => {
     const list = modelsListElement;
     if (!open || !list) return;
-    return observeElementResize(list, () => planStarRooms(list));
+    const doc = list.ownerDocument;
+    let active = true;
+    let pending = false;
+    const stopResize = observeElementResize(list, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const commit = planStarRooms(list);
+      if (!commit) return;
+      return () => {
+        if (active) commit();
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      planStarRooms(list)?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [open, modelsListElement, planStarRooms]);
   // Edge and corner drags share one frame update and pin the sides nearest the chip (ui/popupResizeDrag.ts, as in every composer dropdown).
   const startResize = (event: React.PointerEvent<HTMLDivElement>, axes: PopupResizeAxes) => {

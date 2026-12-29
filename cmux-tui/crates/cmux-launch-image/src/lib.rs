@@ -51,6 +51,8 @@ mod png;
 pub mod region;
 pub mod schedule;
 
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -145,41 +147,108 @@ impl From<io::Error> for PublishError {
     }
 }
 
-/// The file-safe key of `window_id`: the id itself when it is 1 to [`MAX_PLAIN_KEY`] of
-/// `[A-Za-z0-9_-]`, else `w-` and its FNV-1a 64 in hex. Never contains a `.`.
-pub fn window_key(window_id: &str) -> String {
-    let plain = !window_id.is_empty()
-        && window_id.len() <= MAX_PLAIN_KEY
-        && window_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    if plain {
-        return window_id.to_owned();
-    }
+#[inline]
+const fn is_plain_key_byte(b: u8) -> bool {
+    ((b | 0x20).wrapping_sub(b'a') < 26) | (b.wrapping_sub(b'0') < 10) | (b == b'_') | (b == b'-')
+}
+
+#[inline]
+fn is_plain_window_id(window_id: &str) -> bool {
+    let bytes = window_id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_PLAIN_KEY
+        && bytes.iter().fold(true, |ok, &b| ok & is_plain_key_byte(b))
+}
+
+#[inline]
+const fn hex_nibble(n: u8) -> u8 {
+    if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) }
+}
+
+#[inline]
+fn hashed_window_key(window_id: &str) -> String {
     let digest = window_id
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    format!("w-{digest:016x}")
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = digest.to_be_bytes();
+    let buf = [
+        b'w',
+        b'-',
+        hex_nibble(b0 >> 4),
+        hex_nibble(b0 & 0x0f),
+        hex_nibble(b1 >> 4),
+        hex_nibble(b1 & 0x0f),
+        hex_nibble(b2 >> 4),
+        hex_nibble(b2 & 0x0f),
+        hex_nibble(b3 >> 4),
+        hex_nibble(b3 & 0x0f),
+        hex_nibble(b4 >> 4),
+        hex_nibble(b4 & 0x0f),
+        hex_nibble(b5 >> 4),
+        hex_nibble(b5 & 0x0f),
+        hex_nibble(b6 >> 4),
+        hex_nibble(b6 & 0x0f),
+        hex_nibble(b7 >> 4),
+        hex_nibble(b7 & 0x0f),
+    ];
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
+}
+
+#[inline]
+fn window_key_cow(window_id: &str) -> Cow<'_, str> {
+    if is_plain_window_id(window_id) {
+        Cow::Borrowed(window_id)
+    } else {
+        Cow::Owned(hashed_window_key(window_id))
+    }
+}
+
+/// The file-safe key of `window_id`: the id itself when it is 1 to [`MAX_PLAIN_KEY`] of
+/// `[A-Za-z0-9_-]`, else `w-` and its FNV-1a 64 in hex. Never contains a `.`.
+#[inline]
+pub fn window_key(window_id: &str) -> String {
+    if is_plain_window_id(window_id) { window_id.to_owned() } else { hashed_window_key(window_id) }
 }
 
 /// A file name of the store split into its key and generation; `None` for any other name
 /// (`.tmp` files included).
+#[inline]
+fn parse_ascii_u64(s: &str) -> Option<u64> {
+    if s.is_empty() {
+        return None;
+    }
+    let mut acc = 0_u64;
+    for b in s.bytes() {
+        let d = b.wrapping_sub(b'0');
+        if d > 9 {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add(u64::from(d))?;
+    }
+    Some(acc)
+}
+
 fn parse_name(name: &str) -> Option<(&str, u64)> {
     let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
     let (key, generation) = stem.rsplit_once('.')?;
-    if key.is_empty()
-        || key.starts_with('.')
-        || generation.is_empty()
-        || !generation.bytes().all(|b| b.is_ascii_digit())
-    {
+    if key.is_empty() || key.starts_with('.') {
         return None;
     }
-    Some((key, generation.parse().ok()?))
+    Some((key, parse_ascii_u64(generation)?))
 }
 
-/// One window's files in the folder, newest first.
+/// One window's files in the folder, newest first. `key_len` indexes the key prefix inside `name`.
 struct Entry {
-    key: String,
+    key_len: usize,
     generation: u64,
     name: String,
+}
+
+impl Entry {
+    #[inline]
+    fn key(&self) -> &str {
+        self.name.get(..self.key_len).unwrap_or("")
+    }
 }
 
 /// The folder of the windows' images.
@@ -204,22 +273,57 @@ impl Store {
         self.caps
     }
 
-    /// Every image file in the folder, by name; empty when the folder is missing.
+    /// Every image file in the folder, newest first; empty when the folder is missing.
     fn entries(&self) -> Vec<Entry> {
         let Ok(read) = fs::read_dir(&self.dir) else { return Vec::new() };
         let mut entries: Vec<Entry> = read
             .filter_map(Result::ok)
             .filter_map(|e| e.file_name().into_string().ok())
             .filter_map(|name| {
-                parse_name(&name).map(|(key, generation)| Entry {
-                    key: key.to_owned(),
-                    generation,
-                    name: name.clone(),
-                })
+                let (key, generation) = parse_name(&name)?;
+                let key_len = key.len();
+                Some(Entry { key_len, generation, name })
             })
             .collect();
-        entries.sort_by(|a, b| b.generation.cmp(&a.generation).then_with(|| a.name.cmp(&b.name)));
+        entries.sort_unstable_by(|a, b| {
+            b.generation.cmp(&a.generation).then_with(|| a.name.cmp(&b.name))
+        });
         entries
+    }
+
+    /// Only image files belonging to `target_key`, newest first.
+    fn entries_for_key(&self, target_key: &str) -> Vec<Entry> {
+        let Ok(read) = fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut entries = Vec::new();
+        for item in read.filter_map(Result::ok) {
+            let Ok(name) = item.file_name().into_string() else { continue };
+            if let Some((key, generation)) = parse_name(&name)
+                && key == target_key
+            {
+                let key_len = key.len();
+                entries.push(Entry { key_len, generation, name });
+            }
+        }
+        entries.sort_unstable_by(|a, b| {
+            b.generation.cmp(&a.generation).then_with(|| a.name.cmp(&b.name))
+        });
+        entries
+    }
+
+    /// Highest generation currently on disk for `target_key`, without allocating or sorting.
+    fn newest_generation(&self, target_key: &str) -> u64 {
+        let Ok(read) = fs::read_dir(&self.dir) else { return 0 };
+        let mut newest = 0u64;
+        for item in read.filter_map(Result::ok) {
+            let Ok(name) = item.file_name().into_string() else { continue };
+            if let Some((key, generation)) = parse_name(&name)
+                && key == target_key
+                && generation > newest
+            {
+                newest = generation;
+            }
+        }
+        newest
     }
 
     /// Writes `png` as `window_id`'s newest image and returns it, then drops what the caps no longer
@@ -256,7 +360,7 @@ impl Store {
             return Err(PublishError::TooLarge { bytes, cap: self.caps.max_image_bytes });
         }
         let (pixel_width, pixel_height) = png_pixel_size(png).ok_or(PublishError::NotPng)?;
-        let key = window_key(window_id);
+        let key = window_key_cow(window_id);
         let longest = self.dir.join(format!("{key}.{}.{EXTENSION}", u64::MAX));
         if longest.as_os_str().len() > MAX_PATH_BYTES {
             return Err(PublishError::PathTooLong);
@@ -265,7 +369,7 @@ impl Store {
         // nothing changed): the new name links that file, so the publish keeps its generation and
         // recency but writes and syncs no image data (goal idle-gpu-disk).
         let same = self
-            .current(window_id)
+            .current_for_key(&key)
             .filter(|image| image.bytes == bytes)
             .filter(|image| fs::read(&image.path).is_ok_and(|held| held == png))
             .map(|image| image.path);
@@ -293,8 +397,7 @@ impl Store {
                 return Err(error.into());
             }
         };
-        let newest =
-            self.entries().iter().filter(|e| e.key == key).map(|e| e.generation).max().unwrap_or(0);
+        let newest = self.newest_generation(&key);
         let first = now_nanos.max(newest.saturating_add(1));
         // A hard link never replaces: a name another publish took is skipped, so a published path
         // never gets other bytes.
@@ -302,10 +405,11 @@ impl Store {
         let mut last_error = None;
         for offset in 0..PUBLISH_ATTEMPTS {
             let generation = first.saturating_add(offset);
-            let path = self.dir.join(format!("{key}.{generation}.{EXTENSION}"));
+            let name = format!("{key}.{generation}.{EXTENSION}");
+            let path = self.dir.join(&name);
             match fs::hard_link(&source, &path) {
                 Ok(()) => {
-                    published = Some((generation, path));
+                    published = Some((generation, name, path));
                     break;
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -318,13 +422,12 @@ impl Store {
             }
         }
         let _ = fs::remove_file(&tmp);
-        let Some((generation, path)) = published else {
+        let Some((generation, name, path)) = published else {
             return Err(last_error.unwrap_or_else(|| io::Error::other("no free name")).into());
         };
         // The rename is durable once the folder is synced; a failure here only risks the newest
         // image after a power loss, which reads as the previous one or none.
         let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
-        let name = format!("{key}.{generation}.{EXTENSION}");
         self.enforce_caps(&key, &name);
         before_return(&path);
         Ok(Image { path, generation, pixel_width, pixel_height, bytes })
@@ -348,31 +451,28 @@ impl Store {
     /// `published_name` (the image the caller is about to return) is never removed.
     fn enforce_caps(&self, just_published: &str, published_name: &str) {
         let entries = self.entries();
-        let mut windows: Vec<&str> = Vec::new();
-        let mut kept: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        let mut doomed: Vec<&str> = Vec::new();
-        // Newest first: a window's first entry is its newest, and windows come in recency order.
+        let has_published = entries.iter().any(|e| e.key() == just_published);
+        let keep_others = self.caps.max_windows.saturating_sub(usize::from(has_published));
+        // Tracks per-window `(kept_count, evicted)` in a single newest-first pass: the first time
+        // a window appears establishes its recency rank.
+        let mut windows: HashMap<&str, (usize, bool)> =
+            HashMap::with_capacity(self.caps.max_windows.saturating_add(4));
+        let mut other_windows_seen = 0usize;
         for entry in &entries {
-            let count = kept.entry(entry.key.as_str()).or_insert(0);
-            if *count == 0 {
-                windows.push(entry.key.as_str());
-            }
+            let key = entry.key();
+            let (count, evicted) = windows.entry(key).or_insert_with(|| {
+                if key == just_published {
+                    (0, false)
+                } else {
+                    let evict = other_windows_seen >= keep_others;
+                    other_windows_seen = other_windows_seen.saturating_add(1);
+                    (0, evict)
+                }
+            });
             *count = count.saturating_add(1);
-            if *count > self.caps.keep_per_window {
-                doomed.push(&entry.name);
+            if (*evicted || *count > self.caps.keep_per_window) && entry.name != published_name {
+                let _ = fs::remove_file(self.dir.join(&entry.name));
             }
-        }
-        let mut evict: Vec<&str> =
-            windows.iter().copied().filter(|k| *k != just_published).collect();
-        let keep_others =
-            self.caps.max_windows.saturating_sub(usize::from(windows.contains(&just_published)));
-        let evict: Vec<&str> =
-            if evict.len() > keep_others { evict.split_off(keep_others) } else { Vec::new() };
-        doomed.extend(
-            entries.iter().filter(|e| evict.contains(&e.key.as_str())).map(|e| e.name.as_str()),
-        );
-        for name in doomed.into_iter().filter(|n| *n != published_name) {
-            let _ = fs::remove_file(self.dir.join(name));
         }
     }
 
@@ -382,18 +482,22 @@ impl Store {
         if window_id.is_empty() {
             return None;
         }
-        let key = window_key(window_id);
-        self.entries().into_iter().filter(|e| e.key == key).find_map(|e| self.read_image(&e))
+        let key = window_key_cow(window_id);
+        self.current_for_key(&key)
+    }
+
+    fn current_for_key(&self, key: &str) -> Option<Image> {
+        self.entries_for_key(key).into_iter().find_map(|e| self.read_image(&e))
     }
 
     fn read_image(&self, entry: &Entry) -> Option<Image> {
         let path = self.dir.join(&entry.name);
-        let meta = fs::metadata(&path).ok()?;
+        let mut file = File::open(&path).ok()?;
+        let meta = file.metadata().ok()?;
         if !meta.is_file() || meta.len() > self.caps.max_image_bytes {
             return None;
         }
         let mut header = [0_u8; png::HEADER_BYTES];
-        let mut file = File::open(&path).ok()?;
         io::Read::read_exact(&mut file, &mut header).ok()?;
         let (pixel_width, pixel_height) = png_pixel_size(&header)?;
         Some(Image {
@@ -410,12 +514,18 @@ impl Store {
         if window_id.is_empty() {
             return 0;
         }
-        let key = window_key(window_id);
-        self.entries()
-            .into_iter()
-            .filter(|e| e.key == key)
-            .filter(|e| fs::remove_file(self.dir.join(&e.name)).is_ok())
-            .count()
+        let key = window_key_cow(window_id);
+        let Ok(read) = fs::read_dir(&self.dir) else { return 0 };
+        let mut removed = 0usize;
+        for item in read.filter_map(Result::ok) {
+            let Ok(name) = item.file_name().into_string() else { continue };
+            if parse_name(&name).is_some_and(|(k, _)| k == key.as_ref())
+                && fs::remove_file(self.dir.join(&name)).is_ok()
+            {
+                removed = removed.saturating_add(1);
+            }
+        }
+        removed
     }
 
     /// Keeps only the images of `live` windows and removes `.tmp` files (a publish a crash cut
@@ -427,24 +537,27 @@ impl Store {
 
     /// [`Self::prune`] with the age a file must reach given (tests pass zero).
     pub fn prune_older_than<S: AsRef<str>>(&self, live: &[S], grace: Duration) -> usize {
-        let live: std::collections::HashSet<String> =
-            live.iter().map(|id| window_key(id.as_ref())).collect();
+        let mut live_keys: HashSet<Cow<'_, str>> = HashSet::with_capacity(live.len());
+        for id in live {
+            live_keys.insert(window_key_cow(id.as_ref()));
+        }
         let Ok(read) = fs::read_dir(&self.dir) else { return 0 };
         let mut removed: usize = 0;
         for name in read.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()) {
             let stale = match parse_name(&name) {
-                Some((key, _)) => !live.contains(key),
+                Some((key, _)) => !live_keys.contains(key),
                 None => name.starts_with('.') && name.ends_with(TMP_SUFFIX),
             };
+            if !stale {
+                continue;
+            }
             let path = self.dir.join(&name);
-            let old = || {
-                fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= grace)
-            };
-            if stale && old() && fs::remove_file(&path).is_ok() {
+            let old = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= grace);
+            if old && fs::remove_file(&path).is_ok() {
                 removed = removed.saturating_add(1_usize);
             }
         }

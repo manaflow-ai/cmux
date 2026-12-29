@@ -184,3 +184,43 @@ fn parses_ls_count_and_archived_quiet_flags() -> Result<()> {
     assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "--fields", "name"]).is_err());
     Ok(())
 }
+
+#[test]
+fn summarizes_and_renders_sessions() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let rows = vec![
+        json!({"sessionId": "s1", "status": "running", "agent": "claude", "pendingPermissions": 1}),
+        json!({"sessionId": "s2", "status": "idle", "agent": "claude", "peer": "host-a"}),
+        json!({"sessionId": "s3", "status": "idle", "harness": "codex", "peer": "host-a", "pendingPermissions": 2}),
+    ];
+    let doc = summarize_sessions(&rows);
+    assert_eq!(doc["total"], json!(3));
+    assert_eq!(doc["byStatus"], json!({"idle": 2, "running": 1}));
+    assert_eq!(doc["byAgent"], json!({"claude": 2, "codex": 1}));
+    assert_eq!(doc["byHost"], json!({"host-a": 2, "local": 1}));
+    assert_eq!(doc["pendingPermissions"], json!(2));
+
+    let text = render_summary(&doc);
+    assert_eq!(
+        text,
+        "total=3 | status: idle=2 running=1 | agent: claude=2 codex=1 | host: host-a=2 local=1 | pending=2\n"
+    );
+
+    let empty = summarize_sessions(&[]);
+    assert_eq!(render_summary(&empty), "total=0\n");
+
+    let parsed = Cli::try_parse_from(["acpmux", "ls", "--summary"])?;
+    let Some(Command::Ls(args)) = parsed.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert!(args.summary);
+
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "--count"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "-q"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "-w"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "--leads"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "--fields", "name"]).is_err());
+    Ok(())
+}

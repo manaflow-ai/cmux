@@ -109,6 +109,7 @@ public final class NavigationPaletteProvider: PaletteProvider {
                 keywords: [PaletteStrings.paneKeyword] + entry.keywords, primary: open, frecencyKey: entry.itemID,
                 rankBias: paneBias + recencyBoost)
             item.actionRefs = [PaletteActionRef("pane.focus", target: ActionTargetRef(kind: .pane, id: entry.id), title: open.title)]
+            item.hoverTarget = entry.workspaceID.map { ActionTargetRef(kind: .workspace, id: $0) }
         case .tab(let kind):
             let parts = parents + [entry.url.flatMap(host) ?? entry.cwd.map(abbreviatePath)].compactMap { $0 }
             item = PaletteItem(

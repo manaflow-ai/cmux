@@ -235,7 +235,8 @@ def portable_path_state(path: str) -> list[str]:
 INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(')
 INCLUDE_LITERAL = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*"([^"]+)"\s*\)')
 # OUT_DIR is the crate's own build.rs output, already keyed through its inputs.
-INCLUDE_OUT_DIR = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"OUT_DIR"\s*\)')
+# Also match escaped quotes (`env!(\"OUT_DIR\")`) inside build.rs code-generation strings.
+INCLUDE_OUT_DIR = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*\\?"OUT_DIR\\?"\s*\)')
 INCLUDE_MANIFEST = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*\)\s*\)')
 
 

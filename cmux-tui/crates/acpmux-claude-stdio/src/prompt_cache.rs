@@ -95,7 +95,7 @@ impl TurnMisses {
             json!({
                 "callMisses": total,
                 "callChurn": self.churn(),
-                "callDeclared": total - self.churn(),
+                "callDeclared": total.saturating_sub(self.churn()),
                 "callUnreadTokens": self.unread_tokens,
                 "cause": self.by_cause,
             })
@@ -128,10 +128,18 @@ pub fn miss_cause(
 
 /// The tier a call's usage says it wrote, if it wrote any.
 pub fn reported_ttl_ms(usage: &Value) -> Option<u64> {
-    let tier = |key: &str| usage.pointer(&format!("/cache_creation/{key}")).and_then(Value::as_u64);
-    if tier("ephemeral_1h_input_tokens").is_some_and(|n| n > 0) {
+    let cache_creation = usage.get("cache_creation")?;
+    if cache_creation
+        .get("ephemeral_1h_input_tokens")
+        .and_then(Value::as_u64)
+        .is_some_and(|n| n > 0)
+    {
         Some(ONE_HOUR_MS)
-    } else if tier("ephemeral_5m_input_tokens").is_some_and(|n| n > 0) {
+    } else if cache_creation
+        .get("ephemeral_5m_input_tokens")
+        .and_then(Value::as_u64)
+        .is_some_and(|n| n > 0)
+    {
         Some(FIVE_MINUTES_MS)
     } else {
         None
@@ -163,9 +171,9 @@ impl CacheClock {
         let input = usage.get_u64("input_tokens").unwrap_or(0);
         let read = usage.get_u64("cache_read_input_tokens").unwrap_or(0);
         let write = usage.get_u64("cache_creation_input_tokens").unwrap_or(0);
-        let prompt = input + read + write;
-        if let Some(milli) = (read * 1000).checked_div(prompt) {
-            self.hit_milli.store(milli + 1, Ordering::SeqCst);
+        let prompt = input.saturating_add(read).saturating_add(write);
+        if let Some(milli) = read.saturating_mul(1000).checked_div(prompt) {
+            self.hit_milli.store(milli.saturating_add(1), Ordering::SeqCst);
         }
         let gap = if previous_at == 0 { 0 } else { at_ms.saturating_sub(previous_at) };
         let write_1h = usage
@@ -191,7 +199,8 @@ impl CacheClock {
             cause = miss_cause(compacted, model, effort, expired_at, at_ms);
             *self.miss.lock().unwrap_or_else(|e| e.into_inner()) = Some((cause, at_ms));
             let mut turn = self.turn_misses.lock().unwrap_or_else(|e| e.into_inner());
-            *turn.by_cause.entry(cause).or_default() += 1;
+            let entry = turn.by_cause.entry(cause).or_default();
+            *entry = entry.saturating_add(1);
             turn.unread_tokens = turn.unread_tokens.saturating_add(context.saturating_sub(read));
         }
         let fault = super::cache_faults::classify(previous_at == 0, context, read, cause);
@@ -233,8 +242,10 @@ impl CacheClock {
         if let Some(ttl) = reported_ttl_ms(usage) {
             self.ttl_ms.store(ttl, Ordering::SeqCst);
         }
-        let cache = usage.get_u64("cache_read_input_tokens").unwrap_or(0)
-            + usage.get_u64("cache_creation_input_tokens").unwrap_or(0);
+        let cache = usage
+            .get_u64("cache_read_input_tokens")
+            .unwrap_or(0)
+            .saturating_add(usage.get_u64("cache_creation_input_tokens").unwrap_or(0));
         if cache == 0 {
             return self.expires_at();
         }
@@ -316,13 +327,13 @@ impl Translator {
             (u.get_u64("input_tokens").unwrap_or(0), u.get_u64("output_tokens").unwrap_or(0));
         let cache_read = u.get_u64("cache_read_input_tokens").unwrap_or(0);
         let cache_write = u.get_u64("cache_creation_input_tokens").unwrap_or(0);
-        let used = input + cache_read + cache_write;
+        let used = input.saturating_add(cache_read).saturating_add(cache_write);
         let mut acpmux = json!({"call": true});
         // A subagent's usage is its own context, not the chat's, and its cache is its own too.
         if !subagent {
             self.context_used.store(used, Ordering::SeqCst);
             // What the next call will read: this one's prompt and what it wrote.
-            self.context_end.store(used + output, Ordering::SeqCst);
+            self.context_end.store(used.saturating_add(output), Ordering::SeqCst);
             self.turn_calls.fetch_add(1, Ordering::SeqCst);
             self.context_from_compaction.store(false, Ordering::SeqCst);
             if let Some(at) = self.cache.call(u) {
@@ -354,7 +365,7 @@ impl Translator {
         // can say what the context holds rather than every call's reads added up. A
         // subagent's call names none: its context is not the chat's.
         if !subagent {
-            update.set("contextTokens", json!(used + output));
+            update.set("contextTokens", json!(used.saturating_add(output)));
         }
         update
     }

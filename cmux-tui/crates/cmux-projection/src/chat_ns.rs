@@ -305,7 +305,7 @@ impl Authority {
         };
         if lease.holder == *writer {
             if let Some(grant) = self.grants.get_mut(&lease.token) {
-                grant.opens += 1;
+                grant.opens = grant.opens.saturating_add(1);
             }
             return Acquire::Granted { token: lease.token, stole_from: None };
         }
@@ -325,7 +325,10 @@ impl Authority {
             let seq = state.version.seq;
             if let Some(grant) = self.grants.get_mut(&lease.token) {
                 grant.kind = Kind::Lease {
-                    lost: Some(Lost::Stolen { until_ms: now_ms + STEAL_FLUSH_MS, seq }),
+                    lost: Some(Lost::Stolen {
+                        until_ms: now_ms.saturating_add(STEAL_FLUSH_MS),
+                        seq,
+                    }),
                     handed: false,
                 };
                 grant.theirs = Some(writer.clone());
@@ -341,8 +344,11 @@ impl Authority {
                 now_ms
             }
         };
-        if now_ms < first + CONTEND_MS {
-            return Acquire::Wait { retry_at_ms: first + CONTEND_MS, holder: lease.holder };
+        if now_ms < first.saturating_add(CONTEND_MS) {
+            return Acquire::Wait {
+                retry_at_ms: first.saturating_add(CONTEND_MS),
+                holder: lease.holder,
+            };
         }
         state.contenders.retain(|(waiting, _)| waiting != writer);
         let token = self.mint_token();
@@ -419,7 +425,7 @@ impl Authority {
                     at_ms: now_ms,
                     choices: vec![Choice::KeepMine, Choice::KeepTheirs, Choice::OpenBoth],
                 };
-                self.next_event += 1;
+                self.next_event = self.next_event.saturating_add(1);
                 self.events.insert(event.id, event.clone());
                 if let Some(open) = self.grants.get_mut(&token) {
                     open.conflict = Some(event.id);
@@ -470,7 +476,7 @@ impl Authority {
     #[must_use]
     pub fn holder(&self, path: &str, now_ms: u64) -> Option<Writer> {
         let lease = self.paths.get(path)?.lease.as_ref()?;
-        (now_ms < lease.renewed_ms + LEASE_TTL_MS).then(|| lease.holder.clone())
+        (now_ms < lease.renewed_ms.saturating_add(LEASE_TTL_MS)).then(|| lease.holder.clone())
     }
 
     /// This authority as it arrives on another machine inside the session's fence, whose clock
@@ -499,7 +505,7 @@ impl Authority {
 
     fn mint_token(&mut self) -> u64 {
         let token = self.next_token;
-        self.next_token += 1;
+        self.next_token = self.next_token.saturating_add(1);
         token
     }
 
@@ -535,7 +541,7 @@ impl Authority {
     fn sweep(&mut self, path: &str, now_ms: u64) {
         let Some(state) = self.paths.get_mut(path) else { return };
         let Some(lease) = state.lease.clone() else { return };
-        if now_ms < lease.renewed_ms + LEASE_TTL_MS {
+        if now_ms < lease.renewed_ms.saturating_add(LEASE_TTL_MS) {
             return;
         }
         state.lease = None;
@@ -547,14 +553,14 @@ impl Authority {
 
     fn renew_member(&mut self, member: &str, now_ms: u64) -> usize {
         let Some(paths) = self.held.get(member).cloned() else { return 0 };
-        let mut renewed = 0;
+        let mut renewed = 0usize;
         for path in paths {
             self.sweep(&path, now_ms);
             if let Some(lease) = self.paths.get_mut(&path).and_then(|state| state.lease.as_mut())
                 && lease.holder.member == member
             {
                 lease.renewed_ms = now_ms;
-                renewed += 1;
+                renewed = renewed.saturating_add(1);
             }
         }
         renewed
@@ -562,7 +568,7 @@ impl Authority {
 
     fn publish(&mut self, path: &str, meta: Meta, writer: &Writer) -> (Version, Vec<String>) {
         let seq = self.next_seq;
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         let state = self.paths.entry(path.to_owned()).or_default();
         state.version = Version { seq, meta, by: Some(writer.clone()) };
         let invalidate: Vec<String> =

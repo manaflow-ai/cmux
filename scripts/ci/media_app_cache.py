@@ -47,6 +47,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_http  # noqa: E402
+
 MANIFEST = "media-app.json"
 API = "https://api.github.com"
 WORKFLOW = ".github/workflows/cmux-next-media.yml"
@@ -57,6 +60,7 @@ WORKFLOW = ".github/workflows/cmux-next-media.yml"
 TRIES = 2
 DOWNLOAD_SECONDS = 240
 MIN_DOWNLOAD_SECONDS = 30
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
 
 
 def xcode_build() -> str:
@@ -99,8 +103,10 @@ def pack(*, app: Path, tag: str, sha: str, xcode: str, recipe: str, out: Path) -
         out.parent.mkdir(parents=True, exist_ok=True)
         # System tar keeps the bundle's framework symlinks, modes and xattrs;
         # upload-artifact alone would follow the symlinks and break the signature.
-        subprocess.run(["tar", "-cf", str(out), "-C", tmp, MANIFEST], check=True)
-        subprocess.run(["tar", "-rf", str(out), "-C", str(app.parent), app.name], check=True)
+        subprocess.run(
+            ["tar", "-cf", str(out), "-C", tmp, MANIFEST, "-C", str(app.parent), app.name],
+            check=True,
+        )
 
 
 class GitHubApi:
@@ -113,8 +119,8 @@ class GitHubApi:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         })
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.read()
+        _, body, _ = gh_http.request(req, 30, raise_errors=True)
+        return body
 
     def list_artifacts(self, repo: str, name: str) -> list[dict]:
         query = urllib.parse.urlencode({"name": name, "per_page": 10})
@@ -200,11 +206,15 @@ def fetch(*, repo: str, tag: str, sha: str, xcode: str, recipe: str, dest: Path,
                 break
             api.download(art["archive_download_url"], zipped, left)
             digest = str(art.get("digest") or "")
-            hasher = hashlib.sha256()
             with zipped.open("rb") as blob:
-                for chunk in iter(lambda: blob.read(1 << 20), b""):
-                    hasher.update(chunk)
-            got_digest = "sha256:" + hasher.hexdigest()
+                if _HAS_FILE_DIGEST:
+                    hex_digest = hashlib.file_digest(blob, "sha256").hexdigest()
+                else:
+                    hasher = hashlib.sha256()
+                    for chunk in iter(lambda: blob.read(1 << 20), b""):
+                        hasher.update(chunk)
+                    hex_digest = hasher.hexdigest()
+            got_digest = "sha256:" + hex_digest
             if digest != got_digest:
                 print(f"app cache: artifact {art.get('id')} download {got_digest} does not match {digest or 'no digest'}; refused",
                       file=sys.stderr)

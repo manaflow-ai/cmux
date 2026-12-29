@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWindow";
 import { useStore } from "../context";
 import {
@@ -163,18 +164,67 @@ export function CustomizeLibraryView({
   // drawn and the window's start would move the page back. A grid of tiles has no window.
   const ready = !windowed || rowWindow.ready;
   useLayoutEffect(() => {
-    if (reveal && ready) card.current?.scrollIntoView?.({ block: "start" });
+    if (!reveal || !ready) return;
+    const el = card.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    if (!isPageHidden(doc)) {
+      el.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const show = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (el.isConnected) el.scrollIntoView?.({ block: "start" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) show();
+    }, doc);
+    if (!isPageHidden(doc)) show();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [reveal, ready]);
   // The confirmation draws under the whole list, so with many entries it opens screens below the row
   // its Remove was on: it scrolls into view and takes focus on Cancel, the safe answer.
   useLayoutEffect(() => {
     if (!removing) return;
-    confirm.current?.scrollIntoView?.({ block: "nearest" });
-    focusRoute(
-      confirm.current?.querySelector<HTMLButtonElement>('[data-library-action="cancel"]'),
-      "person",
-      "the person's Remove opened the confirmation: Cancel",
-    );
+    const el = confirm.current;
+    if (!el) return;
+    const focusCancel = () => {
+      if (!el.isConnected) return;
+      el.scrollIntoView?.({ block: "nearest" });
+      focusRoute(
+        el.querySelector<HTMLButtonElement>('[data-library-action="cancel"]'),
+        "person",
+        "the person's Remove opened the confirmation: Cancel",
+      );
+    };
+    const doc = el.ownerDocument;
+    if (!isPageHidden(doc)) {
+      focusCancel();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const show = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      focusCancel();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) show();
+    }, doc);
+    if (!isPageHidden(doc)) show();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [removing]);
   return (
     <section

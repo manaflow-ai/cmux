@@ -94,7 +94,7 @@ async function renderOndine(libraries: DiagramLibraries, source: string): Promis
   await libraries.load("ondine");
   const ondine = (globalThis as { ondine?: OndineAPI }).ondine;
   if (!ondine) throw new DiagramLoadError("ondine", "did not load");
-  ondineRenderer ??= ondine.create({ modules: { all: ondine.wasm } });
+  if (ondineRenderer === null) ondineRenderer = ondine.create({ modules: { all: ondine.wasm } });
   return ondineRenderer.render(source).svg;
 }
 
@@ -172,23 +172,29 @@ const BLOCKED_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link",
  * `<br>`, which XML parsing stops at) and removes what could run script or leave the page: script-like
  * elements, `on*` handlers, and `javascript:`/`data:`/`vbscript:` links and sources.
  */
+function cleanSvgElement(element: Element): void {
+  if (!element.isConnected) return;
+  if (BLOCKED_ELEMENTS.has(element.localName.toLowerCase())) {
+    element.remove();
+    return;
+  }
+  const attrs = element.attributes;
+  for (let i = attrs.length - 1; i >= 0; i -= 1) {
+    const attribute = attrs[i]!;
+    const name = attribute.name.toLowerCase();
+    const url = name === "href" || name.endsWith(":href") || name === "src" || name === "action";
+    if (name.startsWith("on") || (url && SCRIPT_URL.test(withoutControls(attribute.value)))) {
+      element.removeAttribute(attribute.name);
+    }
+  }
+}
+
 export function cleanSVG(text: string): SVGSVGElement {
   const svg = (sharedDOMParser() ?? new DOMParser()).parseFromString(text, "text/html").body.querySelector("svg");
   if (!svg) throw new Error("mermaid produced no svg");
-  for (const element of [svg, ...svg.querySelectorAll("*")]) {
-    if (BLOCKED_ELEMENTS.has(element.localName.toLowerCase())) {
-      element.remove();
-      continue;
-    }
-    // A copy: removing an attribute changes the live NamedNodeMap.
-    for (const attribute of Array.from(element.attributes)) {
-      const name = attribute.name.toLowerCase();
-      const url = name === "href" || name.endsWith(":href") || name === "src" || name === "action";
-      if (name.startsWith("on") || (url && SCRIPT_URL.test(withoutControls(attribute.value)))) {
-        element.removeAttribute(attribute.name);
-      }
-    }
-  }
+  cleanSvgElement(svg);
+  const descendants = svg.querySelectorAll("*");
+  for (let i = 0; i < descendants.length; i += 1) cleanSvgElement(descendants[i]!);
   return svg as unknown as SVGSVGElement;
 }
 
@@ -206,7 +212,7 @@ export async function renderVega(
   const vega = globals.vega;
   if (!vega) throw new DiagramLoadError("vega", "did not load");
   // The chart sits on the page backdrop (no white card), with readable axes in dark mode.
-  const config = { background: "transparent", ...(darkScheme() ? darkVegaConfig : {}) };
+  const config = darkScheme() ? { background: "transparent", ...darkVegaConfig } : { background: "transparent" };
   let vegaSpec: Record<string, unknown> = spec;
   if (mode === "vega-lite") {
     if (!globals.vegaLite) throw new DiagramLoadError("vega-lite", "did not load");

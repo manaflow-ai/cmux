@@ -144,7 +144,7 @@ final class BookmarkService {
     }
 
     /// The home daemon's routed `bookmarks.*` ops (codec, imports, search, rank).
-    var routed: BookmarkRoutedClient { BookmarkRoutedClient(connection: services.machines.local.connection) }
+    var routed: BookmarkRoutedClient { BookmarkRoutedClient { [connection = services.machines.local.connection] op, data, key in try await ResourceRelayClient.sendJSON(connection: connection, operation: op, paramsData: data, idempotencyKey: key) { code, _ in code == "bookmarks.empty" ? BookmarkRoutedClient.FileEmpty() : nil } } }
 
     /// Marks a bookmark as used now (opened from any bookmark surface).
     func touch(_ id: String, profile: String) {

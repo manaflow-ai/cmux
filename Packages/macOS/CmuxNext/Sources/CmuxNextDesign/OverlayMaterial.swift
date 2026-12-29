@@ -147,11 +147,11 @@ extension ThemeTokens {
         // A dark theme whose text is darker than its page (Hot Dog Stand's red takes dark text)
         // lifts toward white too: lifting toward the text would darken the card under it.
         guard isDark, text.relativeLuminance >= page.relativeLuminance else { return page.mixed(toward: .white, lift) }
-        let secondary = textSecondary.withAlpha(1)
+        let secondaryLum = textSecondary.withAlpha(1).relativeLuminance
         var step = (lift * 100).rounded() / 100
         while step > 0 {
             let fill = page.mixed(toward: text, step)
-            if secondary.contrast(with: hoverFill.composited(over: fill)) >= ThemeTokens.minimumTextContrast { return fill }
+            if contrastRatio(secondaryLum, hoverFill.composited(over: fill).relativeLuminance) >= ThemeTokens.minimumTextContrast { return fill }
             step -= 0.01
         }
         return page

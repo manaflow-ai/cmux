@@ -52,19 +52,22 @@ pub fn prefetch_order(manifest: &Manifest, recent: &[u32]) -> Vec<u32> {
             order.push(index);
         }
     };
-    for index in 0..manifest.len() as u32 {
+    let total = u32::try_from(manifest.len()).unwrap_or(u32::MAX);
+    for index in 0..total {
         let Some(entry) = manifest.entry(index) else { continue };
         if entry.kind != Kind::Dir {
             continue;
         }
         let (first, children) = manifest.children(index);
         if children.iter().any(|child| PROJECT_FILES.contains(&child.name.as_str())) {
-            for index in first..first + children.len() as u32 {
+            for index in
+                first..first.saturating_add(u32::try_from(children.len()).unwrap_or(u32::MAX))
+            {
                 push(index, &mut order);
             }
         }
     }
-    for index in 0..manifest.len() as u32 {
+    for index in 0..total {
         push(index, &mut order);
     }
     order
@@ -86,7 +89,8 @@ fn beside(manifest: &Manifest, recent: &[u32]) -> Vec<u32> {
         }
         let (first, children) = manifest.children(entry.parent);
         order.extend(
-            (first..first + children.len() as u32).filter(|index| small_file(manifest, *index)),
+            (first..first.saturating_add(u32::try_from(children.len()).unwrap_or(u32::MAX)))
+                .filter(|index| small_file(manifest, *index)),
         );
     }
     order
@@ -176,7 +180,7 @@ impl<S: Source + Sync> Uploader<S> {
             state.recent.pop_back();
         }
         while let Some(index) = order.get(*at).copied() {
-            *at += 1;
+            *at = at.saturating_add(1);
             if !state.done.contains(&index) {
                 return Some(index);
             }
@@ -197,16 +201,16 @@ impl<S: Source + Sync> Uploader<S> {
             let part = self.source.whole(index);
             let size = self.manifest.entry(index).map_or(u64::MAX, |entry| entry.size);
             if part.status != wire::OK || part.bytes.len() as u64 != size {
-                uploaded.skipped += 1;
+                uploaded.skipped = uploaded.skipped.saturating_add(1);
                 continue;
             }
             let oid = crate::peers::blob_id(&part.bytes, 40);
             if store.put(&oid, &part.bytes).is_err() {
-                uploaded.failed += 1;
+                uploaded.failed = uploaded.failed.saturating_add(1);
                 continue;
             }
-            uploaded.files += 1;
-            uploaded.bytes += size;
+            uploaded.files = uploaded.files.saturating_add(1);
+            uploaded.bytes = uploaded.bytes.saturating_add(size);
             self.lock().stored.push((index, oid));
         }
         uploaded

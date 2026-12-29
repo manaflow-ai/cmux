@@ -117,7 +117,9 @@ export function ThreadSheet({
     }
     return list;
   }, [tree, root, count]);
-  const authors = new Set([...(tree.root ? [tree.root.author] : []), ...tree.replies.map((m) => m.author)]);
+  const authors = new Set<string>();
+  if (tree.root) authors.add(tree.root.author);
+  for (let i = 0; i < tree.replies.length; i += 1) authors.add(tree.replies[i]!.author);
   const owner = thread?.owner ? (people.get(thread.owner)?.name ?? thread.owner) : undefined;
   const startRename = () => {
     closing.current = false;

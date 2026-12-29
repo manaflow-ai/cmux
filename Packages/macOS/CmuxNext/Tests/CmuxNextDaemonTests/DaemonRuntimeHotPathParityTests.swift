@@ -290,17 +290,17 @@ import Testing
     }
 
     @Test func lineSplitterContiguousAndChunkedParityWithBinaryFrames() {
-        var frame = Data([LineSplitter.frameMagic, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        var frame = Data([CmuxNextDaemon.LineSplitter.frameMagic, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         frame.append(contentsOf: [0x0A, 0x41, 0x0A]) // payload contains newlines
         var wire = Data("{\"a\":1}\n".utf8)
         wire.append(frame)
         wire.append(contentsOf: "{\"b\":2}\n{\"c\":3}\n".utf8)
 
-        var oneShot = LineSplitter()
+        var oneShot = CmuxNextDaemon.LineSplitter()
         var oneLines: [Data] = []; var oneFrames: [Data] = []
         oneShot.append(wire, line: { oneLines.append($0) }, frame: { oneFrames.append($0) })
 
-        var chunked = LineSplitter()
+        var chunked = CmuxNextDaemon.LineSplitter()
         var chunkLines: [Data] = []; var chunkFrames: [Data] = []
         for idx in stride(from: 0, to: wire.count, by: 5) {
             let end = min(idx + 5, wire.count)

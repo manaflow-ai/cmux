@@ -2,6 +2,10 @@
 // selection crosses unmounted lines in one or more virtualized text blocks, reads the unmounted
 // runs from each block's model and the selectable DOM around/between them through the selection
 // (omitting user-select: none controls), restoring the person's selection and direction afterward.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
+const LEADING_NL_RE = /^\n/;
+const TRAILING_NL_RE = /\n$/;
 
 /** A place in a virtualized line list: a line's index and a character offset in its copied text. */
 export interface VirtualLinePoint {
@@ -80,7 +84,7 @@ export interface VirtualTextBlock {
 
 interface DocumentRegistry {
   blocks: Set<VirtualTextBlock>;
-  listener: (event: ClipboardEvent) => void;
+  dispose: () => void;
 }
 
 const registries = new WeakMap<Document, DocumentRegistry>();
@@ -142,8 +146,8 @@ function handleDocumentCopy(doc: Document, blocks: Set<VirtualTextBlock>, event:
 
   const readSegment = (part: Range, trimStart: boolean, trimEnd: boolean): string => {
     let text = canReadSelection ? readRangeThroughSelection(selection, part) : part.toString();
-    if (trimStart) text = text.replace(/^\n/, "");
-    if (trimEnd) text = text.replace(/\n$/, "");
+    if (trimStart) text = text.replace(LEADING_NL_RE, "");
+    if (trimEnd) text = text.replace(TRAILING_NL_RE, "");
     return text;
   };
 
@@ -207,8 +211,29 @@ export function registerVirtualCopy(doc: Document, block: VirtualTextBlock): () 
   if (!registry) {
     const blocks = new Set<VirtualTextBlock>();
     const listener = (event: ClipboardEvent) => handleDocumentCopy(doc, blocks, event);
-    doc.addEventListener("copy", listener);
-    registry = { blocks, listener };
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      doc.addEventListener("copy", listener);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      doc.removeEventListener("copy", listener);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    registry = {
+      blocks,
+      dispose: () => {
+        stopVisibility();
+        detach();
+      },
+    };
     registries.set(doc, registry);
   }
   registry.blocks.add(block);
@@ -217,7 +242,7 @@ export function registerVirtualCopy(doc: Document, block: VirtualTextBlock): () 
     if (!current) return;
     current.blocks.delete(block);
     if (current.blocks.size === 0) {
-      doc.removeEventListener("copy", current.listener);
+      current.dispose();
       registries.delete(doc);
     }
   };

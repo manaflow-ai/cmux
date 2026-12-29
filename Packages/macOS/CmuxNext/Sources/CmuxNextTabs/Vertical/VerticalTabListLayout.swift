@@ -115,6 +115,8 @@ public struct VerticalTabListLayout: Equatable {
     public private(set) var pinnedColumns = 1
     /// Index in `rows` where vertically monotonic non-pinned rows begin.
     private var unpinnedStart = 0
+    /// Number of pinned tile rows at the start of `rows`.
+    private var pinnedCount = 0
 
     /// - Parameter tabs: `TabStripModel.orderedTabs` (pinned first, each group's members together).
     public init(tabs: [TabItem], groups: [TabGroupItem], showsNewTab: Bool, iconsOnly: Bool, width: CGFloat, metrics: VerticalTabListMetrics) {
@@ -123,15 +125,17 @@ public struct VerticalTabListLayout: Equatable {
         self.width = width
         self.iconsOnly = iconsOnly
         self.metrics = metrics
+        rows.reserveCapacity(tabs.count + groups.count + 2)
         var y = metrics.verticalPadding
-        y = placePinned(from: y, hasMore: showsNewTab || tabs.contains { !$0.isPinned })
+        let hasUnpinned = tabs.contains { !$0.isPinned }
+        y = placePinned(from: y, hasMore: showsNewTab || hasUnpinned)
         unpinnedStart = rows.count
         y = placeUnpinned(from: y)
         if showsNewTab {
             rows.append(Row(kind: .newTab, frame: CGRect(x: metrics.padding, y: y, width: rowWidth, height: metrics.rowHeight)))
             y += metrics.rowHeight + metrics.rowSpacing
         }
-        let placedAny = rows.contains { if case .pinned = $0.kind { false } else { true } }
+        let placedAny = rows.count > pinnedCount
         contentHeight = (placedAny ? y - metrics.rowSpacing : y) + metrics.verticalPadding
     }
 
@@ -142,18 +146,24 @@ public struct VerticalTabListLayout: Equatable {
     }
 
     private mutating func placePinned(from top: CGFloat, hasMore: Bool) -> CGFloat {
-        let pinned = tabs.indices.filter { tabs[$0].isPinned }
-        guard !pinned.isEmpty else { return top }
+        var count = 0
+        for tab in tabs where tab.isPinned { count += 1 }
+        pinnedCount = count
+        guard count > 0 else { return top }
         let m = metrics
         let columns = iconsOnly ? 1 : max(1, Int((rowWidth + m.tileSpacing) / (m.tileSize + m.tileSpacing)))
         pinnedColumns = columns
-        for (n, index) in pinned.enumerated() {
+        let centeredX = ((width - m.tileSize) / 2).rounded()
+        let stride = m.tileSize + m.tileSpacing
+        var n = 0
+        for index in tabs.indices where tabs[index].isPinned {
             let column = n % columns, line = n / columns
-            let x = iconsOnly ? ((width - m.tileSize) / 2).rounded() : m.padding + CGFloat(column) * (m.tileSize + m.tileSpacing)
-            let frame = CGRect(x: x, y: top + CGFloat(line) * (m.tileSize + m.tileSpacing), width: m.tileSize, height: m.tileSize)
+            let x = iconsOnly ? centeredX : m.padding + CGFloat(column) * stride
+            let frame = CGRect(x: x, y: top + CGFloat(line) * stride, width: m.tileSize, height: m.tileSize)
             rows.append(Row(kind: .pinned(tabs[index].id), frame: frame, index: index))
+            n += 1
         }
-        let lines = (pinned.count + columns - 1) / columns
+        let lines = (count + columns - 1) / columns
         var y = top + CGFloat(lines) * m.tileSize + CGFloat(lines - 1) * m.tileSpacing
         guard hasMore else { return y }
         rows.append(Row(kind: .separator, frame: CGRect(x: m.padding, y: y, width: rowWidth, height: m.separatorHeight)))
@@ -163,6 +173,13 @@ public struct VerticalTabListLayout: Equatable {
 
     private mutating func placeUnpinned(from top: CGFloat) -> CGFloat {
         let m = metrics, iconsOnly = iconsOnly, rowWidth = rowWidth
+        var groupByID: [TabGroupID: TabGroupItem] = [:]
+        if !groups.isEmpty {
+            groupByID.reserveCapacity(groups.count)
+            for item in groups where groupByID[item.id] == nil {
+                groupByID[item.id] = item
+            }
+        }
         var y = top
         var current: TabGroupID?
         var lineStart: (group: TabGroupID, y: CGFloat)?
@@ -181,7 +198,7 @@ public struct VerticalTabListLayout: Equatable {
         }
         for index in tabs.indices where !tabs[index].isPinned {
             let tab = tabs[index]
-            let owner = self.group(tab.groupID)
+            let owner = tab.groupID.flatMap { groupByID[$0] }
             if owner?.id != current {
                 endLine()
                 current = owner?.id
@@ -253,65 +270,79 @@ public struct VerticalTabListLayout: Equatable {
     }
 
     private func pinnedSlot(at point: CGPoint) -> Slot {
-        let tiles = rows.filter { if case .pinned = $0.kind { true } else { false } }
         let mark: CGFloat = 2
         let vertical = pinnedColumns > 1
-        for tile in tiles {
+        var lastFrame: CGRect?
+        for idx in 0..<pinnedCount {
+            let tile = rows[idx]
             let f = tile.frame
+            lastFrame = f
             let before = point.y < f.minY || (point.y <= f.maxY && (vertical ? point.x < f.midX : point.y < f.midY))
             guard before, let index = tile.index else { continue }
             let indicator = vertical ? CGRect(x: f.minX - (metrics.tileSpacing + mark) / 2, y: f.minY, width: mark, height: f.height)
                 : CGRect(x: f.minX, y: f.minY - (metrics.tileSpacing + mark) / 2, width: f.width, height: mark)
             return Slot(index: index, group: nil, indicator: indicator)
         }
-        let count = tabs.filter(\.isPinned).count
-        guard let f = tiles.last?.frame else { return Slot(index: 0, group: nil, indicator: .zero) }
+        guard let f = lastFrame else { return Slot(index: 0, group: nil, indicator: .zero) }
         let indicator = vertical ? CGRect(x: f.maxX + (metrics.tileSpacing - mark) / 2, y: f.minY, width: mark, height: f.height)
             : CGRect(x: f.minX, y: f.maxY + (metrics.tileSpacing - mark) / 2, width: f.width, height: mark)
-        return Slot(index: count, group: nil, indicator: indicator)
+        return Slot(index: pinnedCount, group: nil, indicator: indicator)
     }
 
     private func unpinnedSlot(at point: CGPoint) -> Slot {
-        let candidates = rows.filter { row in
-            switch row.kind {
-            case .tab, .groupHeader: true
-            default: false
-            }
-        }
         let gap = metrics.rowSpacing
         func above(_ f: CGRect) -> CGRect { CGRect(x: f.minX, y: f.minY - (gap + 2) / 2, width: f.width, height: 2) }
         func below(_ f: CGRect) -> CGRect { CGRect(x: f.minX, y: f.maxY + (gap - 2) / 2, width: f.width, height: 2) }
-        for (position, row) in candidates.enumerated() {
+        var lastCandidateFrame: CGRect?
+        let rowCount = rows.count
+        var rowIdx = unpinnedStart
+        while rowIdx < rowCount {
+            let row = rows[rowIdx]
             let f = row.frame
             switch row.kind {
             case .groupHeader(let id):
-                guard let first = tabs.firstIndex(where: { $0.groupID == id && !$0.isPinned }) else { continue }
-                if point.y < f.midY { return Slot(index: first, group: nil, indicator: above(f)) }
-                let open = group(id)?.isCollapsed == false
-                if open, point.y < f.maxY + gap {
-                    let mark = below(f)
-                    return Slot(index: first, group: id, indicator: CGRect(x: mark.minX + metrics.groupIndent, y: mark.minY,
-                                                                           width: max(0, mark.width - metrics.groupIndent), height: mark.height))
+                lastCandidateFrame = f
+                if point.y < f.maxY + gap, let first = tabs.firstIndex(where: { $0.groupID == id && !$0.isPinned }) {
+                    if point.y < f.midY { return Slot(index: first, group: nil, indicator: above(f)) }
+                    let open = group(id)?.isCollapsed == false
+                    if open {
+                        let mark = below(f)
+                        return Slot(index: first, group: id, indicator: CGRect(x: mark.minX + metrics.groupIndent, y: mark.minY,
+                                                                               width: max(0, mark.width - metrics.groupIndent), height: mark.height))
+                    }
                 }
             case .tab:
-                guard let index = row.index else { continue }
-                if point.y < f.midY { return Slot(index: index, group: row.group, indicator: above(f)) }
-                // The last shown tab of a group: the pointer still over it drops at the group's end.
-                if let group = row.group, point.y <= f.maxY + gap / 2 {
-                    let next = candidates.indices.contains(position + 1) ? candidates[position + 1] : nil
-                    if next?.group != group || next.map({ if case .groupHeader = $0.kind { true } else { false } }) == true {
-                        return Slot(index: index + 1, group: group, indicator: below(f))
+                lastCandidateFrame = f
+                if let index = row.index {
+                    if point.y < f.midY { return Slot(index: index, group: row.group, indicator: above(f)) }
+                    // The last shown tab of a group: the pointer still over it drops at the group's end.
+                    if let group = row.group, point.y <= f.maxY + gap / 2 {
+                        var nextCandidate: Row?
+                        var look = rowIdx + 1
+                        while look < rowCount {
+                            let candidate = rows[look]
+                            switch candidate.kind {
+                            case .tab, .groupHeader:
+                                nextCandidate = candidate
+                                look = rowCount
+                            default:
+                                look += 1
+                            }
+                        }
+                        if nextCandidate?.group != group || nextCandidate.map({ if case .groupHeader = $0.kind { true } else { false } }) == true {
+                            return Slot(index: index + 1, group: group, indicator: below(f))
+                        }
                     }
                 }
             default:
-                continue
+                break
             }
+            rowIdx += 1
         }
         // Past every row: the end, outside every group.
-        let pinnedCount = tabs.filter(\.isPinned).count
         let end = tabs.isEmpty ? 0 : tabs.count
-        let indicator = candidates.last.map { row in
-            CGRect(x: metrics.padding, y: row.frame.maxY + (gap - 2) / 2, width: rowWidth, height: 2)
+        let indicator = lastCandidateFrame.map { frame in
+            CGRect(x: metrics.padding, y: frame.maxY + (gap - 2) / 2, width: rowWidth, height: 2)
         } ?? CGRect(x: metrics.padding, y: metrics.verticalPadding, width: rowWidth, height: 2)
         return Slot(index: max(end, pinnedCount), group: nil, indicator: indicator)
     }

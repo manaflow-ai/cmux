@@ -102,7 +102,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
 
     /// The app's one active-look scope, from any of its windows (nil in tests with no app window).
     public static var appActiveLook: ActiveLookScope? {
-        NSApp.windows.lazy.compactMap(\.backdropActiveLook).first
+        NSApp?.windows.lazy.compactMap(\.backdropActiveLook).first
     }
 
     /// Shows `spec` in the card (replacing the one shown), sized to it at the top right of the main screen, and
@@ -187,7 +187,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
 
     open override func becomeKey() {
         super.becomeKey()
-        if NSApp.isActive { wasKeyWhileActive = true }
+        if NSApp?.isActive == true { wasKeyWhileActive = true }
     }
 
     open override func resignKey() {

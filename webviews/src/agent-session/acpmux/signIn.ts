@@ -41,27 +41,39 @@ export function boundFamilyRoutes(reply: unknown): Set<string> {
     routes?: unknown;
     bindings?: { families?: Record<string, unknown>; global?: unknown } | null;
   };
-  const enabledById = new Map<string, string[]>();
-  for (const entry of Array.isArray(raw.routes) ? raw.routes : []) {
-    const row = entry as { id?: unknown; enabled?: unknown; families?: unknown; signedIn?: unknown } | null;
-    if (typeof row?.id !== "string" || row.enabled === false || row.signedIn === false) continue;
-    const families = Array.isArray(row.families)
-      ? row.families.filter((f): f is string => typeof f === "string" && f.length > 0)
-      : [];
-    enabledById.set(row.id, families);
-    if (row.signedIn === true) {
-      for (const family of families) out.add(family);
+  const rawRoutes = Array.isArray(raw.routes) ? raw.routes : undefined;
+  if (!rawRoutes || rawRoutes.length === 0) return out;
+  const rawFamilies = raw.bindings?.families;
+  const hasFamilyBindings = Boolean(rawFamilies && typeof rawFamilies === "object");
+  const globalRoute = typeof raw.bindings?.global === "string" ? raw.bindings.global : undefined;
+  const enabledIds = hasFamilyBindings ? new Set<string>() : undefined;
+  let globalFamilies: unknown[] | undefined;
+
+  for (let i = 0, len = rawRoutes.length; i < len; i += 1) {
+    const row = rawRoutes[i] as { id?: unknown; enabled?: unknown; families?: unknown; signedIn?: unknown } | null;
+    if (!row || typeof row.id !== "string" || row.enabled === false || row.signedIn === false) continue;
+    if (enabledIds !== undefined) enabledIds.add(row.id);
+    const families = Array.isArray(row.families) ? row.families : undefined;
+    if (globalRoute !== undefined && row.id === globalRoute) globalFamilies = families;
+    if (row.signedIn === true && families !== undefined) {
+      for (let j = 0, fLen = families.length; j < fLen; j += 1) {
+        const family = families[j];
+        if (typeof family === "string" && family.length > 0) out.add(family);
+      }
     }
   }
-  const families = raw.bindings?.families;
-  if (families && typeof families === "object") {
-    for (const [family, routeId] of Object.entries(families)) {
-      if (typeof routeId === "string" && enabledById.has(routeId)) out.add(family);
+  if (hasFamilyBindings && enabledIds !== undefined && enabledIds.size > 0) {
+    for (const family in rawFamilies) {
+      if (!Object.hasOwn(rawFamilies, family)) continue;
+      const routeId = rawFamilies![family];
+      if (typeof routeId === "string" && enabledIds.has(routeId)) out.add(family);
     }
   }
-  const globalRoute = raw.bindings?.global;
-  if (typeof globalRoute === "string") {
-    for (const family of enabledById.get(globalRoute) ?? []) out.add(family);
+  if (globalFamilies !== undefined) {
+    for (let j = 0, fLen = globalFamilies.length; j < fLen; j += 1) {
+      const family = globalFamilies[j];
+      if (typeof family === "string" && family.length > 0) out.add(family);
+    }
   }
   return out;
 }
@@ -116,9 +128,10 @@ export const useSignIn = () => useContext(SignInContext);
 /// The signed-out (or expired) rows of a `_acpmux/harness/health` reply, as `SignIn.signedOut`.
 export function signedOutHarnesses(rows: readonly unknown[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const row of rows) {
-    const health = row as { id?: unknown; auth?: unknown; login?: unknown } | null;
-    if (typeof health?.id !== "string" || (health.auth !== "signedOut" && health.auth !== "expired")) continue;
+  for (let i = 0, len = rows.length; i < len; i += 1) {
+    const health = rows[i] as { id?: unknown; auth?: unknown; login?: unknown } | null;
+    if (!health || typeof health.id !== "string" || (health.auth !== "signedOut" && health.auth !== "expired"))
+      continue;
     out[health.id] = typeof health.login === "string" ? health.login : "";
   }
   return out;
@@ -127,16 +140,12 @@ export function signedOutHarnesses(rows: readonly unknown[]): Record<string, str
 /// Auth state per harness id from a `_acpmux/harness/health` reply.
 export function harnessAuthStates(rows: readonly unknown[]): Record<string, HarnessAuthState> {
   const out: Record<string, HarnessAuthState> = {};
-  for (const row of rows) {
-    const health = row as { id?: unknown; auth?: unknown } | null;
-    if (typeof health?.id !== "string") continue;
-    if (
-      health.auth === "signedIn" ||
-      health.auth === "signedOut" ||
-      health.auth === "expired" ||
-      health.auth === "unknown"
-    ) {
-      out[health.id] = health.auth;
+  for (let i = 0, len = rows.length; i < len; i += 1) {
+    const health = rows[i] as { id?: unknown; auth?: unknown } | null;
+    if (!health || typeof health.id !== "string") continue;
+    const auth = health.auth;
+    if (auth === "signedIn" || auth === "signedOut" || auth === "expired" || auth === "unknown") {
+      out[health.id] = auth;
     }
   }
   return out;
@@ -147,7 +156,26 @@ export function harnessAuthStates(rows: readonly unknown[]): Record<string, Harn
 export function listedHarnessesKey(catalog: {
   harnesses: readonly { id: string; acpmuxHarness?: string | null; models: readonly unknown[] }[];
 }): string {
-  const listed = new Set<string>();
-  for (const entry of catalog.harnesses) if (entry.models.length > 0) listed.add(entry.acpmuxHarness ?? entry.id);
-  return [...listed].sort().join(" ");
+  const harnesses = catalog.harnesses;
+  const len = harnesses.length;
+  if (len === 0) return "";
+  const names: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const entry = harnesses[i]!;
+    if (entry.models.length > 0) names.push(entry.acpmuxHarness ?? entry.id);
+  }
+  const n = names.length;
+  if (n === 0) return "";
+  if (n === 1) return names[0]!;
+  names.sort();
+  let out = names[0]!;
+  let prev = out;
+  for (let i = 1; i < n; i += 1) {
+    const name = names[i]!;
+    if (name !== prev) {
+      out += " " + name;
+      prev = name;
+    }
+  }
+  return out;
 }

@@ -79,16 +79,135 @@ nonisolated struct BrowserSignInLegs: Sendable, Equatable {
     /// Notes `url`, the page the tab committed after `previous`; true when it is a leg of a sign-in.
     mutating func commit(_ url: URL, after previous: URL?) -> Bool {
         if let answers = Self.request(in: url, depth: 2) {
-            returns.formUnion([previous?.host()?.lowercased()].compactMap(\.self) + answers)
+            if let prevHost = previous?.host() {
+                returns.insert(Self.lowercaseHost(prevHost))
+            }
+            if !answers.isEmpty { returns.formUnion(answers) }
             return true
         }
-        guard let host = url.host()?.lowercased() else { return false }
-        return returns.remove(host) != nil
+        guard !returns.isEmpty, let host = url.host() else { return false }
+        return returns.remove(Self.lowercaseHost(host)) != nil
     }
 
     /// The hosts a sign-in request in `url`, or in a URL it carries (`depth` levels down), returns to;
     /// nil when it carries none.
     private static func request(in url: URL, depth: Int) -> Set<String>? {
+        if url.baseURL == nil {
+            switch fastRequest(in: url.absoluteString, depth: depth) {
+            case let .resolved(result): return result
+            case .fallback: break
+            }
+        }
+        return referenceRequest(in: url, depth: depth)
+    }
+
+    private enum FastRequestResult {
+        case resolved(Set<String>?)
+        case fallback
+    }
+
+    /// Single-pass UTF-8 query scanner avoiding `URLComponents` and `[URLQueryItem]` on ordinary URLs.
+    private static func fastRequest(in absolute: String, depth: Int) -> FastRequestResult {
+        var copy = absolute
+        return copy.withUTF8 { buf in
+            let n = buf.count
+            var qStart = -1
+            var qEnd = n
+            var i = 0
+            while i < n {
+                let c = buf[i]
+                if c == 0x23 { qEnd = i; break } // "#"
+                if c == 0x3F && qStart == -1 { qStart = i + 1 } // "?"
+                i += 1
+            }
+            guard qStart != -1 else { return .resolved(nil) }
+            var found = false
+            var answers: Set<String> = []
+            var pos = qStart
+            while pos <= qEnd {
+                var itemEnd = pos
+                var eqIdx = -1
+                while itemEnd < qEnd {
+                    let c = buf[itemEnd]
+                    if c == 0x26 { break } // "&"
+                    if c == 0x3D && eqIdx == -1 { eqIdx = itemEnd } // "="
+                    itemEnd += 1
+                }
+                if itemEnd > pos {
+                    let nameEnd = eqIdx == -1 ? itemEnd : eqIdx
+                    // Fall back if parameter name is percent-encoded or non-ASCII.
+                    for k in pos..<nameEnd {
+                        let c = buf[k]
+                        if c == 0x25 || c >= 0x80 { return .fallback }
+                    }
+                    let nameKind = classifyName(buf, start: pos, end: nameEnd)
+                    if nameKind != .other { found = true }
+                    if eqIdx != -1 {
+                        let valStart = eqIdx + 1
+                        let valLen = itemEnd - valStart
+                        let needAnswer = nameKind == .answer
+                        let maybeCarried = depth > 0 && valLen >= 7
+                            && (buf[valStart] == 0x68 || buf[valStart] == 0x25) // "h" or "%"
+                        if needAnswer || maybeCarried {
+                            var hasPercent = false
+                            for k in valStart..<itemEnd where buf[k] == 0x25 { hasPercent = true; break }
+                            let rawVal = String(decoding: buf[valStart..<itemEnd], as: UTF8.self)
+                            let decoded: String
+                            if hasPercent {
+                                guard let unescaped = rawVal.removingPercentEncoding else { return .fallback }
+                                decoded = unescaped
+                            } else {
+                                decoded = rawVal
+                            }
+                            if needAnswer, let host = URL(string: decoded)?.host() {
+                                answers.insert(lowercaseHost(host))
+                            }
+                            if maybeCarried,
+                               decoded.hasPrefix("http://") || decoded.hasPrefix("https://"),
+                               let carried = URL(string: decoded),
+                               let inner = request(in: carried, depth: depth - 1) {
+                                found = true
+                                answers.formUnion(inner)
+                            }
+                        }
+                    }
+                }
+                if itemEnd == qEnd { break }
+                pos = itemEnd + 1
+            }
+            return .resolved(found ? answers : nil)
+        }
+    }
+
+    private enum ParamKind { case other, requestOnly, answer }
+
+    private static func classifyName(_ buf: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> ParamKind {
+        let len = end - start
+        switch len {
+        case 9: return equalsASCII(buf, start: start, "client_id") ? .requestOnly : .other
+        case 11: return equalsASCII(buf, start: start, "SAMLRequest") ? .requestOnly : .other
+        case 12: return equalsASCII(buf, start: start, "redirect_uri") ? .answer : .other
+        case 13: return equalsASCII(buf, start: start, "response_type") ? .requestOnly : .other
+        case 16: return equalsASCII(buf, start: start, "openid.return_to") ? .answer : .other
+        default: return .other
+        }
+    }
+
+    private static func equalsASCII(_ buf: UnsafeBufferPointer<UInt8>, start: Int, _ lit: StaticString) -> Bool {
+        lit.withUTF8Buffer { lbuf in
+            for i in 0..<lbuf.count where buf[start + i] != lbuf[i] { return false }
+            return true
+        }
+    }
+
+    private static func lowercaseHost(_ host: String) -> String {
+        for b in host.utf8 {
+            if (b >= 0x41 && b <= 0x5A) || b >= 0x80 { return host.lowercased() }
+        }
+        return host
+    }
+
+    private static func referenceRequest(in url: URL, depth: Int) -> Set<String>? {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         var found = items.contains { requestNames.contains($0.name) }
         var answers = Set(items.filter { answerNames.contains($0.name) }.compactMap { $0.value.flatMap(URL.init(string:))?.host()?.lowercased() })

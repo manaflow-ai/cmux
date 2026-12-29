@@ -21,8 +21,18 @@ final class FeedbackMessageTextView: NSTextView {
     var onPasteFiles: (([URL]) -> Void)?
     /// Raw clipboard image data (PNG/TIFF) pasted directly from screenshot tools.
     var onPasteImageData: ((FeedbackPastedImage) -> Void)?
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    private var cachedPlaceholderNSString: NSString = ""
+    private var cachedPlaceholderAttrs: (font: NSFont, color: NSColor, attrs: [NSAttributedString.Key: Any])?
+
     /// Drawn in the text's place while the message is empty.
-    var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    var placeholder = "" {
+        didSet {
+            guard placeholder != oldValue else { return }
+            cachedPlaceholderNSString = placeholder as NSString
+            needsDisplay = true
+        }
+    }
     var placeholderColor: NSColor = .placeholderTextColor { didSet { if placeholderColor != oldValue { needsDisplay = true } } }
 
     override func insertTab(_ sender: Any?) { onTab?(false) }
@@ -60,7 +70,7 @@ final class FeedbackMessageTextView: NSTextView {
     static func isSupportedMediaURL(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
         let ext = url.pathExtension.lowercased()
-        if ["mp4", "mov", "m4v", "webm"].contains(ext) { return true }
+        if Self.videoExtensions.contains(ext) { return true }
         guard let type = UTType(filenameExtension: ext), !type.conforms(to: .audio) else { return false }
         return type.conforms(to: .image) || type.conforms(to: .movie)
     }
@@ -77,8 +87,16 @@ final class FeedbackMessageTextView: NSTextView {
         let padding = textContainer?.lineFragmentPadding ?? 0
         let origin = NSPoint(x: textContainerInset.width + padding, y: textContainerInset.height)
         let width = bounds.width - origin.x * 2
-        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? Typography.body, .foregroundColor: placeholderColor]
-        (placeholder as NSString).draw(with: NSRect(x: origin.x, y: origin.y, width: max(width, 1), height: bounds.height),
+        let resolvedFont = font ?? Typography.body
+        let attributes: [NSAttributedString.Key: Any]
+        if let cached = cachedPlaceholderAttrs, cached.font == resolvedFont, cached.color == placeholderColor {
+            attributes = cached.attrs
+        } else {
+            let built: [NSAttributedString.Key: Any] = [.font: resolvedFont, .foregroundColor: placeholderColor]
+            cachedPlaceholderAttrs = (resolvedFont, placeholderColor, built)
+            attributes = built
+        }
+        cachedPlaceholderNSString.draw(with: NSRect(x: origin.x, y: origin.y, width: max(width, 1), height: bounds.height),
                                        options: [.usesLineFragmentOrigin], attributes: attributes)
     }
 }

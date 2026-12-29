@@ -9,6 +9,7 @@ import { useFrameKeys } from "./frameKeys";
 // blank. Dragging across the frame or the filmstrip scrubs through the frames, and Full Screen (F)
 // fills the page with the viewer until Escape or the button again.
 import { hasIntersectionObserver, observeElementIntersection } from "../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import {
   createContext,
   memo,
@@ -57,10 +58,32 @@ function useInView(): [(element: Element | null) => void, boolean] {
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (!element || !hasIntersectionObserver(element)) return;
+    const doc = element.ownerDocument;
+    let latestIntersecting = false;
+    let hasEntry = false;
     // A margin past each edge, so a thumbnail is there by the time a scroll shows it.
-    return observeElementIntersection(element, (entry) => setInView(entry.isIntersecting), {
-      rootMargin: "200px",
-    });
+    // Defer visibility updates while hidden so background tabs skip lazy thumbnail IPC fetches
+    // without unloading already-painted frames on tab switch.
+    const stopIntersection = observeElementIntersection(
+      element,
+      (entry) => {
+        hasEntry = true;
+        latestIntersecting = entry.isIntersecting;
+        if (isPageHidden(doc)) return;
+        setInView(entry.isIntersecting);
+      },
+      {
+        rootMargin: "200px",
+      },
+    );
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !hasEntry) return;
+      setInView(latestIntersecting);
+    }, doc);
+    return () => {
+      stopIntersection();
+      stopVisibility();
+    };
   }, [element]);
   return [setElement, inView];
 }
@@ -104,11 +127,23 @@ function useFrameWindow(frames: readonly ActivityEvent[], index: number, session
       setImages((current) => (current.size === 0 ? current : new Map()));
       return;
     }
-    const ids = new Set(wanted.map((entry) => entry.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < wanted.length; i += 1) ids.add(wanted[i]!.id);
     wantedIDs.current = ids;
     setImages((current) => {
-      const kept = new Map([...current].filter(([id]) => ids.has(id)));
-      return kept.size === current.size ? current : kept;
+      let needsPrune = false;
+      for (const id of current.keys()) {
+        if (!ids.has(id)) {
+          needsPrune = true;
+          break;
+        }
+      }
+      if (!needsPrune) return current;
+      const kept = new Map<string, string>();
+      for (const [id, src] of current) {
+        if (ids.has(id)) kept.set(id, src);
+      }
+      return kept;
     });
     for (const { frame, id } of wanted) {
       if (images.has(id) || pending.current.has(id)) continue;

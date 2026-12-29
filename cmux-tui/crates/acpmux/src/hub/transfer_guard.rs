@@ -729,7 +729,9 @@ impl Hub {
                     format!("policy {policy} does not ask before it acts"),
                 ));
             }
-            if !person::rules_cannot_auto_approve(meta.permission_rules.as_ref()) {
+            if !person::rules_cannot_auto_approve(
+                meta.permission_rules.as_ref().map(crate::store::CompactJson::to_value).as_ref(),
+            ) {
                 return Err(guard_error(
                     "policy",
                     "its permission rules could approve without asking",

@@ -51,45 +51,51 @@ export function CloudPricingSheetPage({ client, strings }: { client: PageClient 
     if (!pricingOn) void client?.call(CloudPricingOps.close, {}).catch(() => undefined);
   }, [pricingOn, client]);
 
+  const lastReportedRef = useRef<{ client: PageClient; height: number } | null>(null);
   useLayoutEffect(() => {
     const doc = cardRef.current?.ownerDocument;
-    let frame = 0;
     let pending = false;
-    const reportSize = () => {
-      frame = 0;
+    const readHeight = (): number | undefined => {
       if (isPageHidden(doc)) {
         pending = true;
-        return;
+        return undefined;
       }
       pending = false;
       const el = cardRef.current;
-      if (!el || !client) return;
+      if (!el || !client) return undefined;
       const height = Math.ceil(el.getBoundingClientRect().height);
-      if (height > 0) void client.call(CloudPricingOps.ready, { height }).catch(() => undefined);
+      if (height <= 0) return undefined;
+      if (lastReportedRef.current?.client === client && lastReportedRef.current.height === height) {
+        return undefined;
+      }
+      return height;
     };
-    const schedule = () => {
-      if (isPageHidden(doc)) {
-        pending = true;
+    const sendHeight = (height: number | undefined) => {
+      if (height === undefined || !client) return;
+      if (lastReportedRef.current?.client === client && lastReportedRef.current.height === height) {
         return;
       }
-      if (!frame) frame = requestAnimationFrame(reportSize);
+      const report = { client, height };
+      lastReportedRef.current = report;
+      void client.call(CloudPricingOps.ready, { height }).catch(() => {
+        if (lastReportedRef.current === report) lastReportedRef.current = null;
+      });
     };
-    schedule();
-    const stopResize = cardRef.current ? observeElementResize(cardRef.current, schedule) : undefined;
+    sendHeight(readHeight());
+    const stopResize = cardRef.current
+      ? observeElementResize(cardRef.current, () => {
+          const height = readHeight();
+          if (height === undefined) return;
+          return () => sendHeight(height);
+        })
+      : undefined;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        if (frame) {
-          cancelAnimationFrame(frame);
-          frame = 0;
-          pending = true;
-        }
-      } else if (pending) {
+      if (!hidden && pending) {
         pending = false;
-        schedule();
+        sendHeight(readHeight());
       }
     }, doc);
     return () => {
-      if (frame) cancelAnimationFrame(frame);
       stopResize?.();
       stopVisibility();
     };

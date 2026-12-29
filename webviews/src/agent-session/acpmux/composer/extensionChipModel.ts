@@ -16,6 +16,8 @@ export type ExtensionChip = {
 };
 
 const NONE: readonly ExtensionChip[] = [];
+const TRAILING_WS_RE = /\s$/;
+const LEADING_WS_RE = /^\s/;
 
 /// The chips in an `apps.composer.list` reply; an entry with no id, label or insert text is dropped,
 /// as is a second one of the same app and id.
@@ -33,14 +35,15 @@ export function extensionChipsFrom(reply: unknown): ExtensionChip[] {
     const key = `${appId}\u0000${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({
+    const chip: ExtensionChip = {
       app: appId,
       extension: typeof extension === "string" ? extension : "",
       id,
       label,
-      ...(typeof detail === "string" && detail && { detail }),
       insert,
-    });
+    };
+    if (typeof detail === "string" && detail) chip.detail = detail;
+    out.push(chip);
   }
   return out;
 }
@@ -51,8 +54,8 @@ export function withChipText(text: string, caret: number, insert: string): { tex
   const at = Math.max(0, Math.min(caret, text.length));
   const before = text.slice(0, at);
   const after = text.slice(at);
-  const lead = before && !/\s$/.test(before) ? " " : "";
-  const trail = after && !/^\s/.test(after) ? " " : "";
+  const lead = before && !TRAILING_WS_RE.test(before) ? " " : "";
+  const trail = after && !LEADING_WS_RE.test(after) ? " " : "";
   const written = lead + insert + trail;
   return { text: before + written + after, caret: at + lead.length + insert.length + trail.length };
 }

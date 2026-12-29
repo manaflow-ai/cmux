@@ -1,6 +1,4 @@
-import CmuxNextDaemon
-import CmuxNextSettings
-import CmuxNextCompat; import Foundation
+import CmuxNextCompat; import CmuxNextDaemon; import CmuxNextSettings; import Foundation
 
 /// The page's JSON (CmuxNextSettings) and the daemon's wire JSON (CmuxNextDaemon) are two types.
 private typealias PageJSON = CmuxNextSettings.JSONValue
@@ -19,12 +17,8 @@ final class IconPickerPrefsStore {
     /// Nil in tests: the document then lives in memory only.
     private weak var services: AppServices?
     private(set) var document: CmuxNextSettings.JSONValue = .null
-    private var revision: UInt64?
-    private var loaded = false
-
-    init(services: AppServices?) {
-        self.services = services
-    }
+    private var revision: UInt64?; private var loaded = false
+    init(services: AppServices?) { self.services = services }
 
     /// Loads the document once (the first picker open); later opens use the copy in memory.
     func load() {
@@ -67,16 +61,33 @@ final class IconPickerPrefsStore {
 }
 
 extension IconPickerPrefsStore {
-    fileprivate nonisolated static func wire(_ value: PageJSON) -> WireJSON? {
-        guard JSONSerialization.isValidJSONObject(value.foundationObject),
-              let data = try? JSONSerialization.data(withJSONObject: value.foundationObject) else { return nil }
-        return try? JSONCoders.decode(WireJSON.self, from: data)
+    nonisolated static func wire(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue? {
+        switch value { case .array, .object: convertToWire(value); default: nil }
     }
-
-    fileprivate nonisolated static func page(_ value: WireJSON) -> PageJSON? {
-        guard let data = try? JSONCoders.encode(value),
-              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
-        return PageJSON(foundation: object)
+    nonisolated static func page(_ value: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue? { convertToPage(value) }
+    private nonisolated static func convertToWire(_ value: PageJSON) -> WireJSON? {
+        switch value {
+        case .null: return .null; case .bool(let b): return .bool(b)
+        case .number(let n): return n.isFinite ? .number(n) : nil; case .string(let s): return .string(s)
+        case .array(let items):
+            var out: [WireJSON] = []; out.reserveCapacity(items.count)
+            for item in items { guard let c = convertToWire(item) else { return nil }; out.append(c) }; return .array(out)
+        case .object(let members):
+            var out = [String: WireJSON](minimumCapacity: members.count)
+            for (k, v) in members { guard let c = convertToWire(v) else { return nil }; out[k] = c }; return .object(out)
+        }
+    }
+    private nonisolated static func convertToPage(_ value: WireJSON) -> PageJSON? {
+        switch value {
+        case .null: return .null; case .bool(let b): return .bool(b)
+        case .number(let n): return n.isFinite ? .number(n) : nil; case .string(let s): return .string(s)
+        case .array(let items):
+            var out: [PageJSON] = []; out.reserveCapacity(items.count)
+            for item in items { guard let c = convertToPage(item) else { return nil }; out.append(c) }; return .array(out)
+        case .object(let members):
+            var out = [String: PageJSON](minimumCapacity: members.count)
+            for (k, v) in members { guard let c = convertToPage(v) else { return nil }; out[k] = c }; return .object(out)
+        }
     }
 }
 
@@ -87,20 +98,32 @@ nonisolated enum IconPickerPrefs {
     /// mode (`symbolMode`, kept when only theirs has it). At most 36 recents
     /// (the page's MAX_RECENTS), most recent first.
     static func merge(_ theirs: CmuxNextSettings.JSONValue, _ ours: CmuxNextSettings.JSONValue) -> CmuxNextSettings.JSONValue {
-        var byKey: [String: (count: Double, last: Double)] = [:]
-        let entries: [CmuxNextSettings.JSONValue] = (theirs["recents"]?.arrayValue ?? []) + (ours["recents"]?.arrayValue ?? [])
-        for entry in entries {
-            guard let key = entry["key"]?.stringValue, let count = entry["count"]?.doubleValue, let last = entry["last"]?.doubleValue
-            else { continue }
-            let old = byKey[key]
-            byKey[key] = (max(old?.count ?? 0, count), max(old?.last ?? 0, last))
+        let a = theirs["recents"]?.arrayValue ?? [], b = ours["recents"]?.arrayValue ?? []
+        var byKey = [String: (count: Double, last: Double)](minimumCapacity: a.count + b.count)
+        func ingest(_ list: [CmuxNextSettings.JSONValue]) {
+            for entry in list {
+                guard case .object(let m) = entry, case .string(let k)? = m["key"], case .number(let c)? = m["count"], case .number(let l)? = m["last"] else { continue }
+                if let old = byKey[k] { byKey[k] = (max(old.count, c), max(old.last, l)) } else { byKey[k] = (max(0, c), max(0, l)) }
+            }
         }
-        let sorted = byKey.sorted { $0.value.last > $1.value.last || ($0.value.last == $1.value.last && $0.key < $1.key) }
-        let recents: [CmuxNextSettings.JSONValue] = sorted.prefix(36).map { key, value in
-            .object(["key": .string(key), "count": .number(value.count), "last": .number(value.last)])
+        ingest(a); ingest(b)
+        var top: [(key: String, count: Double, last: Double)] = []
+        top.reserveCapacity(min(byKey.count, 36))
+        for (k, v) in byKey {
+            let item = (key: k, count: v.count, last: v.last)
+            if top.count == 36 {
+                let w = top[35]
+                guard item.last > w.last || (item.last == w.last && item.key < w.key) else { continue }
+                top.removeLast()
+            }
+            var idx = top.count
+            while idx > 0, (item.last > top[idx - 1].last || (item.last == top[idx - 1].last && item.key < top[idx - 1].key)) { idx -= 1 }
+            top.insert(item, at: idx)
         }
-        let tone: CmuxNextSettings.JSONValue = ours["tone"] ?? theirs["tone"] ?? .number(0)
-        var merged: [String: CmuxNextSettings.JSONValue] = ["tone": tone, "recents": .array(recents)]
+        var recents: [CmuxNextSettings.JSONValue] = []; recents.reserveCapacity(top.count)
+        for item in top { recents.append(.object(["key": .string(item.key), "count": .number(item.count), "last": .number(item.last)])) }
+        var merged = [String: CmuxNextSettings.JSONValue](minimumCapacity: 3)
+        merged["tone"] = ours["tone"] ?? theirs["tone"] ?? .number(0); merged["recents"] = .array(recents)
         if let mode = ours["symbolMode"] ?? theirs["symbolMode"] { merged["symbolMode"] = mode }
         return .object(merged)
     }

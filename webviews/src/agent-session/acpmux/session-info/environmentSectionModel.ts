@@ -42,9 +42,8 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
   cloud: "composer.cloud",
 };
 
-/// Whether Session Info's machine row offers moving the chat (Move to Cloud, Move to Local, connected machines,
-/// and AutoCloud choices) whenever the host offers at least one move target or choice. Chats with no available moves
-/// keep a plain static row naming the machine and where it runs (This Mac, SSH or Cloud).
+/// Whether Session Info's machine row offers moving the chat (1-click bidirectional Move to Cloud / Move to Local).
+/// On by default: the top-right machine row opens the machine dropdown directly from Session Info.
 export const SESSION_INFO_MACHINE_MOVES: boolean = true;
 
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved

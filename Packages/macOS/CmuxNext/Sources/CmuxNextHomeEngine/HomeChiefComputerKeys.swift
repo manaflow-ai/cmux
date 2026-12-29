@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import AppKit
 
 /// A key press on the Chief's screen, as the computer's input (`HomeChiefComputerInput`): text the
@@ -13,15 +14,7 @@ enum HomeChiefComputerKeys {
     ]
 
     /// Punctuation keys by the character they type, as keysym names.
-    static let punctuation: [Character: String] = [
-        "-": "minus", "=": "equal", ",": "comma", ".": "period", "/": "slash", ";": "semicolon",
-        "'": "apostrophe", "[": "bracketleft", "]": "bracketright", "\\": "backslash", "`": "grave", " ": "space",
-        // What Shift makes of a key (`charactersIgnoringModifiers` keeps Shift): ctrl+shift+question.
-        "!": "exclam", "@": "at", "#": "numbersign", "$": "dollar", "%": "percent", "^": "asciicircum",
-        "&": "ampersand", "*": "asterisk", "(": "parenleft", ")": "parenright", "_": "underscore", "+": "plus",
-        "{": "braceleft", "}": "braceright", "|": "bar", ":": "colon", "\"": "quotedbl", "<": "less",
-        ">": "greater", "?": "question", "~": "asciitilde",
-    ]
+    static let punctuation: [Character: String] = HomeChiefComputerRoute.punctuation
 
     /// The input for one key press; nil for a key the computer has no name for (a bare modifier).
     /// - Parameters:

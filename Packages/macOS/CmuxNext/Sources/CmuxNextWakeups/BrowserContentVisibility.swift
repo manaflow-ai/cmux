@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import AppKit
 
 /// Whether a page is actually on screen where its pane expects it, read

@@ -1,4 +1,5 @@
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
 import { DENSITY_BODY_POINTS } from "../../../ui/textSize";
@@ -53,7 +54,14 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
     if (disabled) setPress(null);
     const reset = () => setPress(null);
     window.addEventListener("blur", reset);
-    return () => window.removeEventListener("blur", reset);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) reset();
+    }, document);
+    if (isPageHidden(document)) reset();
+    return () => {
+      window.removeEventListener("blur", reset);
+      stopVisibility();
+    };
   }, [disabled]);
 
   const release = (source: number | string, end: number) => {
@@ -70,9 +78,14 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
       disabled={disabled}
       aria-description="Hold for a moment, then release to review the switch. You can cancel before cmux quits."
       onPointerDown={(e) => {
+        if (isPageHidden(e.currentTarget.ownerDocument)) return;
         if (e.button === 0 && e.isPrimary && !e.ctrlKey) setPress({ source: e.pointerId, start: e.timeStamp });
       }}
       onPointerUp={(e) => {
+        if (isPageHidden(e.currentTarget.ownerDocument)) {
+          cancel();
+          return;
+        }
         // Touch and pen can still send pointerup here after sliding outside the button.
         const rect = e.currentTarget.getBoundingClientRect();
         if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {

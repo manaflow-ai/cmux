@@ -86,7 +86,14 @@ final class SpaceComposerButton: NSView {
             setAccessibilityEnabled(isEnabled)
         }
     }
-    private let label = ChromeLabel(labelWithString: "")
+    let label = ChromeLabel(labelWithString: "")
+    private struct LabelMetricsKey: Equatable {
+        let fontSize: CGFloat
+        let weight: NSFont.Weight
+    }
+    private var lastLabelMetricsKey: LabelMetricsKey?
+    private var cachedLabelHeight: CGFloat = 0
+    private var lastLabelBounds: CGRect?
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
@@ -115,9 +122,17 @@ final class SpaceComposerButton: NSView {
 
     override func layout() {
         super.layout()
-        label.font = .systemFont(ofSize: TypeScale.body, weight: style == .primary ? TypeScale.emphasis : .regular)
-        let h = ceil(label.intrinsicContentSize.height)
-        label.frame = NSRect(x: 0, y: ((bounds.height - h) / 2).rounded(), width: bounds.width, height: h)
+        let weight: NSFont.Weight = style == .primary ? TypeScale.emphasis : .regular
+        let metricsKey = LabelMetricsKey(fontSize: TypeScale.body, weight: weight)
+        if lastLabelMetricsKey != metricsKey {
+            label.font = .systemFont(ofSize: TypeScale.body, weight: weight)
+            cachedLabelHeight = ceil(label.intrinsicContentSize.height)
+            lastLabelMetricsKey = metricsKey
+            lastLabelBounds = nil
+        }
+        guard lastLabelBounds != bounds else { return }
+        label.frame = NSRect(x: 0, y: ((bounds.height - cachedLabelHeight) / 2).rounded(), width: bounds.width, height: cachedLabelHeight)
+        lastLabelBounds = bounds
     }
 
     override func updateLayer() {
@@ -168,9 +183,16 @@ final class SpaceComposerButton: NSView {
 final class SpaceComposerArt: NSView {
     var color: GroupColor? { didSet { if color != oldValue { needsDisplay = true } } }
     private let cards = (0..<3).map { _ in CALayer() }
-    private let glyph = CAShapeLayer()
+    let glyph = CAShapeLayer()
     static let size = CGSize(width: 76, height: 50)
     private static let card = CGSize(width: 30, height: 40)
+    private static let plusPath: CGPath = {
+        let plus = CGMutablePath(), c = CGPoint(x: card.width / 2, y: card.height / 2), arm: CGFloat = 5
+        plus.move(to: CGPoint(x: c.x - arm, y: c.y)); plus.addLine(to: CGPoint(x: c.x + arm, y: c.y))
+        plus.move(to: CGPoint(x: c.x, y: c.y - arm)); plus.addLine(to: CGPoint(x: c.x, y: c.y + arm))
+        return plus
+    }()
+    private var lastLayoutBounds: CGRect?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -196,6 +218,7 @@ final class SpaceComposerArt: NSView {
 
     override func layout() {
         super.layout()
+        guard lastLayoutBounds != bounds || glyph.path == nil else { return }
         let size = Self.card, mid = CGPoint(x: bounds.midX, y: bounds.midY + 3)
         // The outer cards lean out from the middle one's foot, as a hand of cards fans.
         let fan: [(dx: CGFloat, angle: CGFloat)] = [(-17, -0.26), (0, 0), (17, 0.26)]
@@ -207,12 +230,10 @@ final class SpaceComposerArt: NSView {
             card.setAffineTransform(CGAffineTransform(rotationAngle: spec.angle))
         }
         cards[1].zPosition = 1
-        let plus = CGMutablePath(), c = CGPoint(x: size.width / 2, y: size.height / 2), arm: CGFloat = 5
-        plus.move(to: CGPoint(x: c.x - arm, y: c.y)); plus.addLine(to: CGPoint(x: c.x + arm, y: c.y))
-        plus.move(to: CGPoint(x: c.x, y: c.y - arm)); plus.addLine(to: CGPoint(x: c.x, y: c.y + arm))
         glyph.frame = cards[1].bounds
-        glyph.path = plus
+        if glyph.path !== Self.plusPath { glyph.path = Self.plusPath }
         CATransaction.commit()
+        lastLayoutBounds = bounds
     }
 
     override func updateLayer() {

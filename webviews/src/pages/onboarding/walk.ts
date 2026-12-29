@@ -79,11 +79,17 @@ const SHIPPED: WalkValues = {
   [P.rowDirectory]: false,
 };
 
+const WALK_PATH_VALUES: readonly string[] = Object.values(P);
+const RESTORE_PATHS: readonly string[] = WALK_PATH_VALUES.filter((path) => path !== P.template);
+
 /** The step's settings now, by dotted path: its own choices and the host's `walk` values. */
 export function walkValues(choices: MakeItYoursState): WalkValues {
   const walk = (choices.walk ?? {}) as WalkValues;
   const values: WalkValues = {};
-  for (const path of Object.values(P)) values[path] = walk[path] ?? null;
+  for (let i = 0; i < WALK_PATH_VALUES.length; i += 1) {
+    const path = WALK_PATH_VALUES[i]!;
+    values[path] = walk[path] ?? null;
+  }
   values[P.template] = choices.workStyle === "terminal" ? "terminal" : null;
   values[P.density] = choices.density;
   values[P.background] = choices.background;
@@ -100,11 +106,14 @@ function resolve(opened: WalkValues, path: string, target: WalkValue): WalkValue
   return effective(opened, path) === (target ?? SHIPPED[path] ?? null) ? (opened[path] ?? null) : target;
 }
 
-/** The writes that take `current` to `targets`, dropping the ones already true. */
-function diff(targets: WalkValues, current: WalkValues): WalkWrite[] {
-  return Object.entries(targets)
-    .filter(([path, value]) => effective(current, path) !== (value ?? SHIPPED[path] ?? null))
-    .map(([path, value]) => ({ path, value }));
+function pushIfChanged(out: WalkWrite[], current: WalkValues, path: string, value: WalkValue): void {
+  if (effective(current, path) !== (value ?? SHIPPED[path] ?? null)) {
+    out.push({ path, value });
+  }
+}
+
+function singleWrite(current: WalkValues, path: string, value: WalkValue): WalkWrite[] {
+  return effective(current, path) !== (value ?? SHIPPED[path] ?? null) ? [{ path, value }] : [];
 }
 
 // MARK: Look bundles
@@ -196,55 +205,82 @@ export const LOOK_BUNDLES: readonly WalkBundleDef[] = [
 /** Every path some bundle sets. */
 const BUNDLE_PATHS = [...new Set(LOOK_BUNDLES.flatMap((bundle) => Object.keys(bundle.sets)))];
 
-function bundleTargets(bundle: WalkBundleDef, opened: WalkValues): WalkValues {
-  return Object.fromEntries(
-    BUNDLE_PATHS.map((path) => [
-      path,
-      path in bundle.sets ? resolve(opened, path, bundle.sets[path]!) : (opened[path] ?? null),
-    ]),
-  );
+function bundleTargetFor(bundle: WalkBundleDef, opened: WalkValues, path: string): WalkValue {
+  return Object.hasOwn(bundle.sets, path) ? resolve(opened, path, bundle.sets[path]!) : (opened[path] ?? null);
 }
 
 /** The one write that makes `bundle` the look. */
 export function bundleWrites(bundle: WalkBundleDef, opened: WalkValues, current: WalkValues): WalkWrite[] {
-  return diff(bundleTargets(bundle, opened), current);
+  const out: WalkWrite[] = [];
+  for (let i = 0; i < BUNDLE_PATHS.length; i += 1) {
+    const path = BUNDLE_PATHS[i]!;
+    pushIfChanged(out, current, path, bundleTargetFor(bundle, opened, path));
+  }
+  return out;
 }
 
 /** The bundle the settings show now (House when nothing changed); null once a row was changed past one. */
 export function pickedBundle(opened: WalkValues, current: WalkValues): WalkBundleId | null {
-  return LOOK_BUNDLES.find((bundle) => bundleWrites(bundle, opened, current).length === 0)?.id ?? null;
+  for (let i = 0; i < LOOK_BUNDLES.length; i += 1) {
+    const bundle = LOOK_BUNDLES[i]!;
+    let matches = true;
+    for (let j = 0; j < BUNDLE_PATHS.length; j += 1) {
+      const path = BUNDLE_PATHS[j]!;
+      const target = bundleTargetFor(bundle, opened, path);
+      if (effective(current, path) !== (target ?? SHIPPED[path] ?? null)) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return bundle.id;
+  }
+  return null;
 }
 
 // MARK: Tidy (a bundle that stacks on any look; off by default)
 
 const TIDY: WalkValues = { [P.archive]: "7d", [P.autoArchive]: "suggest", [P.settle]: true };
+const TIDY_PATHS: readonly string[] = Object.keys(TIDY);
 
 export function tidyOn(current: WalkValues): boolean {
-  return diff(TIDY, current).length === 0;
+  for (let i = 0; i < TIDY_PATHS.length; i += 1) {
+    const path = TIDY_PATHS[i]!;
+    if (effective(current, path) !== (TIDY[path] ?? SHIPPED[path] ?? null)) return false;
+  }
+  return true;
 }
 
 /** On: the three tidy settings. Off: what was set at open (the shipped values when that was tidy too). */
 export function tidyWrites(on: boolean, opened: WalkValues, current: WalkValues): WalkWrite[] {
-  if (on) return diff(TIDY, current);
+  const out: WalkWrite[] = [];
+  if (on) {
+    for (let i = 0; i < TIDY_PATHS.length; i += 1) {
+      const path = TIDY_PATHS[i]!;
+      pushIfChanged(out, current, path, TIDY[path]!);
+    }
+    return out;
+  }
   const openedTidy = tidyOn(opened);
-  return diff(
-    Object.fromEntries(Object.keys(TIDY).map((path) => [path, openedTidy ? null : (opened[path] ?? null)])),
-    current,
-  );
+  for (let i = 0; i < TIDY_PATHS.length; i += 1) {
+    const path = TIDY_PATHS[i]!;
+    pushIfChanged(out, current, path, openedTidy ? null : (opened[path] ?? null));
+  }
+  return out;
 }
 
 // MARK: Trust: the agents' permission
 
 export type WalkPermission = "ask" | "standard" | "fullAccess";
 export const PERMISSIONS: readonly WalkPermission[] = ["ask", "standard", "fullAccess"];
+const PERMISSION_SET: ReadonlySet<WalkValue> = new Set(PERMISSIONS);
 
 export function permission(current: WalkValues): WalkPermission {
   const value = effective(current, P.permission);
-  return PERMISSIONS.includes(value as WalkPermission) ? (value as WalkPermission) : "fullAccess";
+  return PERMISSION_SET.has(value) ? (value as WalkPermission) : "fullAccess";
 }
 
 export function permissionWrites(value: WalkPermission, opened: WalkValues, current: WalkValues): WalkWrite[] {
-  return diff({ [P.permission]: resolve(opened, P.permission, value) }, current);
+  return singleWrite(current, P.permission, resolve(opened, P.permission, value));
 }
 
 // MARK: Trust: Computer Use (cmux#56827)
@@ -258,14 +294,15 @@ export const COMPUTER_USE_MODES: readonly WalkComputerUse[] = [
   "lookOnly",
   "off",
 ];
+const COMPUTER_USE_SET: ReadonlySet<WalkValue> = new Set(COMPUTER_USE_MODES);
 
 export function computerUse(current: WalkValues): WalkComputerUse {
   const value = effective(current, P.computerUse);
-  return COMPUTER_USE_MODES.includes(value as WalkComputerUse) ? (value as WalkComputerUse) : "fullAccess";
+  return COMPUTER_USE_SET.has(value) ? (value as WalkComputerUse) : "fullAccess";
 }
 
 export function computerUseWrites(value: WalkComputerUse, opened: WalkValues, current: WalkValues): WalkWrite[] {
-  return diff({ [P.computerUse]: resolve(opened, P.computerUse, value) }, current);
+  return singleWrite(current, P.computerUse, resolve(opened, P.computerUse, value));
 }
 
 // MARK: Noise: the chime when an agent finishes (cmux#56827), a switch of its own
@@ -277,7 +314,7 @@ export function finishSoundOn(current: WalkValues): boolean {
 /** On writes true; off puts back the opening value (unset when that was on too). */
 export function finishSoundWrites(on: boolean, opened: WalkValues, current: WalkValues): WalkWrite[] {
   const target = on ? true : finishSoundOn(opened) ? null : (opened[P.finishSound] ?? null);
-  return diff({ [P.finishSound]: target }, current);
+  return singleWrite(current, P.finishSound, target);
 }
 
 // MARK: Noise: banners and sound as one three-way row
@@ -293,15 +330,14 @@ export function noise(current: WalkValues): WalkNoise {
 /** Banners keep the opening banner rule (the shipped one when it was off); sound keeps the opening
  * sound (the shipped one when it was none). */
 export function noiseWrites(value: WalkNoise, opened: WalkValues, current: WalkValues): WalkWrite[] {
-  const desktop = effective(opened, P.desktop) === "never" ? null : (opened[P.desktop] ?? null);
-  const sound = effective(opened, P.sound) === "none" ? null : (opened[P.sound] ?? null);
-  const targets: WalkValues =
-    value === "quiet"
-      ? { [P.desktop]: "never", [P.sound]: "none" }
-      : value === "banners"
-        ? { [P.desktop]: desktop, [P.sound]: "none" }
-        : { [P.desktop]: desktop, [P.sound]: sound };
-  return diff(targets, current);
+  const desktop =
+    value === "quiet" ? "never" : effective(opened, P.desktop) === "never" ? null : (opened[P.desktop] ?? null);
+  const sound =
+    value === "bannersSound" ? (effective(opened, P.sound) === "none" ? null : (opened[P.sound] ?? null)) : "none";
+  const out: WalkWrite[] = [];
+  pushIfChanged(out, current, P.desktop, desktop);
+  pushIfChanged(out, current, P.sound, sound);
+  return out;
 }
 
 // MARK: Chat feel: how a sent prompt arrives (design: "Send pop (chat feel)")
@@ -318,10 +354,10 @@ export function chatFeel(current: WalkValues): WalkChatFeel {
 
 export function chatFeelWrites(value: WalkChatFeel, opened: WalkValues, current: WalkValues): WalkWrite[] {
   const pop = value === "top" ? (opened[P.sendPop] ?? null) : resolve(opened, P.sendPop, value === "pop");
-  return diff(
-    { [P.sendPop]: pop, [P.sendScrollsToTop]: resolve(opened, P.sendScrollsToTop, value === "top") },
-    current,
-  );
+  const out: WalkWrite[] = [];
+  pushIfChanged(out, current, P.sendPop, pop);
+  pushIfChanged(out, current, P.sendScrollsToTop, resolve(opened, P.sendScrollsToTop, value === "top"));
+  return out;
 }
 
 // MARK: The screens
@@ -348,14 +384,11 @@ export function restoreWrites(
   target: WalkValues,
   current: WalkValues,
 ): { workStyle: "gui" | "terminal" | null; writes: WalkWrite[] } {
-  const writes = diff(
-    Object.fromEntries(
-      Object.values(P)
-        .filter((path) => path !== P.template)
-        .map((path) => [path, target[path] ?? null]),
-    ),
-    current,
-  );
+  const writes: WalkWrite[] = [];
+  for (let i = 0; i < RESTORE_PATHS.length; i += 1) {
+    const path = RESTORE_PATHS[i]!;
+    pushIfChanged(writes, current, path, target[path] ?? null);
+  }
   const workStyle =
     effective(target, P.template) === effective(current, P.template)
       ? null

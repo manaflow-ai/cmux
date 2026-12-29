@@ -36,8 +36,8 @@ pub(in crate::git_seed) fn fill_after(done: usize, total: usize) -> u8 {
     if total == 0 {
         return 99;
     }
-    let share = done.min(total) * 89 / total;
-    10 + u8::try_from(share).unwrap_or(89)
+    let share = done.min(total).saturating_mul(89).checked_div(total).unwrap_or(89);
+    10_u8.saturating_add(u8::try_from(share).unwrap_or(89))
 }
 
 /// The head's non-cone patterns: the root's files, then each subpath folder's own files
@@ -191,7 +191,7 @@ pub(in crate::git_seed) fn download_missing_counted(
             base.iter().copied().chain(chunk.iter().map(String::as_str)).collect();
         let landed = git.quiet(Some(folder), credential, &args).is_ok();
         if landed {
-            chunk_done(at + 1, total);
+            chunk_done(at.saturating_add(1), total);
         }
         landed
     })

@@ -11,8 +11,20 @@ import type { ChiefViewProps } from "../registry";
 import type { FleetMachine } from "../types";
 import { formatDate, intl } from "../../../ui/intl";
 
+const PERCENT_OPTIONS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+const LOAD_OPTIONS: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+const UPDATED_TIME_OPTIONS: Intl.DateTimeFormatOptions = { timeStyle: "medium" };
+
+async function saveFleetUrl(onSave: (url: string) => Promise<boolean>, url: string): Promise<boolean> {
+  try {
+    return await onSave(url);
+  } catch {
+    return false;
+  }
+}
+
 const percent = (value: number | null | undefined, language: string) =>
-  value == null ? "–" : intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
+  value == null ? "–" : intl.NumberFormat(language, PERCENT_OPTIONS).format(value / 100);
 
 function shortHost(host: string): string {
   const lower = host.toLocaleLowerCase();
@@ -77,7 +89,7 @@ export function FleetView({ data, strings, placement, onSetFleetURL }: ChiefView
           <p className="cv-caption">
             {strings.format(
               "chiefViews.fleet.updated",
-              formatDate(Date.parse(reply.updated), strings.language, { timeStyle: "medium" }),
+              formatDate(Date.parse(reply.updated), strings.language, UPDATED_TIME_OPTIONS),
             )}
           </p>
         )}
@@ -165,7 +177,7 @@ function MachineCells({
   compact: boolean;
   language: string;
 }) {
-  const number = intl.NumberFormat(language, { maximumFractionDigits: 1 });
+  const number = intl.NumberFormat(language, LOAD_OPTIONS);
   return (
     <>
       <td>
@@ -207,21 +219,20 @@ function FleetSetup({
     };
   }, []);
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!url.trim() || busy || savingRef.current) return;
     savingRef.current = true;
     const attempt = ++attemptRef.current;
     setBusy(true);
-    try {
-      const ok = await onSave(url);
-      if (mountedRef.current && attempt === attemptRef.current) setRefused(!ok);
-    } catch {
-      if (mountedRef.current && attempt === attemptRef.current) setRefused(true);
-    } finally {
-      savingRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
+    void saveFleetUrl(onSave, url)
+      .then((ok) => {
+        if (mountedRef.current && attempt === attemptRef.current) setRefused(!ok);
+      })
+      .finally(() => {
+        savingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   return (
     <form className="cv-setup" onSubmit={submit}>

@@ -2,7 +2,12 @@
 
 use crate::shortcut::{self, Stroke};
 use crate::text::Query;
-use crate::text::{collapsed_lower, is_lu, js_string_cmp, js_trim, js_trim_end};
+#[cfg(test)]
+use crate::text::js_string_cmp;
+use crate::text::{collapsed_lower, is_lu, js_trim};
+
+#[path = "rank_frecency.rs"]
+mod frecency;
 use crate::tier::{
     self, DEMOTION, Field, MAXIMUM_QUALITY, TIER_SCALE, entry_tier, highlights_for, match_quality,
     match_tier, title_is,
@@ -10,19 +15,11 @@ use crate::tier::{
 use crate::{
     Entry, Frecency, RankAnswer, RankRequest, RankedRow, RankedSection, TYPO_PASS_THRESHOLD,
 };
+use frecency::{frecency_boost, frecency_score, lift_candidates, top_frecency_keys};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Below every enabled row of any tier.
 const DISABLED_PENALTY: i64 = 100_000;
-const MAXIMUM_BOOST: i64 = 60;
-const DEFAULT_HALF_LIFE: f64 = 3.0 * 24.0 * 60.0 * 60.0;
-/// A row picked at least this often (decayed) for the query's longest known start lifts,
-const LIFT_PICKS: f64 = 2.0;
-/// or the latest pick for that start while at least this much of it is left.
-const LIFT_LATEST_PICK: f64 = 0.5;
-/// Learned picks are kept for query starts of at most this many characters (the daemon's bound).
-const PICK_PREFIX_CHARS: usize = 8;
-const DEFAULT_PICK_HALF_LIFE: f64 = 7.0 * 24.0 * 60.0 * 60.0;
 /// Suggested rows the empty query shows at most.
 const SUGGESTION_LIMIT: usize = 5;
 
@@ -272,7 +269,7 @@ pub(crate) struct Narrowing {
 
 /// Merges two sorted lists of rows, each row once.
 fn merged(a: &[usize], b: &[usize]) -> Vec<usize> {
-    let mut rows = Vec::with_capacity(a.len() + b.len());
+    let mut rows = Vec::with_capacity(a.len().saturating_add(b.len()));
     let (mut a, mut b) = (a.iter().copied().peekable(), b.iter().copied().peekable());
     loop {
         let next = match (a.peek().copied(), b.peek().copied()) {
@@ -335,90 +332,6 @@ fn names_handle(handles: &[String], query: &str) -> bool {
 
 fn row(index: usize) -> RankedRow {
     RankedRow { index, score: 0, highlights: Vec::new() }
-}
-
-fn frecency_score(store: Option<&Frecency>, key: Option<&str>, now: f64) -> f64 {
-    let (Some(store), Some(key)) = (store, key.filter(|key| !key.is_empty())) else { return 0.0 };
-    let Some(entry) = store.entries.as_ref().and_then(|entries| entries.get(key)) else {
-        return 0.0;
-    };
-    decayed_frecency(entry, now, store.half_life.unwrap_or(DEFAULT_HALF_LIFE))
-}
-
-fn decayed_frecency(entry: &crate::FrecencyEntry, now: f64, half_life: f64) -> f64 {
-    let elapsed = (now - entry.last_used).max(0.0);
-    entry.score * 2f64.powf(-elapsed / half_life)
-}
-
-fn frecency_boost(store: Option<&Frecency>, key: Option<&str>, now: f64) -> i64 {
-    let score = frecency_score(store, key, now);
-    if score <= 0.01 {
-        return 0;
-    }
-    MAXIMUM_BOOST.min((18.0 * (1.0 + score).log2()).round() as i64)
-}
-
-fn top_frecency_keys(store: Option<&Frecency>, limit: usize, now: f64) -> Vec<String> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let Some(store) = store else { return Vec::new() };
-    let Some(entries) = store.entries.as_ref() else { return Vec::new() };
-    let half_life = store.half_life.unwrap_or(DEFAULT_HALF_LIFE);
-    let mut scored: Vec<(&String, f64)> = entries
-        .iter()
-        .filter(|(key, _)| !key.is_empty())
-        .map(|(key, entry)| (key, decayed_frecency(entry, now, half_life)))
-        .filter(|(_, score)| *score >= 0.05)
-        .collect();
-    let order = |a: &(&String, f64), b: &(&String, f64)| {
-        b.1.partial_cmp(&a.1)
-            .filter(|order| order.is_ne())
-            .unwrap_or_else(|| js_string_cmp(a.0, b.0))
-    };
-    // The score filter excludes NaN, and distinct keys have a unique UTF-16 order.
-    // Select the same prefix as a full sort, then sort only the retained keys.
-    if scored.len() > limit {
-        scored.select_nth_unstable_by(limit, order);
-        scored.truncate(limit);
-    }
-    scored.sort_unstable_by(order);
-    scored.into_iter().map(|(key, _)| key.clone()).collect()
-}
-
-/// The rows that may lift for `raw`, strongest first.
-fn lift_candidates(store: Option<&Frecency>, raw: &str, now: f64) -> Vec<String> {
-    let Some(picks) =
-        store.and_then(|store| store.picks.as_ref()).filter(|picks| !picks.is_empty())
-    else {
-        return Vec::new();
-    };
-    let chars: Vec<char> = collapsed_lower(raw).chars().collect();
-    let half_life = store.and_then(|store| store.pick_half_life).unwrap_or(DEFAULT_PICK_HALF_LIFE);
-    for length in (1..=chars.len().min(PICK_PREFIX_CHARS)).rev() {
-        let start: String = chars[..length].iter().collect();
-        let prefix = js_trim_end(&start);
-        let mut rows: Vec<(&crate::LearnedPick, f64)> = picks
-            .iter()
-            .filter(|pick| pick.prefix == prefix)
-            .map(|pick| {
-                (pick, pick.score * 2f64.powf(-(now - pick.last_used).max(0.0) / half_life))
-            })
-            .collect();
-        if rows.is_empty() {
-            continue;
-        }
-        rows.retain(|(pick, score)| {
-            *score >= LIFT_PICKS || (pick.last && *score >= LIFT_LATEST_PICK)
-        });
-        rows.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .filter(|order| order.is_ne())
-                .unwrap_or_else(|| js_string_cmp(&a.0.key, &b.0.key))
-        });
-        return rows.into_iter().map(|(pick, _)| pick.key.clone()).collect();
-    }
-    Vec::new()
 }
 
 fn section_order(sections: &mut [i64], orders: &[i64]) {
@@ -558,9 +471,9 @@ pub(crate) fn rank_empty(
         .collect();
     suggested.sort_by(|a, b| a.1.suggested_rank.cmp(&b.1.suggested_rank).then(a.0.cmp(&b.0)));
     suggested.truncate(SUGGESTION_LIMIT);
-    if shows_recent && !suggested.is_empty() {
+    if shows_recent && let Some((_, first)) = suggested.first() {
         sections.push(RankedSection {
-            section_index: suggested[0].1.suggested_section_index,
+            section_index: first.suggested_section_index,
             rows: suggested.iter().map(|(index, _)| row(*index)).collect(),
         });
         recent.extend(suggested.iter().map(|(index, _)| *index));
@@ -701,7 +614,11 @@ pub(crate) fn rank(
     let chord = shortcut::parse_query(raw);
     let names_shortcut = |index: usize| {
         chord.as_deref().is_some_and(|chord| {
-            prepared.shortcuts[index].as_deref().is_some_and(|row| shortcut::matches(chord, row))
+            prepared
+                .shortcuts
+                .get(index)
+                .and_then(Option::as_deref)
+                .is_some_and(|row| shortcut::matches(chord, row))
         })
     };
     let mut scored: Vec<Scored> = Vec::with_capacity(entries.len());
@@ -711,10 +628,10 @@ pub(crate) fn rank(
                      rows: &Candidates,
                      scored: &mut Vec<Scored>,
                      mut keep: Option<&mut Vec<usize>>| {
-        let (mut strong, mut visited) = (0, 0);
+        let (mut strong, mut visited) = (0usize, 0usize);
         for index in rows.iter() {
             let Some(entry) = entries.get(index) else { continue };
-            visited += 1;
+            visited = visited.saturating_add(1);
             if !shown_while_typing(entry, gated, raw) {
                 // Hidden for this query, not by its text: a longer one may show it.
                 if let Some(keep) = keep.as_deref_mut() {
@@ -764,11 +681,13 @@ pub(crate) fn rank(
                 match_quality(found.query.get(), fields)
             };
             if found.tier >= match_tier::SUBSTRING {
-                strong += 1;
+                strong = strong.saturating_add(1);
             }
             let enabled = entry.is_enabled != Some(false);
             // Saturating: an extreme rank bias must not wrap (or panic) the score.
-            let mut score = (tier_reached * TIER_SCALE + quality)
+            let mut score = tier_reached
+                .saturating_mul(TIER_SCALE)
+                .saturating_add(quality)
                 .saturating_add(entry.rank_bias.unwrap_or(0))
                 .saturating_add(frecency_boost(store, key, now));
             if !enabled {
@@ -807,7 +726,7 @@ pub(crate) fn rank(
     };
     let mut kept = narrowing.is_some().then(Vec::new);
     let (strict_matches, visited) = rank_pass(false, &strict_rows, &mut scored, kept.as_mut());
-    *work += visited;
+    *work = work.saturating_add(visited);
     if request.typo_pass.unwrap_or(strict_matches < TYPO_PASS_THRESHOLD) {
         scored.clear();
         match narrowing.as_deref_mut() {
@@ -822,23 +741,27 @@ pub(crate) fn rank(
                     // Only the shorter query's typo rows may typo-match, with this query's strict
                     // and named rows.
                     Some(base) => {
-                        *work += base.len();
+                        *work = work.saturating_add(base.len());
                         let typos: Vec<usize> = base.iter().copied().filter(may_typo).collect();
                         let strict = kept.as_deref().unwrap_or_default();
                         let rows = merged(&merged(strict, &typos), &named_rows);
-                        *work += rank_pass(true, &Candidates::Rows(rows), &mut scored, None).1;
+                        *work = work.saturating_add(
+                            rank_pass(true, &Candidates::Rows(rows), &mut scored, None).1,
+                        );
                         typos
                     }
                     // No typo pass to extend: every row, keeping the rows that may typo-match.
                     None => {
                         let mut typos = Vec::new();
-                        *work += rank_pass(true, &all(), &mut scored, Some(&mut typos)).1;
+                        *work = work.saturating_add(
+                            rank_pass(true, &all(), &mut scored, Some(&mut typos)).1,
+                        );
                         typos
                     }
                 };
                 narrowing.typo.push(&query.tokens, typos);
             }
-            None => *work += rank_pass(true, &all(), &mut scored, None).1,
+            None => *work = work.saturating_add(rank_pass(true, &all(), &mut scored, None).1),
         }
     }
     if let (Some(narrowing), Some(kept)) = (narrowing, kept) {
@@ -847,12 +770,14 @@ pub(crate) fn rank(
     // The strongest learned pick for this query that still matches it goes first.
     let candidates = lift_candidates(store, raw, now);
     // A few candidates, each found by one walk of the matched rows: no map of every match.
-    if let Some(position) = candidates.iter().filter(|key| !key.is_empty()).find_map(|key| {
-        scored.iter().position(|item| {
-            item.enabled && entries[item.index].frecency_key.as_deref() == Some(key.as_str())
-        })
-    }) {
-        scored[position].lifted = true;
+    for key in candidates.into_iter().filter(|key| !key.is_empty()) {
+        if let Some(item) = scored.iter_mut().find(|item| {
+            item.enabled
+                && entries.get(item.index).and_then(|e| e.frecency_key.as_deref()) == Some(key)
+        }) {
+            item.lifted = true;
+            break;
+        }
     }
     // An alias (the user's or the row's own) names its row, even when the query matches none of
     // its text. One row per action id.
@@ -957,11 +882,16 @@ pub(crate) fn rank(
         }
     }
     // A setting whose whole title is the query, and the only one, keeps the whole-title tier.
-    let exact: Vec<usize> =
-        scored.iter().enumerate().filter(|(_, item)| item.exact_name).map(|(at, _)| at).collect();
-    if let [only] = exact.as_slice() {
-        scored[*only].tier += DEMOTION;
-        scored[*only].score = scored[*only].score.saturating_add(DEMOTION * TIER_SCALE);
+    let mut only_exact = None;
+    for (at, item) in scored.iter().enumerate() {
+        if item.exact_name && only_exact.replace(at).is_some() {
+            only_exact = None;
+            break;
+        }
+    }
+    if let Some(item) = only_exact.and_then(|only| scored.get_mut(only)) {
+        item.tier = item.tier.saturating_add(DEMOTION);
+        item.score = item.score.saturating_add(DEMOTION.saturating_mul(TIER_SCALE));
     }
     let row_limit = usize::try_from(request.row_limit.unwrap_or(400)).unwrap_or(0);
     let highlight_limit = usize::try_from(request.highlight_limit.unwrap_or(60)).unwrap_or(0);
@@ -969,7 +899,9 @@ pub(crate) fn rank(
     let order: Order = if request.ranks_prefix_first == Some(true) {
         let prefix = js_trim(raw).to_lowercase();
         for item in &mut scored {
-            item.starts = lowercase_starts_with(&entries[item.index].title, &prefix);
+            if let Some(entry) = entries.get(item.index) {
+                item.starts = lowercase_starts_with(&entry.title, &prefix);
+            }
         }
         |left, right| {
             right
@@ -1009,23 +941,24 @@ pub(crate) fn rank(
         scored.truncate(row_limit);
     }
     scored.sort_unstable_by(order);
-    let (mut order, rows_by_section) = group(scored.into_iter().enumerate().map(|(rank, item)| {
-        let entry = &entries[item.index];
-        let section = entry.typing_section_index.or(entry.section_index).unwrap_or(0);
-        // Highlights only for the rows that show them.
-        let highlights = match (
-            &item.highlight,
-            prepared.fields.get(item.index).and_then(|fields| fields.first()),
-        ) {
-            (_, None) | (Highlight::None, _) => Vec::new(),
-            _ if rank >= highlight_limit => Vec::new(),
-            (Highlight::Original, Some(title)) => highlights_for(&query, &title.text),
-            (Highlight::Corrected(corrected), Some(title)) => {
-                highlights_for(corrected, &title.text)
-            }
-        };
-        (section, RankedRow { index: item.index, score: item.score, highlights })
-    }));
+    let (mut order, rows_by_section) =
+        group(scored.into_iter().enumerate().filter_map(|(rank, item)| {
+            let entry = entries.get(item.index)?;
+            let section = entry.typing_section_index.or(entry.section_index).unwrap_or(0);
+            // Highlights only for the rows that show them.
+            let highlights = match (
+                &item.highlight,
+                prepared.fields.get(item.index).and_then(|fields| fields.first()),
+            ) {
+                (_, None) | (Highlight::None, _) => Vec::new(),
+                _ if rank >= highlight_limit => Vec::new(),
+                (Highlight::Original, Some(title)) => highlights_for(&query, &title.text),
+                (Highlight::Corrected(corrected), Some(title)) => {
+                    highlights_for(corrected, &title.text)
+                }
+            };
+            Some((section, RankedRow { index: item.index, score: item.score, highlights }))
+        }));
     if request.keeps_section_order == Some(true) {
         section_order(&mut order, request.section_orders.as_deref().unwrap_or_default());
     }

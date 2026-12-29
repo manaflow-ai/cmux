@@ -18,13 +18,19 @@ final class RemoteHoverToolbar: NSView {
     var onKeepShown: (() -> Void)?
     /// More offers Keep Toolbar Shown (the reveal has a pin).
     var showsKeepShown = false {
-        didSet { moreButton.isHidden = !showsKeepShown }
+        didSet {
+            if showsKeepShown != oldValue { appliedUpdateKey = nil }
+            moreButton.isHidden = !showsKeepShown
+        }
     }
     /// Keep Toolbar Shown's checkmark.
     var keepsShown = false
     /// Stop sits apart from the other controls (``RemoteTopBarRules/leaveApart``), so a click meant for More never ends it.
     var leavesStopApart = false {
-        didSet { spaceStop() }
+        didSet {
+            if leavesStopApart != oldValue { appliedUpdateKey = nil }
+            spaceStop()
+        }
     }
 
     static let height: CGFloat = 38
@@ -34,9 +40,35 @@ final class RemoteHoverToolbar: NSView {
     private let badge = RemotePathBadgeView()
     private let toggle = RemoteModeToggle()
     /// Take over (watching) / Hand back (in control): `RemoteModeControl.takeOver` only.
-    private let takeOverButton = RemoteChromeButton(title: RemoteViewStrings.takeOver, symbol: RemoteHoverToolbar.takeOverSymbol)
+    let takeOverButton = RemoteChromeButton(title: RemoteViewStrings.takeOver, symbol: RemoteHoverToolbar.takeOverSymbol)
     /// The mode the take-over button asks for when pressed.
     private var takeOverTarget = RemoteControlMode.control
+    private struct TakeOverState: Equatable {
+        let holding: Bool
+        let title: String
+        let help: String
+    }
+    private struct AppliedUpdateKey: Equatable {
+        let state: RemotePaneState
+        let settings: RemoteDesktopSettings
+        let colors: RemotePaneColors
+        let showsKeepShown: Bool
+        let leavesStopApart: Bool
+    }
+
+    private struct AppliedStopSpacingKey: Equatable {
+        let leavesStopApart: Bool
+        let stopHidden: Bool
+        let beforeViewID: ObjectIdentifier?
+    }
+
+    private var lastTakeOverState: TakeOverState?
+    private var appliedUpdateKey: AppliedUpdateKey?
+    private var appliedStopSpacingKey: AppliedStopSpacingKey?
+    var onApplyUpdate: (@MainActor () -> Void)?
+    var onApplyStopSpacing: (@MainActor () -> Void)?
+    private static let takeOverIcon = NSImage.icon(symbol: takeOverSymbol, size: .iconRowSize(forLabelPointSize: 11))
+    private static let handBackIcon = NSImage.icon(symbol: handBackSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private let displayButton = RemoteChromeButton(title: RemoteViewStrings.display(1), symbol: "chevron.down")
     private let qualityButton = RemoteChromeButton(title: RemoteViewStrings.quality(.auto), symbol: "dial.medium")
     private let stopButton = RemoteChromeButton(title: RemoteViewStrings.stop, symbol: "stop.fill")
@@ -109,10 +141,14 @@ final class RemoteHoverToolbar: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
     }
 
     func update(state: RemotePaneState, settings: RemoteDesktopSettings, colors: RemotePaneColors) {
+        let key = AppliedUpdateKey(state: state, settings: settings, colors: colors,
+                                   showsKeepShown: showsKeepShown, leavesStopApart: leavesStopApart)
+        if appliedUpdateKey == key { return }
+        appliedUpdateKey = key
         quality = settings.quality
         hostLabel.stringValue = state.hostName
         hostLabel.textColor = colors.textPrimary
@@ -143,16 +179,25 @@ final class RemoteHoverToolbar: NSView {
         }
         setAccessibilityLabel(RemoteViewStrings.accessibilityPane(state.hostName))
         spaceStop()
+        onApplyUpdate?()
     }
 
     /// The gap before Stop: a stack view drops the spacing after a hidden view, so it goes after the shown one before Stop.
     private func spaceStop() {
         let views = row.arrangedSubviews
         guard let stop = views.firstIndex(of: stopButton) else { return }
+        let before = views[..<stop].last(where: { !$0.isHidden })
+        let key = AppliedStopSpacingKey(leavesStopApart: leavesStopApart, stopHidden: stopButton.isHidden,
+                                        beforeViewID: before.map(ObjectIdentifier.init))
+        if appliedStopSpacingKey == key { return }
+        appliedStopSpacingKey = key
         for view in views[..<stop] where view !== icon { row.setCustomSpacing(Self.spacing, after: view) }
-        guard leavesStopApart, !stopButton.isHidden,
-              let before = views[..<stop].last(where: { !$0.isHidden }) else { return }
+        guard leavesStopApart, !stopButton.isHidden, let before else {
+            onApplyStopSpacing?()
+            return
+        }
         row.setCustomSpacing(Self.stopApartSpacing, after: before)
+        onApplyStopSpacing?()
     }
 
     /// The gap before Stop (tests).
@@ -170,16 +215,21 @@ final class RemoteHoverToolbar: NSView {
     /// Hand back through the restart into control too.
     private func updateTakeOver(state: RemotePaneState, colors: RemotePaneColors) {
         let holding = state.requestedMode == .control
-        takeOverTarget = holding ? .view : .control
-        takeOverButton.title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
-        takeOverButton.image = NSImage.icon(symbol: holding ? Self.handBackSymbol : Self.takeOverSymbol,
-                                            size: .iconRowSize(forLabelPointSize: 11))
+        let title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
+        let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
+        let nextState = TakeOverState(holding: holding, title: title, help: help)
+        if lastTakeOverState != nextState {
+            lastTakeOverState = nextState
+            takeOverTarget = holding ? .view : .control
+            takeOverButton.title = title
+            let nextIcon = holding ? Self.handBackIcon : Self.takeOverIcon
+            if takeOverButton.image !== nextIcon { takeOverButton.image = nextIcon }
+            takeOverButton.setAccessibilityLabel(title)
+            takeOverButton.setAccessibilityHelp(help)
+            takeOverButton.themedToolTip = help
+        }
         takeOverButton.apply(text: holding ? colors.textPrimary : colors.textSecondary, hover: colors.hoverFill,
                              fill: holding ? colors.selectionFill : .clear)
-        let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
-        takeOverButton.setAccessibilityLabel(takeOverButton.title)
-        takeOverButton.setAccessibilityHelp(help)
-        takeOverButton.themedToolTip = help
     }
 
     /// Whether the pane shows the toolbar. A faded toolbar stays in the view tree, so Accessibility

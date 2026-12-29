@@ -6,6 +6,7 @@ import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { Button } from "../../ui/Button";
 import { isMousePress } from "../../ui/pressRelease";
 import { Tooltip } from "../../ui/Tooltip";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useLocationShortcut } from "./composerControls";
 import type { EnvironmentPickerContentProps } from "./EnvironmentPickerContent";
 import {
@@ -91,12 +92,13 @@ export function EnvironmentPicker(props: EnvironmentPickerProps) {
   // Preserve Alt+Cmd+1..9 environment switching while closed, without loading the popup chunk.
   useEffect(() => {
     if (activated || !digits) return;
+    const doc = control.current?.ownerDocument ?? document;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const digit = environmentDigit(event);
       if (digit === undefined) return;
       const scope = control.current?.closest(".acpmux-composer, .nt-composer");
-      const active = document.activeElement;
+      const active = doc.activeElement;
       if (!(scope && active && scope.contains(active))) return;
       const ordered = orderEnvironments(latest.current.environments);
       const environment = environmentForDigit(ordered, digit);
@@ -108,9 +110,27 @@ export function EnvironmentPicker(props: EnvironmentPickerProps) {
       if (mode && mode.mode !== "persistent") mode.onMode("persistent");
       latest.current.onPick(environment.id);
     };
-    // ui-allow: Alt+Cmd+1..9 pick an environment while the composer has focus, like an app menu key.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      // ui-allow: Alt+Cmd+1..9 pick an environment while the composer has focus, like an app menu key.
+      window.addEventListener("keydown", onKey, true);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      window.removeEventListener("keydown", onKey, true);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [activated, digits]);
 
   const preload = useCallback(() => {

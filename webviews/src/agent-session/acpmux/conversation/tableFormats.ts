@@ -22,15 +22,10 @@ function columnCount(table: Table): number {
 
 /// Whether the header has words; an all-blank one draws as no header row and pastes as none.
 export function hasHeader(table: Table): boolean {
-  return table.header.some((cell) => cell.trim());
-}
-
-function pastedRows(table: Table): string[][] {
-  return hasHeader(table) ? [table.header, ...table.rows] : table.rows;
-}
-
-function padded(cells: string[], count: number): string[] {
-  return Array.from({ length: count }, (_, i) => cells[i] ?? "");
+  for (let i = 0; i < table.header.length; i += 1) {
+    if (table.header[i]!.trim()) return true;
+  }
+  return false;
 }
 
 /// A cell's words without its inline syntax, on one line.
@@ -38,25 +33,55 @@ function cellText(cell: string): string {
   return inlinePlainText(cell).replace(WS_RUN_RE, " ").trim();
 }
 
+function markdownLine(cells: string[], count: number): string {
+  let out = "| ";
+  for (let i = 0; i < count; i += 1) {
+    if (i > 0) out += " | ";
+    // A pipe in a cell is written escaped again, or the copied table would grow a column.
+    out += (cells[i] ?? "").replace(PIPE_RE, "\\|");
+  }
+  return `${out} |`;
+}
+
 export function tableMarkdown(table: Table): string {
   const count = columnCount(table);
-  // A pipe in a cell is written escaped again, or the copied table would grow a column.
-  const line = (cells: string[]) =>
-    `| ${padded(cells, count)
-      .map((cell) => cell.replace(PIPE_RE, "\\|"))
-      .join(" | ")} |`;
-  const rule = padded([], count).map((_, i) => {
+  let rule = "| ";
+  for (let i = 0; i < count; i += 1) {
+    if (i > 0) rule += " | ";
     const align = table.align[i];
-    return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---";
-  });
-  return [line(table.header), `| ${rule.join(" | ")} |`, ...table.rows.map(line)].join("\n");
+    rule += align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---";
+  }
+  rule += " |";
+  let out = `${markdownLine(table.header, count)}\n${rule}`;
+  for (let i = 0; i < table.rows.length; i += 1) {
+    out += `\n${markdownLine(table.rows[i]!, count)}`;
+  }
+  return out;
+}
+
+function tsvRow(cells: string[], count: number): string {
+  let out = "";
+  for (let i = 0; i < count; i += 1) {
+    if (i > 0) out += "\t";
+    out += cellText(cells[i] ?? "");
+  }
+  return out;
 }
 
 export function tableTsv(table: Table): string {
   const count = columnCount(table);
-  return pastedRows(table)
-    .map((cells) => padded(cells, count).map(cellText).join("\t"))
-    .join("\n");
+  let out = "";
+  let wrote = false;
+  if (hasHeader(table)) {
+    out = tsvRow(table.header, count);
+    wrote = true;
+  }
+  for (let i = 0; i < table.rows.length; i += 1) {
+    if (wrote) out += "\n";
+    out += tsvRow(table.rows[i]!, count);
+    wrote = true;
+  }
+  return out;
 }
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -64,23 +89,37 @@ const escape = (text: string) => text.replace(HTML_ESCAPE_RE, (c) => ESCAPES[c]!
 
 /// A cell's plain text with `<br>` line breaks preserved as HTML `<br>` elements.
 function cellHtml(cell: string): string {
-  return inlinePlainText(cell)
-    .split("\n")
-    .map((line) => escape(line.replace(INLINE_WS_RE, " ").trim()))
-    .join("<br>");
+  const plain = inlinePlainText(cell);
+  const firstBreak = plain.indexOf("\n");
+  if (firstBreak === -1) return escape(plain.replace(INLINE_WS_RE, " ").trim());
+  let out = escape(plain.slice(0, firstBreak).replace(INLINE_WS_RE, " ").trim());
+  let start = firstBreak + 1;
+  while (true) {
+    const nextBreak = plain.indexOf("\n", start);
+    const segment = nextBreak === -1 ? plain.slice(start) : plain.slice(start, nextBreak);
+    out += `<br>${escape(segment.replace(INLINE_WS_RE, " ").trim())}`;
+    if (nextBreak === -1) break;
+    start = nextBreak + 1;
+  }
+  return out;
+}
+
+function htmlCells(row: string[], alignList: Align[], count: number, tag: "th" | "td"): string {
+  let out = "";
+  for (let i = 0; i < count; i += 1) {
+    const align = alignList[i];
+    out += `<${tag}${align ? ` style="text-align:${align}"` : ""}>${cellHtml(row[i] ?? "")}</${tag}>`;
+  }
+  return out;
 }
 
 export function tableHtml(table: Table): string {
   const count = columnCount(table);
-  const cells = (row: string[], tag: "th" | "td") =>
-    padded(row, count)
-      .map((cell, i) => {
-        const align = table.align[i];
-        return `<${tag}${align ? ` style="text-align:${align}"` : ""}>${cellHtml(cell)}</${tag}>`;
-      })
-      .join("");
-  const body = table.rows.map((row) => `<tr>${cells(row, "td")}</tr>`).join("");
-  const head = hasHeader(table) ? `<thead><tr>${cells(table.header, "th")}</tr></thead>` : "";
+  let body = "";
+  for (let i = 0; i < table.rows.length; i += 1) {
+    body += `<tr>${htmlCells(table.rows[i]!, table.align, count, "td")}</tr>`;
+  }
+  const head = hasHeader(table) ? `<thead><tr>${htmlCells(table.header, table.align, count, "th")}</tr></thead>` : "";
   return `<table>${head}<tbody>${body}</tbody></table>`;
 }
 
@@ -97,11 +136,11 @@ export function tableClipboard(table: Table): Record<string, string> {
 export async function copyTable(table: Table, copyText: (text: string) => Promise<boolean>): Promise<boolean> {
   try {
     const entry = tableClipboard(table);
-    await navigator.clipboard.write([
-      new ClipboardItem(
-        Object.fromEntries(Object.entries(entry).map(([type, text]) => [type, new Blob([text], { type })])),
-      ),
-    ]);
+    const blobs: Record<string, Blob> = {};
+    for (const type in entry) {
+      if (Object.hasOwn(entry, type)) blobs[type] = new Blob([entry[type]!], { type });
+    }
+    await navigator.clipboard.write([new ClipboardItem(blobs)]);
     return true;
   } catch {
     return copyText(tableMarkdown(table));

@@ -104,19 +104,48 @@ struct Checkpoint {
 }
 
 impl Checkpoint {
-    fn encode(&self) -> io::Result<Vec<u8>> {
-        self.key.row.validate()?;
-        let mut bytes = Vec::with_capacity(CHECKPOINT_BYTES);
-        bytes.extend_from_slice(&self.key.last_activity.to_le_bytes());
-        bytes.extend_from_slice(&self.offset.to_le_bytes());
-        bytes.extend_from_slice(&self.ordinal.to_le_bytes());
-        bytes.extend_from_slice(&(self.first_len as u32).to_le_bytes());
-        bytes.extend_from_slice(&(self.key.row.origin.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(&(self.key.row.chat_id.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(self.key.row.origin.as_bytes());
-        bytes.extend_from_slice(self.key.row.chat_id.as_bytes());
-        bytes.resize(CHECKPOINT_BYTES - 4, 0);
-        bytes.extend_from_slice(&crc32fast::hash(&bytes).to_le_bytes());
+    fn encode_parts(
+        key: &SortKey,
+        offset: u64,
+        ordinal: u64,
+        first_len: usize,
+    ) -> io::Result<[u8; CHECKPOINT_BYTES]> {
+        key.row.validate()?;
+        let first_len_u32 =
+            u32::try_from(first_len).map_err(|_| codec::invalid("checkpoint first_len"))?;
+        let origin_bytes = key.row.origin.as_bytes();
+        let chat_bytes = key.row.chat_id.as_bytes();
+        let origin_len =
+            u16::try_from(origin_bytes.len()).map_err(|_| codec::invalid("checkpoint origin"))?;
+        let chat_len =
+            u16::try_from(chat_bytes.len()).map_err(|_| codec::invalid("checkpoint chat_id"))?;
+        let mut bytes = [0u8; CHECKPOINT_BYTES];
+        let mut pos = 0usize;
+        let mut put = |slice: &[u8]| -> io::Result<()> {
+            let end = pos.saturating_add(slice.len());
+            bytes
+                .get_mut(pos..end)
+                .ok_or_else(|| codec::invalid("checkpoint overflow"))?
+                .copy_from_slice(slice);
+            pos = end;
+            Ok(())
+        };
+        put(&key.last_activity.to_le_bytes())?;
+        put(&offset.to_le_bytes())?;
+        put(&ordinal.to_le_bytes())?;
+        put(&first_len_u32.to_le_bytes())?;
+        put(&origin_len.to_le_bytes())?;
+        put(&chat_len.to_le_bytes())?;
+        put(origin_bytes)?;
+        put(chat_bytes)?;
+        let body_end = CHECKPOINT_BYTES - 4;
+        let crc = crc32fast::hash(
+            bytes.get(..body_end).ok_or_else(|| codec::invalid("checkpoint body"))?,
+        );
+        bytes
+            .get_mut(body_end..)
+            .ok_or_else(|| codec::invalid("checkpoint crc"))?
+            .copy_from_slice(&crc.to_le_bytes());
         Ok(bytes)
     }
 
@@ -376,14 +405,11 @@ impl DiskSnapshot {
                 .map_err(|_| codec::invalid("snapshot origins too large"))?;
             let mut bytes = vec![0; size];
             read_at(&file, &mut bytes, head.origins_offset)?;
-            let mut input = io::Cursor::new(bytes.as_slice());
+            let mut input = bytes.as_slice();
             let mut origins = Vec::new();
             let mut ids = std::collections::HashSet::new();
             let mut marked = std::collections::HashSet::new();
-            while (input.position() as usize) < bytes.len() {
-                let Some((record, _)) = codec::read_any(&mut input)? else {
-                    return Err(codec::invalid("snapshot origins"));
-                };
+            while let Some((record, _)) = codec::read_any_slice(&mut input)? {
                 let origin = match record {
                     codec::LogRecord::Origin(origin) => origin,
                     codec::LogRecord::Mark(mark) => {
@@ -469,33 +495,41 @@ impl DiskSnapshot {
     /// snapshot at open. Paging normally checks only the checkpoints it needs;
     /// startup must reject a damaged directory as one unknown-boundary index.
     pub fn validate_checkpoints(&self) -> io::Result<()> {
+        const CHUNK_ENTRIES: usize = SEEK_BYTES / CHECKPOINT_BYTES;
         let count = self.head.directory_bytes / CHECKPOINT_BYTES;
         let mut previous: Option<Checkpoint> = None;
-        for index in 0..count {
-            let mut bytes = [0; CHECKPOINT_BYTES];
-            read_at(
-                &self.file,
-                &mut bytes,
-                self.directory_offset() + (index * CHECKPOINT_BYTES) as u64,
-            )?;
-            let checkpoint = Checkpoint::decode(&bytes).map_err(classify_read_error)?;
-            if checkpoint.offset < HEADER_BYTES as u64
-                || checkpoint.offset >= self.head.data_end
-                || checkpoint.ordinal >= self.head.count
-                || checkpoint.first_len < 12
-                || checkpoint.first_len > super::MAX_INDEX_RECORD_BYTES + TRAILER_BYTES
-                || checkpoint.offset + checkpoint.first_len as u64 > self.head.data_end
-                || (index == 0
-                    && (checkpoint.offset != HEADER_BYTES as u64 || checkpoint.ordinal != 0))
-                || previous.as_ref().is_some_and(|prior| {
-                    prior.offset >= checkpoint.offset
-                        || prior.ordinal >= checkpoint.ordinal
-                        || prior.key >= checkpoint.key
-                })
-            {
-                return Err(fatal("snapshot checkpoint extent"));
+        let mut buf = Vec::with_capacity(count.min(CHUNK_ENTRIES).saturating_mul(CHECKPOINT_BYTES));
+        let mut index = 0usize;
+        while index < count {
+            let batch = count.saturating_sub(index).min(CHUNK_ENTRIES);
+            let byte_len = batch.saturating_mul(CHECKPOINT_BYTES);
+            buf.resize(byte_len, 0);
+            let offset = self.directory_offset().saturating_add(
+                u64::try_from(index.saturating_mul(CHECKPOINT_BYTES)).unwrap_or(u64::MAX),
+            );
+            read_at(&self.file, &mut buf, offset)?;
+            for entry_bytes in buf.chunks_exact(CHECKPOINT_BYTES) {
+                let checkpoint = Checkpoint::decode(entry_bytes).map_err(classify_read_error)?;
+                if checkpoint.offset < HEADER_BYTES as u64
+                    || checkpoint.offset >= self.head.data_end
+                    || checkpoint.ordinal >= self.head.count
+                    || checkpoint.first_len < 12
+                    || checkpoint.first_len > super::MAX_INDEX_RECORD_BYTES + TRAILER_BYTES
+                    || checkpoint.offset.saturating_add(checkpoint.first_len as u64)
+                        > self.head.data_end
+                    || (index == 0
+                        && (checkpoint.offset != HEADER_BYTES as u64 || checkpoint.ordinal != 0))
+                    || previous.as_ref().is_some_and(|prior| {
+                        prior.offset >= checkpoint.offset
+                            || prior.ordinal >= checkpoint.ordinal
+                            || prior.key >= checkpoint.key
+                    })
+                {
+                    return Err(fatal("snapshot checkpoint extent"));
+                }
+                previous = Some(checkpoint);
+                index = index.saturating_add(1);
             }
-            previous = Some(checkpoint);
         }
         Ok(())
     }

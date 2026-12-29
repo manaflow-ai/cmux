@@ -218,6 +218,40 @@ _PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
 _PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
 _PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
+_PRISM_VERIFY_AC_SCOPED_SCHEMA = "cmux-verify-local/v4-scoped"
+_PRISM_UNCACHEABLE = "__PRISM_UNCACHEABLE__"
+
+# Verified self-contained static checks whose execution reads ONLY the listed
+# checkout-relative files (never git history or external state). Keying these
+# on their exact scoped inputs instead of the full repo root tree lets edits,
+# commits, and rebases touching unrelated files hit prismd L1 AC in ~1ms.
+_PRISM_SCOPED_EXPLICIT_INPUTS = {
+    "project-tests": (
+        "tests/test_normalize_pbxproj.py",
+        "scripts/normalize-pbxproj.py",
+        "scripts/check-pbxproj-group-membership.py",
+    ),
+    "project": (
+        "scripts/check-pbxproj.sh",
+        "scripts/normalize-pbxproj.py",
+        "scripts/check-pbxproj-group-membership.py",
+        "cmux.xcodeproj/project.pbxproj",
+        ".xcode-version",
+    ),
+    "launch-policy": (
+        "scripts/generate-claude-launch-environment-policy.py",
+        "scripts/claude-launch-environment-policy.json",
+        "agent-chat/adapters/claude-environment-policy.generated.ts",
+    ),
+    "test-wiring": (
+        "tests/test_ci_pbxproj_test_wiring.sh",
+        "scripts/lint-pbxproj-test-wiring.sh",
+    ),
+    "cloud-handlers-tests": (
+        "tests/test_check_cloud_action_handlers.py",
+        "scripts/cmux-next/check-cloud-action-handlers.py",
+    ),
+}
 _PRISM_VERIFY_AC_TTL_S = 604800
 _PRISM_VERIFY_AC_CONNECT_TIMEOUT_S = 0.5
 _PRISM_VERIFY_AC_TIMEOUT_S = 2.0
@@ -582,6 +616,388 @@ def _prism_https_ac_put(https_cfg, digest_hex, payload, *, timeout_s=None):
         return False
 
 
+def _prism_disk_state(repo, rel):
+    p = repo / rel
+    if p.is_symlink():
+        try:
+            return f"symlink:{os.readlink(p)}"
+        except OSError:
+            return None
+    if p.is_file():
+        try:
+            return f"file:{receipt.digest(p.read_bytes())}"
+        except OSError:
+            return None
+    if not p.exists():
+        return "deleted"
+    return None
+
+
+def _prism_scoped_input_digest(repo, name, script_rel, dirty_paths):
+    """Return a deterministic SHA-256 over a verified check's exact scoped inputs, or None to fall back to repo tree."""
+    explicit = _PRISM_SCOPED_EXPLICIT_INPUTS.get(name)
+    if explicit is not None:
+        records = []
+        for rel in sorted(set(explicit) | ({script_rel} if script_rel else set())):
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            records.append([rel, st])
+        return hashlib.sha256(
+            json.dumps({"kind": "explicit", "files": records}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    if name == "package-groups":
+        files = []
+        for rel in sorted({script_rel, "cmux.xcworkspace/contents.xcworkspacedata"}):
+            if not rel:
+                continue
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            files.append([rel, st])
+        groups = {}
+        packages_dir = repo / "Packages"
+        for grp in ("Shared", "iOS", "macOS"):
+            grp_dir = packages_dir / grp
+            if not grp_dir.is_dir():
+                groups[grp] = []
+                continue
+            try:
+                pkgs = sorted(
+                    (
+                        entry.name
+                        for entry in os.scandir(grp_dir)
+                        if (grp_dir / entry.name / "Package.swift").exists()
+                    ),
+                    key=str.lower,
+                )
+            except OSError:
+                return None
+            groups[grp] = pkgs
+        return hashlib.sha256(
+            json.dumps({"kind": "package-groups", "files": files, "groups": groups}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    def _ls_stage_and_dirty(pathspecs, match_fn):
+        try:
+            raw = subprocess.run(
+                ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", *pathspecs],
+                capture_output=True,
+                timeout=10,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        tracked = []
+        for rec in raw.split(b"\0"):
+            if not rec:
+                continue
+            tab = rec.find(b"\t")
+            if tab <= 0:
+                return None
+            meta = rec[:tab].decode("utf-8", errors="replace").split()
+            if len(meta) < 3:
+                return None
+            rel = os.fsdecode(rec[tab + 1:])
+            tracked.append([rel, meta[0], meta[1]])
+        tracked.sort()
+        dirty = []
+        for rel in dirty_paths:
+            if match_fn(rel):
+                st = _prism_disk_state(repo, rel)
+                if st is None:
+                    return None
+                dirty.append([rel, st])
+        return tracked, dirty
+
+    if name == "xcstrings":
+        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
+        if script_st is None:
+            return None
+        pair = _ls_stage_and_dirty(["*.xcstrings"], lambda r: fnmatch.fnmatch(r, "*.xcstrings"))
+        if pair is None:
+            return None
+        tracked, dirty_catalogs = pair
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "xcstrings", "script": [script_rel, script_st], "tracked": tracked, "dirty": dirty_catalogs},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "localization":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/localization-allowed-omissions.json",
+            "scripts/localization-plurals.json",
+            "scripts/localization-debt-baseline.json",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        pair = _ls_stage_and_dirty(["*.xcstrings"], lambda r: fnmatch.fnmatch(r, "*.xcstrings"))
+        if pair is None:
+            return None
+        tracked, dirty_catalogs = pair
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "localization", "files": meta_files, "tracked": tracked, "dirty": dirty_catalogs},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "cloud-handlers":
+        explicit_rels = sorted({
+            script_rel,
+            "plans/cmux-next/action-catalog.json",
+            "plans/cmux-next/cloud-actions-without-handler.txt",
+        } - {""})
+        meta_files = []
+        for rel in explicit_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        # check-cloud-action-handlers.py compares allowlist against HEAD^1; bind that blob SHA too.
+        parent_list = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "HEAD^1:plans/cmux-next/cloud-actions-without-handler.txt"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        parent_allowlist_blob = parent_list.stdout.strip() if parent_list.returncode == 0 else "none"
+        pair = _ls_stage_and_dirty(
+            ["Packages/macOS/CmuxNext/Sources"],
+            lambda r: r.startswith("Packages/macOS/CmuxNext/Sources/"),
+        )
+        if pair is None:
+            return None
+        tracked, dirty_src = pair
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "kind": "cloud-handlers",
+                    "files": meta_files,
+                    "parent_allowlist_blob": parent_allowlist_blob,
+                    "tracked": tracked,
+                    "dirty": dirty_src,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "localization-defaults":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/localization_catalog.py",
+            "scripts/localize_changes.py",
+            "scripts/localization-default-mismatches.json",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        roots = ("Sources", "Packages", "CLI", "ios", "TunnelExtension")
+        pair = _ls_stage_and_dirty(
+            ["*.xcstrings", *roots],
+            lambda r: fnmatch.fnmatch(r, "*.xcstrings") or any(r.startswith(p + "/") for p in roots),
+        )
+        if pair is None:
+            return None
+        tracked, dirty_src = pair
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "localization-defaults", "files": meta_files, "tracked": tracked, "dirty": dirty_src},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "feature-flags":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/ci/cmux_now_epoch.py",
+            "scripts/retired-feature-flags.txt",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        cmux_now = os.environ.get("CMUX_NOW_EPOCH", "")
+        today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
+            "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        }
+
+        def _ls_tree(ref, pathspecs):
+            try:
+                proc = subprocess.run(
+                    ["git", "-C", str(repo), "ls-tree", "-z", ref, "--", *pathspecs],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if proc.returncode != 0:
+                return None
+            entries = []
+            for rec in proc.stdout.split(b"\0"):
+                if not rec:
+                    continue
+                tab = rec.find(b"\t")
+                if tab <= 0:
+                    return None
+                meta = rec[:tab].decode("utf-8", errors="replace").split()
+                if len(meta) < 3:
+                    return None
+                rel = os.fsdecode(rec[tab + 1:])
+                entries.append([rel, meta[0], meta[2]])
+            entries.sort()
+            return entries
+
+        head_trees = _ls_tree("HEAD", ["web", "Packages", "ios"])
+        if head_trees is None:
+            return None
+
+        # Mirror lint-feature-flags.py default_base() so expired-flag diff scoping is exact.
+        explicit_base = os.environ.get("FEATURE_FLAG_LINT_BASE", "").strip()
+        base_ref = None
+        if explicit_base:
+            base_ref = explicit_base
+        elif os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+            r = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD^1^{commit}"],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            base_ref = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+        else:
+            for remote in ("upstream", "origin"):
+                sym = subprocess.run(
+                    ["git", "-C", str(repo), "symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD"],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                ref_name = sym.stdout.strip() if sym.returncode == 0 else ""
+                if ref_name:
+                    mb = subprocess.run(
+                        ["git", "-C", str(repo), "merge-base", ref_name, "HEAD"],
+                        capture_output=True, text=True, timeout=10, check=False,
+                    )
+                    if mb.returncode == 0 and mb.stdout.strip():
+                        base_ref = mb.stdout.strip()
+                        break
+        if base_ref is not None:
+            base_trees = _ls_tree(base_ref, ["web/app/lib/feature-flags.ts", "Packages", "ios"])
+            if base_trees is None:
+                return None
+        else:
+            base_trees = "none"
+
+        dirty_surface = []
+        for rel in dirty_paths:
+            if rel.startswith(("web/", "Packages/", "ios/")):
+                st = _prism_disk_state(repo, rel)
+                if st is None:
+                    return None
+                dirty_surface.append([rel, st])
+
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "kind": "feature-flags",
+                    "files": meta_files,
+                    "today": today_key,
+                    "base": base_trees,
+                    "head_trees": head_trees,
+                    "dirty": dirty_surface,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "backend-migrations":
+        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
+        if script_st is None:
+            return None
+        in_ci = any(
+            os.environ.get(k, "").lower() not in ("", "0", "false", "no")
+            for k in ("CI", "GITHUB_ACTIONS")
+        )
+        if in_ci:
+            return hashlib.sha256(
+                json.dumps(
+                    {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "ci"},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+
+        bases = []
+        for remote in ("origin", "upstream"):
+            for target in ("feat-cmux-next", "main"):
+                ref = f"refs/remotes/{remote}/{target}"
+                rv = subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "-q", "--verify", ref],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                if rv.returncode == 0:
+                    mb = subprocess.run(
+                        ["git", "-C", str(repo), "merge-base", ref, "HEAD"],
+                        capture_output=True, text=True, timeout=10, check=False,
+                    )
+                    if mb.returncode == 0 and mb.stdout.strip():
+                        bases.append((ref, mb.stdout.strip()))
+        if not bases:
+            return hashlib.sha256(
+                json.dumps(
+                    {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "no_base"},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+
+        def _ahead_count(pair):
+            c = subprocess.run(
+                ["git", "-C", str(repo), "rev-list", "--count", f"{pair[1]}..HEAD"],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            try:
+                return int(c.stdout.strip() or "0")
+            except ValueError:
+                return 0
+
+        _ref, base_sha = min(bases, key=_ahead_count)
+        committed_diff = subprocess.run(
+            ["git", "-C", str(repo), "diff", "--name-only", "--no-renames", base_sha, "HEAD", "--", "backend/db/migrations/"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if committed_diff.returncode != 0:
+            return None
+        has_committed = bool(committed_diff.stdout.strip())
+        has_dirty = any(rel.startswith("backend/db/migrations/") for rel in dirty_paths)
+        if has_committed or has_dirty:
+            # Migration files changed: check-backend-migration-flow.py consults live GitHub PR state via gh.
+            return _PRISM_UNCACHEABLE
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "no_migration_changes"},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    return None
+
+
 def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=None):
     """Compute a deterministic content-addressed SHA-256 key for a static verify-local check."""
     _ = root_commit
@@ -598,6 +1014,20 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
         script_sha = receipt.digest(script_path.read_bytes())
     except OSError:
         return None
+
+    scoped_digest = _prism_scoped_input_digest(repo, name, script_rel, dirty_paths)
+    if scoped_digest == _PRISM_UNCACHEABLE:
+        return None
+    if scoped_digest is not None:
+        key_doc = {
+            "schema": _PRISM_VERIFY_AC_SCOPED_SCHEMA,
+            "id": name,
+            "argv": list(argv),
+            "script_sha256": script_sha,
+            "scoped_inputs_sha256": scoped_digest,
+        }
+        encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     relevant_dirty = []
     for rel in dirty_paths:
@@ -629,6 +1059,32 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
     }
     if name == "feature-flags":
         key_doc["utc_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _prism_swift_syntax_cache_key(item, swift_before, toolchain):
+    """Content-addressed Prism AC key for `swift-syntax` (works on clean or dirty edits)."""
+    name, _, _, argv = item
+    if name != "swift-syntax" or not swift_before:
+        return None
+    if not toolchain or toolchain == "Swift (version probe unavailable)":
+        return None
+    inputs = []
+    for entry in swift_before:
+        rel = entry.get("path")
+        sha = entry.get("sha256")
+        if not isinstance(rel, str) or not isinstance(sha, str) or not sha:
+            return None
+        inputs.append([rel, sha])
+    inputs.sort()
+    key_doc = {
+        "schema": _PRISM_VERIFY_AC_SCHEMA,
+        "id": "swift-syntax",
+        "argv": list(argv),
+        "toolchain": toolchain,
+        "swift_inputs": inputs,
+    }
     encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -973,10 +1429,16 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     prism_keys = {}
     if prism_active:
         for item in items:
-            if item[0] != "swift-syntax":
+            if item[0] == "swift-syntax":
+                ck = (
+                    _prism_swift_syntax_cache_key(item, swift_before, result["environment"]["toolchain"])
+                    if (paths and compiler is not None)
+                    else None
+                )
+            else:
                 ck = _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
-                if ck:
-                    prism_keys[item[0]] = ck
+            if ck:
+                prism_keys[item[0]] = ck
     prismd_present = None
     https_present = None
     if len(prism_keys) > 1:
@@ -1017,15 +1479,26 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                     cached = _prism_https_ac_get(prism_https, cache_key)
                     if cached is not None:
                         cache_source = "prism-https"
-                script_p = repo / item[3][1]
-                cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
-                if (
-                    cached is not None
-                    and cached.get("status") == "passed"
-                    and cached.get("id") == item[0]
-                    and cached.get("argv") == list(item[3])
-                    and cached.get("script_sha256") == cur_script_sha
-                ):
+                if item[0] == "swift-syntax":
+                    cur_script_sha = None
+                    cache_match = (
+                        cached is not None
+                        and cached.get("status") == "passed"
+                        and cached.get("id") == "swift-syntax"
+                        and cached.get("argv") == list(item[3])
+                        and cached.get("toolchain") == result["environment"]["toolchain"]
+                    )
+                else:
+                    script_p = repo / item[3][1]
+                    cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
+                    cache_match = (
+                        cached is not None
+                        and cached.get("status") == "passed"
+                        and cached.get("id") == item[0]
+                        and cached.get("argv") == list(item[3])
+                        and cached.get("script_sha256") == cur_script_sha
+                    )
+                if cache_match:
                     execution = {
                         "id": item[0],
                         "phase": item[1],
@@ -1205,8 +1678,24 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                   "check Git responsiveness in this checkout and rerun.", file=stream)
         else:
             print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
-    if status == "passed" and prism_active and prism_pending_writes and "source_drift_observed" not in qualifications:
+    can_cache_verdicts = (
+        status in ("passed", "failed")
+        and not cancelled
+        and before["commit"] is not None
+        and result["source"]["after"]["commit"] is not None
+        and "source_drift_observed" not in qualifications
+        and "affected_input_drift_observed" not in qualifications
+        and "selected_swift_source_drift_observed" not in qualifications
+    )
+    if can_cache_verdicts and prism_active and prism_pending_writes:
+        after_dirty = _prism_dirty_paths(repo)
+        items_by_id = {it[0]: it for it in items}
         for cache_key, ex in prism_pending_writes:
+            it_check = items_by_id.get(ex["id"])
+            if it_check is not None and ex["id"] != "swift-syntax":
+                after_key = _prism_verify_cache_key(repo, it_check, result["source"]["after"], dirty_paths=after_dirty)
+                if after_key != cache_key:
+                    continue
             verdict_payload = {
                 "schema": _PRISM_VERIFY_AC_SCHEMA,
                 "id": ex["id"],
@@ -1216,6 +1705,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 "output_sha256": ex.get("output_sha256"),
                 "tests": ex.get("tests"),
             }
+            if ex["id"] == "swift-syntax":
+                verdict_payload["toolchain"] = result["environment"]["toolchain"]
             if prism_sock:
                 _prism_ac_put(prism_sock, cache_key, verdict_payload)
             if prism_https is not None and not prism_https.get("read_only"):

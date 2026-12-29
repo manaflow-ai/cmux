@@ -73,6 +73,9 @@ final class TerminalScroller: NSScrollView {
         }
     }
 
+    private var appliedDocumentKey: (bar: TerminalScrollbar?, viewportSize: CGSize)?
+    var documentLayoutCount = 0
+
     /// Pinned to ``SystemScrollers/nativeStyle``, AppKit's own reset on a setting change included.
     override var scrollerStyle: NSScroller.Style {
         get { super.scrollerStyle }
@@ -121,6 +124,11 @@ final class TerminalScroller: NSScrollView {
     private func layoutDocument() {
         let viewport = contentView.bounds.height
         guard viewport > 0 else { return }
+        let viewportSize = contentView.bounds.size
+        if let applied = appliedDocumentKey, applied.bar == shown, applied.viewportSize == viewportSize { return }
+        appliedDocumentKey = (shown, viewportSize)
+        documentLayoutCount += 1
+
         let geometry = TerminalScrollerGeometry(bar: shown, viewportHeight: viewport)
         applying = true
         defer { applying = false }
@@ -134,6 +142,7 @@ final class TerminalScroller: NSScrollView {
 
     private func clipMoved() {
         guard !applying, let shown else { return }
+        appliedDocumentKey = nil
         let geometry = TerminalScrollerGeometry(bar: shown, viewportHeight: contentView.bounds.height)
         let row = geometry.row(forOriginY: contentView.bounds.origin.y)
         guard row != shown.offsetRows else { return }

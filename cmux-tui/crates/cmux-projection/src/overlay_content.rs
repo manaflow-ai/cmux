@@ -29,7 +29,14 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+static CACHED_PID: OnceLock<u32> = OnceLock::new();
+
+#[inline]
+fn cached_pid() -> u32 {
+    *CACHED_PID.get_or_init(std::process::id)
+}
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::shared::{Shared, Transfer, decode_recipe, encode_recipe};
@@ -95,14 +102,14 @@ impl Inner {
     fn touch(&mut self, hash: Hash) -> Option<u64> {
         let entry = self.blobs.get_mut(&hash)?;
         self.order.remove(&entry.1);
-        self.tick += 1;
+        self.tick = self.tick.saturating_add(1);
         entry.1 = self.tick;
         self.order.insert(self.tick, hash);
         self.read_at.insert(hash, now_secs())
     }
 
     fn add(&mut self, hash: Hash, bytes: u64, read_at: u64) {
-        self.tick += 1;
+        self.tick = self.tick.saturating_add(1);
         if let Some((_, old)) = self.blobs.insert(hash, (bytes, self.tick)) {
             self.order.remove(&old);
         }
@@ -126,7 +133,7 @@ impl Inner {
         let mut offset = 0u64;
         for (chunk, len) in chunks {
             self.chunks.insert(*chunk, (blob, offset, *len));
-            offset += u64::from(*len);
+            offset = offset.saturating_add(u64::from(*len));
         }
         self.recipes.insert(blob, chunks.iter().map(|(chunk, _)| *chunk).collect());
     }
@@ -173,13 +180,13 @@ impl AgeReport {
     /// The disk the store takes after the pass.
     #[must_use]
     pub fn held_bytes(&self) -> u64 {
-        self.hot_bytes + self.cold_stored_bytes
+        self.hot_bytes.saturating_add(self.cold_stored_bytes)
     }
 
     /// The disk this pass gave back.
     #[must_use]
     pub fn aged_out_bytes(&self) -> u64 {
-        self.went_cold_saved_bytes + self.deleted_stored_bytes
+        self.went_cold_saved_bytes.saturating_add(self.deleted_stored_bytes)
     }
 }
 
@@ -258,16 +265,22 @@ fn recipe_of(bytes: &[u8]) -> Option<Vec<(Hash, u32)>> {
     }
     spans(&PROJECTION, bytes)
         .into_iter()
-        .map(|(at, len)| Some((hash_of(bytes.get(at..at + len)?), u32::try_from(len).ok()?)))
+        .map(|(at, len)| {
+            Some((hash_of(bytes.get(at..at.checked_add(len)?)?), u32::try_from(len).ok()?))
+        })
         .collect()
 }
 
-fn record(name: &Name, hash: &Hash) -> Vec<u8> {
+fn push_record(out: &mut Vec<u8>, name: &Name, hash: &Hash) {
     let buf = crate::hex_32_buf(hash);
-    let hex = std::str::from_utf8(&buf).unwrap_or_default();
-    let mut out =
-        format!("{hex} {} {} {} {}", name.size, name.mtime_ns, name.part, name.path).into_bytes();
+    out.extend_from_slice(&buf);
+    let _ = write!(out, " {} {} {} {}", name.size, name.mtime_ns, name.part, name.path);
     out.push(0);
+}
+
+fn record(name: &Name, hash: &Hash) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64usize.saturating_add(48).saturating_add(name.path.len()));
+    push_record(&mut out, name, hash);
     out
 }
 
@@ -334,7 +347,8 @@ impl Content {
                     return None;
                 };
                 let meta = entry.metadata().ok()?;
-                let written = meta.mtime().saturating_mul(1_000_000_000) + meta.mtime_nsec();
+                let written =
+                    meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
                 meta.is_file().then_some((written, hash, meta.len(), mtime_secs(&meta)))
             })
             .collect();
@@ -360,7 +374,7 @@ impl Content {
         for piece in bytes.split_inclusive(|byte| *byte == 0) {
             // A last record without its NUL is a torn append: no record.
             let Some(piece) = piece.strip_suffix(&[0]) else { continue };
-            inner.records += 1;
+            inner.records = inner.records.saturating_add(1);
             if let Some((name, hash)) = parse_record(piece) {
                 inner.names.insert(name, hash);
             }
@@ -394,7 +408,8 @@ impl Content {
         };
         {
             let mut inner = store.lock();
-            if inner.records > 2 * inner.names.len() + 1024 || bytes.last().is_some_and(|b| *b != 0)
+            if inner.records > inner.names.len().saturating_mul(2).saturating_add(1024)
+                || bytes.last().is_some_and(|b| *b != 0)
             {
                 store.rewrite(&mut inner);
             }
@@ -455,9 +470,9 @@ impl Content {
 
     /// Writes the index again with only the live names.
     fn rewrite(&self, inner: &mut Inner) {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(inner.names.len().saturating_mul(128));
         for (name, hash) in &inner.names {
-            bytes.extend_from_slice(&record(name, hash));
+            push_record(&mut bytes, name, hash);
         }
         let temp = self.index_file.with_extension("new");
         if fs::write(&temp, &bytes).and_then(|()| fs::rename(&temp, &self.index_file)).is_ok() {
@@ -539,7 +554,14 @@ impl Content {
     /// A cold blob read again: decompressed back into `blobs/`, checked against its hash.
     fn thaw(&self, name: &Name, hash: Hash, cold: Cold) -> Option<(Hash, Vec<u8>)> {
         let path = self.cold.join(cold_name(&hash, cold.bytes));
-        let bytes = fs::read(&path).ok().and_then(|packed| zstd::decode_all(&packed[..]).ok());
+        let bytes = fs::read(&path).ok().and_then(|packed| {
+            let safe_prealloc = packed.len().saturating_mul(64).max(64 * 1024);
+            usize::try_from(cold.bytes)
+                .ok()
+                .filter(|&cap| cap <= safe_prealloc)
+                .and_then(|cap| zstd::bulk::decompress(&packed, cap).ok())
+                .or_else(|| zstd::decode_all(&packed[..]).ok())
+        });
         let Some(bytes) = bytes.filter(|bytes| hash_of(bytes) == hash) else {
             let mut inner = self.lock();
             inner.cold.remove(&hash);
@@ -598,7 +620,7 @@ impl Content {
     fn keep(&self, hash: Hash, bytes: &[u8]) -> Option<Option<Vec<(Hash, u32)>>> {
         let temp = self.blobs.join(format!(
             "tmp-{}-{}",
-            std::process::id(),
+            cached_pid(),
             self.temp.fetch_add(1, Ordering::Relaxed)
         ));
         if fs::write(&temp, bytes).is_err() {
@@ -609,11 +631,13 @@ impl Content {
         let mut inner = self.lock();
         // The temp file already took its bytes: room means the floor holds with it written.
         let floor = self.floor.load(Ordering::Relaxed);
-        while disk_free(&self.blobs) < floor {
+        let mut free = if floor == 0 { 0 } else { disk_free(&self.blobs) };
+        while free < floor {
             let Some(oldest) = inner.order.values().next().copied() else { break };
             self.drop_blob(&mut inner, &oldest);
+            free = disk_free(&self.blobs);
         }
-        if disk_free(&self.blobs) < floor || fs::rename(&temp, self.blob_path(&hash)).is_err() {
+        if free < floor || fs::rename(&temp, self.blob_path(&hash)).is_err() {
             drop(inner);
             let _ = fs::remove_file(&temp);
             return None;
@@ -644,12 +668,13 @@ impl Content {
         let mut at = 0usize;
         for (chunk, len) in chunks {
             let len = *len as usize;
-            let Some(piece) = bytes.get(at..at + len) else { return };
+            let Some(end) = at.checked_add(len) else { return };
+            let Some(piece) = bytes.get(at..end) else { return };
             if !shared.has(chunk) && !shared.put(chunk, piece) {
                 // A recipe naming a chunk the store lacks would fail every reader.
                 return;
             }
-            at += len;
+            at = at.saturating_add(len);
         }
         shared.put(hash, &encode_recipe(bytes.len() as u64, chunks));
     }
@@ -711,7 +736,7 @@ impl Content {
     /// Chunk `chunk` (`len` bytes) from a blob this disk holds, checked against its hash.
     #[cfg_attr(not(test), allow(dead_code))]
     fn chunk(&self, chunk: &Hash, len: u32) -> Option<Vec<u8>> {
-        use std::io::{Read as _, Seek as _, SeekFrom};
+        use std::os::unix::fs::FileExt as _;
         let (blob, offset, held) = {
             let inner = self.lock();
             let found = *inner.chunks.get(chunk)?;
@@ -720,10 +745,9 @@ impl Content {
         if held != len {
             return None;
         }
-        let mut file = fs::File::open(self.blob_path(&blob)).ok()?;
-        file.seek(SeekFrom::Start(offset)).ok()?;
+        let file = fs::File::open(self.blob_path(&blob)).ok()?;
         let mut piece = vec![0u8; len as usize];
-        file.read_exact(&mut piece).ok()?;
+        file.read_exact_at(&mut piece, offset).ok()?;
         (hash_of(&piece) == *chunk).then_some(piece)
     }
 
@@ -734,12 +758,12 @@ impl Content {
         }
         let Some(file) = inner.index.as_mut() else { return };
         if file.write_all(line).is_ok() {
-            inner.records += 1;
+            inner.records = inner.records.saturating_add(1);
         } else {
             // A torn record: the next open drops it and rewrites the file.
             inner.index = None;
         }
-        if inner.records > 2 * inner.names.len() + 1024 {
+        if inner.records > inner.names.len().saturating_mul(2).saturating_add(1024) {
             self.rewrite(inner);
         }
     }
@@ -780,22 +804,37 @@ impl Content {
             (pins, old, dead)
         };
         let mut compressed = 0;
+        let mut cold_dir_ready = false;
+        let mut compressor: Option<zstd::bulk::Compressor<'static>> = None;
+        let mut raw_buf = Vec::new();
         for (read_at, hash, bytes) in old {
             if pins.contains(&hash) {
-                report.kept_pinned += 1;
+                report.kept_pinned = report.kept_pinned.saturating_add(1);
                 continue;
             }
             let from = self.blob_path(&hash);
             if fs::metadata(&from).is_ok_and(|meta| meta.nlink() > 1) {
-                report.kept_linked += 1;
+                report.kept_linked = report.kept_linked.saturating_add(1);
                 continue;
             }
             if compressed == aging.max_cold {
-                report.deferred += 1;
+                report.deferred = report.deferred.saturating_add(1);
                 continue;
             }
-            compressed += 1;
-            let Some(stored) = self.freeze(&hash, bytes, read_at) else { continue };
+            compressed = compressed.saturating_add(1);
+            if !cold_dir_ready {
+                if fs::create_dir_all(&self.cold).is_err() {
+                    continue;
+                }
+                cold_dir_ready = true;
+            }
+            if compressor.is_none() {
+                compressor = zstd::bulk::Compressor::new(COLD_LEVEL).ok();
+            }
+            let Some(comp) = compressor.as_mut() else { continue };
+            let Some(stored) = self.freeze(&hash, bytes, read_at, comp, &mut raw_buf) else {
+                continue;
+            };
             let mut inner = self.lock();
             if inner.read_at.get(&hash) != Some(&read_at) {
                 // Read while it was being compressed: it stays hot.
@@ -807,14 +846,15 @@ impl Content {
             inner.cold.insert(hash, Cold { bytes, stored, read_at });
             drop(inner);
             let _ = fs::remove_file(&from);
-            report.went_cold_blobs += 1;
-            report.went_cold_bytes += bytes;
-            report.went_cold_saved_bytes += bytes.saturating_sub(stored);
+            report.went_cold_blobs = report.went_cold_blobs.saturating_add(1);
+            report.went_cold_bytes = report.went_cold_bytes.saturating_add(bytes);
+            report.went_cold_saved_bytes =
+                report.went_cold_saved_bytes.saturating_add(bytes.saturating_sub(stored));
         }
         let mut gone = HashSet::new();
         for (hash, cold) in dead {
             if pins.contains(&hash) {
-                report.kept_pinned += 1;
+                report.kept_pinned = report.kept_pinned.saturating_add(1);
                 continue;
             }
             let mut inner = self.lock();
@@ -825,9 +865,9 @@ impl Content {
             drop(inner);
             let _ = fs::remove_file(self.cold.join(cold_name(&hash, cold.bytes)));
             gone.insert(hash);
-            report.deleted_blobs += 1;
-            report.deleted_bytes += cold.bytes;
-            report.deleted_stored_bytes += cold.stored;
+            report.deleted_blobs = report.deleted_blobs.saturating_add(1);
+            report.deleted_bytes = report.deleted_bytes.saturating_add(cold.bytes);
+            report.deleted_stored_bytes = report.deleted_stored_bytes.saturating_add(cold.stored);
         }
         let mut inner = self.lock();
         if !gone.is_empty() {
@@ -844,32 +884,44 @@ impl Content {
 
     /// Writes blob `hash`'s compressed copy into `cold/`, its mtime its last read; the bytes
     /// the copy takes, or `None` when it could not be written.
-    fn freeze(&self, hash: &Hash, bytes: u64, read_at: u64) -> Option<u64> {
-        fs::create_dir_all(&self.cold).ok()?;
-        let raw = fs::read(self.blob_path(hash)).ok()?;
-        if raw.len() as u64 != bytes {
+    fn freeze(
+        &self,
+        hash: &Hash,
+        bytes: u64,
+        read_at: u64,
+        compressor: &mut zstd::bulk::Compressor<'static>,
+        raw_buf: &mut Vec<u8>,
+    ) -> Option<u64> {
+        use std::io::Read as _;
+        let want = usize::try_from(bytes).ok()?;
+        let mut file = fs::File::open(self.blob_path(hash)).ok()?;
+        raw_buf.clear();
+        raw_buf.resize(want, 0);
+        file.read_exact(raw_buf).ok()?;
+        let mut extra = [0u8; 1];
+        if file.read(&mut extra).ok()? != 0 {
             return None;
         }
-        let packed = zstd::encode_all(&raw[..], COLD_LEVEL).ok()?;
+        let packed = compressor.compress(raw_buf).ok()?;
         let temp = self.cold.join(format!(
             "tmp-{}-{}",
-            std::process::id(),
+            cached_pid(),
             self.temp.fetch_add(1, Ordering::Relaxed)
         ));
         let to = self.cold.join(cold_name(hash, bytes));
-        let written = fs::write(&temp, &packed)
-            .and_then(|()| {
-                fs::File::options()
-                    .write(true)
-                    .open(&temp)?
-                    .set_modified(UNIX_EPOCH + Duration::from_secs(read_at))
+        let written = fs::File::create(&temp)
+            .and_then(|mut file| {
+                file.write_all(&packed)?;
+                file.set_modified(
+                    UNIX_EPOCH.checked_add(Duration::from_secs(read_at)).unwrap_or(UNIX_EPOCH),
+                )
             })
             .and_then(|()| fs::rename(&temp, &to));
         if written.is_err() {
             let _ = fs::remove_file(&temp);
             return None;
         }
-        Some(packed.len() as u64)
+        Some(u64::try_from(packed.len()).unwrap_or(u64::MAX))
     }
 
     /// Sets `name`'s last read, in memory and on disk (tests and the harness: a store whose

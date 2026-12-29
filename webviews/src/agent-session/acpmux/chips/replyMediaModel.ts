@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { callChipHostWithCode } from "./host";
 import { isDeniedPath, linkPath } from "./paths";
 import { mediaKind } from "./mediaKind";
@@ -19,6 +20,11 @@ export function webURL(src: string): URL | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isWebURL(src: string): boolean {
+  if (!src.includes("/.") && FAST_HTTPS_MEDIA_RE.test(src)) return true;
+  return webURL(src) !== undefined;
 }
 
 /// Whether `src` is web media: an https link to a video or audio file, or a GitHub user attachment.
@@ -58,7 +64,7 @@ export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolea
 /// chip's `link.openPath` (cmux's file pages, which play video and run nothing). The host checks
 /// either again and places the tab by the link setting. Nil for anything else.
 export function mediaOpenRequest(source: string): { method: string; params: Record<string, string> } | undefined {
-  if (webURL(source)) return { method: "browser.openIn", params: { url: source, browserId: "cmux" } };
+  if (isWebURL(source)) return { method: "browser.openIn", params: { url: source, browserId: "cmux" } };
   // A path or a local `file://` URL; any other scheme (and a file URL on another host) opens nothing.
   const path = linkPath(source);
   if (!path || isDeniedPath(path)) return undefined;
@@ -100,7 +106,7 @@ export async function loadPlayableMediaOutcome(
   source: string,
   auto = false,
 ): Promise<{ src?: string; declined?: boolean }> {
-  const web = webURL(source) !== undefined;
+  const web = isWebURL(source);
   const known = web ? webGranted.get(source) : undefined;
   if (known) {
     if (!auto) autoWebGranted.delete(source);
@@ -177,33 +183,43 @@ export const PLAYBACK_STALL_MS = 15_000;
 /// `stalled` after, it must reach data it can play (`canplay`, `playing`) within `ms`, or `onStall`
 /// runs once. A pause (the person's) or the player leaving stops the clock; a play starts it again.
 /// O(1) per media event; one timer at most. Returns the stop.
+const STALL_WAIT_EVENTS = ["waiting", "stalled", "play"] as const;
+const STALL_CLEAR_EVENTS = ["canplay", "canplaythrough", "playing", "pause", "ended"] as const;
+
 export function watchPlaybackStall(video: HTMLMediaElement, onStall: () => void, ms = PLAYBACK_STALL_MS): () => void {
-  const view = video.ownerDocument.defaultView;
+  const doc = video.ownerDocument;
+  const view = doc.defaultView;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stalled = false;
+  let stopped = false;
   const clear = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   };
   const arm = () => {
     clear();
-    if (stalled || video.paused) return;
-    // timeout: one bounded wait for data; cleared by data, a pause or the player leaving.
+    if (stopped || stalled || video.paused || isPageHidden(doc)) return;
+    // timeout: one bounded wait for data; cleared by data, a pause, a parked tab or the player leaving.
     timer = (view ?? globalThis).setTimeout(() => {
       timer = undefined;
-      if (stalled || video.paused || video.readyState >= 3) return;
+      if (stopped || stalled || video.paused || video.readyState >= 3 || isPageHidden(doc)) return;
       stalled = true;
       onStall();
     }, ms);
   };
-  const waits = ["waiting", "stalled", "play"] as const;
-  const goes = ["canplay", "canplaythrough", "playing", "pause", "ended"] as const;
-  for (const name of waits) video.addEventListener(name, arm);
-  for (const name of goes) video.addEventListener(name, clear);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (stopped) return;
+    if (hidden) clear();
+    else if (!stalled && !video.paused && video.readyState < 3) arm();
+  }, doc);
+  for (let i = 0; i < STALL_WAIT_EVENTS.length; i += 1) video.addEventListener(STALL_WAIT_EVENTS[i]!, arm);
+  for (let i = 0; i < STALL_CLEAR_EVENTS.length; i += 1) video.addEventListener(STALL_CLEAR_EVENTS[i]!, clear);
   if (!video.paused && video.readyState < 3) arm();
   return () => {
+    stopped = true;
     clear();
-    for (const name of waits) video.removeEventListener(name, arm);
-    for (const name of goes) video.removeEventListener(name, clear);
+    stopVisibility();
+    for (let i = 0; i < STALL_WAIT_EVENTS.length; i += 1) video.removeEventListener(STALL_WAIT_EVENTS[i]!, arm);
+    for (let i = 0; i < STALL_CLEAR_EVENTS.length; i += 1) video.removeEventListener(STALL_CLEAR_EVENTS[i]!, clear);
   };
 }

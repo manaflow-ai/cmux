@@ -92,3 +92,61 @@ fn an_untagged_dev_builds_child_refusal_names_the_tagging_command() {
     assert!(refusal.contains("./scripts/reload.sh --tag <name>"), "{refusal}");
     assert!(refusal.contains("cmux-ci build cmux --ref <sha> --tag <name>"), "{refusal}");
 }
+
+#[test]
+fn parse_matches_reference_rules_across_all_ascii_bytes_and_lengths() {
+    let ref_parse = |value: &str| -> bool {
+        let Some(slug) = value.strip_prefix("dev:") else { return false };
+        let bytes = slug.as_bytes();
+        let edge = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        !bytes.is_empty()
+            && bytes.len() <= MAX_SLUG
+            && bytes.first().is_some_and(edge)
+            && bytes.last().is_some_and(edge)
+            && bytes.iter().all(|b| edge(b) || *b == b'-')
+    };
+
+    for byte in 0u8..=127u8 {
+        let ch = byte as char;
+        for candidate in
+            [format!("dev:{ch}"), format!("dev:{ch}a"), format!("dev:a{ch}"), format!("dev:a{ch}b")]
+        {
+            let parsed = BuildSpace::parse(&candidate);
+            assert_eq!(parsed.is_some(), ref_parse(&candidate), "mismatch for {candidate:?}");
+            if let Some(space) = parsed {
+                assert_eq!(space.as_str(), candidate);
+                assert_eq!(space.to_string(), candidate);
+                assert_eq!(format!("{space:?}"), format!("BuildSpace({candidate:?})"));
+                assert_eq!(space.header_value().as_bytes(), candidate.as_bytes());
+            }
+        }
+    }
+
+    for len in [0usize, 1, 2, 63, 64, 65] {
+        let candidate = format!("dev:{}", "a".repeat(len));
+        assert_eq!(BuildSpace::parse(&candidate).is_some(), ref_parse(&candidate), "len={len}");
+    }
+    assert!(BuildSpace::parse("dev:a\u{00e9}b").is_none());
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn testing_helpers_handle_split_headers_and_space_extraction() {
+    assert_eq!(testing::find_header_end(b"GET / HTTP/1.1\r\n\r\nbody", 0), Some(18));
+    // Boundary split: \r\n\r arrived in chunk 1 (len 17), \n arrived in chunk 2.
+    assert_eq!(testing::find_header_end(b"GET / HTTP/1.1\r\n\r\nbody", 14), Some(18));
+    assert_eq!(testing::find_header_end(b"GET / HTTP/1.1\r\n\r", 0), None);
+
+    let s = testing::space("alpha-1");
+    assert_eq!(s.as_str(), "dev:alpha-1");
+    assert_eq!(s.header_value().as_bytes(), b"dev:alpha-1");
+    assert_eq!(
+        testing::extract_space(
+            "post /v1 http/1.1\r\nhost: x\r\nx-cmux-build-space:  dev:alpha-1 \r\n\r\n"
+        ),
+        Some("dev:alpha-1".to_owned())
+    );
+    assert_eq!(testing::extract_space("get / http/1.1\r\nhost: x\r\n\r\n"), None);
+    assert_eq!(testing::http_to_ws("http://127.0.0.1:4321"), "ws://127.0.0.1:4321");
+    assert_eq!(testing::http_to_ws("https://example.com"), "https://example.com");
+}

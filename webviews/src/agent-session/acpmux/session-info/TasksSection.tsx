@@ -15,7 +15,7 @@
 // it, and on the row's hover or focus Stop takes the time's place (sessionInfo.css). The panel's body
 // scrolls, not the section; nothing is cut to a few rows. A command that starts while the list is drawn
 // drops in at the top (ui/presence.ts `useArrivals`); the ones the list is drawn with are simply there.
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useArrivals } from "../../../ui/presence";
 import { OpenBackgroundTasks } from "../backgroundTasks/openBackgroundTasks";
 import { useSessionScopedState } from "../useSessionScopedState";
@@ -67,13 +67,15 @@ export function TasksSection({
   // The finished row opens its list as one motion with the sections under it (foldMotion.ts).
   const finishedFold = useFoldMotion<HTMLDivElement>(showFinished, () => 0);
   const { ref: finishedFoldRef } = finishedFold;
-  const { running, finished } = splitCommands(commands);
+  const { running, finished } = useMemo(() => splitCommands(commands), [commands]);
   const now = useNow(running.length > 0);
   // Moves once, when the earliest wakeup or cron job still ahead ends (no per-second poll).
   const scheduledNow = useScheduledClock(scheduled);
-  const { active, finished: ended } = splitScheduled(scheduled, Math.max(now, scheduledNow));
+  const clockNow = Math.max(now, scheduledNow);
+  const { active, finished: ended } = useMemo(() => splitScheduled(scheduled, clockNow), [scheduled, clockNow]);
   // Every command's id, so opening the finished fold, or a command finishing, replays nothing.
-  const { arrived, played } = useArrivals(commands.map(arrivalKey));
+  const arrivalKeys = useMemo(() => commands.map(arrivalKey), [commands]);
+  const { arrived, played } = useArrivals(arrivalKeys);
   const row = (command: BackgroundCommand, time: string | undefined, state?: string, enters = false) => {
     const toolCallId = command.toolCallId;
     // What a click opens: the terminal on this Mac (else the call, when the host refuses), the call
@@ -173,11 +175,23 @@ export function TasksSection({
       </WithFacts>
     );
   };
-  // The ended commands and scheduled items as one list, latest first.
-  const finishedRows = [
-    ...finished.map((command) => ({ at: command.endedAt ?? command.startedAt, command })),
-    ...ended.map((entry) => ({ at: entry.status.endedAt, entry })),
-  ].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+  // The ended commands and scheduled items as one list, latest first. Memoized so 1Hz running ticks
+  // with unchanged `ended`/`finished` lists do not rebuild and re-sort finished history.
+  const finishedRows = useMemo(() => {
+    const merged: Array<
+      { at: number | undefined; command: BackgroundCommand } | { at: number | undefined; entry: ScheduledEntry }
+    > = [];
+    for (let i = 0; i < finished.length; i += 1) {
+      const command = finished[i]!;
+      merged.push({ at: command.endedAt ?? command.startedAt, command });
+    }
+    for (let i = 0; i < ended.length; i += 1) {
+      const entry = ended[i]!;
+      merged.push({ at: entry.status.endedAt, entry });
+    }
+    if (merged.length > 1) merged.sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+    return merged;
+  }, [finished, ended]);
   return (
     <div data-section="tasks">
       {(running.length > 0 || active.length > 0) && (
@@ -314,6 +328,9 @@ export function runningTime(ms: number): string {
 /// The box a running command's time keeps: under an hour the steady "00m 00s" `Clock` reserves
 /// itself, so a ticking count never moves the command's end; past it the time's own digits, which
 /// change width once in ten minutes at most, so the hour form reserves no room it does not show.
+const HOUR_TIME_RE = /^\d+h \d+m$/;
+const DIGIT_RE = /\d/g;
+
 function runningClockSize(time: string): string | undefined {
-  return /^\d+h \d+m$/.test(time) ? time.replace(/\d/g, "0") : undefined;
+  return HOUR_TIME_RE.test(time) ? time.replace(DIGIT_RE, "0") : undefined;
 }

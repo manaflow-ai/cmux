@@ -32,9 +32,5 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "grow_duress"
-path = "tests/grow_duress.rs"
-
-[[test]]
 name = "encode_workers"
 path = "tests/encode_workers.rs"

@@ -202,11 +202,11 @@ fn push_collapsed_text(s: &str, out: &mut String) {
         let mut i = 0usize;
         while i < bytes.len() {
             while bytes.get(i).is_some_and(|&b| is_ascii_unicode_ws(b)) {
-                i += 1;
+                i = i.saturating_add(1);
             }
             let start = i;
             while bytes.get(i).is_some_and(|&b| !is_ascii_unicode_ws(b)) {
-                i += 1;
+                i = i.saturating_add(1);
             }
             if start < i {
                 if !out.is_empty() {
@@ -522,7 +522,7 @@ fn find_ascii_ci(
 fn kmp_step(mut at: usize, kmp_next: &[usize], matches: impl Fn(usize) -> bool) -> usize {
     loop {
         if matches(at) {
-            return at + 1;
+            return at.saturating_add(1);
         }
         let Some(before) = at.checked_sub(1) else { return 0 };
         at = kmp_next.get(before).copied().unwrap_or(0);
@@ -537,7 +537,7 @@ fn find_ascii_ci_kmp(haystack: &[u8], needle_lower: &[u8], kmp_next: &[usize]) -
             needle_lower.get(k).is_some_and(|&w| byte_eq_ascii_lower(b, w))
         });
         if j == n {
-            return Some(i + 1 - n);
+            return Some(i.saturating_add(1).saturating_sub(n));
         }
     }
     None
@@ -554,7 +554,7 @@ fn find_unicode_kmp(text: &str, needle: &[FoldedChar], kmp_next: &[usize]) -> Op
     for (char_idx, ch) in text.chars().enumerate() {
         j = kmp_step(j, kmp_next, |k| needle.get(k).is_some_and(|want| want.matches(ch)));
         if j == n {
-            return Some(char_idx + 1 - n);
+            return Some(char_idx.saturating_add(1).saturating_sub(n));
         }
     }
     None
@@ -731,10 +731,12 @@ pub fn snippet_of(text: &str, at: usize, length: usize) -> String {
     }
     if is_ascii_swar(text.as_bytes()) {
         let char_len = text.len();
-        let centered = at as i64 - ((SNIPPET_CHARS as i64 - length as i64).div_euclid(2));
-        let start = centered.clamp(0, (char_len - SNIPPET_CHARS) as i64) as usize;
-        let end = (start + SNIPPET_CHARS).min(char_len);
-        let mut snippet = String::with_capacity(end - start + 6);
+        let half = (SNIPPET_CHARS as i64).saturating_sub(length as i64).div_euclid(2);
+        let centered = (at as i64).saturating_sub(half);
+        let max_start = char_len.saturating_sub(SNIPPET_CHARS) as i64;
+        let start = usize::try_from(centered.clamp(0, max_start)).unwrap_or(0);
+        let end = start.saturating_add(SNIPPET_CHARS).min(char_len);
+        let mut snippet = String::with_capacity(end.saturating_sub(start).saturating_add(6));
         if start > 0 {
             snippet.push('…');
         }
@@ -748,9 +750,11 @@ pub fn snippet_of(text: &str, at: usize, length: usize) -> String {
     if char_len <= SNIPPET_CHARS {
         return text.to_string();
     }
-    let centered = at as i64 - ((SNIPPET_CHARS as i64 - length as i64).div_euclid(2));
-    let start = centered.clamp(0, (char_len - SNIPPET_CHARS) as i64) as usize;
-    let end = (start + SNIPPET_CHARS).min(char_len);
+    let half = (SNIPPET_CHARS as i64).saturating_sub(length as i64).div_euclid(2);
+    let centered = (at as i64).saturating_sub(half);
+    let max_start = char_len.saturating_sub(SNIPPET_CHARS) as i64;
+    let start = usize::try_from(centered.clamp(0, max_start)).unwrap_or(0);
+    let end = start.saturating_add(SNIPPET_CHARS).min(char_len);
     let mut start_byte = 0usize;
     let mut end_byte = text.len();
     for (ci, (bi, _)) in text.char_indices().enumerate() {
@@ -762,7 +766,7 @@ pub fn snippet_of(text: &str, at: usize, length: usize) -> String {
             break;
         }
     }
-    let mut snippet = String::with_capacity(end_byte - start_byte + 6);
+    let mut snippet = String::with_capacity(end_byte.saturating_sub(start_byte).saturating_add(6));
     if start > 0 {
         snippet.push('…');
     }
@@ -927,7 +931,7 @@ impl TopKHits {
         Self {
             limit,
             seen: 0,
-            heap: BinaryHeap::with_capacity(limit.min(MAX_SEARCH_LIMIT as usize) + 1),
+            heap: BinaryHeap::with_capacity(limit.min(MAX_SEARCH_LIMIT as usize).saturating_add(1)),
         }
     }
 

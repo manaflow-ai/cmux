@@ -22,7 +22,7 @@ fn test_peer(
 
 #[tokio::test]
 async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_or_drop() {
-    let relay = Relay::new(RelayConfig::default()).unwrap();
+    let relay = Relay::new(RelayConfig { allow_open: true, ..RelayConfig::default() }).unwrap();
     let cleanup = relay.spawn_cleanup_with_tick(Duration::from_millis(20));
 
     // Empty relay: 6 tick periods pass with zero cleanup ticks.

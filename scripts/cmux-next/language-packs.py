@@ -42,7 +42,8 @@ the total installed bytes a split removes, and the packed size.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
 import hashlib
 import io
 import json
@@ -422,6 +423,32 @@ def pack_one_language(items, pak: Path | None, cache_dir: Path | None = None) ->
     return data, sha, tar_ready - started, compressed - tar_ready, hit
 
 
+def _pack_languages_parallel(work_items, cache_dir: Path | None, workers: int):
+    """Pack all languages across processes (bypassing the GIL for pure-Python tar construction) when possible."""
+    max_workers = min(workers, len(work_items))
+    if max_workers <= 1:
+        return [(lang, items, pak, pack_one_language(items, pak, cache_dir))
+                for lang, items, pak in work_items]
+    mp_ctx = None
+    if hasattr(os, "fork"):
+        try:
+            mp_ctx = multiprocessing.get_context("fork")
+        except ValueError:
+            mp_ctx = None
+    if mp_ctx is not None:
+        try:
+            with ProcessPoolExecutor(max_workers=max_workers, mp_context=mp_ctx) as pool:
+                futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak, cache_dir))
+                           for lang, items, pak in work_items]
+                return [(lang, items, pak, fut.result()) for lang, items, pak, fut in futures]
+        except (OSError, PermissionError):
+            pass
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak, cache_dir))
+                   for lang, items, pak in work_items]
+        return [(lang, items, pak, fut.result()) for lang, items, pak, fut in futures]
+
+
 def mb(size: int) -> str:
     return f"{size / 1_000_000:.2f} MB"
 
@@ -487,14 +514,7 @@ def split(args) -> None:
     if work_items:
         _resolve_zstd_backend()
     workers = pack_workers()
-    if workers > 1 and len(work_items) > 1:
-        with ThreadPoolExecutor(max_workers=min(workers, len(work_items))) as pool:
-            futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak, cache_dir))
-                       for lang, items, pak in work_items]
-            packed_results = [(lang, items, pak, fut.result()) for lang, items, pak, fut in futures]
-    else:
-        packed_results = [(lang, items, pak, pack_one_language(items, pak, cache_dir))
-                          for lang, items, pak in work_items]
+    packed_results = _pack_languages_parallel(work_items, cache_dir, workers)
     cache_hits = 0
     for lang, items, pak, (data, sha, tar_s, zstd_s, hit) in packed_results:
         if hit:

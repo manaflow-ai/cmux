@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// The pane's host for a chat's rows (the design doc's host contract): one acpmux v2 client handle
 /// naming `["chat"]` on a connection of its own to this machine's daemon, the page's five
@@ -17,7 +17,7 @@ import CmuxNextCompat
 /// holding every batch left it on Thinking with no row while acpmux had the answer. When
 /// the page is gone the host ends its sids, closes the connection and lets the handle go; a later
 /// open makes a new one. Every operation and batch runs on one utility queue, off the main actor.
-public nonisolated final class AcpmuxChatRowsHost: Sendable {
+public nonisolated final class AcpmuxChatRowsHost: ChatRowsHosting {
     /// A pane's batch: the page must take a push inside a 4 ms slice of the thread a key waits on.
     public static let maxBatchBytes = 64 << 10
     /// The most chat subs one pane holds.
@@ -27,19 +27,7 @@ public nonisolated final class AcpmuxChatRowsHost: Sendable {
     public static let hiddenInterval: TimeInterval = 1
 
     /// The page's refusal codes.
-    public enum Refusal: String, Error, Sendable {
-        /// No client at all (no wrapper, an ABI mismatch): the page runs v1 for the chat.
-        case off = "chat.rows.off"
-        /// The core refused the page or blob now: one page is out, or the first window has not come.
-        case busy = "chat.rows.busy"
-        /// The pane holds ``maxSubs`` subs.
-        case limit = "chat.rows.limit"
-        /// A name of another shape, one the handle holds, or a sid this page did not open.
-        case name = "chat.rows.name"
-        /// The core refused the sub request itself (an anchor or window of another shape, a chat
-        /// id over the wire's limit): the code the page route gives any malformed params.
-        case request = "cmux.protocol.invalid_params"
-    }
+    public typealias Refusal = ChatRowsRefusal
 
     /// What the host has done (tests and the bench): every queue turn it ran (`wakeups`), each
     /// batch the driver handed it, each call into the page, each timer it armed.

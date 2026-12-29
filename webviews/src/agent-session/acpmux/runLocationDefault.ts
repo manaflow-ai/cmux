@@ -14,7 +14,18 @@
 import { utf8Encoder } from "../../ui/utf8";
 import { listed, type AcpmuxSessionEntry } from "./sessionList";
 
-export type RunLocation = "local" | "cloud";
+export type PeerRunLocation = `peer:${string}`;
+export type RunLocation = "local" | "cloud" | PeerRunLocation;
+
+const PEER_PREFIX = "peer:";
+
+export function peerRunLocation(peer: string): PeerRunLocation {
+  return `${PEER_PREFIX}${peer}`;
+}
+
+export function runLocationPeer(location: RunLocation | undefined): string | undefined {
+  return location?.startsWith(PEER_PREFIX) ? location.slice(PEER_PREFIX.length) || undefined : undefined;
+}
 
 /// Where a new chat runs when its composer picks nothing: Cloud when Settings' Start New Chats In
 /// (`agentPane.newChatsIn`) says Cloud, else where the person last picked for a new chat
@@ -118,12 +129,11 @@ export function withoutStartPlace(cwd: string): string {
 
 type Peers = Readonly<Record<string, "ssh" | "cloud">> | undefined;
 
-/// Where a chat of the list runs: this Mac, a Cloud machine, or elsewhere (an SSH machine: never
-/// this folder's history).
+/// Where a chat of the list runs: this Mac, a Cloud machine, or an SSH/acpmux peer (`peer:<name>`).
 function placeOf(session: AcpmuxSessionEntry, peerKinds: Peers): RunLocation | undefined {
   if (session.hostKind === "cloud") return "cloud";
   if (!session.peer) return "local";
-  return peerKinds?.[session.peer] === "cloud" ? "cloud" : undefined;
+  return peerKinds?.[session.peer] === "cloud" ? "cloud" : peerRunLocation(session.peer);
 }
 
 /// When a chat began, for "newest": its creation, else its last activity, else its last write.
@@ -145,7 +155,7 @@ export function folderRunLocation(
     const where = placeOf(session, peerKinds);
     const cwd = normalizedFolder(session.cwd);
     if (!where || !cwd) continue;
-    const here = where === "local" ? cwd === local : remote.has(cwd) || remote.has(withoutStartPlace(cwd));
+    const here = where === "cloud" ? remote.has(cwd) || remote.has(withoutStartPlace(cwd)) : cwd === local;
     if (!here) continue;
     const at = startedAt(session);
     if (!newest || at > newest.at) newest = { at, where };

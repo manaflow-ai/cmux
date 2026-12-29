@@ -19,7 +19,8 @@ use crate::source::SourceMonitor;
 use crate::wire::{ScreenInput, SourceState};
 use cmux_rd_screen::cursor_shape::{CursorShape, CursorShapeDelivery};
 use cmux_rd_screen::demand::ViewerDemand;
-use serde_json::{Map, Value, json};
+use serde::ser::{Serialize, SerializeMap, Serializer};
+use serde_json::{Map, Value};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -57,6 +58,15 @@ impl CmuxScreenStreamBytes {
         let len = boxed.len();
         Self { ptr: Box::into_raw(boxed).cast::<u8>(), len }
     }
+
+    fn from_slice(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
+            return Self::empty();
+        }
+        let boxed: Box<[u8]> = Box::from(bytes);
+        let len = boxed.len();
+        Self { ptr: Box::into_raw(boxed).cast::<u8>(), len }
+    }
 }
 
 /// A rectangle in points (a display's frame).
@@ -78,6 +88,51 @@ pub struct CmuxScreenStreamDemand {
 pub struct CmuxScreenStreamAssembler {
     inner: Assembler,
     image: Option<Vec<u8>>,
+    caps_raw: Option<String>,
+    caps: Vec<String>,
+}
+
+struct AnswerReply<'a> {
+    answer: &'a str,
+}
+
+impl Serialize for AnswerReply<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry("answer", self.answer)?;
+        map.end()
+    }
+}
+
+struct PasteInner<'a> {
+    image_type: &'a str,
+    id: &'a str,
+}
+
+impl Serialize for PasteInner<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("type", self.image_type)?;
+        map.serialize_entry("id", self.id)?;
+        map.end()
+    }
+}
+
+struct PasteReply<'a> {
+    paste: PasteInner<'a>,
+}
+
+impl Serialize for PasteReply<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry("paste", &self.paste)?;
+        map.end()
+    }
+}
+
+#[inline]
+fn starts_with_json_object(bytes: &[u8]) -> bool {
+    bytes.iter().copied().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')) == Some(b'{')
 }
 
 /// One session's cursor shape delivery.
@@ -260,7 +315,12 @@ pub unsafe extern "C" fn cmux_screen_stream_demand_cap(
 /// A new image assembler. Free it with `cmux_screen_stream_assembler_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_screen_stream_assembler_new() -> *mut CmuxScreenStreamAssembler {
-    Box::into_raw(Box::new(CmuxScreenStreamAssembler { inner: Assembler::new(), image: None }))
+    Box::into_raw(Box::new(CmuxScreenStreamAssembler {
+        inner: Assembler::new(),
+        image: None,
+        caps_raw: None,
+        caps: Vec::new(),
+    }))
 }
 
 /// Frees an assembler; null does nothing.
@@ -311,18 +371,38 @@ pub unsafe extern "C" fn cmux_screen_stream_assembler_take(
         let Ok(capabilities) = std::str::from_utf8(capabilities) else {
             return CMUX_SCREEN_STREAM_ERR_INVALID;
         };
-        let capabilities: Vec<String> = capabilities.split(',').map(str::to_owned).collect();
-        let reply = match take_chunk(&mut assembler.inner, &input, view_only, &capabilities) {
-            ChunkAnswer::Wait => json!({ "wait": true }),
-            ChunkAnswer::Answer(message) => json!({ "answer": message.encode() }),
+        if assembler.caps_raw.as_deref() != Some(capabilities) {
+            assembler.caps.clear();
+            assembler.caps.extend(capabilities.split(',').map(str::to_owned));
+            match &mut assembler.caps_raw {
+                Some(raw) => {
+                    raw.clear();
+                    raw.push_str(capabilities);
+                }
+                None => assembler.caps_raw = Some(capabilities.to_owned()),
+            }
+        }
+        let out_bytes = match take_chunk(&mut assembler.inner, &input, view_only, &assembler.caps) {
+            ChunkAnswer::Wait => CmuxScreenStreamBytes::from_slice(br#"{"wait":true}"#),
+            ChunkAnswer::Answer(message) => {
+                let encoded = message.encode();
+                let Ok(bytes) = serde_json::to_vec(&AnswerReply { answer: &encoded }) else {
+                    return CMUX_SCREEN_STREAM_ERR_INVALID;
+                };
+                CmuxScreenStreamBytes::from_vec(bytes)
+            }
             ChunkAnswer::Paste { data, image_type, id } => {
                 assembler.image = Some(data);
-                json!({ "paste": { "type": image_type, "id": id } })
+                let Ok(bytes) = serde_json::to_vec(&PasteReply {
+                    paste: PasteInner { image_type: &image_type, id: &id },
+                }) else {
+                    return CMUX_SCREEN_STREAM_ERR_INVALID;
+                };
+                CmuxScreenStreamBytes::from_vec(bytes)
             }
         };
-        let Ok(bytes) = serde_json::to_vec(&reply) else { return CMUX_SCREEN_STREAM_ERR_INVALID };
         // SAFETY: `out` checked non-null and writable.
-        unsafe { *out = CmuxScreenStreamBytes::from_vec(bytes) };
+        unsafe { *out = out_bytes };
         CMUX_SCREEN_STREAM_OK
     })
 }
@@ -394,22 +474,24 @@ pub unsafe extern "C" fn cmux_screen_stream_cursor_prepare(
         let read = if shape.is_empty() {
             None
         } else {
-            // Every field of `ScreenCursorShape` is required: a shape missing its `png` (or
-            // any other) is refused, as the Swift decoder refuses it.
-            match serde_json::from_slice::<Value>(shape)
-                .ok()
-                .filter(Value::is_object)
-                .and_then(|value| serde_json::from_value::<CursorShape>(value).ok())
-            {
-                Some(shape) => Some(shape),
-                None => return CMUX_SCREEN_STREAM_ERR_INVALID,
+            // Every field of `ScreenCursorShape` is required and the root must be a JSON
+            // object (rejecting tuple arrays), matching the Swift decoder without building an
+            // intermediate `serde_json::Value` tree.
+            if !starts_with_json_object(shape) {
+                return CMUX_SCREEN_STREAM_ERR_INVALID;
+            }
+            match serde_json::from_slice::<CursorShape>(shape) {
+                Ok(shape) => Some(shape),
+                Err(_) => return CMUX_SCREEN_STREAM_ERR_INVALID,
             }
         };
         let display = Rect { x: display.x, y: display.y, w: display.w, h: display.h };
-        let text = cursor.prepare(read.as_ref(), display);
-        let bytes = text.map(|t| t.as_bytes().to_vec()).unwrap_or_default();
+        let out_bytes =
+            cursor.prepare(read.as_ref(), display).map_or_else(CmuxScreenStreamBytes::empty, |t| {
+                CmuxScreenStreamBytes::from_vec(t.into_bytes())
+            });
         // SAFETY: `out` checked non-null and writable.
-        unsafe { *out = CmuxScreenStreamBytes::from_vec(bytes) };
+        unsafe { *out = out_bytes };
         CMUX_SCREEN_STREAM_OK
     })
 }
@@ -430,9 +512,9 @@ pub unsafe extern "C" fn cmux_screen_stream_cursor_finish(
     // SAFETY: a live handle, one thread at a time.
     let cursor = unsafe { &mut (*cursor).inner };
     guard(CmuxScreenStreamBytes::empty(), || {
-        CmuxScreenStreamBytes::from_vec(
-            cursor.finish(delivered).map(|s| s.as_bytes().to_vec()).unwrap_or_default(),
-        )
+        cursor.finish(delivered).map_or_else(CmuxScreenStreamBytes::empty, |s| {
+            CmuxScreenStreamBytes::from_vec(s.into_bytes())
+        })
     })
 }
 

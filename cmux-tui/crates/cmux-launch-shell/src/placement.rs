@@ -55,16 +55,16 @@ pub fn restored_frame(
     saved: Option<usize>,
     display_gone: bool,
 ) -> Frame {
-    if screens.is_empty() {
+    let Some(first) = screens.first() else {
         return *frame;
-    }
+    };
     if !display_gone && screens.iter().any(|s| can_grab_title_bar(frame, s)) {
         return *frame;
     }
-    if let Some(i) = screen_of(frame, screens) {
-        return contain(frame, &screens[i]);
+    if let Some(screen) = screen_of(frame, screens).and_then(|i| screens.get(i)) {
+        return contain(frame, screen);
     }
-    let target = saved.and_then(|i| screens.get(i)).unwrap_or(&screens[0]);
+    let target = saved.and_then(|i| screens.get(i)).unwrap_or(first);
     let width = frame.width.min(target.width);
     let height = frame.height.min(target.height);
     Frame {
@@ -75,10 +75,10 @@ pub fn restored_frame(
     }
 }
 
-fn integral(f: &Frame) -> (i64, i64, i64, i64) {
-    let x0 = f.x.floor() as i64;
-    let y0 = f.y.floor() as i64;
-    (x0, y0, (f.x + f.width).ceil() as i64 - x0, (f.y + f.height).ceil() as i64 - y0)
+fn integral(f: &Frame) -> (f64, f64, f64, f64) {
+    let x0 = f.x.floor();
+    let y0 = f.y.floor();
+    (x0, y0, (f.x + f.width).ceil() - x0, (f.y + f.height).ceil() - y0)
 }
 
 fn screen_of(frame: &Frame, screens: &[Frame]) -> Option<usize> {
@@ -103,7 +103,8 @@ pub fn keeps_shown_frame(shown: &Frame, target: &Frame, screens: &[Frame]) -> bo
         return true;
     }
     let Some(here) = screen_of(shown, screens) else { return false };
-    can_grab_title_bar(shown, &screens[here]) && screen_of(target, screens) == Some(here)
+    let Some(here_screen) = screens.get(here) else { return false };
+    can_grab_title_bar(shown, here_screen) && screen_of(target, screens) == Some(here)
 }
 
 #[cfg(test)]

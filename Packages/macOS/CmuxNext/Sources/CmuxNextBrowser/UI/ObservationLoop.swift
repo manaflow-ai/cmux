@@ -58,6 +58,15 @@ final class ObservationLoop {
 /// mode, so overlays add a neutral gray veil under their content. The
 /// opaque Reduce Transparency fill needs no veil; it shows unchanged.
 final class OverlayBackingView: NSView {
+    private struct AppliedLayerKey: Equatable {
+        let isOpaque: Bool
+        let elevated: ThemeRGB
+        let scale: CGFloat
+    }
+
+    private var appliedLayerKey: AppliedLayerKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -69,10 +78,26 @@ final class OverlayBackingView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        let isOpaque = enclosingOverlayMaterial == .opaque
+        let scale = window?.backingScaleFactor ?? 2
+        let key = AppliedLayerKey(isOpaque: isOpaque, elevated: themeTokens.elevatedBackground, scale: scale)
+        if appliedLayerKey == key { return }
         performWithTheme {
-            layer?.backgroundColor = enclosingOverlayMaterial == .opaque
+            layer?.backgroundColor = isOpaque
                 ? NSColor.clear.cgColor
                 : Palette.elevatedBackground.withAlphaComponent(0.64).cgColor
         }
+        appliedLayerKey = key
+        onUpdateLayer?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 }

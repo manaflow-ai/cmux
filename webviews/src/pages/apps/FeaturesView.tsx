@@ -14,18 +14,34 @@ import type { FeaturesStyle } from "./model";
 import type { AppsSnapshot, AppsStore } from "./store";
 import type { FeatureRow } from "./types";
 
+const WS_SPLIT_RE = /\s+/;
+
 /** Rows by heading, in the order the daemon lists them (curated groups first, then Labs, Experiments). */
 export function featureGroups(rows: readonly FeatureRow[], query = ""): [string, FeatureRow[]][] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const trimmed = query.trim();
+  const words = trimmed ? trimmed.toLowerCase().split(WS_SPLIT_RE) : undefined;
   const groups = new Map<string, FeatureRow[]>();
-  for (const row of rows) {
-    const text = `${row.title.text} ${row.summary?.text ?? ""} ${row.group} ${row.key}`.toLowerCase();
-    if (!words.every((word) => text.includes(word))) continue;
-    const list = groups.get(row.group) ?? [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (words) {
+      const text = `${row.title.text} ${row.summary?.text ?? ""} ${row.group} ${row.key}`.toLowerCase();
+      let matched = true;
+      for (let j = 0; j < words.length; j += 1) {
+        if (!text.includes(words[j]!)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+    }
+    let list = groups.get(row.group);
+    if (!list) {
+      list = [];
+      groups.set(row.group, list);
+    }
     list.push(row);
-    groups.set(row.group, list);
   }
-  return [...groups];
+  return Array.from(groups);
 }
 
 export function FeaturesView({

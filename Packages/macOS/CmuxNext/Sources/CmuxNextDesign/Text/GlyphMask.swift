@@ -31,7 +31,10 @@ nonisolated enum GlyphMask {
     static func weight(of ink: CGColor?, smoothing: ProcessFontSmoothing = .chrome) -> Int {
         let rgb = components(of: ink)
         let smooths = smoothing.smoothsStems
-        let key = rgb.reduce(UInt32(smooths ? 1 : 0)) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+        let key = (UInt32(smooths ? 1 : 0) << 24)
+            | (UInt32((rgb.r * 255).rounded()) << 16)
+            | (UInt32((rgb.g * 255).rounded()) << 8)
+            | UInt32((rgb.b * 255).rounded())
         if let known = weights.withLock({ $0[key] }) { return known }
         let measured = measure(rgb, smoothing: smoothing) * 2 + (smooths ? 1 : 0)
         weights.withLock { cache in
@@ -102,17 +105,19 @@ nonisolated enum GlyphMask {
         (Int((size.width * scale).rounded(.up)), Int((size.height * scale).rounded(.up)))
     }
 
-    private static func components(of ink: CGColor?) -> [CGFloat] {
-        guard let ink,
-              let converted = ink.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
-              let parts = converted.components, parts.count >= 3 else { return [0, 0, 0] }
-        return parts.prefix(3).map { min(max($0, 0), 1) }
+    private static func components(of ink: CGColor?) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+        guard let ink else { return (0, 0, 0) }
+        let converted = ink.colorSpace == srgbSpace
+            ? ink
+            : ink.converted(to: srgbSpace, intent: .defaultIntent, options: nil)
+        guard let parts = converted?.components, parts.count >= 3 else { return (0, 0, 0) }
+        return (min(max(parts[0], 0), 1), min(max(parts[1], 0), 1), min(max(parts[2], 0), 1))
     }
 
     /// `ink` in sRGB at full alpha.
     private static func opaqueInk(_ ink: CGColor?) -> CGColor {
         let rgb = components(of: ink)
-        return CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1)
+        return CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
 
     /// Draws one smoothed line in each system face the window chrome draws, into a small bitmap, so
@@ -148,7 +153,7 @@ nonisolated enum GlyphMask {
     }
 
     /// The alpha sum of a reference string drawn in `rgb`, smoothed as `smoothing` says.
-    private static func measure(_ rgb: [CGFloat], smoothing: ProcessFontSmoothing) -> Int {
+    private static func measure(_ rgb: (r: CGFloat, g: CGFloat, b: CGFloat), smoothing: ProcessFontSmoothing) -> Int {
         let width = 96, height = 40
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                   space: srgbSpace,
@@ -156,7 +161,7 @@ nonisolated enum GlyphMask {
         ctx.scaleBy(x: 2, y: 2)
         ctx.setAllowsFontSmoothing(true)
         ctx.setShouldSmoothFonts(smoothing.smoothsStems)
-        ctx.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1))
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Hlm", attributes: [
             .font: NSFont.systemFont(ofSize: TypeScale.Base.body),
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,

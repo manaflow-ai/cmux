@@ -117,11 +117,6 @@ function recorder(): { calls: Calls; actions: MachineChipActions } {
 const chip = () => document.querySelector<HTMLButtonElement>('button[data-menu="Machine"]')!;
 const dot = () => chip().querySelector(".acpmux-machine-chip-dot")?.getAttribute("data-dot") ?? null;
 const row = (value: string) => document.querySelector<HTMLElement>(`[data-value="${value}"]`);
-/// A choice of Session Info's chooser by its label (the kit's radio rows carry no data-value).
-const choice = (label: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-    (item) => item.querySelector(".ui-menu-label")?.textContent === label,
-  );
 
 async function draw(props: Omit<MachineChipProps, "actions">, actions: MachineChipActions = recorder().actions) {
   if (!root) {
@@ -529,27 +524,30 @@ test("the chip is a control of the row: nothing draws on it, a narrow composer d
   );
 });
 
-// Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
-test("Session Info's chooser: one list, Cloud is the move, no name head, no second Move to Cloud", async () => {
-  const picked: string[] = [];
-  await draw({
-    machine: { kind: "local", name: "Studio" },
-    place: LOCAL,
-    offloads: ["move"],
-    trigger: "row",
-    choices: { modes: ["local", "cloud"], pin: "local", setPin: (pin) => void picked.push(pin) },
-  });
+test("Session Info's machine dropdown: 1-click Move to Cloud on local, no AutoCloud, no duplicate name head", async () => {
+  const { calls, actions } = recorder();
+  await draw(
+    {
+      machine: { kind: "local", name: "Studio" },
+      place: LOCAL,
+      offloads: ["move"],
+      trigger: "row",
+      choices: { modes: ["local", "auto", "cloud"], pin: "local", setPin: () => undefined },
+    },
+    actions,
+  );
   await open();
-  expect(row("machine-move-cloud")).toBeNull();
   expect(document.querySelector(".acpmux-machine-menu-head")).toBeNull();
-  expect(choice(translate("place.local"))?.getAttribute("aria-checked")).toBe("true");
-  expect(choice(translate("place.cloud"))?.textContent).toContain(translate("hybrid.pin.cloud.hint"));
-  await act(async () => choice(translate("place.cloud"))!.click());
+  const moveCloud = row("machine-move-cloud")!;
+  expect(moveCloud).not.toBeNull();
+  expect(moveCloud.textContent).toBe(translate("composer.moveToCloud"));
+  expect(document.querySelector(".acpmux-machine-menu")?.textContent?.toLowerCase()).not.toContain("autocloud");
+  await act(async () => moveCloud.click());
   await settle();
-  expect(picked).toEqual(["cloud"]);
+  expect(calls.move).toEqual(["move"]);
 });
 
-test("Session Info's chooser while a move runs: Cancel above the list, the other choice greyed", async () => {
+test("Session Info's machine dropdown while a move runs: Cancel above disabled Move to Cloud", async () => {
   await draw({
     machine: { kind: "local", name: "Studio" },
     place: { ...LOCAL, move: MOVE },
@@ -559,10 +557,10 @@ test("Session Info's chooser while a move runs: Cancel above the list, the other
   });
   await open();
   expect(row("machine-cancel-move")).not.toBeNull();
-  expect(choice(translate("place.cloud"))?.getAttribute("aria-disabled")).toBe("true");
+  expect(row("machine-move-cloud")?.getAttribute("aria-disabled")).toBe("true");
 });
 
-test("Session Info's chooser: a move the app would refuse greys its choice with why", async () => {
+test("Session Info's machine dropdown: a move the app would refuse greys Move to Cloud with why", async () => {
   await draw({
     machine: { kind: "local", name: "Studio" },
     place: LOCAL,
@@ -572,7 +570,7 @@ test("Session Info's chooser: a move the app would refuse greys its choice with 
     choices: { modes: ["local", "cloud"], pin: "local", setPin: () => undefined },
   });
   await open();
-  const cloud = choice(translate("place.cloud"))!;
+  const cloud = row("machine-move-cloud")!;
   expect(cloud.getAttribute("aria-disabled")).toBe("true");
   expect(cloud.querySelector(".ui-menu-subtitle")!.textContent).toBe("Sign in to cmux to move this chat to Cloud");
 });

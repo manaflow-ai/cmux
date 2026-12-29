@@ -33,10 +33,13 @@ const URL_REF_RE = /url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g;
 /** Parses positive width and height from an SVG viewBox string (`minX minY width height`). */
 export function parseViewBoxSize(viewBox: string | null): { width: number; height: number } | null {
   if (!viewBox) return null;
-  const parts = viewBox.trim().split(VIEWBOX_SPLIT_RE).map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
-  const width = parts[2]!;
-  const height = parts[3]!;
+  const parts = viewBox.trim().split(VIEWBOX_SPLIT_RE);
+  if (parts.length !== 4) return null;
+  const x = Number(parts[0]);
+  const y = Number(parts[1]);
+  const width = Number(parts[2]);
+  const height = Number(parts[3]);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) return null;
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
@@ -45,7 +48,7 @@ function escapeRegExp(text: string): string {
 }
 
 function rewriteUrlReferences(value: string, idMap: ReadonlyMap<string, string>): string {
-  if (!value.includes("url(")) return value;
+  if (!value.includes("url(") || !value.includes("#")) return value;
   return value.replace(URL_REF_RE, (match, quote: string, id: string) => {
     const renamed = idMap.get(id);
     return renamed ? `url(${quote}#${renamed}${quote})` : match;
@@ -89,24 +92,28 @@ function rewriteStyleIds(css: string, idMap: ReadonlyMap<string, string>): strin
  */
 export function prepareDiagramSvg(source: SVGSVGElement, prefix: string): SVGSVGElement {
   const clone = source.cloneNode(true) as SVGSVGElement;
-  const elements = [clone, ...Array.from(clone.querySelectorAll("*"))];
+  const descendants = clone.querySelectorAll("*");
   const idMap = new Map<string, string>();
-  for (const element of elements) {
+  const registerId = (element: Element) => {
     const id = element.getAttribute("id");
-    if (!id) continue;
+    if (!id) return;
     const renamed = `${prefix}${id}`;
     idMap.set(id, renamed);
     element.setAttribute("id", renamed);
-  }
+  };
+  registerId(clone);
+  for (let i = 0; i < descendants.length; i += 1) registerId(descendants[i]!);
   if (idMap.size > 0) {
-    for (const element of elements) {
-      for (const attribute of Array.from(element.attributes)) {
+    const rewriteElement = (element: Element) => {
+      const attrs = element.attributes;
+      for (let a = 0; a < attrs.length; a += 1) {
+        const attribute = attrs[a]!;
         const name = attribute.name.toLowerCase();
         const value = attribute.value;
         if ((name === "href" || name === "xlink:href") && value.startsWith("#")) {
           const renamed = idMap.get(value.slice(1));
           if (renamed) element.setAttribute(attribute.name, `#${renamed}`);
-        } else if (value.includes("url(")) {
+        } else if (value.includes("url(") && value.includes("#")) {
           const rewritten = rewriteUrlReferences(value, idMap);
           if (rewritten !== value) element.setAttribute(attribute.name, rewritten);
         }
@@ -114,7 +121,9 @@ export function prepareDiagramSvg(source: SVGSVGElement, prefix: string): SVGSVG
       if (element.localName.toLowerCase() === "style" && element.textContent) {
         element.textContent = rewriteStyleIds(element.textContent, idMap);
       }
-    }
+    };
+    rewriteElement(clone);
+    for (let i = 0; i < descendants.length; i += 1) rewriteElement(descendants[i]!);
   }
   const viewBox = parseViewBoxSize(clone.getAttribute("viewBox"));
   if (viewBox) {

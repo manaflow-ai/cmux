@@ -25,11 +25,12 @@ function formatDate(
 ): string | undefined {
   if (milliseconds === null) return undefined;
   return intl
-    .DateTimeFormat(strings.language, {
-      dateStyle,
-      timeStyle: "long",
-      ...(options.timeZone ? { timeZone: options.timeZone } : {}),
-    })
+    .DateTimeFormat(
+      strings.language,
+      options.timeZone
+        ? { dateStyle, timeStyle: "long", timeZone: options.timeZone }
+        : { dateStyle, timeStyle: "long" },
+    )
     .format(new Date(milliseconds));
 }
 

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
@@ -51,7 +52,19 @@ export function ImmersiveSplashEntry({
   );
   const [ctaHop, setCtaHop] = useState(false);
   const ctaHopTimerRef = useRef<number | null>(null);
+  const ctaHopRafRef = useRef<number | null>(null);
   const lastCtaHopAtRef = useRef(0);
+  const completedShortcutsSet = useMemo(() => new Set(state.completedShortcuts ?? []), [state.completedShortcuts]);
+  const cancelCtaHop = useCallback(() => {
+    if (ctaHopRafRef.current !== null) {
+      window.cancelAnimationFrame(ctaHopRafRef.current);
+      ctaHopRafRef.current = null;
+    }
+    if (ctaHopTimerRef.current !== null) {
+      window.clearTimeout(ctaHopTimerRef.current);
+      ctaHopTimerRef.current = null;
+    }
+  }, []);
 
   const needsFullStages =
     handedOff || (state.surface === "overlay" && state.stageIndex !== 0 && state.stageIndex !== 1);
@@ -116,10 +129,21 @@ export function ImmersiveSplashEntry({
   }, [ActiveFullRoot, shouldPreloadFull]);
 
   useEffect(() => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              cancelCtaHop();
+              setCtaHop(false);
+            }
+          }, doc)
+        : () => {};
     return () => {
-      if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
+      stopVisibility();
+      cancelCtaHop();
     };
-  }, []);
+  }, [cancelCtaHop]);
 
   const overlayCtaReady =
     state.surface === "overlay" &&
@@ -131,12 +155,16 @@ export function ImmersiveSplashEntry({
   const overlayIdleShake = useIdleCtaShake(overlayCtaReady, overlayActivityKey);
 
   const triggerOverlayCtaHop = () => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) return;
     const now = performance.now();
     if (now - lastCtaHopAtRef.current < 450) return;
     lastCtaHopAtRef.current = now;
-    if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
+    cancelCtaHop();
     setCtaHop(false);
-    window.requestAnimationFrame(() => {
+    ctaHopRafRef.current = window.requestAnimationFrame(() => {
+      ctaHopRafRef.current = null;
+      if (isPageHidden(doc)) return;
       setCtaHop(true);
       ctaHopTimerRef.current = window.setTimeout(() => {
         setCtaHop(false);
@@ -160,7 +188,7 @@ export function ImmersiveSplashEntry({
         state={state}
         send={send}
         strings={strings}
-        completedShortcuts={new Set(state.completedShortcuts ?? [])}
+        completedShortcuts={completedShortcutsSet}
         onTriggerShortcut={(id) => {
           send("triggerShortcut", { id });
         }}

@@ -194,17 +194,20 @@ fn distance_reuse(a: &str, b: &str, row: &mut Vec<usize>, b_chars: &mut Vec<char
         row.extend(0..=bb.len());
         for (i, &ca) in ab.iter().enumerate() {
             let mut prev = row.first().copied().unwrap_or(0);
+            let mut left = i.saturating_add(1);
             if let Some(first) = row.first_mut() {
-                *first = i + 1;
+                *first = left;
             }
             for (j, &cb) in bb.iter().enumerate() {
-                let above = row.get(j + 1).copied().unwrap_or(usize::MAX);
-                let left = row.get(j).copied().unwrap_or(usize::MAX);
-                let next = (prev + usize::from(ca != cb))
+                let col = j.saturating_add(1);
+                let above = row.get(col).copied().unwrap_or(usize::MAX);
+                let next = prev
+                    .saturating_add(usize::from(ca != cb))
                     .min(above.saturating_add(1))
                     .min(left.saturating_add(1));
                 prev = above;
-                if let Some(cell) = row.get_mut(j + 1) {
+                left = next;
+                if let Some(cell) = row.get_mut(col) {
                     *cell = next;
                 }
             }
@@ -218,17 +221,20 @@ fn distance_reuse(a: &str, b: &str, row: &mut Vec<usize>, b_chars: &mut Vec<char
     row.extend(0..=b_chars.len());
     for (i, ca) in a.chars().enumerate() {
         let mut prev = row.first().copied().unwrap_or(0);
+        let mut left = i.saturating_add(1);
         if let Some(first) = row.first_mut() {
-            *first = i + 1;
+            *first = left;
         }
         for (j, &cb) in b_chars.iter().enumerate() {
-            let above = row.get(j + 1).copied().unwrap_or(usize::MAX);
-            let left = row.get(j).copied().unwrap_or(usize::MAX);
-            let next = (prev + usize::from(ca != cb))
+            let col = j.saturating_add(1);
+            let above = row.get(col).copied().unwrap_or(usize::MAX);
+            let next = prev
+                .saturating_add(usize::from(ca != cb))
                 .min(above.saturating_add(1))
                 .min(left.saturating_add(1));
             prev = above;
-            if let Some(cell) = row.get_mut(j + 1) {
+            left = next;
+            if let Some(cell) = row.get_mut(col) {
                 *cell = next;
             }
         }

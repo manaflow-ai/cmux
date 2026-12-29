@@ -1,6 +1,6 @@
 public import AppKit
 public import QuartzCore
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// What a scheduler needs from a display link (a fake in tests).
 @MainActor

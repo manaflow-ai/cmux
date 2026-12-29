@@ -4,6 +4,7 @@
 // ever replaced. The composer gives its own draft's reads and writes.
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ComposerAttachment } from "../attachments";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { dropStashed, readStashed, stashDraft, useStash } from "./draftStash";
 
 export type HeldDraft = { text: string; attachments: ComposerAttachment[] };
@@ -46,9 +47,14 @@ export function useDraftStash(chat: string, composer: StashedComposer, leftovers
     shownChat.current = chat;
   });
   const mounted = useRef(true);
+  const cancelFrameRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     mounted.current = true;
-    return () => void (mounted.current = false);
+    return () => {
+      mounted.current = false;
+      cancelFrameRef.current?.();
+      cancelFrameRef.current = null;
+    };
   }, []);
   const showing = (on: string) => mounted.current && shownChat.current === on;
   // Still the draft `held` (a stash waits on acpmux's answer): what was typed since stays.
@@ -94,7 +100,37 @@ export function useDraftStash(chat: string, composer: StashedComposer, leftovers
       io.current.takeKeys();
       // Dropped once the composer has drawn it back, and only while it still shows the chat: one
       // closed or switched away first keeps the stashed copy.
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let stopVisibility: (() => void) | undefined;
+        let id = 0;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          stopVisibility?.();
+          stopVisibility = undefined;
+          if (cancelFrameRef.current === cancel) cancelFrameRef.current = null;
+          resolve();
+        };
+        const cancel = () => {
+          if (id && typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+          id = 0;
+          finish();
+        };
+        const doc = typeof document === "undefined" ? undefined : document;
+        if (isPageHidden(doc) || typeof requestAnimationFrame !== "function") {
+          queueMicrotask(finish);
+          cancelFrameRef.current = cancel;
+          return;
+        }
+        if (doc && typeof doc.addEventListener === "function") {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden) cancel();
+          }, doc);
+        }
+        id = requestAnimationFrame(finish);
+        cancelFrameRef.current = cancel;
+      });
       if (showing(on)) await dropStashed(from, entry.id);
     })().finally(() => {
       busy.current = false;

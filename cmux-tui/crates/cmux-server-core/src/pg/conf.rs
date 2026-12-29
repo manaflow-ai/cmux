@@ -64,9 +64,29 @@ fn socket_file(spec: &ClusterSpec) -> String {
     format!("{}/.s.PGSQL.{}", spec.socket_dir.as_str(), spec.port)
 }
 
-/// A `postgresql.conf` string value: backslashes doubled, quotes doubled.
-fn conf_string(value: &str) -> String {
-    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+/// Appends a `postgresql.conf` single-quoted string value: backslashes and quotes doubled.
+fn push_conf_string(out: &mut String, value: &str) {
+    out.push('\'');
+    push_conf_escaped(out, value);
+    out.push('\'');
+}
+
+fn push_conf_escaped(out: &mut String, value: &str) {
+    let bytes = value.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\\' || b == b'\'' {
+            if let Some(chunk) = value.get(start..i) {
+                out.push_str(chunk);
+            }
+            out.push(char::from(b));
+            out.push(char::from(b));
+            start = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = value.get(start..) {
+        out.push_str(tail);
+    }
 }
 
 fn bin(spec: &ClusterSpec, name: &str) -> HostPath {
@@ -110,19 +130,24 @@ impl PgPlan {
     /// Contents of `<data>/cmux.conf` (server.md 8.2, 8.4). Data checksums
     /// are set by `initdb` and cannot be set here.
     pub fn postgresql_conf(&self, apps: &[AppDb]) -> String {
+        use std::fmt::Write as _;
         let s = &self.spec;
-        let mut out = String::from(HEADER);
+        let mut out = String::with_capacity(512);
+        out.push_str(HEADER);
         let listen = if self.listens_tcp(apps) { "127.0.0.1" } else { "" };
-        out.push_str(&format!("listen_addresses = {}\n", conf_string(listen)));
-        out.push_str(&format!("port = {}\n", s.port));
+        out.push_str("listen_addresses = ");
+        push_conf_string(&mut out, listen);
+        let _ = writeln!(out, "\nport = {}", s.port);
         if s.platform == Platform::Windows {
             out.push_str("unix_socket_directories = ''\n");
         } else {
-            let dirs = format!("\"{}\"", s.socket_dir);
-            out.push_str(&format!("unix_socket_directories = {}\n", conf_string(&dirs)));
+            out.push_str("unix_socket_directories = '\"");
+            push_conf_escaped(&mut out, s.socket_dir.as_str());
+            out.push_str("\"'\n");
             if self.uses_peer() {
-                out.push_str(&format!("unix_socket_group = {}\n", conf_string(SOCKET_GROUP)));
-                out.push_str("unix_socket_permissions = 0770\n");
+                out.push_str("unix_socket_group = ");
+                push_conf_string(&mut out, SOCKET_GROUP);
+                out.push_str("\nunix_socket_permissions = 0770\n");
             } else {
                 out.push_str("unix_socket_permissions = 0700\n");
             }
@@ -132,8 +157,9 @@ impl PgPlan {
         out.push_str("wal_level = replica\n");
         out.push_str("archive_mode = on\n");
         out.push_str("archive_timeout = 60\n");
-        let command = format!("\"{}\" server db archive-wal \"%p\" \"%f\"", s.cmux_bin);
-        out.push_str(&format!("archive_command = {}\n", conf_string(&command)));
+        out.push_str("archive_command = '\"");
+        push_conf_escaped(&mut out, s.cmux_bin.as_str());
+        out.push_str("\" server db archive-wal \"%p\" \"%f\"'\n");
         out
     }
 
@@ -142,28 +168,54 @@ impl PgPlan {
     /// service user in system mode, SCRAM with the admin secret otherwise.
     /// Last rules: reject everything else.
     pub fn pg_hba_conf(&self, apps: &[AppDb]) -> String {
-        let mut out = String::from(HEADER);
+        let mut out = String::with_capacity(256usize.saturating_add(apps.len().saturating_mul(80)));
+        out.push_str(HEADER);
         out.push_str("# TYPE DATABASE USER ADDRESS METHOD\n");
-        let local_method: fn(&str) -> String = if self.uses_peer() {
-            |map: &str| format!("peer map={map}")
-        } else {
-            |_: &str| "scram-sha-256".to_owned()
-        };
+        let uses_socket = self.uses_socket();
+        let uses_peer = self.uses_peer();
         for db in ["all", "replication"] {
-            if self.uses_socket() {
-                out.push_str(&format!("local {db} {ADMIN_ROLE} {}\n", local_method(ADMIN_MAP)));
+            if uses_socket {
+                out.push_str("local ");
+                out.push_str(db);
+                out.push(' ');
+                out.push_str(ADMIN_ROLE);
+                if uses_peer {
+                    out.push_str(" peer map=");
+                    out.push_str(ADMIN_MAP);
+                    out.push('\n');
+                } else {
+                    out.push_str(" scram-sha-256\n");
+                }
             } else {
-                out.push_str(&format!("host {db} {ADMIN_ROLE} 127.0.0.1/32 scram-sha-256\n"));
+                out.push_str("host ");
+                out.push_str(db);
+                out.push(' ');
+                out.push_str(ADMIN_ROLE);
+                out.push_str(" 127.0.0.1/32 scram-sha-256\n");
             }
         }
         for app in apps {
             let db = hba_database(app);
             let role = app.id.role();
-            if self.uses_socket() {
-                out.push_str(&format!("local {db} {role} {}\n", local_method(APPS_MAP)));
+            if uses_socket {
+                out.push_str("local ");
+                out.push_str(db);
+                out.push(' ');
+                out.push_str(&role);
+                if uses_peer {
+                    out.push_str(" peer map=");
+                    out.push_str(APPS_MAP);
+                    out.push('\n');
+                } else {
+                    out.push_str(" scram-sha-256\n");
+                }
             }
-            if app.tcp || !self.uses_socket() {
-                out.push_str(&format!("host {db} {role} 127.0.0.1/32 scram-sha-256\n"));
+            if app.tcp || !uses_socket {
+                out.push_str("host ");
+                out.push_str(db);
+                out.push(' ');
+                out.push_str(&role);
+                out.push_str(" 127.0.0.1/32 scram-sha-256\n");
             }
         }
         out.push_str("local all all reject\n");
@@ -174,14 +226,27 @@ impl PgPlan {
     /// Full `pg_ident.conf`. System mode: the service user maps to the admin
     /// role and each app's OS user to its role. Otherwise no maps.
     pub fn pg_ident_conf(&self, apps: &[AppDb]) -> String {
-        let mut out = String::from(HEADER);
+        let mut out = String::with_capacity(192usize.saturating_add(apps.len().saturating_mul(48)));
+        out.push_str(HEADER);
         out.push_str("# MAPNAME SYSTEM-USERNAME PG-USERNAME\n");
         if !self.uses_peer() {
             return out;
         }
-        out.push_str(&format!("{ADMIN_MAP} {} {ADMIN_ROLE}\n", self.spec.service_user));
+        out.push_str(ADMIN_MAP);
+        out.push(' ');
+        out.push_str(&self.spec.service_user);
+        out.push(' ');
+        out.push_str(ADMIN_ROLE);
+        out.push('\n');
         for app in apps {
-            out.push_str(&format!("{APPS_MAP} {} {}\n", app.id.os_user(), app.id.role()));
+            let os_user = app.id.os_user();
+            let role = app.id.role();
+            out.push_str(APPS_MAP);
+            out.push(' ');
+            out.push_str(&os_user);
+            out.push(' ');
+            out.push_str(&role);
+            out.push('\n');
         }
         out
     }

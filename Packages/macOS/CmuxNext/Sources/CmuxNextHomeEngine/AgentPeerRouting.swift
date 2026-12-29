@@ -31,3 +31,33 @@ public enum AgentPeerGitRoute: Equatable, Sendable {
         return matched.count == 1 ? matched[0].machineID : nil
     }
 }
+
+/// Whether a tab's shell/filesystem belongs to this Mac, a resolved remote daemon, or an
+/// unresolved remote/peer target (callers must fail closed, never falling back to local disk or `~`).
+public enum PeerTabMachineResolution<Daemon> {
+    case local
+    case remote(Daemon)
+    case unresolvedRemote
+}
+
+extension AgentPeerGitRoute {
+    /// Resolves a tab's owning daemon from its route decision, failing closed on missing remote/peer daemons.
+    public static func resolveMachine<Daemon>(
+        hostKind: AgentPaneHostKind,
+        peer: String?,
+        listedIsLocal: Bool,
+        listed: Daemon,
+        agentDaemon: () -> Daemon?,
+        peerDaemon: (String) -> Daemon?
+    ) -> PeerTabMachineResolution<Daemon> {
+        switch resolve(hostKind: hostKind, peer: peer) {
+        case .local: return listedIsLocal ? .local : .remote(listed)
+        case .remoteTree:
+            if let daemon = agentDaemon() ?? peer.flatMap(peerDaemon) { return .remote(daemon) }
+            return .unresolvedRemote
+        case .peer(let name):
+            guard let daemon = peerDaemon(name) else { return .unresolvedRemote }
+            return .remote(daemon)
+        }
+    }
+}

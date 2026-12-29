@@ -63,14 +63,20 @@ export function SubagentCountsMeta({
 /// "94 done · 1 failed": the ended row's words, the done ones first as Leo asked for them (its
 /// list below leads with the failed ones).
 function endedCounts(t: Translate, lines: readonly Line[]): string {
-  const count = (status: SubagentStatus) => lines.filter((line) => line.status === status).length;
-  return [
-    count("done") > 0 && t("summary.subagents.done", { n: count("done") }),
-    count("failed") > 0 && t("summary.subagents.failed", { n: count("failed") }),
-    count("stopped") > 0 && t("summary.subagents.stopped", { n: count("stopped") }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  let done = 0;
+  let failed = 0;
+  let stopped = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const status = lines[i]!.status;
+    if (status === "done") done += 1;
+    else if (status === "failed") failed += 1;
+    else if (status === "stopped") stopped += 1;
+  }
+  const parts: string[] = [];
+  if (done > 0) parts.push(t("summary.subagents.done", { n: done }));
+  if (failed > 0) parts.push(t("summary.subagents.failed", { n: failed }));
+  if (stopped > 0) parts.push(t("summary.subagents.stopped", { n: stopped }));
+  return parts.join(" · ");
 }
 
 /// One line of the list: a subagent or a started chat, as AgentLine draws it.
@@ -146,63 +152,83 @@ export function SubagentsSection({
   const endedFold = useFoldMotion<HTMLDivElement>(endedOpen, () => 0);
   const { ref: moreFoldRef } = moreFold;
   const { ref: endedFoldRef } = endedFold;
-  const agentLine = (agent: Subagent, depth: number): Line => {
-    const status = subagentStatus(agent, waiting, now);
+  const agentLine = (agent: Subagent, depth: number, status = subagentStatus(agent, waiting, now)): Line => ({
+    key: `agent:${agent.id}`,
+    identity: agent.id,
+    agent,
+    name: agent.name,
+    progress: subagentProgress(t, language, agent, { usage: false }).join(" · "),
+    // What it does now, while it runs; its kind (Explore, general-purpose) is no subtitle on the
+    // line (Leo, 2026-10-31: "a lot of these subtitles are bad"): the hover card keeps it.
+    detail: working(status) ? namedAction(t, agent.action, agent.actionShell) : undefined,
+    kind: agent.kind && agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined,
+    status,
+    state: subagentStateText(t, agent, waiting, connectionQuiet, now),
+    working: Boolean(retrying(agent)),
+    time: subagentTime(agent, now),
+    task: agent.task,
+    icon: SUBAGENT_FALLBACK,
+    // Another family's mark; the chat's own subagents keep their toned sparkle (foreignHarness).
+    mark: foreignHarness(agent.harness, harness, senderBadge),
+    depth,
+    at: agent.endedAt ?? agent.startedAt,
+    open: onOpen && (() => onOpen(agent.id)),
+  });
+  const sessionLine = (child: StartedSession, status: SubagentStatus): Line => {
+    const stateInfo = sessionStateText(t, child, connectionQuiet);
     return {
-      key: `agent:${agent.id}`,
-      identity: agent.id,
-      agent,
-      name: agent.name,
-      progress: subagentProgress(t, language, agent, { usage: false }).join(" · "),
-      // What it does now, while it runs; its kind (Explore, general-purpose) is no subtitle on the
-      // line (Leo, 2026-10-31: "a lot of these subtitles are bad"): the hover card keeps it.
-      detail: working(status) ? namedAction(t, agent.action, agent.actionShell) : undefined,
-      kind: agent.kind && agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined,
+      key: `session:${child.sessionId}`,
+      identity: child.sessionId,
+      name: child.title,
       status,
-      state: subagentStateText(t, agent, waiting, connectionQuiet, now),
-      working: Boolean(retrying(agent)),
-      time: subagentTime(agent, now),
-      task: agent.task,
-      icon: SUBAGENT_FALLBACK,
-      // Another family's mark; the chat's own subagents keep their toned sparkle (foreignHarness).
-      mark: foreignHarness(agent.harness, harness, senderBadge),
-      depth,
-      at: agent.endedAt ?? agent.startedAt,
-      open: onOpen && (() => onOpen(agent.id)),
+      state: stateInfo.text,
+      working: stateInfo.working,
+      icon: "agent.chat",
+      mark: child.harness,
+      depth: 0,
+      at: child.createdAt ?? 0,
+      open: onOpenSession && (() => onOpenSession(child.sessionId)),
+      resumeRow: subsessionResumeRow(child),
     };
   };
-  const sessionLine = (child: StartedSession): Line => ({
-    key: `session:${child.sessionId}`,
-    identity: child.sessionId,
-    name: child.title,
-    status: sessionStatus(child),
-    ...(({ text, working }) => ({ state: text, working }))(sessionStateText(t, child, connectionQuiet)),
-    icon: "agent.chat",
-    mark: child.harness,
-    depth: 0,
-    at: child.createdAt ?? 0,
-    open: onOpenSession && (() => onOpenSession(child.sessionId)),
-    resumeRow: subsessionResumeRow(child),
-  });
   // The chats waiting on the person lead, then the running subagents in the tray's order (oldest
   // first, a nested one under its parent; among siblings a waiting one first, so it never leaves its
   // parent), then the running chats.
   const waitsFirst = (a: Subagent, b: Subagent) =>
     Number(subagentStatus(b, waiting) === "waiting") - Number(subagentStatus(a, waiting) === "waiting") ||
     a.startedAt - b.startedAt;
-  const runningAgents = nestAgents(
-    agents.filter((agent) => live(subagentStatus(agent, waiting, now))).sort(waitsFirst),
-  ).map(({ agent, depth }) => agentLine(agent, depth));
+  const liveAgents: Subagent[] = [];
+  let liveStatuses: Map<Subagent, SubagentStatus> | undefined;
+  const endedLines: Line[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    const status = subagentStatus(agent, waiting, now);
+    if (live(status)) {
+      liveAgents.push(agent);
+      if (!liveStatuses) liveStatuses = new Map();
+      liveStatuses.set(agent, status);
+    } else {
+      endedLines.push(agentLine(agent, 0, status));
+    }
+  }
+  liveAgents.sort(waitsFirst);
+  const nestedRunning = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
-  const runningLines = [
-    ...children.filter((child) => sessionStatus(child) === "waiting").map(sessionLine),
-    ...runningAgents,
-    ...children.filter((child) => sessionStatus(child) === "running").map(sessionLine),
-  ];
-  const endedLines = [
-    ...agents.filter((agent) => !live(subagentStatus(agent, waiting, now))).map((agent) => agentLine(agent, 0)),
-    ...children.filter((child) => !live(sessionStatus(child))).map(sessionLine),
-  ].sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  const runningLines: Line[] = [];
+  const runningSessionLines: Line[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    const status = sessionStatus(child);
+    if (status === "waiting") runningLines.push(sessionLine(child, status));
+    else if (status === "running") runningSessionLines.push(sessionLine(child, status));
+    else if (!live(status)) endedLines.push(sessionLine(child, status));
+  }
+  for (let i = 0; i < nestedRunning.length; i += 1) {
+    const entry = nestedRunning[i]!;
+    runningLines.push(agentLine(entry.agent, entry.depth, liveStatuses?.get(entry.agent)));
+  }
+  for (let i = 0; i < runningSessionLines.length; i += 1) runningLines.push(runningSessionLines[i]!);
+  endedLines.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
   const shown = moreFold.drawn ? runningLines : runningLines.slice(0, SUBAGENTS_SHOWN);
   const line = (item: Line) => lineOf(item, item.agent ?? item.resumeRow);
   // `resumable`: the row a stopped one's Resume reads, a subagent's or a sub-session's.
@@ -271,19 +297,17 @@ export function SubagentsSection({
 function AgentCard({ item }: { item: Line }) {
   const progress = useAgentProgress(item.agent) ?? item.progress;
   // The one subagent card (subagents/SubagentPreview.tsx), which a subagent's name chip shows too.
+  const parts: string[] = [];
+  if (item.state) parts.push(item.state);
+  if (item.time) parts.push(item.time);
+  if (item.kind) parts.push(item.kind);
+  if (progress) parts.push(progress);
+  if ((item.status === "running" || item.status === "waiting") && item.detail) parts.push(item.detail);
   return (
     <SubagentCardBody
       name={item.name}
       status={item.status}
-      state={[
-        item.state,
-        item.time,
-        item.kind,
-        progress,
-        item.status === "running" || item.status === "waiting" ? item.detail : undefined,
-      ]
-        .filter(Boolean)
-        .join(" · ")}
+      state={parts.join(" · ")}
       task={item.task && item.task !== item.name ? item.task : undefined}
     />
   );

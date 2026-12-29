@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::rgb::parse_hex_u32;
 use crate::{Rgb, ThemeInput, colors::parse_color};
 
 /// Which variant of a `light:X,dark:Y` theme pair applies.
@@ -89,8 +90,8 @@ impl Env {
     /// that cannot switch its color scheme). None when a file is missing:
     /// then both fall back to Ghostty's default.
     pub fn default_theme_spec(&self, follows_appearance: bool) -> Option<String> {
-        let find =
-            |name: &str| self.theme_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file());
+        let dirs = self.theme_dirs();
+        let find = |name: &str| dirs.iter().map(|d| d.join(name)).find(|p| p.is_file());
         let dark = find(DEFAULT_DARK_THEME)?;
         if !follows_appearance {
             return Some(dark.to_string_lossy().into_owned());
@@ -143,7 +144,7 @@ impl Env {
         if let Some(only) = &self.only_file {
             return vec![only.clone()];
         }
-        let mut files = Vec::new();
+        let mut files = Vec::with_capacity(4);
         for dir in [self.config_home().map(|d| d.join("ghostty")), self.mac_app_support()]
             .into_iter()
             .flatten()
@@ -159,7 +160,7 @@ impl Env {
     /// app bundle's own copy and Ghostty's install locations, so the chrome
     /// finds the theme even before the app sets `GHOSTTY_RESOURCES_DIR`.
     pub fn theme_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs = Vec::new();
+        let mut dirs = Vec::with_capacity(8);
         if let Some(home) = self.config_home() {
             dirs.push(home.join("ghostty/themes"));
         }
@@ -179,8 +180,7 @@ impl Env {
             dirs.push(PathBuf::from("/Applications/Ghostty.app/Contents/Resources/ghostty/themes"));
         }
         if !cfg!(windows) {
-            let data =
-                self.xdg_data_dirs.clone().unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+            let data = self.xdg_data_dirs.as_deref().unwrap_or("/usr/local/share:/usr/share");
             for d in data.split(':').filter(|d| !d.is_empty()) {
                 dirs.push(Path::new(d).join("ghostty/themes"));
             }
@@ -233,17 +233,11 @@ impl Loaded {
 struct Entry {
     key: String,
     value: String,
-    file: PathBuf,
+    file_idx: usize,
     line: usize,
 }
 
-fn parse_file(path: &Path) -> Option<Vec<Entry>> {
-    let text = std::fs::read_to_string(path).ok()?;
-    Some(parse_text(&text, path))
-}
-
-fn parse_text(text: &str, path: &Path) -> Vec<Entry> {
-    let mut out = Vec::new();
+fn for_each_entry(text: &str, mut f: impl FnMut(usize, &str, &str)) {
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -254,14 +248,8 @@ fn parse_text(text: &str, path: &Path) -> Vec<Entry> {
             None => (line, ""),
         };
         let value = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
-        out.push(Entry {
-            key: key.to_owned(),
-            value: value.to_owned(),
-            file: path.to_path_buf(),
-            line: i + 1,
-        });
+        f(i.saturating_add(1), key, value);
     }
-    out
 }
 
 /// The comment key cmux writes a theme's own accent under (Swift
@@ -275,7 +263,18 @@ pub const THEME_ACCENT_KEY: &str = "cmux-accent";
 pub fn theme_file_accent(text: &str) -> Option<Rgb> {
     let mut accent = None;
     for raw in text.lines() {
-        let line = raw.trim().replace('\u{FEFF}', "");
+        let trimmed = raw.trim();
+        let first = trimmed.as_bytes().first().copied();
+        if !matches!(first, Some(b'#' | 0xEF)) {
+            continue;
+        }
+        let owned;
+        let line = if trimmed.contains('\u{FEFF}') {
+            owned = trimmed.replace('\u{FEFF}', "");
+            owned.as_str()
+        } else {
+            trimmed
+        };
         let Some(body) = line.strip_prefix('#') else { continue };
         let Some((key, value)) = body.split_once('=') else { continue };
         if key.trim() != THEME_ACCENT_KEY {
@@ -283,8 +282,10 @@ pub fn theme_file_accent(text: &str) -> Option<Rgb> {
         }
         let value = value.trim();
         let digits = value.strip_prefix('#').unwrap_or(value);
-        if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            accent = u32::from_str_radix(digits, 16).ok().map(Rgb::hex);
+        if digits.len() == 6
+            && let Some(hex) = parse_hex_u32(digits.as_bytes())
+        {
+            accent = Some(Rgb::hex(hex));
         }
     }
     accent
@@ -301,21 +302,49 @@ pub const THEME_OVERRIDE_MAX_CHARS: usize = 200;
 /// `"`).
 pub fn theme_override_value(value: &str) -> Option<&str> {
     let value = value.trim_matches(is_horizontal_space);
-    let safe = |c: char| !is_control_or_format(c) && !matches!(c, '#' | '=' | '"');
-    (!value.is_empty()
-        && value.chars().count() <= THEME_OVERRIDE_MAX_CHARS
-        && value.chars().all(safe))
-    .then_some(value)
+    if value.is_empty() {
+        return None;
+    }
+    if value.is_ascii() {
+        if value.len() > THEME_OVERRIDE_MAX_CHARS {
+            return None;
+        }
+        let ok = value.bytes().all(|b| !b.is_ascii_control() && !matches!(b, b'#' | b'=' | b'"'));
+        return ok.then_some(value);
+    }
+    let mut count = 0usize;
+    for c in value.chars() {
+        count = count.saturating_add(1);
+        if count > THEME_OVERRIDE_MAX_CHARS
+            || is_control_or_format(c)
+            || matches!(c, '#' | '=' | '"')
+        {
+            return None;
+        }
+    }
+    Some(value)
 }
 
 /// Foundation's `CharacterSet.whitespaces`: tab and the space separators
 /// (Unicode Zs).
+#[inline]
 fn is_horizontal_space(c: char) -> bool {
-    c == '\t' || (c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+    if c.is_ascii() {
+        matches!(c, ' ' | '\t')
+    } else {
+        c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
+    }
 }
 
 /// Foundation's `CharacterSet.controlCharacters`: Unicode Cc and Cf.
+#[inline]
 fn is_control_or_format(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_control();
+    }
+    if c.is_control() {
+        return true;
+    }
     const FORMAT: &[(u32, u32)] = &[
         (0x00AD, 0x00AD),
         (0x0600, 0x0605),
@@ -340,7 +369,7 @@ fn is_control_or_format(c: char) -> bool {
         (0xE0020, 0xE007F),
     ];
     let n = u32::from(c);
-    c.is_control() || FORMAT.iter().any(|&(lo, hi)| (lo..=hi).contains(&n))
+    FORMAT.iter().any(|&(lo, hi)| (lo..=hi).contains(&n))
 }
 
 /// The theme name for `appearance` from a `theme` value: `Name`, or
@@ -354,21 +383,22 @@ pub fn theme_for(value: &str, appearance: Appearance) -> Option<String> {
     for part in value.split(',') {
         let part = part.trim();
         if let Some(n) = part.strip_prefix("light:") {
-            light = Some(n.trim().to_owned());
+            light = Some(n.trim());
         } else if let Some(n) = part.strip_prefix("dark:") {
-            dark = Some(n.trim().to_owned());
+            dark = Some(n.trim());
         } else if !part.is_empty() {
-            plain = Some(part.to_owned());
+            plain = Some(part);
         }
     }
     if light.is_none() && dark.is_none() {
         // A plain name may contain a comma-free name only; keep it whole.
-        return plain.or_else(|| Some(value.to_owned()));
+        return Some(plain.unwrap_or(value).to_owned());
     }
-    match appearance {
+    let chosen = match appearance {
         Appearance::Light => light.or(dark),
         Appearance::Dark => dark.or(light),
-    }
+    };
+    chosen.map(str::to_owned)
 }
 
 /// Loads the colors for `appearance` from the config `env` points at.
@@ -391,39 +421,44 @@ pub fn load(env: &Env, appearance: Appearance) -> Loaded {
         if !seen.insert(key) {
             return;
         }
-        let Some(parsed) = parse_file(path) else {
+        let Ok(text) = std::fs::read_to_string(path) else {
             if !optional {
                 diagnostics.push(format!("config-file {} not found", path.display()));
             }
             return;
         };
+        let file_idx = files.len();
         files.push(path.to_path_buf());
-        let base = path.parent().map(Path::to_path_buf);
-        for e in parsed {
-            if e.key == "config-file" {
-                if e.value.is_empty() {
-                    continue;
+        let base = path.parent();
+        for_each_entry(&text, |line, key, value| {
+            if key == "config-file" {
+                if value.is_empty() {
+                    return;
                 }
-                let (raw, opt) = match e.value.strip_prefix('?') {
+                let (raw, opt) = match value.strip_prefix('?') {
                     Some(r) => (r.trim(), true),
-                    None => (e.value.as_str(), false),
+                    None => (value, false),
                 };
                 let raw = raw.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(raw);
-                pending.push((env.expand(raw, base.as_deref()), opt));
+                pending.push((env.expand(raw, base), opt));
             } else {
-                entries.push(e);
+                entries.push(Entry {
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                    file_idx,
+                    line,
+                });
             }
-        }
+        });
     };
 
     for path in env.config_files() {
         watch.push(path.clone());
         read(&path, true, &mut entries, &mut pending, &mut diagnostics);
     }
-    let mut next = 0;
-    while next < pending.len() {
-        let (path, optional) = pending[next].clone();
-        next += 1;
+    let mut next = 0usize;
+    while let Some((path, optional)) = pending.get(next).cloned() {
+        next = next.saturating_add(1);
         watch.push(path.clone());
         read(&path, optional, &mut entries, &mut pending, &mut diagnostics);
     }
@@ -436,13 +471,13 @@ pub fn load(env: &Env, appearance: Appearance) -> Loaded {
         if value.is_none() {
             diagnostics.push(format!("theme override {raw:?} ignored: not one config value"));
         }
-        value.map(str::to_owned)
+        value
     });
     let theme_value = theme_override
-        .or_else(|| entries.iter().rev().find(|e| e.key == "theme").map(|e| e.value.clone()))
-        .or_else(|| env.default_theme.clone())
-        .unwrap_or_default();
-    let theme = theme_for(&theme_value, appearance);
+        .or_else(|| entries.iter().rev().find(|e| e.key == "theme").map(|e| e.value.as_str()))
+        .or(env.default_theme.as_deref())
+        .unwrap_or("");
+    let theme = theme_for(theme_value, appearance);
     let mut input = ThemeInput::GHOSTTY_DEFAULT;
     let mut theme_file = None;
     if let Some(name) = &theme {
@@ -460,11 +495,11 @@ pub fn load(env: &Env, appearance: Appearance) -> Loaded {
                 theme_file = Some(path.clone());
                 let text = std::fs::read_to_string(path).unwrap_or_default();
                 input.accent_color = theme_file_accent(&text);
-                for e in parse_text(&text, path) {
-                    if e.key != "theme" && e.key != "config-file" {
-                        apply(&mut input, &e, &mut diagnostics);
+                for_each_entry(&text, |line, key, value| {
+                    if key != "theme" && key != "config-file" {
+                        apply_fields(&mut input, path, line, key, value, &mut diagnostics);
                     }
-                }
+                });
             }
             None => {
                 watch.extend(candidates);
@@ -475,7 +510,8 @@ pub fn load(env: &Env, appearance: Appearance) -> Loaded {
     // The user's own colors win over the theme's, wherever they appear.
     for e in &entries {
         if e.key != "theme" {
-            apply(&mut input, e, &mut diagnostics);
+            let file = files.get(e.file_idx).map_or_else(|| Path::new(""), PathBuf::as_path);
+            apply_fields(&mut input, file, e.line, &e.key, &e.value, &mut diagnostics);
         }
     }
 
@@ -483,39 +519,40 @@ pub fn load(env: &Env, appearance: Appearance) -> Loaded {
     let targets: Vec<PathBuf> =
         watch.iter().filter_map(|p| std::fs::canonicalize(p).ok().filter(|c| c != p)).collect();
     watch.extend(targets);
-    let mut unique = HashSet::new();
+    let mut unique = HashSet::with_capacity(watch.len());
     watch.retain(|p| unique.insert(p.clone()));
 
     Loaded { input, theme, theme_file, files, watch, diagnostics }
 }
 
-fn apply(input: &mut ThemeInput, e: &Entry, diagnostics: &mut Vec<String>) {
+fn apply_fields(
+    input: &mut ThemeInput,
+    file: &Path,
+    line: usize,
+    key: &str,
+    value: &str,
+    diagnostics: &mut Vec<String>,
+) {
     let default = ThemeInput::GHOSTTY_DEFAULT;
     let bad = |diagnostics: &mut Vec<String>| {
-        diagnostics.push(format!(
-            "{}:{}: invalid {} {:?}",
-            e.file.display(),
-            e.line,
-            e.key,
-            e.value
-        ));
+        diagnostics.push(format!("{}:{}: invalid {key} {value:?}", file.display(), line));
     };
     let color = |diagnostics: &mut Vec<String>| -> Option<Rgb> {
-        let c = parse_color(&e.value);
+        let c = parse_color(value);
         if c.is_none() {
             bad(diagnostics);
         }
         c
     };
-    match e.key.as_str() {
-        "background" if e.value.is_empty() => input.background = default.background,
+    match key {
+        "background" if value.is_empty() => input.background = default.background,
         "background" => input.background = color(diagnostics).unwrap_or(input.background),
-        "foreground" if e.value.is_empty() => input.foreground = default.foreground,
+        "foreground" if value.is_empty() => input.foreground = default.foreground,
         "foreground" => input.foreground = color(diagnostics).unwrap_or(input.foreground),
-        "palette" if e.value.is_empty() => input.palette = default.palette,
+        "palette" if value.is_empty() => input.palette = default.palette,
         "palette" => {
-            let Some((index, value)) = e.value.split_once('=') else { return bad(diagnostics) };
-            let (Ok(index), Some(c)) = (index.trim().parse::<usize>(), parse_color(value)) else {
+            let Some((index, val)) = value.split_once('=') else { return bad(diagnostics) };
+            let (Ok(index), Some(c)) = (index.trim().parse::<usize>(), parse_color(val)) else {
                 return bad(diagnostics);
             };
             if let Some(slot) = input.palette.get_mut(index) {
@@ -525,7 +562,7 @@ fn apply(input: &mut ThemeInput, e: &Entry, diagnostics: &mut Vec<String>) {
         "cursor-color" => {
             // Only a plain color (Swift GhosttyRuntime+Theme `color`):
             // `cell-foreground` / `cell-background` follow the cell.
-            input.cursor = if e.value.is_empty() || e.value.starts_with("cell-") {
+            input.cursor = if value.is_empty() || value.starts_with("cell-") {
                 None
             } else {
                 color(diagnostics)
@@ -533,24 +570,24 @@ fn apply(input: &mut ThemeInput, e: &Entry, diagnostics: &mut Vec<String>) {
         }
         "selection-background" | "selection-foreground" => {
             // `cell-foreground` / `cell-background` follow the cell: no fixed color.
-            let c = if e.value.is_empty() || e.value.starts_with("cell-") {
+            let c = if value.is_empty() || value.starts_with("cell-") {
                 None
             } else {
                 color(diagnostics)
             };
-            if e.key == "selection-background" {
+            if key == "selection-background" {
                 input.selection_background = c;
             } else {
                 input.selection_foreground = c;
             }
         }
-        "background-opacity" if e.value.is_empty() => input.background_opacity = 1.0,
-        "background-opacity" => match e.value.parse::<f64>() {
+        "background-opacity" if value.is_empty() => input.background_opacity = 1.0,
+        "background-opacity" => match value.parse::<f64>() {
             Ok(v) => input.background_opacity = v.clamp(0.0, 1.0),
             Err(_) => bad(diagnostics),
         },
         "background-blur" | "background-blur-radius" => {
-            input.background_blur = match e.value.as_str() {
+            input.background_blur = match value {
                 "" | "false" => 0,
                 "true" => 20,
                 "macos-glass-regular" => -1,

@@ -1,14 +1,13 @@
 import AppKit
-import CmuxNextCompat
-public import CmuxNextDaemon
+public import CmuxNextCompat
 import CmuxNextDesign
 
 /// The local daemon's recovery wiring at the app's composition root, for the app's lifetime:
 /// the automatic restart's Debug Settings toggle, and the notice that offers Restart cmux-tui
 /// in a window that shows content (``DaemonRecoveryNotice``).
-extension DaemonRecoveryTarget {
+extension DaemonRecoveryNoticeTarget {
     public func installRecovery() {
-        recoveryTarget.restartsUnresponsiveOwner = { DaemonTunables.restartUnresponsiveCmuxTUI.value }
+        daemonRecovery.restartsUnresponsiveOwner = { DaemonTunables.restartUnresponsiveCmuxTUI.value }
         DaemonRecoveryNotice(daemon: self).start()
     }
 }
@@ -41,7 +40,7 @@ final class DaemonRecoveryNotice {
         case offer(message: String, detail: String?)
     }
 
-    private let daemon: any DaemonRecoveryTarget
+    private let daemon: any DaemonRecoveryNoticeTarget
     private let toasts: CmuxToastCenter
     private let window: @MainActor () -> NSWindow?
     private var handle: CmuxToastHandle?
@@ -52,7 +51,7 @@ final class DaemonRecoveryNotice {
 
     /// Follows `daemon` (the app's local one). `window` picks where the notice shows
     /// (``workspaceWindow()``); `toasts` and `window` are for tests.
-    init(daemon: any DaemonRecoveryTarget, toasts: CmuxToastCenter = .shared,
+    init(daemon: any DaemonRecoveryNoticeTarget, toasts: CmuxToastCenter = .shared,
          window: @escaping @MainActor () -> NSWindow? = DaemonRecoveryNotice.workspaceWindow) {
         self.daemon = daemon
         self.toasts = toasts
@@ -86,14 +85,11 @@ final class DaemonRecoveryNotice {
     }
 
     /// What `daemon`'s state asks for. Reads the startup, the connection and the recovery only.
-    static func shown(_ daemon: any DaemonRecoveryTarget) -> Shown {
+    static func shown(_ daemon: any DaemonRecoveryNoticeTarget) -> Shown {
         // Before the first connection the launch window shows the failure and its own controls.
-        guard daemon.startup == .connected else { return .connected }
-        switch daemon.store.connectionState {
-        case .connected, .connecting: return .connected
-        case .disconnected, .failed: break
-        }
-        let recovery = daemon.recoveryTarget
+        guard daemon.isDaemonRecoveryStartupConnected else { return .connected }
+        guard daemon.isDaemonRecoveryStoreDisconnected else { return .connected }
+        let recovery = daemon.daemonRecovery
         guard recovery.offersRestart, !recovery.isRestarting else { return .hidden }
         // A start that failed once or twice, or only for a short while, is cmux retrying by itself (a daemon that
         // restarts for a version handoff or on a loaded Mac): no notice until it stays down, or the person's own
@@ -125,7 +121,7 @@ final class DaemonRecoveryNotice {
         if let handle, !handle.isDismissed { end() }
         let shown = toasts.show(toast, in: window)
         handle = shown
-        let recovery = daemon.recoveryTarget
+        let recovery = daemon.daemonRecovery
         shown.onAction = { [weak recovery] in
             guard let recovery else { return }
             DaemonRestart.restart(recovery)

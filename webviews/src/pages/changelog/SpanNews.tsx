@@ -16,20 +16,38 @@ import { ChangePullRequest } from "./ChangePullRequest";
 const LEAD_MAX = 3;
 /** A lead without a picture only fills the row up to this many. */
 const LEAD_MIN = 2;
+const PARAGRAPH_BREAK_RE = /\n{2,}/;
+const DATA_WEBP_RE = /^data:image\/webp[;,]/;
+const WEBP_EXT_RE = /\.webp$/i;
+const EMPTY_ITEMS: readonly ReleaseItem[] = Object.freeze([]);
+
+function leadItemsFrom(hero: ReleaseItem | undefined, news: readonly ReleaseItem[]): ReleaseItem[] {
+  const lead: ReleaseItem[] = hero ? [hero] : [];
+  for (let i = 0; i < news.length && lead.length < LEAD_MAX; i += 1) {
+    const item = news[i]!;
+    if (item.media && !lead.includes(item)) lead.push(item);
+  }
+  for (let i = 0; i < news.length && lead.length < LEAD_MIN; i += 1) {
+    const item = news[i]!;
+    if (item.category === "new" && !lead.includes(item)) lead.push(item);
+  }
+  return lead;
+}
 
 /** The changes that lead: the view's hero, the other New and Improved changes with a picture,
     then New ones while fewer than LEAD_MIN lead. */
 export function leadItems(view: ReleaseView): ReleaseItem[] {
-  const lead = view.hero ? [view.hero] : [];
-  const news = newsItems(view);
-  for (const item of news) if (lead.length < LEAD_MAX && item.media && !lead.includes(item)) lead.push(item);
-  for (const item of news)
-    if (lead.length < LEAD_MIN && item.category === "new" && !lead.includes(item)) lead.push(item);
-  return lead;
+  return leadItemsFrom(view.hero, newsItems(view));
 }
 
 function newsItems(view: ReleaseView): ReleaseItem[] {
-  return view.groups.filter((g) => g.category === "new" || g.category === "improved").flatMap((g) => g.items);
+  const out: ReleaseItem[] = [];
+  for (let i = 0; i < view.groups.length; i += 1) {
+    const group = view.groups[i]!;
+    if (group.category !== "new" && group.category !== "improved") continue;
+    for (let j = 0; j < group.items.length; j += 1) out.push(group.items[j]!);
+  }
+  return out;
 }
 
 /** What the clip shows you can now do: its caption (the clip's alt, release-notes.py), else the
@@ -40,7 +58,8 @@ function clipCaption(item: ReleaseItem): string {
 }
 
 function firstParagraph(text: string): string {
-  return text.split(/\n{2,}/)[0] ?? "";
+  const br = text.search(PARAGRAPH_BREAK_RE);
+  return br === -1 ? text : text.slice(0, br);
 }
 
 /** A recorded clip (whats-new-clips.py makes only animated WebP) or a video, not a pull
@@ -48,26 +67,76 @@ function firstParagraph(text: string): string {
     "image", so the format is what tells them apart. */
 export function isClip(item: ReleaseItem): boolean {
   const src = item.media?.light ?? "";
-  return !!item.media?.video || /^data:image\/webp[;,]/.test(src) || /\.webp$/i.test(src);
+  return !!item.media?.video || DATA_WEBP_RE.test(src) || WEBP_EXT_RE.test(src);
+}
+
+function clipItemsFrom(
+  hero: ReleaseItem | undefined,
+  news: readonly ReleaseItem[],
+  fixes: readonly ReleaseItem[],
+): ReleaseItem[] {
+  const seen = new Set<ReleaseItem>();
+  const out: ReleaseItem[] = [];
+  const consider = (item: ReleaseItem) => {
+    if (!seen.has(item) && isClip(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  };
+  if (hero) consider(hero);
+  for (let i = 0; i < news.length; i += 1) consider(news[i]!);
+  for (let i = 0; i < fixes.length; i += 1) consider(fixes[i]!);
+  return out;
 }
 
 /** The changes that show a clip: the hero first, then New, Improved and Fixed in order (a fix
     with a clip shows it working; Security keeps its own list). */
 export function clipItems(view: ReleaseView): ReleaseItem[] {
-  const fixes = view.groups.find((g) => g.category === "fixed")?.items ?? [];
-  const items = [...(view.hero ? [view.hero] : []), ...newsItems(view), ...fixes];
-  return items.filter((item, index) => isClip(item) && items.indexOf(item) === index);
+  let fixes: readonly ReleaseItem[] = EMPTY_ITEMS;
+  const news: ReleaseItem[] = [];
+  for (let i = 0; i < view.groups.length; i += 1) {
+    const group = view.groups[i]!;
+    if (group.category === "new" || group.category === "improved") {
+      for (let j = 0; j < group.items.length; j += 1) news.push(group.items[j]!);
+    } else if (group.category === "fixed" && fixes === EMPTY_ITEMS) {
+      fixes = group.items;
+    }
+  }
+  return clipItemsFrom(view.hero, news, fixes);
 }
 
 export function SpanNews({ view, ctx }: { view: ReleaseView; ctx: PartsContext }) {
   const layout = ctx.news ?? "grid";
-  const clips = layout === "lead" ? [] : clipItems(view);
+  const news: ReleaseItem[] = [];
+  const security: ReleaseView["groups"][number][] = [];
+  let fixedItems: readonly ReleaseItem[] = EMPTY_ITEMS;
+  for (let i = 0; i < view.groups.length; i += 1) {
+    const group = view.groups[i]!;
+    if (group.category === "new" || group.category === "improved") {
+      for (let j = 0; j < group.items.length; j += 1) news.push(group.items[j]!);
+    } else if (group.category === "security") {
+      security.push(group);
+    } else if (group.category === "fixed" && fixedItems === EMPTY_ITEMS) {
+      fixedItems = group.items;
+    }
+  }
+  const clips = layout === "lead" ? [] : clipItemsFrom(view.hero, news, fixedItems);
+  const clipSet = clips.length > 0 ? new Set(clips) : undefined;
   // Without clips (or in the old layout) the lead row stays as it was; beside clips, only a hero
   // with none leads, in words.
-  const lead = clips.length === 0 ? leadItems(view) : view.hero && !clips.includes(view.hero) ? [view.hero] : [];
-  const cards = newsItems(view).filter((item) => !lead.includes(item) && !clips.includes(item));
-  const security = view.groups.filter((g) => g.category === "security");
-  const fixed = (view.groups.find((g) => g.category === "fixed")?.items ?? []).filter((item) => !clips.includes(item));
+  const lead =
+    clips.length === 0 ? leadItemsFrom(view.hero, news) : view.hero && !clipSet!.has(view.hero) ? [view.hero] : [];
+  const leadSet = lead.length > 0 ? new Set(lead) : undefined;
+  const cards: ReleaseItem[] = [];
+  for (let i = 0; i < news.length; i += 1) {
+    const item = news[i]!;
+    if (!leadSet?.has(item) && !clipSet?.has(item)) cards.push(item);
+  }
+  const fixed: ReleaseItem[] = [];
+  for (let i = 0; i < fixedItems.length; i += 1) {
+    const item = fixedItems[i]!;
+    if (!clipSet?.has(item)) fixed.push(item);
+  }
   // When fixes are all the update's news, their list is open: one closed line would hide all of it.
   const onlyFixes = clips.length === 0 && lead.length === 0 && cards.length === 0 && security.length === 0;
   return (

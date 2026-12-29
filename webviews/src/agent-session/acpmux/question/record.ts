@@ -35,16 +35,31 @@ function byLabel(item: Item): Map<string, string> {
 function selectionOf(item: Item, labels: string[]): Selection | undefined {
   const ids = byLabel(item);
   const optionIDs: string[] = [];
+  const seenIds = new Set<string>();
   const other: string[] = [];
-  for (const label of labels.map((value) => value.trim()).filter(Boolean)) {
+  for (let i = 0; i < labels.length; i += 1) {
+    const label = labels[i]!.trim();
+    if (!label) continue;
     const id = ids.get(label);
-    if (id !== undefined && !optionIDs.includes(id)) optionIDs.push(id);
-    else if (id === undefined) other.push(label);
+    if (id !== undefined) {
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        optionIDs.push(id);
+      }
+    } else {
+      other.push(label);
+    }
   }
   if (optionIDs.length === 0 && other.length === 0) return undefined;
   // The order the item lists its options, as the card keeps it.
-  const order = item.options.map((option) => option.id);
-  optionIDs.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  if (optionIDs.length > 1) {
+    const orderRank = new Map<string, number>();
+    for (let i = 0; i < item.options.length; i += 1) {
+      const id = item.options[i]!.id;
+      if (!orderRank.has(id)) orderRank.set(id, i);
+    }
+    optionIDs.sort((a, b) => (orderRank.get(a) ?? -1) - (orderRank.get(b) ?? -1));
+  }
   return other.length > 0 ? { optionIDs, other: other.join(", ") } : { optionIDs };
 }
 
@@ -55,15 +70,26 @@ function claudeLabels(item: Item, value: Json): string[] {
   if (typeof value !== "string") return [];
   const answer = value.trim();
   if (!item.multiSelect) return [answer];
-  const labels = [...new Set(item.options.map((option) => option.label))].sort((a, b) => b.length - a.length);
+  const unique = new Set<string>();
+  for (let i = 0; i < item.options.length; i += 1) unique.add(item.options[i]!.label);
+  const labels = Array.from(unique);
+  if (labels.length > 1) labels.sort((a, b) => b.length - a.length);
   const read: string[] = [];
   let rest = answer;
   while (rest) {
-    const label = labels.find((candidate) => rest === candidate || rest.startsWith(`${candidate}, `));
+    let label: string | undefined;
+    for (let i = 0; i < labels.length; i += 1) {
+      const candidate = labels[i]!;
+      if (rest === candidate || (rest.startsWith(candidate) && rest.startsWith(", ", candidate.length))) {
+        label = candidate;
+        break;
+      }
+    }
     // Other text comes last (model.ts `labels`): what no label starts is that text, whole.
     const taken = label ?? rest;
     read.push(taken);
-    rest = rest.slice(taken.length).replace(/^, /, "");
+    rest = rest.slice(taken.length);
+    if (rest.startsWith(", ")) rest = rest.slice(2);
   }
   return read;
 }
@@ -90,12 +116,16 @@ export function answerFromOutcome(question: AgentQuestion, outcome: Json): Answe
     const input = meta && isObject(meta.updatedInput) ? meta.updatedInput : undefined;
     const answers = input && isObject(input.answers) ? input.answers : undefined;
     if (!answers) return undefined;
+    let hasSelection = false;
     for (const item of question.items) {
       const labels = harness === "codex" ? codexLabels(answers[item.id]) : claudeLabels(item, answers[item.prompt]);
       const chosen = selectionOf(item, labels);
-      if (chosen) selections[item.id] = chosen;
+      if (chosen) {
+        selections[item.id] = chosen;
+        hasSelection = true;
+      }
     }
-    if (Object.keys(selections).length === 0) return undefined;
+    if (!hasSelection) return undefined;
   }
   return { selections };
 }

@@ -1,5 +1,4 @@
 import CmuxNextCompat
-public import CmuxNextHomeEngine
 public import Foundation
 
 /// A Cloud Chief's own computer's control lease through the Worker's owner routes (backend
@@ -51,9 +50,9 @@ public struct ChiefComputerControlClient: Sendable {
         case handBack = "hand_back"
     }
 
-    let send: HomeChiefHostedEngine.Send
+    let send: HostedChiefBrainSend
 
-    public init(send: @escaping HomeChiefHostedEngine.Send) {
+    public init(send: @escaping HostedChiefBrainSend) {
         self.send = send
     }
 
@@ -94,9 +93,9 @@ public struct ChiefComputerControlClient: Sendable {
         do {
             _ = try await request("POST", agent, "computer/control", body: ["action": "provision"])
         } catch let failure as Failure where failure.isUnavailable {
-            throw HomeChiefProfileView.SetUpRefusal.unavailable
+            throw HomeChiefComputerSetUpRefusal.unavailable
         } catch let failure as Failure where failure.code == "computer.local_limit" {
-            throw HomeChiefProfileView.SetUpRefusal.localLimit
+            throw HomeChiefComputerSetUpRefusal.localLimit
         }
     }
 
@@ -185,7 +184,7 @@ public struct ChiefComputerControlClient: Sendable {
     /// `send`, with each status read's lease (`GET v1/chiefs/<agent>/computer`'s `control` and
     /// `entitled`) handed to `store`: the profile tab's own status cadence keeps its Take Over bar
     /// current, with no read of its own.
-    public static func feeding(_ send: @escaping HomeChiefHostedEngine.Send, into store: ChiefComputerControlStore) -> HomeChiefHostedEngine.Send {
+    public static func feeding(_ send: @escaping HostedChiefBrainSend, into store: ChiefComputerControlStore) -> HostedChiefBrainSend {
         { [weak store] method, path, body in
             let reply = try await send(method, path, body)
             if method == "GET", reply.status == 200, let agent = agent(ofStatusPath: path) {

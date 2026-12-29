@@ -63,16 +63,16 @@ pub fn enters(entry: &Entry<'_>, depth: usize, rule: &ScanRule) -> bool {
 /// The position of the newest picture among `entries` (the first listed wins a tie).
 pub fn newest_picture(entries: &[Entry<'_>]) -> Option<usize> {
     let rule = ScanRule { kinds: MediaKind::Image.bit(), ..ScanRule::default() };
-    let mut newest: Option<usize> = None;
+    let mut newest: Option<(usize, f64)> = None;
     for (index, entry) in entries.iter().enumerate() {
         if item_kind(entry, &rule).is_none() {
             continue;
         }
-        if newest.is_none_or(|n| entries.get(n).is_some_and(|e| e.modified < entry.modified)) {
-            newest = Some(index);
+        if newest.is_none_or(|(_, best)| best < entry.modified) {
+            newest = Some((index, entry.modified));
         }
     }
-    newest
+    newest.map(|(index, _)| index)
 }
 
 /// One read of a source: which folders to list, in the order Swift's recursion listed them
@@ -116,21 +116,47 @@ impl Walk {
             }
             return Vec::new();
         };
-        self.folders.push(folder.clone());
         let mut entered = Vec::new();
-        let kinds = entries
-            .iter()
-            .map(|entry| {
-                if enters(entry, depth, &self.rule) {
-                    entered.push((child(&folder, entry.name), depth + 1));
-                    None
-                } else {
-                    item_kind(entry, &self.rule)
-                }
-            })
-            .collect();
+        let mut kinds = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if enters(entry, depth, &self.rule) {
+                entered.push((child(&folder, entry.name), depth.saturating_add(1)));
+                kinds.push(None);
+            } else {
+                kinds.push(item_kind(entry, &self.rule));
+            }
+        }
+        self.folders.push(folder);
         self.pending.extend(entered.into_iter().rev());
         kinds
+    }
+
+    pub(crate) fn listed_into(&mut self, entries: Option<&[Entry<'_>]>, out: &mut [u32]) {
+        let Some((folder, depth)) = self.current.take() else {
+            out.fill(0);
+            return;
+        };
+        let Some(entries) = entries else {
+            if depth == 0 && self.folders.is_empty() {
+                self.readable = false;
+            }
+            out.fill(0);
+            return;
+        };
+        let mut entered = Vec::new();
+        for (idx, entry) in entries.iter().enumerate() {
+            let raw = if enters(entry, depth, &self.rule) {
+                entered.push((child(&folder, entry.name), depth.saturating_add(1)));
+                0
+            } else {
+                item_kind(entry, &self.rule).map_or(0, MediaKind::raw)
+            };
+            if let Some(slot) = out.get_mut(idx) {
+                *slot = raw;
+            }
+        }
+        self.folders.push(folder);
+        self.pending.extend(entered.into_iter().rev());
     }
 
     /// The folders listed so far: the source's folder and every subfolder the rule entered.

@@ -6,7 +6,7 @@
 // Removes run one after another. The next add's id is known before the click (`useNextTarget`),
 // from ids read after the start-over, which still show a harness being removed, so a new add never
 // takes a removed id.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { failureText, newTargetPast, type AddTarget, type EndpointService } from "./byoEndpoint";
 
 export interface OwnedEndpoint {
@@ -20,50 +20,70 @@ export interface OwnedEndpoint {
   readonly closed: boolean;
 }
 
-/** Asks for the remove after every earlier one; `pending` settles when it answered (either way). */
-function queueRemove(pending: { current: Promise<void> }, remove: { current: (id: string) => unknown }, id: string) {
-  pending.current = pending.current
-    .then(() => remove.current(id))
-    .then(
-      () => {},
-      () => {},
-    );
+interface OwnedEndpointHandle {
+  readonly api: OwnedEndpoint;
+  setRemove(next: (id: string) => unknown): void;
+  mount(): () => void;
+}
+
+function createOwnedEndpointHandle(initialRemove: (id: string) => unknown): OwnedEndpointHandle {
+  let removeFn = initialRemove;
+  let pending: Promise<void> = Promise.resolve();
+  let ownedId: string | null = null;
+  let saved = false;
+  let closed = false;
+
+  /** Asks for the remove after every earlier one; `pending` settles when it answered (either way). */
+  const queueRemove = (id: string) => {
+    pending = pending
+      .then(() => removeFn(id))
+      .then(
+        () => {},
+        () => {},
+      );
+  };
+
+  const api: OwnedEndpoint = {
+    claim(id: string) {
+      ownedId = id;
+      saved = false;
+      if (closed) queueRemove(id);
+    },
+    discard() {
+      const id = ownedId;
+      ownedId = null;
+      if (id && !saved) queueRemove(id);
+    },
+    keep() {
+      saved = true;
+    },
+    get closed() {
+      return closed;
+    },
+  };
+
+  return {
+    api,
+    setRemove(next) {
+      removeFn = next;
+    },
+    mount() {
+      closed = false;
+      return () => {
+        closed = true;
+        if (ownedId && !saved) queueRemove(ownedId);
+      };
+    },
+  };
 }
 
 export function useOwnedEndpoint(remove: (id: string) => unknown): OwnedEndpoint {
-  const removeRef = useRef(remove);
-  removeRef.current = remove;
-  const pending = useRef<Promise<void>>(Promise.resolve());
-  const own = useRef<{ id: string | null; saved: boolean; closed: boolean }>({ id: null, saved: false, closed: false });
-  useEffect(() => {
-    const mine = own.current;
-    mine.closed = false;
-    return () => {
-      mine.closed = true;
-      if (mine.id && !mine.saved) queueRemove(pending, removeRef, mine.id);
-    };
-  }, []);
-  return useMemo(
-    () => ({
-      claim(id: string) {
-        own.current.id = id;
-        own.current.saved = false;
-        if (own.current.closed) queueRemove(pending, removeRef, id);
-      },
-      discard() {
-        const id = own.current.id;
-        own.current.id = null;
-        if (id && !own.current.saved) queueRemove(pending, removeRef, id);
-      },
-      keep() {
-        own.current.saved = true;
-      },
-      get closed() {
-        return own.current.closed;
-      },
-    }),
-    [],
-  );
+  const [handle] = useState(() => createOwnedEndpointHandle(remove));
+  useLayoutEffect(() => {
+    handle.setRemove(remove);
+  });
+  useEffect(() => handle.mount(), [handle]);
+  return handle.api;
 }
 
 /** The id the form's next new add takes, known before the click: the host's add must run in the

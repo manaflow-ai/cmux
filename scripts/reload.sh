@@ -954,7 +954,7 @@ tagged_derived_data_path() {
 # 599d6c5d ran into its 1800 s bound inside that build (step b128e339), split-spring.sh at 5d5ab41c sat
 # in it past 30 min (step 24ab613d).
 reload_is_measurement_step() {
-  [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]
+  [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive || -n "${CMUX_MEASURE_PHASE:-}" ]]
 }
 
 # Any fleet step (cmux-ci run, either class) builds an app only to run it on this Mac, so it builds this Mac's
@@ -2248,7 +2248,7 @@ reload_uses_compilation_cache() {
   case "${CMUX_RELOAD_COMPILATION_CACHE:-auto}" in
     0|no|off) return 1 ;;
     1|yes|on) return 0 ;;
-    *) [[ "$cfg" == Release ]] ;;
+    *) [[ "$cfg" == Release && "${BENCH_HOOKS:-0}" != 1 ]] ;;
   esac
 }
 if reload_uses_compilation_cache "$BUILD_CONFIGURATION" && [[ -f "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh" ]]; then

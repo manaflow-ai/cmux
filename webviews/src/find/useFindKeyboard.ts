@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { DiffFindController } from "./useDiffFind";
 
 export type FindKeyboardBridge = {
@@ -12,7 +13,7 @@ export type FindKeyboardBridge = {
  * bridge, so this listener mostly serves Cmd+G/Shift+Cmd+G (which cmux
  * routes into web content first) and any non-embedded (plain browser)
  * serving of the diff viewer. Cmd+Shift+F is left alone: that is cmux's
- * find-in-directory shortcut.
+ * find-in-directory shortcut. Hibernates while the page is hidden.
  */
 export function useFindKeyboard(
   dispatch: React.Dispatch<{ type: "request-find" }>,
@@ -53,7 +54,25 @@ export function useFindKeyboard(
         }
       }
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      document.addEventListener("keydown", onKeyDown);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [dispatch, bridgeRef]);
 }

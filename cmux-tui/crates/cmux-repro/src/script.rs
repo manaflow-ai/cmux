@@ -14,116 +14,175 @@ use std::fmt::Write as _;
 pub const DIFF_FILE: &str = "diff.patch";
 pub const CANDIDATE_FILE: &str = "candidate.patch";
 
+/// Append `value` as a single-quoted shell word directly into `out`.
+fn push_quoted(out: &mut String, value: &str) {
+    out.push('\'');
+    push_quoted_inner(out, value);
+    out.push('\'');
+}
+
+/// Append `parts` concatenated as a single-quoted shell word directly into `out`.
+fn push_quoted_parts(out: &mut String, parts: &[&str]) {
+    out.push('\'');
+    for part in parts {
+        push_quoted_inner(out, part);
+    }
+    out.push('\'');
+}
+
+#[inline]
+fn push_quoted_inner(out: &mut String, value: &str) {
+    if !value.as_bytes().contains(&b'\'') {
+        out.push_str(value);
+        return;
+    }
+    let mut rest = value;
+    while let Some(idx) = rest.find('\'') {
+        if let Some(before) = rest.get(..idx) {
+            out.push_str(before);
+        }
+        out.push_str(r#"'\''"#);
+        rest = rest.get(idx.saturating_add(1)..).unwrap_or("");
+    }
+    out.push_str(rest);
+}
+
+fn push_missing(out: &mut String, what: &[&str]) {
+    out.push_str("{ echo '");
+    push_quoted_inner(out, PREREQ_MARKER);
+    for part in what {
+        push_quoted_inner(out, part);
+    }
+    out.push_str("'; echo '");
+    out.push_str(EXIT_MARKER);
+    let _ = write!(out, "{PREREQ_EXIT}'; exit {PREREQ_EXIT}; }}");
+}
+
 /// A shell word that is exactly `value`.
 pub fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r#"'\''"#))
+    let mut out = String::with_capacity(value.len().saturating_add(2));
+    push_quoted(&mut out, value);
+    out
 }
 
 /// The runner script. `with_candidate` makes it apply `candidate.patch` after the capsule's diff.
 pub fn runner(capsule: &Capsule, with_candidate: bool) -> String {
-    let mut s = String::new();
-    let missing = |what: &str| -> String {
-        format!(
-            "{{ echo {}; echo {}; exit {PREREQ_EXIT}; }}",
-            quote(&format!("{PREREQ_MARKER}{what}")),
-            quote(&format!("{EXIT_MARKER}{PREREQ_EXIT}"))
-        )
-    };
-    let _ = writeln!(s, "#!/usr/bin/env bash");
-    let _ =
-        writeln!(s, "# cmux repro capsule {} ({})", capsule.id, capsule.title.replace('\n', " "));
-    let _ = writeln!(s, "set -u");
-    let _ = writeln!(s, "here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"");
-    let _ = writeln!(s, "export GIT_TERMINAL_PROMPT=0");
-    let _ = writeln!(s, "command -v git >/dev/null 2>&1 || {}", missing("git"));
-    let _ = writeln!(s, "absent=0");
+    let mut s = String::with_capacity(2048);
+    s.push_str("#!/usr/bin/env bash\n# cmux repro capsule ");
+    s.push_str(&capsule.id);
+    s.push_str(" (");
+    if capsule.title.as_bytes().contains(&b'\n') {
+        for (i, part) in capsule.title.split('\n').enumerate() {
+            if i > 0 {
+                s.push(' ');
+            }
+            s.push_str(part);
+        }
+    } else {
+        s.push_str(&capsule.title);
+    }
+    s.push_str(")\nset -u\nhere=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexport GIT_TERMINAL_PROMPT=0\ncommand -v git >/dev/null 2>&1 || ");
+    push_missing(&mut s, &["git"]);
+    s.push_str("\nabsent=0\n");
+
     for p in &capsule.prerequisites {
-        let _ = writeln!(
-            s,
-            "bash -c {} >/dev/null 2>&1 || {{ echo {}; absent=1; }}",
-            quote(&p.check),
-            quote(&format!("{PREREQ_MARKER}{}", p.name))
-        );
+        s.push_str("bash -c ");
+        push_quoted(&mut s, &p.check);
+        s.push_str(" >/dev/null 2>&1 || { echo ");
+        push_quoted_parts(&mut s, &[PREREQ_MARKER, &p.name]);
+        s.push_str("; absent=1; }\n");
     }
+
     let _ = writeln!(
         s,
-        "[ \"$absent\" = 0 ] || {{ echo {}; exit {PREREQ_EXIT}; }}",
-        quote(&format!("{EXIT_MARKER}{PREREQ_EXIT}"))
+        "[ \"$absent\" = 0 ] || {{ echo '{EXIT_MARKER}{PREREQ_EXIT}'; exit {PREREQ_EXIT}; }}"
     );
-    let _ = writeln!(s, "work=\"$(mktemp -d \"${{TMPDIR:-/tmp}}/capsule-work.XXXXXX\")/repo\"");
-    let _ = writeln!(
-        s,
-        "mkdir -p \"$work\" && cd \"$work\" || {}",
-        missing("a writable temp directory")
-    );
-    let _ = writeln!(s, "echo \"{ROOT_MARKER}$work\"");
-    let _ = writeln!(s, "git init -q . && git remote add origin {}", quote(&capsule.repo.url));
-    let _ = writeln!(
-        s,
-        "git fetch -q --depth 1 origin {} || {}",
-        quote(&capsule.repo.base_sha),
-        missing(&format!("base commit {} from {}", capsule.repo.base_sha, capsule.repo.url))
-    );
-    let _ = writeln!(
-        s,
-        "git -c advice.detachedHead=false checkout -q FETCH_HEAD || {}",
-        missing("checkout of the base commit")
-    );
-    let _ = writeln!(
-        s,
-        "if [ -s \"$here/{DIFF_FILE}\" ]; then git apply --whitespace=nowarn \"$here/{DIFF_FILE}\" || {}; fi",
-        missing("the capsule's diff applies to the base commit")
-    );
+    s.push_str("work=\"$(mktemp -d \"${TMPDIR:-/tmp}/capsule-work.XXXXXX\")/repo\"\nmkdir -p \"$work\" && cd \"$work\" || ");
+    push_missing(&mut s, &["a writable temp directory"]);
+    s.push_str("\necho \"");
+    s.push_str(ROOT_MARKER);
+    s.push_str("$work\"\ngit init -q . && git remote add origin ");
+    push_quoted(&mut s, &capsule.repo.url);
+    s.push_str("\ngit fetch -q --depth 1 origin ");
+    push_quoted(&mut s, &capsule.repo.base_sha);
+    s.push_str(" || ");
+    push_missing(&mut s, &["base commit ", &capsule.repo.base_sha, " from ", &capsule.repo.url]);
+    s.push_str("\ngit -c advice.detachedHead=false checkout -q FETCH_HEAD || ");
+    push_missing(&mut s, &["checkout of the base commit"]);
+    s.push_str("\nif [ -s \"$here/");
+    s.push_str(DIFF_FILE);
+    s.push_str("\" ]; then git apply --whitespace=nowarn \"$here/");
+    s.push_str(DIFF_FILE);
+    s.push_str("\" || ");
+    push_missing(&mut s, &["the capsule's diff applies to the base commit"]);
+    s.push_str("; fi\n");
+
     if with_candidate {
-        let _ = writeln!(
-            s,
-            "git apply --whitespace=nowarn \"$here/{CANDIDATE_FILE}\" || {}",
-            missing("the candidate patch applies on top of the capsule's diff")
-        );
+        s.push_str("git apply --whitespace=nowarn \"$here/");
+        s.push_str(CANDIDATE_FILE);
+        s.push_str("\" || ");
+        push_missing(&mut s, &["the candidate patch applies on top of the capsule's diff"]);
+        s.push('\n');
     }
+
     for (path, sha) in &capsule.fingerprint.files {
-        let _ = writeln!(
-            s,
-            "[ \"$(sha256sum {p} 2>/dev/null | cut -d' ' -f1)\" = {sha} ] || echo {msg}",
-            p = quote(path),
-            sha = quote(sha),
-            msg = quote(&format!("{DRIFT_MARKER}{path}"))
-        );
+        s.push_str("[ \"$(sha256sum ");
+        push_quoted(&mut s, path);
+        s.push_str(" 2>/dev/null | cut -d' ' -f1)\" = ");
+        push_quoted(&mut s, sha);
+        s.push_str(" ] || echo ");
+        push_quoted_parts(&mut s, &[DRIFT_MARKER, path]);
+        s.push('\n');
     }
+
     for (tool, version) in &capsule.fingerprint.tools {
-        let _ = writeln!(
-            s,
-            "v=\"$({t} --version 2>&1 | head -n1)\"; [ \"$v\" = {v} ] || echo \"{DRIFT_MARKER}{tool}: \"{v}\" here: $v\"",
-            t = quote(tool),
-            v = quote(version)
-        );
+        s.push_str("v=\"$(");
+        push_quoted(&mut s, tool);
+        s.push_str(" --version 2>&1 | head -n1)\"; [ \"$v\" = ");
+        push_quoted(&mut s, version);
+        s.push_str(" ] || echo \"");
+        s.push_str(DRIFT_MARKER);
+        s.push_str(tool);
+        s.push_str(": \"");
+        push_quoted(&mut s, version);
+        s.push_str("\" here: $v\"\n");
     }
-    let cwd =
-        if capsule.command.cwd.is_empty() { ".".to_owned() } else { capsule.command.cwd.clone() };
-    let _ = writeln!(s, "cd {} || {}", quote(&cwd), missing(&format!("directory {cwd}")));
+
+    let cwd = if capsule.command.cwd.is_empty() { "." } else { capsule.command.cwd.as_str() };
+    s.push_str("cd ");
+    push_quoted(&mut s, cwd);
+    s.push_str(" || ");
+    push_missing(&mut s, &["directory ", cwd]);
+    s.push('\n');
+
     for (name, value) in &capsule.command.env {
         if is_env_name(name) {
-            let _ = writeln!(s, "export {name}={}", quote(value));
+            s.push_str("export ");
+            s.push_str(name);
+            s.push('=');
+            push_quoted(&mut s, value);
+            s.push('\n');
         }
     }
+
     if !capsule.setup.is_empty() {
-        let _ =
-            writeln!(s, "bash -c {} 2>&1 || {}", quote(&capsule.setup), missing("setup succeeds"));
+        s.push_str("bash -c ");
+        push_quoted(&mut s, &capsule.setup);
+        s.push_str(" 2>&1 || ");
+        push_missing(&mut s, &["setup succeeds"]);
+        s.push('\n');
     }
-    let _ = writeln!(
-        s,
-        "timeout --kill-after=10 {} bash -c {} 2>&1",
-        capsule.command.timeout_s.max(1),
-        quote(&capsule.command.shell)
-    );
-    let _ = writeln!(s, "code=$?");
-    let _ = writeln!(s, "echo \"{EXIT_MARKER}$code\"");
-    let _ = writeln!(s, "exit \"$code\"");
+
+    let _ = write!(s, "timeout --kill-after=10 {} bash -c ", capsule.command.timeout_s.max(1));
+    push_quoted(&mut s, &capsule.command.shell);
+    s.push_str(" 2>&1\ncode=$?\necho \"");
+    s.push_str(EXIT_MARKER);
+    s.push_str("$code\"\nexit \"$code\"\n");
     s
 }
 
 fn is_env_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !name.starts_with(|c: char| c.is_ascii_digit())
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(&first) if first.is_ascii_alphabetic() || first == b'_')
+        && bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_')
 }

@@ -1,9 +1,4 @@
-import CmuxNextBookmarks
-import CmuxNextBrowser
-import CmuxNextCompat
-import Foundation
-import os
-import CmuxNextWakeups
+import CmuxNextBookmarks; import CmuxNextBrowser; import CmuxNextCompat; import CmuxNextWakeups; import Foundation; import os
 
 /// Chromium's bookmark models follow cmux's trees: the chrome.bookmarks bridge
 /// (plans/cmux-next/bookmarks.md section 4). A Chromium store asks for its
@@ -22,12 +17,9 @@ final class BookmarkChromiumSync {
     static let settle: Duration = .milliseconds(400)
     /// Weak: the service owns this sync; after it is gone every entry point returns.
     private weak var service: BookmarkService?
-    private let bridge = CEFBookmarkBridge.shared
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "bookmarks")
+    private let bridge = CEFBookmarkBridge.shared, logger = Logger(subsystem: "com.cmuxterm.app.next", category: "bookmarks")
     /// Store to its cmux profile, for stores whose sync waits for the tree to load.
-    private var waiting: [String: String] = [:]
-    private var scheduled: [String: DemandTimer] = [:]
-    private var homeObservation: Task<Void, Never>?
+    private var waiting: [String: String] = [:], scheduled: [String: DemandTimer] = [:], homeObservation: Task<Void, Never>?
 
     init(service: BookmarkService) {
         self.service = service
@@ -60,9 +52,7 @@ final class BookmarkChromiumSync {
     /// starts their fetch again when one failed or found no connection.
     private func retryWaiting() {
         guard let service else { return }
-        for (store, profile) in waiting {
-            if service.isLoaded(profile) { schedule(store, profile: profile) } else { _ = service.tree(profile) }
-        }
+        for (store, profile) in waiting { if service.isLoaded(profile) { schedule(store, profile: profile) } else { _ = service.tree(profile) } }
     }
 
     private func handle(_ event: CEFBookmarkEvent, profile: String, store: String) {
@@ -71,16 +61,11 @@ final class BookmarkChromiumSync {
         defer { schedule(store, profile: profile) }
         // Before cmux's tree is loaded a change would land on an empty
         // placeholder; the sync after the load wins instead (cmux wins at start).
-        guard service.isLoaded(profile) else {
-            waiting[store] = profile
-            _ = service.tree(profile)
-            return
-        }
+        guard service.isLoaded(profile) else { waiting[store] = profile; _ = service.tree(profile); return }
         do {
             var operations: [BookmarkOperation] = []
             switch event {
-            case .loaded, .reset:
-                break
+            case .loaded, .reset: break
             case .added(let nodes):
                 let tree = service.tree(profile)
                 for node in nodes where tree.node(Self.cmuxID(node.id)) == nil { try operations.append(Self.create(node)) }
@@ -88,15 +73,12 @@ final class BookmarkChromiumSync {
                 let parsed = url.flatMap(URL.init(string:))
                 guard (url == nil) == (parsed == nil) else { throw BookmarkChromiumSyncError.badURL }
                 operations.append(.update(id: Self.cmuxID(id), title: title, url: parsed))
-            case .moved(let id, let parent, let index):
-                operations.append(.move(id: Self.cmuxID(id), parent: Self.cmuxID(parent), index: index))
+            case .moved(let id, let parent, let index): operations.append(.move(id: Self.cmuxID(id), parent: Self.cmuxID(parent), index: index))
             case .removed(let id):
-                let id = Self.cmuxID(id)
-                if service.tree(profile).node(id) != nil { operations.append(.delete(id: id)) }
+                let id = Self.cmuxID(id); if service.tree(profile).node(id) != nil { operations.append(.delete(id: id)) }
             case .reordered(let parent, let children):
-                operations = children.enumerated().map { index, child -> BookmarkOperation in
-                    .move(id: Self.cmuxID(child), parent: Self.cmuxID(parent), index: index)
-                }
+                let p = Self.cmuxID(parent)
+                operations = children.enumerated().map { .move(id: Self.cmuxID($1), parent: p, index: $0) }
             }
             // One bookmarks_apply call per event. An extension's bookmark is not the star's folder.
             let lastFolder = service.lastFolder[profile]
@@ -122,9 +104,7 @@ final class BookmarkChromiumSync {
         // One debounce per store: a later schedule replaces the pending deadline.
         let timer = scheduled[store] ?? DemandTimer(owner: "BookmarkChromiumSync.settle")
         scheduled[store] = timer
-        timer.schedule(after: Self.settle) { @MainActor [weak self] in
-            self?.sync(store, profile: profile)
-        }
+        timer.schedule(after: Self.settle) { @MainActor [weak self] in self?.sync(store, profile: profile) }
     }
 
     /// Syncs once cmux's tree of `profile` is loaded: a sync before would
@@ -132,11 +112,7 @@ final class BookmarkChromiumSync {
     /// `changed` comes back here.
     private func sync(_ store: String, profile: String) {
         guard let service else { return }
-        guard service.isLoaded(profile) else {
-            waiting[store] = profile
-            _ = service.tree(profile)
-            return
-        }
+        guard service.isLoaded(profile) else { waiting[store] = profile; _ = service.tree(profile); return }
         waiting[store] = nil
         if bridge.sync(store: store, treeJSON: Self.json(service.tree(profile))) < 0 {
             logger.error("chrome.bookmarks sync refused for a store of \(profile, privacy: .public)")
@@ -152,10 +128,18 @@ final class BookmarkChromiumSync {
     /// A Chromium UUID as `bm_<32 hex>`; roots unchanged.
     static func cmuxID(_ id: String) -> String {
         guard !BookmarkRoot.isRoot(id) else { return id }
-        return "bm_" + id.replacingOccurrences(of: "-", with: "").lowercased()
+        var copy = id
+        let fast: String? = copy.withUTF8 { bytes in
+            let count = bytes.count; var outLen = 0
+            for i in 0..<count { let b = bytes[i]; if (b & 0x80) != 0 { return nil }; if b != 0x2D { outLen &+= 1 } }
+            return String(unsafeUninitializedCapacity: 3 &+ outLen) { buf in
+                buf[0] = 0x62; buf[1] = 0x6D; buf[2] = 0x5F; var out = 3
+                for i in 0..<count { let b = bytes[i]; if b == 0x2D { continue }; buf[out] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b; out &+= 1 }
+                return out
+            }
+        }
+        return fast ?? ("bm_" + id.replacingOccurrences(of: "-", with: "").lowercased())
     }
 }
 
-enum BookmarkChromiumSyncError: Error {
-    case badURL
-}
+enum BookmarkChromiumSyncError: Error { case badURL }

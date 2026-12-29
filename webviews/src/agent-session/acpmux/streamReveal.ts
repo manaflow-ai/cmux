@@ -229,7 +229,7 @@ export class StreamReveal {
           ? StreamReveal.catchUpMs
           : 0;
     if (drain) {
-      this.drainUntil ??= time - elapsed + drain;
+      if (this.drainUntil === undefined) this.drainUntil = time - elapsed + drain;
       const remaining = Math.max(elapsed, this.drainUntil - time + elapsed);
       return Math.max(rate, (backlog / remaining) * 1000);
     }

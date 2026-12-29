@@ -11,7 +11,7 @@ extension PaletteModel {
         guard id != state.highlightedItemID else { return }
         state.highlightedItemID = id
         let item = id.flatMap { id in rows.first { $0.id == id }?.item }
-        onHighlightTarget?(item?.actionRefs.first?.navigationTarget)
+        onHighlightTarget?(item?.hoverTarget ?? item?.actionRefs.first?.navigationTarget)
         guard let onHighlight = page.onHighlight else { return }
         guard state.hasInitialHighlight else { state.hasInitialHighlight = id != nil; return }
         onHighlight(item)

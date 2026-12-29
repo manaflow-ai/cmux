@@ -413,6 +413,10 @@ pub struct Translator {
     prompt_queued: AtomicBool,
     /// The `/rename` lines written and not yet answered, oldest first (`live_name.rs`).
     renaming: Mutex<std::collections::VecDeque<live_name::Rename>>,
+    /// Fast path: avoids locking `renaming` on every inbound line when no `/rename` is in flight.
+    has_renaming: AtomicBool,
+    /// Fast path: avoids locking `pending` + `background_shells` on every inbound line when no Ctrl-B ask is active.
+    has_background_asks: AtomicBool,
     /// Prompts still unanswered when the next one went out: acpmux ended
     /// their turn itself (a Stop Claude Code answered late, `hub/cancel.rs`).
     /// Claude Code's result for them comes before it reads the next prompt,
@@ -642,6 +646,8 @@ impl Translator {
             prompt_echo: Mutex::new(None),
             prompt_queued: AtomicBool::new(false),
             renaming: Mutex::new(std::collections::VecDeque::new()),
+            has_renaming: AtomicBool::new(false),
+            has_background_asks: AtomicBool::new(false),
             abandoned: Mutex::new(Vec::new()),
             steers: Mutex::new(std::collections::VecDeque::new()),
             steer_lines: Mutex::new(HashMap::new()),
@@ -714,7 +720,11 @@ impl Translator {
         // records or waits until the stale index has been cleared.
         let mut steers = self.steers.lock().await;
         let mut held = Self::end_batches(&mut batches, message);
-        let mut ids: Vec<String> = self.pending.lock().await.drain().map(|(id, _)| id).collect();
+        let mut ids: Vec<String> = {
+            let mut pending = self.pending.lock().await;
+            self.has_background_asks.store(false, Ordering::Release);
+            pending.drain().map(|(id, _)| id).collect()
+        };
         ids.extend(steers.drain(..).map(|(_, id)| id));
         self.steer_lines.lock().await.clear();
         drop(steers);
@@ -763,15 +773,29 @@ impl Translator {
         moved: bool,
         ended: impl Fn(&str, Option<std::time::Instant>) -> bool,
     ) {
+        if !self.has_background_asks.load(Ordering::Acquire) {
+            return;
+        }
         let mut pending = self.pending.lock().await;
         let mut shells = Vec::new();
+        let mut any_left = false;
         pending.retain(|id, p| match p {
             Pending::Background(asked, deadline) if ended(id.as_str(), *deadline) => {
                 shells.append(asked);
                 false
             }
+            Pending::Background(_, _) => {
+                any_left = true;
+                true
+            }
             _ => true,
         });
+        if !any_left {
+            self.has_background_asks.store(false, Ordering::Release);
+        }
+        if shells.is_empty() {
+            return;
+        }
         let waiting = pending.values_mut().filter_map(|p| match p {
             Pending::Background(asked, _) => Some(asked),
             _ => None,

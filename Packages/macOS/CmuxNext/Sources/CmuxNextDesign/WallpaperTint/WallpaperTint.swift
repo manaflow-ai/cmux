@@ -77,9 +77,11 @@ public nonisolated struct WallpaperTint: Equatable, Sendable {
     /// - Parameters:
     ///   - image: The desktop picture (a small decode is enough).
     ///   - count: How many bands.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     public static func bands(of image: CGImage, count: Int) -> [WallpaperTint] {
         let width = 16
-        guard count > 0, image.width > 0, image.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+        guard count > 0, image.width > 0, image.height > 0, let space = srgbSpace else { return [] }
         var bytes = [UInt8](repeating: 0, count: width * count * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: count, bitsPerComponent: 8,
@@ -110,7 +112,7 @@ public nonisolated struct WallpaperTint: Equatable, Sendable {
     public static func average(of image: CGImage) -> WallpaperTint? {
         let side = 16
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
-        guard image.width > 0, image.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard image.width > 0, image.height > 0, let space = srgbSpace else { return nil }
         // The context writes into `bytes` only while the buffer is borrowed.
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,

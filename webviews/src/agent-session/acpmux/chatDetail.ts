@@ -51,14 +51,46 @@ export interface DetailParts {
   hooks: boolean;
 }
 
+const DETAIL_PARTS_MESSAGES: DetailParts = Object.freeze({
+  tools: false,
+  thoughts: false,
+  thoughtsOpen: false,
+  toolsOpen: false,
+  hooks: false,
+});
+const DETAIL_PARTS_NORMAL: DetailParts = Object.freeze({
+  tools: true,
+  thoughts: false,
+  thoughtsOpen: false,
+  toolsOpen: false,
+  hooks: false,
+});
+const DETAIL_PARTS_THINKING: DetailParts = Object.freeze({
+  tools: true,
+  thoughts: true,
+  thoughtsOpen: true,
+  toolsOpen: false,
+  hooks: false,
+});
+const DETAIL_PARTS_VERBOSE: DetailParts = Object.freeze({
+  tools: true,
+  thoughts: true,
+  thoughtsOpen: true,
+  toolsOpen: true,
+  hooks: true,
+});
+
 export function detailParts(detail: ChatDetail): DetailParts {
-  return {
-    tools: detail !== "messages",
-    thoughts: detail === "thinking" || detail === "verbose",
-    thoughtsOpen: detail === "thinking" || detail === "verbose",
-    toolsOpen: detail === "verbose",
-    hooks: detail === "verbose",
-  };
+  switch (detail) {
+    case "messages":
+      return DETAIL_PARTS_MESSAGES;
+    case "thinking":
+      return DETAIL_PARTS_THINKING;
+    case "verbose":
+      return DETAIL_PARTS_VERBOSE;
+    default:
+      return DETAIL_PARTS_NORMAL;
+  }
 }
 
 /// The rows a level draws: Messages keeps the speakers, pending asks and failed turns; every other
@@ -80,7 +112,7 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
 }
 
 /// Whether a chat at this level draws its hooks' runs (`detailParts`).
-export const showsHooks = (detail: ChatDetail): boolean => detailParts(detail).hooks;
+export const showsHooks = (detail: ChatDetail): boolean => detail === "verbose";
 
 /// Session identity read by `showsThoughts` so Gemini / Antigravity thinking stays visible in
 /// Normal mode instead of getting removed as tool calls arrive.
@@ -90,13 +122,49 @@ export interface ThoughtSession {
   model?: string;
 }
 
+const THOUGHT_CACHE_MAX = 128;
+// 0 = unknown mark, 1 = gemini, 2 = other provider
+const MODEL_MARK_CACHE = new Map<string, 0 | 1 | 2>();
+const BRAND_GEMINI_CACHE = new Map<string, boolean>();
+
+function cachedModelMark(model: string): 0 | 1 | 2 {
+  const hit = MODEL_MARK_CACHE.get(model);
+  if (hit !== undefined) return hit;
+  const mark = providerMark(model);
+  const code: 0 | 1 | 2 = mark === undefined ? 0 : mark === "gemini" ? 1 : 2;
+  if (MODEL_MARK_CACHE.size >= THOUGHT_CACHE_MAX) {
+    const oldest = MODEL_MARK_CACHE.keys().next().value;
+    if (oldest !== undefined) MODEL_MARK_CACHE.delete(oldest);
+  }
+  MODEL_MARK_CACHE.set(model, code);
+  return code;
+}
+
+function cachedIsGeminiBrand(value: string): boolean {
+  const hit = BRAND_GEMINI_CACHE.get(value);
+  if (hit !== undefined) return hit;
+  const result = isGeminiThoughtBrand(agentBrand(value));
+  if (BRAND_GEMINI_CACHE.size >= THOUGHT_CACHE_MAX) {
+    const oldest = BRAND_GEMINI_CACHE.keys().next().value;
+    if (oldest !== undefined) BRAND_GEMINI_CACHE.delete(oldest);
+  }
+  BRAND_GEMINI_CACHE.set(value, result);
+  return result;
+}
+
 /// Whether `session` runs a Gemini model (or a Gemini / Antigravity harness whose model is not
 /// another provider's).
 export function isGeminiThoughtSession(session?: ThoughtSession): boolean {
   if (!session) return false;
-  const mark = providerMark(session.model);
-  if (mark !== undefined) return mark === "gemini";
-  return isGeminiThoughtBrand(agentBrand(session.family)) || isGeminiThoughtBrand(agentBrand(session.harness));
+  const model = session.model;
+  if (model) {
+    const code = cachedModelMark(model);
+    if (code !== 0) return code === 1;
+  }
+  const family = session.family;
+  if (family && cachedIsGeminiBrand(family)) return true;
+  const harness = session.harness;
+  return !!harness && harness !== family && cachedIsGeminiBrand(harness);
 }
 
 /// Antigravity runs Gemini models but has had its own mark since #81247, so its brand counts too.
@@ -106,7 +174,7 @@ const isGeminiThoughtBrand = (brand: string | undefined): boolean => brand === "
 /// for Gemini / Antigravity sessions so streaming thinking is not repeatedly removed as tool calls
 /// arrive; Messages still hides tools and thoughts.
 export const showsThoughts = (detail: ChatDetail, session?: ThoughtSession): boolean =>
-  detailParts(detail).thoughts || (detail === "normal" && isGeminiThoughtSession(session));
+  detail === "thinking" || detail === "verbose" || (detail === "normal" && isGeminiThoughtSession(session));
 
 /// The level as the old two knobs the rows still draw by (PresentationContext, the disclosure view).
 export const presentationOfDetail = (detail: ChatDetail): Presentation =>

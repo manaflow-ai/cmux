@@ -222,7 +222,7 @@ extension HomeChiefSettingsView {
         cell.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         let line = min(control.fittingSize.height, Metrics.controlHeight)
-        let labelLine = NSLayoutManager().defaultLineHeight(for: Typography.body)
+        let labelLine = Typography.defaultLineHeight(for: Typography.body)
         NSLayoutConstraint.activate([
             cell.widthAnchor.constraint(equalToConstant: labelWidth),
             label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),

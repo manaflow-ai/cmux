@@ -72,3 +72,31 @@ fn sse_error_carries_the_hub_error_or_an_overload() {
     let event = String::from_utf8(sse_error(b"<html>bad gateway</html>").to_vec()).unwrap();
     assert!(event.contains("overloaded_error"), "{event}");
 }
+
+#[test]
+fn overloaded_and_sse_error_match_reference_json_bytes() {
+    for msg in ["the hub refused the request", "line \"quoted\" \\ slash", ""] {
+        let ref_bytes = serde_json::json!({
+            "type": "error",
+            "error": {"type": "overloaded_error", "message": msg}
+        })
+        .to_string();
+        assert_eq!(overloaded(msg).as_ref(), ref_bytes.as_bytes());
+    }
+    for body in [
+        br#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"},"extra":[1,2,3]}"#.as_slice(),
+        br#"{"type":"ok"}"#.as_slice(),
+        br#"<html>502</html>"#.as_slice(),
+        br#"{"error":"plain string"}"#.as_slice(),
+    ] {
+        let ref_data = serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("error").cloned())
+            .map(|error| serde_json::json!({"type": "error", "error": error}).to_string().into_bytes())
+            .unwrap_or_else(|| overloaded("the hub refused the request").to_vec());
+        let mut ref_out = b"event: error\ndata: ".to_vec();
+        ref_out.extend_from_slice(&ref_data);
+        ref_out.extend_from_slice(b"\n\n");
+        assert_eq!(sse_error(body).as_ref(), ref_out.as_slice());
+    }
+}

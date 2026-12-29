@@ -18,6 +18,9 @@ parent. Nothing selected is a pass.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Mapping, Sequence
+import inspect
+import json
 import os
 import re
 import subprocess
@@ -27,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
+import run_python_test_lane  # noqa: E402
 from run_python_test_lane import recorded_seconds, shard, shard_argument  # noqa: E402
 
 LANE = "linux-guard"
@@ -36,6 +40,7 @@ INPUTS = "ci/test-reads.txt"
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
 RECHECK_ENV = "CMUX_NEW_RED_ONLY_RECHECK_PATHS"
 SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
+COVERED_ENV = "CI_COVERED_PYTHON_TESTS"
 # Four duration-balanced shards (python-tests-reading-changes-1..4) run at once in one linux job, beside its other
 # steps, so each takes its share of the CPUs the job may use, at most MAX_JOBS. Each took min(8, os.cpu_count())
 # workers before: 32 test processes, plus unittest_shard fan-out, on a pool slot of 8 vCPUs. A pull request that edits a
@@ -51,7 +56,39 @@ _FAILED_SUMMARY_RE = re.compile(r"^FAILED: (\S+) \(exit -?\d+\)$")
 # splitting strictly on `\n` and using `[^ ]+::` to match grep -E) so base narrowing never omits a
 # passing test when new_red_only.sh falls back to free-text line diffing.
 _RED_LINE_RE = re.compile(r"^red: ")
-_TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+)")
+_TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+|FAILED:? [^ ]+ \(exit -?[0-9]+\)$)")
+_TIMEOUT_FOOTER_RE = re.compile(r"^run_python_test_lane: killed after [0-9]+s timeout$")
+_TRACEBACK_RE = re.compile(r"^Traceback \(most recent call last\):$")
+_ASSERTION_ERROR_RE = re.compile(r"^AssertionError(?:: |$)")
+
+
+def _supports_keyword(function: object, keyword: str) -> bool:
+    """Whether a focused-tests helper accepts a keyword added after older cmux trees."""
+    try:
+        return keyword in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _tracked_inventory(root: Path) -> list[str] | None:
+    """Use the shared Git listing when the checkout has the newer focused-tests API."""
+    getter = getattr(focused_tests, "tracked_inventory", None)
+    return getter(root) if callable(getter) else None
+
+
+def _python_modules(root: Path, inventory: list[str] | None) -> dict[str, list[str]]:
+    helper = focused_tests.python_modules
+    if inventory is not None and _supports_keyword(helper, "inventory"):
+        return helper(root, inventory=inventory)
+    return helper(root)
+
+
+def _test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]],
+                inventory: list[str] | None) -> dict[str, set[str]]:
+    helper = focused_tests.test_reads
+    if inventory is not None and _supports_keyword(helper, "inventory"):
+        return helper(root, corpus, modules, inventory=inventory)
+    return helper(root, corpus, modules)
 
 
 def derived_inputs(root: Path = ROOT) -> list[str]:
@@ -65,9 +102,9 @@ def derived_inputs(root: Path = ROOT) -> list[str]:
     # that is itself unregistered or registered in another lane.
     # Only the module index, from git's listing: no scripts/ file is read, so a route job's sparse checkout
     # (ci_steps.BUILT_INPUTS_SPARSE) derives the same list as a full one.
-    inventory = focused_tests.tracked_inventory(root)
-    modules = focused_tests.python_modules(root, inventory=inventory)
-    reads = focused_tests.test_reads(root, corpus, modules, inventory=inventory)
+    inventory = _tracked_inventory(root)
+    modules = _python_modules(root, inventory)
+    reads = _test_reads(root, corpus, modules, inventory)
     paths = set().union(*reads.values())
     files = set(inventory if inventory is not None else focused_tests.tracked(root, "."))
     return sorted(f"{p}/**" if ((p not in files) if files else (root / p).is_dir()) else p for p in paths)
@@ -107,8 +144,13 @@ def changed(paths_file: str | None) -> list[str]:
     return focused_tests.changed_files(ROOT, "HEAD^1", "HEAD")
 
 
-def select(files: list[str], root: Path = ROOT) -> list[dict]:
-    plan = focused_tests.plan(root, files, names_data=False)
+def select(files: list[str], root: Path = ROOT, inventory: list[str] | None = None) -> list[dict]:
+    kwargs: dict[str, object] = {"names_data": False}
+    if _supports_keyword(focused_tests.plan, "python_only"):
+        kwargs["python_only"] = True
+    if inventory is not None and _supports_keyword(focused_tests.plan, "inventory"):
+        kwargs["inventory"] = inventory
+    plan = focused_tests.plan(root, files, **kwargs)
     return [t for t in plan["python"] if t["lane"] == LANE]
 
 
@@ -152,11 +194,15 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
 
 def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:  # as ci_process_tree's
     """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
-    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads."""
+    slot's cmux-ci.slice CPUQuota) and any CMUX_CI_CPU_BUDGET grant the fleet worker sets, not the host's thread count
+    os.cpu_count() reads."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
+    raw_budget = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw_budget.isdigit() and int(raw_budget) > 0:
+        cpus = min(cpus, int(raw_budget))
     try:
         rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
     except (OSError, StopIteration, IndexError):
@@ -175,9 +221,46 @@ def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT
     return max(1, cpus)
 
 
+SOLO_HEAVY_TEST_MIN_SECONDS = 120.0
+SOLO_HEAVY_MAX_JOBS = 6
+
+
 def worker_jobs(cpu_count: int | None = None, shards: int = 1) -> int:
     """Tests one shard runs at once: its 1/SHARDS of CPU_COUNT, at least one, at most MAX_JOBS."""
     return max(1, min(MAX_JOBS, (cpu_count or 1) // max(1, shards)))
+
+
+def shard_worker_jobs(
+    tests: Sequence[Mapping[str, object]],
+    cpu_count: int | None = None,
+    shards: int = 1,
+    seconds: Mapping[str, float] | None = None,
+    root: Path = ROOT,
+) -> int:
+    """worker_jobs, boosted when a shard holds only a single long unittest_shard-capable suite.
+
+    When python-tests-reading-changes-1..4 split across 4 shards on an 8-vCPU runner, LPT sharding puts a
+    single 500s suite (such as tests/test_cmux_next_prepush_gate.py) alone in shard 1 while shards 2..4
+    finish in ~35s. Capping shard 1 at cpu_count // 4 = 2 leaves 6 CPUs idle for >2 min; granting up to
+    SOLO_HEAVY_MAX_JOBS lets run_python_test_lane.py fan that solo suite across idle CPUs without raising
+    concurrency for multi-test shards."""
+    base = worker_jobs(cpu_count, shards)
+    cpus = max(1, cpu_count or 1)
+    if shards <= 1 or len(tests) != 1 or cpus <= base:
+        return base
+    path = str(tests[0].get("path") or "")
+    if not path:
+        return base
+    rec = seconds if seconds is not None else _recorded_seconds_for(root)
+    if rec.get(path, 0.0) < SOLO_HEAVY_TEST_MIN_SECONDS:
+        return base
+    try:
+        from run_python_test_lane import supports_unittest_shard
+    except ImportError:
+        return base
+    if not supports_unittest_shard(root / path):
+        return base
+    return min(MAX_JOBS, SOLO_HEAVY_MAX_JOBS, cpus)
 
 
 def head_failed_paths(head_out: Path) -> set[str] | None:
@@ -196,9 +279,12 @@ def head_failed_paths(head_out: Path) -> set[str] | None:
     except OSError:
         return None
     failed: set[str] = set()
+    summary_failed: set[str] = set()
     seen_headers: set[str] = set()
     red_paths: set[str] = set()
     test_id_paths: set[str] = set()
+    traceback_paths: set[str] = set()
+    structured_failure_paths: set[str] = set()
     current_path: str | None = None
     in_summary = False
     summary_count = 0
@@ -223,7 +309,9 @@ def head_failed_paths(head_out: Path) -> set[str] | None:
         if in_summary:
             summary = _FAILED_SUMMARY_RE.match(line)
             if summary:
-                failed.add(summary.group(1))
+                path = summary.group(1)
+                failed.add(path)
+                summary_failed.add(path)
                 continue
         if _RED_LINE_RE.match(line):
             if current_path is None:
@@ -233,13 +321,44 @@ def head_failed_paths(head_out: Path) -> set[str] | None:
             if current_path is None:
                 return None
             test_id_paths.add(current_path)
+        elif current_path is not None and current_path in failed and "\r" not in line:
+            # Clean runner timeout footer (`exit 124`) or Python `Traceback` + `AssertionError`
+            # inside a failed test block: new_red_only.sh stays in test-id mode via the summary's
+            # `FAILED: <path> (exit <N>)` line. Unstructured crashes (e.g. SyntaxError) and
+            # bare `\r` before FAIL: stay fail-closed (returning None).
+            if _TIMEOUT_FOOTER_RE.match(line):
+                structured_failure_paths.add(current_path)
+            elif _TRACEBACK_RE.match(line):
+                traceback_paths.add(current_path)
+            elif current_path in traceback_paths and _ASSERTION_ERROR_RE.match(line):
+                structured_failure_paths.add(current_path)
     if summary_count != 1 or not failed:
         return None
     if red_paths:
         return failed | red_paths
     if test_id_paths:
         return failed | test_id_paths
+    if structured_failure_paths & summary_failed:
+        return failed
     return None
+
+
+def covered_paths(path: str | None) -> set[str]:
+    """Return tests/test_*.py paths already covered by sibling blocking steps in the same job."""
+    if os.environ.get("CMUX_DEDUP_COVERED_TESTS", "1") == "0" or not path:
+        return set()
+    try:
+        return {line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def exclude_covered(tests: list[dict], covered: set[str]) -> tuple[list[dict], int]:
+    """Drop tests already covered by sibling blocking steps in the same job."""
+    if not covered:
+        return tests, 0
+    kept = [t for t in tests if t["path"] not in covered]
+    return kept, len(tests) - len(kept)
 
 
 def narrow_base_tests(tests: list[dict], head_out: str | None) -> list[dict]:
@@ -251,6 +370,199 @@ def narrow_base_tests(tests: list[dict], head_out: str | None) -> list[dict]:
     return [t for t in tests if t["path"] in needed]
 
 
+_SHARD_FLAG_RE = re.compile(r"--shard(?:=|\s+)(\d+/\d+)")
+_DIFF_SENSITIVE_MARKERS = ("guard_delta", "CI_PATHS_FILE", "CMUX_GUARDS_BASE_SHA")
+
+
+def parse_shard_spec(run: str, step_name: str, env: Mapping[str, str] | None = None) -> tuple[int, int] | None:
+    """Parse `(shard_index, shard_count)` for a python-tests-reading-changes step, or None to fail closed."""
+    raw = (env or {}).get(SHARD_ENV)
+    if not raw:
+        match = _SHARD_FLAG_RE.search(run or "")
+        raw = match.group(1) if match else ""
+    if raw:
+        try:
+            return shard_argument(raw)
+        except argparse.ArgumentTypeError:
+            return None
+    if step_name == "python-tests-reading-changes":
+        return (1, 1)
+    return None
+
+
+def _recorded_seconds_for(root: Path) -> dict[str, float]:
+    if root.resolve() == ROOT.resolve():
+        return recorded_seconds()
+    sec_file = getattr(run_python_test_lane, "SECONDS_FILE", None)
+    if sec_file is None:
+        return {}
+    try:
+        rel = Path(sec_file).resolve().relative_to(ROOT.resolve())
+        return {str(k): float(v) for k, v in json.loads((root / rel).read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _as_input_glob(path: str, file_set: set[str], root: Path) -> str:
+    clean = path.strip("/")
+    if not clean:
+        return ""
+    if path.endswith("/") or ((clean not in file_set) if file_set else (root / clean).is_dir()):
+        return f"{clean}/**"
+    return clean
+
+
+def shard_key_scopes(
+    root: Path,
+    steps: Sequence[tuple[str, str]],
+    paths: Sequence[str],
+    covered: Iterable[str],
+    env: Mapping[str, str],
+    inventory: list[str] | None = None,
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...], bool]]:
+    """Resolve per-shard `(selected_tests, extra_input_globs, reads_changed)` for `ci_steps.step_key`.
+
+    Narrows each python-tests-reading-changes shard to ONLY the tests that shard executes plus the files
+    those specific tests read, transitively import, name in BASENAME_DIRS, or match via
+    focused-tests-extra.json. Fails closed (returns `{}` or omits a step) on recheck/base-comparison
+    modes, push runs exceeding CAP (which switch to `own_merge_files()`), unparseable shard specs,
+    or unreadable selected tests.
+    """
+    if not steps or env.get(RECHECK_ENV) or env.get(HEAD_OUT_ENV):
+        return {}
+    files = sorted({p.strip() for p in paths if p and p.strip()})
+    tests = select(files, root=root, inventory=inventory)
+    if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0":
+        covered_set = {p.strip() for p in covered if p and p.strip()}
+        if covered_set:
+            tests, _ = exclude_covered(tests, covered_set)
+    event = env.get("GITHUB_EVENT_NAME", "pull_request")
+    if event != "pull_request" and len(tests) > CAP:
+        return {}
+
+    all_selected_paths = [t["path"] for t in tests]
+    seconds = _recorded_seconds_for(root) if all_selected_paths else {}
+    per_step_selected: dict[str, tuple[str, ...]] = {}
+    for step_name, step_run in steps:
+        spec = parse_shard_spec(step_run, step_name, env)
+        if spec is None:
+            continue
+        k, n = spec
+        chosen = shard(all_selected_paths, seconds, k, n) if (n > 1 and all_selected_paths) else all_selected_paths
+        per_step_selected[step_name] = tuple(sorted(chosen))
+
+    if not per_step_selected:
+        return {}
+
+    union_selected = sorted({p for sel in per_step_selected.values() for p in sel})
+    if not union_selected:
+        return {step_name: ((), (), False) for step_name in per_step_selected}
+
+    selected_texts: dict[str, str] = {}
+    for test_path in union_selected:
+        try:
+            selected_texts[test_path] = (root / test_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return {}
+
+    inv = list(inventory) if inventory is not None else _tracked_inventory(root)
+    file_set = set(inv or ())
+    modules = _python_modules(root, inv)
+    reads_by_test = _test_reads(root, selected_texts, modules, inv)
+
+    extra_rules: list[dict] = []
+    extra_file = root / focused_tests.EXTRA
+    if extra_file.is_file():
+        try:
+            extra_rules = json.loads(extra_file.read_text(encoding="utf-8")).get("rules", [])
+        except (OSError, ValueError):
+            return {}
+    extra_by_test: dict[str, set[str]] = {}
+    for rule in extra_rules:
+        prefix = rule.get("prefix")
+        if not prefix:
+            continue
+        glob = _as_input_glob(prefix, file_set, root)
+        if not glob:
+            continue
+        for test_path in rule.get("python", ()):
+            if test_path in selected_texts:
+                extra_by_test.setdefault(test_path, set()).add(glob)
+
+    basename_candidates: list[tuple[str, str | None]] = [
+        (p, focused_tests.distinctive(p))
+        for p in (inv or ())
+        if p.startswith(focused_tests.BASENAME_DIRS)
+    ]
+    basename_index = (
+        focused_tests.BasenameCandidateIndex(basename_candidates)
+        if hasattr(focused_tests, "BasenameCandidateIndex")
+        else None
+    )
+    module_texts: dict[str, str] = {}
+    module_imports_cache: dict[str, set[str]] = {}
+
+    def _module_text(rel: str) -> str:
+        if rel not in module_texts:
+            if rel in selected_texts:
+                module_texts[rel] = selected_texts[rel]
+            else:
+                try:
+                    module_texts[rel] = (root / rel).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    module_texts[rel] = ""
+        return module_texts[rel]
+
+    def _imports_of_path(rel: str) -> set[str]:
+        if rel not in module_imports_cache:
+            module_imports_cache[rel] = focused_tests.python_imports(_module_text(rel))
+        return module_imports_cache[rel]
+
+    per_test_globs: dict[str, set[str]] = {}
+    per_test_diff_sensitive: dict[str, bool] = {}
+    for test_path, text in selected_texts.items():
+        globs: set[str] = {test_path}
+        pending = set(_imports_of_path(test_path) & modules.keys())
+        seen_stems: set[str] = set()
+        helper_texts: list[str] = [text]
+        while pending:
+            stem = pending.pop()
+            if stem in seen_stems:
+                continue
+            seen_stems.add(stem)
+            for mod_path in modules.get(stem, ()):
+                globs.add(mod_path)
+                if mod_path.startswith("tests/"):
+                    helper_texts.append(_module_text(mod_path))
+                pending.update((_imports_of_path(mod_path) & modules.keys()) - seen_stems)
+        for read_path in reads_by_test.get(test_path, ()):
+            g = _as_input_glob(read_path, file_set, root)
+            if g:
+                globs.add(g)
+        globs.update(extra_by_test.get(test_path, ()))
+        combined = "\n".join(helper_texts)
+        if basename_index is not None:
+            globs.update(basename_index.match_text(combined, exclude=test_path))
+        else:
+            for cand_path, dist_name in basename_candidates:
+                if cand_path != test_path and (cand_path in combined or (dist_name and dist_name in combined)):
+                    globs.add(cand_path)
+        per_test_globs[test_path] = globs
+        per_test_diff_sensitive[test_path] = any(m in combined for m in _DIFF_SENSITIVE_MARKERS)
+
+    scopes: dict[str, tuple[tuple[str, ...], tuple[str, ...], bool]] = {}
+    for step_name, selected_paths in per_step_selected.items():
+        if not selected_paths:
+            scopes[step_name] = ((), (), False)
+            continue
+        globs = set().union(*(per_test_globs[t] for t in selected_paths))
+        reads_changed = any(per_test_diff_sensitive[t] for t in selected_paths)
+        if reads_changed:
+            globs.update(files)
+        scopes[step_name] = (selected_paths, tuple(sorted(globs)), reads_changed)
+    return scopes
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
@@ -258,12 +570,20 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
     parser.add_argument("--shard", type=shard_argument, default=os.environ.get(SHARD_ENV),
                         metavar="K/N", help=f"select one duration-balanced shard (also settable with {SHARD_ENV})")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable fail-open prismd Action Cache lookup/write in run_python_test_lane.py")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
         return 0
     files = changed(args.paths_file)
     tests = select(files)
+    covered = covered_paths(os.environ.get(COVERED_ENV))
+    recheck = None if args.list else os.environ.get(RECHECK_ENV)
+    if covered and not recheck:
+        tests, skipped_covered = exclude_covered(tests, covered)
+        if skipped_covered:
+            print(f"dedup ({COVERED_ENV}): skipped {skipped_covered} test(s) already covered by sibling blocking steps in this job")
     head_out = os.environ.get(HEAD_OUT_ENV)
     if head_out and not args.list:
         narrowed = narrow_base_tests(tests, head_out)
@@ -271,7 +591,6 @@ def main(argv: list[str]) -> int:
             print(f"base comparison ({HEAD_OUT_ENV}): narrowing {len(tests)} selected {LANE} test(s) "
                   f"to {len(narrowed)} test(s) failing on head")
             tests = narrowed
-    recheck = None if args.list else os.environ.get(RECHECK_ENV)
     if recheck:
         # new_red_only.sh's second head run of the files that carry failures the base lacks (see recheck_alone).
         wanted = set(Path(recheck).read_text(encoding="utf-8").split())
@@ -284,6 +603,10 @@ def main(argv: list[str]) -> int:
             print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
                   f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")
             files, tests = own, select(own)
+            if covered:
+                tests, skipped_own = exclude_covered(tests, covered)
+                if skipped_own:
+                    print(f"dedup ({COVERED_ENV}): skipped {skipped_own} test(s) already covered by sibling blocking steps in this job")
     # Base replay and head recheck already select by the head log. Rebalancing either selection can drop a
     # failed test the wrapper is trying to compare.
     if args.shard and (args.list or not (head_out or recheck)):
@@ -296,12 +619,14 @@ def main(argv: list[str]) -> int:
     if args.list or not tests:
         return 0
     # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
-    jobs = 1 if recheck else worker_jobs(usable_cpus(), args.shard[1] if args.shard else 1)
+    jobs = 1 if recheck else shard_worker_jobs(tests, usable_cpus(), args.shard[1] if args.shard else 1)
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
            "--jobs", str(jobs), "--budget", str(budget())]
+    if args.no_prism_cache:
+        cmd.append("--no-prism-cache")
     for t in tests:
         cmd += ["--path", t["path"]]
-    child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}
+    child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV, COVERED_ENV)}
     # Keep the selection list from splitting the first test header in a captured log.
     sys.stdout.flush()
     return subprocess.run(cmd, cwd=ROOT, env=child_env).returncode
@@ -309,3 +634,4 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+

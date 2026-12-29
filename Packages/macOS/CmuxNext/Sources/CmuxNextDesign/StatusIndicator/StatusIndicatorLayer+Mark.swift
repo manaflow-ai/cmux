@@ -29,7 +29,9 @@ extension StatusIndicatorLayer {
             tinted.frame = rect
             tinted.mask?.frame = tinted.bounds
         }
-        tinted.mask?.contentsScale = contentsScale
+        if let mask = tinted.mask, mask.contentsScale != contentsScale {
+            mask.contentsScale = contentsScale
+        }
         let key = StatusMarkKey(mark: mark, pixels: Int((rect.width * contentsScale).rounded()))
         if key != markKey {
             markKey = key

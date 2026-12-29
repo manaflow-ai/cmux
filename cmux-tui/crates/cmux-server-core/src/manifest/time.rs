@@ -1,10 +1,18 @@
 //! RFC 3339 timestamps in UTC (`YYYY-MM-DDTHH:MM:SS[.fff]Z`) to Unix ms.
 
-fn digits(s: &str) -> Option<u64> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
+#[inline]
+fn digit(b: u8) -> Option<u64> {
+    b.is_ascii_digit().then(|| u64::from(b - b'0'))
+}
+
+#[inline]
+fn parse_2(b0: u8, b1: u8) -> Option<u64> {
+    Some(digit(b0)? * 10 + digit(b1)?)
+}
+
+#[inline]
+fn parse_4(b0: u8, b1: u8, b2: u8, b3: u8) -> Option<u64> {
+    Some(digit(b0)? * 1000 + digit(b1)? * 100 + digit(b2)? * 10 + digit(b3)?)
 }
 
 /// Days from 1970-01-01 to `y-m-d` in the proleptic Gregorian calendar.
@@ -30,25 +38,19 @@ fn days_in_month(y: u64, m: u64) -> u64 {
 /// Parses a UTC timestamp. Offsets other than `Z` are refused so a signed
 /// expiry has exactly one reading. Years before 1970 are refused.
 pub fn parse_rfc3339_utc_ms(s: &str) -> Option<u64> {
-    let s = s.strip_suffix('Z')?;
-    let (date, time) = s.split_once('T')?;
-    let mut d = date.split('-');
-    let (y, mo, da) = (d.next()?, d.next()?, d.next()?);
-    if d.next().is_some() || y.len() != 4 || mo.len() != 2 || da.len() != 2 {
+    let bytes = s.as_bytes().strip_suffix(b"Z")?;
+    let (prefix, rest) = bytes.split_first_chunk::<19>()?;
+    let [y0, y1, y2, y3, d0, mo0, mo1, d1, da0, da1, sep_t, h0, h1, c0, mi0, mi1, c1, se0, se1] =
+        *prefix;
+    if d0 != b'-' || d1 != b'-' || sep_t != b'T' || c0 != b':' || c1 != b':' {
         return None;
     }
-    let (time, frac) = match time.split_once('.') {
-        Some((t, f)) if (1..=9).contains(&f.len()) => (t, Some(f)),
-        Some(_) => return None,
-        None => (time, None),
-    };
-    let mut t = time.split(':');
-    let (h, mi, se) = (t.next()?, t.next()?, t.next()?);
-    if t.next().is_some() || h.len() != 2 || mi.len() != 2 || se.len() != 2 {
-        return None;
-    }
-    let (y, mo, da) = (digits(y)?, digits(mo)?, digits(da)?);
-    let (h, mi, se) = (digits(h)?, digits(mi)?, digits(se)?);
+    let y = parse_4(y0, y1, y2, y3)?;
+    let mo = parse_2(mo0, mo1)?;
+    let da = parse_2(da0, da1)?;
+    let h = parse_2(h0, h1)?;
+    let mi = parse_2(mi0, mi1)?;
+    let se = parse_2(se0, se1)?;
     if y < 1970
         || !(1..=12).contains(&mo)
         || da == 0
@@ -59,12 +61,23 @@ pub fn parse_rfc3339_utc_ms(s: &str) -> Option<u64> {
     {
         return None;
     }
-    let ms = match frac {
-        Some(f) => {
-            let padded = format!("{f:0<9}");
-            digits(&padded)? / 1_000_000
+    let ms = if rest.is_empty() {
+        0
+    } else {
+        let frac = rest.strip_prefix(b".")?;
+        if !(1..=9).contains(&frac.len()) {
+            return None;
         }
-        None => 0,
+        let mut ms = 0u64;
+        let mut scale = 100u64;
+        for &b in frac {
+            let d = digit(b)?;
+            if scale > 0 {
+                ms += d * scale;
+                scale /= 10;
+            }
+        }
+        ms
     };
     let days = days_from_civil(y as i64, mo, da) as u64;
     Some(((days * 86_400 + h * 3600 + mi * 60 + se) * 1000) + ms)

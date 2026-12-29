@@ -241,7 +241,7 @@ impl UpdateQueue {
         let Ok(mut pending) = self.pending.lock() else { return Vec::new() };
         let pending = &mut *pending;
         let mut batch = Vec::new();
-        let mut changes = 0;
+        let mut changes = 0usize;
         let mut passed_over = false;
         let mut last = None;
         // The controls hold at most 512 keys (`enqueue`), so the order costs one pass of them.
@@ -261,11 +261,14 @@ impl UpdateQueue {
             let Some(updates) = pending.controls.get_mut(&key) else { continue };
             while batch.len() < limit {
                 if let Some(PendingUpdate::Unit { unit, .. }) = updates.front() {
-                    if passed_over || (changes > 0 && changes + unit.changes.len() > unit_changes) {
+                    if passed_over
+                        || (changes > 0
+                            && changes.saturating_add(unit.changes.len()) > unit_changes)
+                    {
                         passed_over = true;
                         break;
                     }
-                    changes += unit.changes.len();
+                    changes = changes.saturating_add(unit.changes.len());
                     last = Some(key.clone());
                 }
                 let Some(update) = updates.pop_front() else { break };
@@ -278,7 +281,8 @@ impl UpdateQueue {
         if last.is_some() {
             pending.turn_after = last;
         }
-        let keys: Vec<_> = pending.rows.keys().take(limit - batch.len()).cloned().collect();
+        let keys: Vec<_> =
+            pending.rows.keys().take(limit.saturating_sub(batch.len())).cloned().collect();
         batch.extend(keys.into_iter().filter_map(|key| {
             pending.rows.remove(&key).map(|value| (UpdateKey::Row(key.0), value))
         }));
@@ -422,31 +426,20 @@ impl ListReceiver {
     /// follows the live tail. A malformed or expired span is reported as a
     /// lag so the connection can open one fresh window.
     pub(crate) fn try_next_raw(&self, through: Option<u64>, max_bytes: usize) -> Option<RawRead> {
-        let window_pending = {
+        let cursor = {
             let mut state = self.subscriber.state.lock().ok()?;
             if state.ended {
                 return None;
             }
             if state.window_pending {
                 state.window_pending = false;
-                true
-            } else {
-                false
-            }
-        };
-        if window_pending {
-            return Some(RawRead::Lagged);
-        }
-        if self.folders {
-            return self.next_folders(max_bytes);
-        }
-        let cursor = {
-            let state = self.subscriber.state.lock().ok()?;
-            if state.ended {
-                return None;
+                return Some(RawRead::Lagged);
             }
             state.cursor
         };
+        if self.folders {
+            return self.next_folders(max_bytes);
+        }
         let span = if let Some(peer_history) = self.peer_history.as_ref() {
             let history = peer_history.lock().ok()?;
             let Some(history) = history.as_ref() else { return Some(RawRead::Lagged) };
@@ -965,7 +958,10 @@ impl Hub {
     pub fn origins_counted(&self) -> usize {
         let index = self.snapshot();
         let sources = self.sources.load();
-        index.origins().count() + sources.keys().filter(|id| index.origin(id).is_none()).count()
+        index
+            .origins()
+            .count()
+            .saturating_add(sources.keys().filter(|id| index.origin(id).is_none()).count())
     }
 
     /// Ends a source's rebuild walk. An incomplete walk leaves existing list
@@ -1326,7 +1322,7 @@ impl Hub {
                 side,
                 true,
                 requested,
-                crate::wire::MAX_PAGE_BYTES.saturating_sub(8192 + sub.sid.len()),
+                crate::wire::MAX_PAGE_BYTES.saturating_sub(8192usize.saturating_add(sub.sid.len())),
             )
             .map_err(|error| self.page_error(error))?;
         let window = Window {
@@ -1354,7 +1350,7 @@ impl Hub {
     pub fn peer_page(&self, request: &crate::wire::Page) -> Result<Frame, HubError> {
         let Some(shape) = peer_page_shape(request) else { return Err(HubError::InvalidPage) };
         let max = request.max_bytes as usize;
-        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192 + request.sid.len() {
+        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192usize.saturating_add(request.sid.len()) {
             return Err(HubError::InvalidPage);
         }
         match shape {
@@ -1380,7 +1376,7 @@ impl Hub {
                 side,
                 false,
                 MAX_WINDOW_ROWS,
-                max - 8192 - request.sid.len(),
+                max.saturating_sub(8192).saturating_sub(request.sid.len()),
             )
             .map_err(|error| self.page_error(error))?;
         let reply = crate::wire::PageResult {
@@ -1430,7 +1426,7 @@ impl Hub {
         // PEER_PAGE_PIECES pieces are read (decision 285); past them the page is empty, its
         // flag stays set, and its key names a position, never another origin's row.
         let mut anchor = key;
-        let mut pieces = 0;
+        let mut pieces = 0usize;
         let page = loop {
             // The first piece is the read a local connection's page makes. A later one is read
             // only because the one before held no row of this machine, and it is the full
@@ -1447,11 +1443,11 @@ impl Hub {
                 side,
                 false,
                 MAX_WINDOW_ROWS,
-                max - 8192 - request.sid.len(),
+                max.saturating_sub(8192).saturating_sub(request.sid.len()),
                 Some(&filter),
             )
             .map_err(|error| self.page_error(error))?;
-            pieces += 1;
+            pieces = pieces.saturating_add(1);
             #[cfg(test)]
             PEER_PIECES.with(|read| {
                 let (count, bytes) = read.get();
@@ -1562,7 +1558,8 @@ impl Hub {
                     side,
                     true,
                     requested,
-                    crate::wire::MAX_PAGE_BYTES.saturating_sub(8192 + sub.sid.len()),
+                    crate::wire::MAX_PAGE_BYTES
+                        .saturating_sub(8192usize.saturating_add(sub.sid.len())),
                     sub.filter.as_ref(),
                 )
                 .map_err(|error| self.page_error(error))?
@@ -1573,7 +1570,8 @@ impl Hub {
                     side,
                     true,
                     requested,
-                    crate::wire::MAX_PAGE_BYTES.saturating_sub(8192 + sub.sid.len()),
+                    crate::wire::MAX_PAGE_BYTES
+                        .saturating_sub(8192usize.saturating_add(sub.sid.len())),
                     sub.filter.as_ref(),
                 )
                 .map_err(|error| self.page_error(error))?
@@ -1632,7 +1630,7 @@ impl Hub {
             return Err(HubError::InvalidParams("table filters require the all view".into()));
         }
         let max = request.max_bytes as usize;
-        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192 + request.sid.len() {
+        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192usize.saturating_add(request.sid.len()) {
             return Err(HubError::InvalidPage);
         }
         if folders::is_folders(request.view) {
@@ -1672,7 +1670,7 @@ impl Hub {
                     side,
                     false,
                     MAX_WINDOW_ROWS,
-                    max - 8192 - request.sid.len(),
+                    max.saturating_sub(8192).saturating_sub(request.sid.len()),
                     request.filter.as_ref(),
                 )
                 .map_err(|error| self.page_error(error))?
@@ -1683,7 +1681,7 @@ impl Hub {
                     side,
                     false,
                     MAX_WINDOW_ROWS,
-                    max - 8192 - request.sid.len(),
+                    max.saturating_sub(8192).saturating_sub(request.sid.len()),
                     request.filter.as_ref(),
                 )
                 .map_err(|error| self.page_error(error))?
@@ -1932,7 +1930,7 @@ fn validate_window(sub: &Sub) -> Result<usize, HubError> {
     }) {
         return Err(HubError::InvalidParams("table filters are page-only".into()));
     }
-    let requested = usize::from(sub.window.unwrap_or(DEFAULT_WINDOW_ROWS as u16));
+    let requested = sub.window.map_or(DEFAULT_WINDOW_ROWS, usize::from);
     if requested == 0 || requested > MAX_WINDOW_ROWS {
         return Err(HubError::InvalidWindow);
     }
@@ -1997,8 +1995,9 @@ impl HubWriter {
             summary,
             gone: false,
         };
-        let existing = match current.get_row(&key) {
-            Some(row) => Some(row),
+        let hot_existing = current.get_row(&key);
+        let existing = match hot_existing.as_ref() {
+            Some(row) => Some(row.clone()),
             None if !current.is_shadowed(&key)
                 && !current.is_origin_leaving(key.origin.as_ref())
                 && !current.is_snapshot_origin_hidden(key.origin.as_ref()) =>
@@ -2036,13 +2035,14 @@ impl HubWriter {
             return Ok(SummaryEvent { seq: current.seq(), summary: existing });
         }
         self.persist(source, &record, &key)?;
-        let next = self.published.load_full().apply_summary(record.seq, record.summary.clone());
-        let folder_ops = next.folder_changes(
-            &current,
-            current.get_row(&key).as_deref(),
-            next.get_row(&key).as_deref(),
-        );
-        let summary = Arc::new(record.summary.clone());
+        let fallback = (record.summary.origin != "local" && !record.summary.is_live())
+            .then(|| Arc::new(record.summary.clone()));
+        let next = current.apply_summary(record.seq, record.summary);
+        let next_row = next.get_row(&key);
+        let folder_ops =
+            next.folder_changes(&current, hot_existing.as_deref(), next_row.as_deref());
+        let summary =
+            next_row.or(fallback).unwrap_or_else(|| Arc::new(Summary::new(&*key.chat_id)));
         let event = SummaryEvent { seq: record.seq, summary };
         self.hold_history(current.seq(), record.seq);
         self.publish_folder_index(next, &folder_ops);

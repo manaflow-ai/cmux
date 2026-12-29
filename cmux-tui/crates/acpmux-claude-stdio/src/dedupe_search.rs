@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::dedupe_shell::stamp;
+use super::dedupe_shell::{push_stamp, push_stamp_from_meta, stamp};
 
 /// The most entries (directories and files) one fingerprint walks.
 const MAX_ENTRIES: usize = 50_000;
@@ -136,7 +136,8 @@ pub(super) fn fingerprint(s: &Search, deadline: Instant) -> Option<String> {
                 && e.file_name().to_str().is_some_and(|n| GREP_SKIPS.contains(&n)))
         });
     }
-    let mut parts = Vec::new();
+    let mut out = String::with_capacity(4096);
+    let mut first = true;
     for (n, entry) in walk.build().enumerate() {
         if n >= MAX_ENTRIES || (n % 256 == 0 && Instant::now() >= deadline) {
             return None;
@@ -145,35 +146,64 @@ pub(super) fn fingerprint(s: &Search, deadline: Instant) -> Option<String> {
         let entry = entry.ok()?;
         let path = entry.path();
         let kind = entry.file_type()?;
-        if kind.is_dir() {
-            parts.push(stamp(path));
+        if !kind.is_dir()
+            && !objects_match
+            && s.tool == Tool::Glob
+            && under_git_objects(&s.root, path)
+        {
             continue;
         }
-        if !objects_match && s.tool == Tool::Glob && under_git_objects(&s.root, path) {
-            continue;
+        if first {
+            first = false;
+        } else {
+            out.push('\n');
         }
         if kind.is_symlink() {
             // `stamp` follows it; a link to a directory the tool does not walk (no follow) still
             // gets its own stamp, which is what a listing shows.
-            parts.push(format!("{}\n{}", link_stamp(path), stamp(path)));
+            push_link_stamp(&mut out, path);
+            out.push('\n');
+            push_stamp(&mut out, path);
             continue;
         }
-        parts.push(stamp(path));
+        // For non-symlinks, `lstat` (cached/fetched by `DirEntry::metadata`) matches `stat`.
+        match entry.metadata() {
+            Ok(meta) => push_stamp_from_meta(&mut out, path, &meta),
+            Err(_) => push_stamp(&mut out, path),
+        }
     }
-    Some(parts.join("\n"))
+    Some(out)
 }
 
-/// A symlink's own identity and target.
-fn link_stamp(path: &Path) -> String {
-    let target = std::fs::read_link(path).map(|t| t.display().to_string()).unwrap_or_default();
-    format!("{}@{target}", path.display())
+/// Appends a symlink's own identity and target directly into `out`.
+fn push_link_stamp(out: &mut String, path: &Path) {
+    if let Some(s) = path.to_str() {
+        out.push_str(s);
+    } else {
+        let _ = std::fmt::Write::write_fmt(out, format_args!("{}", path.display()));
+    }
+    out.push('@');
+    if let Ok(target) = std::fs::read_link(path) {
+        if let Some(s) = target.to_str() {
+            out.push_str(s);
+        } else {
+            let _ = std::fmt::Write::write_fmt(out, format_args!("{}", target.display()));
+        }
+    }
 }
 
 /// Whether `path` is under a `.git/objects` directory below `root`.
 fn under_git_objects(root: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else { return false };
-    let names: Vec<_> = rel.components().map(|c| c.as_os_str()).collect();
-    names.windows(2).any(|w| matches!(w, [a, b] if *a == ".git" && *b == "objects"))
+    let mut prev_git = false;
+    for component in rel.components() {
+        let name = component.as_os_str();
+        if prev_git && name == "objects" {
+            return true;
+        }
+        prev_git = name == ".git";
+    }
+    false
 }
 
 /// Whether the `Glob` pattern can match a loose object or a pack (ripgrep's own `--glob`

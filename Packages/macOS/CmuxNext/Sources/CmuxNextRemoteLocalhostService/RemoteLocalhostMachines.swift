@@ -1,4 +1,3 @@
-public import CmuxNextActions
 public import CmuxNextDaemon
 
 /// The subset of a daemon service that remote localhost routing and personal-state writes need.
@@ -11,7 +10,6 @@ public protocol RemoteLocalhostDaemon: AnyObject, Sendable {
     func supports(_ capability: String) -> Bool
     func endpoint() async throws -> DaemonEndpoint
     func send(_ label: String, _ body: @escaping @Sendable (isolated DaemonConnection) async throws -> Void)
-    func failure(_ label: String, _ body: @Sendable (isolated DaemonConnection) async throws -> Void) async -> ActionWorkFailure?
 }
 
 /// The app's machines as remote localhost sees them (the app's

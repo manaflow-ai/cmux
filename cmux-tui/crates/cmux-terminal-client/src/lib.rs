@@ -48,6 +48,7 @@ mod stream;
 
 use public_id::{TerminalPublicId, WorkspacePublicId};
 use route::*;
+use state::{encode_direct_frame, lock_unpoisoned, random_token};
 use stream::*;
 
 const CONNECTION_TIMEOUT_ERROR: &str = "terminal connection timed out";
@@ -125,21 +126,27 @@ struct OutputCallbackRegistration {
 
 #[derive(Default)]
 struct RawOutput {
+    installed: AtomicBool,
     callback: Mutex<Option<OutputCallbackRegistration>>,
 }
 
 impl RawOutput {
     fn set_callback(&self, callback: Option<TerminalOutputCallback>, context: *mut c_void) {
-        *self.callback.lock().unwrap() = callback
+        let mut slot = lock_unpoisoned(&self.callback);
+        *slot = callback
             .map(|callback| OutputCallbackRegistration { callback, context: context as usize });
+        self.installed.store(slot.is_some(), Ordering::Release);
     }
 
     fn is_installed(&self) -> bool {
-        self.callback.lock().unwrap().is_some()
+        self.installed.load(Ordering::Acquire)
     }
 
     fn emit(&self, event: &RawEvent) {
-        let registered = self.callback.lock().unwrap();
+        if !self.installed.load(Ordering::Acquire) {
+            return;
+        }
+        let registered = lock_unpoisoned(&self.callback);
         let Some(registered) = *registered else {
             return;
         };
@@ -190,14 +197,16 @@ struct UpdateCallbackRegistration {
 
 #[derive(Default)]
 struct ClientUpdates {
+    installed: AtomicBool,
     callback: Mutex<Option<UpdateCallbackRegistration>>,
 }
 
 impl ClientUpdates {
     fn set_callback(&self, callback: Option<TerminalUpdateCallback>, context: *mut c_void) {
-        let mut registered = self.callback.lock().unwrap();
+        let mut registered = lock_unpoisoned(&self.callback);
         *registered = callback
             .map(|callback| UpdateCallbackRegistration { callback, context: context as usize });
+        self.installed.store(registered.is_some(), Ordering::Release);
         if let Some(registered) = *registered {
             // SAFETY: the FFI caller owns the callback context and the callback
             // mutex makes replacement/removal wait for any invocation to finish.
@@ -206,7 +215,10 @@ impl ClientUpdates {
     }
 
     fn notify(&self) {
-        let registered = self.callback.lock().unwrap();
+        if !self.installed.load(Ordering::Acquire) {
+            return;
+        }
+        let registered = lock_unpoisoned(&self.callback);
         if let Some(registered) = *registered {
             // SAFETY: set_callback documents the context lifetime contract and
             // holds this same mutex across invocation and synchronous removal.
@@ -239,12 +251,12 @@ struct ResizeDelivery {
 
 impl ResizeDelivery {
     fn request(&self, request: ResizeRequest) {
-        *self.desired.lock().unwrap() = Some(request);
+        *lock_unpoisoned(&self.desired) = Some(request);
         self.changed.notify_one();
     }
 
     fn desired(&self) -> Option<ResizeRequest> {
-        *self.desired.lock().unwrap()
+        *lock_unpoisoned(&self.desired)
     }
 
     fn acknowledge(&self, request_id: u64) {
@@ -257,7 +269,7 @@ impl ResizeDelivery {
     }
 
     fn complete_if_current(&self, request_id: u64) {
-        let mut desired = self.desired.lock().unwrap();
+        let mut desired = lock_unpoisoned(&self.desired);
         if desired.is_some_and(|request| request.request_id == request_id) {
             *desired = None;
         }
@@ -298,10 +310,12 @@ struct ClientState {
     raw_mode: bool,
     terminal: Option<Terminal>,
     key_encoder: KeyEncoder,
+    key_buf: Vec<u8>,
     render: RenderState,
     frame_text: String,
     frame_rows: Vec<String>,
     frame_dirty_rows: Vec<u16>,
+    diagnostics_buf: Vec<u8>,
     render_dirty: bool,
     status: String,
     transport_provider: String,
@@ -397,7 +411,7 @@ impl CmuxTerminalClient {
         terminal_id: TerminalPublicId,
         timeout: Option<StdDuration>,
     ) -> Result<(), String> {
-        let mut terminal = self.terminal.lock().unwrap();
+        let mut terminal = lock_unpoisoned(&self.terminal);
         if attach_target_already_satisfied(
             terminal
                 .as_ref()
@@ -422,12 +436,7 @@ impl CmuxTerminalClient {
             timeout,
         ))?;
         let snapshot = self.runtime.block_on(self.connection.snapshot());
-        let path = snapshot
-            .transport
-            .selected_path
-            .as_ref()
-            .map(|path| format!("{:?}", path.kind).to_lowercase())
-            .unwrap_or_else(|| snapshot.transport.route.clone());
+        let path = transport_path_label(&snapshot.transport);
         let mut next_state = match ClientState::new(
             snapshot.transport.provider,
             path,
@@ -445,7 +454,7 @@ impl CmuxTerminalClient {
         // The delivery mode is fixed per attach: a renderer that installs its
         // callback after the snapshot would miss the replay.
         next_state.raw_mode = self.raw_output.is_installed();
-        *self.state.lock().unwrap() = next_state;
+        *lock_unpoisoned(&self.state) = next_state;
         self.updates.notify();
         *terminal = Some(start_terminal_tasks(
             &self.runtime,
@@ -461,11 +470,11 @@ impl CmuxTerminalClient {
     }
 
     fn detach_terminal(&self) {
-        let terminal = self.terminal.lock().unwrap().take();
+        let terminal = lock_unpoisoned(&self.terminal).take();
         if let Some(terminal) = terminal {
             self.runtime.block_on(terminal.close());
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state);
         state.bootstrap_committed = false;
         state.ready = false;
         state.exited = false;
@@ -492,10 +501,7 @@ fn attach_target_already_satisfied(
 
 fn copy_utf8(value: &str, buffer: *mut c_char, capacity: usize) -> usize {
     if !buffer.is_null() && capacity > 0 {
-        let mut count = value.len().min(capacity - 1);
-        while !value.is_char_boundary(count) {
-            count -= 1;
-        }
+        let count = value.floor_char_boundary(capacity.saturating_sub(1));
         // SAFETY: the caller promises `capacity` writable bytes. We copy at
         // most capacity - 1 and then write the terminator inside that range.
         unsafe {
@@ -506,18 +512,15 @@ fn copy_utf8(value: &str, buffer: *mut c_char, capacity: usize) -> usize {
     value.len()
 }
 
-fn enqueue_command(client: &CmuxTerminalClient, frame: Frame) -> bool {
-    let Ok(encoded) = encode_frame(&frame) else {
-        return false;
-    };
-    let terminal = client.terminal.lock().unwrap();
+fn enqueue_encoded(client: &CmuxTerminalClient, encoded: Bytes) -> bool {
+    let terminal = lock_unpoisoned(&client.terminal);
     let Some(terminal) = terminal.as_ref() else {
         return false;
     };
     if terminal.closed.load(Ordering::Acquire) {
         return false;
     }
-    terminal.command_sender.try_send(Bytes::from(encoded)).is_ok()
+    terminal.command_sender.try_send(encoded).is_ok()
 }
 
 unsafe fn terminal_id_from_ffi(terminal_id: *const c_char) -> Result<TerminalPublicId, String> {
@@ -548,7 +551,11 @@ async fn connect_with_timeout<T>(
 /// handshake never completes, a socket black-holed mid-open) held the embedding app's call forever.
 fn default_connect_timeout(invitation: bool) -> StdDuration {
     let attempt = ReconnectPolicy::default().attempt_timeout;
-    if invitation { attempt + cmux_remote::identity::APPROVAL_TIMEOUT } else { attempt }
+    if invitation {
+        attempt.saturating_add(cmux_remote::identity::APPROVAL_TIMEOUT)
+    } else {
+        attempt
+    }
 }
 
 unsafe fn connect_terminal_client(
@@ -806,7 +813,7 @@ pub unsafe extern "C" fn cmux_terminal_client_disconnect(client: *mut CmuxTermin
     // Connection teardown may wait on the carrier. Transfer ownership to a
     // background thread so the C call is nonblocking for AppKit.
     let _ = std::thread::Builder::new().name("cmux-terminal-disconnect".into()).spawn(move || {
-        let terminal = client.terminal.lock().unwrap().take();
+        let terminal = lock_unpoisoned(&client.terminal).take();
         client.runtime.block_on(async {
             if let Some(terminal) = terminal {
                 terminal.close().await;
@@ -853,7 +860,8 @@ pub unsafe extern "C" fn cmux_terminal_client_send(
     else {
         return false;
     };
-    enqueue_command(client, Frame::new(MessageKind::Input, bytes.to_vec()))
+    encode_direct_frame(MessageKind::Input, bytes)
+        .is_some_and(|encoded| enqueue_encoded(client, encoded))
 }
 
 /// Encodes a named key chord with the local libghostty terminal modes and
@@ -881,24 +889,21 @@ pub unsafe extern "C" fn cmux_terminal_client_send_key(
     let chord = match chord.to_str() {
         Ok(chord) => chord,
         Err(error) => {
-            client.state.lock().unwrap().status = format!("key: {error}");
+            lock_unpoisoned(&client.state).status = format!("key: {error}");
             client.updates.notify();
             return false;
         }
     };
-    let key_result = client.state.lock().unwrap().encode_key(chord, repeat);
-    let encoded = match key_result {
-        Ok(encoded) => encoded,
+    let key_result = lock_unpoisoned(&client.state).encode_key_frame(chord, repeat);
+    match key_result {
+        Ok(Some(encoded)) => enqueue_encoded(client, encoded),
+        Ok(None) => true,
         Err(error) => {
-            client.state.lock().unwrap().status = format!("key: {error}");
+            lock_unpoisoned(&client.state).status = format!("key: {error}");
             client.updates.notify();
-            return false;
+            false
         }
-    };
-    if encoded.is_empty() {
-        return true;
     }
-    enqueue_command(client, Frame::new(MessageKind::Input, encoded))
 }
 
 /// Queues opaque paste bytes for the connected terminal.
@@ -922,7 +927,8 @@ pub unsafe extern "C" fn cmux_terminal_client_paste(
     else {
         return false;
     };
-    enqueue_command(client, Frame::new(MessageKind::Paste, bytes.to_vec()))
+    encode_direct_frame(MessageKind::Paste, bytes)
+        .is_some_and(|encoded| enqueue_encoded(client, encoded))
 }
 
 /// Queues a terminal viewport resize.
@@ -973,7 +979,7 @@ pub unsafe extern "C" fn cmux_terminal_client_resize_with_request_id(
 }
 
 fn queue_resize(client: &CmuxTerminalClient, cols: u16, rows: u16) -> Option<u64> {
-    let terminal = client.terminal.lock().unwrap();
+    let terminal = lock_unpoisoned(&client.terminal);
     let terminal = terminal.as_ref()?;
     if terminal.closed.load(Ordering::Acquire) {
         return None;
@@ -1011,7 +1017,7 @@ pub unsafe extern "C" fn cmux_terminal_client_last_resize_ack(
     if request_id.is_null() || cols.is_null() || rows.is_null() || canonical_changed.is_null() {
         return false;
     }
-    let state = client.state.lock().unwrap();
+    let state = lock_unpoisoned(&client.state);
     let Some(acknowledgement) = state.resize_acknowledgement else {
         return false;
     };
@@ -1044,7 +1050,7 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return 0;
     };
-    let mut state = client.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&client.state);
     if let Err(error) = state.materialize_frame() {
         state.status = format!("render: {error}");
     }
@@ -1070,7 +1076,7 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame_dirty_rows(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return 0;
     };
-    let mut state = client.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&client.state);
     if let Err(error) = state.materialize_frame() {
         state.status = format!("render: {error}");
     }
@@ -1098,7 +1104,7 @@ pub unsafe extern "C" fn cmux_terminal_client_frame_row_count(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return 0;
     };
-    let mut state = client.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&client.state);
     if let Err(error) = state.materialize_frame() {
         state.status = format!("render: {error}");
     }
@@ -1125,7 +1131,7 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame_row(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return 0;
     };
-    let mut state = client.state.lock().unwrap();
+    let mut state = lock_unpoisoned(&client.state);
     if let Err(error) = state.materialize_frame() {
         state.status = format!("render: {error}");
     }
@@ -1150,7 +1156,7 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_diagnostics(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return 0;
     };
-    copy_utf8(&client.state.lock().unwrap().diagnostics(), buffer, capacity)
+    copy_utf8(lock_unpoisoned(&client.state).diagnostics_str(), buffer, capacity)
 }
 
 /// Returns whether the attached PTY has exited.
@@ -1167,7 +1173,7 @@ pub unsafe extern "C" fn cmux_terminal_client_has_exited(
     let Some(client) = (unsafe { client.as_ref() }) else {
         return false;
     };
-    client.state.lock().unwrap().exited
+    lock_unpoisoned(&client.state).exited
 }
 
 /// Keep the diagnostics snapshot current across carrier generations.
@@ -1184,13 +1190,8 @@ fn spawn_diagnostics(
     runtime.spawn(async move {
         while generation.changed().await.is_ok() {
             let snapshot = connection.snapshot().await;
-            let path = snapshot
-                .transport
-                .selected_path
-                .as_ref()
-                .map(|path| format!("{:?}", path.kind).to_lowercase())
-                .unwrap_or_else(|| snapshot.transport.route.clone());
-            let mut state = state.lock().unwrap();
+            let path = transport_path_label(&snapshot.transport);
+            let mut state = lock_unpoisoned(&state);
             state.transport_provider = snapshot.transport.provider;
             state.transport_path = path;
             state.generation = snapshot.generation;
@@ -1198,12 +1199,6 @@ fn spawn_diagnostics(
             updates.notify();
         }
     });
-}
-
-/// Placeholder for a client that has not attached a terminal yet.
-fn unattached_terminal_id() -> TerminalPublicId {
-    TerminalPublicId::parse("term_00000000000000000000000000000000")
-        .expect("placeholder terminal id is well-formed")
 }
 
 /// Largest carrier frame on a direct WebSocket route; matches the sidecar.
@@ -1558,13 +1553,6 @@ pub unsafe extern "C" fn cmux_terminal_client_set_viewer_size_priority(
     true
 }
 
-/// Bytes of a `cmux.protocol/2` request id or idempotency key.
-fn random_token() -> Result<String, String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 impl CmuxTerminalClient {
     async fn mux_client(&self) -> Result<Arc<MuxLineClient>, String> {
         let mut slot = self.mux.lock().await;
@@ -1612,7 +1600,7 @@ impl CmuxTerminalClient {
                 }
             }
         };
-        let reply = match timeout {
+        let mut reply = match timeout {
             Some(timeout) => {
                 match self.runtime.block_on(async { tokio::time::timeout(timeout, call).await }) {
                     Ok(reply) => reply?,
@@ -1630,7 +1618,10 @@ impl CmuxTerminalClient {
             None => self.runtime.block_on(call)?,
         };
         if reply.get("ok").and_then(Value::as_bool) == Some(true) {
-            return reply.get("result").cloned().ok_or_else(|| format!("{operation}: no result"));
+            return reply
+                .as_object_mut()
+                .and_then(|map| map.remove("result"))
+                .ok_or_else(|| format!("{operation}: no result"));
         }
         let error = reply.get("error");
         let code =

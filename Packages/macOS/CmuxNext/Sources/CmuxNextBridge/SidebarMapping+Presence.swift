@@ -1,4 +1,4 @@
-import CmuxAgentBrands
+import CmuxNextTabs
 public import CmuxNextDaemon
 import CmuxNextSidebar
 import Foundation
@@ -39,7 +39,7 @@ extension SidebarMapping {
     /// Every hook event names its adapter, so `?` only marks a broken feed.
     static func agentName(_ agent: String?) -> String {
         guard let agent, !agent.isEmpty else { return "?" }
-        return AgentBrandCatalog.agents.first { $0.id == agent }?.name ?? agent.prefix(1).uppercased() + agent.dropFirst()
+        return TabAgentBrandLookup.displayName(for: agent) ?? agent.prefix(1).uppercased() + agent.dropFirst()
     }
 
     /// `file.ext:line`: the file name only, so a row tooltip stays short.

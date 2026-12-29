@@ -5,11 +5,15 @@
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
-import type { OffloadKind } from "../environments";
+import type { CloudMachine } from "../cloudMachines";
+import type { OffloadKind, OffloadReasons } from "../environments";
 import type { HeaderMoveTarget } from "../header/headerState";
+import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
+import { machinePlaceGate, machinePlaceOpen } from "../hybrid/machinePlace";
 import type { StringKey, Translate } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
 export type MachineChipState =
@@ -291,4 +295,263 @@ export function failedText(
   const lines = failedLines(move, { thisMac, cloud: t("place.cloud") });
   const headline = t(lines.headline.key, lines.headline.params);
   return lines.detail ? `${headline}. ${t(lines.detail.key, lines.detail.params)}` : headline;
+}
+
+/// Which transport runs a 1-click move row in Session Info's machine dropdown.
+export type MachineMoveActionKind = "offload-move" | "offload-bringBack" | "target" | "place-cloud" | "place-local";
+
+/// One symmetric, OS-neutral move row (`Move to Cloud`, `Move to Cloud (<name>)`, `Move to Local`)
+/// for Session Info's top-right machine dropdown (both web and native).
+export type MachineMoveItem = {
+  readonly id: string;
+  readonly label: string;
+  readonly direction: "toCloud" | "toLocal";
+  readonly runKind: MachineMoveActionKind;
+  readonly targetId?: string;
+  readonly disabled?: boolean;
+  readonly subtitle?: string;
+};
+
+/// Label for moving a local chat to Cloud: `Move to Cloud (<name>)` when a single friendly cloud
+/// Home/machine name is known, else `Move to Cloud`. Never exposes raw machine ids.
+export function moveToCloudLabel(name: string | undefined, t: Translate): string {
+  const friendly = shownMachineName(name);
+  return friendly ? t("machineChip.moveToCloudNamed", { name: friendly }) : t("composer.moveToCloud");
+}
+
+/// The single active (non-failed, non-deleting) Cloud machine when exactly one exists in the account list.
+export function defaultCloudTarget<T extends Pick<CloudMachine, "name" | "stage">>(
+  cloudMachines: readonly T[] | undefined,
+): T | undefined {
+  if (!cloudMachines?.length) return undefined;
+  const active = cloudMachines.filter((machine) => machine.stage !== "deleting" && machine.stage !== "failed");
+  return active.length === 1 ? active[0] : undefined;
+}
+
+/// The single default active Cloud machine/Home name when exactly one non-failed, non-deleting
+/// Cloud machine exists in the account list.
+export function defaultCloudTargetName(
+  cloudMachines: readonly Pick<CloudMachine, "name" | "stage">[] | undefined,
+): string | undefined {
+  const active = defaultCloudTarget(cloudMachines);
+  return active ? shownMachineName(active.name) : undefined;
+}
+
+/// Pending move state tracked in Session Info after a click, before host state confirms completion/failure.
+export type PendingMachineMove = {
+  readonly session: string;
+  readonly direction: "toCloud" | "toLocal";
+  readonly startedMs: number;
+  readonly fromKind: MachineChipWhere["kind"];
+  readonly fromName: string | undefined;
+  readonly sawHostMoving: boolean;
+};
+
+/// Advances or clears `pending` from host `place` and `machine` state so immediate-acceptance replies
+/// (`{ ran: true }` without `completed: true`) keep controls pending until the host reports completion,
+/// failure, or a machine change.
+export function reconcilePendingMachineMove(
+  pending: PendingMachineMove | undefined,
+  session: string | undefined,
+  machine: MachineChipWhere,
+  place: PlaceState | undefined,
+): PendingMachineMove | undefined {
+  if (!pending || !session || pending.session !== session) return undefined;
+  if (machine.kind !== pending.fromKind || (machine.name ?? undefined) !== pending.fromName) return undefined;
+  const hostMoving = place?.move?.state === "moving" || place?.status?.phase === "moving";
+  if (hostMoving) return pending.sawHostMoving ? pending : { ...pending, sawHostMoving: true };
+  if (place?.move?.state === "failed" || place?.status?.phase === "move_failed") return undefined;
+  if (place?.move?.state === "live") return undefined;
+  if (pending.sawHostMoving) return undefined;
+  return pending;
+}
+
+/// Synthesizes an in-flight `moving` `PlaceState` while a direct RPC (`pane.moveToMachine` / `action.run`)
+/// is pending before the host pushes `place.move`, shared by web `MachineRowMenu` and native `NativeSessionInfo`.
+export function syntheticMovingPlace(
+  base: PlaceState | undefined,
+  session: string,
+  direction: "toCloud" | "toLocal",
+  startedMs: number,
+  machine: MachineChipWhere,
+): PlaceState {
+  const move: MoveView = {
+    session,
+    direction,
+    trigger: "person",
+    from: machine.name ?? "",
+    to: "",
+    state: "moving",
+    step: "sync",
+    stepIndex: 3,
+    stepCount: 8,
+    startedMs,
+    elapsedMs: 0,
+    budgetMs: 0,
+    overBudget: false,
+    canCancel: false,
+    finishing: false,
+    runsAt: direction === "toCloud" ? "local" : "cloud",
+    carries: [],
+    interruptsTurn: false,
+    canRetry: false,
+  };
+  return {
+    mode: base?.mode ?? (machine.kind === "cloud" ? "cloud" : "local"),
+    at: base?.at ?? (machine.kind === "cloud" ? "cloud" : "local"),
+    ...(base?.cloudName ? { cloudName: base.cloudName } : {}),
+    ...(base?.modes ? { modes: base.modes } : {}),
+    ...(base?.blocked ? { blocked: base.blocked } : {}),
+    move,
+  };
+}
+
+/// Computes the 1-click bidirectional move rows (`Move to Cloud` / `Move to Cloud (<name>)` and
+/// `Move to Local`) for Session Info's top-right machine dropdown. Symmetric, OS-neutral, and never
+/// leaks legacy "AutoCloud" or "Move to This Mac" labels.
+export function machineMoveItems(
+  {
+    where,
+    shownName,
+    moving,
+    retrying,
+    offloads,
+    offloadReasons,
+    targets,
+    cloudMachines,
+    choices,
+    cloudEnabled = releaseFlagOn("cloudRelease"),
+  }: {
+    where: MachineChipWhere;
+    shownName?: string | undefined;
+    moving: boolean;
+    retrying: boolean;
+    offloads: readonly OffloadKind[];
+    offloadReasons: OffloadReasons;
+    targets: readonly HeaderMoveTarget[];
+    cloudMachines?: readonly Pick<CloudMachine, "id" | "name" | "stage" | "cloudRegistryId">[] | undefined;
+    choices?: { modes: readonly HybridPin[]; pin: HybridPin; blocked?: HybridBlocked | undefined } | undefined;
+    cloudEnabled?: boolean;
+  },
+  t: Translate,
+): MachineMoveItem[] {
+  const items: MachineMoveItem[] = [];
+  const onRemote = where.kind === "cloud" || where.kind === "ssh";
+  const remoteTargets = otherMoveTargets(targets, where, shownName).filter(
+    (target) => cloudEnabled || target.kind !== "cloud",
+  );
+
+  if (!onRemote) {
+    if (retrying && !moving) return items;
+
+    for (const target of remoteTargets) {
+      const disabled = moving || target.reason !== undefined;
+      const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
+      items.push({
+        id: `move-cloud:${target.id}`,
+        label: moveToCloudLabel(target.label, t),
+        direction: "toCloud",
+        runKind: "target",
+        targetId: target.id,
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    }
+
+    const canDefaultCloud = cloudEnabled && (offloads.includes("move") || Boolean(choices?.modes.includes("cloud")));
+    if (canDefaultCloud) {
+      const defaultCloud = defaultCloudTarget(cloudMachines);
+      const cloudName = defaultCloud ? shownMachineName(defaultCloud.name) : undefined;
+      const defaultCloudIds = new Set(
+        [defaultCloud?.id, defaultCloud?.cloudRegistryId]
+          .filter((value): value is string => Boolean(value?.trim()))
+          .map((value) => value.trim()),
+      );
+      // Only suppress the default Cloud move when an explicit Cloud target matches its stable
+      // destination ID (never match by display name, so an SSH machine sharing a name with a Cloud
+      // machine never hides the real Cloud move).
+      const coveredByTarget =
+        defaultCloudIds.size > 0
+          ? remoteTargets.some((target) => target.kind === "cloud" && defaultCloudIds.has(target.id.trim()))
+          : remoteTargets.some((target) => target.kind === "cloud");
+      if (!coveredByTarget) {
+        const gate =
+          choices?.blocked && !machinePlaceOpen("cloud", choices.blocked)
+            ? machinePlaceGate(choices.blocked)
+            : undefined;
+        const refusal = offloadReasons.move;
+        const disabled = moving || refusal !== undefined || gate !== undefined;
+        const subtitle = refusal?.trim() ? refusal : gate ? t(gate.note) : undefined;
+        items.push({
+          id: "move-cloud",
+          label: moveToCloudLabel(cloudName, t),
+          direction: "toCloud",
+          runKind: offloads.includes("move") ? "offload-move" : "place-cloud",
+          ...(disabled ? { disabled: true } : {}),
+          ...(subtitle ? { subtitle } : {}),
+        });
+      }
+    }
+    return items;
+  }
+
+  // On a remote or Cloud machine: direct 1-click top-level Move to Local.
+  const localTarget = targets.find((target) => target.kind === "local");
+  const canBringBack = offloads.includes("bringBack");
+  const canPlaceLocal = Boolean(choices?.modes.includes("local"));
+  if (!(retrying && !moving)) {
+    if (localTarget) {
+      const disabled = moving || localTarget.reason !== undefined;
+      const subtitle = localTarget.reason?.trim() ? localTarget.reason : undefined;
+      items.push({
+        id: "move-local",
+        label: t("machineChip.moveToLocal"),
+        direction: "toLocal",
+        runKind: "target",
+        targetId: localTarget.id,
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    } else if (canBringBack) {
+      const disabled = moving || offloadReasons.bringBack !== undefined;
+      const subtitle = offloadReasons.bringBack?.trim() ? offloadReasons.bringBack : undefined;
+      items.push({
+        id: "move-local",
+        label: t("machineChip.moveToLocal"),
+        direction: "toLocal",
+        runKind: "offload-bringBack",
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    } else if (canPlaceLocal) {
+      const disabled = moving || offloadReasons.bringBack !== undefined;
+      const subtitle = offloadReasons.bringBack?.trim() ? offloadReasons.bringBack : undefined;
+      items.push({
+        id: "move-local",
+        label: t("machineChip.moveToLocal"),
+        direction: "toLocal",
+        runKind: "place-local",
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    }
+  }
+
+  if (!(retrying && !moving)) {
+    for (const target of remoteTargets) {
+      const disabled = moving || target.reason !== undefined;
+      const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
+      items.push({
+        id: `move-cloud:${target.id}`,
+        label: moveToCloudLabel(target.label, t),
+        direction: "toCloud",
+        runKind: "target",
+        targetId: target.id,
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    }
+  }
+
+  return items;
 }

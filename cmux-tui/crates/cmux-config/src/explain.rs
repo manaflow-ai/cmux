@@ -144,10 +144,14 @@ fn distance(a: &str, b: &str) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.chars().enumerate() {
         let mut diagonal = row[0];
-        row[0] = i + 1;
+        row[0] = i.saturating_add(1);
         for (j, cb) in b.iter().enumerate() {
-            let above = row[j + 1];
-            row[j + 1] = (above + 1).min(row[j] + 1).min(diagonal + usize::from(ca != *cb));
+            let next = j.saturating_add(1);
+            let above = row[next];
+            row[next] = above
+                .saturating_add(1)
+                .min(row[j].saturating_add(1))
+                .min(diagonal.saturating_add(usize::from(ca != *cb)));
             diagonal = above;
         }
     }

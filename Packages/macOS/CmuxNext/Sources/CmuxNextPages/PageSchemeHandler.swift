@@ -2,7 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
-import CmuxNextFirstPartyPages
+import CmuxNextPageContract
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -323,7 +323,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         // only this sibling asset directory is mounted, never another page's resources. JavaScript
         // chunks and the shared stylesheet are the only formats this mount exposes.
         // `root` is already the page's pinned bundle/update/overlay, so chunks follow that tree.
-        if components.first == "__shared", FirstPartyPages.shippedIDs.contains(page.id.lowercased()),
+        if components.first == "__shared", PageID.shipped.contains(page.id.lowercased()),
            root.lastPathComponent == page.resource, root.deletingLastPathComponent().lastPathComponent == "pages" {
             guard components.count == 2, ["js", "css"].contains((components[1] as NSString).pathExtension.lowercased()) else { return nil }
             let shared = root.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
@@ -352,41 +352,5 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         // A NIGHTLY ships a page's string table in English only; the person's language comes in
         // the downloaded language pack (CMUX-570).
         return Bundle.languagePackFile(for: file) ?? file
-    }
-
-    private nonisolated static let mimeTypeRegex = try? NSRegularExpression(
-        pattern: #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
-    )
-
-    /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),
-    /// else nil.
-    nonisolated static func validMIMEType(_ type: String) -> String? {
-        mimeTypeRegex?.firstMatch(in: type, range: NSRange(type.startIndex..., in: type)) != nil ? type : nil
-    }
-
-    nonisolated static func mimeType(forExtension pathExtension: String) -> String {
-        let ext = pathExtension.lowercased()
-        // Module scripts need a JavaScript type, and UTType does not know every extension (.mjs).
-        switch ext {
-        case "js", "mjs": return "text/javascript"
-        case "css": return "text/css"
-        case "html", "htm": return "text/html"
-        case "json": return "application/json"
-        case "wasm": return "application/wasm"
-        case "svg": return "image/svg+xml"
-        case "png": return "image/png"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "webp": return "image/webp"
-        case "gif": return "image/gif"
-        case "ico": return "image/vnd.microsoft.icon"
-        case "woff2": return "font/woff2"
-        case "ttf": return "font/ttf"
-        case "otf": return "font/otf"
-        case "txt": return "text/plain"
-        case "pdf": return "application/pdf"
-        case "": return "application/octet-stream"
-        default: break
-        }
-        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

@@ -24,7 +24,7 @@ mod key_lock;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod launchd;
 mod lines;
-pub(crate) mod machine_gate;
+pub(crate) use cmux_tui_link_sync::machine_gate;
 mod machine_pin;
 pub(crate) mod machine_update;
 mod mesh;
@@ -32,14 +32,15 @@ mod paired_streams;
 mod process_exit;
 mod state_dir_watch;
 // `cmux link seed plan`; `cmux link seed push|clone|pull|fetch|move|promote` is [`seed_cli`].
-#[cfg_attr(not(test), allow(dead_code))]
-mod seed;
-mod seed_cli;
+pub(crate) use cmux_tui_link_sync::{seed, seed_cli};
+#[path = "seed_cli/fetch.rs"]
+mod seed_cli_fetch;
 
 /// `cmux ssh --repo` (`remote_cli.rs`): seed `local` into `remote` over the link
 /// `socket` serves, as `cmux link seed push --since-last` and then a full push when
 /// there is no previous push. The answer is `link seed push`'s JSON line.
 pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json::Value {
+    install_sync_hooks();
     let pushed = match seed_cli::push_since_last(socket, local, remote) {
         Err(error) if seed_cli::failure_code(&error) == "seed.no_previous" => {
             seed_cli::push(socket, local, remote, None)
@@ -55,19 +56,29 @@ pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json
 /// with EAGAIN (`WouldBlock`; os error 35 on macOS, 11 on Linux), and some platforms answer
 /// `TimedOut`. Shown as is it reads "Resource temporarily unavailable (os error 11)", which says
 /// nothing of what stalled: every pump words it as the silence it is.
-pub(crate) fn socket_timed_out(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+pub(crate) use cmux_tui_link_sync::socket_timed_out;
+
+/// Installs `cmux-tui` host callbacks into `cmux-tui-link-sync` (idempotent).
+pub(crate) fn install_sync_hooks() {
+    cmux_tui_link_sync::install_host(cmux_tui_link_sync::HostHooks {
+        build_identity: crate::build_identity::identity,
+        build_time: crate::build_identity::time,
+        platform_origin: crate::cli::platform_origin,
+        app_access_token: crate::cli::app_access_token,
+        seed_fetch: seed_cli_fetch::run,
+    });
 }
 
 /// Stops the live two-way sync of chat `chat` (`cmux link live`, sync_cli/live.rs). Whether one ran.
 pub(crate) fn live_stop_chat(chat: &str) -> anyhow::Result<bool> {
+    install_sync_hooks();
     sync_cli::live::stop_chat(chat)
 }
 
-mod spans;
+pub(crate) use cmux_tui_link_sync::spans;
 mod start_chat_cli;
 mod state;
-pub(crate) mod sync_cli;
+pub(crate) use cmux_tui_link_sync::sync_cli;
 
 #[cfg(test)]
 mod acpmux_tests;
@@ -153,6 +164,7 @@ fn link_entry_gate() -> Arc<dyn cmux_tui_core::server::RemoteGate> {
 
 /// `cmux link ...` from `main`: the exit code, with any error on stderr.
 pub(crate) fn run(args: &[String]) -> i32 {
+    install_sync_hooks();
     // `link` prints JSON only: a `--json` written before an action (`cmux
     // --json link status` puts it there) only asks for the error object on
     // a refusal, and never hides the action from the dispatch below.

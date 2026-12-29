@@ -10,9 +10,10 @@
 
 use crate::detect::{Detector, Environment, Origin, looks_like_folder_key, sources_json};
 use crate::gate::Gate;
+use crate::json_wire;
 use crate::listing::{Item, Listing};
 use crate::open::{self, Note, Opened};
-use crate::pane::{ChangePlan, EntryAction, Pane, PaneSource};
+use crate::pane::{ChangePlan, EntryAction, Pane};
 use crate::reader::{self, Entry, EntryKind};
 use crate::rule::{MediaKind, ScanRule};
 use crate::{names, page};
@@ -252,34 +253,6 @@ pub unsafe extern "C" fn cmux_screenshots_rename_target(
     guard(std::ptr::null_mut(), || out(names::rename_target(&current, &typed)))
 }
 
-fn rule_from_json(json: &str) -> Option<ScanRule> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    Some(rule_from_value(&value))
-}
-
-/// A rule from its JSON object; a missing field takes the default.
-fn rule_from_value(value: &serde_json::Value) -> ScanRule {
-    let strings = |key: &str| -> Vec<String> {
-        value[key]
-            .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default()
-    };
-    ScanRule {
-        kinds: value["kinds"]
-            .as_u64()
-            .and_then(|k| u32::try_from(k).ok())
-            .unwrap_or(crate::rule::IMAGES_AND_VIDEOS),
-        extra_image_extensions: strings("extraImageExtensions")
-            .into_iter()
-            .map(|e| e.to_lowercase())
-            .collect(),
-        name_prefixes: strings("namePrefixes"),
-        depth: value["depth"].as_u64().and_then(|d| usize::try_from(d).ok()).unwrap_or(0),
-        folder_prefix: value["folderPrefix"].as_str().map(str::to_owned),
-    }
-}
-
 /// A rule from its JSON (`{kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}`, a
 /// source's `rule` from `cmux_screenshots_detect`; a missing field takes the default); null when
 /// the JSON is not an object. Free it with `cmux_screenshots_rule_free`.
@@ -293,7 +266,7 @@ pub unsafe extern "C" fn cmux_screenshots_rule_new(
 ) -> *mut CmuxScreenshotsRule {
     // SAFETY: caller contract.
     let json = unsafe { text(json, json_len) };
-    guard(std::ptr::null_mut(), || match rule_from_json(&json) {
+    guard(std::ptr::null_mut(), || match json_wire::parse_rule_json(&json) {
         Some(inner) => Box::into_raw(Box::new(CmuxScreenshotsRule { inner })),
         None => std::ptr::null_mut(),
     })
@@ -706,12 +679,7 @@ impl Environment for CallerEnvironment<'_> {
         let Some(f) = self.env.string_preferences else { return Vec::new() };
         // SAFETY: as above.
         let json = self.ask(|ctx, reply| unsafe { f(ctx, domain.as_ptr(), domain.len(), reply) });
-        match json.and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) {
-            Some(serde_json::Value::Object(map)) => {
-                map.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned()))).collect()
-            }
-            _ => Vec::new(),
-        }
+        json.map(|j| json_wire::parse_string_preferences(&j)).unwrap_or_default()
     }
 
     fn text(&self, path: &str) -> Option<String> {
@@ -834,30 +802,6 @@ pub unsafe extern "C" fn cmux_screenshots_pane_pause(pane: *mut CmuxScreenshotsP
     guard((), || pane.inner.pause());
 }
 
-fn pane_sources(json: &str) -> Vec<PaneSource> {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    let Some(list) = value.as_array() else { return Vec::new() };
-    list.iter()
-        .filter_map(|s| {
-            Some(PaneSource {
-                id: s["id"].as_str()?.to_owned(),
-                label: s["label"].as_str().unwrap_or_default().to_owned(),
-                folder: s["folder"].as_str()?.to_owned(),
-                accepts_drops: s["acceptsDrops"].as_bool().unwrap_or(false),
-                rule: rule_from_value(&s["rule"]),
-            })
-        })
-        .collect()
-}
-
-fn json_strings(json: &str) -> Vec<String> {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    value
-        .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default()
-}
-
 /// Shows these sources: `json` is an array, in menu order, of `{id, label, folder, acceptsDrops,
 /// rule: {kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}}` (an entry without an
 /// id or a folder is skipped). Returns `{changed, removed: [id], read: [id]}`: when changed, the
@@ -876,11 +820,8 @@ pub unsafe extern "C" fn cmux_screenshots_pane_set_sources(
     // SAFETY: caller contract.
     let json = unsafe { text(json, json_len) };
     guard(std::ptr::null_mut(), || {
-        let plan = pane.inner.set_sources(pane_sources(&json));
-        out(Some(
-            serde_json::json!({"changed": plan.changed, "removed": plan.removed, "read": plan.read})
-                .to_string(),
-        ))
+        let plan = pane.inner.set_sources(json_wire::parse_pane_sources_json(&json));
+        out(Some(json_wire::encode_set_sources_plan(&plan)))
     })
 }
 
@@ -902,7 +843,7 @@ pub unsafe extern "C" fn cmux_screenshots_pane_read_done(
     let Some(pane) = (unsafe { pane.as_mut() }) else { return false };
     // SAFETY: caller contract.
     let (id, folders) = unsafe { (text(id, id_len), text(folders_json, folders_json_len)) };
-    guard(false, || pane.inner.read_done(&id, readable, json_strings(&folders)))
+    guard(false, || pane.inner.read_done(&id, readable, json_wire::parse_json_strings(&folders)))
 }
 
 /// The pane's state: `{listing, accessMissing, unreadable: [id], watched: [path] or null}`
@@ -918,15 +859,13 @@ pub unsafe extern "C" fn cmux_screenshots_pane_state(
     let Some(pane) = (unsafe { pane.as_ref() }) else { return std::ptr::null_mut() };
     guard(std::ptr::null_mut(), || {
         let pane = &pane.inner;
-        out(Some(
-            serde_json::json!({
-                "listing": pane.is_listing(),
-                "accessMissing": pane.access_missing(),
-                "unreadable": pane.unreadable(),
-                "watched": pane.watched(),
-            })
-            .to_string(),
-        ))
+        let watched = pane.watched();
+        out(Some(json_wire::encode_pane_state(
+            pane.is_listing(),
+            pane.access_missing(),
+            &pane.unreadable(),
+            watched.as_deref(),
+        )))
     })
 }
 
@@ -990,13 +929,13 @@ pub unsafe extern "C" fn cmux_screenshots_pane_change(
     let folder = unsafe { text(folder, folder_len) };
     let names = (!names_json.is_null())
         // SAFETY: caller contract.
-        .then(|| json_strings(&unsafe { text(names_json, names_json_len) }));
+        .then(|| json_wire::parse_json_strings(&unsafe { text(names_json, names_json_len) }));
     guard(std::ptr::null_mut(), || match pane.inner.change(&folder, names.as_deref()) {
         ChangePlan::Ignore => std::ptr::null_mut(),
-        ChangePlan::Rescan(id) => out(Some(serde_json::json!({ "rescan": id }).to_string())),
-        ChangePlan::Look { source, relist, paths } => out(Some(
-            serde_json::json!({"source": source, "relist": relist, "paths": paths}).to_string(),
-        )),
+        ChangePlan::Rescan(id) => out(Some(json_wire::encode_change_rescan(&id))),
+        ChangePlan::Look { source, relist, paths } => {
+            out(Some(json_wire::encode_change_look(&source, relist, &paths)))
+        }
     })
 }
 
@@ -1119,7 +1058,14 @@ pub unsafe extern "C" fn cmux_screenshots_walk_listed(
     };
     // SAFETY: caller contract (each name readable).
     let names: Vec<_> = raw.iter().map(|e| unsafe { text(e.name, e.name_len) }).collect();
-    let found = guard(Vec::new(), || {
+    let mut empty_kinds: [u32; 0] = [];
+    let kinds_slice = if kinds.is_null() || raw.is_empty() {
+        &mut empty_kinds[..]
+    } else {
+        // SAFETY: caller contract (`count` writable values).
+        unsafe { std::slice::from_raw_parts_mut(kinds, raw.len()) }
+    };
+    guard((), || {
         let list: Vec<Entry<'_>> = raw
             .iter()
             .zip(&names)
@@ -1131,16 +1077,8 @@ pub unsafe extern "C" fn cmux_screenshots_walk_listed(
                 modified: e.modified,
             })
             .collect();
-        walk.inner.listed(readable.then_some(list.as_slice()))
+        walk.inner.listed_into(readable.then_some(list.as_slice()), kinds_slice);
     });
-    if kinds.is_null() || raw.is_empty() {
-        return;
-    }
-    // SAFETY: caller contract (`count` writable values).
-    let kinds = unsafe { std::slice::from_raw_parts_mut(kinds, raw.len()) };
-    for (slot, kind) in kinds.iter_mut().zip(found.iter().chain(std::iter::repeat(&None))) {
-        *slot = kind.map_or(0, MediaKind::raw);
-    }
 }
 
 /// What the read found, as JSON `{"folders": [...], "readable": bool}` (the caller frees it):
@@ -1156,10 +1094,7 @@ pub unsafe extern "C" fn cmux_screenshots_walk_result(
     // SAFETY: caller contract.
     let Some(walk) = (unsafe { walk.as_ref() }) else { return std::ptr::null_mut() };
     guard(std::ptr::null_mut(), || {
-        out(Some(
-            serde_json::json!({"folders": walk.inner.folders(), "readable": walk.inner.readable()})
-                .to_string(),
-        ))
+        out(Some(json_wire::encode_walk_result(walk.inner.folders(), walk.inner.readable())))
     })
 }
 

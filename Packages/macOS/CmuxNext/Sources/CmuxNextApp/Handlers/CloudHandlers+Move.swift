@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextTabs
 import Foundation
 
 extension CloudHandlers {
@@ -18,18 +19,16 @@ extension CloudHandlers {
         services.agentTabs.uploader = { [weak services] tab in services.flatMap { AgentPeerUploads.uploader(tab: tab, services: $0) ?? AgentChatUploads.uploader(tab: tab, services: $0) } }
         services.agentTabs.uploadStager = { [weak services] tab in services.flatMap { AgentPeerUploads.stager(tab: tab, services: $0) ?? AgentChatUploads.stager(tab: tab, services: $0) } }
         services.agentTabs.localPaths = { [weak services] tab in services.map { AgentPeerUploads.target(tab: tab, services: $0) == nil && $0.agentTabs.gitLink?(tab)?.isLocal == true } ?? false }
-        services.agentTabs.machineTargets = { [weak services] key in
-            guard let services else { return [] }
-            services.devices.warmDevicesIfNeeded()
-            guard let chat = CloudMoveTargets.chat(for: key, services: services) else { return [] }
-            return CloudMoveTargetRules().targets(chat).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) }
+        services.agentTabs.machineTargets = { [weak services] tab in
+            guard let services else { return [] }; services.devices.warmDevicesIfNeeded()
+            return CloudMoveTargets.chat(for: services.agentTabs.resolvedKey(tab), services: services).map { CloudMoveTargetRules().targets($0).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) } } ?? []
         }
-        services.agentTabs.moveAgentToMachine = { [weak services, weak registry] key, machine in
-            guard let services, let registry, let chat = CloudMoveTargets.chat(for: key, services: services),
-                  let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return false }
-            let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine)
-            _ = registry.perform(ActionID(rawValue: target.action), invocation: invocation); return true
+        let moveAction: @MainActor (AgentTabKey, String) -> (ActionID, ActionInvocation)? = { [weak services] tab, machine in
+            guard let services else { return nil }; let key = services.agentTabs.resolvedKey(tab); guard let chat = CloudMoveTargets.chat(for: key, services: services), let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return nil }
+            return (ActionID(rawValue: target.action), ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine))
         }
+        services.agentTabs.moveAgentToMachine = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return false }; return registry.perform(id, invocation: inv) }
+        services.agentTabs.moveAgentToMachineAsync = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return .notRun }; return await AgentPaneMoveOutcome.perform(on: registry, id: id, invocation: inv) }
         bindSSHMove(into: registry, context: context)
     }
 

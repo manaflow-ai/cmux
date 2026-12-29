@@ -5,7 +5,8 @@
 // sidebar's: the app takes it before the page sees it (cmux-next.json `toggleLeftSidebar`). In the
 // composer Ctrl-B is the text system's caret back, so the page takes it only while a call runs in
 // the foreground, and a running command's row says so.
-import { createContext, useEffect, useRef, useLayoutEffect } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { continuesTurn } from "../turnStart";
 
@@ -32,8 +33,10 @@ export function foregroundCalls(rows: readonly AcpmuxRow[]): string[] {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "user" && !row.pending && !row.failed && !continuesTurn(row)) break;
-    for (const item of row.items ?? []) {
-      const tool = item.tool;
+    const items = row.items;
+    if (!items) continue;
+    for (let i = 0; i < items.length; i += 1) {
+      const tool = items[i]!.tool;
       if (!tool || (tool.status !== "pending" && tool.status !== "in_progress")) continue;
       // A call already in the background holds nothing up.
       if (tool.background !== undefined) continue;
@@ -51,7 +54,7 @@ export function isBackgroundKey(
 }
 
 /// Takes Ctrl-B on the whole page while `active` (a foreground call or subagent runs), before the composer's
-/// caret back. A held key moves the work once.
+/// caret back. A held key moves the work once. Hibernates while the page is hidden.
 export function useBackgroundKey(active: boolean, onBackground: () => void): void {
   const latest = useRef(onBackground);
   useLayoutEffect(() => {
@@ -65,8 +68,26 @@ export function useBackgroundKey(active: boolean, onBackground: () => void): voi
       event.stopPropagation();
       if (!event.repeat) latest.current();
     };
-    // ui-allow: Ctrl-B moves the running call to the background wherever focus is in the chat, as in Claude Code; no src/ui widget watches the page's keys.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      // ui-allow: Ctrl-B moves the running call to the background wherever focus is in the chat, as in Claude Code; no src/ui widget watches the page's keys.
+      window.addEventListener("keydown", onKey, true);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      window.removeEventListener("keydown", onKey, true);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, [active]);
 }

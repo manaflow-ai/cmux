@@ -67,24 +67,36 @@ export function changedBlocks(tr: Transaction): BlockRange[] {
   const slice = tr.getMeta(SLICE_META) as "part" | "last" | undefined;
   if (slice === "part") return [];
   if (slice === "last") return [{ from: 0, to: tr.doc.content.size }];
+  const maps = tr.mapping.maps;
+  if (maps.length === 0) return [];
   const ranges: BlockRange[] = [];
-  tr.mapping.maps.forEach((map, index) => {
-    const rest = tr.mapping.slice(index + 1);
+  for (let index = 0; index < maps.length; index += 1) {
+    const map = maps[index]!;
+    const rest = index + 1 < maps.length ? tr.mapping.slice(index + 1) : undefined;
     map.forEach((_oldFrom, _oldTo, from, to) => {
-      ranges.push(blocksAround(tr.doc, rest.map(from, -1), rest.map(to, 1)));
+      const mappedFrom = rest ? rest.map(from, -1) : from;
+      const mappedTo = rest ? rest.map(to, 1) : to;
+      ranges.push(blocksAround(tr.doc, mappedFrom, mappedTo));
     });
-  });
+  }
   return mergeRanges(ranges);
 }
 
 /** `ranges` sorted, with the ones that overlap or touch made one. */
 export function mergeRanges(ranges: readonly BlockRange[]): BlockRange[] {
-  const sorted = [...ranges].sort((a, b) => a.from - b.from);
-  const merged: BlockRange[] = [];
-  for (const range of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
-    else merged.push({ ...range });
+  const len = ranges.length;
+  if (len === 0) return [];
+  if (len === 1) return [{ from: ranges[0]!.from, to: ranges[0]!.to }];
+  const sorted = ranges.slice().sort((a, b) => a.from - b.from);
+  const merged: BlockRange[] = [{ from: sorted[0]!.from, to: sorted[0]!.to }];
+  for (let i = 1; i < len; i += 1) {
+    const range = sorted[i]!;
+    const last = merged[merged.length - 1]!;
+    if (range.from <= last.to) {
+      if (range.to > last.to) last.to = range.to;
+    } else {
+      merged.push({ from: range.from, to: range.to });
+    }
   }
   return merged;
 }
@@ -255,8 +267,8 @@ export function decorateAll(
     if (drawn.length) {
       // Built over the chunk, a set's positions are the document's: its parts join in order.
       const parts = DecorationSet.create(chunk, drawn) as unknown as SetParts;
-      local.push(...parts.local);
-      children.push(...parts.children);
+      for (let i = 0; i < parts.local.length; i += 1) local.push(parts.local[i]!);
+      for (let i = 0; i < parts.children.length; i += 1) children.push(parts.children[i]!);
     }
     start = end;
   }
@@ -283,8 +295,16 @@ export function redecorate(
     // A block's decorations start in it; the next block's may start where this one ends.
     const bounds = decorationBounds(set);
     if (from < bounds.childEnd || from <= bounds.localEnd) {
-      const stale = set.find(from, to).filter((decoration) => decoration.from >= from && decoration.from < to);
-      if (stale.length) set = set.remove(stale);
+      const found = set.find(from, to);
+      let stale: Decoration[] | undefined;
+      for (let i = 0; i < found.length; i += 1) {
+        const decoration = found[i]!;
+        if (decoration.from >= from && decoration.from < to) {
+          if (!stale) stale = [];
+          stale.push(decoration);
+        }
+      }
+      if (stale) set = set.remove(stale);
     }
     set = addDrawn(set, doc, from, to, decorate);
   }

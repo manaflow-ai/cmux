@@ -5,6 +5,27 @@ import CmuxNextDesign
 /// restarts the engine's hang timer, Exit page ends the renderer (the tab
 /// then shows `PageGoneView`). Shown only while the engine reports the hang.
 final class PageUnresponsiveView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let scale: CGFloat
+    }
+
     var onWait: (() -> Void)?
     var onExit: (() -> Void)?
     private let titleLabel = ChromeLabel(labelWithString: Strings.pageUnresponsiveTitle)
@@ -12,6 +33,8 @@ final class PageUnresponsiveView: NSView {
     private let density = DensityBinding()
     /// The card's material: glass, or opaque under Reduce Transparency.
     private(set) var glass: OverlaySurfaceView?
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -47,13 +70,24 @@ final class PageUnresponsiveView: NSView {
         ])
         density.update { [titleLabel, messageLabel] in
             let padding = BrowserMetrics.overlayPadding
-            titleLabel.font = BrowserMetrics.emphasizedFont
-            messageLabel.font = BrowserMetrics.bodyFont
-            messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth - padding * 2
-            buttons.spacing = BrowserMetrics.itemSpacing
-            stack.spacing = padding
-            stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
-            glass.cornerRadius = Metrics.buttonContainer(padding: padding).outerRadius
+            let titleFont = BrowserMetrics.emphasizedFont
+            if titleLabel.font != titleFont { titleLabel.font = titleFont }
+            let messageFont = BrowserMetrics.bodyFont
+            if messageLabel.font != messageFont { messageLabel.font = messageFont }
+            let maxWidth = BrowserMetrics.promptMaxWidth - padding * 2
+            if messageLabel.preferredMaxLayoutWidth != maxWidth { messageLabel.preferredMaxLayoutWidth = maxWidth }
+            let itemSpacing = BrowserMetrics.itemSpacing
+            if buttons.spacing != itemSpacing { buttons.spacing = itemSpacing }
+            if stack.spacing != padding { stack.spacing = padding }
+            let insets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
+            if stack.edgeInsets.top != insets.top || stack.edgeInsets.left != insets.left
+                || stack.edgeInsets.bottom != insets.bottom || stack.edgeInsets.right != insets.right {
+                stack.edgeInsets = insets
+            }
+            let radius = Metrics.buttonContainer(padding: padding).outerRadius
+            if glass.cornerRadius != radius {
+                glass.cornerRadius = Metrics.buttonContainer(padding: padding).outerRadius
+            }
         }
         density.start()
     }
@@ -71,12 +105,24 @@ final class PageUnresponsiveView: NSView {
         applyColors()
     }
 
-    private func applyColors() {
+    func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            titleLabel.textColor = Palette.textPrimary
-            messageLabel.textColor = Palette.textSecondary
-            glass?.applyTheme()
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let key: AppliedColorKey?
+            if let primaryKey = ColorKey(primary), let secondaryKey = ColorKey(secondary) {
+                key = AppliedColorKey(primary: primaryKey, secondary: secondaryKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key { return }
+            titleLabel.textColor = primary
+            messageLabel.textColor = secondary
+            appliedColorKey = key
+            onApplyColors?()
         }
+        glass?.applyTheme()
     }
 
     @objc private func waitForPage() { onWait?() }

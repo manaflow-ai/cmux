@@ -416,10 +416,14 @@ export class TasksStore {
       if (lifetime !== this.lifetime) return;
       const settle = Number(reply.seq);
       // Its echo may already be in: the intent leaves now; else when the mirror reaches `settle`.
-      const pending = this.snapshot.pending.flatMap((candidate) => {
-        if (candidate.key !== intent.key) return [candidate];
-        return settle <= this.snapshot.mirror.seq ? [] : [{ ...candidate, settle }];
-      });
+      const currentPending = this.snapshot.pending;
+      const pending: Intent[] = [];
+      const mirrorSeq = this.snapshot.mirror.seq;
+      for (let i = 0; i < currentPending.length; i += 1) {
+        const candidate = currentPending[i]!;
+        if (candidate.key !== intent.key) pending.push(candidate);
+        else if (settle > mirrorSeq) pending.push({ ...candidate, settle });
+      }
       this.recompute({ pending });
       if (resync) void this.read();
     } catch (error) {
@@ -430,10 +434,13 @@ export class TasksStore {
         // or they retry or discard it. A gesture refusal says why; a broken link or a timeout reads
         // the snapshot again, which settles a change that did commit.
         const done = this.echoed.has(intent.key) || committedIn(this.snapshot.mirror, intent.kind);
-        const pending = this.snapshot.pending.flatMap((candidate) => {
-          if (candidate.key !== intent.key) return [candidate];
-          return done ? [] : [{ ...candidate, unsent: true as const }];
-        });
+        const currentPending = this.snapshot.pending;
+        const pending: Intent[] = [];
+        for (let i = 0; i < currentPending.length; i += 1) {
+          const candidate = currentPending[i]!;
+          if (candidate.key !== intent.key) pending.push(candidate);
+          else if (!done) pending.push({ ...candidate, unsent: true as const });
+        }
         const lost = unreachable(error);
         this.recompute({
           pending,

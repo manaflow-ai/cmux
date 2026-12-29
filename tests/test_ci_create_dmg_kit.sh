@@ -69,3 +69,42 @@ set -e
 }
 
 echo "PASS: install and pack name their failure"
+
+# Synced install-create-dmg.sh persistent cache skips repeat npm install for the same version + Node ABI.
+cache_work="$work/cache-test"
+cache_bin="$cache_work/bin"
+cache_dir="$cache_work/cache"
+npm_calls="$cache_work/npm.calls"
+mkdir -p "$cache_bin" "$cache_work/run1" "$cache_work/run2"
+cat > "$cache_bin/node" <<'NEOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-p" ]; then
+  printf '%s\n' "127"
+  exit 0
+fi
+printf '%s\n' "ran-cli:$*"
+NEOF
+cat > "$cache_bin/npm" <<'NEOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "config" ]; then
+  exit 1
+fi
+printf '%s\n' "$*" >> "$FAKE_NPM_CALLS"
+mkdir -p "$npm_config_prefix/lib/node_modules/create-dmg"
+printf '// fake create-dmg\n' > "$npm_config_prefix/lib/node_modules/create-dmg/cli.js"
+NEOF
+chmod +x "$cache_bin/node" "$cache_bin/npm"
+
+BASH_ENV= RUNNER_TEMP="$cache_work/run1" GITHUB_PATH="$cache_work/run1/gh-path" \
+  CREATE_DMG_VERSION="8.0.0" CMUX_DISABLE_RESIDENT_RELEASE_HELPERS=1 \
+  CMUX_CREATE_DMG_CACHE_DIR="$cache_dir" FAKE_NPM_CALLS="$npm_calls" \
+  PATH="$cache_bin:$PATH" bash "$ROOT_DIR/scripts/ci/nightly-steps/install-create-dmg.sh" >/dev/null
+[[ "$(wc -l < "$npm_calls" | tr -d " ")" == 1 ]] || { echo "FAIL: expected 1 npm install on cold cache" >&2; exit 1; }
+
+BASH_ENV= RUNNER_TEMP="$cache_work/run2" GITHUB_PATH="$cache_work/run2/gh-path" \
+  CREATE_DMG_VERSION="8.0.0" CMUX_DISABLE_RESIDENT_RELEASE_HELPERS=1 \
+  CMUX_CREATE_DMG_CACHE_DIR="$cache_dir" FAKE_NPM_CALLS="$npm_calls" \
+  PATH="$cache_bin:$PATH" bash "$ROOT_DIR/scripts/ci/nightly-steps/install-create-dmg.sh" >/dev/null
+[[ "$(wc -l < "$npm_calls" | tr -d " ")" == 1 ]] || { echo "FAIL: warm cache should skip npm install" >&2; exit 1; }
+[[ -f "$cache_work/run2/npm-global/lib/node_modules/create-dmg/cli.js" ]] || { echo "FAIL: warm cache did not populate npm_config_prefix" >&2; exit 1; }
+echo "PASS: create-dmg persistent cache skips repeat npm install on same version and Node ABI"

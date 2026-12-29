@@ -9,6 +9,7 @@
 // caret is, in the field's own caret color, blinking as the native one does. Every other line keeps
 // the native caret.
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
@@ -21,6 +22,7 @@ import {
 import { INLINE_NODE } from "./inlineNode";
 
 export const inlineCaretKey = new PluginKey<InlineAttachmentPresence>("acpmux-inline-caret");
+const COMPOSITION_EVENTS = ["compositionstart", "compositionupdate", "compositionend"] as const;
 
 /// The paragraph the caret is in, when the caret is a plain caret in a paragraph that holds an
 /// attachment: its position and node. Null for a range, a node selection, or a line of text alone.
@@ -161,10 +163,17 @@ export function inlineCaretPlugin(): Plugin {
       caret.hidden = true;
       // The field and every chip drawn on a caret line (`draw`); a chip gone from the editor is
       // let go by the observer with its node.
+      const doc = view.dom.ownerDocument;
+      let pendingDraw = false;
       let observer: SharedResizeObserverHandle | undefined;
       const observed = new WeakSet<Element>();
       // perf-hot: one caret layout read per selection change, only on a line with an attachment composer-draft-typing
       const draw = () => {
+        if (isPageHidden(doc)) {
+          pendingDraw = true;
+          return;
+        }
+        pendingDraw = false;
         const presence = inlineCaretKey.getState(view.state);
         if (presence?.active && !presence.hasInline) return hide();
         const line = caretLine(view.state);
@@ -181,12 +190,12 @@ export function inlineCaretPlugin(): Plugin {
               draw();
             };
             field.addEventListener("scroll", redraw, { passive: true });
-            for (const type of ["compositionstart", "compositionupdate", "compositionend"])
-              view.dom.addEventListener(type, redraw);
+            for (let i = 0; i < COMPOSITION_EVENTS.length; i += 1)
+              view.dom.addEventListener(COMPOSITION_EVENTS[i]!, redraw);
             stopFieldEvents = () => {
               field?.removeEventListener("scroll", redraw);
-              for (const type of ["compositionstart", "compositionupdate", "compositionend"])
-                view.dom.removeEventListener(type, redraw);
+              for (let i = 0; i < COMPOSITION_EVENTS.length; i += 1)
+                view.dom.removeEventListener(COMPOSITION_EVENTS[i]!, redraw);
             };
           }
         }
@@ -269,7 +278,14 @@ export function inlineCaretPlugin(): Plugin {
         caretWidth = 0;
         resetLast();
         draw();
-      }, view.dom.ownerDocument);
+      }, doc);
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !pendingDraw) return;
+        pendingDraw = false;
+        caretWidth = 0;
+        resetLast();
+        draw();
+      }, doc);
       // A chip's picture loading grows its line without a transaction.
       view.dom.addEventListener("load", draw, true);
       return {
@@ -284,6 +300,7 @@ export function inlineCaretPlugin(): Plugin {
           draw();
         },
         destroy() {
+          stopVisibility();
           observer?.disconnect();
           stopFieldEvents?.();
           view.dom.removeEventListener("focus", draw);

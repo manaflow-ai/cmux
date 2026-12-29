@@ -236,7 +236,13 @@ fn supersession_key(check: &Map<String, Value>) -> Option<(String, i64)> {
         return None;
     }
     let check_name = name(check);
-    let mut raw = String::with_capacity(workflow.len() + 1 + event.len() + 1 + check_name.len());
+    let mut raw = String::with_capacity(
+        workflow
+            .len()
+            .saturating_add(event.len())
+            .saturating_add(check_name.len())
+            .saturating_add(2),
+    );
     raw.push_str(&workflow);
     raw.push('\u{0}');
     raw.push_str(event);
@@ -321,11 +327,11 @@ pub fn checks(rollup: &[&Map<String, Value>], base: &BTreeSet<String>) -> Value 
             "failed" => {
                 has_failed = true;
                 if check_base && on_base(base, check) {
-                    on += 1;
+                    on = on.saturating_add(1);
                 }
             }
             "pending" => has_pending = true,
-            "passed" => passed += 1,
+            "passed" => passed = passed.saturating_add(1),
             _ => {}
         }
     }

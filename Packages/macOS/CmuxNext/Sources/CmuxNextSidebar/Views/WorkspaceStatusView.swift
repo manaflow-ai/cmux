@@ -143,7 +143,8 @@ final class WorkspaceStatusView: NSView {
             let rowY = y - (labelHeight - lineHeight) / 2
             guard Self.isPill(line) else {
                 pills[index].isHidden = true
-                labels[index].frame = NSRect(x: 0, y: rowY, width: bounds.width, height: labelHeight)
+                let frame = NSRect(x: 0, y: rowY, width: bounds.width, height: labelHeight)
+                if labels[index].frame != frame { labels[index].frame = frame }
                 y += lineHeight
                 continue
             }
@@ -151,9 +152,11 @@ final class WorkspaceStatusView: NSView {
             // The text arrives in updateLayer(), after the first layout; an
             // empty pill would flash as a bare sliver until then.
             pills[index].isHidden = labels[index].attributedStringValue.length == 0
-            pills[index].frame = NSRect(x: 0, y: rowY, width: width, height: labelHeight)
-            labels[index].frame = NSRect(x: Self.pillHorizontalPadding, y: rowY,
-                                         width: max(0, width - Self.pillHorizontalPadding * 2), height: labelHeight)
+            let pillFrame = NSRect(x: 0, y: rowY, width: width, height: labelHeight)
+            if pills[index].frame != pillFrame { pills[index].frame = pillFrame }
+            let labelFrame = NSRect(x: Self.pillHorizontalPadding, y: rowY,
+                                    width: max(0, width - Self.pillHorizontalPadding * 2), height: labelHeight)
+            if labels[index].frame != labelFrame { labels[index].frame = labelFrame }
             y += lineHeight
         }
     }
@@ -223,6 +226,11 @@ final class WorkspaceStatusView: NSView {
     private func compose(icon: String?, color: NSColor, text: String, textColor: NSColor,
                          iconScale: CGFloat = 0.85, image: SidebarFavicon? = nil) -> NSAttributedString {
         let font = SidebarStyle.subtitleFont
+        if image == nil, icon == nil || icon?.isEmpty == true {
+            return NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: textColor, .paragraphStyle: Self.truncatingParagraphStyle,
+            ])
+        }
         let result = NSMutableAttributedString()
         if let image {
             let attachment = NSTextAttachment()

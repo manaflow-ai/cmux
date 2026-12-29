@@ -13,7 +13,7 @@ import CmuxNextHomeEngine
 import CmuxNextMacScreen; import CmuxNextPalette
 import CmuxNextOnboarding
 import CmuxNextSettings
-import CmuxNextTerminal
+import CmuxNextDictation; import CmuxNextTerminal
 import CmuxNextWindowRules
 import Observation
 
@@ -38,7 +38,7 @@ enum AgentHandlers {
     }
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let terminalDictation = TerminalDictation()
+        let terminalDictation = TerminalDictation(claims: DictationMicrophoneClaims.shared, makeSession: DictationSession.defaultTerminalSession)
         registry.bind("agentPaneZoomIn", run: { invocation in try setAgentPaneZoom("agentPaneZoomIn", by: AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomOut", run: { invocation in try setAgentPaneZoom("agentPaneZoomOut", by: -AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomReset", run: { invocation in try resetAgentPaneZoom(context, invocation: invocation) })
@@ -597,14 +597,14 @@ enum AgentHandlers {
         }
         let pane = paneless ? nil : context.paneController(invocation)
         guard paneless || pane != nil else { return }
-        if let pane, !pane.daemon.isLocal {
+        if let pane, let remoteDaemon = try context.services.machines.remoteFileDaemon(for: ViewerHandlers.targetedTab(in: pane, invocation: invocation, context: context), listedOn: pane.daemon, tabs: context.services.agentTabs) {
             let url = URL(fileURLWithPath: path)
             switch rules.chatFileCheck(path: path, target: target.rawValue, remote: true) {
             case .some(nil): break
             case .some(.remotePreview?): throw ActionFailure(message: RemoteFilePageFiles.remotePreview(url.lastPathComponent))
             case .some(.notAbsolute?), nil: throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
-            if let reason = context.services.viewers.openFile(url, on: pane.daemon, from: pane, userChose: invocation.origin == .user, asText: asText) {
+            if let reason = context.services.viewers.openFile(url, on: remoteDaemon, from: pane, userChose: invocation.origin == .user, asText: asText) {
                 throw ActionFailure(message: reason)
             }
             return

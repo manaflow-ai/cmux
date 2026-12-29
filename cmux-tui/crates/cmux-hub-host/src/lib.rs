@@ -30,10 +30,30 @@ pub use text::printable;
 /// Every fallible call of this crate.
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// Lowercase hex lookup table.
+#[cfg(feature = "full")]
+pub(crate) const HEX_LOWER: [u8; 16] = *b"0123456789abcdef";
+
+/// Appends lowercase hex of `bytes` directly into `out`.
+#[cfg(feature = "full")]
+pub(crate) fn push_hex(out: &mut String, bytes: &[u8]) {
+    out.reserve(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        if let Some(&hi) = HEX_LOWER.get(usize::from(b >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX_LOWER.get(usize::from(b & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+}
+
 /// Lowercase hex of `bytes`.
 #[cfg(feature = "full")]
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    push_hex(&mut out, bytes);
+    out
 }
 
 #[cfg(test)]

@@ -43,12 +43,23 @@ const HANDOFF_KEYS = {
 
 export type HandoffStrings = Record<keyof typeof HANDOFF_KEYS, string>;
 
+const HANDOFF_KEY_ENTRIES: ReadonlyArray<readonly [keyof typeof HANDOFF_KEYS, StringKey]> = (
+  Object.keys(HANDOFF_KEYS) as Array<keyof typeof HANDOFF_KEYS>
+).map((name) => [name, HANDOFF_KEYS[name]] as const);
+const HANDOFF_PLACEHOLDER_RE = /%@/g;
+
 /** The labels in the pane's language (`t` from `useT()` in render; the current language otherwise). */
 export function handoffStrings(t: Translate = translate): HandoffStrings {
-  return Object.fromEntries(Object.entries(HANDOFF_KEYS).map(([name, key]) => [name, t(key)])) as HandoffStrings;
+  const out = {} as Record<keyof typeof HANDOFF_KEYS, string>;
+  for (let i = 0; i < HANDOFF_KEY_ENTRIES.length; i += 1) {
+    const [name, key] = HANDOFF_KEY_ENTRIES[i]!;
+    out[name] = t(key);
+  }
+  return out;
 }
 
 export function formatHandoff(value: string, ...args: string[]): string {
+  if (!value.includes("%@")) return value;
   let index = 0;
-  return value.replace(/%@/g, () => args[index++] ?? "");
+  return value.replace(HANDOFF_PLACEHOLDER_RE, () => args[index++] ?? "");
 }

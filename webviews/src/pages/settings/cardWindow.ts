@@ -15,6 +15,7 @@ import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import {
   createElement,
   useCallback,
@@ -32,6 +33,15 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** About one viewport of rows each side (a row is 60 to 90 px; the page is 600 to 1,000 tall). */
 const OVERSCAN = 12;
+
+function mergeKeptIndexes(base: number[], kept: readonly number[], count: number): number[] {
+  if (count <= 0 || kept.length === 0) return base;
+  const max = count - 1;
+  for (let i = 0; i < kept.length; i += 1) {
+    insertSortedUnique(base, kept[i]!, max);
+  }
+  return base;
+}
 
 /** The page's scroller: Settings' `main.content`, else the nearest ancestor that scrolls. */
 function scrollParent(node: HTMLElement): HTMLElement | null {
@@ -171,11 +181,7 @@ export function useCardWindow(
     getItemKey,
     overscan: OVERSCAN,
     scrollMargin,
-    rangeExtractor: (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      for (const index of kept) if (index >= 0 && index < keys.length) indexes.add(index);
-      return [...indexes].sort((a, b) => a - b);
-    },
+    rangeExtractor: (range: Range) => mergeKeptIndexes(defaultRangeExtractor(range), kept, keys.length),
   });
   const measure = useCallback(
     (row: HTMLElement | null) => {
@@ -295,7 +301,10 @@ export function useWaitingControls(
     };
     const node = root !== null && "current" in root ? root.current : root;
     if (!node) return;
-    for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    const scan = () => {
+      for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    };
+    scan();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver((records) => {
       for (const record of records) {
@@ -306,7 +315,27 @@ export function useWaitingControls(
         }
       }
     });
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    const doc = node.ownerDocument;
+    let observing = false;
+    if (!isPageHidden(doc)) {
+      observer.observe(node, { childList: true, subtree: true });
+      observing = true;
+    }
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (observing) {
+          observer.disconnect();
+          observing = false;
+        }
+      } else if (!observing) {
+        scan();
+        observer.observe(node, { childList: true, subtree: true });
+        observing = true;
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      if (observing) observer.disconnect();
+    };
   }, [root, selector, busy, mounted]);
 }

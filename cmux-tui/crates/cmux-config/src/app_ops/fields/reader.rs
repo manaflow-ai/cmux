@@ -52,7 +52,8 @@ pub(crate) fn css_hex(text: &str) -> Option<Value> {
     let mut value = u64::from_str_radix(digits, 16).ok()?;
     if digits.len() == 3 {
         let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
-        value = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
+        value =
+            ((r.saturating_mul(17)) << 16) | ((g.saturating_mul(17)) << 8) | b.saturating_mul(17);
     }
     let mut alpha = 1.0;
     if digits.len() == 8 {
@@ -124,7 +125,7 @@ impl Reader {
     pub(crate) fn rounded(&mut self, key: &str) {
         let (lo, hi) = range_of(&format!("{}.{key}", self.path));
         if let Some(n) = self.number_in(key, lo, hi) {
-            self.values.insert(key.into(), json!(n.round() as i64));
+            self.values.insert(key.into(), json!(crate::value::f64_to_i64_saturating(n.round())));
         }
     }
 

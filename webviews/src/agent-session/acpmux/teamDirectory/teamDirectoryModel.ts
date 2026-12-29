@@ -77,51 +77,90 @@ export type SessionInfoAnswer = {
 export type DirectoryReason = "off" | "notReady" | "unknownViewer" | "notVisible" | "older" | "failed";
 export type DirectoryResult<T> = { kind: "ready"; value: T } | { kind: "none"; reason: DirectoryReason };
 
-const REASONS: Record<string, DirectoryReason> = {
-  team_messaging_disabled: "off",
-  team_directory_unavailable: "notReady",
-  team_directory_unknown_viewer: "unknownViewer",
-  team_directory_not_visible: "notVisible",
-};
+const TEAM_MESSAGING_OFF_RE = /team messaging is off/i;
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+function knownReason(reason: unknown): DirectoryReason | undefined {
+  switch (reason) {
+    case "team_messaging_disabled":
+      return "off";
+    case "team_directory_unavailable":
+      return "notReady";
+    case "team_directory_unknown_viewer":
+      return "unknownViewer";
+    case "team_directory_not_visible":
+      return "notVisible";
+    default:
+      return undefined;
+  }
+}
 
 /// A failed read's reason, from the RPC error's `data.reason` (server/team_directory.rs) or message.
 export function directoryReason(error: unknown): DirectoryReason {
   if (isOlderDaemon(error)) return "older";
-  const reason = record(record(error)?.data)?.reason;
-  if (typeof reason === "string" && REASONS[reason]) return REASONS[reason];
-  const message = error instanceof Error ? error.message : record(error)?.message;
-  if (typeof message === "string" && /team messaging is off/i.test(message)) return "off";
+  if (error !== null && typeof error === "object") {
+    const obj = error as Record<string, unknown>;
+    const data = obj.data;
+    if (data !== null && typeof data === "object") {
+      const mapped = knownReason((data as Record<string, unknown>).reason);
+      if (mapped !== undefined) return mapped;
+    }
+    const message = error instanceof Error ? error.message : obj.message;
+    if (typeof message === "string" && message.length >= 21 && TEAM_MESSAGING_OFF_RE.test(message)) return "off";
+  }
   return "failed";
 }
 
 const list = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 export function readNavigator(value: unknown): Navigator | undefined {
-  const v = record(value);
-  if (!v || !Array.isArray(v.spaces)) return undefined;
+  if (value === null || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  const rawSpaces = v.spaces;
+  if (!Array.isArray(rawSpaces)) return undefined;
+  const len = rawSpaces.length;
+  let spaces: SpaceRow[] | undefined;
+  for (let index = 0; index < len; index += 1) {
+    const s = rawSpaces[index] as Record<string, unknown>;
+    const hasPeople = Array.isArray(s.people);
+    const hasAgents = Array.isArray(s.agents);
+    if (!hasPeople || !hasAgents) {
+      if (spaces === undefined) spaces = (rawSpaces as SpaceRow[]).slice(0, index);
+      spaces.push({
+        ...(s as unknown as SpaceRow),
+        people: hasPeople ? (s.people as LiveRow[]) : [],
+        agents: hasAgents ? (s.agents as LiveRow[]) : [],
+      });
+    } else if (spaces !== undefined) {
+      spaces.push(s as unknown as SpaceRow);
+    }
+  }
   return {
     teams: list<TeamRow>(v.teams),
-    spaces: list<Record<string, unknown>>(v.spaces).map((s) => ({
-      ...(s as unknown as SpaceRow),
-      people: list<LiveRow>(s.people),
-      agents: list<LiveRow>(s.agents),
-    })),
+    spaces: spaces ?? (rawSpaces as SpaceRow[]),
     hits: list<Hit>(v.hits),
   };
 }
 
 export function readPicked(value: unknown): Picked | undefined {
-  const v = record(value);
-  if (!v || !Array.isArray(v.candidates)) return undefined;
-  return { resolved: list<string>(v.resolved), candidates: list<Candidate>(v.candidates) };
+  if (value === null || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  if (!Array.isArray(v.candidates)) return undefined;
+  return { resolved: list<string>(v.resolved), candidates: v.candidates as Candidate[] };
 }
 
 export function readSessionInfo(value: unknown): SessionInfoAnswer | undefined {
-  const v = record(value);
-  if (!v || !record(v.session)) return undefined;
+  if (value === null || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  if (!v.session || typeof v.session !== "object") return undefined;
+  if (
+    Array.isArray(v.people) &&
+    Array.isArray(v.agents) &&
+    Array.isArray(v.threads) &&
+    Array.isArray(v.rfds) &&
+    Array.isArray(v.actions)
+  ) {
+    return v as unknown as SessionInfoAnswer;
+  }
   return {
     ...(v as unknown as SessionInfoAnswer),
     people: list<ParticipantRow>(v.people),

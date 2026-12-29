@@ -25,7 +25,7 @@ import Testing
 
     static let callers: [Caller] = [
         Caller(call: #"\bHomeRules\.call(?:JSON)?\("#, declaration: nil),
-        Caller(call: #"\bHomeEngineRules\.call\("#, declaration: #"struct HomeEngineRules\b"#),
+        Caller(call: #"\bHomeEngineRules\.call(?:JSON)?\("#, declaration: nil),
         Caller(call: #"\bwelcomeRule\("#, declaration: #"func welcomeRule<"#),
         Caller(call: #"\bdockRule\("#, declaration: #"func dockRule<"#),
         Caller(call: #"\bHomeChiefRenameFailure\.ruled\("#, declaration: #"static func ruled\("#),
@@ -48,7 +48,7 @@ import Testing
     static let wrappers: Set<String> = [
         "CmuxNextChiefViews/WelcomeRule.swift",
         "CmuxNextAgentLanes/ChiefSidebar.swift",
-        "CmuxNextHomeEngine/ChiefHome.swift",
+        "CmuxNextHostedChief/ChiefHomeRules.swift",
         "CmuxNextHomeEngine/GitHubAppLease.swift",
         "CmuxNextHomeEngine/HomeDirectoryRules.swift",
         "CmuxNextHomeEngine/HomeGroupActionsRules.swift",
@@ -121,7 +121,7 @@ import Testing
                     guard let literal = value.first?[1] else { return nil }
                     own = literal
                 }
-                let callee = groups[1] == "HomeRules" ? [""] : try Self.areas(of: callers[1], in: files) ?? []
+                let callee = (groups[1] == "HomeRules" || groups[1] == "HomeEngineRules") ? [""] : try Self.areas(of: callers[1], in: files) ?? []
                 areas.formUnion(callee.map { own + $0 })
             }
         }
@@ -144,7 +144,7 @@ import Testing
                 }
             }
             // HomeEngineRules only forwards ChiefRules' typed ops; every other caller has literal calls.
-            if found == 0, caller.declaration != #"struct HomeEngineRules\b"# { silent.append(caller.call) }
+            if found == 0, caller.call != #"\bHomeEngineRules\.call(?:JSON)?\("# { silent.append(caller.call) }
         }
         // The scan still reads real calls: a caller none of whose calls match has changed shape.
         #expect(silent.isEmpty, "callers whose calls the scan no longer finds (update its pattern): \(silent)")
@@ -174,7 +174,7 @@ import Testing
 
     @Test func everyWrapperIsChecked() throws {
         // A call whose name is not one literal: a wrapper passing its caller's name through.
-        let passThrough = #"\b(?:HomeRules\.call(?:JSON)?|HomeEngineRules\.call)\((?!\s*"[^"\\]+"\s*[,)])"#
+        let passThrough = #"\b(?:HomeRules\.call(?:JSON)?|HomeEngineRules\.call(?:JSON)?)\((?!\s*"[^"\\]+"\s*[,)])"#
         var found: Set<String> = []
         for file in try Self.swiftFiles() {
             if try !Self.matches(passThrough, in: file.text).isEmpty { found.insert(file.path) }

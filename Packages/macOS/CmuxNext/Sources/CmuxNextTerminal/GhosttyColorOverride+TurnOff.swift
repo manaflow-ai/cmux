@@ -33,6 +33,52 @@ nonisolated extension GhosttyColorOverride {
     nonisolated static let lineTrimSet = CharacterSet(charactersIn: " \t\r")
 
     static func commentingOut(_ keys: Set<String>, in text: String) -> String {
+        guard !keys.isEmpty, !text.isEmpty else { return text }
+        var copy = text
+        let fast: String? = copy.withUTF8 { buf in
+            let count = buf.count
+            var out = ""
+            var modified = false
+            var lineStart = 0
+            var i = 0
+            while i <= count {
+                let atEnd = (i == count)
+                if atEnd || buf[i] == 0x0A {
+                    let (lo, hi) = GhosttyConfigLineScanner.trimLineSet(buf, lo: lineStart, hi: i)
+                    var matched = false
+                    if lo < hi, buf[lo] != 0x23, // '#'
+                       let eq = GhosttyConfigLineScanner.findByte(buf, lo: lo, hi: hi, byte: 0x3D) {
+                        guard let (kLo, kHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lo, hi: eq) else { return nil }
+                        let key = GhosttyConfigLineScanner.decode(buf, lo: kLo, hi: kHi)
+                        if keys.contains(key) {
+                            matched = true
+                            if !modified {
+                                modified = true
+                                out.reserveCapacity(count + 128)
+                                if lineStart > 0 {
+                                    out.append(GhosttyConfigLineScanner.decode(buf, lo: 0, hi: lineStart))
+                                }
+                            }
+                            let hasCR = i > lineStart && buf[i - 1] == 0x0D
+                            out.append(turnedOffMarker)
+                            if hasCR { out.append("\r") }
+                            out.append("\n# ")
+                            out.append(GhosttyConfigLineScanner.decode(buf, lo: lo, hi: hi))
+                            if hasCR { out.append("\r") }
+                            if !atEnd { out.append("\n") }
+                        }
+                    }
+                    if !matched && modified {
+                        out.append(GhosttyConfigLineScanner.decode(buf, lo: lineStart, hi: i))
+                        if !atEnd { out.append("\n") }
+                    }
+                    lineStart = i + 1
+                }
+                i += 1
+            }
+            return modified ? out : text
+        }
+        if let fast { return fast }
         var lines: [String] = []
         for raw in text.components(separatedBy: "\n") {
             let ending = raw.hasSuffix("\r") ? "\r" : ""

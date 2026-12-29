@@ -40,10 +40,21 @@ export type KeyRequestRow = {
 
 const stateOrder: Record<KeyState, number> = { live: 0, expired: 1, revoked: 2 };
 
+const PARSED_TIME_CACHE_LIMIT = 256;
+const parsedTimeCache = new Map<string, number | null>();
+
 function time(value: string | null | undefined): number | null {
   if (!value) return null;
+  const cached = parsedTimeCache.get(value);
+  if (cached !== undefined) return cached;
   const at = Date.parse(value);
-  return Number.isFinite(at) ? at : null;
+  const parsed = Number.isFinite(at) ? at : null;
+  if (parsedTimeCache.size >= PARSED_TIME_CACHE_LIMIT) {
+    const oldest = parsedTimeCache.keys().next().value;
+    if (oldest !== undefined) parsedTimeCache.delete(oldest);
+  }
+  parsedTimeCache.set(value, parsed);
+  return parsed;
 }
 
 function strings(value: unknown): string[] {
@@ -101,15 +112,22 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
     const name = record.name?.trim() || null;
     const label = record.label?.trim() || name || record.bucket?.trim() || record.id;
     const places: string[] = [];
-    const seenPlaces = new Set<string>();
+    let seenPlaces: Set<string> | undefined;
+    const addPlace = (place: string) => {
+      if (places.length === 0) {
+        places.push(place);
+        return;
+      }
+      if (!seenPlaces) seenPlaces = new Set(places);
+      if (seenPlaces.has(place)) return;
+      seenPlaces.add(place);
+      places.push(place);
+    };
     const stores = record.stores;
     if (Array.isArray(stores)) {
       for (let s = 0; s < stores.length; s += 1) {
         const item = stores[s];
-        if (typeof item === "string" && item !== "" && !seenPlaces.has(item)) {
-          seenPlaces.add(item);
-          places.push(item);
-        }
+        if (typeof item === "string" && item !== "") addPlace(item);
       }
     }
     const rawUses = record.uses;
@@ -117,13 +135,16 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
       for (let u = 0; u < rawUses.length; u += 1) {
         const use = rawUses[u];
         if (!use || typeof use.target !== "string" || use.target === "") continue;
-        const formatted = typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target;
-        if (!seenPlaces.has(formatted)) {
-          seenPlaces.add(formatted);
-          places.push(formatted);
-        }
+        addPlace(typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target);
       }
     }
+    const expiresAt = time(record.expires_at);
+    const state: KeyState =
+      record.state === "revoked" || record.state === "expired" || record.state === "live"
+        ? record.state
+        : expiresAt !== null && expiresAt <= now
+          ? "expired"
+          : "live";
     rows.push({
       id: record.id,
       label,
@@ -135,8 +156,8 @@ export function keyRows(state: KeysState | null | undefined, now: number): KeyRo
       by: actorLabel(record.by),
       askedBy: actorLabel(record.asked_by),
       createdAt: time(record.created_at),
-      expiresAt: time(record.expires_at),
-      state: keyState(record, now),
+      expiresAt,
+      state,
     });
   }
   if (rows.length > 1) {

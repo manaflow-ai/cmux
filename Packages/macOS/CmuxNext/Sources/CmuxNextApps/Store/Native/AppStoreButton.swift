@@ -22,6 +22,7 @@ final class AppStoreButton: ClickableButton {
     private var isHovered = false
     private var isHeld = false
     private var renderedTitleKey: TitleKey?
+    private(set) var cachedIntrinsicWidth: (pad: CGFloat, width: CGFloat)?
     var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
         NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
     }
@@ -61,9 +62,15 @@ final class AppStoreButton: ClickableButton {
     }
 
     override var intrinsicContentSize: NSSize {
+        let pad = 2 * Metrics.space3
+        if let cached = cachedIntrinsicWidth, cached.pad == pad {
+            return NSSize(width: cached.width, height: Self.height)
+        }
         let text = attributedTitle.size()
         let drawn = cell.map { ceil($0.cellSize.width) } ?? 0
-        return NSSize(width: max(ceil(text.width) + 2 * Metrics.space3, drawn), height: Self.height)
+        let width = max(ceil(text.width) + pad, drawn)
+        cachedIntrinsicWidth = (pad, width)
+        return NSSize(width: width, height: Self.height)
     }
 
     nonisolated override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
@@ -127,6 +134,7 @@ final class AppStoreButton: ClickableButton {
                 let fontChanged = renderedTitleKey?.font != font || renderedTitleKey?.title != plainTitle
                 attributedTitle = makeAttributedTitle(plainTitle, font, titleColor)
                 renderedTitleKey = key
+                cachedIntrinsicWidth = nil
                 if fontChanged { invalidateIntrinsicContentSize() }
             }
         }

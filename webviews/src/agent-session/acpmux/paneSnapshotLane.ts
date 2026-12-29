@@ -168,15 +168,25 @@ export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, al
   const after = next as unknown as Record<string, unknown>;
   let kept: Record<string, unknown> | undefined;
   let changed = false;
-  for (const key of Object.keys(after)) {
+  for (const key in after) {
+    if (!Object.prototype.hasOwnProperty.call(after, key)) continue;
     const value = after[key];
     if (Object.is(before[key], value)) continue;
     if (sameValue(before[key], value)) {
-      (kept ??= { ...after })[key] = before[key];
+      if (!kept) kept = { ...after };
+      kept[key] = before[key];
       aliases?.keep(key, value, before[key]);
     } else changed = true;
   }
-  if (!changed) for (const key of Object.keys(before)) if (!(key in after) && before[key] !== undefined) changed = true;
+  if (!changed) {
+    for (const key in before) {
+      if (!Object.prototype.hasOwnProperty.call(before, key)) continue;
+      if (!(key in after) && before[key] !== undefined) {
+        changed = true;
+        break;
+      }
+    }
+  }
   if (!changed) return drawn;
   return (kept ?? after) as unknown as AcpmuxSnapshot;
 }
@@ -202,8 +212,10 @@ export class KeptMembers {
     let adopted: Record<string, unknown> | undefined;
     for (const [key, { client, drawn }] of this.kept) {
       const value = after[key];
-      if (Object.is(value, client)) (adopted ??= { ...after })[key] = drawn;
-      else if (!Object.is(value, drawn)) this.kept.delete(key);
+      if (Object.is(value, client)) {
+        if (!adopted) adopted = { ...after };
+        adopted[key] = drawn;
+      } else if (!Object.is(value, drawn)) this.kept.delete(key);
     }
     return (adopted ?? next) as unknown as AcpmuxSnapshot;
   }

@@ -6,6 +6,7 @@
 // every open page (as modelChipIcon.ts is); a double-click on the edge goes back to the default
 // (Lucas 2026-11-10). Narrower than a name, the name wraps (Lawrence 2026-11-05: "cant see full model
 // name").
+import { isPageHidden } from "../../ui/visibleInterval";
 import { useSyncExternalStore } from "react";
 import { sizeStore } from "../../ui/popupResizeDrag";
 
@@ -54,17 +55,30 @@ export function useModelMenuHeight(): number | undefined {
 }
 
 type MeasureCanvas = { getContext(kind: "2d"): CanvasRenderingContext2D | null };
-/// One canvas per document to measure text with: a canvas made in another document (another page's,
-/// a closed one) may not draw.
+/// One canvas and 2d context per document to measure text with: a canvas made in another document
+/// (another page's, a closed one) may not draw.
 const canvases = new WeakMap<Document, MeasureCanvas>();
-function canvasOf(doc: Document): MeasureCanvas {
+const contexts = new WeakMap<Document, CanvasRenderingContext2D | null>();
+
+function contextOf(doc: Document): CanvasRenderingContext2D | null {
+  if (contexts.has(doc)) return contexts.get(doc) ?? null;
   let canvas = canvases.get(doc);
   if (!canvas) {
     canvas = doc.createElement("canvas");
     canvases.set(doc, canvas);
   }
-  return canvas;
+  let context: CanvasRenderingContext2D | null = null;
+  try {
+    context = canvas.getContext("2d");
+  } catch {
+    context = null;
+  }
+  contexts.set(doc, context);
+  return context;
 }
+
+const fontOfStyle = (style: CSSStyleDeclaration) =>
+  `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 
 /// A model row's name in a rendered models column: a plain row first (no tag, no used mark, not a
 /// note), so the room around the name is the row's own padding and marks only.
@@ -91,7 +105,9 @@ export function roomAround(name: HTMLElement, listWidth: number): number {
   const content = row.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
   const gap = Number.parseFloat(style.columnGap) || 0;
   let marks = 0;
-  for (const child of row.children) {
+  const children = row.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
     if (child === name || child.contains(name)) continue;
     if (child.classList.contains("acpmux-cols-tag")) continue;
     const childStyle = view.getComputedStyle(child);
@@ -105,9 +121,10 @@ export function roomAround(name: HTMLElement, listWidth: number): number {
 /// The font a models column draws its names in ("" before it has a row): part of the default width's
 /// key, so a density, Text Size or Interface Font change measures again.
 export function menuNameFont(list: HTMLElement | null): string {
+  if (!list || isPageHidden(list.ownerDocument)) return "";
   const name = measuredName(list);
   const style = name && name.ownerDocument.defaultView?.getComputedStyle(name);
-  return style ? `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}` : "";
+  return style ? fontOfStyle(style) : "";
 }
 
 /// A name's width on one line, in px. A models column's names wrap when the menu is narrower than them
@@ -115,15 +132,9 @@ export function menuNameFont(list: HTMLElement | null): string {
 /// the row's star check (QuickModelColumns markStarRooms) reads this. The box's own width without a canvas.
 export function nameLineWidth(name: HTMLElement): number {
   const style = name.ownerDocument.defaultView?.getComputedStyle(name);
-  const canvas = canvasOf(name.ownerDocument);
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    context = null;
-  }
+  const context = contextOf(name.ownerDocument);
   if (!context || !style) return name.scrollWidth;
-  context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  context.font = fontOfStyle(style);
   return Math.max(name.scrollWidth, Math.ceil(context.measureText(name.textContent ?? "").width));
 }
 
@@ -157,22 +168,15 @@ export function fitEffortWidth(parts: {
 /// read from `tune`, a rendered effort column with a level row in it, and its Reasoning heading.
 /// Undefined with nothing to measure with.
 export function effortColumnWidth(labels: readonly EffortLabel[], tune: HTMLElement | null | undefined) {
+  if (!tune || labels.length === 0 || isPageHidden(tune.ownerDocument)) return undefined;
   // A level row, never the None note, which is drawn smaller.
   const row = tune?.querySelector<HTMLElement>(".acpmux-cols-row:not(.acpmux-cols-note)");
   const name = row?.querySelector<HTMLElement>(".acpmux-cols-name");
   const view = tune?.ownerDocument.defaultView;
   if (!tune || !row || !name || !view || labels.length === 0) return undefined;
-  const canvas = canvasOf(tune.ownerDocument);
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    return undefined;
-  }
+  const context = contextOf(tune.ownerDocument);
   if (!context) return undefined;
-  const fontOf = (style: CSSStyleDeclaration) =>
-    `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  context.font = fontOf(view.getComputedStyle(name));
+  context.font = fontOfStyle(view.getComputedStyle(name));
   const style = view.getComputedStyle(row);
   const content = row.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
   const padding = tune.getBoundingClientRect().width - content;
@@ -181,7 +185,8 @@ export function effortColumnWidth(labels: readonly EffortLabel[], tune: HTMLElem
   const toggle = tune.querySelector(".acpmux-cols-switch")?.getBoundingClientRect().width || 28;
   let levels = 0;
   let providers = 0;
-  for (const label of labels) {
+  for (let i = 0; i < labels.length; i += 1) {
+    const label = labels[i]!;
     const width = context.measureText(label.text).width + gap + (label.mark === "switch" ? toggle : check);
     if (label.provider) providers = Math.max(providers, width);
     else levels = Math.max(levels, width);
@@ -192,7 +197,7 @@ export function effortColumnWidth(labels: readonly EffortLabel[], tune: HTMLElem
   const heading = tune.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-head");
   if (heading) {
     const headStyle = view.getComputedStyle(heading);
-    context.font = fontOf(headStyle);
+    context.font = fontOfStyle(headStyle);
     head =
       context.measureText(heading.textContent ?? "").width +
       Number.parseFloat(headStyle.paddingLeft) +
@@ -242,7 +247,8 @@ export function fitMenuHeight(shape: TuneShape, metrics: TuneMetrics): number {
 /// the shown model does not draw (a provider caption, the Fast footer) is reckoned from the parts it
 /// does draw. Undefined with nothing to measure with.
 export function tuneMetrics(tune: HTMLElement | null | undefined): TuneMetrics | undefined {
-  const view = tune?.ownerDocument.defaultView;
+  if (!tune || isPageHidden(tune.ownerDocument)) return undefined;
+  const view = tune.ownerDocument.defaultView;
   const scroll = tune?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-scroll");
   const heading = tune?.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-head");
   const body = tune?.parentElement;
@@ -281,33 +287,35 @@ export function naturalMenuWidth(
   list: HTMLElement | null,
   settings?: number,
 ): number | undefined {
+  if (!list || isPageHidden(list.ownerDocument)) return undefined;
   const name = measuredName(list);
   // The rail and models sit in one grid (.acpmux-cols-lists), beside the effort column in the body's.
   const lists = list?.parentElement;
   const body = lists?.parentElement;
   if (!list || !name || !lists || !body || names.length === 0) return undefined;
   const doc = list.ownerDocument;
-  const canvas = canvasOf(doc);
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    return undefined;
-  }
+  const context = contextOf(doc);
   if (!context) return undefined;
-  const font = menuNameFont(list);
+  const view = doc.defaultView;
+  const nameStyle = view?.getComputedStyle(name);
+  const font = nameStyle ? fontOfStyle(nameStyle) : "";
   if (!font) return undefined;
   context.font = font;
   let longest = 0;
-  for (const each of names) longest = Math.max(longest, context.measureText(each).width);
-  const view = doc.defaultView;
+  for (let i = 0; i < names.length; i += 1) {
+    const w = context.measureText(names[i]!).width;
+    if (w > longest) longest = w;
+  }
+  if (!(longest > 0)) return undefined;
   const columns = (view?.getComputedStyle(lists).gridTemplateColumns ?? "").split(" ");
   const sides = (view?.getComputedStyle(body).gridTemplateColumns ?? "").split(" ");
+  if (columns.length < 2 || sides.length < 2) return undefined;
   const listWidth = list.getBoundingClientRect().width;
-  const room = roomAround(name, listWidth);
-  if (!(longest > 0) || !(listWidth > 0) || columns.length < 2 || sides.length < 2) return undefined;
-  const [rail, models] = columns.map((column) => Number.parseFloat(column));
+  if (!(listWidth > 0)) return undefined;
+  const rail = Number.parseFloat(columns[0] ?? "");
+  const models = Number.parseFloat(columns[1] ?? "");
   const drawn = Number.parseFloat(sides[1] ?? "");
   if (!rail || !models || !drawn) return undefined;
+  const room = roomAround(name, listWidth);
   return Math.ceil(rail + Math.ceil(longest + room + 2) + (settings ?? drawn));
 }

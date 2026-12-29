@@ -527,16 +527,16 @@ private final class OneResource: PageDynamicResourceSource {
 @MainActor
 private final class RecordingHealthFeed: PageHealthFeed {
     private(set) var visibilityChanges = 0
-    func pageBeat(_ page: PageWebView, handled: UInt64, resting: Bool) {}
+    func pageBeat(_ page: any PageHealthTarget, handled: UInt64, resting: Bool) {}
     var takesRestBeats: Bool { true }
     private(set) var inputs = 0
-    func pageInput(_ page: PageWebView) { inputs += 1 }
-    func pageVisibilityChanged(_ page: PageWebView) { visibilityChanges += 1 }
-    func pageNavigationStarted(_ page: PageWebView) {}
-    func pageLoaded(_ page: PageWebView) {}
-    func pageLoadFailed(_ page: PageWebView) {}
-    func pageCrashed(_ page: PageWebView) {}
-    func pageBusy(_ page: PageWebView) {}
-    func pageRenderer(_ page: PageWebView, unresponsive: Bool) {}
-    func pageClosed(_ page: PageWebView) {}
+    func pageInput(_ page: any PageHealthTarget) { inputs += 1 }
+    func pageVisibilityChanged(_ page: any PageHealthTarget) { visibilityChanges += 1 }
+    func pageNavigationStarted(_ page: any PageHealthTarget) {}
+    func pageLoaded(_ page: any PageHealthTarget) {}
+    func pageLoadFailed(_ page: any PageHealthTarget) {}
+    func pageCrashed(_ page: any PageHealthTarget) {}
+    func pageBusy(_ page: any PageHealthTarget) {}
+    func pageRenderer(_ page: any PageHealthTarget, unresponsive: Bool) {}
+    func pageClosed(_ page: any PageHealthTarget) {}
 }

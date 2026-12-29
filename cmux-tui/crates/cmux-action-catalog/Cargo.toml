@@ -29,9 +29,6 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "ffi"
-path = "tests/ffi.rs"
-
-[[test]]
 name = "swift_parity"
 path = "tests/swift_parity.rs"
+

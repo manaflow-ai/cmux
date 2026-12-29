@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import Foundation
 
 /// What `CefInitialize` needs read from disk first, read off the main thread by the launch prep

@@ -209,8 +209,7 @@ impl Hub {
             _ => session.read_meta(|m| {
                 m.last_turn
                     .as_ref()
-                    .and_then(|t| t.get("endedAt"))
-                    .and_then(Value::as_u64)
+                    .and_then(|t| t.get_u64("endedAt"))
                     .filter(|ms| *ms != 0)
                     .unwrap_or(m.created_at)
             }),
@@ -263,12 +262,8 @@ impl Hub {
     /// The rhythm `make_session` gives a chat loaded from `meta`: its saved gaps, and the gap
     /// since its last turn's end (`lastTurn.endedAt`).
     pub(super) fn restored_rhythm(&self, meta: &crate::store::SessionMeta) -> Rhythm {
-        let ended = meta
-            .last_turn
-            .as_ref()
-            .and_then(|t| t.get("endedAt"))
-            .and_then(Value::as_u64)
-            .filter(|ms| *ms != 0);
+        let ended =
+            meta.last_turn.as_ref().and_then(|t| t.get_u64("endedAt")).filter(|ms| *ms != 0);
         let ago = ended.map(|ms| crate::store::now_ms().saturating_sub(ms));
         Rhythm::restored(&meta.idle_gaps_ms, ago, self.clock_now())
     }

@@ -10,7 +10,8 @@
 # Options this script reads (the rest go to split-spring-terminal.py):
 #   --app-cache     (the default) reuse this commit's app when an earlier step on this worker built it
 #                   ($CI_SHARED_CACHE_DIR/split-spring-apps/<sha>), and keep it there after a build (the 3
-#                   newest unpinned commits) while the volume keeps SPLIT_SPRING_CACHE_MIN_FREE_GIB (60) free.
+#                   newest unpinned commits, or 1 when under 45 GiB free) while the volume keeps
+#                   SPLIT_SPRING_CACHE_MIN_FREE_GIB (20) free.
 #                   The perf cron (scripts/cmux-next/perf-cron.py) builds once per measurement. It was opt-in until
 #                   2026-11-27: 150 of 184 split-spring steps in 24 h passed no --app-cache, 9 of 58 started ones
 #                   re-ran a ref their worker had already built, and the build was 49% of split-spring's 30.9
@@ -150,7 +151,86 @@ heartbeat_stop() {
   fi
   heartbeat_pid=""
 }
+# clone_app SRC DST: O(1) APFS copy-on-write clone on the same volume, falling back to ditto across volumes.
+clone_app() {
+  cp -cR "$1" "$2" 2>/dev/null || { rm -rf "$2"; ditto "$1" "$2"; }
+}
 # <<< follow-log
+# >>> build-cache-env (scripts/measure/tests/split-spring-cache-env.test.sh runs these)
+# Configure persistent host helper caches, bounded Cargo target dirs, and dsymutil-free xcodebuild settings
+# before reload.sh:
+# - Fleet CI steps run with an ephemeral per-step $HOME, so scripts/lib/helper-caches.sh defaulted to an empty
+#   $HOME/Library/Caches/cmux-nightly-next/host-caches and cold-compiled optchat-chief (2m52s), cmux-mobile-host
+#   (2m41s), and cmux-rd-host (1m09s) on every split-spring run. Pointing CMUX_HOST_HELPER_CACHE_ROOT at the real
+#   account host cache (shared with Nightly/RC/DEV Daily) or $CI_SHARED_CACHE_DIR/host-helper-caches turns those
+#   into cache hits, and persistent Cargo target dirs keep misses incremental.
+# - Ephemeral measure builds do not need .dSYM bundles; passing DEBUG_INFORMATION_FORMAT=dwarf (matching
+#   scripts/cmux-next/check-cmux-scheme-compile.sh) skips ~2+ min of dsymutil without changing codegen or CAS keys.
+split_spring_configure_build_caches() {
+  local account_home="${SPLIT_SPRING_ACCOUNT_HOME:-}"
+  if [[ -z "$account_home" && "$(uname -s)" == Darwin ]] && command -v dscl >/dev/null 2>&1; then
+    account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+  fi
+  if [[ -z "${CMUX_HOST_HELPER_CACHE_ROOT:-}" ]]; then
+    local host_caches=""
+    if [[ -n "$account_home" ]]; then
+      local candidate="$account_home/Library/Caches/cmux-nightly-next/host-caches"
+      if mkdir -p "$candidate" 2>/dev/null && [[ -w "$candidate" ]]; then
+        host_caches="$candidate"
+      fi
+    fi
+    if [[ -z "$host_caches" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+      local shared_candidate="$CI_SHARED_CACHE_DIR/host-helper-caches"
+      if mkdir -p "$shared_candidate" 2>/dev/null && [[ -w "$shared_candidate" ]]; then
+        host_caches="$shared_candidate"
+      fi
+    fi
+    if [[ -n "$host_caches" ]]; then
+      export CMUX_HOST_HELPER_CACHE_ROOT="$host_caches"
+    fi
+  fi
+  if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    local cargo_root="$CI_SHARED_CACHE_DIR/split-spring-cargo"
+    # Only prune when exclusive (or local/unset) so a concurrent light --build-first step cannot be wiped mid-compile.
+    if [[ -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]; then
+      local cap_gib="${SPLIT_SPRING_CARGO_CAP_GIB:-8}" used_kib=""
+      if [[ "$cap_gib" =~ ^[0-9]+$ ]] && [[ -d "$cargo_root" ]]; then
+        used_kib="$(du -sk "$cargo_root" 2>/dev/null | cut -f1 || true)"
+        if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
+          echo "split-spring: cargo target cache is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
+          rm -rf "$cargo_root"
+        fi
+      fi
+    fi
+    if mkdir -p "$cargo_root" 2>/dev/null && [[ -w "$cargo_root" ]]; then
+      : "${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:=$cargo_root/optchat-chief}"
+      : "${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:=$cargo_root/cmux-mobile-host}"
+      : "${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:=$cargo_root/screen-sharing-helper}"
+      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$cargo_root/cmux-tui}"
+      export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR         CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
+    fi
+  fi
+  if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
+    CMUX_RELOAD_XCODEBUILD_SETTINGS="${CMUX_RELOAD_XCODEBUILD_SETTINGS:+$CMUX_RELOAD_XCODEBUILD_SETTINGS }DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
+    export CMUX_RELOAD_XCODEBUILD_SETTINGS
+  fi
+}
+
+split_spring_prune_app_cache() {
+  local cache_dir="$1" keep_unpinned="$2" tail_from
+  [[ -n "$cache_dir" && -d "$cache_dir" ]] || return 0
+  tail_from=$((keep_unpinned + 1))
+  # shellcheck disable=SC2012 # the directory names are hash keys
+  ls -1t "$cache_dir"/*/ok 2>/dev/null | while IFS= read -r ok; do
+    local dir
+    dir="$(dirname "$ok")"
+    if [[ -f "$dir/pin" && -n "$(find "$dir/pin" -mmin -780 2>/dev/null)" ]]; then
+      continue
+    fi
+    echo "$dir"
+  done | tail -n +"$tail_from" | while IFS= read -r old; do rm -rf "$old"; done
+}
+# <<< build-cache-env
 # The heartbeat runs from here until the app is ready, and each step says its name first: a glass-perf step
 # on cmux-austin-mini-0 (1dc02f92) printed nothing after the worker's checkout, before reload.sh started,
 # and the controller stopped it after 45 min with no step named. The heartbeat used to start only with
@@ -162,7 +242,7 @@ app="" cached=false
 if [[ -n "$cache" && -f "$cache/$key/ok" ]]; then
   echo "split-spring: copying the cached app (key $key)"
   mkdir -p "$out/app"
-  ditto "$cache/$key/cmux DEV $tag.app" "$out/app/cmux DEV $tag.app"
+  clone_app "$cache/$key/cmux DEV $tag.app" "$out/app/cmux DEV $tag.app"
   touch "$cache/$key/ok"
   app="$out/app/cmux DEV $tag.app" cached=true
   echo "split-spring: the app of $sha from the app cache ($((SECONDS - build_start)) s)"
@@ -190,6 +270,7 @@ if [[ -z "$app" ]]; then
   # stopped after 45 min with no output after "reload starting").
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
+  split_spring_configure_build_caches
   echo "split-spring: building the app (reload.sh --tag $tag)"
   follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
   trap 'unfollow_log; heartbeat_stop' EXIT
@@ -207,18 +288,23 @@ if [[ -z "$app" ]]; then
     fi
     exit 1
   fi
-  # A kept app is a few GiB: on a short volume (the 256 GB minis sit near the measure floor) keep nothing and
-  # leave the space to the next step's build.
+  # A kept app is ~0.7 GiB: 256 GB minis normally sit at 30-55 GiB free, so requiring 60 GiB threw away
+  # 30-minute builds on every run. Evict older unpinned entries first, require 20 GiB free by default, and
+  # cap tight volumes (< 45 GiB free) to 1 unpinned app.
   free_gib="$(df -Pk "${CI_SHARED_CACHE_DIR:-.}" 2>/dev/null | awk 'NR==2 { print int($4 / 1048576) }')"
-  if [[ -n "$cache" && "$build_only" != 1 && "${free_gib:-0}" -lt "${SPLIT_SPRING_CACHE_MIN_FREE_GIB:-60}" ]]; then
-    echo "split-spring: not keeping the app (${free_gib:-?} GiB free < ${SPLIT_SPRING_CACHE_MIN_FREE_GIB:-60} GiB)"
+  if [[ -n "$cache" && "$build_only" != 1 && "${free_gib:-0}" -lt "${SPLIT_SPRING_CACHE_MIN_FREE_GIB:-20}" ]]; then
+    split_spring_prune_app_cache "$cache" 0
+    free_gib="$(df -Pk "${CI_SHARED_CACHE_DIR:-.}" 2>/dev/null | awk 'NR==2 { print int($4 / 1048576) }')"
+  fi
+  if [[ -n "$cache" && "$build_only" != 1 && "${free_gib:-0}" -lt "${SPLIT_SPRING_CACHE_MIN_FREE_GIB:-20}" ]]; then
+    echo "split-spring: not keeping the app (${free_gib:-?} GiB free < ${SPLIT_SPRING_CACHE_MIN_FREE_GIB:-20} GiB)"
     cache=""
   fi
   if [[ -n "$cache" ]]; then
     mkdir -p "$cache"
     rm -rf "${cache:?}/$key.tmp"
     mkdir -p "$cache/$key.tmp"
-    if ditto "$app" "$cache/$key.tmp/cmux DEV $tag.app"; then
+    if clone_app "$app" "$cache/$key.tmp/cmux DEV $tag.app"; then
       rm -rf "${cache:?}/$key"
       mv "$cache/$key.tmp" "$cache/$key"
       touch "$cache/$key/ok"
@@ -230,15 +316,11 @@ heartbeat_stop
 trap - EXIT
 if [[ -n "$cache" && -d "$cache/$key" ]]; then
   [[ "$build_only" == 1 ]] && touch "$cache/$key/pin"
-  # Keep the 3 newest unpinned apps; a pin younger than 13 h (780 min) keeps its app whatever its age.
-  # shellcheck disable=SC2012 # the directory names are 40-hex commit ids
-  ls -1t "$cache"/*/ok 2>/dev/null | while read -r ok; do
-    dir="$(dirname "$ok")"
-    if [[ -f "$dir/pin" && -n "$(find "$dir/pin" -mmin -780 2>/dev/null)" ]]; then
-      continue
-    fi
-    echo "$dir"
-  done | tail -n +4 | while read -r old; do rm -rf "$old"; done
+  # Keep the 3 newest unpinned apps when >= 45 GiB free (1 when tight); a pin younger than 13 h (780 min) stays.
+  free_gib_after="$(df -Pk "${CI_SHARED_CACHE_DIR:-.}" 2>/dev/null | awk 'NR==2 { print int($4 / 1048576) }')"
+  keep_unpinned=3
+  [[ "${free_gib_after:-0}" =~ ^[0-9]+$ ]] && (( free_gib_after < 45 )) && keep_unpinned=1
+  split_spring_prune_app_cache "$cache" "$keep_unpinned"
 fi
 build_seconds=$((SECONDS - build_start))
 # The host's macOS version: every report carries it (the perf cron shows each host's macOS; rows of one host only

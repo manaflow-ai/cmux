@@ -17,7 +17,7 @@ import Testing
     private func call(_ seen: Seen, credential: @escaping FeedOwnerCall.Credential = { "install-token" },
                       team: String? = nil, answer: String) -> FeedOwnerCall {
         FeedOwnerCall(baseURL: URL(string: "https://owner.standin.invalid") ?? URL(fileURLWithPath: "/"),
-                      credential: credential, team: team, configuration: .unavailable, machineIO: nil,
+                      credential: credential, team: team, configuration: CloudConfiguration.unavailable, machineIO: nil,
                       clientVersion: "1.2.3") { input, _ in
             seen.add((try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:])
             return Data((answer + "\n").utf8)
@@ -50,7 +50,7 @@ import Testing
     @MainActor @Test func aCallFromMainRunsTransportAndReplyDecodingOffMain() async throws {
         let onMain = Seen()
         let owner = FeedOwnerCall(baseURL: URL(string: "https://owner.standin.invalid") ?? URL(fileURLWithPath: "/"),
-                                  credential: { "install-token" }, configuration: .unavailable, machineIO: nil) { _, _ in
+                                  credential: { "install-token" }, configuration: CloudConfiguration.unavailable, machineIO: nil) { _, _ in
             onMain.add(["main": pthread_main_np() != 0])
             return Data((#"{"ok":true,"body":{"status":200,"reply":{"ok":true,"value":{"n":1}}}}"# + "\n").utf8)
         }

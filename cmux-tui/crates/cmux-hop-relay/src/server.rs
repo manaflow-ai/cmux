@@ -376,7 +376,7 @@ impl Pop {
             if let Some(handle) = registry.by_session.get(&session) {
                 return wire::encode_bind_ok(handle.relayed, lifetime);
             }
-            registry.next_generation += 1;
+            registry.next_generation = registry.next_generation.saturating_add(1);
             let generation = registry.next_generation;
             registry.by_addr.insert(from, tx.clone());
             registry.by_session.insert(
@@ -524,7 +524,8 @@ impl Bucket {
         if self.ready() {
             return now;
         }
-        now + Duration::from_secs_f64(-self.tokens / self.bytes_per_sec)
+        let wait = Duration::from_secs_f64(-self.tokens / self.bytes_per_sec);
+        now.checked_add(wait).unwrap_or(now)
     }
 }
 
@@ -560,7 +561,7 @@ impl Allocation {
         let mut tx_buf = Vec::with_capacity(MTU + 16);
         let mut last_heard = Instant::now();
         let mut now = last_heard;
-        let mut next_report = last_heard + self.report_every();
+        let mut next_report = last_heard.checked_add(self.report_every()).unwrap_or(last_heard);
         let mut report_dirty = true;
         let initial_wake = self.compute_wake(now, last_heard, next_report, report_dirty);
         let timer = tokio::time::sleep_until(initial_wake);
@@ -621,7 +622,7 @@ impl Allocation {
                     timer_fired = true;
                 }
             }
-            if now >= last_heard + self.config.lifetime {
+            if now >= last_heard.checked_add(self.config.lifetime).unwrap_or(last_heard) {
                 break;
             }
             if self.flush(now, &mut tx_buf).await {
@@ -630,7 +631,7 @@ impl Allocation {
             if now >= next_report && (report_dirty || !self.config.stats_every.is_zero()) {
                 self.report(true);
                 report_dirty = false;
-                next_report = now + self.report_every();
+                next_report = now.checked_add(self.report_every()).unwrap_or(now);
             }
         }
         self.release();
@@ -645,7 +646,7 @@ impl Allocation {
             }
             ToAlloc::Rebind(addr) => {
                 self.phone = addr;
-                self.counters.rebinds += 1;
+                self.counters.rebinds = self.counters.rebinds.saturating_add(1);
                 true
             }
             #[cfg(unix)]
@@ -666,7 +667,9 @@ impl Allocation {
         next_report: Instant,
         report_dirty: bool,
     ) -> Instant {
-        let mut wake = self.next_wake(now).min(last_heard + self.config.lifetime);
+        let mut wake = self
+            .next_wake(now)
+            .min(last_heard.checked_add(self.config.lifetime).unwrap_or(last_heard));
         if report_dirty || !self.config.stats_every.is_zero() {
             wake = wake.min(next_report);
         }
@@ -697,7 +700,7 @@ impl Allocation {
     }
 
     fn on_phone(&mut self, datagram: &[u8], now: Instant) {
-        self.counters.phone_datagrams += 1;
+        self.counters.phone_datagrams = self.counters.phone_datagrams.saturating_add(1);
         for record in self.phone_leg.handle(datagram, now) {
             match &mut self.mac_leg {
                 Some(leg) => leg.push_record(record, now),
@@ -705,7 +708,7 @@ impl Allocation {
                     if let Some(mac) = self.mac {
                         // Plain Mac: the record is a WireGuard datagram as the phone sent it.
                         let _ = self.relayed.try_send_to(&record.bytes, mac);
-                        self.counters.plain_to_mac += 1;
+                        self.counters.plain_to_mac = self.counters.plain_to_mac.saturating_add(1);
                     }
                 }
             }
@@ -719,13 +722,13 @@ impl Allocation {
                 self.phone_leg.push_record(record, now);
             }
         } else {
-            self.counters.plain_from_mac += 1;
+            self.counters.plain_from_mac = self.counters.plain_from_mac.saturating_add(1);
             self.phone_leg.push(wire::plain_class(datagram), None, datagram, now);
         }
     }
 
     fn next_wake(&self, now: Instant) -> Instant {
-        let far = now + Duration::from_secs(3600);
+        let far = now.checked_add(Duration::from_secs(3600)).unwrap_or(now);
         let mut wake = self.phone_leg.poll_timeout().unwrap_or(far);
         if let Some(leg) = &self.mac_leg {
             wake = wake.min(leg.poll_timeout().unwrap_or(far));
@@ -756,7 +759,7 @@ impl Allocation {
             if !matches!(wire::hop_type(tx_buf), Some(T_PING | T_PONG)) {
                 stats_changed = true;
             }
-            self.bucket.spend(tx_buf.len() + 28);
+            self.bucket.spend(tx_buf.len().saturating_add(28));
             let _ = self.control.send_to(tx_buf, self.phone).await;
         }
         stats_changed

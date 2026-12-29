@@ -62,7 +62,10 @@ fn zone(request: &Value) -> Result<Zone, OpError> {
     if let Some(name) = request.get("time_zone").and_then(Value::as_str) {
         return name.parse().map(Zone::Named).map_err(|_| invalid("a known `time_zone`"));
     }
-    Ok(Zone::Fixed(request.get("utc_offset").and_then(Value::as_i64).unwrap_or(0) as i32))
+    let offset = request.get("utc_offset").and_then(Value::as_i64).unwrap_or(0);
+    let clamped =
+        i32::try_from(offset.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or(0);
+    Ok(Zone::Fixed(clamped))
 }
 
 fn at<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
@@ -95,7 +98,8 @@ fn rotation(request: &Value) -> Result<Value, OpError> {
         out["next_turn"] = json!(next);
         out["wait"] = json!(wait_after(next, now));
         if let Some(count) = request.get("count").and_then(Value::as_u64) {
-            out["index"] = json!(rotation.index(count as usize, now, zone));
+            out["index"] =
+                json!(rotation.index(usize::try_from(count).unwrap_or(usize::MAX), now, zone));
         }
     }
     Ok(out)
@@ -174,7 +178,8 @@ fn display_refresh(request: &Value) -> Result<Value, OpError> {
                          "next_turn": next, "wait": wait_after(next, now)}));
     }
     if raw == "daily" {
-        let count = request.get("paintings").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let count = usize::try_from(request.get("paintings").and_then(Value::as_u64).unwrap_or(0))
+            .unwrap_or(usize::MAX);
         return Ok(
             json!({"kind": "daily", "index": rotation.index(count, now, zone), "wait": wait_after(next, now)}),
         );
@@ -189,7 +194,8 @@ fn display_refresh(request: &Value) -> Result<Value, OpError> {
 fn folder_pick(request: &Value) -> Result<Value, OpError> {
     let rotation = rotation_of(request.get("rotation")).ok_or_else(|| invalid("a `rotation`"))?;
     let (now, zone) = (number(request, "now")?, zone(request)?);
-    let count = request.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let count = usize::try_from(request.get("count").and_then(Value::as_u64).unwrap_or(0))
+        .unwrap_or(usize::MAX);
     let next = rotation.next_turn(now, zone);
     Ok(
         json!({"index": rotation.index(count, now, zone), "next_turn": next, "wait": wait_after(next, now)}),
@@ -231,8 +237,11 @@ fn next_after(current: Option<&str>, favorites: &[String]) -> Option<String> {
         return None;
     }
     match current.and_then(|c| favorites.iter().position(|f| f == c)) {
-        Some(index) => Some(favorites[(index + 1) % favorites.len()].clone()),
-        None => Some(favorites[0].clone()),
+        Some(index) => {
+            let next = index.saturating_add(1).checked_rem(favorites.len()).unwrap_or(0);
+            favorites.get(next).cloned()
+        }
+        None => favorites.first().cloned(),
     }
 }
 

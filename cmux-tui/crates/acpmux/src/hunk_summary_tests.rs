@@ -111,3 +111,26 @@ fn prune_removes_the_oldest_past_the_cap() {
     }
     assert!(cache.root().join("notes.txt").exists());
 }
+
+#[test]
+fn hunk_summary_prompt_and_sentence_edge_cases() {
+    let p_fit = super::prompt("src/a.rs", "@@ -1 +1 @@\n-a\n+b\n", 4096);
+    assert!(p_fit.contains("File: src/a.rs"));
+    assert!(p_fit.ends_with("\n```\n"));
+    assert!(!p_fit.contains("the rest of this hunk was cut"));
+
+    let long_patch = "+line\n".repeat(400);
+    let p_cut = super::prompt("src/a.rs", &long_patch, 520);
+    assert!(p_cut.contains("(the rest of this hunk was cut)"));
+    assert!(p_cut.ends_with("\n```\n"));
+
+    assert_eq!(
+        super::sentence("  - \"retries `upload`\x07 once\"  "),
+        Some("Retries upload once.".to_string())
+    );
+    assert_eq!(
+        super::sentence("übernimmt den Auftrag!"),
+        Some("Übernimmt den Auftrag!".to_string())
+    );
+    assert_eq!(super::sentence("   \n  ``  "), None);
+}

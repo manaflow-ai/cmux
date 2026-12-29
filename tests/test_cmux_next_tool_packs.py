@@ -148,5 +148,24 @@ class SplitTests(unittest.TestCase):
             self.assertEqual((self.out / f"{name}.tar.zst").read_bytes(), (warm_out / f"{name}.tar.zst").read_bytes())
 
 
+    def test_large_payload_uses_deterministic_mt_zstd_flags(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tool_packs_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        small = mod._zstd_cli_args("zstd", mod.ZSTD_MT_MIN_BYTES - 1)
+        large = mod._zstd_cli_args("zstd", mod.ZSTD_MT_MIN_BYTES)
+        self.assertNotIn("-T0", small)
+        self.assertIn("-T0", large)
+        self.assertIn(f"-B{mod.ZSTD_MT_BLOCK_SIZE}", large)
+        # Round-trip a payload above ZSTD_MT_MIN_BYTES and confirm byte-identical determinism.
+        payload = (b"\xcf\xfa\xed\xfe" + bytes(range(256))) * 20_000
+        self.assertGreaterEqual(len(payload), mod.ZSTD_MT_MIN_BYTES)
+        c1 = mod.zstd_compress(payload)
+        c2 = mod.zstd_compress(payload)
+        self.assertEqual(c1, c2)
+        self.assertEqual(unzstd(c1), payload)
+
+
 if __name__ == "__main__":
     unittest.main()

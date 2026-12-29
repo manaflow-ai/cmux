@@ -18,6 +18,7 @@ use super::message_hooks::silent_hook_command;
 use super::{atomic_write, is_owned_command, read_json_object};
 
 const CLASSIC_GLOBAL_MARKER: &str = "cmux-kiro-global-hook";
+const CLASSIC_GLOBAL_MARKER_NEEDLE: &str = ": cmux-kiro-global-hook;";
 const OWNERSHIP_ENTRY_NAME: &str = "cmux-ownership";
 
 const KIRO_GLOBAL_HOOKS: &[(&str, &str)] = &[
@@ -74,7 +75,7 @@ pub(super) fn is_owned_entry(entry: &Value) -> bool {
     if is_owned_command(command) {
         return true;
     }
-    if command.contains(&format!(": {CLASSIC_GLOBAL_MARKER};")) {
+    if command.contains(CLASSIC_GLOBAL_MARKER_NEEDLE) {
         let name = object.get("name").and_then(Value::as_str);
         let trigger = object.get("trigger").and_then(Value::as_str);
         if name == Some(OWNERSHIP_ENTRY_NAME) {
@@ -189,31 +190,45 @@ fn state_from_root(root: &Map<String, Value>) -> &'static str {
     let Some(entries) = root.get("hooks").and_then(Value::as_array) else {
         return "absent";
     };
-    let mut matched = 0usize;
+    let expected: [(&str, &str, String); 4] = [
+        ("cmux-session-start", "SessionStart", silent_hook_command("kiro", "SessionStart")),
+        ("cmux-prompt-submit", "UserPromptSubmit", silent_hook_command("kiro", "UserPromptSubmit")),
+        ("cmux-stop", "Stop", silent_hook_command("kiro", "Stop")),
+        ("cmux-session-end", "SessionEnd", silent_hook_command("kiro", "SessionEnd")),
+    ];
+    let mut matched_mask = 0u8;
     let mut has_active_owned = false;
-    for (name, trigger) in KIRO_GLOBAL_HOOKS {
-        let expected_command = silent_hook_command("kiro", trigger);
-        let found = entries.iter().any(|entry| {
-            entry.get("enabled").and_then(Value::as_bool) != Some(false)
-                && entry.get("name").and_then(Value::as_str) == Some(*name)
-                && entry.get("trigger").and_then(Value::as_str) == Some(*trigger)
-                && entry.pointer("/action/type").and_then(Value::as_str) == Some("command")
-                && entry.pointer("/action/command").and_then(Value::as_str)
-                    == Some(expected_command.as_str())
-        });
-        if found {
-            matched += 1;
-        }
-    }
     for entry in entries {
-        if entry.get("enabled").and_then(Value::as_bool) != Some(false) && is_owned_entry(entry) {
+        if entry.get("enabled").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
+        if !has_active_owned && is_owned_entry(entry) {
             has_active_owned = true;
-            break;
+        }
+        let Some(action) = entry.get("action").and_then(Value::as_object) else {
+            continue;
+        };
+        if action.get("type").and_then(Value::as_str) != Some("command") {
+            continue;
+        }
+        let Some(command) = action.get("command").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(name) = entry.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(trigger) = entry.get("trigger").and_then(Value::as_str) else {
+            continue;
+        };
+        for (bit, (exp_name, exp_trigger, exp_cmd)) in expected.iter().enumerate() {
+            if name == *exp_name && trigger == *exp_trigger && command == exp_cmd.as_str() {
+                matched_mask |= 1u8 << bit;
+            }
         }
     }
-    if matched == KIRO_GLOBAL_HOOKS.len() {
+    if matched_mask == 0b1111 {
         "installed"
-    } else if matched > 0 || has_active_owned {
+    } else if matched_mask != 0 || has_active_owned {
         "partial"
     } else {
         "absent"

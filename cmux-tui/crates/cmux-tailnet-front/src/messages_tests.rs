@@ -149,3 +149,69 @@ fn replies_read_both_ways() {
         serde_json::from_str(r#"{"v":4,"result":"queued","eta_ms":5}"#).expect("newer");
     assert_eq!(from_newer.result, PlacementResult::Unknown);
 }
+
+#[test]
+fn streaming_deserialize_handles_field_orders_unknown_kinds_ports_and_errors() {
+    // Out-of-order fields with "kind" at the end, multi-port previews including 0 and 65535.
+    let raw = r#"{
+        "extra_before": {"nested": [1, true, "x"]},
+        "from_generation": 99,
+        "placement": {
+            "previews": {"0": "h:0", "80": "h:80", "00443": "h:443", "65535": "h:65535"},
+            "ssh": "h:22"
+        },
+        "workspace": "beta",
+        "v": 3,
+        "kind": "moved",
+        "extra_after": 42
+    }"#;
+    let parsed: PlacementMessage = serde_json::from_str(raw).expect("parse out-of-order moved");
+    let mut expected_previews = BTreeMap::new();
+    expected_previews.insert(0, Backend::new("h:0"));
+    expected_previews.insert(80, Backend::new("h:80"));
+    expected_previews.insert(443, Backend::new("h:443"));
+    expected_previews.insert(65535, Backend::new("h:65535"));
+    assert_eq!(
+        parsed,
+        PlacementMessage::Moved {
+            v: 3,
+            workspace: "beta".into(),
+            placement: Placement { ssh: Some(Backend::new("h:22")), previews: expected_previews },
+            from_generation: Some(99),
+        }
+    );
+
+    // Round-trip preserves exact JSON Value equivalence.
+    let serialized = serde_json::to_string(&parsed).expect("serialize");
+    let reparsed: PlacementMessage = serde_json::from_str(&serialized).expect("reparse");
+    assert_eq!(reparsed, parsed);
+
+    // Null from_generation equals None.
+    let null_gen: PlacementMessage = serde_json::from_str(
+        r#"{"kind":"moved","workspace":"w","placement":{},"from_generation":null}"#,
+    )
+    .expect("null from_generation");
+    assert_eq!(null_gen, PlacementMessage::moved("w", Placement::default(), None));
+
+    // Unknown kind skips arbitrary remaining payload without error.
+    let unknown: PlacementMessage = serde_json::from_str(
+        r#"{"kind":"future_event","placement":"non-object-future-shape","v":"str","nested":[1,2]}"#,
+    )
+    .expect("unknown kind skips rest");
+    assert_eq!(unknown, PlacementMessage::Unknown);
+
+    // Invalid inputs are rejected cleanly.
+    for bad in [
+        r#"{"workspace":"w"}"#,              // missing kind
+        r#"{"kind":"set","placement":{}}"#,  // missing workspace
+        r#"{"kind":"set","workspace":"w"}"#, // missing placement
+        r#"{"kind":"removed"}"#,             // missing workspace
+        r#"{"kind":"set","kind":"set","workspace":"w","placement":{}}"#, // duplicate kind
+        r#"{"kind":"set","workspace":"w","placement":{"previews":{"65536":"h:1"}}}"#, // overflow port
+        r#"{"kind":"set","workspace":"w","placement":{"previews":{"-1":"h:1"}}}"#, // negative port
+        r#"{"kind":"set","workspace":"w","placement":{"previews":{"abc":"h:1"}}}"#, // non-numeric
+        r#"{"kind":"set","workspace":"w","placement":{"previews":{"":"h:1"}}}"#,   // empty port
+    ] {
+        assert!(serde_json::from_str::<PlacementMessage>(bad).is_err(), "should fail: {bad}");
+    }
+}

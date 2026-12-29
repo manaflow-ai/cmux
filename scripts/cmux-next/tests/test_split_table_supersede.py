@@ -67,9 +67,12 @@ class SplitTableSupersedeTests(unittest.TestCase):
         log = Path(d, "cancels")
         rows = [
             {"id": "a" * 24, "step_key": "split-table-pr7-" + "b" * 40 + "-1-1"},
+            {"id": "1" * 24, "step_key": "gha-ci-52421918311-1-split-table-pr7-" + "b" * 40 + "-52421918311-1"},
             {"id": "c" * 24, "step_key": "split-table-" + "e" * 40 + "-5-1"},
             {"id": "d" * 24, "step_key": "split-table-pr8-" + "b" * 40 + "-1-1"},
+            {"id": "2" * 24, "step_key": "gha-ci-52421918311-1-split-table-pr8-" + "b" * 40 + "-52421918311-1"},
             {"id": "f" * 24, "step_key": "split-table-pr7-" + "a" * 40 + "-2-1"},
+            {"id": "3" * 24, "step_key": "gha-ci-52421918312-1-split-table-pr7-" + "a" * 40 + "-52421918312-1"},
         ]
         body = (
             f"if [ \"$1\" = history ]; then echo '{json.dumps(rows)}'; exit 0; fi\n"
@@ -92,8 +95,8 @@ class SplitTableSupersedeTests(unittest.TestCase):
             cancelled = log.read_text(encoding="utf-8").split() if log.exists() else []
             sent = args_file.read_text(encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(sorted(cancelled), ["a" * 24, "c" * 24])
-        self.assertIn("cancelled 2 queued step(s)", summary)
+        self.assertEqual(sorted(cancelled), ["1" * 24, "a" * 24, "c" * 24])
+        self.assertIn("cancelled 3 queued step(s)", summary)
         self.assertIn("--key split-table-pr7-" + "a" * 40, sent)
 
     def test_close_cancels_all_queued_steps_for_pr_and_submits_nothing(self) -> None:
@@ -109,7 +112,7 @@ class SplitTableSupersedeTests(unittest.TestCase):
             cancelled = log.read_text(encoding="utf-8").split() if log.exists() else []
             submitted = args_file.exists()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(sorted(cancelled), ["a" * 24, "f" * 24])
+        self.assertEqual(sorted(cancelled), ["1" * 24, "3" * 24, "a" * 24, "f" * 24])
         self.assertFalse(submitted)
         self.assertIn("PR #7 closed", summary)
 
@@ -133,6 +136,53 @@ class SplitTableSupersedeTests(unittest.TestCase):
         sf = SCALE_WF.read_text(encoding="utf-8")
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review, closed]", sf)
         self.assertIn("(!github.event.pull_request.draft || github.event.action == 'closed')", sf)
+
+    def test_split_table_queries_measure_label_and_scale_fixture_cancels_gha_prefixed_keys(self) -> None:
+        st = SPLIT_WF.read_text(encoding="utf-8")
+        self.assertIn("--state queued --label measure", st)
+        import yaml  # noqa: PLC0415
+
+        doc = yaml.safe_load(SCALE_WF.read_text(encoding="utf-8"))
+        sf_script = next(
+            step["run"] for step in doc["jobs"]["measure-fleet"]["steps"]
+            if step.get("name") == "Scale fixture on a fleet GUI Mac"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "cancels")
+            rows = [
+                {"id": "1" * 24, "step_key": "gha-ci-52421918352-1-scale-fixture-pr7-" + "b" * 40 + "-52421918352-1"},
+                {"id": "2" * 24, "step_key": "gha-ci-52421918353-1-scale-fixture-pr8-" + "b" * 40 + "-52421918353-1"},
+                {"id": "3" * 24, "step_key": "gha-ci-52421918354-1-scale-fixture-pr7-" + "a" * 40 + "-52421918354-1"},
+            ]
+            client = Path(d, "cmux-ci")
+            client.write_text(
+                "#!/usr/bin/env bash\n"
+                f"if [ \"$1\" = history ]; then echo '{json.dumps(rows)}'; exit 0; fi\n"
+                f"if [ \"$1\" = cancel ]; then echo \"$2\" >> \"{log}\"; exit 0; fi\n"
+                + self.DETACHING,
+                encoding="utf-8",
+            )
+            client.chmod(0o755)
+            summary = Path(d, "summary")
+            env = dict(
+                os.environ,
+                CMUX_CI_CLIENT=str(client),
+                RUNNER_TEMP=d,
+                RUNNER_NAME="test-runner",
+                GITHUB_REPOSITORY="manaflow-ai/cmux",
+                GITHUB_RUN_ID="42",
+                GITHUB_RUN_ATTEMPT="1",
+                GITHUB_STEP_SUMMARY=str(summary),
+                SHA="a" * 40,
+                PR_NUMBER="7",
+                PR_ACTION="closed",
+                WORKSPACES="1100",
+                SUPERSEDE="1",
+            )
+            proc = subprocess.run(["bash", "-c", sf_script], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            cancelled = log.read_text(encoding="utf-8").split() if log.exists() else []
+            self.assertEqual(sorted(cancelled), ["1" * 24, "3" * 24])
 
 
 if __name__ == "__main__":

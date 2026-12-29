@@ -38,12 +38,16 @@ function serializeTranscriptLook(tl: unknown): string {
   const obj = tl as { look?: unknown; tokens?: unknown };
   if (typeof obj.look === "string") {
     const tokens = obj.tokens && typeof obj.tokens === "object" ? (obj.tokens as Record<string, unknown>) : undefined;
-    const tokenPairs = tokens
-      ? Object.keys(tokens)
-          .sort()
-          .map((k) => `${k}=${String(tokens[k] ?? "")}`)
-          .join(",")
-      : "";
+    let tokenPairs = "";
+    if (tokens) {
+      const keys = Object.keys(tokens);
+      if (keys.length > 1) keys.sort();
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i]!;
+        if (i > 0) tokenPairs += ",";
+        tokenPairs += `${k}=${String(tokens[k] ?? "")}`;
+      }
+    }
     return `${obj.look}{${tokenPairs}}`;
   }
   try {
@@ -61,24 +65,7 @@ export const heightLook = (source: Pick<EstimateSource, "look" | "attachments" |
   let lookKey: string;
   if (look && typeof look === "object") {
     const d = look as Record<string, unknown>;
-    lookKey = [
-      d.font,
-      d.uiFont,
-      d.uiFamily,
-      d.proseFamily,
-      d.fontSize,
-      d.lineHeight,
-      d.codeFamily,
-      d.codeScale,
-      d.minimal,
-      d.replyFont,
-      d.replyFontSize,
-      d.promptFont,
-      d.promptFontSize,
-      serializeTranscriptLook(d.transcriptLook),
-    ]
-      .map((v) => String(v ?? ""))
-      .join("|");
+    lookKey = `${String(d.font ?? "")}|${String(d.uiFont ?? "")}|${String(d.uiFamily ?? "")}|${String(d.proseFamily ?? "")}|${String(d.fontSize ?? "")}|${String(d.lineHeight ?? "")}|${String(d.codeFamily ?? "")}|${String(d.codeScale ?? "")}|${String(d.minimal ?? "")}|${String(d.replyFont ?? "")}|${String(d.replyFontSize ?? "")}|${String(d.promptFont ?? "")}|${String(d.promptFontSize ?? "")}|${serializeTranscriptLook(d.transcriptLook)}`;
   } else {
     lookKey = String(look ?? "");
   }

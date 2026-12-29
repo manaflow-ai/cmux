@@ -1,7 +1,6 @@
 import CMUXAuthCore
 public import CmuxNextCompat
 import CmuxNextDaemon
-public import CmuxNextProcessEnvironment
 public import CmuxNextSettings
 public import Foundation
 

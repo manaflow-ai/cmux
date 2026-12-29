@@ -31,7 +31,7 @@ extension NSView {
             if fades, view.alphaValue == 0 { return }
         }
         guard fades else {
-            view.layer?.removeAnimation(forKey: "opacity")
+            if view.layer?.animation(forKey: "opacity") != nil { view.layer?.removeAnimation(forKey: "opacity") }
             if !shown { view.isHidden = true; onHidden?() }
             if shown, view.alphaValue != 1 { fadeOpacity(view, to: 1, fades: false) }
             return
@@ -63,7 +63,7 @@ extension NSView {
         let activeBounds = slot.layer.flatMap { $0.animation(forKey: "bounds") != nil ? (Motion.presentationValue($0, "bounds") as? NSValue)?.rectValue : nil }
         let activePosition = slot.layer.flatMap { $0.animation(forKey: "position") != nil ? (Motion.presentationValue($0, "position") as? NSValue)?.pointValue : nil }
         let before = slot.layer.flatMap { (Motion.presentationValue($0, "position") as? NSValue)?.pointValue }
-        if shown || !wasShown { slot.frame = frame }
+        if shown || !wasShown, slot.frame != frame { slot.frame = frame }
         let full = CGRect(origin: .zero, size: slot.frame.size)
         // The collapse leaves the layer's model narrow and shifted; compute resting geometry from
         // `slot.frame` so a same-frame mid-collapse interruption never captures the collapsed layer state.
@@ -82,13 +82,17 @@ extension NSView {
         }
         guard let layer = slot.layer else { return }
         guard fades else {
+            let hasBoundsAnim = layer.animation(forKey: "bounds") != nil
+            let hasPosAnim = layer.animation(forKey: "position") != nil
+            let needsGeometry = rest.map { layer.bounds != $0.0 || layer.position != $0.1 } ?? false
+            guard hasBoundsAnim || hasPosAnim || needsGeometry else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer.removeAnimation(forKey: "bounds")
-            layer.removeAnimation(forKey: "position")
+            if hasBoundsAnim { layer.removeAnimation(forKey: "bounds") }
+            if hasPosAnim { layer.removeAnimation(forKey: "position") }
             if let rest {
-                layer.bounds = rest.0
-                layer.position = rest.1
+                if layer.bounds != rest.0 { layer.bounds = rest.0 }
+                if layer.position != rest.1 { layer.position = rest.1 }
             }
             CATransaction.commit()
             return
@@ -155,9 +159,13 @@ extension NSView {
     /// only touch do not count. Returns the marks it cleared.
     @discardableResult
     func clearMarksMeetingIcons(keep: [NSView?], marks: [NSView?], fades: Bool) -> [NSView] {
-        var taken = keep.compactMap { $0 }.compactMap(drawnIconBox)
+        var taken: [CGRect] = []
+        taken.reserveCapacity(keep.count + marks.count)
+        for view in keep {
+            if let view, let box = drawnIconBox(view) { taken.append(box) }
+        }
         var cleared: [NSView] = []
-        for mark in marks.compactMap(\.self) {
+        for case let mark? in marks {
             guard let box = drawnIconBox(mark) else { continue }
             if taken.contains(where: { $0.intersects(box) }) {
                 fadeOpacity(mark, to: 0, fades: fades)

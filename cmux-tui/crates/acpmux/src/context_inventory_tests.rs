@@ -63,7 +63,7 @@ fn inventory_keeps_snapshot_and_does_not_sum_overlapping_details() {
     assert_eq!(got.overrides.project.as_deref(), Some("future text"));
     // ACP harnesses such as Codex can report aggregate usage without a breakdown.
     meta.context_breakdown = None;
-    meta.usage = Some(json!({"used":42,"size":200000}));
+    meta.usage = Some(json!({"used":42,"size":200000}).into());
     let usage = inventory(&meta, &cfg);
     assert_eq!(usage.provider_total_tokens, Some(42));
     assert_eq!(usage.total_tokens, 42);

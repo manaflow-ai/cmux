@@ -334,6 +334,7 @@ impl Watch {
 
     /// Turns the watch on (fresh: no earlier events) with its tail file at `file`, or off.
     pub fn set(&self, enable: bool, file: Option<PathBuf>) -> Value {
+        ensure_store_log_pass_hook();
         let mut guard = self.inner.lock_or_recover();
         if enable {
             if guard.is_none() {
@@ -1017,43 +1018,12 @@ pub fn request_done(started: Option<Instant>, method: &str, origin: crate::conn_
     }
 }
 
-/// One pass over a chat's log: made only while on, reported to [`Watch::log_read`] when it is
-/// dropped, so every early return of a scan reports it too.
-pub struct LogPass {
-    started: Instant,
-    chat: String,
-    whole: bool,
-    records: u64,
-    bytes: u64,
-}
+pub use acpmux_store::perf_watch::LogPass;
 
-impl LogPass {
-    /// A pass over `chat`'s log; `whole` when it reads from the first record.
-    #[inline]
-    pub fn start(chat: &str, whole: bool) -> Option<Self> {
-        on().then(|| Self {
-            started: Instant::now(),
-            chat: chat.to_owned(),
-            whole,
-            records: 0,
-            bytes: 0,
-        })
-    }
-
-    /// One line of `len` bytes read.
-    #[inline]
-    pub fn line(pass: &mut Option<Self>, len: usize) {
-        if let Some(pass) = pass {
-            pass.records += 1;
-            pass.bytes += len as u64;
-        }
-    }
-}
-
-impl Drop for LogPass {
-    fn drop(&mut self) {
-        GLOBAL.log_read(&self.chat, self.records, self.bytes, self.whole, self.started.elapsed());
-    }
+fn ensure_store_log_pass_hook() {
+    acpmux_store::perf_watch::register_log_pass_hook(on, |chat, records, bytes, whole, elapsed| {
+        GLOBAL.log_read(chat, records, bytes, whole, elapsed);
+    });
 }
 
 /// `_acpmux/perf`: `{op: "on"|"off"|"status"|"read"|"snapshot"|"report"|"budgets"|"frames"|"tally", ...}`.

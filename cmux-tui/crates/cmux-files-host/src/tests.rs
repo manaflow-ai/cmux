@@ -67,3 +67,29 @@ fn staging_root_is_shared_by_every_build() {
     assert!(requirement().contains("\"com.cmuxterm.files.dev\""));
     assert!(requirement().contains("\"7WLXT3NR37\""));
 }
+
+#[test]
+fn same_bytes_handles_multi_chunk_equal_diff_and_size_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.bin");
+    let b = dir.path().join("b.bin");
+    let c = dir.path().join("c.bin");
+    let mut payload = vec![0x5Au8; 40_000];
+    std::fs::write(&a, &payload).unwrap();
+    std::fs::write(&b, &payload).unwrap();
+    assert!(same_bytes(&a, &a));
+    assert!(same_bytes(&a, &b));
+
+    // Single differing byte in the final chunk past 32 KiB.
+    payload[39_999] ^= 1;
+    std::fs::write(&c, &payload).unwrap();
+    assert!(!same_bytes(&a, &c));
+
+    // Size mismatch.
+    std::fs::write(&c, &payload[..100]).unwrap();
+    assert!(!same_bytes(&a, &c));
+
+    // Directory / missing path.
+    assert!(!same_bytes(&a, dir.path()));
+    assert!(!same_bytes(&a, &dir.path().join("missing")));
+}

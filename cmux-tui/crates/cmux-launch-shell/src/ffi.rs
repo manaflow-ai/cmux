@@ -4,8 +4,10 @@
 use std::ffi::{CStr, c_char};
 use std::path::Path;
 
-use crate::plan::{prior_state, saved_windows};
-use crate::{Appearance, Display, Frame, InputKind, Now, Reason, input_disposition, plan};
+use crate::plan::{front_saved_window, plan_front, prior_state};
+use crate::{Appearance, Display, Frame, InputKind, Now, Reason, input_disposition};
+
+const STACK_DISPLAYS: usize = 8;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -94,8 +96,37 @@ fn copy_c(dst: &mut [c_char], s: &str) -> bool {
     for (d, b) in dst.iter_mut().zip(s.bytes()) {
         *d = b as c_char;
     }
-    dst[s.len()] = 0;
+    if let Some(nul) = dst.get_mut(s.len()) {
+        *nul = 0;
+    }
     true
+}
+
+pub(crate) unsafe fn with_displays<R>(
+    displays: *const CmuxLaunchShellDisplay,
+    count: usize,
+    f: impl FnOnce(&[Display]) -> R,
+) -> R {
+    if displays.is_null() || count == 0 {
+        return f(&[]);
+    }
+    // SAFETY: caller guarantees `displays` is valid for `count` reads.
+    let raw = unsafe { std::slice::from_raw_parts(displays, count) };
+    let to_display = |d: &CmuxLaunchShellDisplay| Display {
+        frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
+        scale: d.scale,
+    };
+    if count <= STACK_DISPLAYS {
+        let mut stack =
+            [Display { frame: Frame { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, scale: 0.0 };
+                STACK_DISPLAYS];
+        for (dst, src) in stack.iter_mut().zip(raw.iter()) {
+            *dst = to_display(src);
+        }
+        return f(stack.get(..count).unwrap_or(&[]));
+    }
+    let heap: Vec<Display> = raw.iter().map(to_display).collect();
+    f(&heap)
 }
 
 /// Fills `out` with stage 0's plan from the launch record at `record_path` and the image store
@@ -133,17 +164,6 @@ pub unsafe extern "C" fn cmux_launch_shell_plan(
     ) else {
         return false;
     };
-    let displays: Vec<Display> = if now.displays.is_null() || now.display_count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(now.displays, now.display_count) }
-            .iter()
-            .map(|d| Display {
-                frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
-                scale: d.scale,
-            })
-            .collect()
-    };
     // One small file read, the same reader the launch snapshot's check uses.
     let registry_id =
         match (unsafe { c_str(now.app_support) }, unsafe { c_str(now.daemon_session) }) {
@@ -152,13 +172,13 @@ pub unsafe extern "C" fn cmux_launch_shell_plan(
             }
             _ => None,
         };
-    let now = Now {
-        build,
-        appearance: Appearance::from_u8(now.appearance),
-        displays: &displays,
-        registry_id: registry_id.as_deref(),
-    };
-    fill(o, record_path, image_dir, support_dir, &now);
+    let appearance = Appearance::from_u8(now.appearance);
+    unsafe {
+        with_displays(now.displays, now.display_count, |displays| {
+            let now = Now { build, appearance, displays, registry_id: registry_id.as_deref() };
+            fill(o, record_path, image_dir, support_dir, &now);
+        });
+    }
     true
 }
 
@@ -169,9 +189,9 @@ fn fill(
     support_dir: &str,
     now: &Now<'_>,
 ) {
-    let windows = cmux_launch_record::LaunchRecord::read(record_path).map(|r| saved_windows(&r));
-    let prior = windows.is_none() && prior_state(Path::new(support_dir));
-    let plan = plan(windows.as_deref(), prior, Path::new(image_dir), now);
+    let front = cmux_launch_record::LaunchRecord::read(record_path).map(|r| front_saved_window(&r));
+    let prior = front.is_none() && prior_state(Path::new(support_dir));
+    let plan = plan_front(front, prior, Path::new(image_dir), now);
     if let Some(w) = &plan.window {
         if !copy_c(&mut o.window_id, &w.id) {
             return;
@@ -185,7 +205,9 @@ fn fill(
     if let Some(path) = &plan.image
         && !path.to_str().is_some_and(|p| copy_c(&mut o.image_path, p))
     {
-        o.image_path[0] = 0;
+        if let Some(first) = o.image_path.first_mut() {
+            *first = 0;
+        }
         reason = Reason::ImageUnreadable;
     }
     o.reason = reason as u8;
@@ -232,12 +254,25 @@ impl From<Frame> for CmuxLaunchShellRect {
     }
 }
 
-fn screens(visible: *const CmuxLaunchShellRect, count: usize) -> Vec<Frame> {
+unsafe fn with_screens<R>(
+    visible: *const CmuxLaunchShellRect,
+    count: usize,
+    f: impl FnOnce(&[Frame]) -> R,
+) -> R {
     if visible.is_null() || count == 0 {
-        return Vec::new();
+        return f(&[]);
     }
     // SAFETY: the caller passes `count` rects at `visible`.
-    unsafe { std::slice::from_raw_parts(visible, count) }.iter().map(|r| Frame::from(*r)).collect()
+    let raw = unsafe { std::slice::from_raw_parts(visible, count) };
+    if count <= STACK_DISPLAYS {
+        let mut stack = [Frame { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }; STACK_DISPLAYS];
+        for (dst, src) in stack.iter_mut().zip(raw.iter()) {
+            *dst = Frame::from(*src);
+        }
+        return f(stack.get(..count).unwrap_or(&[]));
+    }
+    let heap: Vec<Frame> = raw.iter().map(|r| Frame::from(*r)).collect();
+    f(&heap)
 }
 
 /// `crate::placement::restored_frame`: `visible` is each display's visible frame, main first;
@@ -254,8 +289,12 @@ pub unsafe extern "C" fn cmux_launch_shell_restored_frame(
     display_gone: bool,
 ) -> CmuxLaunchShellRect {
     let saved = usize::try_from(saved).ok();
-    crate::placement::restored_frame(&frame.into(), &screens(visible, count), saved, display_gone)
-        .into()
+    let frame = frame.into();
+    unsafe {
+        with_screens(visible, count, |screens| {
+            crate::placement::restored_frame(&frame, screens, saved, display_gone).into()
+        })
+    }
 }
 
 /// `crate::placement::keeps_shown_frame`: a launch window already on screen at `shown` stays
@@ -270,7 +309,13 @@ pub unsafe extern "C" fn cmux_launch_shell_keeps_shown_frame(
     visible: *const CmuxLaunchShellRect,
     count: usize,
 ) -> bool {
-    crate::placement::keeps_shown_frame(&shown.into(), &target.into(), &screens(visible, count))
+    let shown = shown.into();
+    let target = target.into();
+    unsafe {
+        with_screens(visible, count, |screens| {
+            crate::placement::keeps_shown_frame(&shown, &target, screens)
+        })
+    }
 }
 
 /// `crate::placement::can_grab_title_bar`: the title bar of `frame` shows enough of itself on

@@ -71,7 +71,16 @@ const STATES = {
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
-const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value : undefined);
+const text = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  if (first > 32 && first < 127) return value;
+  const last = value.charCodeAt(len - 1);
+  if (last > 32 && last < 127) return value;
+  return value.trim() ? value : undefined;
+};
 const count = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const has = (value: Record<string, unknown>, key: string): boolean => Object.hasOwn(value, key);
@@ -85,71 +94,122 @@ export function workflowFromWire(value: unknown): WorkflowSummary | undefined {
   if (!id || !title || !state || !STATES.workflow.has(state as WorkflowSummary["state"])) return undefined;
   // A partial event must not make the UI claim it knows phases or agent totals.
   if (!Array.isArray(raw.phases) || !Array.isArray(raw.agents)) return undefined;
-  if (raw.phases.length === 0 || raw.agents.length === 0) return undefined;
+  const rawPhases = raw.phases;
+  const rawAgents = raw.agents;
+  if (rawPhases.length === 0 || rawAgents.length === 0) return undefined;
   const agents: WorkflowAgent[] = [];
   const agentIds = new Set<string>();
-  for (const entry of raw.agents) {
-    const agent = record(entry);
-    const agentId = text(agent?.id);
-    const name = text(agent?.name);
-    const agentState = text(agent?.state);
-    if (!agent || !agentId || !name || !agentState || !STATES.agent.has(agentState as WorkflowAgent["state"]))
-      return undefined;
+  for (let i = 0; i < rawAgents.length; i += 1) {
+    const agent = record(rawAgents[i]);
+    if (!agent) return undefined;
+    const agentId = text(agent.id);
+    const name = text(agent.name);
+    const agentState = text(agent.state);
+    if (!agentId || !name || !agentState || !STATES.agent.has(agentState as WorkflowAgent["state"])) return undefined;
     if (agentIds.has(agentId)) return undefined;
-    if (has(agent, "doing") && text(agent.doing) === undefined) return undefined;
-    if (has(agent, "effort") && text(agent.effort) === undefined) return undefined;
-    if (has(agent, "tokens") && count(agent.tokens) === undefined) return undefined;
-    if (has(agent, "transcriptRowId") && text(agent.transcriptRowId) === undefined) return undefined;
+    const doingRaw = agent.doing;
+    let doing: string | undefined;
+    if (doingRaw !== undefined) {
+      doing = text(doingRaw);
+      if (doing === undefined) return undefined;
+    } else if (has(agent, "doing")) {
+      return undefined;
+    }
+    const effortRaw = agent.effort;
+    let effort: string | undefined;
+    if (effortRaw !== undefined) {
+      effort = text(effortRaw);
+      if (effort === undefined) return undefined;
+    } else if (has(agent, "effort")) {
+      return undefined;
+    }
+    const tokensRaw = agent.tokens;
+    let tokens: number | undefined;
+    if (tokensRaw !== undefined) {
+      tokens = count(tokensRaw);
+      if (tokens === undefined) return undefined;
+    } else if (has(agent, "tokens")) {
+      return undefined;
+    }
+    const rowIdRaw = agent.transcriptRowId;
+    let transcriptRowId: string | undefined;
+    if (rowIdRaw !== undefined) {
+      transcriptRowId = text(rowIdRaw);
+      if (transcriptRowId === undefined) return undefined;
+    } else if (has(agent, "transcriptRowId")) {
+      return undefined;
+    }
     agentIds.add(agentId);
-    agents.push({
-      id: agentId,
-      name,
-      state: agentState as WorkflowAgent["state"],
-      ...(text(agent.doing) ? { doing: text(agent.doing) } : {}),
-      ...(text(agent.effort) ? { effort: text(agent.effort) } : {}),
-      ...(count(agent.tokens) !== undefined ? { tokens: count(agent.tokens) } : {}),
-      ...(text(agent.transcriptRowId) ? { transcriptRowId: text(agent.transcriptRowId) } : {}),
-    });
+    const item: WorkflowAgent = { id: agentId, name, state: agentState as WorkflowAgent["state"] };
+    if (doing !== undefined) item.doing = doing;
+    if (effort !== undefined) item.effort = effort;
+    if (tokens !== undefined) item.tokens = tokens;
+    if (transcriptRowId !== undefined) item.transcriptRowId = transcriptRowId;
+    agents.push(item);
   }
   const phases: WorkflowPhase[] = [];
   const phaseIds = new Set<string>();
   const phaseAgentIds = new Set<string>();
-  for (const entry of raw.phases) {
-    const phase = record(entry);
-    const phaseId = text(phase?.id);
-    const name = text(phase?.name);
-    const phaseState = text(phase?.state);
-    if (!phase || !phaseId || !name || !phaseState || !STATES.phase.has(phaseState as WorkflowPhase["state"]))
-      return undefined;
-    if (phaseIds.has(phaseId) || !Array.isArray(phase.agentIds)) return undefined;
-    const ids = phase.agentIds.map((id) => text(id));
-    if (ids.some((id) => id === undefined) || new Set(ids).size !== ids.length || ids.some((id) => !agentIds.has(id!)))
-      return undefined;
-    if (ids.some((id) => phaseAgentIds.has(id!))) return undefined;
-    for (const id of ids) phaseAgentIds.add(id!);
+  const rawPhaseField = raw.phase;
+  const phase = rawPhaseField !== undefined ? text(rawPhaseField) : undefined;
+  if (rawPhaseField !== undefined ? !phase : has(raw, "phase")) return undefined;
+  let activePhaseAgentIds: string[] | undefined;
+  for (let i = 0; i < rawPhases.length; i += 1) {
+    const entry = record(rawPhases[i]);
+    if (!entry) return undefined;
+    const phaseId = text(entry.id);
+    const name = text(entry.name);
+    const phaseState = text(entry.state);
+    if (!phaseId || !name || !phaseState || !STATES.phase.has(phaseState as WorkflowPhase["state"])) return undefined;
+    const rawAgentIds = entry.agentIds;
+    if (phaseIds.has(phaseId) || !Array.isArray(rawAgentIds)) return undefined;
+    const ids: string[] = [];
+    for (let j = 0; j < rawAgentIds.length; j += 1) {
+      const aid = text(rawAgentIds[j]);
+      if (aid === undefined || !agentIds.has(aid) || phaseAgentIds.has(aid)) return undefined;
+      phaseAgentIds.add(aid);
+      ids.push(aid);
+    }
     phaseIds.add(phaseId);
-    phases.push({ id: phaseId, name, state: phaseState as WorkflowPhase["state"], agentIds: ids as string[] });
+    if (phase === phaseId) activePhaseAgentIds = ids;
+    phases.push({ id: phaseId, name, state: phaseState as WorkflowPhase["state"], agentIds: ids });
   }
   if (phaseAgentIds.size !== agentIds.size) return undefined;
-  const phase = text(raw.phase);
-  if (has(raw, "phase") && (!phase || !phaseIds.has(phase))) return undefined;
-  if (has(raw, "elapsedMs") && count(raw.elapsedMs) === undefined) return undefined;
-  if (has(raw, "tokens") && count(raw.tokens) === undefined) return undefined;
-  if (has(raw, "large") && typeof raw.large !== "boolean") return undefined;
-  const selectedAgentId = text(raw.selectedAgentId);
-  if (has(raw, "selectedAgentId") && (!selectedAgentId || !agentIds.has(selectedAgentId))) return undefined;
-  if (selectedAgentId && phase && !phases.find((entry) => entry.id === phase)?.agentIds.includes(selectedAgentId))
+  if (phase && activePhaseAgentIds === undefined) return undefined;
+  const elapsedRaw = raw.elapsedMs;
+  let elapsedMs: number | undefined;
+  if (elapsedRaw !== undefined) {
+    elapsedMs = count(elapsedRaw);
+    if (elapsedMs === undefined) return undefined;
+  } else if (has(raw, "elapsedMs")) {
     return undefined;
-  return {
+  }
+  const rawTokens = raw.tokens;
+  let tokens: number | undefined;
+  if (rawTokens !== undefined) {
+    tokens = count(rawTokens);
+    if (tokens === undefined) return undefined;
+  } else if (has(raw, "tokens")) {
+    return undefined;
+  }
+  const rawLarge = raw.large;
+  if (rawLarge !== undefined ? typeof rawLarge !== "boolean" : has(raw, "large")) return undefined;
+  const rawSelected = raw.selectedAgentId;
+  const selectedAgentId = rawSelected !== undefined ? text(rawSelected) : undefined;
+  if (rawSelected !== undefined ? !selectedAgentId || !agentIds.has(selectedAgentId) : has(raw, "selectedAgentId"))
+    return undefined;
+  if (selectedAgentId && activePhaseAgentIds && !activePhaseAgentIds.includes(selectedAgentId)) return undefined;
+  const out: WorkflowSummary = {
     id,
     title,
     state: state as WorkflowSummary["state"],
-    ...(phase ? { phase } : {}),
     phases,
     agents,
-    ...(count(raw.elapsedMs) !== undefined ? { elapsedMs: count(raw.elapsedMs) } : {}),
-    ...(count(raw.tokens) !== undefined ? { tokens: count(raw.tokens) } : {}),
-    ...(raw.large === true ? { large: true } : {}),
-    ...(selectedAgentId ? { selectedAgentId } : {}),
   };
+  if (phase) out.phase = phase;
+  if (elapsedMs !== undefined) out.elapsedMs = elapsedMs;
+  if (tokens !== undefined) out.tokens = tokens;
+  if (rawLarge === true) out.large = true;
+  if (selectedAgentId) out.selectedAgentId = selectedAgentId;
+  return out;
 }

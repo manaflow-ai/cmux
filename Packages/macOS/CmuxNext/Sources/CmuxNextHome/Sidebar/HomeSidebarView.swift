@@ -472,7 +472,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         // text 2.75 pt above the buttons' centre line). In the avatar-only list it waits closed at
         // zero width (alpha 0), so ⌘F and type-to-search still reach it and open it over the band,
         // and the band stays the window's drag area.
-        let fieldHeight = list.searchField.font.map { ceil(NSLayoutManager().defaultLineHeight(for: $0)) } ?? 22
+        let fieldHeight = list.searchField.font.map { ceil(Typography.defaultLineHeight(for: $0)) } ?? 22
         if compactClosed {
             list.searchField.frame = CGRect(x: h.search.minX, y: h.search.midY - fieldHeight / 2, width: 0, height: fieldHeight)
             list.searchField.alphaValue = 0

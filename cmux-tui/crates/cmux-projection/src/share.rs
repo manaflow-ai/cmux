@@ -269,17 +269,17 @@ fn glob(pattern: &str, text: &str) -> bool {
         match pattern.get(p) {
             Some(b'*') => {
                 star = Some((p, t));
-                p += 1;
+                p = p.saturating_add(1);
             }
             Some(&c) if c == b'?' || text.get(t) == Some(&c) => {
-                p += 1;
-                t += 1;
+                p = p.saturating_add(1);
+                t = t.saturating_add(1);
             }
             _ => match star {
                 Some((at, from)) => {
-                    p = at + 1;
-                    t = from + 1;
-                    star = Some((at, from + 1));
+                    p = at.saturating_add(1);
+                    t = from.saturating_add(1);
+                    star = Some((at, from.saturating_add(1)));
                 }
                 None => return false,
             },
@@ -326,7 +326,7 @@ pub fn list(policy: &Policy, typed: &str) -> Result<Shared, Refusal> {
             let Some(name) = name.to_str() else { continue };
             let path = dir.join(name);
             if policy.denied(&path).is_some() {
-                hidden += 1;
+                hidden = hidden.saturating_add(1);
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
@@ -431,9 +431,9 @@ fn read_at(file: &std::fs::File, offset: u64, len: u64) -> Part {
     let mut done = 0;
     while done < bytes.len() {
         let Some(rest) = bytes.get_mut(done..) else { break };
-        match file.read_at(rest, offset + done as u64) {
+        match file.read_at(rest, offset.saturating_add(done as u64)) {
             Ok(0) => break,
-            Ok(read) => done += read,
+            Ok(read) => done = done.saturating_add(read),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Part::status(wire::FAILED),
         }
@@ -495,11 +495,12 @@ impl Allow {
         };
         self.0.iter().any(|&(block, bits)| match (block, peer) {
             (IpAddr::V4(block), IpAddr::V4(peer)) => {
-                let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+                let mask = u32::MAX.checked_shl(32u32.saturating_sub(u32::from(bits))).unwrap_or(0);
                 u32::from(block) & mask == u32::from(peer) & mask
             }
             (IpAddr::V6(block), IpAddr::V6(peer)) => {
-                let mask = u128::MAX.checked_shl(128 - u32::from(bits)).unwrap_or(0);
+                let mask =
+                    u128::MAX.checked_shl(128u32.saturating_sub(u32::from(bits))).unwrap_or(0);
                 u128::from(block) & mask == u128::from(peer) & mask
             }
             _ => false,
@@ -808,7 +809,7 @@ pub fn mount(
                         }
                         Err(error) => {
                             eprintln!("cmux-projection share-mount: {from}: {error}");
-                            wait = (wait * 2).min(REDIAL_MAX);
+                            wait = wait.saturating_mul(2).min(REDIAL_MAX);
                         }
                     }
                 }

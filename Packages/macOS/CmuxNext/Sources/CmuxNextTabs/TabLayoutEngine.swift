@@ -24,15 +24,28 @@ public struct TabLayoutEngine {
         if let fullWidthTab, items.contains(where: { $0.id == fullWidthTab && !$0.isGroupChip }) {
             return fullWidthLayout(items: items, tab: fullWidthTab, available: available)
         }
-        let pinnedCount = items.count(where: \.isPinned)
-        let unpinned = items.filter { !$0.isPinned }
-        // Chips and collapsed members have their own widths; the rest share.
-        let flexible = unpinned.filter { $0.fixedWidth == nil && !$0.isCollapsed }
-        let fixedTotal = unpinned.reduce(CGFloat(0)) { $0 + ($1.isCollapsed ? 0 : ($1.fixedWidth ?? 0)) }
-        let gap = (pinnedCount > 0 && !unpinned.isEmpty) ? metrics.pinnedGroupGap : 0
+        var pinnedCount = 0
+        var unpinnedCount = 0
+        var flexibleCount = 0
+        var fixedTotal: CGFloat = 0
+        for item in items {
+            if item.isPinned {
+                pinnedCount += 1
+            } else {
+                unpinnedCount += 1
+                if !item.isCollapsed {
+                    if let fixed = item.fixedWidth {
+                        fixedTotal += fixed
+                    } else {
+                        flexibleCount += 1
+                    }
+                }
+            }
+        }
+        let gap = (pinnedCount > 0 && unpinnedCount > 0) ? metrics.pinnedGroupGap : 0
         // One reserved total, as `resized` subtracts it, so both give the same share to the last bit.
         let reserved = CGFloat(pinnedCount) * metrics.pinnedTabWidth + gap + fixedTotal
-        let share = rowShare(count: flexible.count, available: max(0, available - reserved), style: style, metrics: metrics)
+        let share = rowShare(count: flexibleCount, available: max(0, available - reserved), style: style, metrics: metrics)
 
         var slots: [TabLayoutSlot] = []
         slots.reserveCapacity(items.count)
@@ -68,10 +81,10 @@ public struct TabLayoutEngine {
         return TabLayoutResult(
             slots: slots,
             contentWidth: x,
-            standardWidth: share.standardWidth(count: flexible.count),
+            standardWidth: share.standardWidth(count: flexibleCount),
             availableWidth: available,
             share: share,
-            flexibleCount: flexible.count,
+            flexibleCount: flexibleCount,
             reservedWidth: reserved
         )
     }

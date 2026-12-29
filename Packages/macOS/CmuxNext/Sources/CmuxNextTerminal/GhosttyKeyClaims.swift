@@ -63,7 +63,41 @@ struct GhosttyKeyClaims {
     /// Sequences (`a>b`) and `catch_all` are left out: one key-down is never
     /// their whole trigger.
     nonisolated static func unbindTriggers(in text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline).compactMap { raw in
+        var copy = text
+        let fast: [String]? = copy.withUTF8 { buf in
+            if GhosttyConfigLineScanner.hasNonASCIINewline(buf) { return nil }
+            let count = buf.count
+            var triggers: [String] = []
+            var i = 0
+            while i < count {
+                while i < count, GhosttyConfigLineScanner.isASCIINewline(buf[i]) { i += 1 }
+                if i >= count { break }
+                let lineStart = i
+                while i < count, !GhosttyConfigLineScanner.isASCIINewline(buf[i]) { i += 1 }
+                let lineEnd = i
+                guard let (lo, hi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lineStart, hi: lineEnd) else { return nil }
+                guard hi - lo >= 15, buf[lo] == 0x6B else { continue } // 'k' ("keybind=...=unbind")
+                guard let eq = GhosttyConfigLineScanner.findByte(buf, lo: lo, hi: hi, byte: 0x3D) else { continue }
+                guard let (kLo, kHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lo, hi: eq) else { return nil }
+                guard GhosttyConfigLineScanner.equals(buf, lo: kLo, hi: kHi, "keybind") else { continue }
+                guard let (rawVLo, rawVHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: eq + 1, hi: hi) else { return nil }
+                var vLo = rawVLo, vHi = rawVHi
+                if vHi - vLo >= 2, buf[vLo] == 0x22, buf[vHi - 1] == 0x22 { vLo += 1; vHi -= 1 }
+                var lastEq = vHi - 1
+                while lastEq >= vLo, buf[lastEq] != 0x3D { lastEq -= 1 }
+                guard lastEq >= vLo else { continue }
+                guard let (aLo, aHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lastEq + 1, hi: vHi) else { return nil }
+                guard GhosttyConfigLineScanner.equals(buf, lo: aLo, hi: aHi, "unbind") else { continue }
+                guard let (tLo, tHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: vLo, hi: lastEq) else { return nil }
+                guard tLo < tHi else { continue }
+                if GhosttyConfigLineScanner.findByte(buf, lo: tLo, hi: tHi, byte: 0x3E) != nil { continue } // '>'
+                let trigger = GhosttyConfigLineScanner.decode(buf, lo: tLo, hi: tHi)
+                if !trigger.contains("catch_all") { triggers.append(trigger) }
+            }
+            return triggers
+        }
+        if let fast { return fast }
+        return text.split(whereSeparator: \.isNewline).compactMap { raw in
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix("keybind"), let equals = line.firstIndex(of: "=") else { return nil }
             guard line[line.startIndex..<equals].trimmingCharacters(in: .whitespaces) == "keybind" else { return nil }

@@ -46,3 +46,33 @@ fn a_big_line_holds_little_more_than_its_length() {
         line.len()
     );
 }
+
+/// `min_json_bytes_within` is always a valid lower bound and `json_bytes_within` matches
+/// `to_line().len()` across every message shape, including escapes and floats.
+#[test]
+fn line_within_matches_to_line_across_escapes_floats_and_errors() {
+    let cases = [
+        Message::request(
+            1,
+            "session/prompt",
+            json!({"text": "line1\n\"quoted\"\\\t\x01", "pi": 3.5}),
+        ),
+        Message::notification("session/update", json!({"arr": [true, false, null, -42, 0]})),
+        Message::ok(json!("req-1"), json!({"nested": {"a": "b"}})),
+        Message::Response { id: json!(2), result: None, error: None },
+        Message::err(json!(3), RpcError::new(-32000, "err \"msg\"\n").with_data(json!({"k": 1}))),
+        Message::err(json!(4), RpcError::new(-32601, "bare")),
+    ];
+    for msg in cases {
+        let line = msg.to_line();
+        assert_eq!(msg.line_within(line.len()).as_deref(), Some(line.as_str()));
+        assert_eq!(msg.line_within(line.len().saturating_sub(1)), None);
+        if let Some(params) = msg.params() {
+            let exact = crate::json_bytes::json_bytes(params);
+            assert_eq!(crate::json_bytes::json_bytes_within(params, exact), Some(exact));
+            assert_eq!(crate::json_bytes::json_bytes_within(params, exact.saturating_sub(1)), None);
+            let lb = crate::json_bytes::min_json_bytes_within(params, exact).unwrap();
+            assert!(lb <= exact);
+        }
+    }
+}

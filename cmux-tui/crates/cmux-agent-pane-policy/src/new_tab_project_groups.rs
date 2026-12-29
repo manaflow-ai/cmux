@@ -144,8 +144,11 @@ pub fn freeze(rows: &mut [Value], current: Option<&str>) {
         let cwd = text(row, "cwd");
         let group = field(row, "displayGroup");
         let group_key = if group.is_object() {
-            seeds.entry(text(group, "key").to_owned()).or_insert_with(|| group.clone());
-            text(group, "key").to_owned()
+            let gkey = text(group, "key");
+            if !seeds.contains_key(gkey) {
+                seeds.insert(gkey.to_owned(), group.clone());
+            }
+            gkey.to_owned()
         } else if field(row, "repo").is_object() {
             key(field(row, "repo"))
         } else {
@@ -153,8 +156,9 @@ pub fn freeze(rows: &mut [Value], current: Option<&str>) {
             if guessed.contains(&named) { named } else { cwd.to_owned() }
         };
         let position = *indexes.entry(group_key.clone()).or_insert_with(|| {
+            let idx = groups.len();
             groups.push((group_key, Vec::new()));
-            groups.len() - 1
+            idx
         });
         if let Some((_, members)) = groups.get_mut(position) {
             members.push(index);

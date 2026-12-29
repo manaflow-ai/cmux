@@ -65,14 +65,13 @@ export function useResume(
   const resume = actions?.resumeAgent;
   if (!agent || !resume || !canResume(agent, actions?.retryCapabilities)) {
     const note = agent && runs.shown(agent.id, version ?? resumeVersion(agent))?.key;
-    return { offered: false, busy: false, ...(note && { note: <ResumeNote note={note} /> }) };
+    return note ? { offered: false, busy: false, note: <ResumeNote note={note} /> } : { offered: false, busy: false };
   }
   const key = version ?? resumeVersion(agent);
   const shown = runs.shown(agent.id, key);
-  return {
-    offered: true,
-    busy: Boolean(shown?.busy),
-    button: <ResumeButton busy={Boolean(shown?.busy)} onResume={() => runs.run(agent, key, resume)} />,
-    ...(shown?.key && { note: <ResumeNote note={shown.key} /> }),
-  };
+  const busy = Boolean(shown?.busy);
+  const button = <ResumeButton busy={busy} onResume={() => runs.run(agent, key, resume)} />;
+  return shown?.key
+    ? { offered: true, busy, button, note: <ResumeNote note={shown.key} /> }
+    : { offered: true, busy, button };
 }

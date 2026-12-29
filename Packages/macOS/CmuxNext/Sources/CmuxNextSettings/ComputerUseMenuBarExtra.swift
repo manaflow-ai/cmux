@@ -13,8 +13,21 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     private let floatingPreview: () -> MenuBarExtra.FloatingPreview?
     /// The menu bar extra's command target: its rows run the same commands as the main item's Computer Use rows.
     private let commands: MenuBarCommandTarget
+    private struct SymbolKey: Hashable {
+        let name: String
+        let pointSize: CGFloat
+        let label: String
+    }
+    private static let symbolCacheLimit = 32
     private var item: NSStatusItem?
     private weak var openMenu: NSMenu?
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    var resolveSymbol: @MainActor (String, CGFloat, String) -> NSImage? = { name, pointSize, label in
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular, scale: .medium)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(config)
+        image?.isTemplate = true
+        return image
+    }
 
     init(registry: ActionRegistry, icon: NSImage, host: any MenuBarExtraHost, commands: MenuBarCommandTarget,
          floatingPreview: @escaping () -> MenuBarExtra.FloatingPreview?) {
@@ -76,12 +89,12 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
 
         if let focusCU = registry.makeMenuItem(for: "computerUseFocus") {
             focusCU.title = String(localized: "menuBar.computerUse.focusTarget", defaultValue: "Focus Computer Use", bundle: .localizedModule)
-            focusCU.image = Self.symbol("eye", label: focusCU.title)
+            focusCU.image = symbol("eye", label: focusCU.title)
             menu.addItem(focusCU)
         }
         let focusCmuxTitle = String(localized: "menuBar.computerUse.focusCmux", defaultValue: "Focus cmux", bundle: .localizedModule)
         let focusCmux = commands.item(.focusCmux, title: focusCmuxTitle)
-        focusCmux.image = Self.symbol("macwindow", label: focusCmuxTitle)
+        focusCmux.image = symbol("macwindow", label: focusCmuxTitle)
         menu.addItem(focusCmux)
 
         if !sessions.isEmpty {
@@ -93,19 +106,19 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
                     : line
                 let info = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 info.isEnabled = false
-                info.image = Self.symbol(session.stopped ? "stop.circle" : (session.acting ? "cursorarrow.motionlines" : "cursorarrow"), label: title)
+                info.image = symbol(session.stopped ? "stop.circle" : (session.acting ? "cursorarrow.motionlines" : "cursorarrow"), label: title)
                 menu.addItem(info)
 
                 if session.stopped {
                     let resumeTitle = String(localized: "menuBar.computerUse.resume", defaultValue: "Resume", bundle: .localizedModule)
                     let row = commands.item(.computerUseResume(session.id), title: resumeTitle)
-                    row.image = Self.symbol("play.circle", label: resumeTitle)
+                    row.image = symbol("play.circle", label: resumeTitle)
                     row.indentationLevel = 1
                     menu.addItem(row)
                 } else if let stopRow = registry.makeArgumentMenuItem(
                     for: "computerUseStop", arguments: ["session": .string(session.id)],
                     title: String(localized: "menuBar.computerUse.stop", defaultValue: "Stop", bundle: .localizedModule)) {
-                    stopRow.image = Self.symbol("stop.circle", label: stopRow.title)
+                    stopRow.image = symbol("stop.circle", label: stopRow.title)
                     stopRow.keyEquivalent = ""
                     stopRow.indentationLevel = 1
                     menu.addItem(stopRow)
@@ -113,14 +126,14 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
 
                 let cursorTitle = String(localized: "menuBar.computerUse.showCursor", defaultValue: "Show Cursor", bundle: .localizedModule)
                 let cursorRow = commands.item(.computerUseShowCursor(session.id), title: cursorTitle)
-                cursorRow.image = Self.symbol("scope", label: cursorTitle)
+                cursorRow.image = symbol("scope", label: cursorTitle)
                 cursorRow.indentationLevel = 1
                 menu.addItem(cursorRow)
 
                 if let showWin = registry.makeArgumentMenuItem(
                     for: "computerUseFocus", arguments: ["session": .string(session.id)],
                     title: String(localized: "menuBar.computerUse.showWindow", defaultValue: "Show Window", bundle: .localizedModule)) {
-                    showWin.image = Self.symbol("macwindow", label: showWin.title)
+                    showWin.image = symbol("macwindow", label: showWin.title)
                     showWin.keyEquivalent = ""
                     showWin.indentationLevel = 1
                     menu.addItem(showWin)
@@ -131,7 +144,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         if let stopAll = registry.makeMenuItem(for: "computerUseStop") {
             stopAll.title = String(localized: "menuBar.computerUse.stopAll", defaultValue: "Stop Computer Use", bundle: .localizedModule)
-            stopAll.image = Self.symbol("stop.circle", label: stopAll.title)
+            stopAll.image = symbol("stop.circle", label: stopAll.title)
             menu.addItem(stopAll)
         }
         if let shown = floatingPreview()?.shown() {
@@ -139,11 +152,11 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
                 ? String(localized: "menuBar.computerUse.hidePreview", defaultValue: "Hide Floating Preview", bundle: .localizedModule)
                 : String(localized: "menuBar.computerUse.showPreview", defaultValue: "Show Floating Preview", bundle: .localizedModule)
             let row = commands.item(.computerUseFloatingPreview(!shown), title: previewTitle)
-            row.image = Self.symbol(shown ? "pip.remove" : "pip", label: previewTitle)
+            row.image = symbol(shown ? "pip.remove" : "pip", label: previewTitle)
             menu.addItem(row)
         }
         if let activity = registry.makeMenuItem(for: "agentActivity.open") {
-            activity.image = Self.symbol("cursorarrow.click.2", label: activity.title)
+            activity.image = symbol("cursorarrow.click.2", label: activity.title)
             menu.addItem(activity)
         }
     }
@@ -157,10 +170,13 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
         }
     }
 
-    private static func symbol(_ name: String, label: String) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular, scale: .medium)
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?.withSymbolConfiguration(config)
-        image?.isTemplate = true
+    func symbol(_ name: String, label: String) -> NSImage? {
+        let pointSize = NSFont.menuFont(ofSize: 0).pointSize
+        let key = SymbolKey(name: name, pointSize: pointSize, label: label)
+        if let cached = cachedSymbols[key] { return cached }
+        guard let image = resolveSymbol(name, pointSize, label) else { return nil }
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[key] = image
         return image
     }
 }

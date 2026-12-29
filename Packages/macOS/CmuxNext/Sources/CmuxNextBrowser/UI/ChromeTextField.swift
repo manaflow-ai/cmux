@@ -9,6 +9,7 @@ import CmuxNextIcons
 class ChromeTextField: NSTextField {
     private let density = DensityBinding()
     private var placeholderText = ""
+    private(set) var cachedPlaceholder: (text: String, font: NSFont, ink: NSColor)?
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
@@ -43,6 +44,7 @@ class ChromeTextField: NSTextField {
     var themedCaretColor: NSColor { Palette.caret } // theme-scoped
 
     func setPlaceholder(_ text: String) {
+        guard text != placeholderText else { return }
         placeholderText = text
         applyPlaceholder()
     }
@@ -69,9 +71,15 @@ class ChromeTextField: NSTextField {
     private func applyPlaceholder() {
         guard !placeholderText.isEmpty else { return }
         performWithTheme {
+            let ink = themedPlaceholderColor
+            let placeholderFont = font ?? BrowserMetrics.bodyFont
+            if cachedPlaceholder?.text == placeholderText, cachedPlaceholder?.font == placeholderFont, cachedPlaceholder?.ink == ink {
+                return
+            }
+            cachedPlaceholder = (placeholderText, placeholderFont, ink)
             setPlaceholderKeepingEdit(NSAttributedString(string: placeholderText, attributes: [
-                .foregroundColor: themedPlaceholderColor,
-                .font: font ?? BrowserMetrics.bodyFont,
+                .foregroundColor: ink,
+                .font: placeholderFont,
             ]))
         }
     }

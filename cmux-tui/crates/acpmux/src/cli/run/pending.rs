@@ -17,17 +17,49 @@ pub struct PendingArgs {
     /// Limit to these session names, ids, or `host/name` targets (pass `-` to read from stdin).
     #[arg(value_name = "SESSION")]
     pub sessions: Vec<String>,
+    /// Filter pending items by kind (repeatable or comma-separated, case-insensitive; e.g.
+    /// `execute`, `edit`, `question`, `held`).
+    #[arg(long = "kind", value_name = "KIND")]
+    pub kinds: Vec<String>,
     /// Concise single-line output per pending item (`session [kind] title id=PERMISSION_ID`),
     /// omitting verbose answer instructions.
-    #[arg(long, conflicts_with_all = ["quiet", "count"])]
+    #[arg(long, conflicts_with_all = ["quiet", "count", "summary"])]
     pub compact: bool,
     /// Print only one `permissionId` per line for scripting/piping (empty output when none).
-    #[arg(long, short = 'q', conflicts_with_all = ["compact", "count"])]
+    #[arg(long, short = 'q', conflicts_with_all = ["compact", "count", "summary"])]
     pub quiet: bool,
     /// Print only the count of matching pending items (`<N>` in text mode,
     /// `{"pending": N, "heldMessages": M, "total": N+M}` with `--json`).
-    #[arg(long, conflicts_with_all = ["compact", "quiet"])]
+    #[arg(long, conflicts_with_all = ["compact", "quiet", "summary"])]
     pub count: bool,
+    /// Print one-line aggregate counts by kind and session (`--json` emits a structured summary).
+    #[arg(long, conflicts_with_all = ["compact", "quiet", "count"])]
+    pub summary: bool,
+}
+
+/// Normalize repeatable / comma-separated `--kind` flags into lowercase tokens.
+pub(crate) fn parse_kind_filters(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .flat_map(|item| item.split(','))
+        .map(|part| part.trim().to_ascii_lowercase())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// True when a pending permission item matches any requested kind in `kinds` (empty matches all).
+pub(crate) fn matches_pending_kind(item: &Value, kinds: &[String]) -> bool {
+    if kinds.is_empty() {
+        return true;
+    }
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("").trim();
+    let is_question = item.get("question").and_then(Value::as_bool).unwrap_or(false);
+    kinds.iter().any(|want| {
+        if want == "question" && is_question {
+            true
+        } else {
+            !kind.is_empty() && kind.eq_ignore_ascii_case(want)
+        }
+    })
 }
 
 /// Strip a leading `<peer>/` prefix from `value` when `peer` is present (case-insensitive on the
@@ -126,11 +158,15 @@ pub(crate) async fn pending_output_with(
     let sessions: Vec<Value> =
         sessions.into_iter().filter(|s| matches_session_filter(s, &filters)).collect();
 
+    let kind_filters = parse_kind_filters(&args.kinds);
+    let want_held = kind_filters.is_empty() || kind_filters.iter().any(|k| k == "held");
+    let only_held = !kind_filters.is_empty() && kind_filters.iter().all(|k| k == "held");
+
     let mut out = Vec::new();
     // Other sessions' messages a chat's Claude Code holds (`hub/native_messaging.rs`).
-    let held = held_messages(&sessions);
+    let held = if want_held { held_messages(&sessions) } else { Vec::new() };
     for s in sessions {
-        if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        if only_held || s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) == 0 {
             continue;
         }
         let id = s.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -155,7 +191,10 @@ pub(crate) async fn pending_output_with(
                 .get("permissionId")
                 .and_then(Value::as_str)
                 .map(|pid| format!("cmux://needs-you/{pid}"));
-            out.push(json!({"session": name, "sessionId": id, "permissionId": p.get("permissionId"), "title": title, "kind": kind, "options": options, "question": is_question, "answer": hint, "needsYou": needs_you}));
+            let item = json!({"session": name, "sessionId": id, "permissionId": p.get("permissionId"), "title": title, "kind": kind, "options": options, "question": is_question, "answer": hint, "needsYou": needs_you});
+            if matches_pending_kind(&item, &kind_filters) {
+                out.push(item);
+            }
         }
     }
     Ok(render_pending(&out, &held, args, json_out))
@@ -182,6 +221,9 @@ pub(crate) fn render_pending(
             text.push_str(&format!("{}\n", out.len() + held.len()));
         }
         return text;
+    }
+    if args.summary {
+        return render_pending_summary(out, held, json_out);
     }
     if json_out {
         let v = json!({"pending": out, "heldMessages": held});
@@ -246,6 +288,79 @@ pub(crate) fn render_pending(
         text.push('\n');
     }
     text
+}
+
+/// Render one-line aggregate counts for `acpmux pending --summary` (or structured JSON).
+fn render_pending_summary(out: &[Value], held: &[Value], json_out: bool) -> String {
+    let mut by_kind: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut by_session: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+
+    for p in out {
+        let kind = p
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("other")
+            .to_ascii_lowercase();
+        *by_kind.entry(kind).or_default() += 1;
+        let sess = p
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| p.get("sessionId").and_then(Value::as_str))
+            .unwrap_or("unknown")
+            .to_owned();
+        *by_session.entry(sess).or_default() += 1;
+    }
+    for h in held {
+        *by_kind.entry("held".to_owned()).or_default() += 1;
+        let sess = h
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| h.get("sessionId").and_then(Value::as_str))
+            .unwrap_or("unknown")
+            .to_owned();
+        *by_session.entry(sess).or_default() += 1;
+    }
+
+    let total = out.len() + held.len();
+    if json_out {
+        let v = json!({
+            "total": total,
+            "pending": out.len(),
+            "heldMessages": held.len(),
+            "byKind": by_kind,
+            "bySession": by_session,
+        });
+        let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
+        s.push('\n');
+        return s;
+    }
+
+    let fmt_map = |map: &std::collections::BTreeMap<String, usize>| -> Option<String> {
+        if map.is_empty() {
+            return None;
+        }
+        let mut pairs: Vec<(&String, usize)> =
+            map.iter().filter(|(_, v)| **v > 0).map(|(k, v)| (k, *v)).collect();
+        if pairs.is_empty() {
+            return None;
+        }
+        pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        Some(pairs.into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" "))
+    };
+
+    let mut sections = vec![format!("total={total} pending={} held={}", out.len(), held.len())];
+    if let Some(s) = fmt_map(&by_kind) {
+        sections.push(format!("kind: {s}"));
+    }
+    if let Some(s) = fmt_map(&by_session) {
+        sections.push(format!("sessions: {s}"));
+    }
+    format!("{}\n", sections.join(" | "))
 }
 
 /// The messages each listed session's Claude Code holds (`heldMessages` of its row), as

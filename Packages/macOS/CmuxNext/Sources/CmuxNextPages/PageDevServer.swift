@@ -151,6 +151,34 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// Whether `contentType` (a `Content-Type` value) is HTML. A document answer that is not (a
     /// proxy's text error, a missing type) is not used: drawn as text it showed the page's source.
     public static func isHTML(_ contentType: String?) -> Bool {
+        guard var raw = contentType, !raw.isEmpty else { return false }
+        let fast: Bool? = raw.withUTF8 { buf in
+            let count = buf.count
+            var semi = 0
+            while semi < count, buf[semi] != 0x3B { semi += 1 }
+            // Match `split(separator: ";", maxSplits: 1)` which omits an empty leading subsequence.
+            var start = 0
+            var end = semi
+            if semi == 0 {
+                start = 1
+                while start < count, buf[start] == 0x3B { start += 1 }
+                if start == count { return false }
+                end = count
+            }
+            while start < end, buf[start] == 0x20 || buf[start] == 0x09 { start += 1 }
+            if start < end, buf[start] >= 0x80 { return nil }
+            while end > start, buf[end - 1] == 0x20 || buf[end - 1] == 0x09 { end -= 1 }
+            if end > start, buf[end - 1] >= 0x80 { return nil }
+            guard end - start == 9 else { return false }
+            let target: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (
+                0x74, 0x65, 0x78, 0x74, 0x2F, 0x68, 0x74, 0x6D, 0x6C
+            )
+            @inline(__always) func lo(_ b: UInt8) -> UInt8 { (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b }
+            return lo(buf[start]) == target.0 && lo(buf[start + 1]) == target.1 && lo(buf[start + 2]) == target.2
+                && lo(buf[start + 3]) == target.3 && buf[start + 4] == target.4 && lo(buf[start + 5]) == target.5
+                && lo(buf[start + 6]) == target.6 && lo(buf[start + 7]) == target.7 && lo(buf[start + 8]) == target.8
+        }
+        if let fast { return fast }
         guard let essence = contentType?.split(separator: ";", maxSplits: 1).first else { return false }
         return essence.trimmingCharacters(in: .whitespaces).lowercased() == "text/html"
     }

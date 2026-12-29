@@ -86,7 +86,11 @@ export function validateSettingsSearch(raw: Record<string, unknown>): SettingsSe
 
 /** `?focus=a.b&q=x` as plain pairs (host links and sectionHref write them so). */
 export function parseSettingsSearch(search: string): Record<string, unknown> {
-  return Object.fromEntries(new URLSearchParams(search.startsWith("?") ? search.slice(1) : search));
+  const out: Record<string, unknown> = {};
+  if (!search || search === "?") return out;
+  const params = new URLSearchParams(search.charCodeAt(0) === 63 /* ? */ ? search.slice(1) : search);
+  for (const [key, value] of params) out[key] = value;
+  return out;
 }
 
 export function stringifySettingsSearch(search: Record<string, unknown>): string {

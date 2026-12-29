@@ -478,15 +478,18 @@ pub fn amz_date(now: SystemTime) -> String {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let rest = secs % 86_400;
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let z = days + 719_468;
+    let z = days.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let yoe =
+        doe.saturating_sub(doe / 1460).saturating_add(doe / 36_524).saturating_sub(doe / 146_096)
+            / 365;
+    let doy = doe
+        .saturating_sub(yoe.saturating_mul(365).saturating_add(yoe / 4).saturating_sub(yoe / 100));
+    let mp = doy.saturating_mul(5).saturating_add(2) / 153;
+    let day = doy.saturating_sub(mp.saturating_mul(153).saturating_add(2) / 5).saturating_add(1);
+    let month = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let year = yoe.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(month <= 2));
     format!(
         "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
         rest / 3600,
@@ -578,7 +581,8 @@ pub fn authorization(
         };
         let trimmed = value.trim();
         signed_len = signed_len.saturating_add(lower.len());
-        headers_len = headers_len.saturating_add(lower.len() + trimmed.len() + 2);
+        headers_len =
+            headers_len.saturating_add(lower.len()).saturating_add(trimmed.len()).saturating_add(2);
         sorted.push((lower, trimmed));
     }
     sorted.sort();
@@ -597,7 +601,14 @@ pub fn authorization(
     }
 
     let mut canonical = String::with_capacity(
-        method.len() + path.len() + query.len() + headers_len + signed.len() + payload.len() + 16,
+        method
+            .len()
+            .saturating_add(path.len())
+            .saturating_add(query.len())
+            .saturating_add(headers_len)
+            .saturating_add(signed.len())
+            .saturating_add(payload.len())
+            .saturating_add(16),
     );
     canonical.push_str(method);
     canonical.push('\n');
@@ -620,7 +631,8 @@ pub fn authorization(
     let canonical_hex_buf = crate::hex_32_buf(&canonical_hash);
     let canonical_hex = std::str::from_utf8(&canonical_hex_buf).unwrap_or_default();
 
-    let mut to_sign = String::with_capacity(128 + date.len() + region.len());
+    let mut to_sign =
+        String::with_capacity(128usize.saturating_add(date.len()).saturating_add(region.len()));
     to_sign.push_str("AWS4-HMAC-SHA256\n");
     to_sign.push_str(date);
     to_sign.push('\n');
@@ -639,7 +651,11 @@ pub fn authorization(
     let signature = std::str::from_utf8(&sig_buf).unwrap_or_default();
 
     let mut auth = String::with_capacity(
-        96 + keys.access_key_id.len() + day.len() + region.len() + signed.len() + 64,
+        160usize
+            .saturating_add(keys.access_key_id.len())
+            .saturating_add(day.len())
+            .saturating_add(region.len())
+            .saturating_add(signed.len()),
     );
     auth.push_str("AWS4-HMAC-SHA256 Credential=");
     auth.push_str(&keys.access_key_id);
