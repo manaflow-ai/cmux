@@ -27,6 +27,8 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     public static let maxSource = 50_000
 
     private let script: URL
+    private let maxRenders: Int
+    private let maxImages: Int
     private let readData: @Sendable (URL) -> Data?
     private let resolver = SVGCustomPropertyResolver()
     private let flattener = SVGTextFlattener()
@@ -35,13 +37,21 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     // page loader's queue and the row bitmap threads, so an actor cannot serve them. JavaScriptCore
     // runs one call at a time per context anyway; the lock also guards the caches.
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    var renderCacheCount: Int { state.withLockUnchecked { $0.renders.count } }
+    var imageCacheCount: Int { state.withLockUnchecked { $0.images.count } }
+    var renderRunCount: Int { state.withLockUnchecked { $0.renderRuns } }
+    var imageRasterCount: Int { state.withLockUnchecked { $0.imageRasters } }
 
     nonisolated private struct State {
         var context: JSContext?
         var render: JSValue?
         var loadFailed = false
         var renders: [RenderKey: Rendered?] = [:]
+        var renderOrder: [RenderKey] = []
         var images: [ImageKey: CGImage] = [:]
+        var imageOrder: [ImageKey] = []
+        var renderRuns = 0
+        var imageRasters = 0
     }
 
     nonisolated private struct RenderKey: Hashable {
@@ -62,7 +72,13 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
 
     /// - Parameter script: the Ondine script (`ondine.min.js`, which sets `globalThis.ondine`).
     public init(script: URL, readData: (@Sendable (URL) -> Data?)? = nil) {
+        self.init(script: script, maxRenders: 256, maxImages: 64, readData: readData)
+    }
+
+    init(script: URL, maxRenders: Int, maxImages: Int, readData: (@Sendable (URL) -> Data?)? = nil) {
         self.script = script
+        self.maxRenders = max(1, maxRenders)
+        self.maxImages = max(1, maxImages)
         self.readData = readData ?? { try? Data(blockingContentsOf: $0) }
     }
 
@@ -92,7 +108,14 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
         let svg = recoloured(rendered.svg, style: style)
         guard let image = rasterizer.image(svg: svg, size: rendered.size, scale: scale) else { return nil }
         state.withLockUnchecked { state in
-            if state.images.count >= 64 { state.images.removeAll(keepingCapacity: true) }
+            state.imageRasters += 1
+            if state.images[key] == nil {
+                if state.imageOrder.count >= maxImages {
+                    let evicted = state.imageOrder.removeFirst()
+                    state.images.removeValue(forKey: evicted)
+                }
+                state.imageOrder.append(key)
+            }
             state.images[key] = image
         }
         return image
@@ -115,7 +138,12 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
         return state.withLockUnchecked { state in
             if let hit = state.renders[key] { return hit }
             let result = Self.run(&state, script: script, readData: readData, source: source, maxWidth: maxWidth)
-            if state.renders.count >= 256 { state.renders.removeAll(keepingCapacity: true) }
+            state.renderRuns += 1
+            if state.renderOrder.count >= maxRenders {
+                let evicted = state.renderOrder.removeFirst()
+                state.renders.removeValue(forKey: evicted)
+            }
+            state.renderOrder.append(key)
             state.renders[key] = .some(result)
             return result
         }
