@@ -55,7 +55,7 @@ final class WorkspaceTabHoverCardRow: NSView {
     private struct NonFaviconIconKey: Equatable {
         let pageIcon: IconName?
         let hasHost: Bool
-        let brand: AgentBrand?
+        let brand: String?
         let kind: SidebarTabKind
         let side: CGFloat
         let terminalMarks: Bool
