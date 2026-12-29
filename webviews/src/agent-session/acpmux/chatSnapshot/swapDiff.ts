@@ -6,6 +6,7 @@
 // Leo, 2026-11-14: "too much render shift when the thing restarts to update".
 
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { SNAPSHOT_CHROME_ONLY_ATTRIBUTE } from "./shared";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -14,6 +15,14 @@ const ROWS = ".cv-message, .cv-worked, .cv-tool, .cv-turn-actions";
 /// How long the live stack's changes are kept after the swap.
 const AFTER_MS = 4_000;
 const MAX_CHANGES = 8;
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function firstToken(node: Element): string {
+  const cls = node.getAttribute("class");
+  if (!cls) return node.tagName.toLowerCase();
+  const space = cls.indexOf(" ");
+  return space < 0 ? cls : cls.slice(0, space);
+}
 
 function boxOf(node: Element | null | undefined): Box | undefined {
   const rect = node?.getBoundingClientRect();
@@ -24,10 +33,20 @@ function boxOf(node: Element | null | undefined): Box | undefined {
 /// The bottom stack's parts: each child's first class and height, in order.
 function stackParts(dock: Element | null | undefined): string[] {
   if (!dock) return [];
-  return [...dock.children].map((child) => {
-    const name = (child.getAttribute("class") || child.tagName.toLowerCase()).split(" ")[0];
-    return `${name} h${Math.round(child.getBoundingClientRect().height)}`;
-  });
+  const children = dock.children;
+  const out: string[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    out.push(`${firstToken(child)} h${Math.round(child.getBoundingClientRect().height)}`);
+  }
+  return out;
+}
+
+function formatAskNode(node: Element): string {
+  const style = getComputedStyle(node);
+  const name = firstToken(node);
+  const h = Math.round(node.getBoundingClientRect().height * 10) / 10;
+  return `${name} h${h} m${style.marginTop}/${style.marginBottom} p${style.paddingTop}/${style.paddingBottom} f${style.fontFamily.slice(0, 24)} ${style.fontSize}/${style.lineHeight} w${style.whiteSpace}`;
 }
 
 /// The asks stack and what it holds, each with its height, margins, padding and font: what differs when
@@ -35,12 +54,13 @@ function stackParts(dock: Element | null | undefined): string[] {
 function askParts(scope: ParentNode): string[] {
   const stack = scope.querySelector(".acpmux-dock > .acpmux-asks-stack");
   if (!stack) return [];
-  return [stack, ...stack.querySelectorAll("*")].slice(0, 24).map((node) => {
-    const style = getComputedStyle(node);
-    const name = (node.getAttribute("class") || node.tagName.toLowerCase()).split(" ")[0];
-    const h = Math.round(node.getBoundingClientRect().height * 10) / 10;
-    return `${name} h${h} m${style.marginTop}/${style.marginBottom} p${style.paddingTop}/${style.paddingBottom} f${style.fontFamily.slice(0, 24)} ${style.fontSize}/${style.lineHeight} w${style.whiteSpace}`;
-  });
+  const out: string[] = [formatAskNode(stack)];
+  const nodes = stack.querySelectorAll("*");
+  const limit = Math.min(nodes.length, 23);
+  for (let i = 0; i < limit; i += 1) {
+    out.push(formatAskNode(nodes[i]!));
+  }
+  return out;
 }
 
 /// The type-scale variables where they decide the ask's size: on the page's root, the copy's root
@@ -49,7 +69,12 @@ const SCALE_VARS = ["--text-detail", "--cmux-interface-scale", "--acpmux-density
 function scaleVars(node: Element | null | undefined): string {
   if (!node) return "none";
   const style = getComputedStyle(node);
-  return SCALE_VARS.map((name) => `${name}=${style.getPropertyValue(name).trim() || "unset"}`).join(" ");
+  const parts: string[] = [];
+  for (let i = 0; i < SCALE_VARS.length; i += 1) {
+    const name = SCALE_VARS[i]!;
+    parts.push(`${name}=${style.getPropertyValue(name).trim() || "unset"}`);
+  }
+  return parts.join(" ");
 }
 
 function boxesIn(scope: ParentNode): Record<string, Box> {
@@ -61,13 +86,22 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
   add("composer", scope.querySelector(".acpmux-composer"));
   add("dock", scope.querySelector(".acpmux-dock"));
   add("header", scope.querySelector("header, [role=banner]"));
-  for (const chip of scope.querySelectorAll<HTMLElement>("button[data-menu]")) add(`chip:${chip.dataset.menu}`, chip);
+  const chips = scope.querySelectorAll<HTMLElement>("button[data-menu]");
+  for (let i = 0; i < chips.length; i += 1) {
+    const chip = chips[i]!;
+    add(`chip:${chip.dataset.menu}`, chip);
+  }
   // A chrome-only copy hides its old-width rows with `visibility: hidden`, which still reports
   // non-zero bounding rects at the old width; comparing them against the live new-width rows would
   // fail every check and stall `swapChatSnapshot` for the full `SWAP_MATCH_MS` (600 ms).
   if (!scope.querySelector(`[${SNAPSHOT_CHROME_ONLY_ATTRIBUTE}]`)) {
-    const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
-    rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
+    const rows = scope.querySelectorAll(ROWS);
+    const total = rows.length;
+    const start = Math.max(0, total - 3);
+    const count = total - start;
+    for (let i = 0; i < count; i += 1) {
+      add(`row-${count - i}`, rows[start + i]);
+    }
   }
   // The scroll rail and its first and last drawn ticks. A chat's ticks draw the frame after its first
   // paint (ThreadMinimap `ticksDrawn`), its list one spacer as tall until then: the rail's box was the
@@ -91,8 +125,10 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
 export function liveMatchesCopy(copy: ParentNode, live: ParentNode): boolean {
   const a = boxesIn(copy);
   const b = boxesIn(live);
-  for (const [name, x] of Object.entries(a)) {
-    const y = b[name];
+  for (const name in a) {
+    if (!hasOwn.call(a, name)) continue;
+    const x = a[name]!;
+    const y = hasOwn.call(b, name) ? b[name] : undefined;
     if (!y || Math.max(Math.abs(x.x - y.x), Math.abs(x.y - y.y), Math.abs(x.w - y.w), Math.abs(x.h - y.h)) > 1)
       return false;
   }
@@ -131,14 +167,20 @@ export function noteSwap(
     const a = boxesIn(copy);
     const b = boxesIn(live);
     const changed: SwapDiff["changed"] = {};
-    for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const x = a[name];
-      const y = b[name];
-      const moved =
-        !x || !y || Math.max(Math.abs(x.x - y.x), Math.abs(x.y - y.y), Math.abs(x.w - y.w), Math.abs(x.h - y.h)) > 1;
-      if (moved) changed[name] = { ...(x ? { copy: x } : {}), ...(y ? { live: y } : {}) };
+    for (const name in a) {
+      if (!hasOwn.call(a, name)) continue;
+      const x = a[name]!;
+      const y = hasOwn.call(b, name) ? b[name] : undefined;
+      if (!y || Math.max(Math.abs(x.x - y.x), Math.abs(x.y - y.y), Math.abs(x.w - y.w), Math.abs(x.h - y.h)) > 1) {
+        changed[name] = y ? { copy: x, live: y } : { copy: x };
+      }
+    }
+    for (const name in b) {
+      if (!hasOwn.call(b, name) || hasOwn.call(a, name)) continue;
+      changed[name] = { live: b[name]! };
     }
     const dock = live.querySelector(".acpmux-dock");
+    const copyRootNode = copy.querySelector(".cmux-snapshot-root");
     const diff: SwapDiff = {
       changed,
       copyStack: stackParts(copy.querySelector(".acpmux-dock")),
@@ -148,10 +190,10 @@ export function noteSwap(
       vars: {
         page: scaleVars(view.document.documentElement),
         pageStyle: (view.document.documentElement.getAttribute("style") ?? "").slice(0, 400),
-        copyRoot: scaleVars(copy.querySelector(".cmux-snapshot-root") ?? copy.firstElementChild),
-        copyRootStyle: (copy.querySelector(".cmux-snapshot-root")?.getAttribute("style") ?? "").slice(0, 400),
+        copyRoot: scaleVars(copyRootNode ?? copy.firstElementChild),
+        copyRootStyle: (copyRootNode?.getAttribute("style") ?? "").slice(0, 400),
         copyDetail: scaleVars(copy.querySelector(".acpmux-trust-ask-detail")),
-        liveDock: scaleVars(live.querySelector(".acpmux-dock")),
+        liveDock: scaleVars(dock),
       },
       ...(held ? { held_ms: Math.round(held.ms), matched: held.matched } : {}),
       after: [],
@@ -160,14 +202,26 @@ export function noteSwap(
     if (!dock) return;
     const start = view.performance.now();
     let height = Math.round(dock.getBoundingClientRect().height);
+    let stopped = false;
     let stopResize: () => void = () => {};
+    let timer: ReturnType<typeof view.setTimeout> | undefined;
+    const stopAll = () => {
+      if (stopped) return;
+      stopped = true;
+      if (timer !== undefined) {
+        view.clearTimeout(timer);
+        timer = undefined;
+      }
+      stopResize();
+    };
     stopResize = observeElementResize(dock, () => {
       const at = view.performance.now() - start;
-      const now = Math.round(dock.getBoundingClientRect().height);
       if (at > AFTER_MS || diff.after.length >= MAX_CHANGES) {
-        stopResize();
+        stopAll();
         return;
       }
+      if (isPageHidden(view.document)) return;
+      const now = Math.round(dock.getBoundingClientRect().height);
       if (now === height) return;
       height = now;
       diff.after.push({ at_ms: Math.round(at), h: now, parts: stackParts(dock) });
@@ -177,7 +231,7 @@ export function noteSwap(
         diff.vars.liveDetail = scaleVars(live.querySelector(".acpmux-trust-ask-detail"));
       }
     });
-    view.setTimeout(() => stopResize(), AFTER_MS);
+    timer = view.setTimeout(stopAll, AFTER_MS);
   } catch {
     // A report only: the swap goes on.
   }

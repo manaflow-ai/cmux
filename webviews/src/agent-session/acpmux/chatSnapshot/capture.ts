@@ -29,6 +29,7 @@ const DROP_PLAN: Plan = { drop: true };
 /// to 5 px from where the page drew it, and the copy drew each row that far off (the jump at the swap,
 /// Leo, 2026-11-24, on a revive: "tons of layout shifts").
 const ROUNDED_LENGTH = /^(\s*(top|height)\s*:\s*)(-?[\d.]+e[+-]?\d+px)(\s*)$/i;
+const EXPONENT_RE = /\de[+-]?\d/i;
 
 /// The number as a CSS length with no exponent (below 1e21 `toString` writes none).
 const exactPx = (value: number) => `${Number(value.toFixed(3))}px`;
@@ -37,32 +38,39 @@ const exactPx = (value: number) => `${Number(value.toFixed(3))}px`;
 /// (rows are absolutely placed in their thread; the spacer is a plain block). Undefined when none is.
 function exactStyle(element: Element): string | undefined {
   const text = element.getAttribute("style");
-  if (!text || !/\de[+-]?\d/i.test(text)) return undefined;
+  if (!text || !EXPONENT_RE.test(text)) return undefined;
   const html = element as HTMLElement;
   let box: DOMRect | undefined;
   let computed: CSSStyleDeclaration | undefined;
   let changed = false;
-  const parts = text.split(";").map((part) => {
+  const parts = text.split(";");
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
     const match = ROUNDED_LENGTH.exec(part);
-    if (!match) return part;
+    if (!match) continue;
     box ??= element.getBoundingClientRect();
     computed ??= element.ownerDocument.defaultView?.getComputedStyle(element);
-    if (!computed) return part;
-    const px = (name: string) => Number.parseFloat(computed!.getPropertyValue(name)) || 0;
+    if (!computed) continue;
     let value: number | undefined;
     if (match[2]!.toLowerCase() === "top") {
       const parent = html.offsetParent as HTMLElement | null;
-      if (!parent) return part;
-      value = box.top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop - px("margin-top");
+      if (!parent) continue;
+      const marginTop = Number.parseFloat(computed.getPropertyValue("margin-top")) || 0;
+      value = box.top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop - marginTop;
     } else {
       value = box.height;
-      if (computed.getPropertyValue("box-sizing") !== "border-box")
-        value -= px("padding-top") + px("padding-bottom") + px("border-top-width") + px("border-bottom-width");
+      if (computed.getPropertyValue("box-sizing") !== "border-box") {
+        value -=
+          (Number.parseFloat(computed.getPropertyValue("padding-top")) || 0) +
+          (Number.parseFloat(computed.getPropertyValue("padding-bottom")) || 0) +
+          (Number.parseFloat(computed.getPropertyValue("border-top-width")) || 0) +
+          (Number.parseFloat(computed.getPropertyValue("border-bottom-width")) || 0);
+      }
     }
-    if (!Number.isFinite(value)) return part;
+    if (!Number.isFinite(value)) continue;
     changed = true;
-    return `${match[1]}${exactPx(value)}${match[4]}`;
-  });
+    parts[i] = `${match[1]}${exactPx(value)}${match[4]}`;
+  }
   return changed ? parts.join(";") : undefined;
 }
 
