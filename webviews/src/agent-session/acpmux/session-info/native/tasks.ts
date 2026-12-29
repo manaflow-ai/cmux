@@ -5,7 +5,7 @@
 // "N finished", which opens into the ended commands and the scheduled items whose time has passed
 // (session-info/scheduled.ts), latest first. The lists, their order and their words come from the page's
 // own helpers, so both panels say the same thing.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { formatDuration, spanDuration } from "../../conversation/turns";
 import type { StringKey, Translate } from "../../i18n";
 import type { BackgroundTaskTarget } from "../../backgroundTasks/openBackgroundTasks";
@@ -218,36 +218,24 @@ export function tasksSection(
       item.endedAt !== undefined && item.startedAt !== undefined
         ? spanDuration(t, item.endedAt - item.startedAt)
         : undefined;
-    const stateLabel = t(COMMAND_STATE[item.state]);
-    return command(item, time ? (stateLabel ? `${time} · ${stateLabel}` : time) : stateLabel);
+    return command(item, [time, t(COMMAND_STATE[item.state])].filter(Boolean).join(" · "));
   };
   // The ended commands and scheduled items as one list, latest first.
-  const finishedCount = finished.length + ended.length;
-  if (finishedCount > 0) {
+  const finishedRows = [
+    ...finished.map((item) => ({ at: item.endedAt ?? item.startedAt, row: () => finishedCommand(item) })),
+    ...ended.map((entry) => ({ at: entry.status.endedAt, row: () => scheduledRow(entry) })),
+  ].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+  if (finishedRows.length > 0) {
     const finishedOpen = input.finishedOpen ?? false;
     const onFinishedOpen = input.onFinishedOpen;
     rows.push({
       id: "finished",
       symbol: finishedOpen ? "chevron.down" : "chevron.right",
-      title: t("rail.finished", { count: finishedCount }),
+      title: t("rail.finished", { count: finishedRows.length }),
       tone: "muted",
       ...(onFinishedOpen ? { action: actions.add("tasks.finished", () => onFinishedOpen(!finishedOpen)) } : {}),
     });
-    if (finishedOpen) {
-      const finishedRows: { at: number | undefined; kind: 0 | 1; index: number }[] = [];
-      for (let i = 0; i < finished.length; i += 1) {
-        const item = finished[i]!;
-        finishedRows.push({ at: item.endedAt ?? item.startedAt, kind: 0, index: i });
-      }
-      for (let i = 0; i < ended.length; i += 1) {
-        finishedRows.push({ at: ended[i]!.status.endedAt, kind: 1, index: i });
-      }
-      finishedRows.sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
-      for (let i = 0; i < finishedRows.length; i += 1) {
-        const entry = finishedRows[i]!;
-        rows.push(entry.kind === 0 ? finishedCommand(finished[entry.index]!) : scheduledRow(ended[entry.index]!));
-      }
-    }
+    if (finishedOpen) for (const entry of finishedRows) rows.push(entry.row());
   }
   for (const row of agentSide)
     rows.push({
@@ -260,11 +248,8 @@ export function tasksSection(
       tone: "muted",
     });
 
-  let runningWorkflows = 0;
-  for (let i = 0; i < workflows.length; i += 1) {
-    if (workflows[i]!.state === "running") runningWorkflows += 1;
-  }
-  const runningCount = running.length + servers.length + runningWorkflows;
+  const runningCount =
+    running.length + servers.length + workflows.filter((workflow) => workflow.state === "running").length;
   return {
     id: "tasks",
     group: "running",
@@ -289,28 +274,27 @@ export function reconcileNativeWorkflowPhases(
   const next: Record<string, PhaseChoice> = {};
   let changed = false;
   let nextCount = 0;
-  for (let w = 0; w < workflows.length; w += 1) {
-    const workflow = workflows[w]!;
-    for (let p = 0; p < workflow.phases.length; p += 1) {
-      const phase = workflow.phases[p]!;
+  for (const workflow of workflows) {
+    for (const phase of workflow.phases) {
       const key = `${workflow.id}/${phase.id}`;
       const agents = phaseAgents(workflow, phase);
       const started = phaseState(agents) !== "pending";
-      const was = previous[key];
+      const was = Object.hasOwn(previous, key) ? previous[key] : undefined;
       const opens = workflow.state === "running" && tally(agents).running > 0;
-      const choice = !was
+      if (!Object.hasOwn(next, key)) nextCount += 1;
+      next[key] = !was
         ? { started, open: opens }
         : was.started !== started
           ? { started, open: started ? opens : was.open }
           : was;
-      if (!Object.prototype.hasOwnProperty.call(next, key)) nextCount += 1;
-      next[key] = choice;
-      if (choice !== was) changed = true;
+      if (next[key] !== was) changed = true;
     }
   }
   if (changed) return next;
   let prevCount = 0;
-  for (const _ in previous) prevCount += 1;
+  for (const key in previous) {
+    if (Object.hasOwn(previous, key)) prevCount += 1;
+  }
   return nextCount !== prevCount ? next : previous;
 }
 
@@ -320,8 +304,13 @@ export function useNativeWorkflowPhases(workflows: readonly WorkflowSummary[]) {
   const [choices, setChoices] = useState<NativeWorkflowPhaseChoices>({});
   const next = reconcileNativeWorkflowPhases(workflows, choices);
   if (next !== choices) setChoices(next);
-  const phases: Record<string, boolean> = {};
-  for (const key in next) phases[key] = next[key]!.open;
+  const phases = useMemo(() => {
+    const out: Record<string, boolean> = {};
+    for (const key in next) {
+      if (Object.hasOwn(next, key)) out[key] = next[key]!.open;
+    }
+    return out;
+  }, [next]);
   return {
     phases,
     onPhase: (key: string, open: boolean) =>
@@ -410,10 +399,7 @@ function workflowRows(
         tone: "muted",
         indent: 1,
       });
-    let sharedComputed = false;
-    let shared: ReturnType<typeof sharedModel> = {};
-    for (let p = 0; p < item.phases.length; p += 1) {
-      const phase = item.phases[p]!;
+    for (const phase of item.phases) {
       const agents = phaseAgents(item, phase);
       const counts = tally(agents);
       const key = `${item.id}/${phase.id}`;
@@ -424,34 +410,25 @@ function workflowRows(
         : counts.total > 0
           ? `${counts.done}/${counts.total}`
           : "";
-      const marks: NativeInfoTone[] = [];
-      for (let a = 0; a < agents.length; a += 1) marks.push(phaseMark(agents[a]!.state));
       rows.push({
         id: `phase:${key}`,
         ...(agents.length > 0 ? { symbol: open ? "chevron.down" : "chevron.right" } : {}),
         title: phase.name || t("workflow.unassigned"),
         ...(label ? { trailing: label } : {}),
-        marks,
+        marks: agents.map((agent) => phaseMark(agent.state)),
         indent: 1,
         ...(agents.length > 0 && onPhase
           ? { action: actions.add(`tasks.phase:${key}`, () => onPhase(key, !open)) }
           : {}),
       });
       if (!open) continue;
-      if (!sharedComputed) {
-        shared = sharedModel(item.agents);
-        sharedComputed = true;
-      }
-      const onOpen = input.onOpenWorkflowAgent;
-      for (let a = 0; a < agents.length; a += 1) {
-        const agent = agents[a]!;
+      const shared = sharedModel(item.agents);
+      for (const agent of agents) {
         // The web row's rule (summary/workflowView.ts `agentModelLabel`).
         const own = agentModelLabel(agent, shared);
-        const ownModelName = own?.model ? modelName(own.model) : undefined;
         const model = own?.model
           ? t("workflow.model", {
-              model:
-                ownModelName && own.effort ? `${ownModelName} · ${own.effort}` : (ownModelName ?? own.effort ?? ""),
+              model: [modelName(own.model), own.effort].filter((value): value is string => Boolean(value)).join(" · "),
             })
           : own?.effort;
         // In words, never its last shell command or a JSON result (summary/workflowView.ts). This row
@@ -462,26 +439,21 @@ function workflowRows(
           (agent.state === "running" && agent.startedAt !== undefined
             ? Math.max(0, input.now - agent.startedAt)
             : undefined);
+        const onOpen = input.onOpenWorkflowAgent;
         const openable = Boolean(onOpen && workflowDetailRequest(item, agent));
         const time =
           agent.state === "waiting" || agent.state === "pending" || elapsed === undefined
             ? undefined
             : formatDuration(elapsed);
         const state = workflowStateWord(t, agent.state);
-        const trailing = state && time ? `${state} · ${time}` : state || time || "";
-        let help = agent.name;
-        if (model) help = help ? `${help}, ${model}` : model;
-        if (message) help = help ? `${help}, ${message}` : message;
-        if (state) help = help ? `${help}, ${state}` : state;
-        if (time) help = help ? `${help}, ${time}` : time;
         rows.push({
           id: `workflowAgent:${item.id}/${agent.id}`,
           symbol: workflowAgentSymbol(agent.state),
           title: agent.name,
           ...(model ? { detail: model } : {}),
           ...(message ? { subtitle: message } : {}),
-          trailing,
-          help,
+          trailing: [state, time].filter(Boolean).join(" · "),
+          help: [agent.name, model, message, state, time].filter(Boolean).join(", "),
           tone: WORKFLOW_TONE[agent.state],
           indent: 2,
           ...(openable
