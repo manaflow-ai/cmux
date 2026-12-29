@@ -37,7 +37,7 @@ fn set_notsent_lowat(stream: &TcpStream, bytes: u32) {
             libc::IPPROTO_TCP,
             TCP_NOTSENT_LOWAT,
             (&value as *const libc::c_int).cast(),
-            size_of::<libc::c_int>() as libc::socklen_t,
+            libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0),
         );
     }
 }
@@ -50,7 +50,7 @@ fn set_notsent_lowat(_stream: &TcpStream, _bytes: u32) {}
 pub fn notsent_lowat(stream: &TcpStream) -> std::io::Result<u32> {
     use std::os::fd::AsRawFd;
     let mut value: libc::c_int = 0;
-    let mut length = size_of::<libc::c_int>() as libc::socklen_t;
+    let mut length = libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0);
     // SAFETY: `value` and `length` are valid for writes of the sizes given.
     let result = unsafe {
         libc::getsockopt(
@@ -90,7 +90,7 @@ impl Backoff {
         let starts_burst = !self.failing;
         self.failing = true;
         let delay = self.next;
-        self.next = (self.next * 2).min(Self::MAX);
+        self.next = self.next.saturating_mul(2).min(Self::MAX);
         (delay, starts_burst)
     }
 
