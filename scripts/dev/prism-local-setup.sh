@@ -811,6 +811,42 @@ elif cmd == "doctor":
             upstream_ac = {"configured": True, "probed": False, "ok": None, "url": up_url, "status": "skipped"}
     else:
         upstream_ac = {"configured": False, "probed": False, "ok": None, "url": up_url, "status": "unconfigured"}
+    def _probe_launchctl(agent_label):
+        if sys.platform != "darwin":
+            return {"loaded": None, "pid": None, "last_exit_status": None}
+        try:
+            lp = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return {"loaded": None, "pid": None, "last_exit_status": None}
+        if lp.returncode != 0:
+            return {"loaded": None, "pid": None, "last_exit_status": None}
+        for ln in lp.stdout.splitlines():
+            parts = ln.strip().split("\t")
+            if len(parts) < 3:
+                parts = ln.strip().split()
+            if len(parts) >= 3 and parts[2] == agent_label:
+                pid_val = int(parts[0]) if parts[0].isdigit() else None
+                try:
+                    ex_val = int(parts[1])
+                except ValueError:
+                    ex_val = None
+                return {"loaded": True, "pid": pid_val, "last_exit_status": ex_val}
+        return {"loaded": False, "pid": None, "last_exit_status": None}
+
+    warm_plist_path = plist.parent / "com.cmuxterm.hq.prism-warm.plist"
+    la_state = _probe_launchctl("com.cmuxterm.hq.prismd") if plist.is_file() else {"loaded": False, "pid": None, "last_exit_status": None}
+    wa_state = _probe_launchctl("com.cmuxterm.hq.prism-warm") if warm_plist_path.is_file() else {"loaded": False, "pid": None, "last_exit_status": None}
+    warm_agent_info = {
+        "label": "com.cmuxterm.hq.prism-warm",
+        "path": str(warm_plist_path),
+        "installed": warm_plist_path.is_file(),
+        **wa_state,
+    }
+    if warm_plist_path.is_file() and wa_state.get("loaded") is True and isinstance(wa_state.get("last_exit_status"), int) and wa_state["last_exit_status"] != 0:
+        warm_agent_info["remediation"] = (
+            f"com.cmuxterm.hq.prism-warm last exited {wa_state['last_exit_status']}. "
+            "Inspect ~/Library/Logs/cmux-prismd/warm-agent.err.log and refresh with prism-local-setup.sh install-warm-agent."
+        )
     ok = bool(bins["prism-bench"]["version"] and bins["prismd"]["version"] and live and health and health.get("ok"))
     report = {
         "ok": ok,
@@ -818,12 +854,8 @@ elif cmd == "doctor":
         "store": {"path": str(store), "exists": store.is_dir()},
         "daemon": {"socket": sock, "live": live, "health": health, "stats": stats, "error": err},
         "upstream_ac": upstream_ac,
-        "launch_agent": {"path": str(plist), "installed": plist.is_file()},
-        "warm_agent": {
-            "label": "com.cmuxterm.hq.prism-warm",
-            "path": str(plist.parent / "com.cmuxterm.hq.prism-warm.plist"),
-            "installed": (plist.parent / "com.cmuxterm.hq.prism-warm.plist").is_file(),
-        },
+        "launch_agent": {"label": "com.cmuxterm.hq.prismd", "path": str(plist), "installed": plist.is_file(), **la_state},
+        "warm_agent": warm_agent_info,
         "env_dropin": {"path": str(dropin), "installed": dropin.is_file()},
     }
     print(json.dumps(report, indent=2, sort_keys=True))
