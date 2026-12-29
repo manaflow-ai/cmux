@@ -6,7 +6,7 @@ import QuartzCore
 /// Small borderless icon button with the shared chrome hover and pressed
 /// fills (`ChromeHover`, no blue).
 final class SidebarIconButton: ClickableButton {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
@@ -27,8 +27,7 @@ final class SidebarIconButton: ClickableButton {
     }
 
     private(set) lazy var hover = ChromeHover(self, behindContent: true)
-    private var appliedTintKey: ColorKey?
-    var onApplyTint: (@MainActor () -> Void)?
+    private(set) var appliedTintKey: ColorKey?
     var onPress: (() -> Void)?
     /// A fixed glyph color for a button on a colored surface (the group
     /// header's ink); nil uses the secondary text color, primary on hover.
@@ -294,7 +293,6 @@ final class SidebarIconButton: ClickableButton {
             if key == nil || appliedTintKey != key {
                 contentTintColor = tint
                 appliedTintKey = key
-                onApplyTint?()
             }
         }
         // The theme's focus ring through the shared chrome (ChromeHover), only in the key window.

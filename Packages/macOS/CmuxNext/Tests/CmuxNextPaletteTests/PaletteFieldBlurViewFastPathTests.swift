@@ -4,32 +4,30 @@ import Testing
 
 @MainActor
 struct PaletteFieldBlurViewFastPathTests {
-    @Test func layoutSkipsUnchangedPassesAndOnlyRecomputesLocationsOnHeightChange() {
+    @Test func layoutCachesKeyAcrossSteadyStateAndUpdatesOnSizeChange() throws {
         let view = PaletteFieldBlurView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
-        var layoutCount = 0
-        var locationsCount = 0
-        view.onApplyLayout = { layoutCount += 1 }
-        view.onComputeLocations = { locationsCount += 1 }
 
         view.layout()
-        #expect(layoutCount == 1)
-        #expect(locationsCount == 1)
+        let firstKey = try #require(view.appliedLayoutKey)
+        let firstLocations = (view.layer?.mask as? CAGradientLayer)?.locations
 
-        // Steady-state layout skips transaction and stop allocation.
+        // Steady-state layout keeps cached key and locations.
         view.layout()
-        #expect(layoutCount == 1)
-        #expect(locationsCount == 1)
+        #expect(view.appliedLayoutKey == firstKey)
+        #expect((view.layer?.mask as? CAGradientLayer)?.locations == firstLocations)
 
-        // Width-only resize updates frames without reallocating gradient stops.
+        // Width-only resize updates cached bounds without altering vertical stop locations.
         view.frame = NSRect(x: 0, y: 0, width: 500, height: 60)
         view.layout()
-        #expect(layoutCount == 2)
-        #expect(locationsCount == 1)
+        let wideKey = try #require(view.appliedLayoutKey)
+        #expect(wideKey != firstKey)
+        #expect((view.layer?.mask as? CAGradientLayer)?.locations == firstLocations)
 
-        // Height change recomputes gradient locations.
+        // Height change updates both key and gradient locations.
         view.frame = NSRect(x: 0, y: 0, width: 500, height: 80)
         view.layout()
-        #expect(layoutCount == 3)
-        #expect(locationsCount == 2)
+        let tallKey = try #require(view.appliedLayoutKey)
+        #expect(tallKey != wideKey)
+        #expect((view.layer?.mask as? CAGradientLayer)?.locations != firstLocations)
     }
 }

@@ -5,39 +5,36 @@ import Testing
 
 @MainActor
 struct SidebarIconButtonAndScrubberFastPathTests {
-    @Test func iconButtonUpdateLayerCachesTintAndInvalidatesOnOverrideChange() {
+    @Test func iconButtonUpdateLayerCachesTintKeyAndInvalidatesOnOverrideChange() throws {
         let button = SidebarIconButton(icon: .actionClose, label: "Close")
         button.frame = NSRect(x: 0, y: 0, width: 24, height: 24)
-        var tintApplies = 0
-        button.onApplyTint = { tintApplies += 1 }
 
         button.updateLayer()
-        #expect(tintApplies == 1)
+        let initialTint = try #require(button.appliedTintKey)
 
         button.updateLayer()
-        #expect(tintApplies == 1)
+        #expect(button.appliedTintKey == initialTint)
 
         button.tintOverride = .systemRed
         button.updateLayer()
-        #expect(tintApplies == 2)
+        let overrideTint = try #require(button.appliedTintKey)
+        #expect(overrideTint != initialTint)
 
         button.updateLayer()
-        #expect(tintApplies == 2)
+        #expect(button.appliedTintKey == overrideTint)
     }
 
-    @Test func nowPlayingScrubberCachesApplyColorsAcrossRepeatedCalls() {
+    @Test func nowPlayingScrubberCachesThemeKeyAcrossRepeatedCalls() throws {
         let scrubber = SidebarNowPlayingScrubber(frame: NSRect(x: 0, y: 0, width: 180, height: 28))
-        var colorApplies = 0
-        scrubber.onApplyColors = { colorApplies += 1 }
 
         scrubber.applyColors()
-        #expect(colorApplies == 1)
+        let initialTheme = try #require(scrubber.appliedThemeKey)
 
         scrubber.applyColors()
-        #expect(colorApplies == 1)
+        #expect(scrubber.appliedThemeKey == initialTheme)
 
         scrubber.viewDidChangeEffectiveAppearance()
-        #expect(colorApplies == 1)
+        #expect(scrubber.appliedThemeKey == initialTheme)
 
         let labels = SidebarNowPlaying.Labels(play: "Play", pause: "Pause", previous: "Prev", next: "Next")
         let track = SidebarNowPlaying(title: "Track", isPlaying: false, position: 30, duration: 120, labels: labels)

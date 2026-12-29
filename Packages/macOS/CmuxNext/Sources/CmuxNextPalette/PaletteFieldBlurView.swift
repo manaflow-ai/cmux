@@ -12,7 +12,7 @@ import QuartzCore
 /// thread backdrop does): system materials and Liquid Glass lay their own tint over the card and blur far more (clear
 /// glass read as sigma 10 pt). Without those classes the rows only fade.
 final class PaletteFieldBlurView: NSView {
-    private struct LayoutKey: Equatable {
+    struct LayoutKey: Equatable {
         let bounds: CGRect
         let rendersTopDown: Bool
     }
@@ -37,9 +37,7 @@ final class PaletteFieldBlurView: NSView {
     /// The blur's strength down the view (``blurStops``), on this view's layer: the blurred backdrop crossfades into
     /// the sharp rows, which reads as a blur that narrows.
     private let mask = CAGradientLayer()
-    private var appliedLayoutKey: LayoutKey?
-    var onApplyLayout: (@MainActor () -> Void)?
-    var onComputeLocations: (@MainActor () -> Void)?
+    private(set) var appliedLayoutKey: LayoutKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -70,7 +68,6 @@ final class PaletteFieldBlurView: NSView {
             if heightChanged {
                 let denominator = max(layer.bounds.height, 1)
                 mask.locations = Self.blurStops.map { NSNumber(value: Double($0.x / denominator)) }
-                onComputeLocations?()
             }
             // Gradient location 0 is the field's top on screen.
             let top: CGFloat = rendersTopDown ? 0 : 1
@@ -80,7 +77,6 @@ final class PaletteFieldBlurView: NSView {
             if mask.endPoint != end { mask.endPoint = end }
         }
         appliedLayoutKey = key
-        onApplyLayout?()
     }
 
     /// Shows while rows are under the field, hides at rest, on the same crossfade as the list's top fade.

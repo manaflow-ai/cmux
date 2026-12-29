@@ -9,7 +9,7 @@ import QuartzCore
 /// the elapsed clock crisp only while the card is playing and visible in a window. A drag or in-flight
 /// seek never snaps back on stale heartbeats; track changes reset immediately.
 final class SidebarNowPlayingScrubber: NSView {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let r, g, b, a: CGFloat
         @MainActor init?(_ color: NSColor, in appearance: NSAppearance) {
             var resolved: NSColor?
@@ -18,7 +18,7 @@ final class SidebarNowPlayingScrubber: NSView {
             r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
         }
     }
-    private struct ThemeKey: Equatable { let track, accent, text: ColorKey; let scale: CGFloat }
+    struct ThemeKey: Equatable { let track, accent, text: ColorKey; let scale: CGFloat }
     private static let trackHitHeight: CGFloat = 12
     private static let barHeight: CGFloat = 3
     private static let thumbSide: CGFloat = 7
@@ -50,8 +50,7 @@ final class SidebarNowPlayingScrubber: NSView {
     private var hoverArea: NSTrackingArea?
     /// Pins Reduce Motion for this scrubber only (tests), instead of the process-wide override.
     var reduceMotionOverride: Bool?
-    private var appliedThemeKey: ThemeKey?
-    var onApplyColors: (@MainActor () -> Void)?
+    private(set) var appliedThemeKey: ThemeKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -153,7 +152,6 @@ final class SidebarNowPlayingScrubber: NSView {
             elapsedLabel.textColor = textColor
             durationLabel.textColor = textColor
             appliedThemeKey = key
-            onApplyColors?()
         }
     }
 
