@@ -267,10 +267,11 @@ struct PosterRef<'a>(&'a Poster);
 impl Serialize for PosterRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let p = self.0;
+        let extra_len = p.extra.keys().filter(|k| !is_poster_known_key(k)).count();
         let len = 2usize
             .saturating_add(usize::from(p.harness.is_some()))
             .saturating_add(usize::from(p.scope.is_some()))
-            .saturating_add(p.extra.len());
+            .saturating_add(extra_len);
         let mut map = serializer.serialize_map(Some(len))?;
         if let Some(harness) = &p.harness {
             map.serialize_entry("harness", harness)?;
@@ -620,7 +621,8 @@ impl FeedItem {
 
 impl Serialize for FeedItem {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let len = 27usize.saturating_add(self.extra.len());
+        let extra_len = self.extra.keys().filter(|k| !is_item_known_key(k)).count();
+        let len = 27usize.saturating_add(extra_len);
         let mut map = serializer.serialize_map(Some(len))?;
         map.serialize_entry("actions", &self.actions)?;
         map.serialize_entry("answer", &self.answer)?;
@@ -680,4 +682,32 @@ pub(crate) fn whole_ms(value: f64) -> Option<i64> {
         let whole = floor as i64;
         whole
     })
+}
+
+#[cfg(test)]
+mod serialize_len_tests {
+    use super::*;
+    use serde::ser::Serialize as _;
+
+    #[test]
+    fn serialize_map_length_excludes_colliding_known_extra_keys() {
+        let mut poster = Poster::new("agent", "bot");
+        poster.extra.insert("kind".to_owned(), Value::String("shadow".to_owned()));
+        poster.extra.insert("custom_p".to_owned(), Value::Bool(true));
+
+        let mut item = FeedItem::notice("fi_1", "Hello", poster, 1_700_000_000_000);
+        item.extra.insert("id".to_owned(), Value::String("shadow".to_owned()));
+        item.extra.insert("custom_i".to_owned(), Value::from(42));
+
+        let val = serde_json::to_value(&item).expect("to_value");
+        let obj = val.as_object().expect("object");
+        assert_eq!(obj.get("id").and_then(Value::as_str), Some("fi_1"));
+        assert_eq!(obj.get("custom_i").and_then(Value::as_i64), Some(42));
+        assert_eq!(obj.len(), 28);
+        let pobj = obj.get("poster").and_then(Value::as_object).expect("poster");
+        assert_eq!(pobj.get("kind").and_then(Value::as_str), Some("agent"));
+        assert_eq!(pobj.get("custom_p").and_then(Value::as_bool), Some(true));
+        assert_eq!(pobj.len(), 3);
+        let _ = item.serialize(serde_json::value::Serializer).expect("serialize");
+    }
 }
