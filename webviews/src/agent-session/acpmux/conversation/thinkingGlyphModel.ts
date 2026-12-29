@@ -36,18 +36,38 @@ export function glyphExtent(doc: Choreography, size = doc.size): { width: number
   let y = 0;
   let scale = 1;
   for (const phase of doc.phases.values()) {
-    for (const frame of phase.frames) {
-      for (const dot of frame.dots) {
-        x = Math.max(x, Math.abs(dot.x));
-        y = Math.max(y, Math.abs(dot.y));
-        scale = Math.max(scale, dot.s);
+    const frames = phase.frames;
+    for (let fi = 0; fi < frames.length; fi += 1) {
+      const dots = frames[fi]!.dots;
+      for (let di = 0; di < dots.length; di += 1) {
+        const dot = dots[di]!;
+        const ax = Math.abs(dot.x);
+        const ay = Math.abs(dot.y);
+        if (ax > x) x = ax;
+        if (ay > y) y = ay;
+        if (dot.s > scale) scale = dot.s;
       }
     }
-    for (const [sx, sy] of phase.generator?.sites ?? []) {
-      x = Math.max(x, Math.abs(sx));
-      y = Math.max(y, Math.abs(sy));
+    const gen = phase.generator;
+    if (gen) {
+      const sites = gen.sites;
+      if (sites) {
+        for (let si = 0; si < sites.length; si += 1) {
+          const site = sites[si]!;
+          const ax = Math.abs(site[0]);
+          const ay = Math.abs(site[1]);
+          if (ax > x) x = ax;
+          if (ay > y) y = ay;
+        }
+      }
+      const lifeFrames = gen.lifeFrames;
+      if (lifeFrames) {
+        for (let li = 0; li < lifeFrames.length; li += 1) {
+          const s = lifeFrames[li]!.s;
+          if (s > scale) scale = s;
+        }
+      }
     }
-    for (const frame of phase.generator?.lifeFrames ?? []) scale = Math.max(scale, frame.s);
   }
   const reach = (size * scale) / 2;
   return { width: Math.ceil(2 * (x + reach)), height: Math.ceil(2 * (y + reach)) };
@@ -55,17 +75,35 @@ export function glyphExtent(doc: Choreography, size = doc.size): { width: number
 
 let liveTrigger = "thinking";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /** The transcript's live line says what the agent does now. */
 export function setLiveGlyphTrigger(trigger: string): void {
   if (trigger === liveTrigger) return;
   liveTrigger = trigger;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => liveTrigger;
 
