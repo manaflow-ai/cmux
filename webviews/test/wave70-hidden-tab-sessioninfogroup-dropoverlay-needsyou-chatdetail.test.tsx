@@ -144,7 +144,7 @@ describe("Wave 70 hidden-tab guards", () => {
     setHidden(doc, true);
     setChatDetail("sess-1", "verbose");
     expect(queuedFrames.size).toBe(0);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(foldPlays()).toBe(true);
 
     // Switching while visible schedules rAF; hiding cancels it and restores foldPlays() immediately.
