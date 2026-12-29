@@ -19,13 +19,16 @@ falls back cleanly to a full universal build.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import filecmp
+import hashlib
 import os
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 APP_NAME = "cmux.app"
@@ -152,9 +155,18 @@ def thin_slice(lipo: str, src: Path, arch: str, scratch: Path, label: str) -> Pa
     return dest
 
 
-def merge_macho_pair(lipo: str, arm_file: Path, x86_file: Path, scratch: Path, rel_posix: str) -> bool:
+def merge_macho_pair(
+    lipo: str,
+    arm_file: Path,
+    x86_file: Path,
+    scratch: Path,
+    rel_posix: str,
+    *,
+    x_archs: set[str] | None = None,
+) -> bool:
     """Merge arm_file (arm64) and x86_file (x86_64) in place at x86_file. Returns True if lipo ran."""
-    x_archs = set(lipo_archs(lipo, x86_file))
+    if x_archs is None:
+        x_archs = set(lipo_archs(lipo, x86_file))
     if not x_archs:
         # Not a Mach-O (e.g. a Java .class file sharing 0xCAFEBABE magic).
         return False
@@ -168,11 +180,12 @@ def merge_macho_pair(lipo: str, arm_file: Path, x86_file: Path, scratch: Path, r
     if "arm64" not in a_archs:
         raise MergeError(f"arm64 bundle Mach-O {rel_posix} lacks arm64 slice (has {sorted(a_archs)})")
 
-    arm_input = arm_file if a_archs == {"arm64"} else thin_slice(lipo, arm_file, "arm64", scratch, f"arm-{abs(hash(rel_posix))}")
-    x86_input = x86_file if x_archs == {"x86_64"} else thin_slice(lipo, x86_file, "x86_64", scratch, f"x86-{abs(hash(rel_posix))}")
+    tag = hashlib.sha1(rel_posix.encode("utf-8")).hexdigest()[:12]
+    arm_input = arm_file if a_archs == {"arm64"} else thin_slice(lipo, arm_file, "arm64", scratch, f"arm-{tag}")
+    x86_input = x86_file if x_archs == {"x86_64"} else thin_slice(lipo, x86_file, "x86_64", scratch, f"x86-{tag}")
 
     mode = x86_file.stat().st_mode
-    tmp_out = x86_file.with_name(f".{x86_file.name}.lipo-tmp.{os.getpid()}")
+    tmp_out = x86_file.with_name(f".{x86_file.name}.lipo-tmp.{os.getpid()}.{threading.get_ident()}")
     try:
         result = subprocess.run(
             [lipo, "-create", str(arm_input), str(x86_input), "-output", str(tmp_out)],
@@ -185,10 +198,15 @@ def merge_macho_pair(lipo: str, arm_file: Path, x86_file: Path, scratch: Path, r
         # Check the launcher while both inputs still exist. Architecture labels alone
         # cannot tell whether the merged executable contains the requested bytes.
         if rel_posix == "Contents/MacOS/cmux":
-            for arch, source in (("arm64", arm_input), ("x86_64", x86_input)):
-                piece = thin_slice(lipo, tmp_out, arch, scratch, "verify-main")
+            def _verify_slice(arch_source: tuple[str, Path]) -> None:
+                arch, source = arch_source
+                piece = thin_slice(lipo, tmp_out, arch, scratch, f"verify-main-{tag}")
                 if not filecmp.cmp(source, piece, shallow=False):
                     raise MergeError(f"changed {arch} slice in {rel_posix}")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                for fut in [pool.submit(_verify_slice, item) for item in (("arm64", arm_input), ("x86_64", x86_input))]:
+                    fut.result()
         os.chmod(tmp_out, mode)
         os.replace(tmp_out, x86_file)
     except Exception:
@@ -201,6 +219,19 @@ def merge_macho_pair(lipo: str, arm_file: Path, x86_file: Path, scratch: Path, r
     return True
 
 
+def _clone_dir_or_copy(src: Path, dst: Path) -> None:
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import apfs_clone  # noqa: PLC0415
+        if apfs_clone.clone_directory(src, dst):
+            return
+    except Exception:
+        pass
+    shutil.copytree(src, dst, symlinks=True)
+
+
 def copy_arm64_only_payloads(arm_app: Path, x86_app: Path) -> tuple[bool, int]:
     """Copy arm64-only payloads skipped by an x86_64-only Xcode build."""
     copied_rbh = False
@@ -208,7 +239,7 @@ def copy_arm64_only_payloads(arm_app: Path, x86_app: Path) -> tuple[bool, int]:
     x86_rbh = x86_app / RBH_REL
     if arm_rbh.is_dir() and not x86_rbh.exists():
         x86_rbh.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(arm_rbh, x86_rbh, symlinks=True)
+        _clone_dir_or_copy(arm_rbh, x86_rbh)
         copied_rbh = True
 
     copied_cef_files = 0
@@ -261,7 +292,7 @@ def _find_dsym_dwarf_dirs(products: Path) -> list[Path]:
 
 def merge_dsyms(lipo: str, arm_products: Path, x86_products: Path, scratch: Path) -> int:
     """Best-effort lipo merge of matching .dSYM DWARF Mach-O binaries beside cmux.app."""
-    merged = 0
+    pairs: list[tuple[Path, Path, str]] = []
     for dwarf_dir in _find_dsym_dwarf_dirs(x86_products):
         for x86_dwarf in sorted(dwarf_dir.iterdir()):
             if not is_macho_magic(x86_dwarf):
@@ -270,12 +301,23 @@ def merge_dsyms(lipo: str, arm_products: Path, x86_products: Path, scratch: Path
             arm_dwarf = arm_products / rel
             if not is_macho_magic(arm_dwarf):
                 continue
-            try:
-                if merge_macho_pair(lipo, arm_dwarf, x86_dwarf, scratch, rel.as_posix()):
-                    merged += 1
-            except MergeError as why:
-                print(f"::warning title=RC dSYM lipo merge::skipping {rel.as_posix()}: {why}", file=sys.stderr)
-    return merged
+            pairs.append((arm_dwarf, x86_dwarf, rel.as_posix()))
+    if not pairs:
+        return 0
+
+    def _merge_one(item: tuple[Path, Path, str]) -> int:
+        arm_dwarf, x86_dwarf, rel_posix = item
+        try:
+            return 1 if merge_macho_pair(lipo, arm_dwarf, x86_dwarf, scratch, rel_posix) else 0
+        except MergeError as why:
+            print(f"::warning title=RC dSYM lipo merge::skipping {rel_posix}: {why}", file=sys.stderr)
+            return 0
+
+    if len(pairs) == 1:
+        return _merge_one(pairs[0])
+    workers = min(4, len(pairs), max(2, os.cpu_count() or 2))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return sum(pool.map(_merge_one, pairs))
 
 
 def _iter_bundle_files(app: Path):
@@ -341,11 +383,13 @@ def merge_products(arm_products: Path, x86_products: Path, lipo: str = "lipo") -
 
     merged_app = 0
     already_universal = 0
+    fast_probe = os.path.basename(lipo) == "lipo"
     with tempfile.TemporaryDirectory(prefix="cmux-lipo-merge-") as raw_scratch:
         scratch = Path(raw_scratch)
+        app_jobs: list[tuple[Path, Path, str, set[str]]] = []
         for path_str, rel_posix in _iter_bundle_files(x86_app):
             x86_file = Path(path_str)
-            if not is_macho_magic(x86_file):
+            if not fast_probe and not is_macho_magic(x86_file):
                 continue
             x_archs = set(lipo_archs(lipo, x86_file))
             if not x_archs:
@@ -353,12 +397,28 @@ def merge_products(arm_products: Path, x86_products: Path, lipo: str = "lipo") -
             if REQUIRED_ARCHS <= x_archs:
                 already_universal += 1
                 continue
-            arm_file = arm_app / rel_posix
-            if merge_macho_pair(lipo, arm_file, x86_file, scratch, rel_posix):
-                merged_app += 1
+            app_jobs.append((arm_app / rel_posix, x86_file, rel_posix, x_archs))
 
-        copied_rbh, copied_cef_files = copy_arm64_only_payloads(arm_app, x86_app)
-        merged_dsyms = merge_dsyms(lipo, arm_products, x86_products, scratch)
+        if len(app_jobs) == 1:
+            arm_f, x86_f, rel_p, xa = app_jobs[0]
+            if merge_macho_pair(lipo, arm_f, x86_f, scratch, rel_p, x_archs=xa):
+                merged_app += 1
+        elif app_jobs:
+            workers = min(8, len(app_jobs), max(2, os.cpu_count() or 4))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    pool.submit(merge_macho_pair, lipo, arm_f, x86_f, scratch, rel_p, x_archs=xa)
+                    for arm_f, x86_f, rel_p, xa in app_jobs
+                ]
+                for fut in futs:
+                    if fut.result():
+                        merged_app += 1
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            payloads_fut = pool.submit(copy_arm64_only_payloads, arm_app, x86_app)
+            dsyms_fut = pool.submit(merge_dsyms, lipo, arm_products, x86_products, scratch)
+            copied_rbh, copied_cef_files = payloads_fut.result()
+            merged_dsyms = dsyms_fut.result()
     verified = verify_universal_app(lipo, x86_app)
     return {
         "merged_macho": merged_app,

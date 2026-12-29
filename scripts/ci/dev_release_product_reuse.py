@@ -26,6 +26,7 @@ stable build can never take a reused product (hq#3967).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import hashlib
 import json
@@ -46,6 +47,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_API_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 SCHEMA = "cmux-next-dev-release-product/v1"
 # Bump to invalidate every recorded product (a change to how the product is built or packed that
@@ -191,9 +194,9 @@ class Api:
             "X-GitHub-Api-Version": "2022-11-28"})
         try:
             # The whole call ends within its bound, a slow-drip answer included (deadline_http), so it never
-            # outlives the lookup.
-            _, body, _ = deadline_http.request(request, min(20, self.left()), max_bytes=MAX_JSON_BYTES,
-                                               raise_errors=True)
+            # outlives the lookup; _API_POOL reuses keep-alive TLS connections across REST calls.
+            _, body, _ = _API_POOL.request(request, min(20, self.left()), max_bytes=MAX_JSON_BYTES,
+                                           raise_errors=True)
             return json.loads(body.decode())
         except deadline_http.AnswerTooLarge as error:
             raise Miss(f"GET {path.split('?')[0]} answered over {MAX_JSON_BYTES} bytes") from error
@@ -324,8 +327,11 @@ def read_record(api: Api, item: dict, scratch: Path) -> dict:
 def try_record(api: Api, item: dict, key: str, repo: str, out_dir: Path, scratch: Path,
                lane: Lane = DEV) -> dict[str, str]:
     run_id = int(item["workflow_run"]["id"])
-    check_run(api.json(f"actions/runs/{run_id}"), repo, lane)
-    jobs = api.json(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs", [])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        run_fut = pool.submit(api.json, f"actions/runs/{run_id}")
+        jobs_fut = pool.submit(api.json, f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+        check_run(run_fut.result(), repo, lane)
+        jobs = jobs_fut.result().get("jobs", [])
     check_producer(jobs, run_id, lane)
     manifest = read_record(api, item, scratch)
     check_manifest(manifest, key, run_id, lane)

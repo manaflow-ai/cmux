@@ -136,6 +136,29 @@ class MediaAppCacheTest(CacheCase):
         self.assertTrue(os.access(app / "Contents" / "MacOS" / "cmux DEV", os.X_OK))
         self.assertEqual([p.name for p in dest.iterdir()], [app.name], "fetch left scratch files beside the app")
 
+    def test_pack_uses_single_tar_invocation(self) -> None:
+        src = self.tmp / "src-single-tar"
+        src.mkdir()
+        app = make_app(src, TAG)
+        out = self.tmp / "single.tar"
+        calls: list[list[str]] = []
+        orig_run = media_app_cache.subprocess.run
+
+        def recording_run(argv, **kw):
+            calls.append(list(argv))
+            return orig_run(argv, **kw)
+
+        media_app_cache.subprocess.run = recording_run
+        try:
+            media_app_cache.pack(app=app, tag=TAG, sha=SHA, xcode=XCODE, recipe=RECIPE, out=out)
+        finally:
+            media_app_cache.subprocess.run = orig_run
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][:2], ["tar", "-cf"])
+        members = media_app_cache._members(out)
+        self.assertIn(media_app_cache.MANIFEST, members)
+        self.assertTrue(any(m.startswith(f"cmux DEV {TAG}.app") for m in members), members)
+
     def test_miss_and_expired_artifacts_yield_no_app(self) -> None:
         dest = self.tmp / "products"
         self.assertIsNone(self.fetch(dest))

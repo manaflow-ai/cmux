@@ -85,7 +85,6 @@ DIRECT_GITHUB = {
     # 1: its one GitHub call is a GraphQL POST, which gh_http.request never repeats (READS is GET and HEAD), so it
     # would add nothing; and ci.yml's delta step runs the selector from a copy beside deadline_http.py alone.
     "delta_since_green.py": 1,
-    "dev_release_product_reuse.py": 1,
     "docs_only_paths.py": 1,
     "download-run-artifact.py": 1,
     "ffi_build_supersede.py": 1,

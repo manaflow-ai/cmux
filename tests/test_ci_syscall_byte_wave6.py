@@ -97,6 +97,61 @@ class LipoMergeFastMachoTests(unittest.TestCase):
             top_dsym.mkdir(parents=True)
             self.assertEqual(mod._find_dsym_dwarf_dirs(root), [top_dsym])
 
+    def test_merge_products_runs_macho_dsym_and_payload_stages_concurrently(self) -> None:
+        mod = _load("lipo_merge_app_bundles", "lipo_merge_app_bundles.py")
+        arm_bin = _make_thin_macho(0x0100000C, 0)
+        x86_bin = _make_thin_macho(0x01000007, 3)
+        fat_bin = _make_fat_macho([(0x0100000C, 0), (0x01000007, 3)])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            arm_p, x86_p = root / "arm", root / "x86"
+            for rel in ("cmux.app/Contents/MacOS/cmux", "cmux.app/Contents/Frameworks/LibA.dylib"):
+                (arm_p / rel).parent.mkdir(parents=True, exist_ok=True)
+                (x86_p / rel).parent.mkdir(parents=True, exist_ok=True)
+                (arm_p / rel).write_bytes(arm_bin)
+                (x86_p / rel).write_bytes(x86_bin)
+            for dsym_name in ("cmux.app.dSYM", "LibA.dylib.dSYM"):
+                for base, payload in ((arm_p, arm_bin), (x86_p, x86_bin)):
+                    d = base / dsym_name / "Contents/Resources/DWARF/bin"
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    d.write_bytes(payload)
+            rbh = arm_p / "cmux.app/Contents/Helpers/cmux-remote-browser-host.app/Contents/Info.plist"
+            rbh.parent.mkdir(parents=True, exist_ok=True)
+            rbh.write_text("<plist/>", encoding="utf-8")
+
+            app_barrier = threading.Barrier(2, timeout=5)
+            dsym_barrier = threading.Barrier(2, timeout=5)
+            stage_barrier = threading.Barrier(2, timeout=5)
+
+            def fake_merge_pair(lipo, arm_file, x86_file, scratch, rel_posix, *, x_archs=None):
+                if ".dSYM/" in rel_posix:
+                    dsym_barrier.wait()
+                else:
+                    app_barrier.wait()
+                x86_file.write_bytes(fat_bin)
+                return True
+
+            orig_copy = mod.copy_arm64_only_payloads
+            orig_dsyms = mod.merge_dsyms
+
+            def barrier_copy(a, x):
+                stage_barrier.wait()
+                return orig_copy(a, x)
+
+            def barrier_dsyms(lipo, a, x, s):
+                stage_barrier.wait()
+                return orig_dsyms(lipo, a, x, s)
+
+            with mock.patch.object(mod, "merge_macho_pair", side_effect=fake_merge_pair), \
+                    mock.patch.object(mod, "copy_arm64_only_payloads", side_effect=barrier_copy), \
+                    mock.patch.object(mod, "merge_dsyms", side_effect=barrier_dsyms):
+                stats = mod.merge_products(arm_p, x86_p, lipo="lipo")
+
+            self.assertEqual(stats["merged_macho"], 2)
+            self.assertEqual(stats["merged_dsyms"], 2)
+            self.assertTrue(stats["copied_remote_browser_host"])
+            self.assertEqual(stats["verified_macho"], 2)
+
 
 class PruneXcodeCacheTests(unittest.TestCase):
     def test_scandir_allocated_kib_and_split_generations_exact(self) -> None:

@@ -60,6 +60,7 @@ WORKFLOW = ".github/workflows/cmux-next-media.yml"
 TRIES = 2
 DOWNLOAD_SECONDS = 240
 MIN_DOWNLOAD_SECONDS = 30
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
 
 
 def xcode_build() -> str:
@@ -102,8 +103,10 @@ def pack(*, app: Path, tag: str, sha: str, xcode: str, recipe: str, out: Path) -
         out.parent.mkdir(parents=True, exist_ok=True)
         # System tar keeps the bundle's framework symlinks, modes and xattrs;
         # upload-artifact alone would follow the symlinks and break the signature.
-        subprocess.run(["tar", "-cf", str(out), "-C", tmp, MANIFEST], check=True)
-        subprocess.run(["tar", "-rf", str(out), "-C", str(app.parent), app.name], check=True)
+        subprocess.run(
+            ["tar", "-cf", str(out), "-C", tmp, MANIFEST, "-C", str(app.parent), app.name],
+            check=True,
+        )
 
 
 class GitHubApi:
@@ -203,11 +206,15 @@ def fetch(*, repo: str, tag: str, sha: str, xcode: str, recipe: str, dest: Path,
                 break
             api.download(art["archive_download_url"], zipped, left)
             digest = str(art.get("digest") or "")
-            hasher = hashlib.sha256()
             with zipped.open("rb") as blob:
-                for chunk in iter(lambda: blob.read(1 << 20), b""):
-                    hasher.update(chunk)
-            got_digest = "sha256:" + hasher.hexdigest()
+                if _HAS_FILE_DIGEST:
+                    hex_digest = hashlib.file_digest(blob, "sha256").hexdigest()
+                else:
+                    hasher = hashlib.sha256()
+                    for chunk in iter(lambda: blob.read(1 << 20), b""):
+                        hasher.update(chunk)
+                    hex_digest = hasher.hexdigest()
+            got_digest = "sha256:" + hex_digest
             if digest != got_digest:
                 print(f"app cache: artifact {art.get('id')} download {got_digest} does not match {digest or 'no digest'}; refused",
                       file=sys.stderr)
