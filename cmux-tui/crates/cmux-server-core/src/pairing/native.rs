@@ -39,53 +39,108 @@ impl std::fmt::Debug for Grant {
     }
 }
 const INVALID: &str = "pairing.invalid_network_enrollment";
-fn opaque(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|tail| {
-        tail.len() == 26 && tail.bytes().all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
-    })
+#[inline]
+fn is_crockford_lower(b: u8) -> bool {
+    matches!(
+        b,
+        b'0'..=b'9'
+            | b'a'..=b'h'
+            | b'j'
+            | b'k'
+            | b'm'
+            | b'n'
+            | b'p'..=b't'
+            | b'v'..=b'z'
+    )
 }
+
+fn opaque(value: &str, prefix: &str) -> bool {
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|tail| tail.len() == 26 && tail.bytes().all(is_crockford_lower))
+}
+
 fn origin(value: &str) -> bool {
     // Coarse wire shape; the I/O adapter additionally requires URL-parser canonicalization.
     let Some(authority) = value.strip_prefix("https://") else { return false };
     !authority.is_empty()
-        && !authority
-            .bytes()
-            .any(|b| b.is_ascii_whitespace() || b < 0x20 || b == 0x7f || b"/@?#\\".contains(&b))
+        && !authority.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || b < 0x20
+                || b == 0x7f
+                || matches!(b, b'/' | b'@' | b'?' | b'#' | b'\\')
+        })
 }
+
 fn tenant(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
+
 fn public_point(jwk: &Value) -> Option<String> {
-    if jwk["kty"] != "EC" || jwk["crv"] != "P-256" {
+    if jwk.get("kty").and_then(Value::as_str) != Some("EC")
+        || jwk.get("crv").and_then(Value::as_str) != Some("P-256")
+    {
         return None;
     }
-    let x = URL_SAFE_NO_PAD.decode(jwk["x"].as_str()?).ok()?;
-    let y = URL_SAFE_NO_PAD.decode(jwk["y"].as_str()?).ok()?;
-    if x.len() != 32 || y.len() != 32 {
+    let x_str = jwk.get("x").and_then(Value::as_str)?;
+    let y_str = jwk.get("y").and_then(Value::as_str)?;
+    if x_str.len() != 43 || y_str.len() != 43 {
         return None;
     }
-    let mut point = vec![4];
-    point.extend(x);
-    point.extend(y);
+    let mut point = [0u8; 65];
+    if let Some(first) = point.first_mut() {
+        *first = 4;
+    }
+    let mut coord = [0u8; 34];
+    if URL_SAFE_NO_PAD.decode_slice(x_str, &mut coord).ok()? != 32 {
+        return None;
+    }
+    point.get_mut(1..33)?.copy_from_slice(coord.get(..32)?);
+    if URL_SAFE_NO_PAD.decode_slice(y_str, &mut coord).ok()? != 32 {
+        return None;
+    }
+    point.get_mut(33..65)?.copy_from_slice(coord.get(..32)?);
     Some(STANDARD.encode(point))
 }
+
+/// Decodes `text` as canonical standard base64 of exact byte length `N` into a stack buffer.
+#[inline]
+pub(super) fn decode_canonical_key<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let expected_b64_len = N.div_ceil(3).saturating_mul(4);
+    if text.len() != expected_b64_len || N > 96 {
+        return None;
+    }
+    let mut scratch = [0u8; 100];
+    let n = STANDARD.decode_slice(text, &mut scratch).ok()?;
+    if n != N {
+        return None;
+    }
+    let decoded = scratch.get(..N)?;
+    let mut reencoded = [0u8; 132];
+    let enc_slice = reencoded.get_mut(..expected_b64_len)?;
+    let enc_n = STANDARD.encode_slice(decoded, enc_slice).ok()?;
+    if enc_n != expected_b64_len || reencoded.get(..enc_n) != Some(text.as_bytes()) {
+        return None;
+    }
+    let mut out = [0u8; N];
+    out.copy_from_slice(decoded);
+    Some(out)
+}
+
 impl Grant {
     pub fn parse(value: &Value) -> Result<Self, String> {
-        let wire: WireGrant = serde_json::from_value(value.clone()).map_err(|_| INVALID)?;
+        let wire = WireGrant::deserialize(value).map_err(|_| INVALID)?;
         let expiry = OffsetDateTime::parse(&wire.expires_at, &Rfc3339)
             .map_err(|_| INVALID)?
             .unix_timestamp_nanos()
             / 1_000_000;
         let expires_ms = u64::try_from(expiry).map_err(|_| INVALID)?;
         let name = &wire.binding.name;
-        let canonical_key = |text: &str, size: usize| {
-            STANDARD
-                .decode(text)
-                .is_ok_and(|bytes| bytes.len() == size && STANDARD.encode(bytes) == text)
-        };
+        let valid_install = decode_canonical_key::<65>(&wire.binding.install_public_key)
+            .is_some_and(|p| p.first() == Some(&4));
         if !origin(&wire.origin)
             || !opaque(&wire.code, "msc_")
             || !opaque(&wire.mesh_id, "mesh_")
@@ -94,12 +149,11 @@ impl Grant {
             || name.is_empty()
             || name.len() > 63
             || !name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._ -".contains(&b))
-            || !canonical_key(&wire.binding.wg_public_key, 32)
-            || !canonical_key(&wire.binding.install_public_key, 65)
-            || !STANDARD
-                .decode(&wire.binding.install_public_key)
-                .is_ok_and(|p| p.first() == Some(&4))
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b' ' | b'-'))
+            || decode_canonical_key::<32>(&wire.binding.wg_public_key).is_none()
+            || !valid_install
             || expires_ms == 0
         {
             return Err(INVALID.into());
@@ -219,11 +273,8 @@ impl Registration {
         sign: impl FnOnce(&[u8]) -> Result<String, String>,
     ) -> Result<Value, String> {
         if !opaque(&self.device, "dev_")
-            || !STANDARD.decode(&self.install_public_key).is_ok_and(|p| {
-                p.len() == 65
-                    && p.first() == Some(&4)
-                    && STANDARD.encode(p) == self.install_public_key
-            })
+            || decode_canonical_key::<65>(&self.install_public_key)
+                .is_none_or(|p| p.first() != Some(&4))
         {
             return Err(INVALID.into());
         }
@@ -268,14 +319,51 @@ fn signed_proof(
     nonce: [u8; 16],
     sign: impl FnOnce(&[u8]) -> Result<String, String>,
 ) -> Result<Value, String> {
+    use std::fmt::Write as _;
     if at == 0 || at > 9_007_199_254_740_991 {
         return Err(INVALID.into());
     }
     let nonce = URL_SAFE_NO_PAD.encode(nonce);
-    let message = format!("cmux-mesh-v1\n{}\n{at}\n{nonce}", lines.join("\n"));
-    let signature = URL_SAFE_NO_PAD.decode(sign(message.as_bytes())?).map_err(|_| INVALID)?;
-    if signature.len() != 64 {
+    let lines_len: usize = lines.iter().map(|line| line.len()).sum();
+    let mut message =
+        String::with_capacity(lines_len.saturating_add(nonce.len()).saturating_add(48));
+    message.push_str("cmux-mesh-v1\n");
+    for line in lines {
+        message.push_str(line);
+        message.push('\n');
+    }
+    let _ = write!(message, "{at}\n{nonce}");
+    let sig_b64 = sign(message.as_bytes())?;
+    if sig_b64.len() != 86 {
         return Err(INVALID.into());
     }
+    let mut sig_buf = [0u8; 68];
+    let n = URL_SAFE_NO_PAD.decode_slice(&sig_b64, &mut sig_buf).map_err(|_| INVALID)?;
+    if n != 64 {
+        return Err(INVALID.into());
+    }
+    let signature = sig_buf.get(..64).ok_or(INVALID)?;
     Ok(json!({"signedAt":at,"nonce":nonce,"signature":STANDARD.encode(signature)}))
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn public_point_and_canonical_key_handle_exact_p256_sizes() {
+        let x = [0x11u8; 32];
+        let y = [0x22u8; 32];
+        let jwk = json!({
+            "kty": "EC",
+            "crv": "P-256",
+            "x": URL_SAFE_NO_PAD.encode(x),
+            "y": URL_SAFE_NO_PAD.encode(y),
+        });
+        let encoded = public_point(&jwk).expect("valid p256 jwk");
+        let decoded = decode_canonical_key::<65>(&encoded).expect("canonical 65-byte point");
+        assert_eq!(decoded[0], 4);
+        assert_eq!(&decoded[1..33], &x);
+        assert_eq!(&decoded[33..65], &y);
+    }
 }

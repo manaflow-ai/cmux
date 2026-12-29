@@ -4,8 +4,12 @@
 //! trusted Codex session-flag hooks without pulling the filesystem/process
 //! installer or `cmux-tui-platform`.
 
-use serde_json::{Map, Value};
+use std::fmt::Write as _;
+use std::io;
+
 use sha2::Digest as _;
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 /// Hook-state event label used in codex's persisted trust keys
 /// (codex-rs/hooks/src/lib.rs `hook_event_key_label`).
@@ -73,6 +77,84 @@ fn codex_normalized_context_limit(state_label: &str, limit: Option<u64>) -> Opti
 /// Absent optional fields (matcher, commandWindows, statusMessage,
 /// additionalContextLimit) are omitted, exactly as codex's TOML round trip
 /// omits them. Keys are inserted in sorted order to match the canonical form.
+struct BufferedSha256 {
+    hasher: sha2::Sha256,
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl BufferedSha256 {
+    #[inline]
+    fn new() -> Self {
+        Self { hasher: sha2::Sha256::new(), buf: [0u8; 512], len: 0 }
+    }
+
+    #[inline]
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            dst.copy_from_slice(bytes);
+            self.len += bytes.len();
+            return;
+        }
+        if self.len > 0 {
+            self.hasher.update(self.buf.get(..self.len).unwrap_or_default());
+            self.len = 0;
+        }
+        self.hasher.update(bytes);
+    }
+
+    #[inline]
+    fn push_json_str(&mut self, s: &str) {
+        if !s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+            self.push_bytes(b"\"");
+            self.push_bytes(s.as_bytes());
+            self.push_bytes(b"\"");
+        } else {
+            let _ = serde_json::to_writer(self, s);
+        }
+    }
+
+    #[inline]
+    fn push_u64(&mut self, mut value: u64) {
+        let mut digits = [0u8; 20];
+        let mut pos = digits.len();
+        loop {
+            pos -= 1;
+            if let Some(slot) = digits.get_mut(pos) {
+                *slot = b'0' + (value % 10) as u8;
+            }
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        if let Some(slice) = digits.get(pos..) {
+            self.push_bytes(slice);
+        }
+    }
+
+    #[inline]
+    fn finalize(mut self) -> [u8; 32] {
+        if self.len > 0 {
+            self.hasher.update(self.buf.get(..self.len).unwrap_or_default());
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl io::Write for BufferedSha256 {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.push_bytes(buf);
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(crate) fn codex_identity_trust_hash(
     state_label: &str,
     matcher: Option<&str>,
@@ -82,25 +164,48 @@ pub(crate) fn codex_identity_trust_hash(
     status_message: Option<&str>,
     additional_context_limit: Option<u64>,
 ) -> String {
-    let mut handler = Map::new();
+    let mut w = BufferedSha256::new();
+    w.push_bytes(br#"{"event_name":"#);
+    w.push_json_str(state_label);
+    w.push_bytes(br#","hooks":[{"#);
     if let Some(limit) = codex_normalized_context_limit(state_label, additional_context_limit) {
-        handler.insert("additionalContextLimit".into(), Value::from(limit));
+        w.push_bytes(br#""additionalContextLimit":"#);
+        w.push_u64(limit);
+        w.push_bytes(b",");
     }
-    handler.insert("async".into(), Value::Bool(asynchronous));
-    handler.insert("command".into(), Value::String(command.into()));
+    w.push_bytes(if asynchronous {
+        br#""async":true,"command":"#.as_slice()
+    } else {
+        br#""async":false,"command":"#.as_slice()
+    });
+    w.push_json_str(command);
     if let Some(message) = status_message {
-        handler.insert("statusMessage".into(), Value::String(message.into()));
+        w.push_bytes(br#","statusMessage":"#);
+        w.push_json_str(message);
     }
-    handler.insert("timeout".into(), Value::from(codex_normalized_timeout(state_label, timeout)));
-    handler.insert("type".into(), Value::String("command".into()));
-    let mut identity = Map::new();
-    identity.insert("event_name".into(), Value::String(state_label.into()));
-    identity.insert("hooks".into(), Value::Array(vec![Value::Object(handler)]));
+    w.push_bytes(br#","timeout":"#);
+    w.push_u64(codex_normalized_timeout(state_label, timeout));
+    w.push_bytes(br#","type":"command"}]"#);
     if let Some(matcher) = codex_normalized_matcher(state_label, matcher) {
-        identity.insert("matcher".into(), Value::String(matcher.into()));
+        w.push_bytes(br#","matcher":"#);
+        w.push_json_str(matcher);
     }
-    let encoded = serde_json::to_vec(&Value::Object(identity)).unwrap_or_default();
-    format!("sha256:{:x}", sha2::Sha256::digest(encoded))
+    w.push_bytes(b"}");
+
+    let digest = w.finalize();
+    let mut out = [b'0'; 71];
+    if let Some(prefix) = out.get_mut(..7) {
+        prefix.copy_from_slice(b"sha256:");
+    }
+    for (i, &b) in digest.iter().enumerate() {
+        if let Some(hi) = out.get_mut(7 + i * 2) {
+            *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        }
+        if let Some(lo) = out.get_mut(7 + i * 2 + 1) {
+            *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    std::str::from_utf8(&out).unwrap_or_default().to_owned()
 }
 
 /// Trust hash of the canonical hook shape the installer writes.
@@ -161,29 +266,44 @@ pub fn codex_session_flag_hook_settings(
 pub fn codex_session_flag_hooks_settings(
     hooks: &[(&str, &str, u64)],
 ) -> anyhow::Result<Vec<String>> {
-    let mut events: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut events: Vec<(&str, usize, String)> = Vec::with_capacity(hooks.len());
     let mut state = toml_edit::InlineTable::new();
+    let mut key_buf = String::with_capacity(64);
     for &(event, command, timeout) in hooks {
         let label = codex_event_state_label(event)?;
-        if !events.iter().any(|(e, _)| *e == event) {
-            events.push((event, Vec::new()));
-        }
-        let Some((_, group)) = events.iter_mut().find(|(e, _)| *e == event) else {
+        let slot = if let Some(pos) = events.iter().position(|(e, _, _)| *e == event) {
+            pos
+        } else {
+            let mut setting = String::with_capacity(64 + event.len() + command.len());
+            setting.push_str("hooks.");
+            setting.push_str(event);
+            setting.push_str("=[");
+            events.push((event, 0, setting));
+            events.len() - 1
+        };
+        let Some((_, count, setting)) = events.get_mut(slot) else {
             anyhow::bail!("Codex hook event {event} was not recorded");
         };
         let mut entry = toml_edit::InlineTable::new();
         entry.insert("trusted_hash", codex_trust_hash(label, command, timeout).into());
-        let key = format!("/<session-flags>/config.toml:{label}:{}:0", group.len());
-        state.insert(&key, entry.into());
-        group.push(format!(
+        key_buf.clear();
+        let _ = write!(&mut key_buf, "/<session-flags>/config.toml:{label}:{count}:0");
+        state.insert(&key_buf, entry.into());
+        if *count > 0 {
+            setting.push(',');
+        }
+        let _ = write!(
+            setting,
             "{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}",
             toml_edit::Value::from(command),
-        ));
+        );
+        *count += 1;
     }
-    let mut out: Vec<String> = events
-        .into_iter()
-        .map(|(event, groups)| format!("hooks.{event}=[{}]", groups.join(",")))
-        .collect();
+    let mut out = Vec::with_capacity(events.len() + 1);
+    for (_, _, mut setting) in events {
+        setting.push(']');
+        out.push(setting);
+    }
     out.push(format!("hooks.state={state}"));
     Ok(out)
 }
@@ -207,5 +327,87 @@ mod tests {
         assert_eq!(multi.len(), 2);
         assert!(multi[1].contains("pre_tool_use:0:0"));
         assert!(multi[1].contains("pre_tool_use:1:0"));
+    }
+
+    #[test]
+    fn codex_identity_trust_hash_matches_dom_reference() {
+        use serde_json::{Map, Value};
+        let ref_hash = |state_label: &str,
+                        matcher: Option<&str>,
+                        command: &str,
+                        timeout: Option<u64>,
+                        asynchronous: bool,
+                        status_message: Option<&str>,
+                        additional_context_limit: Option<u64>| {
+            let mut handler = Map::new();
+            if let Some(limit) =
+                codex_normalized_context_limit(state_label, additional_context_limit)
+            {
+                handler.insert("additionalContextLimit".into(), Value::from(limit));
+            }
+            handler.insert("async".into(), Value::Bool(asynchronous));
+            handler.insert("command".into(), Value::String(command.into()));
+            if let Some(message) = status_message {
+                handler.insert("statusMessage".into(), Value::String(message.into()));
+            }
+            handler.insert(
+                "timeout".into(),
+                Value::from(codex_normalized_timeout(state_label, timeout)),
+            );
+            handler.insert("type".into(), Value::String("command".into()));
+            let mut identity = Map::new();
+            identity.insert("event_name".into(), Value::String(state_label.into()));
+            identity.insert("hooks".into(), Value::Array(vec![Value::Object(handler)]));
+            if let Some(matcher) = codex_normalized_matcher(state_label, matcher) {
+                identity.insert("matcher".into(), Value::String(matcher.into()));
+            }
+            let encoded = serde_json::to_vec(&Value::Object(identity)).unwrap();
+            format!("sha256:{:x}", sha2::Sha256::digest(encoded))
+        };
+
+        let events = [
+            "pre_tool_use",
+            "post_tool_use",
+            "session_start",
+            "session_end",
+            "user_prompt_submit",
+            "stop",
+            "subagent_start",
+        ];
+        let commands = ["cmux-gate", r#"sh -c "echo \"hi\"\n\t\\end""#, "echo café 🚀"];
+        for label in events {
+            for cmd in commands {
+                for matcher in [None, Some("Bash|Edit"), Some("a\"b\\c")] {
+                    for timeout in [None, Some(0), Some(2), Some(5), Some(600)] {
+                        for asynchronous in [false, true] {
+                            for status in [None, Some("running"), Some("line1\nline2")] {
+                                for limit in [None, Some(2_500), Some(4_096)] {
+                                    assert_eq!(
+                                        codex_identity_trust_hash(
+                                            label,
+                                            matcher,
+                                            cmd,
+                                            timeout,
+                                            asynchronous,
+                                            status,
+                                            limit
+                                        ),
+                                        ref_hash(
+                                            label,
+                                            matcher,
+                                            cmd,
+                                            timeout,
+                                            asynchronous,
+                                            status,
+                                            limit
+                                        )
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

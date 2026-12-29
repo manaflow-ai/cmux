@@ -14,6 +14,9 @@ final class NativeNewTabRowView: NSView {
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
+    private(set) var cachedTitleWidth: (text: String, font: NSFont?, width: CGFloat)?
+    private(set) var cachedDetailWidth: (text: String, font: NSFont?, width: CGFloat)?
+    private(set) var cachedHintWidth: (text: String, font: NSFont?, width: CGFloat)?
     private(set) var content: NativeNewTabRowContent?
     /// The title label (tests read its frame).
     var titleField: NSTextField { title }
@@ -136,23 +139,31 @@ final class NativeNewTabRowView: NSView {
         symbol.frame = NSRect(x: x, y: (bounds.height - 16) / 2, width: 18, height: 16)
         x += 18 + gap
         let trailing = bounds.width - inset
-        let hintWidth = hint.isHidden ? 0 : textWidth(hint)
+        let hintWidth = hint.isHidden ? 0 : cachedWidth(for: hint, cache: &cachedHintWidth)
         hint.frame = centered(x: trailing - hintWidth, width: hintWidth, label: hint)
         let limit = hint.isHidden ? trailing : trailing - hintWidth - gap
-        let titleWidth = min(textWidth(title), max(0, limit - x))
+        let titleWidth = min(cachedWidth(for: title, cache: &cachedTitleWidth), max(0, limit - x))
         title.frame = centered(x: x, width: titleWidth, label: title)
         x += titleWidth + gap
         // The detail sits on the title's baseline (its font is smaller, so centering it drops it low).
-        var detailFrame = centered(x: x, width: max(0, min(textWidth(detail), limit - x)), label: detail)
+        let detailWidth = detail.isHidden ? 0 : cachedWidth(for: detail, cache: &cachedDetailWidth)
+        var detailFrame = centered(x: x, width: max(0, min(detailWidth, limit - x)), label: detail)
         detailFrame.origin.y = title.frame.maxY - title.firstBaselineOffsetFromTop
             - (detailFrame.height - detail.firstBaselineOffsetFromTop)
         detail.frame = detailFrame
     }
 
-    /// The label's text on one line, measured from the text (not from the label's current frame).
-    private func textWidth(_ label: NSTextField) -> CGFloat {
+    /// The label's text on one line, measured from the text (not from the label's current frame) and cached by `(text, font)`.
+    private func cachedWidth(for label: NSTextField, cache: inout (text: String, font: NSFont?, width: CGFloat)?) -> CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cache, cached.text == text, cached.font == font {
+            return cached.width
+        }
         let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        return ceil(label.cell?.cellSize(forBounds: unbounded).width ?? label.attributedStringValue.size().width)
+        let width = ceil(label.cell?.cellSize(forBounds: unbounded).width ?? label.attributedStringValue.size().width)
+        cache = (text, font, width)
+        return width
     }
 
     private func centered(x: CGFloat, width: CGFloat, label: NSTextField) -> NSRect {

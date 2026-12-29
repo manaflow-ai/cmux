@@ -180,13 +180,22 @@ export function nativePopupRows(model: {
   columns?: NativePopupColumn[];
   footer?: NativePopupRow[];
 }): NativePopupRow[] {
-  return [
-    ...(model.rail ?? []),
-    ...(model.searchAccessory ? [model.searchAccessory] : []),
-    ...model.rows,
-    ...(model.columns ?? []).flatMap((column) => column.rows),
-    ...(model.footer ?? []),
-  ];
+  const out: NativePopupRow[] = [];
+  if (model.rail) {
+    for (let i = 0; i < model.rail.length; i += 1) out.push(model.rail[i]!);
+  }
+  if (model.searchAccessory) out.push(model.searchAccessory);
+  for (let i = 0; i < model.rows.length; i += 1) out.push(model.rows[i]!);
+  if (model.columns) {
+    for (let i = 0; i < model.columns.length; i += 1) {
+      const columnRows = model.columns[i]!.rows;
+      for (let j = 0; j < columnRows.length; j += 1) out.push(columnRows[j]!);
+    }
+  }
+  if (model.footer) {
+    for (let i = 0; i < model.footer.length; i += 1) out.push(model.footer[i]!);
+  }
+  return out;
 }
 
 export interface NativePopupEvent {

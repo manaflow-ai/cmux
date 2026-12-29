@@ -16,9 +16,12 @@ async fn explicit_gather_fyi_compacts_then_restarts_at_the_original_cold_deadlin
     let now = now_ms();
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.usage = Some(json!({"used": 200_000, "size": 1_000_000,
-            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}}));
-        meta.last_turn = Some(json!({"turnId": "previous", "endedAt": now - 45 * 60_000}));
+        meta.usage = Some(
+            json!({"used": 200_000, "size": 1_000_000,
+            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}})
+            .into(),
+        );
+        meta.last_turn = Some(json!({"turnId": "previous", "endedAt": now - 45 * 60_000}).into());
     }
     for (id, sender) in [("gather-slack", "slack-listen"), ("gather-forum", "agent-forum")] {
         let blocks = [json!({"type": "text", "text": id})];
@@ -73,8 +76,8 @@ async fn explicit_gather_fyi_compacts_then_restarts_at_the_original_cold_deadlin
     *session.turn.lock().unwrap() = None;
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.usage = Some(json!({"used": 10_000, "size": 200_000}));
-        meta.last_turn = Some(json!({"turnId": "compact-turn", "endedAt": now_ms()}));
+        meta.usage = Some(json!({"used": 10_000, "size": 200_000}).into());
+        meta.last_turn = Some(json!({"turnId": "compact-turn", "endedAt": now_ms()}).into());
     }
     hub.save_meta(&session);
     assert!(super::super::cold_wake::coldness(&session.meta(), now_ms()).is_none());
@@ -119,8 +122,8 @@ fn open_cold_batch(hub: &Arc<Hub>, session: &Arc<Session>) -> u64 {
     let now = now_ms();
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.usage = Some(json!({"used": 120_000}));
-        meta.last_turn = Some(json!({"endedAt": now - 40 * 60_000}));
+        meta.usage = Some(json!({"used": 120_000}).into());
+        meta.last_turn = Some(json!({"endedAt": now - 40 * 60_000}).into());
     }
     hub.cold_batch_due(session, &session.meta(), now).expect("cold batch opens")
 }
@@ -129,7 +132,7 @@ fn open_cold_batch(hub: &Arc<Hub>, session: &Arc<Session>) -> u64 {
 async fn cold_batch_restart_preserves_expiry_boundary_and_clears_stale_deadline() {
     let (hub, session) = hub_with_chat("cold-batch-expiry");
     let due = open_cold_batch(&hub, &session);
-    session.meta.lock().unwrap().usage = Some(json!({"used": 10_000}));
+    session.meta.lock().unwrap().usage = Some(json!({"used": 10_000}).into());
     hub.save_meta(&session);
     let session = restart_saved(&hub, &session);
     let boundary = due + super::super::cold_wake::MAX_WINDOW_MS;

@@ -51,7 +51,7 @@ public struct ControlArgumentInfo: Sendable, Hashable {
     /// sends `--target room:Work`).
     func isSupplied(by target: ControlTargetRef?) -> Bool {
         guard isSuppliedByTarget, let target, let targetKind else { return false }
-        return ControlRouter.normalizedKind(target.kind) == ControlRouter.normalizedKind(targetKind)
+        return ControlRouter.matchesNormalized(target.kind, targetKind)
     }
 
     var json: JSONValue {
@@ -262,6 +262,8 @@ public struct ControlCatalog: Sendable {
         self.debugActionsAvailable = debugActionsAvailable
         var byID: [String: Int] = [:]
         var byCLI: [String: Int] = [:]
+        byID.reserveCapacity(actions.count)
+        byCLI.reserveCapacity(actions.count)
         for (index, action) in actions.enumerated() {
             byID[action.id] = byID[action.id] ?? index
             byCLI[action.cliName] = byCLI[action.cliName] ?? index
@@ -275,20 +277,59 @@ public struct ControlCatalog: Sendable {
     /// Resolves an action ID, legacy alias, or CLI name (`tab-group create`,
     /// also with extra spaces or `tab-group.create`).
     public func resolve(_ name: String) -> ControlActionInfo? {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let trimmed = Self.fastTrimSpaces(name)
         if let index = indexByID[trimmed] ?? aliases[trimmed].flatMap({ indexByID[$0] }) {
             return actions[checked: index]
         }
-        let spaced = trimmed.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        let spaced = Self.collapseASCIISpaces(trimmed)
         if let index = indexByCLIName[spaced] { return actions[checked: index] }
-        if let index = indexByCLIName[Self.renamedCLIName(spaced)] { return actions[checked: index] }
+        if spaced.contains("room"), let index = indexByCLIName[Self.renamedCLIName(spaced)] { return actions[checked: index] }
         return nil
     }
 
     /// Resolves a CLI name only (`tab-group create`, extra spaces allowed).
     public func resolveCLIName(_ name: String) -> ControlActionInfo? {
-        let spaced = name.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        let spaced = Self.collapseASCIISpaces(name)
         return indexByCLIName[spaced].flatMap { actions[checked: $0] }
+    }
+
+    private static func fastTrimSpaces(_ name: String) -> String {
+        let utf8 = name.utf8
+        guard let first = utf8.first, let last = utf8.last else { return name }
+        if first > 0x20 && first < 0x80 && last > 0x20 && last < 0x80 {
+            return name
+        }
+        return name.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func collapseASCIISpaces(_ text: String) -> String {
+        let utf8 = text.utf8
+        guard let first = utf8.first, let last = utf8.last else { return "" }
+        if first != 0x20 && last != 0x20 {
+            var hasDoubleSpace = false
+            var prevSpace = false
+            for byte in utf8 {
+                if byte == 0x20 {
+                    if prevSpace { hasDoubleSpace = true; break }
+                    prevSpace = true
+                } else {
+                    prevSpace = false
+                }
+            }
+            if !hasDoubleSpace { return text }
+        }
+        var out: [UInt8] = []
+        out.reserveCapacity(utf8.count)
+        var pendingSpace = false
+        for byte in utf8 {
+            if byte == 0x20 {
+                if !out.isEmpty { pendingSpace = true }
+            } else {
+                if pendingSpace { out.append(0x20); pendingSpace = false }
+                out.append(byte)
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// The current name of a CLI name from before Rooms became Spaces
