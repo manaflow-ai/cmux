@@ -7,17 +7,17 @@ use serde_json::value::RawValue;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextRef<'a> {
-    title: &'a str,
-    harness: &'a str,
-    state: &'a str,
-    last_activity: u64,
-    unread: u32,
-    workspace: &'a Option<String>,
-    pinned: bool,
+    pub(crate) title: &'a str,
+    pub(crate) harness: &'a str,
+    pub(crate) state: &'a str,
+    pub(crate) last_activity: u64,
+    pub(crate) unread: u32,
+    pub(crate) workspace: &'a Option<String>,
+    pub(crate) pinned: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    archived: bool,
-    peer_form: &'a Option<Box<RawValue>>,
-    extra: &'a RawValue,
+    pub(crate) archived: bool,
+    pub(crate) peer_form: &'a Option<Box<RawValue>>,
+    pub(crate) extra: &'a RawValue,
 }
 
 #[derive(Deserialize)]
@@ -52,5 +52,5 @@ pub fn text(summary: &Summary) -> TextRef<'_> {
 }
 
 pub(super) fn text_len(summary: &Summary) -> usize {
-    serde_json::to_vec(&text(summary)).map_or(usize::MAX, |bytes| bytes.len())
+    crate::json_len::text_ref_json_len(text(summary))
 }
