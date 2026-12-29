@@ -276,12 +276,17 @@ fn select_left_from_tape_handles_sibling_prefixes_nested_picks_and_ties() {
     assert!(multi.folders.iter().any(|(p, _)| p == "aaaa"));
     assert!(multi.folders.iter().any(|(p, _)| p == "pkg0"));
 
-    // Synthetic child-then-parent pick verifies inner pick absorption into parent `saved`.
-    let mut absorbed = tempfile::tempfile().unwrap();
-    write_rec(&mut absorbed, "parent/child", 40_000, 40);
-    write_rec(&mut absorbed, "parent", 60_000, 60);
-    let r = select_left_from_tape(Path::new("/tmp"), &mut absorbed, 100_000, 10_000).unwrap();
-    assert_eq!(r.folders, vec![("parent".to_owned(), 60)]);
+    // Picking `parent` prunes `parent/child` so an infeasible budget fails cleanly, while a
+    // feasible budget with sibling `other` picks `parent` + `other` and excludes `parent/child`.
+    let mut nested = tempfile::tempfile().unwrap();
+    write_rec(&mut nested, "parent/child", 40_000, 40);
+    write_rec(&mut nested, "parent", 60_000, 60);
+    assert!(select_left_from_tape(Path::new("/tmp"), &mut nested, 100_000, 10_000).is_err());
+
+    write_rec(&mut nested, "other", 40_000, 40);
+    let r = select_left_from_tape(Path::new("/tmp"), &mut nested, 100_000, 10_000).unwrap();
+    assert_eq!(r.folders, vec![("parent".to_owned(), 60), ("other".to_owned(), 40)]);
     assert!(r.saved.contains_key("parent"));
+    assert!(r.saved.contains_key("other"));
     assert!(!r.saved.contains_key("parent/child"));
 }
