@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesignTokens
+import CmuxTheme
 
 /// A table row whose selection is the theme's selection fill, never the system accent (cx-wqn5):
 /// selected rows in dialogs and lists read like the sidebar's and the palette's. Never emphasized,
@@ -60,8 +61,25 @@ public class ThemedBezelButton: ClickableButton {
     /// The key that presses this button in its sheet or panel (u2647), shown after the title
     /// as in every cmux dialog and bound as the button's key equivalent: Return, Escape or
     /// Command plus a character. nil shows and binds none.
+    private struct RenderKey: Equatable {
+        let title: String
+        let keyHint: CmuxDialogKeyHint?
+        let font: NSFont
+        let ink: ThemeRGB
+        let hint: ThemeRGB
+        let restFill: ThemeRGB?
+        let pressedFill: ThemeRGB?
+    }
+
+    private var renderedKey: RenderKey?
+    var makeAttributedTitle: @MainActor (String, CmuxDialogKeyHint?, NSFont, NSColor, NSColor) -> NSAttributedString = { title, keyHint, font, ink, hint in
+        keyHint?.attributedTitle(title, font: font, color: ink, hintColor: hint)
+            ?? NSAttributedString(string: title, attributes: [.foregroundColor: ink, .font: font])
+    }
+
     public var keyHint: CmuxDialogKeyHint? {
         didSet {
+            guard keyHint != oldValue else { return }
             keyEquivalent = keyHint?.keyEquivalent ?? ""
             keyEquivalentModifierMask = keyHint?.modifierMask ?? []
             setAccessibilityHelp(keyHint?.spokenName)
@@ -75,49 +93,59 @@ public class ThemedBezelButton: ClickableButton {
     public override var title: String {
         get { plainTitle }
         set {
+            guard newValue != plainTitle else { return }
             plainTitle = newValue
             applyTitle()
         }
     }
 
     public override var isEnabled: Bool {
-        didSet { applyTitle() }
+        didSet { if isEnabled != oldValue { applyTitle() } }
     }
 
     public override var font: NSFont? {
-        didSet { applyTitle() }
+        didSet { if font != oldValue { applyTitle() } }
     }
 
     private func applyTheme() {
-        bezelColor = performWithTheme { themeBezel }
-        applyTitle()
+        applyTitle(updateBezel: true)
     }
 
-    private func applyTitle() {
-        let (ink, hint) = performWithTheme { () -> (NSColor, NSColor) in
+    private func applyTitle(updateBezel: Bool = false) {
+        let font = self.font ?? Typography.body
+        let resolved = performWithTheme { () -> (ink: ThemeRGB, hint: ThemeRGB, restFill: ThemeRGB?, pressedFill: ThemeRGB?) in
+            if updateBezel { bezelColor = themeBezel }
             let tokens = ThemeContext.active ?? ThemeScope.app.tokens
             let ground = buttonGround(tokens)
-            let cell = cell as? ThemedBezelButtonCell
             guard drawsOwnBezel else {
                 // A checkbox's title stands on the ground itself.
-                cell?.fills = nil
                 let base = (isEnabled ? tokens.textPrimary : tokens.textTertiary).composited(over: ground[0])
                 let minimum = isEnabled ? CmuxDialogButtonLook.minimumContrast : CmuxDialogButtonLook.disabledMinimumContrast
-                let ink = CmuxDialogButtonLook.readable(base, over: ground, minimum: minimum).nsColor
-                return (ink, ink)
+                let ink = CmuxDialogButtonLook.readable(base, over: ground, minimum: minimum)
+                return (ink, ink, nil, nil)
             }
             let rest = CmuxDialogButtonLook(role: .normal, tokens: tokens, isEnabled: isEnabled, card: ground)
             // AppKit keeps the title's ink while the button is held, so the press is the look's small hover step:
             // fit to the deeper pressed fill as well, the title flipped to black on Grass's green (4.30:1 at rest).
             let pressed = CmuxDialogButtonLook(role: .normal, tokens: tokens, state: .hover, isEnabled: isEnabled, card: ground)
-            cell?.fills = (rest.fill.nsColor, pressed.fill.nsColor)
-            return (rest.title.nsColor, rest.keyHint.nsColor)
+            return (rest.title, rest.keyHint, rest.fill, pressed.fill)
+        }
+        let nextKey = RenderKey(
+            title: plainTitle, keyHint: keyHint, font: font,
+            ink: resolved.ink, hint: resolved.hint,
+            restFill: resolved.restFill, pressedFill: resolved.pressedFill
+        )
+        if renderedKey == nextKey { return }
+        renderedKey = nextKey
+        let cell = cell as? ThemedBezelButtonCell
+        if let restFill = resolved.restFill, let pressedFill = resolved.pressedFill {
+            cell?.fills = (restFill.nsColor, pressedFill.nsColor)
+        } else {
+            cell?.fills = nil
         }
         needsDisplay = true
         guard !plainTitle.isEmpty || keyHint != nil else { return super.title = plainTitle }
-        let font = self.font ?? Typography.body
-        attributedTitle = keyHint?.attributedTitle(plainTitle, font: font, color: ink, hintColor: hint)
-            ?? NSAttributedString(string: plainTitle, attributes: [.foregroundColor: ink, .font: font])
+        attributedTitle = makeAttributedTitle(plainTitle, keyHint, font, resolved.ink.nsColor, resolved.hint.nsColor)
         setAccessibilityLabel(plainTitle)
     }
 }

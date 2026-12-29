@@ -181,12 +181,32 @@ if [[ "$SIGN_MODE" == "all" ]]; then
 
   cmux_codesign_parallel_init "$stage_jobs"
 
-  # 0-1. The cmux server launchd plists, then the CLI, private helpers, and SSH payloads.
+  # Pre-stage tool-packs output in a disjoint temp directory while inner signing + language-packs run,
+  # then move it into $CMUX_NEXT_LANGUAGE_PACKS_OUT/tools after parallel_wait so language-packs.py sees
+  # an empty output root when it starts.
+  tool_packs_stage=""
+  tool_packs_dest=""
+  if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 && ! -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
+    tool_packs_dest="${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools"
+    tool_packs_stage="$WORK_DIR/tool-packs-out"
+  fi
+
+  # 0-1. The cmux server launchd plists, then the CLI, private helpers, SSH payloads, and tool packs.
+  # Tool packs pack the freshly signed helpers (bin/cmux-cloud-v2-bridge, bin/cmux-mobile-host) and only
+  # write bin/<name> symlinks + Contents/Resources/tool-packs.json, disjoint from CEF, frameworks, and
+  # language packs — overlapping their zstd compression with CEF signing takes them off the critical path.
   sign_stage_helpers() {
     CMUX_CODESIGN_JOBS="$nested_jobs" "$SCRIPT_DIR/sign-cmux-bundle-helpers.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
     # cmux-tui builds for SSH hosts. Notarization requires the macOS ones to be
     # Developer ID signed; the script re-pins them in the bundled manifest.
     "$SCRIPT_DIR/sign-cmux-tui-ssh-payloads.sh" "$APP_PATH" "$HELPER_ENTITLEMENTS" "$IDENTITY"
+    if [[ -n "$tool_packs_stage" ]]; then
+      echo "==> moving tools few people use into tool packs"
+      python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
+        "$tool_packs_stage" \
+        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
+        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
+    fi
   }
   cmux_codesign_parallel_run "helpers" sign_stage_helpers
 
@@ -273,18 +293,18 @@ if [[ "$SIGN_MODE" == "all" ]]; then
 
   cmux_codesign_parallel_wait
 
-  # 4c. Tools few people use download on first use (bundle size). Step 1 signed each one; its
-  # signature travels inside the pack, bin/<name> becomes a link to cmux (which answers to the
-  # name: cmux-tui-core tool_packs.rs) and step 5 seals the pin. Same re-sign rule as 4b.
+  # 4c. Place the overlapped tool packs output into $CMUX_NEXT_LANGUAGE_PACKS_OUT/tools now that
+  # language-packs.py has finished (and log if the app was already split before this run).
   if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 ]]; then
-    if [[ -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
+    if [[ -n "$tool_packs_stage" ]]; then
+      mkdir -p "$(dirname "$tool_packs_dest")"
+      if [[ -e "$tool_packs_dest" ]]; then
+        echo "error: tool packs destination already exists: $tool_packs_dest" >&2
+        exit 1
+      fi
+      mv "$tool_packs_stage" "$tool_packs_dest"
+    elif [[ -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
       echo "==> tool packs: already split (Contents/Resources/tool-packs.json)"
-    else
-      echo "==> moving tools few people use into tool packs"
-      python3 -I "$SCRIPT_DIR/cmux-next/tool-packs.py" split "$APP_PATH" \
-        "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools" \
-        --base-url "${CMUX_NEXT_TOOL_PACKS_BASE_URL:-https://files-next.cmux.com/tool-packs}" \
-        ${CMUX_NEXT_TOOL_PACKS_TOOLS:+--tool $CMUX_NEXT_TOOL_PACKS_TOOLS}
     fi
   fi
 fi

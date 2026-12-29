@@ -90,6 +90,7 @@ export class AskTracker {
   private listedGrouped: WatchedAsk[] = [];
   /// The grouped asks held, by permission id (`grouped`).
   private readonly inGroup = new Set<string>();
+  private readonly bySession = new Map<string, Set<string>>();
   private stale = false;
 
   constructor(
@@ -111,18 +112,27 @@ export class AskTracker {
     return this.listedGrouped;
   }
 
+  private trackAsk(id: string, ask: WatchedAsk): void {
+    this.asks.set(id, ask);
+    let ids = this.bySession.get(ask.sessionId);
+    if (!ids) {
+      ids = new Set<string>();
+      this.bySession.set(ask.sessionId, ids);
+    }
+    ids.add(id);
+  }
+
   private refresh(): void {
     if (!this.stale) return;
-    const all = [...this.asks.values()];
+    const ungrouped: WatchedAsk[] = [];
+    const groupedList: WatchedAsk[] = [];
+    for (const ask of this.asks.values()) {
+      if (this.inGroup.has(ask.permission.permissionId)) groupedList.push(ask);
+      else ungrouped.push(ask);
+    }
     // A grouped ask coming or going keeps the other list's array, so its readers do not redraw.
-    this.listed = same(
-      this.listed,
-      all.filter((ask) => !this.inGroup.has(ask.permission.permissionId)),
-    );
-    this.listedGrouped = same(
-      this.listedGrouped,
-      all.filter((ask) => this.inGroup.has(ask.permission.permissionId)),
-    );
+    this.listed = same(this.listed, ungrouped);
+    this.listedGrouped = same(this.listedGrouped, groupedList);
     this.stale = false;
   }
 
@@ -138,7 +148,7 @@ export class AskTracker {
     if (grouped(fields.groupId)) this.inGroup.add(permission.permissionId);
     // A read already on its way keeps counting: it may hold another chat's answer. It cannot drop
     // this ask, which it never saw (`reconcile` keeps asks seen after the read started).
-    this.asks.set(permission.permissionId, { sessionId, permission, at: this.now() });
+    this.trackAsk(permission.permissionId, { sessionId, permission, at: this.now() });
     this.seen.set(permission.permissionId, ++this.tick);
     this.touch();
   }
@@ -178,14 +188,18 @@ export class AskTracker {
   /// requests in is read again whatever its count was, and a chat no longer listed is dropped.
   /// `only`: the lag named these chats alone (an attach's lag); the others keep what they hold.
   resync(sessions: readonly WatchedSession[], only?: ReadonlySet<string>): void {
-    const listed = new Set(sessions.map((session) => session.sessionId));
-    if (!only)
-      for (const sessionId of new Set([
-        ...this.reported.keys(),
-        ...[...this.asks.values()].map((ask) => ask.sessionId),
-      ]))
+    if (!only) {
+      const listed = new Set<string>();
+      for (let i = 0; i < sessions.length; i++) listed.add(sessions[i]!.sessionId);
+      for (const sessionId of this.reported.keys()) {
         if (!listed.has(sessionId)) this.forget(sessionId);
-    for (const session of sessions) {
+      }
+      for (const sessionId of this.bySession.keys()) {
+        if (!listed.has(sessionId)) this.forget(sessionId);
+      }
+    }
+    for (let i = 0; i < sessions.length; i++) {
+      const session = sessions[i]!;
       if (only && !only.has(session.sessionId)) continue;
       // Forgets the count, so the summary reads as changed: a nonzero count is read again, a zero clears.
       this.reported.delete(session.sessionId);
@@ -198,22 +212,23 @@ export class AskTracker {
     this.remote.delete(sessionId);
     this.reads.delete(sessionId);
     this.updatedAt.delete(sessionId);
+    const ids = this.bySession.get(sessionId);
     let removed = false;
-    for (const [id, ask] of this.asks)
-      if (ask.sessionId === sessionId) {
+    if (ids !== undefined) {
+      for (const id of ids) {
         this.asks.delete(id);
         this.seen.delete(id);
         this.inGroup.delete(id);
         removed = true;
       }
+      this.bySession.delete(sessionId);
+    }
     this.reported.delete(sessionId);
     if (removed) this.touch();
   }
 
   private heldFor(sessionId: string): number {
-    let held = 0;
-    for (const ask of this.asks.values()) if (ask.sessionId === sessionId) held++;
-    return held;
+    return this.bySession.get(sessionId)?.size ?? 0;
   }
 
   private async reread(sessionId: string): Promise<void> {
@@ -234,13 +249,15 @@ export class AskTracker {
   }
 
   private reconcile(sessionId: string, entries: readonly PendingEntry[], started: number): void {
-    const open = new Set<string>();
+    const existing = this.bySession.get(sessionId);
+    const open = existing !== undefined && existing.size > 0 ? new Set<string>() : undefined;
     let moved = false;
-    for (const entry of entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
       const permission = this.parse({ sessionId, permissionId: entry.permissionId, request: entry.request }, sessionId);
       if (!permission) continue;
       if (typeof entry.turnId === "string" && !permission.turnId) permission.turnId = entry.turnId;
-      open.add(permission.permissionId);
+      open?.add(permission.permissionId);
       if (this.asks.has(permission.permissionId)) {
         // A reissued request's notice may not name its group (`permission_reissued`); the read does.
         if (grouped(entry.groupId) && !this.inGroup.has(permission.permissionId)) {
@@ -252,18 +269,23 @@ export class AskTracker {
       if (grouped(entry.groupId)) this.inGroup.add(permission.permissionId);
       // An ask found by a read was asked before the page saw it: the chat's last change dates it.
       const at = Math.min(this.now(), this.updatedAt.get(sessionId) ?? Number.POSITIVE_INFINITY);
-      this.asks.set(permission.permissionId, { sessionId, permission, at });
+      this.trackAsk(permission.permissionId, { sessionId, permission, at });
       this.seen.set(permission.permissionId, ++this.tick);
       moved = true;
     }
     // An ask the read does not list was answered, unless it arrived after the read started.
-    for (const [id, ask] of this.asks)
-      if (ask.sessionId === sessionId && !open.has(id) && (this.seen.get(id) ?? 0) <= started) {
-        this.asks.delete(id);
-        this.seen.delete(id);
-        this.inGroup.delete(id);
-        moved = true;
+    if (existing !== undefined && open !== undefined) {
+      for (const id of existing) {
+        if (!open.has(id) && (this.seen.get(id) ?? 0) <= started) {
+          this.asks.delete(id);
+          this.seen.delete(id);
+          this.inGroup.delete(id);
+          existing.delete(id);
+          moved = true;
+        }
       }
+      if (existing.size === 0) this.bySession.delete(sessionId);
+    }
     if (moved) this.touch();
   }
 
@@ -274,8 +296,13 @@ export class AskTracker {
 }
 
 /// `next`, or `last` when it holds the same asks in the same order.
-const same = (last: WatchedAsk[], next: WatchedAsk[]) =>
-  last.length === next.length && last.every((ask, index) => ask === next[index]) ? last : next;
+function same(last: WatchedAsk[], next: WatchedAsk[]): WatchedAsk[] {
+  if (last.length !== next.length) return next;
+  for (let i = 0; i < last.length; i++) {
+    if (last[i] !== next[i]) return next;
+  }
+  return last;
+}
 
 function sessionOf(message: unknown): string | undefined {
   if (!message || typeof message !== "object") return undefined;

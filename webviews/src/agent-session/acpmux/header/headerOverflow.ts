@@ -113,7 +113,9 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     }
     const row = element;
     const shares = new Map<string, { width: number; step: number }>();
+    const steps: number[] = [];
     let observing = false;
+    let initFrame = 0;
     const prepareMeasure = (): (() => void) | undefined => {
       // A header not laid out (a hidden/parked pane) has no width to fit: preserve the last fold state
       // so hiding a narrow pane never unfolds every button and flashes on tab return.
@@ -130,25 +132,32 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       // displaced due to putting things on a line").
       let width = row.getBoundingClientRect().width;
       const gap = px(getComputedStyle(row).columnGap);
-      for (const accessory of row.querySelectorAll<HTMLElement>(`[${TAB_ROW_ACCESSORY}]`)) {
-        const box = accessory.getBoundingClientRect().width;
+      const accessories = row.querySelectorAll<HTMLElement>(`[${TAB_ROW_ACCESSORY}]`);
+      for (let i = 0; i < accessories.length; i += 1) {
+        const box = accessories[i]!.getBoundingClientRect().width;
         if (box > 0) width -= box + gap;
       }
-      const pitch = tools.current ? measuredPitch(tools.current) : HEADER_TOOL_PITCH;
+      const currentTools = tools.current;
+      const pitch = currentTools ? measuredPitch(currentTools) : HEADER_TOOL_PITCH;
+      const currentFolded = folded.current;
       // Each item's share as last drawn whole: the panel toggle can be wider than a quick action's square, and
       // counting it as one square brought it back into a row it did not fit, which folded it again a frame later.
-      ids.forEach((id, index) => {
-        if (index < folded.current) return;
-        const item = tools.current ? foldTarget(tools.current, id) : null;
-        if (!item || item === shrunk?.target) return;
-        const box = item.getBoundingClientRect().width;
-        if (box > 0) shares.set(id, { width: box, step: box + gap });
-      });
-      const steps = ids.map((id) => shares.get(id)?.step ?? pitch);
+      let foldedWidth = 0;
+      for (let index = 0; index < ids.length; index += 1) {
+        const id = ids[index]!;
+        if (index >= currentFolded && currentTools) {
+          const item = foldTarget(currentTools, id);
+          if (item && item !== shrunk?.target) {
+            const box = item.getBoundingClientRect().width;
+            if (box > 0) shares.set(id, { width: box, step: box + gap });
+          }
+        }
+        const step = shares.get(id)?.step ?? pitch;
+        steps[index] = step;
+        if (index < currentFolded) foldedWidth += step;
+      }
       // The row's natural width, whatever is folded or shrunk now: the answer never depends on the last
       // one, so there is no flip-flop at an edge.
-      let foldedWidth = 0;
-      for (let i = 0; i < folded.current && i < steps.length; i += 1) foldedWidth += steps[i]!;
       const natural = width + foldedWidth + (shrunk?.px ?? 0);
       const plan = headerFoldPlan(natural - room, ids.length, steps);
       const foldChanged = plan.fold !== folded.current;
@@ -212,7 +221,15 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       return prepareMeasure();
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
+      if (hidden) {
+        if (initFrame) {
+          cancelAnimationFrame(initFrame);
+          initFrame = 0;
+          pending = true;
+        }
+        return;
+      }
+      if (pending) {
         pending = false;
         prepareMeasure()?.();
       }
@@ -222,7 +239,6 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     observer.observe(header);
     observer.observe(row);
     observing = true;
-    let initFrame = 0;
     if (alreadyDelivered) {
       if (isPageHidden(doc)) {
         pending = true;
