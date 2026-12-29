@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52594028692",
+  "recorded_at": "2026-12-29T19:41:46Z",
+  "reason": "cmux-tui 9d21895dcf84 changes the image's cmux-tui (pinned 26a269ae0da8)",
+  "dry_run": false,
+  "cmux_tui": "9d21895dcf842d559eec7fd3817c847b510539ec",
+  "fixes": [
+    {
+      "sha": "9d21895dcf842d559eec7fd3817c847b510539ec",
+      "mergedAt": "2026-12-29T17:11:12Z",
+      "subject": "build(rust): fold 8 more acpmux standalone integration test binaries into existing harnesses (wave 70) (#91295)"
+    },
+    {
+      "sha": "b9e9a00e5aadd196310c8791f5bacb9f8ce90a23",
+      "mergedAt": "2026-12-29T16:45:26Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc conflict suffix, reusable hash_sized buffer, pre-checked read_capped, and shared single-alloc hex_lower (#91254)"
+    },
+    {
+      "sha": "b11c07d4c12c5cabc11e807055e9b461f423f0e4",
+      "mergedAt": "2026-12-29T16:41:14Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc is_per_worktree, holdable, heavy_folder, clean_config, and move-based first_pass in sync_cli/local (#91243)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T19:41:46Z",
+    "snapshot_id": "sh-d42388b2821a4298bf1c579d1f0518b4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52594028692): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6cc4df2ec75881c5cb04d7d33b197ed50077a847",
+    "image": "cloud-native-auto-9d21895d-52594028692-1",
+    "revision": "ci-52594028692-1",
+    "at": "2026-12-29T19:41:46Z"
+  },
+  "rolled_back": false
+}
