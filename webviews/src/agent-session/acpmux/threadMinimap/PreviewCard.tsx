@@ -370,12 +370,12 @@ export const PreviewCard = React.forwardRef<
     timer: undefined,
     beforePaint: false,
   });
-  const cancelPlaceLater = () => {
+  const cancelPlaceLater = useCallback(() => {
     const waiting = placeLater.current;
     if (waiting.frame !== 0) cancelAnimationFrame(waiting.frame);
     if (waiting.timer !== undefined) clearTimeout(waiting.timer);
     placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
-  };
+  }, []);
   const placeTokens = useRef(0);
   const placeSoon = useCallback(
     (beforePaint: boolean) => {
