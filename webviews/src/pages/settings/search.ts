@@ -734,7 +734,7 @@ function runFilterPass(
     }
     if (rankedGroups.length === 0) continue;
     rankedGroups.sort((a, b) => b.topScore - a.topScore || a.order - b.order);
-    const groups: SearchSubgroup[] = [];
+    const groups: (typeof rankedGroups)[number]["group"][] = [];
     const rows: SchemaRow[] = [];
     for (let i = 0; i < rankedGroups.length; i += 1) {
       const g = rankedGroups[i]!.group;

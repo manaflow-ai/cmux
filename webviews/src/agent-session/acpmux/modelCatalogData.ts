@@ -998,7 +998,7 @@ export function buildPickerCatalog({
     return collected.map((item) => item.entry);
   };
   const covered = new Set<string>();
-  const harnesses: CatalogHarness[] = [];
+  const harnesses: PickerHarness[] = [];
   for (let i = 0; i < layered.harnesses.length; i += 1) {
     const harness = layered.harnesses[i]!;
     const members = membersForFamilies(harness.families);

@@ -2496,7 +2496,7 @@ function openEditsBody(
   rowId = "",
   thoughts = 0,
 ): number {
-  const tools: AcpmuxTool[] = [];
+  const tools: NonNullable<AcpmuxActivity["tool"]>[] = [];
   for (let i = 0; i < items.length; i += 1) {
     const tool = items[i]!.tool;
     if (tool) tools.push(tool);
