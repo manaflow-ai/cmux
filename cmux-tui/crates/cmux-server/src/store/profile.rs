@@ -39,8 +39,14 @@ pub fn generations(profiles: &Path) -> Vec<u64> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse().ok()))
-        .filter(|g: &u64| profiles.join(g.to_string()).join("packages.json").is_file())
+        .filter_map(|e| {
+            // Skip non-directories via d_type before parsing or statting packages.json.
+            if e.file_type().is_ok_and(|ft| !ft.is_dir()) {
+                return None;
+            }
+            let generation: u64 = e.file_name().to_str()?.parse().ok()?;
+            e.path().join("packages.json").is_file().then_some(generation)
+        })
         .collect();
     out.sort_unstable();
     out
@@ -92,39 +98,52 @@ pub fn build(store: &Path, profiles: &Path, input: &ProfileInput<'_>) -> Result<
 }
 
 fn fill(store: &Path, staging: &Path, input: &ProfileInput<'_>) -> Result<()> {
+    // Keep staging private (0o700) while populating so no other local account
+    // can plant entries even under a permissive umask; widen to 0o755 only
+    // after every link and metadata file is in place.
+    create_dir_mode(staging, 0o700)?;
     let bin = staging.join("bin");
     let pkgs = staging.join("pkgs");
-    fsx::ensure_dir(&bin, 0o755)?;
-    fsx::ensure_dir(&pkgs, 0o755)?;
+    create_dir_mode(&bin, 0o755)?;
+    create_dir_mode(&pkgs, 0o755)?;
     // From profiles/<g>/bin and profiles/<g>/pkgs, the store is ../../../store.
     let up = Path::new("../../../store");
     for entry in input.entries {
         let package = store.join(&entry.sha256);
-        link(&up.join(&entry.sha256), &pkgs.join(&entry.name))?;
+        let pkg_up = up.join(&entry.sha256);
+        link(&pkg_up, &pkgs.join(&entry.name))?;
         let package_bin = package.join("bin");
         let Ok(files) = fs::read_dir(&package_bin) else { continue };
         let mut names: Vec<_> = files.flatten().map(|f| f.file_name()).collect();
         names.sort();
+        let pkg_up_bin = pkg_up.join("bin");
         for name in names {
             let at = bin.join(&name);
-            if fsx::exists_no_follow(&at) {
-                return Err(Error::rejected(format!(
-                    "two packages provide bin/{}; refusing",
-                    name.to_string_lossy()
-                )));
-            }
-            link(&up.join(&entry.sha256).join("bin").join(&name), &at)?;
+            link_exclusive(&pkg_up_bin.join(&name), &at, &name)?;
         }
     }
     crate::sys::fsync_dir(&bin).ctx(bin.display())?;
     crate::sys::fsync_dir(&pkgs).ctx(pkgs.display())?;
     let json =
         serde_json::to_vec_pretty(input.entries).map_err(|e| Error::internal(e.to_string()))?;
-    fsx::atomic_write(&staging.join("packages.json"), &json, 0o644)?;
-    fsx::atomic_write(&staging.join("manifest.json"), input.manifest, 0o644)?;
-    fsx::atomic_write(&staging.join("manifest.json.sig"), input.signature, 0o644)?;
+    fsx::write_new_file(&staging.join("packages.json"), &json, 0o644)?;
+    fsx::write_new_file(&staging.join("manifest.json"), input.manifest, 0o644)?;
+    fsx::write_new_file(&staging.join("manifest.json.sig"), input.signature, 0o644)?;
     let sha = format!("{}\n", input.manifest_sha256);
-    fsx::atomic_write(&staging.join("manifest.sha256"), sha.as_bytes(), 0o644)
+    fsx::write_new_file(&staging.join("manifest.sha256"), sha.as_bytes(), 0o644)?;
+    fsx::set_mode(staging, 0o755).ctx(staging.display())?;
+    crate::sys::fsync_dir(staging).ctx(staging.display())
+}
+
+fn create_dir_mode(path: &Path, mode: u32) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(mode);
+    }
+    builder.create(path).ctx(path.display())?;
+    fsx::set_mode(path, mode).ctx(path.display())
 }
 
 fn link(target: &Path, at: &Path) -> Result<()> {
@@ -136,5 +155,84 @@ fn link(target: &Path, at: &Path) -> Result<()> {
     {
         let _ = target;
         Err(Error::internal(format!("{}: profiles need a Unix platform", at.display())))
+    }
+}
+
+fn link_exclusive(target: &Path, at: &Path, name: &std::ffi::OsStr) -> Result<()> {
+    #[cfg(unix)]
+    {
+        match std::os::unix::fs::symlink(target, at) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Error::rejected(
+                format!("two packages provide bin/{}; refusing", name.to_string_lossy()),
+            )),
+            Err(e) => Err(Error::io(at.display(), e)),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, name);
+        Err(Error::internal(format!("{}: profiles need a Unix platform", at.display())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_rejects_duplicate_bin_and_generations_skips_non_dirs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = dir.path().join("store");
+        let profiles = dir.path().join("profiles");
+        fs::create_dir_all(store.join("aa/bin")).expect("pkg a");
+        fs::create_dir_all(store.join("bb/bin")).expect("pkg b");
+        fs::write(store.join("aa/bin/cmux"), b"a").expect("bin a");
+        fs::write(store.join("bb/bin/cmux"), b"b").expect("bin b");
+
+        let dup_entries = [
+            Entry { name: "a".into(), version: "1".into(), sha256: "aa".into() },
+            Entry { name: "b".into(), version: "1".into(), sha256: "bb".into() },
+        ];
+        let input = ProfileInput {
+            generation: 1,
+            entries: &dup_entries,
+            manifest: b"{}",
+            signature: "sig".as_bytes(),
+            manifest_sha256: "11",
+        };
+        #[cfg(unix)]
+        {
+            let err = build(&store, &profiles, &input).expect_err("duplicate bin must fail");
+            assert!(err.to_string().contains("two packages provide bin/cmux"), "got: {err}");
+        }
+
+        // Single package builds cleanly; unrelated regular file & incomplete dir are ignored.
+        let ok_entries = [Entry { name: "a".into(), version: "1".into(), sha256: "aa".into() }];
+        let ok_input = ProfileInput {
+            generation: 7,
+            entries: &ok_entries,
+            manifest: b"{}",
+            signature: "sig".as_bytes(),
+            manifest_sha256: "77",
+        };
+        #[cfg(unix)]
+        {
+            assert!(build(&store, &profiles, &ok_input).expect("build gen 7"));
+            assert!(!build(&store, &profiles, &ok_input).expect("idempotent gen 7"));
+            fs::write(profiles.join("99"), b"not a dir").expect("file named 99");
+            fs::create_dir_all(profiles.join("42")).expect("incomplete gen 42");
+            let gen7 = profile_dir(&profiles, 7);
+            assert_eq!(fsx::mode_of(&fs::symlink_metadata(&gen7).expect("gen7 meta")), 0o755);
+            assert_eq!(
+                fsx::mode_of(&fs::symlink_metadata(gen7.join("bin")).expect("bin meta")),
+                0o755
+            );
+            assert_eq!(
+                fsx::mode_of(&fs::symlink_metadata(gen7.join("pkgs")).expect("pkgs meta")),
+                0o755
+            );
+            assert_eq!(generations(&profiles), vec![7]);
+        }
     }
 }

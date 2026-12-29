@@ -22,23 +22,26 @@ export function moveMachineRow(
   t: Translate,
   more: readonly ChatMenuChild[] = [],
 ): Row | undefined {
-  const local = targets.some((target) => target.kind === "local");
-  const moves: ChatMenuChild[] = [
-    ...targets
-      .filter((target) => !target.reason)
-      .map((target) => ({
-        key: `machine:${target.id}`,
-        label: target.kind === "local" ? t("composer.thisMac") : target.label,
-        onSelect: () => run.moveTo(target.id),
-      })),
-    ...(bringBack && !local
-      ? [{ key: "bringBack", label: t("composer.bringBackLocal"), onSelect: run.bringBack }]
-      : []),
-  ];
-  const children: ChatMenuChild[] = [
-    ...moves,
-    ...more.map((row, index) => (index === 0 && moves.length > 0 ? { ...row, separatorBefore: true } : row)),
-  ];
+  let local = false;
+  const children: ChatMenuChild[] = [];
+  for (let i = 0; i < targets.length; i += 1) {
+    const target = targets[i]!;
+    if (target.kind === "local") local = true;
+    if (target.reason) continue;
+    children.push({
+      key: `machine:${target.id}`,
+      label: target.kind === "local" ? t("composer.thisMac") : target.label,
+      onSelect: () => run.moveTo(target.id),
+    });
+  }
+  if (bringBack && !local) {
+    children.push({ key: "bringBack", label: t("composer.bringBackLocal"), onSelect: run.bringBack });
+  }
+  const hasMoves = children.length > 0;
+  for (let i = 0; i < more.length; i += 1) {
+    const row = more[i]!;
+    children.push(i === 0 && hasMoves ? { ...row, separatorBefore: true } : row);
+  }
   // Nowhere to move: no row, rather than a disabled one in a long menu.
   if (children.length === 0) return undefined;
   return {

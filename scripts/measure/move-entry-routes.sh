@@ -32,6 +32,8 @@
 # MOVE_ENTRY_ROUTES {json}; report.tgz holds result.json and summary.md. Exit 0 when every route moved both ways and
 # every refusal was loud, 1 otherwise, 3 rig.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/move-entry-routes"
@@ -76,7 +78,7 @@ cleanup() {
   fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  if [[ -n "${mnt:-}" ]]; then hdiutil detach "$mnt" >/dev/null 2>&1 || true; fi
+  if [[ -n "${mnt:-}" ]]; then measure_detach_dmg "$mnt" || true; fi
   measure_remove_scratch "$work"
 }
 trap cleanup EXIT
@@ -101,11 +103,11 @@ else
   fi
   [[ "$dmg" == https://* ]] || { echo "MER FAIL rig: no nightly DMG in the feed"; exit 3; }
   echo "MER dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "MER FAIL rig: download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "MER" || { echo "MER FAIL rig: download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-  hdiutil detach "$mnt" >/dev/null; mnt=""
+  measure_detach_dmg "$mnt"; mnt=""
 fi
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux move entry routes" --neutral-shell >&2 || exit 3
 app="$("$side" path "$name")"

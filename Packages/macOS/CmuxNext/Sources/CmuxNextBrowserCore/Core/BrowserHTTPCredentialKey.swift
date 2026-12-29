@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 package import Foundation
 
 /// Where a remembered HTTP sign-in applies: one browser profile, one server

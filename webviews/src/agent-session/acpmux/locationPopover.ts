@@ -3,6 +3,7 @@ import type { UiVirtualAnchor } from "../../ui/Popover";
 import type { UiPopupFlip, UiPopupSide } from "../../ui/openSide";
 import { resolveUiSide } from "../../ui/anchor";
 import { interfaceScale, viewOf } from "../../ui/interfaceScale";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { registerPicker, ChatViewParked } from "./pickerOpeners";
 
 /// The composer a location control heads: the chat pane's form, or the New Tab page's composer.
@@ -19,9 +20,10 @@ const COMPOSER_FIELD = ".acpmux-composer-box .ProseMirror, .acpmux-composer-box 
 /// middle (the 2026-10-29 rule below sent it down). Read from where the control and the field sit
 /// when the menu opens. No composer, or a composer whose field is not drawn: undefined.
 export function sideAwayFromInput(control: Element | null): UiPopupSide | undefined {
-  const field = control?.closest(COMPOSER)?.querySelector(COMPOSER_FIELD);
+  if (!control || isPageHidden(control.ownerDocument)) return undefined;
+  const field = control.closest(COMPOSER)?.querySelector(COMPOSER_FIELD);
   const box = field?.getBoundingClientRect();
-  if (!control || !box || box.height <= 0) return undefined;
+  if (!box || box.height <= 0) return undefined;
   const own = control.getBoundingClientRect();
   return (own.top + own.bottom) / 2 <= (box.top + box.bottom) / 2 ? "top" : "bottom";
 }
@@ -36,7 +38,8 @@ export function sideAwayFromChat(
   control: Element | null,
   viewportHeight = window.innerHeight,
 ): UiPopupSide | undefined {
-  const composer = control?.closest(COMPOSER);
+  if (!control || isPageHidden(control.ownerDocument)) return undefined;
+  const composer = control.closest(COMPOSER);
   if (!composer) return undefined;
   const box = composer.getBoundingClientRect();
   return (box.top + box.bottom) / 2 >= viewportHeight / 2 ? "bottom" : "top";
@@ -55,8 +58,16 @@ export function sideAwayFromChat(
 /// gives it for this open instead (the folder menu's, `folderMenuShortest` of the rows it has now).
 function createLocationAnchor(): { control: RefObject<HTMLSpanElement | null>; anchor: UiVirtualAnchor } {
   const control: RefObject<HTMLSpanElement | null> = { current: null };
+  let lastRect: DOMRect | undefined;
   const anchor: UiVirtualAnchor = {
-    getBoundingClientRect: () => control.current?.getBoundingClientRect() ?? new DOMRect(),
+    getBoundingClientRect: () => {
+      const node = control.current;
+      if (!node) return new DOMRect();
+      if (isPageHidden(node.ownerDocument)) return lastRect ?? new DOMRect();
+      const rect = node.getBoundingClientRect();
+      lastRect = rect;
+      return rect;
+    },
     get contextElement() {
       return control.current ?? undefined;
     },
@@ -72,6 +83,7 @@ export function useLocationPopover({
   const [state, setState] = useState<{ open: boolean; side: UiPopupSide }>({ open: false, side: "bottom" });
   const setOpen = useCallback(
     (open: boolean, shortestNow = shortest) => {
+      if (open && isPageHidden(control.current?.ownerDocument)) return;
       const side = open ? locationMenuSide(control.current, window.innerHeight, listCap, shortestNow) : undefined;
       setState((last) => (last.open === open ? last : { open, side: side ?? last.side }));
     },
@@ -93,8 +105,8 @@ export function locationMenuSide(
   listCap = LOCATION_FOLDERS_CAP,
   shortestAtDefault = LOCATION_MENU_MIN_HEIGHT,
 ): UiPopupSide | undefined {
-  const rect = control?.getBoundingClientRect();
-  if (!rect) return undefined;
+  if (!control || isPageHidden(control.ownerDocument)) return undefined;
+  const rect = control.getBoundingClientRect();
   const scale = interfaceScale(viewOf(control));
   const { tallest, shortest } = locationMenuHeights(scale, listCap, shortestAtDefault);
   // Away from the text field the menu stays while the search field and a few rows fit, its list
@@ -177,6 +189,7 @@ export function useLocationOpener(name: string | undefined, open: () => void) {
   useEffect(() => {
     if (!name || parked) return;
     return registerPicker(name, () => {
+      if (isPageHidden()) return;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       latest.current();
     });

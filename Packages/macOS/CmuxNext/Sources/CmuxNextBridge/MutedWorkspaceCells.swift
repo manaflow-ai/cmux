@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextSettings
+import Foundation
 
 /// The muted workspaces (`notifications.mutedWorkspaces`), one observed cell per settings key.
 ///
@@ -30,12 +30,19 @@ import CmuxNextSettings
     /// key, or for a remote workspace the bare id a build before qualified keys saved, while no workspace on this
     /// Mac has that id. Observes the one or two keys it reads.
     public func mutes(machine: String, workspace: String, localMachine: String, localHolds: (String) -> Bool) -> Bool {
-        if contains(NotificationWorkspaceKey.settingsKey(machine: machine, workspace: workspace, localMachine: localMachine)) { return true }
+        if contains(Self.settingsKey(machine: machine, workspace: workspace, localMachine: localMachine)) { return true }
         return machine != localMachine && contains(workspace) && !localHolds(workspace)
     }
 
     /// `mutes` for the workspaces of `machine`: what a section's row mapping asks for each of its rows.
     public func reader(machine: String, localMachine: String, localHolds: @escaping (String) -> Bool) -> (String) -> Bool {
         { [self] workspace in mutes(machine: machine, workspace: workspace, localMachine: localMachine, localHolds: localHolds) }
+    }
+
+    /// Matches `NotificationWorkspaceKey.settingsKey(machine:workspace:localMachine:)`: bare for
+    /// local workspaces, base64-qualified for remote ones.
+    private nonisolated static func settingsKey(machine: String, workspace: String, localMachine: String) -> String {
+        guard machine != localMachine else { return workspace }
+        return "machine:\(Data(machine.utf8).base64EncodedString()):workspace:\(Data(workspace.utf8).base64EncodedString())"
     }
 }

@@ -17,8 +17,12 @@ pub(crate) mod env_guard;
 mod admission_redirect;
 mod admission_subsessions;
 mod agent_displays;
+#[cfg(unix)]
+mod agent_host;
 mod agent_tools;
 mod cache_compact;
+#[cfg(unix)]
+mod carrier_faults;
 mod chat_fork;
 mod chat_secrets;
 mod claude_plugin_dirs_env;
@@ -64,6 +68,8 @@ mod session_control_peer_cli;
 mod session_lineage;
 mod session_mcp_servers;
 mod session_new_worktree;
+#[cfg(unix)]
+mod start_mode;
 mod start_mode_settings;
 mod subsession_cwd_swap;
 mod subsession_fork;

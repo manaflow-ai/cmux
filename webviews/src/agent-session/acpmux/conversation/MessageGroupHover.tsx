@@ -40,11 +40,18 @@ export const GROUP_HOVER_SENDERS = 4;
 /// A message whole as it reads in the hover: the broker's label out, each line's Markdown marks out,
 /// blank lines dropped, lines kept as lines (the card cuts it near twelve lines).
 function wholeText(text: string): string {
-  return withoutRelayLabelOfMessage(text)
-    .split("\n")
-    .map((line) => plainLine(line).trimEnd())
-    .filter((line) => line.trim())
-    .join("\n");
+  const clean = withoutRelayLabelOfMessage(text);
+  let out = "";
+  let start = 0;
+  while (true) {
+    const nl = clean.indexOf("\n", start);
+    const end = nl < 0 ? clean.length : nl;
+    const line = plainLine(clean.slice(start, end)).trimEnd();
+    if (line.trim()) out = out ? `${out}\n${line}` : line;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
 }
 
 function SenderWho({ message, unverified }: { message: IncomingMessage; unverified: boolean }) {

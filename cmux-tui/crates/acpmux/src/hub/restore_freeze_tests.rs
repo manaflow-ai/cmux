@@ -8,6 +8,7 @@ struct UnreadableStore {
     unreadable: Arc<AtomicBool>,
 }
 
+impl crate::store::StoreOps for UnreadableStore {}
 impl Store for UnreadableStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// A code or link the prompt bar may offer on one tab. Built only by

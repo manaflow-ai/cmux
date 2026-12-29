@@ -9,10 +9,8 @@
 // command as closely as a built-in rule does. A new one is a new entry below with its own tests in
 // test/command-rules.test.ts.
 import {
-  flag,
   github,
   OWNER_REPO,
-  positionals,
   prLink,
   prName,
   programOf,
@@ -22,6 +20,50 @@ import {
   type CommandRule,
   type RuleRead,
 } from "./commandRules";
+
+const RUN_SLUG_RE = /^([\w.-]+)\/([\w.-]+)\/(\d+)$/;
+const RUN_URL_RE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/actions\/runs\/(\d+)/;
+const RUN_PR_RE = /(?:^|[-_/#])(\d{4,6})(?=$|[-_/])/;
+
+function isWaitValuedFlag(word: string): boolean {
+  switch (word) {
+    case "--until":
+    case "--timeout":
+    case "--sha":
+    case "--rescue-grace":
+    case "--author":
+    case "--match":
+    case "--since":
+    case "--contains":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function readSingleLongFlag(words: readonly string[], name: string, prefix: string): string | undefined {
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word === name) return words[i + 1];
+    if (word.startsWith(prefix)) return word.slice(prefix.length);
+  }
+  return undefined;
+}
+
+function readTwoFlag(
+  words: readonly string[],
+  start: number,
+  shortFlag: string,
+  longFlag: string,
+  longPrefix: string,
+): string | undefined {
+  for (let i = start; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word === shortFlag || word === longFlag) return words[i + 1];
+    if (word.startsWith(longPrefix)) return word.slice(longPrefix.length);
+  }
+  return undefined;
+}
 
 /// manaflow's fleet tools: `glaeda-gh` (CI waits), `cmux-ci` (fleet tests and runs) and `sessions` /
 /// `lane-place` (agent sessions).
@@ -33,15 +75,26 @@ const CMUX_FLEET: readonly CommandRule[] = [
     icon: "status.inprogress",
     read: (words) => {
       if (words[1] !== "wait") return undefined;
-      const [target, extra] = positionals(
-        words,
-        2,
-        new Set(["--until", "--timeout", "--sha", "--rescue-grace", "--author", "--match", "--since", "--contains"]),
-      );
-      if (words[2] === "run") {
-        const run =
-          /^([\w.-]+)\/([\w.-]+)\/(\d+)$/.exec(target ?? "") ??
-          /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/actions\/runs\/(\d+)/.exec(target ?? "");
+      const sub = words[2];
+      if (sub !== "run" && sub !== "pr") return undefined;
+      let target: string | undefined;
+      let extra: string | undefined;
+      for (let index = 3; index < words.length; index += 1) {
+        const word = words[index]!;
+        if (word === "--") break;
+        if (word.charCodeAt(0) === 45) {
+          if (isWaitValuedFlag(word)) index += 1;
+          continue;
+        }
+        if (target === undefined) target = word;
+        else {
+          extra = word;
+          break;
+        }
+      }
+      if (sub === "run") {
+        const text = target ?? "";
+        const run = text.startsWith("https://") ? RUN_URL_RE.exec(text) : RUN_SLUG_RE.exec(text);
         if (!run) return { key: "commandRules.waitChecks", values: { target: "CI" } };
         return {
           key: "commandRules.waitChecks",
@@ -49,13 +102,10 @@ const CMUX_FLEET: readonly CommandRule[] = [
           link: github(run[1]!, run[2]!, `actions/runs/${run[3]}`),
         };
       }
-      if (words[2] === "pr") {
-        const repo = OWNER_REPO.exec(target ?? "");
-        const pr = pullRequest(repo ? extra : target, repo ? target : undefined);
-        if (!pr) return { key: "commandRules.waitChecks", values: { target: "CI" } };
-        return { key: "commandRules.waitChecks", values: { target: prName(pr) }, link: prLink(pr) };
-      }
-      return undefined;
+      const repo = target !== undefined ? OWNER_REPO.exec(target) : null;
+      const pr = pullRequest(repo ? extra : target, repo ? target : undefined);
+      if (!pr) return { key: "commandRules.waitChecks", values: { target: "CI" } };
+      return { key: "commandRules.waitChecks", values: { target: prName(pr) }, link: prLink(pr) };
     },
   },
   {
@@ -65,26 +115,34 @@ const CMUX_FLEET: readonly CommandRule[] = [
     program: "cmux-ci",
     icon: "cloud",
     read: (words): RuleRead | undefined => {
-      if (words[1] === "test") {
-        const setup = flag(words, "--setup");
+      const sub = words[1];
+      if (sub === "test") {
+        const setup = readSingleLongFlag(words, "--setup", "--setup=");
         if (setup) return { key: "commandRules.fleetTestsOf", values: { what: titleCase(setup) } };
         const dash = words.indexOf("--");
-        const inner = dash < 0 ? [] : programWords(words.slice(dash + 1).join(" "));
+        let innerCmd = "";
+        if (dash >= 0 && dash + 1 < words.length) {
+          innerCmd = words[dash + 1]!;
+          for (let i = dash + 2; i < words.length; i += 1) innerCmd += ` ${words[i]!}`;
+        }
+        const inner = innerCmd ? programWords(innerCmd) : [];
         const program = programOf(inner);
         // A script run through a shell names nothing worth the line.
-        if (!program || ["bash", "sh", "zsh"].includes(program)) return { key: "commandRules.fleetTests" };
-        const detail = inner[1] && !inner[1].startsWith("-") ? `${program} ${inner[1]}` : program;
-        const crate = program === "cargo" ? flag(inner, "-p", "--package") : undefined;
+        if (!program || program === "bash" || program === "sh" || program === "zsh")
+          return { key: "commandRules.fleetTests" };
+        const detail = inner[1] && inner[1].charCodeAt(0) !== 45 ? `${program} ${inner[1]}` : program;
+        const crate = program === "cargo" ? readTwoFlag(inner, 0, "-p", "--package", "--package=") : undefined;
         return { key: "commandRules.fleetTestsOf", values: { what: crate ? `${detail} ${crate}` : detail } };
       }
-      if (words[1] === "run") {
+      if (sub === "run") {
         // A PR number inside the run's key: `sr2c-ctx-34769-$(date +%s)`.
-        const pr = /(?:^|[-_/#])(\d{4,6})(?=$|[-_/])/.exec(flag(words, "--key") ?? "")?.[1];
+        const key = readSingleLongFlag(words, "--key", "--key=");
+        const pr = key ? RUN_PR_RE.exec(key)?.[1] : undefined;
         return pr
           ? { key: "commandRules.fleetRunFor", values: { target: `#${pr}` } }
           : { key: "commandRules.fleetRun" };
       }
-      if (words[1] === "compile-check") return { key: "commandRules.fleetCompile" };
+      if (sub === "compile-check") return { key: "commandRules.fleetCompile" };
       return undefined;
     },
   },
@@ -96,7 +154,7 @@ const CMUX_FLEET: readonly CommandRule[] = [
     read: (words) => {
       const at = programOf(words) === "lane-place" ? 0 : 1;
       if (at === 1 && words[1] !== "new") return undefined;
-      const name = flag(words.slice(at), "-n", "--name");
+      const name = readTwoFlag(words, at, "-n", "--name", "--name=");
       return name
         ? { key: "commandRules.startingSessionNamed", values: { name } }
         : { key: "commandRules.startingSession" };

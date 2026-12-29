@@ -533,19 +533,33 @@ pub(crate) fn size(file: &LocalFile) -> anyhow::Result<u64> {
 
 /// `file`'s SHA-256 and the bytes it was read from, from one read of it.
 pub(crate) fn hash_sized(file: &LocalFile) -> anyhow::Result<(String, u64)> {
+    if let Source::Bytes(raw) = &file.source {
+        return Ok((base::hex_lower(&Sha256::digest(raw)), raw.len() as u64));
+    }
+    thread_local! {
+        static HASH_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
     let mut hasher = Sha256::new();
     let mut reader = open(file)?;
-    let mut buffer = vec![0u8; 1 << 20];
     let mut bytes = 0u64;
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
+    HASH_BUF.with(|cell| -> std::io::Result<()> {
+        let mut buffer = cell.borrow_mut();
+        if buffer.is_empty() {
+            buffer.resize(256 * 1024, 0);
         }
-        bytes = bytes.saturating_add(read as u64);
-        hasher.update(&buffer[..read]);
-    }
-    Ok((hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect(), bytes))
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            bytes = bytes.saturating_add(read as u64);
+            if let Some(chunk) = buffer.get(..read) {
+                hasher.update(chunk);
+            }
+        }
+        Ok(())
+    })?;
+    Ok((base::hex_lower(&hasher.finalize()), bytes))
 }
 
 pub(crate) fn hash(file: &LocalFile) -> anyhow::Result<String> {

@@ -7,6 +7,31 @@ import CmuxNextDesign
 /// (Default), a radio mark at the end, and one line under them (11). The picked one sits on
 /// the selection fill with a lit ring. A click picks it.
 final class HomeChiefOnboardingHarnessTile: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedPaintKey: Equatable {
+        let bg, border, ringBorder, fill: ColorKey
+        let borderWidth, ringWidth: CGFloat
+        let isOn, radioHidden: Bool
+    }
+
+    private struct DetailHeightKey: Equatable {
+        let text: String
+        let scale: CGFloat
+        let width: CGFloat
+    }
+
+    private struct SetupKey: Equatable {
+        let state: SetupState?
+        let line: String
+    }
+
     let id: String
     private let mark = NSImageView()
     private let markTile = NSView()
@@ -31,6 +56,11 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     private var appliedScale: CGFloat?
     private var ink: HomeChiefOnboardingInk?
     private var accent = NSColor.systemBlue
+    private var appliedPaintKey: AppliedPaintKey?
+    private var appliedSetupKey: SetupKey?
+    private var cachedDetailHeight: (key: DetailHeightKey, height: CGFloat)?
+    var onPaint: (@MainActor () -> Void)?
+    var onMeasureDetailHeight: (@MainActor () -> Void)?
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
@@ -120,6 +150,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         detail.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
         stateLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.regular)
         stateCheck.symbolConfiguration = .init(pointSize: 9.5 * scale, weight: TypeScale.emphasis)
+        paint()
         needsLayout = true
     }
 
@@ -140,6 +171,9 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     /// Shows the harness's setup at the trailing edge (nil: the radio) and `line` under its name.
     func showSetup(_ state: SetupState?, line: String?) {
         let nextLine = line ?? ""
+        let setupKey = SetupKey(state: state, line: nextLine)
+        guard appliedSetupKey != setupKey else { return }
+        appliedSetupKey = setupKey
         if detail.stringValue != nextLine { detail.stringValue = nextLine }
         setupState = state
         let nextLabel = switch state {
@@ -176,26 +210,43 @@ final class HomeChiefOnboardingHarnessTile: NSView {
 
     private func paint() {
         guard let ink else { return }
+        let bg = isOn ? ink.selection : isHovered ? ink.hover : ink.inset
+        let border = isOn ? ink.ring : ink.separator
+        let borderWidth = hairline
+        let ringWidth = 1.5 * scale
+        let radioHidden = setupState != nil
+        let key = AppliedPaintKey(
+            bg: ColorKey(bg), border: ColorKey(border), ringBorder: ColorKey(ink.tertiary), fill: ColorKey(accent),
+            borderWidth: borderWidth, ringWidth: ringWidth, isOn: isOn, radioHidden: radioHidden
+        )
+        guard appliedPaintKey != key else { return }
+        appliedPaintKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.backgroundColor = (isOn ? ink.selection : isHovered ? ink.hover : ink.inset).cgColor
-        layer?.borderColor = (isOn ? ink.ring : ink.separator).cgColor
-        layer?.borderWidth = hairline
-        ring.borderWidth = 1.5 * scale
+        layer?.backgroundColor = bg.cgColor
+        layer?.borderColor = border.cgColor
+        layer?.borderWidth = borderWidth
+        ring.borderWidth = ringWidth
         ring.borderColor = ink.tertiary.cgColor
         fill.backgroundColor = accent.cgColor
         dot.backgroundColor = NSColor.white.cgColor
         // At rest: the disc and its dot whole when on, gone when off (`animateRadio` plays the change).
-        radio.isHidden = setupState != nil
+        radio.isHidden = radioHidden
         let shown = isOn ? CATransform3DIdentity : CATransform3DMakeScale(0.001, 0.001, 1)
         fill.transform = shown
         dot.transform = shown
         dot.opacity = isOn ? 1 : 0
         CATransaction.commit()
+        onPaint?()
     }
 
     private func textHeight(_ label: ChromeLabel, width: CGFloat) -> CGFloat {
-        ceil(label.size(forWidth: width + 2 * Self.labelInset * scale).height)
+        let key = DetailHeightKey(text: label.stringValue, scale: scale, width: width)
+        if let cached = cachedDetailHeight, cached.key == key { return cached.height }
+        let measured = ceil(label.size(forWidth: width + 2 * Self.labelInset * scale).height)
+        cachedDetailHeight = (key, measured)
+        onMeasureDetailHeight?()
+        return measured
     }
 
     /// The tile's height when `width` wide.

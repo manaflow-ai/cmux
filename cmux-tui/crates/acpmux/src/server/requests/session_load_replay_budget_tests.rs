@@ -9,7 +9,7 @@ use super::super::super::outbound::OUTBOUND_BYTE_BOUND;
 use super::{COALESCED_CHUNK_TEXT_BYTES, REPLAY_BYTE_BUDGET, REPLAY_LIMIT};
 use crate::config::{Config, StoreMode};
 use crate::rpc::{Message, method};
-use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
+use crate::store::{EventRecord, MemoryStore, SessionMeta, Store, StoreOps};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -138,6 +138,7 @@ struct ClosingStore {
     scan_done: Arc<Notify>,
 }
 
+impl StoreOps for ClosingStore {}
 impl Store for ClosingStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.inner.list()
