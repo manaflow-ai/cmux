@@ -49,14 +49,14 @@ export type SessionInfoSections = Readonly<Record<BuiltInSessionInfoSectionId, b
 /// The width a drag can give it, in px, and the width it opens at the first time.
 export const SESSION_INFO_WIDTH = { min: 260, max: 560, fallback: 320 } as const;
 
-/// Usage and Connectors start folded to their one-line values (as in Claude Code desktop). What runs
-/// (Subagents, Background tasks) and what it made (Outputs) start open; what it read (Sources) starts
-/// folded to its count (Lucas, 2026-11-05: "subagents and background tasks auto expanded", then
-/// "outputs should always be expanded (by default)").
+/// Context starts open so its meter and token breakdown are visible. Usage and Connectors start folded
+/// to their one-line values (as in Claude Code desktop). What runs (Subagents, Background tasks) and
+/// what it made (Outputs) start open; what it read (Sources) starts folded to its count (Lucas,
+/// 2026-11-05: "subagents and background tasks auto expanded", then "outputs should always be
+/// expanded (by default)").
 export const DEFAULT_SECTIONS: SessionInfoSections = {
   environment: true,
-  // One line, its meter and tokens; a click unfolds the breakdown (Lucas, 2026-11-06).
-  context: false,
+  context: true,
   usage: false,
   connectors: false,
   changes: true,
@@ -131,9 +131,9 @@ const widthOf = (value: unknown) =>
 /// saved value matching an old default is that default, not the viewer's choice. A section whose
 /// default changed reads a saved value only from the version that changed it: Context from 2
 /// (before 2 every chat saved it folded), Sources from 3 (it starts folded since 3), Outputs from 4
-/// (folded in 3, open again since 4), Context again from 5 (one line since 5, its breakdown a fold).
-const SECTIONS_VERSION = 5;
-const SINCE: Partial<Record<SessionInfoSectionId, number>> = { context: 5, sources: 3, outputs: 4 };
+/// (folded in 3, open again since 4), Context again from 6 (expanded since 6).
+const SECTIONS_VERSION = 6;
+const SINCE: Partial<Record<SessionInfoSectionId, number>> = { context: 6, sources: 3, outputs: 4 };
 
 function sectionsOf(value: unknown): SessionInfoSections {
   if (!value || typeof value !== "object") return DEFAULT_SECTIONS;
