@@ -15,10 +15,25 @@ export const DEFAULT_EXPIRATION = 90;
 /** Where a curl example points when the list named no platform (the CLI's production origin). */
 export const PRODUCTION_PLATFORM = "https://cmux-platform-production.debussy.workers.dev";
 
+const PARSED_DATE_CACHE_LIMIT = 256;
+const parsedDateCache = new Map<string, number>();
+
+function parseCachedDate(iso: string): number {
+  const cached = parsedDateCache.get(iso);
+  if (cached !== undefined) return cached;
+  const at = Date.parse(iso);
+  if (parsedDateCache.size >= PARSED_DATE_CACHE_LIMIT) {
+    const oldest = parsedDateCache.keys().next().value;
+    if (oldest !== undefined) parsedDateCache.delete(oldest);
+  }
+  parsedDateCache.set(iso, at);
+  return at;
+}
+
 /** "Expires Mar 2, 2027", "Expired", or "Never expires". */
 export function expiresText(token: Pick<ApiToken, "expiresAt">, now: number, locale: string): string {
   if (!token.expiresAt) return t("settingsWindow.tokens.row.neverExpires");
-  const at = Date.parse(token.expiresAt);
+  const at = parseCachedDate(token.expiresAt);
   if (!Number.isFinite(at)) return t("settingsWindow.tokens.row.neverExpires");
   if (at <= now) return t("settingsWindow.tokens.row.expired");
   return t("settingsWindow.tokens.row.expires", intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(at));
@@ -26,7 +41,7 @@ export function expiresText(token: Pick<ApiToken, "expiresAt">, now: number, loc
 
 /** "Never used", "Used just now", or "Used 3 days ago". */
 export function lastUsedText(lastUsedAt: string | null, now: number, locale: string): string {
-  const at = lastUsedAt ? Date.parse(lastUsedAt) : Number.NaN;
+  const at = lastUsedAt ? parseCachedDate(lastUsedAt) : Number.NaN;
   if (!Number.isFinite(at)) return t("settingsWindow.tokens.row.neverUsed");
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return t("settingsWindow.tokens.row.usedJustNow");
@@ -123,10 +138,12 @@ export function branchOf(ref: string | undefined): string | null {
   return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
 }
 
+const SPEND_CAP_RE = /^\$?(\d+)(?:\.(\d{1,2}))?$/;
+
 /** A spend cap typed in the form: a positive amount with at most two decimals, or null for none. */
 export function spendCapOf(text: string): number | null {
   const input = text.trim();
-  const match = input.match(/^\$?(\d+)(?:\.(\d{1,2}))?$/);
+  const match = SPEND_CAP_RE.exec(input);
   if (!match) return null;
   const cents = BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
   return cents > 0n && cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) / 100 : null;

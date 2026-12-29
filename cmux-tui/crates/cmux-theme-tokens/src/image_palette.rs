@@ -1,17 +1,11 @@
-//! A terminal scheme from a background image (extensibility design 12.4,
-//! step 13): the image's colors by median cut over a downsampled grid, then
-//! a background, foreground, accent and ANSI 0...15 picked from them and
-//! held to `ThemeTokens::derive`'s contrast floors (the spec's
-//! `minimumTextContrast` for text, `minimumMarkContrast` for the accent and
-//! the ANSI colors), so text stays readable whatever the image.
-//!
-//! The crate decodes no image format but binary PPM (`P6`, what
-//! `pnmtools`, ImageMagick and ffmpeg write): the caller decodes and passes
-//! the pixels ([`Pixels`]), so the crate keeps no dependencies. Everything
-//! is deterministic: no random seeds, and ties break by color value.
+//! A terminal scheme and chrome accent from a background image: sample on a
+//! grid, split into swatches by median cut (deterministic, no random seeds),
+//! pick the page ground and accent from the swatches, and hold text and ANSI
+//! colors to the spec's contrast floors.
 
 use crate::spec::spec;
-use crate::{Appearance, Rgb, Scheme, ThemeTokens, readable};
+use crate::tokens::readable_lum;
+use crate::{Appearance, Rgb, Scheme, ThemeTokens};
 
 /// Decoded pixels: `width * height` pixels of `channels` bytes each (3 RGB
 /// or 4 RGBA, 8-bit sRGB), row by row.
@@ -58,12 +52,13 @@ impl std::error::Error for ImageError {}
 /// Reads a binary PPM (`P6`, maxval 255) into RGB pixels: (width, height, data).
 pub fn decode_ppm(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
     let bad = |what: &str| ImageError(format!("not a binary PPM (P6): {what}"));
-    let mut fields: Vec<u32> = Vec::with_capacity(3);
+    let mut fields = [0u32; 3];
+    let mut field_count = 0usize;
     let mut at = 2usize;
     if bytes.get(..2) != Some(b"P6") {
         return Err(bad("no P6 header"));
     }
-    while fields.len() < 3 {
+    while field_count < 3 {
         // Whitespace and `#` comments between the header fields.
         loop {
             match bytes.get(at) {
@@ -85,12 +80,12 @@ pub fn decode_ppm(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), ImageError> {
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
             .ok_or_else(|| bad("bad header number"))?;
-        fields.push(value);
+        if let Some(slot) = fields.get_mut(field_count) {
+            *slot = value;
+        }
+        field_count = field_count.saturating_add(1);
     }
-    let (width, height, maxval) = match fields.as_slice() {
-        [w, h, m] => (*w, *h, *m),
-        _ => return Err(bad("bad header")),
-    };
+    let [width, height, maxval] = fields;
     if maxval != 255 {
         return Err(bad("only maxval 255 is read"));
     }
@@ -126,31 +121,61 @@ fn samples(pixels: &Pixels<'_>) -> Result<Vec<[u8; 3]>, ImageError> {
         )));
     }
     // An n x n grid, n = sqrt(MAX_SAMPLES), clamped to the image.
-    let side = 64usize;
-    let (cols, rows) = (width.min(side), height.min(side));
-    let mut out = Vec::with_capacity(cols.saturating_mul(rows));
-    for row in 0..rows {
-        // The center of each grid cell.
-        let y = row
+    const SIDE: usize = 64;
+    let (cols, rows) = (width.min(SIDE), height.min(SIDE));
+    let mut x_offsets = [0usize; SIDE];
+    let denom_x = cols.saturating_mul(2);
+    for (col, slot) in x_offsets.iter_mut().take(cols).enumerate() {
+        let x = col
             .saturating_mul(2)
             .saturating_add(1)
-            .saturating_mul(height)
-            .checked_div(rows.saturating_mul(2))
+            .saturating_mul(width)
+            .checked_div(denom_x)
             .unwrap_or(0);
-        for col in 0..cols {
-            let x = col
+        *slot = x.saturating_mul(channels);
+    }
+    let xs = x_offsets.get(..cols).unwrap_or_default();
+    let row_stride = width.saturating_mul(channels);
+    let denom_y = rows.saturating_mul(2);
+    let mut out = Vec::with_capacity(cols.saturating_mul(rows));
+    if channels == 3 {
+        for row in 0..rows {
+            let y = row
                 .saturating_mul(2)
                 .saturating_add(1)
-                .saturating_mul(width)
-                .checked_div(cols.saturating_mul(2))
+                .saturating_mul(height)
+                .checked_div(denom_y)
                 .unwrap_or(0);
-            let index = y.saturating_mul(width).saturating_add(x).saturating_mul(channels);
-            let Some(px) = pixels.data.get(index..index.saturating_add(channels)) else { continue };
-            match px {
-                [r, g, b] => out.push([*r, *g, *b]),
-                [_, _, _, 0] => {}
-                [r, g, b, _] => out.push([*r, *g, *b]),
-                _ => {}
+            let row_base = y.saturating_mul(row_stride);
+            let Some(row_bytes) = pixels.data.get(row_base..row_base.saturating_add(row_stride))
+            else {
+                continue;
+            };
+            for &x_off in xs {
+                if let Some(&[r, g, b]) = row_bytes.get(x_off..x_off.saturating_add(3)) {
+                    out.push([r, g, b]);
+                }
+            }
+        }
+    } else {
+        for row in 0..rows {
+            let y = row
+                .saturating_mul(2)
+                .saturating_add(1)
+                .saturating_mul(height)
+                .checked_div(denom_y)
+                .unwrap_or(0);
+            let row_base = y.saturating_mul(row_stride);
+            let Some(row_bytes) = pixels.data.get(row_base..row_base.saturating_add(row_stride))
+            else {
+                continue;
+            };
+            for &x_off in xs {
+                if let Some(&[r, g, b, a]) = row_bytes.get(x_off..x_off.saturating_add(4))
+                    && a != 0
+                {
+                    out.push([r, g, b]);
+                }
             }
         }
     }
@@ -158,6 +183,15 @@ fn samples(pixels: &Pixels<'_>) -> Result<Vec<[u8; 3]>, ImageError> {
         return Err(ImageError("every pixel is transparent".into()));
     }
     Ok(out)
+}
+
+#[inline]
+fn channel_of(px: [u8; 3], channel: usize) -> u8 {
+    match channel {
+        0 => px[0],
+        1 => px[1],
+        _ => px[2],
+    }
 }
 
 /// Median cut: splits the samples into up to `k` boxes, the box with the
@@ -205,7 +239,6 @@ impl CutBox {
 
 fn median_cut(mut colors: Vec<[u8; 3]>, k: usize) -> Vec<(Rgb, f64)> {
     let total = colors.len();
-    colors.sort_unstable();
     let mut boxes: Vec<CutBox> = Vec::with_capacity(k);
     boxes.push(CutBox::from_slice(&colors, 0, total));
     while boxes.len() < k {
@@ -219,26 +252,53 @@ fn median_cut(mut colors: Vec<[u8; 3]>, k: usize) -> Vec<(Rgb, f64)> {
         let taken = boxes.swap_remove(index);
         let channel = taken.channel;
         let Some(slice) = colors.get_mut(taken.start..taken.end) else { break };
-        slice.sort_unstable_by_key(|p| (p.get(channel).copied().unwrap_or(0), *p));
-        // Split where the channel's value changes nearest the median, so
-        // one color never lands in two boxes (and is never averaged away).
-        let value = |i: usize| slice.get(i).and_then(|p| p.get(channel)).copied();
-        let half = slice.len().checked_div(2).unwrap_or(0);
-        let changes = |i: &usize| *i > 0 && value(*i) != value(i.saturating_sub(1));
-        let above = (half..slice.len()).find(changes);
-        let below = (1..=half).rev().find(changes);
-        let at = match (below, above) {
-            (Some(b), Some(a)) => {
-                if half.saturating_sub(b) <= a.saturating_sub(half) {
-                    b
+
+        // O(N) 256-bin histogram + in-place partition at the channel-value boundary
+        // nearest the median (identical multiset partition to full sort).
+        let mut counts = [0u32; 256];
+        for &px in slice.iter() {
+            let v = usize::from(channel_of(px, channel));
+            if let Some(slot) = counts.get_mut(v) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        let half = slice.len() / 2;
+        let mut acc = 0usize;
+        let mut below: Option<(usize, u8)> = None;
+        let mut above: Option<(usize, u8)> = None;
+        for (v, &c) in counts.iter().enumerate() {
+            if c == 0 {
+                continue;
+            }
+            if acc > 0 {
+                let val = u8::try_from(v).unwrap_or(255);
+                if acc <= half {
+                    below = Some((acc, val));
                 } else {
-                    a
+                    above = Some((acc, val));
+                    break;
                 }
             }
-            (Some(b), None) => b,
-            (None, Some(a)) => a,
-            (None, None) => break,
-        };
+            acc = acc.saturating_add(c as usize);
+        }
+        let (at, split_val) =
+            match (below, above) {
+                (Some((b, bv)), Some((a, av))) => {
+                    if half.saturating_sub(b) <= a.saturating_sub(half) { (b, bv) } else { (a, av) }
+                }
+                (Some(x), None) | (None, Some(x)) => x,
+                (None, None) => break,
+            };
+        let mut lo = 0usize;
+        let mut hi = slice.len();
+        while lo < hi {
+            if slice.get(lo).is_some_and(|&px| channel_of(px, channel) < split_val) {
+                lo = lo.saturating_add(1);
+            } else {
+                hi = hi.saturating_sub(1);
+                slice.swap(lo, hi);
+            }
+        }
         let mid = taken.start.saturating_add(at);
         boxes.push(CutBox::from_slice(&colors, taken.start, mid));
         boxes.push(CutBox::from_slice(&colors, mid, taken.end));
@@ -251,9 +311,9 @@ fn median_cut(mut colors: Vec<[u8; 3]>, k: usize) -> Vec<(Rgb, f64)> {
             let n = slice.len() as f64;
             let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
             for &[r, g, b] in slice {
-                sr += u64::from(r);
-                sg += u64::from(g);
-                sb += u64::from(b);
+                sr = sr.saturating_add(u64::from(r));
+                sg = sg.saturating_add(u64::from(g));
+                sb = sb.saturating_add(u64::from(b));
             }
             let color =
                 Rgb::new(sr as f64 / n / 255.0, sg as f64 / n / 255.0, sb as f64 / n / 255.0, 1.0);
@@ -334,6 +394,17 @@ fn toward(color: Rgb, pole: Rgb, done: impl Fn(Rgb) -> bool) -> Rgb {
 /// ANSI 1...6's hues: red, green, yellow, blue, magenta, cyan.
 pub(crate) const ANSI_HUES: [f64; 6] = [0.0, 120.0, 55.0, 220.0, 300.0, 185.0];
 
+#[derive(Clone, Copy)]
+struct SwatchMeta {
+    rgb: Rgb,
+    share: f64,
+    hex: u32,
+    lum: f64,
+    chroma: f64,
+    hue: f64,
+    sat: f64,
+}
+
 /// The scheme for an image's pixels. `appearance` `None` picks dark or
 /// light from the image's average lightness.
 pub fn palette_from_image(
@@ -343,72 +414,83 @@ pub fn palette_from_image(
     let swatches = median_cut(samples(pixels)?, SWATCHES);
     let spec = spec();
     let (text_minimum, mark_minimum) = (spec.minimum_text_contrast, spec.minimum_mark_contrast);
-    let mean_lightness: f64 =
-        swatches.iter().map(|(c, share)| c.relative_luminance() * share).sum();
+
+    let mut metas = [SwatchMeta {
+        rgb: Rgb::BLACK,
+        share: 0.0,
+        hex: 0,
+        lum: 0.0,
+        chroma: 0.0,
+        hue: 0.0,
+        sat: 0.0,
+    }; SWATCHES];
+    let meta_len = swatches.len().min(SWATCHES);
+    let mut mean_lightness = 0.0;
+    let mut mean_sat_sum = 0.0;
+    for (dst, &(c, share)) in metas.iter_mut().zip(&swatches) {
+        let lum = c.relative_luminance();
+        let (hue, sat, _) = hsl(c);
+        mean_lightness += lum * share;
+        mean_sat_sum += sat * share;
+        *dst = SwatchMeta { rgb: c, share, hex: c.to_hex(), lum, chroma: chroma(c), hue, sat };
+    }
+    let meta_slice = metas.get(..meta_len).unwrap_or_default();
+
     let appearance = appearance.unwrap_or(if mean_lightness < 0.35 {
         Appearance::Dark
     } else {
         Appearance::Light
     });
     let dark = appearance == Appearance::Dark;
-    let dominant = swatches.first().map_or(Rgb::BLACK, |(c, _)| *c);
+    let dominant = meta_slice.first().map_or(Rgb::BLACK, |m| m.rgb);
 
     // Background: the darkest (lightest) color of the image, pushed toward
     // black (white) until it is as dark (light) as a terminal page.
-    let by_lightness = |a: &&(Rgb, f64), b: &&(Rgb, f64)| {
-        a.0.relative_luminance()
-            .total_cmp(&b.0.relative_luminance())
-            .then(a.0.to_hex().cmp(&b.0.to_hex()))
-    };
+    let by_lightness =
+        |a: &&SwatchMeta, b: &&SwatchMeta| a.lum.total_cmp(&b.lum).then(a.hex.cmp(&b.hex));
     let base = if dark {
-        swatches.iter().min_by(by_lightness)
+        meta_slice.iter().min_by(by_lightness)
     } else {
-        swatches.iter().max_by(by_lightness)
+        meta_slice.iter().max_by(by_lightness)
     }
-    .map_or(dominant, |(c, _)| *c);
+    .map_or(dominant, |m| m.rgb);
     let background = if dark {
         toward(base, Rgb::BLACK, |c| c.relative_luminance() <= 0.02)
     } else {
         toward(base, Rgb::WHITE, |c| c.relative_luminance() >= 0.82)
     };
+    let bg_lum = background.relative_luminance();
     let pole = if dark { Rgb::WHITE } else { Rgb::BLACK };
     let foreground =
-        Rgb::hex(readable(pole.mixed(dominant, 0.12), background, text_minimum).to_hex());
+        Rgb::hex(readable_lum(pole.mixed(dominant, 0.12), bg_lum, text_minimum).to_hex());
 
     // Accent: the most colorful color that covers a fair part of the image.
-    let colorful = swatches
+    let colorful = meta_slice
         .iter()
-        .filter(|(c, _)| chroma(*c) >= 0.12)
+        .filter(|m| m.chroma >= 0.12)
         .max_by(|a, b| {
-            let score = |(c, share): &(Rgb, f64)| chroma(*c) * share.sqrt();
-            score(a).total_cmp(&score(b)).then(b.0.to_hex().cmp(&a.0.to_hex()))
+            let score = |m: &SwatchMeta| m.chroma * m.share.sqrt();
+            score(a).total_cmp(&score(b)).then(b.hex.cmp(&a.hex))
         })
-        .map(|(c, _)| *c);
-    let mean_saturation =
-        swatches.iter().map(|(c, share)| hsl(*c).1 * share).sum::<f64>().clamp(0.45, 0.75);
+        .map(|m| m.rgb);
+    let mean_saturation = mean_sat_sum.clamp(0.45, 0.75);
 
     // ANSI 1...6: each hue from the image's nearest colorful swatch within
     // 30 degrees, else the standard hue at the image's saturation.
     let (normal_l, bright_l) = if dark { (0.62, 0.72) } else { (0.40, 0.32) };
-    let hued = |target: f64, lightness: f64| -> Rgb {
-        let near = swatches
-            .iter()
-            .filter(|(c, _)| chroma(*c) >= 0.12 && hue_distance(hsl(*c).0, target) <= 30.0)
-            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.to_hex().cmp(&a.0.to_hex())));
-        let (h, s) = near.map_or((target, mean_saturation), |(c, _)| {
-            let (h, s, _) = hsl(*c);
-            (h, s.clamp(0.45, 0.85))
-        });
-        Rgb::hex(readable(from_hsl(h, s, lightness), background, mark_minimum).to_hex())
-    };
     let mut palette = [Rgb::BLACK; 16];
-    for (i, hue) in ANSI_HUES.iter().enumerate() {
+    for (i, &target) in ANSI_HUES.iter().enumerate() {
         let index = i.saturating_add(1);
+        let near = meta_slice
+            .iter()
+            .filter(|m| m.chroma >= 0.12 && hue_distance(m.hue, target) <= 30.0)
+            .max_by(|a, b| a.share.total_cmp(&b.share).then(b.hex.cmp(&a.hex)));
+        let (h, s) = near.map_or((target, mean_saturation), |m| (m.hue, m.sat.clamp(0.45, 0.85)));
         if let Some(slot) = palette.get_mut(index) {
-            *slot = hued(*hue, normal_l);
+            *slot = Rgb::hex(readable_lum(from_hsl(h, s, normal_l), bg_lum, mark_minimum).to_hex());
         }
         if let Some(slot) = palette.get_mut(index.saturating_add(8)) {
-            *slot = hued(*hue, bright_l);
+            *slot = Rgb::hex(readable_lum(from_hsl(h, s, bright_l), bg_lum, mark_minimum).to_hex());
         }
     }
     let quantized = |c: Rgb| Rgb::hex(c.to_hex());
@@ -416,17 +498,17 @@ pub fn palette_from_image(
         *slot = quantized(background.mixed(foreground, 0.12));
     }
     if let Some(slot) = palette.get_mut(7) {
-        *slot = quantized(readable(foreground.mixed(background, 0.15), background, text_minimum));
+        *slot = quantized(readable_lum(foreground.mixed(background, 0.15), bg_lum, text_minimum));
     }
     if let Some(slot) = palette.get_mut(8) {
-        *slot = quantized(readable(background.mixed(foreground, 0.45), background, mark_minimum));
+        *slot = quantized(readable_lum(background.mixed(foreground, 0.45), bg_lum, mark_minimum));
     }
     if let Some(slot) = palette.get_mut(15) {
         *slot = foreground;
     }
 
     let accent_seed = colorful.unwrap_or_else(|| palette.get(4).copied().unwrap_or(foreground));
-    let accent = quantized(readable(accent_seed, background, mark_minimum));
+    let accent = quantized(readable_lum(accent_seed, bg_lum, mark_minimum));
     let scheme = Scheme {
         name: None,
         author: None,

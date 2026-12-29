@@ -123,14 +123,15 @@ export function peerConnectedFromStatus(status: unknown): Record<string, boolean
 export function peerCloudRegistriesFromStatus(status: unknown): Record<string, string> {
   const peers = (status as { peers?: unknown } | undefined)?.peers;
   if (!Array.isArray(peers)) return {};
-  return Object.fromEntries(
-    peers.flatMap((peer) => {
-      const { name, cloudRegistryId } = (peer ?? {}) as { name?: unknown; cloudRegistryId?: unknown };
-      return typeof name === "string" && name && typeof cloudRegistryId === "string" && cloudRegistryId
-        ? [[name, cloudRegistryId]]
-        : [];
-    }),
-  );
+  const registries: Record<string, string> = {};
+  for (let i = 0; i < peers.length; i++) {
+    const peer = peers[i] as { name?: unknown; cloudRegistryId?: unknown } | null | undefined;
+    if (!peer) continue;
+    const { name, cloudRegistryId } = peer;
+    if (typeof name === "string" && name && typeof cloudRegistryId === "string" && cloudRegistryId)
+      registries[name] = cloudRegistryId;
+  }
+  return registries;
 }
 
 /// Each connected peer's `agentLogin` flag from `_acpmux/status` (`agent_login` listed at its last
@@ -247,52 +248,156 @@ export function thisMacName(
 /// SSH peers are the person's (`big-red`, `cmux16`, a pair like `build-mini-1`/`-2`). An SSH machine
 /// enrolled in AutoCloud (RFD 0172) is its Mac tier, listed right after this Mac, in AutoCloud's order.
 export type EnvironmentSection = "local" | "autocloud" | "mine" | "fleet";
-const SECTION_ORDER: readonly EnvironmentSection[] = ["local", "autocloud", "mine", "fleet"];
 const POOL_NAME = /^(.*\D)[-_.]?\d+$/;
 const POOL_MIN = 3;
 
-export function environmentSections(environments: readonly Environment[]): Map<string, EnvironmentSection> {
-  const stems = new Map<string, number>();
-  const stemOf = (environment: Environment) =>
-    environment.kind === "ssh" ? POOL_NAME.exec(environment.label)?.[1]?.replace(/[-_.]$/, "") : undefined;
-  for (const environment of environments) {
-    const stem = stemOf(environment);
-    if (stem) stems.set(stem, (stems.get(stem) ?? 0) + 1);
+function poolStemOf(label: string): string | undefined {
+  const len = label.length;
+  let end = len;
+  while (end > 0) {
+    const c = label.charCodeAt(end - 1);
+    if (c < 48 || c > 57) break;
+    end -= 1;
   }
-  return new Map(
-    environments.map((environment) => {
-      if (environment.kind === "local") return [environment.id, "local"];
-      if (environment.kind === "cloud") return [environment.id, "fleet"];
-      if (environment.autoCloud) return [environment.id, "autocloud"];
-      // acpmux's own word beats the name: `agent` is the fleet's, `own` the person's.
-      if (environment.group === "agent") return [environment.id, "fleet"];
-      if (environment.group === "own") return [environment.id, "mine"];
-      const stem = stemOf(environment);
-      return [environment.id, stem && (stems.get(stem) ?? 0) >= POOL_MIN ? "fleet" : "mine"];
-    }),
-  );
+  if (end === len || end === 0) return undefined;
+  for (let i = 0; i < end - 1; i++) {
+    const c = label.charCodeAt(i);
+    if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) {
+      return POOL_NAME.exec(label)?.[1]?.replace(/[-_.]$/, "");
+    }
+  }
+  const last = label.charCodeAt(end - 1);
+  if (last === 45 || last === 95 || last === 46) return label.slice(0, end - 1);
+  return label.slice(0, end);
+}
+
+function collectPoolStems(environments: readonly Environment[]): {
+  stems: Map<string, number> | undefined;
+  byIndex: (string | undefined)[];
+} {
+  let stems: Map<string, number> | undefined;
+  const byIndex: (string | undefined)[] = [];
+  for (let i = 0; i < environments.length; i++) {
+    const env = environments[i]!;
+    if (env.kind === "ssh") {
+      const stem = poolStemOf(env.label);
+      byIndex.push(stem);
+      if (stem) {
+        stems ??= new Map<string, number>();
+        stems.set(stem, (stems.get(stem) ?? 0) + 1);
+      }
+    } else {
+      byIndex.push(undefined);
+    }
+  }
+  return { stems, byIndex };
+}
+
+function classifySection(
+  environment: Environment,
+  stem: string | undefined,
+  stems: Map<string, number> | undefined,
+): EnvironmentSection {
+  if (environment.kind === "local") return "local";
+  if (environment.kind === "cloud") return "fleet";
+  if (environment.autoCloud) return "autocloud";
+  // acpmux's own word beats the name: `agent` is the fleet's, `own` the person's.
+  if (environment.group === "agent") return "fleet";
+  if (environment.group === "own") return "mine";
+  return stem && stems !== undefined && (stems.get(stem) ?? 0) >= POOL_MIN ? "fleet" : "mine";
+}
+
+export function environmentSections(environments: readonly Environment[]): Map<string, EnvironmentSection> {
+  const { stems, byIndex } = collectPoolStems(environments);
+  const sections = new Map<string, EnvironmentSection>();
+  for (let i = 0; i < environments.length; i++) {
+    const environment = environments[i]!;
+    sections.set(environment.id, classifySection(environment, byIndex[i], stems));
+  }
+  return sections;
 }
 
 // Made on first ordering, not while the pane's modules evaluate ahead of its handshake.
 let collator: Intl.Collator | undefined;
 const byName = () => (collator ??= intl.Collator(undefined, { numeric: true, sensitivity: "base" }));
 
+function sortBucketByLabel<T extends Environment>(bucket: T[]): void {
+  if (bucket.length <= 1) return;
+  const names = byName();
+  bucket.sort((a, b) => names.compare(a.label, b.label));
+}
+
 /// The picker's order: This Mac, the person's machines, then Cloud and VMs; within each, startable
 /// machines first, then connecting or down ones, each by name with numbers in order (`lane-2` before `lane-10`).
 export function orderEnvironments<T extends Environment>(environments: readonly T[]): T[] {
-  const sections = environmentSections(environments);
-  const names = byName();
-  return SECTION_ORDER.flatMap((section) => {
-    const listed = environments
-      .filter((environment) => sections.get(environment.id) === section)
-      .sort((a, b) => names.compare(a.label, b.label));
-    return [...listed.filter(environmentReady), ...listed.filter((environment) => !environmentReady(environment))];
-  });
+  const len = environments.length;
+  if (len <= 1) return len === 0 ? [] : [environments[0]!];
+  const { stems, byIndex } = collectPoolStems(environments);
+  const localReady: T[] = [];
+  const localOther: T[] = [];
+  const autoReady: T[] = [];
+  const autoOther: T[] = [];
+  const mineReady: T[] = [];
+  const mineOther: T[] = [];
+  const fleetReady: T[] = [];
+  const fleetOther: T[] = [];
+  for (let i = 0; i < len; i++) {
+    const environment = environments[i]!;
+    const section = classifySection(environment, byIndex[i], stems);
+    const ready = environmentReady(environment);
+    if (section === "local") (ready ? localReady : localOther).push(environment);
+    else if (section === "autocloud") (ready ? autoReady : autoOther).push(environment);
+    else if (section === "mine") (ready ? mineReady : mineOther).push(environment);
+    else (ready ? fleetReady : fleetOther).push(environment);
+  }
+  sortBucketByLabel(localReady);
+  sortBucketByLabel(localOther);
+  sortBucketByLabel(autoReady);
+  sortBucketByLabel(autoOther);
+  sortBucketByLabel(mineReady);
+  sortBucketByLabel(mineOther);
+  sortBucketByLabel(fleetReady);
+  sortBucketByLabel(fleetOther);
+  const out: T[] = [];
+  for (let i = 0; i < localReady.length; i++) out.push(localReady[i]!);
+  for (let i = 0; i < localOther.length; i++) out.push(localOther[i]!);
+  for (let i = 0; i < autoReady.length; i++) out.push(autoReady[i]!);
+  for (let i = 0; i < autoOther.length; i++) out.push(autoOther[i]!);
+  for (let i = 0; i < mineReady.length; i++) out.push(mineReady[i]!);
+  for (let i = 0; i < mineOther.length; i++) out.push(mineOther[i]!);
+  for (let i = 0; i < fleetReady.length; i++) out.push(fleetReady[i]!);
+  for (let i = 0; i < fleetOther.length; i++) out.push(fleetOther[i]!);
+  return out;
 }
 
 /// The machines ⌥⌘1–9 number: the listed ones a chat can start on.
 export function numberedEnvironments(environments: readonly Environment[]): Environment[] {
-  return orderEnvironments(environments).filter(environmentReady).slice(0, 9);
+  const len = environments.length;
+  if (len === 0) return [];
+  const { stems, byIndex } = collectPoolStems(environments);
+  const localReady: Environment[] = [];
+  const autoReady: Environment[] = [];
+  const mineReady: Environment[] = [];
+  const fleetReady: Environment[] = [];
+  for (let i = 0; i < len; i++) {
+    const environment = environments[i]!;
+    if (!environmentReady(environment)) continue;
+    const section = classifySection(environment, byIndex[i], stems);
+    if (section === "local") localReady.push(environment);
+    else if (section === "autocloud") autoReady.push(environment);
+    else if (section === "mine") mineReady.push(environment);
+    else fleetReady.push(environment);
+  }
+  const out: Environment[] = [];
+  const buckets = [localReady, autoReady, mineReady, fleetReady];
+  for (let b = 0; b < buckets.length && out.length < 9; b++) {
+    const bucket = buckets[b]!;
+    if (bucket.length === 0) continue;
+    sortBucketByLabel(bucket);
+    const take = Math.min(bucket.length, 9 - out.length);
+    for (let i = 0; i < take; i++) out.push(bucket[i]!);
+  }
+  return out;
 }
 
 /// The environment ⌥⌘`digit` picks. The digit counts the full list, never a filtered one, so a
@@ -307,8 +412,12 @@ export function environmentDigit(
   event: Pick<KeyboardEvent, "altKey" | "metaKey" | "ctrlKey" | "shiftKey" | "code">,
 ): number | undefined {
   if (!event.altKey || !event.metaKey || event.ctrlKey || event.shiftKey) return undefined;
-  const match = /^Digit([1-9])$/.exec(event.code);
-  return match ? Number(match[1]) : undefined;
+  const code = event.code;
+  if (code.length === 6 && code.startsWith("Digit")) {
+    const digit = code.charCodeAt(5) - 48;
+    if (digit >= 1 && digit <= 9) return digit;
+  }
+  return undefined;
 }
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -345,11 +454,21 @@ export function savedEnvironmentLabel(environment: SavedEnvironmentDraft): strin
   const host = environment.kind === "ssh" ? environment.host : undefined;
   if (!host) return environment.name;
   const name = environment.name.toLowerCase();
-  if (name === host.toLowerCase()) {
-    const folder = environment.folder?.replace(/\/+$/, "").split("/").pop();
-    return folder ? `${environment.name} · ${folder}` : environment.name;
+  const hostLower = host.toLowerCase();
+  if (name === hostLower) {
+    const rawFolder = environment.folder;
+    if (rawFolder) {
+      let end = rawFolder.length;
+      while (end > 0 && rawFolder.charCodeAt(end - 1) === 47) end -= 1;
+      if (end > 0) {
+        const slash = rawFolder.lastIndexOf("/", end - 1);
+        const folder = rawFolder.slice(slash + 1, end);
+        if (folder) return `${environment.name} · ${folder}`;
+      }
+    }
+    return environment.name;
   }
-  if (name.includes(host.toLowerCase())) return environment.name;
+  if (name.includes(hostLower)) return environment.name;
   return `${environment.name} · ${host}`;
 }
 
@@ -404,15 +523,23 @@ export function savedEnvironmentToSave(draft: SavedEnvironmentDraft): SavedEnvir
 /// Whether a draft can be saved: name within the cap, a host for SSH, and a folder the host takes
 /// (absolute, or from home).
 export function savedEnvironmentReady(draft: SavedEnvironmentDraft): boolean {
-  const saved = savedEnvironmentToSave(draft);
-  if (!saved.name || saved.name.length > SAVED_ENVIRONMENT_NAME_LIMIT) return false;
-  if (saved.kind === "ssh" && !saved.host) return false;
-  return saved.folder === undefined || /^(\/|~$|~\/)/.test(saved.folder);
+  const name = draft.name.trim();
+  if (!name || name.length > SAVED_ENVIRONMENT_NAME_LIMIT) return false;
+  if (draft.kind === "ssh" && !draft.host) return false;
+  const folder = draft.folder?.trim();
+  if (!folder) return true;
+  const c0 = folder.charCodeAt(0);
+  return c0 === 47 || (c0 === 126 && (folder.length === 1 || folder.charCodeAt(1) === 47));
 }
 
 /// The list after a save: the saved one first (host sorts by `updatedAt`), replacing itself.
 export function withSavedEnvironment(list: readonly SavedEnvironment[], saved: SavedEnvironment): SavedEnvironment[] {
-  return [saved, ...list.filter((environment) => environment.id !== saved.id)];
+  const out: SavedEnvironment[] = [saved];
+  for (let i = 0; i < list.length; i++) {
+    const environment = list[i]!;
+    if (environment.id !== saved.id) out.push(environment);
+  }
+  return out;
 }
 
 type Host = { peer?: string | undefined; host?: string | undefined; hostKind?: string | undefined };
@@ -433,36 +560,56 @@ export function knownMachines(
 ): Environment[] {
   const machines: Environment[] = [];
   const seen = new Set<string>();
-  const listedPeers = new Set(peers);
-  const add = (id: string, label: string, cloudHost: boolean) => {
+  const hasChatsOrExtra = chats.length > 0 || extra.length > 0;
+  const listedPeers = hasChatsOrExtra ? new Set<string>(peers) : undefined;
+  const add = (id: string, label: string, cloudHost: boolean, knownListed: boolean) => {
     if (id === "local" || seen.has(id)) return;
     seen.add(id);
-    const listed = cloudHost || listedPeers.has(id);
+    const listed = knownListed || cloudHost || listedPeers!.has(id);
     const connected = cloudHost ? undefined : listed ? peerConnected[id] : false;
     const state = cloudHost || !listed ? undefined : peerStates[id];
-    machines.push({
+    const entry: Environment = {
       id,
       label,
       kind: !cloudHost && peerKinds[id] === "ssh" ? "ssh" : "cloud",
-      ...(connected !== undefined ? { connected } : {}),
-      ...(state !== undefined ? { state } : {}),
-    });
+    };
+    if (connected !== undefined) entry.connected = connected;
+    if (state !== undefined) entry.state = state;
+    machines.push(entry);
   };
-  for (const peer of peers) add(peer, peer, false);
-  for (const chat of [...chats, ...extra]) {
-    const peer = chat.peer ?? (chat.hostKind === "cloud" ? chat.host : undefined);
-    if (peer) add(peer, chat.host ?? peer, !chat.peer);
+  for (let i = 0; i < peers.length; i++) {
+    const peer = peers[i]!;
+    add(peer, peer, false, true);
   }
+  for (let i = 0; i < chats.length; i++) {
+    const chat = chats[i]!;
+    const peer = chat.peer ?? (chat.hostKind === "cloud" ? chat.host : undefined);
+    if (peer) add(peer, chat.host ?? peer, !chat.peer, false);
+  }
+  for (let i = 0; i < extra.length; i++) {
+    const chat = extra[i]!;
+    const peer = chat.peer ?? (chat.hostKind === "cloud" ? chat.host : undefined);
+    if (peer) add(peer, chat.host ?? peer, !chat.peer, false);
+  }
+  if (machines.length <= 1) return machines;
   // One name, one row: an unlisted chat peer is labelled by its host, which may equal a listed
   // machine's name. That row then adds its peer ("cmux16 (cmux16-tailnet)"), so no two rows read alike.
   const named = new Map<string, number>();
-  for (const machine of machines) {
-    const key = machine.label.toLowerCase();
-    named.set(key, (named.get(key) ?? 0) + 1);
+  const lowered: string[] = [];
+  let hasDuplicate = false;
+  for (let i = 0; i < machines.length; i++) {
+    const key = machines[i]!.label.toLowerCase();
+    lowered.push(key);
+    const count = (named.get(key) ?? 0) + 1;
+    named.set(key, count);
+    if (count > 1) hasDuplicate = true;
   }
-  return machines.map((machine) =>
-    (named.get(machine.label.toLowerCase()) ?? 0) > 1 && machine.label !== machine.id
-      ? { ...machine, label: `${machine.label} (${machine.id})` }
-      : machine,
-  );
+  if (!hasDuplicate) return machines;
+  for (let i = 0; i < machines.length; i++) {
+    const machine = machines[i]!;
+    if ((named.get(lowered[i]!) ?? 0) > 1 && machine.label !== machine.id) {
+      machines[i] = { ...machine, label: `${machine.label} (${machine.id})` };
+    }
+  }
+  return machines;
 }

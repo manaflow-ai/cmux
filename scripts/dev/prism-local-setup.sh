@@ -48,6 +48,9 @@ Commands (default: install):
   status                    Print live prismd /health and /v1/stats JSON over AF_UNIX
   bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
+  ac-run                    Run a clean-tree local check with prismd L1 Action Cache (--scope S [--repo R] -- CMD...)
+  install-hooks             Install opt-in non-blocking post-merge & post-checkout Prism warm hooks into .git/hooks
+  uninstall-hooks           Remove managed Prism warm blocks from .git/hooks (preserves other hook content)
   env                       Print Rule #0 Yield-If-Set shell export snippet
   uninstall                 Unload LaunchAgent and remove plist + env dropin (preserves CAS store)
 
@@ -77,9 +80,21 @@ Options:
 USAGE
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+HOOK_REPO=""
+
+if [[ $# -gt 0 && "$1" == "ac-run" ]]; then
+  shift
+  # shellcheck source=scripts/lib/prism-local-env.sh
+  source "$REPO_ROOT_DEFAULT/scripts/lib/prism-local-env.sh"
+  cmux_prism_ac_run "$@"
+  exit $?
+fi
+
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    install|doctor|probe-upstream|status|bench|gc|env|uninstall)
+    install|doctor|probe-upstream|status|bench|gc|install-hooks|uninstall-hooks|env|uninstall)
       ACTION="$1"
       shift
       ;;
@@ -108,6 +123,7 @@ while [[ $# -gt 0 ]]; do
     --skip-download) SKIP_DOWNLOAD="1"; shift ;;
     --no-launchd) NO_LAUNCHD="1"; shift ;;
     --no-probe-upstream) NO_PROBE_UPSTREAM="1"; shift ;;
+    --repo) HOOK_REPO="${2:?missing value for --repo}"; shift 2 ;;
     --dry-run) DRY_RUN="1"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -621,7 +637,7 @@ elif cmd == "bench":
     cached_commits = sum(1 for p in tbc.iterdir() if p.is_file()) if tbc.is_dir() else 0
     apfs_trees = sum(1 for p in apfs_dir.iterdir() if p.name.endswith(".complete") and p.is_file()) if apfs_dir.is_dir() else 0
     live = probe(sock)
-    health_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
+    health_ms = ac_l1_put_ms = ac_l1_hit_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
     if live:
         try:
             t0 = time.monotonic()
@@ -632,6 +648,32 @@ elif cmd == "bench":
         except Exception as exc:
             err = str(exc)
         if err is None:
+            probe_digest = hashlib.sha256(b"prism-local-bench-l1-probe-v1").hexdigest()
+            probe_path = f"/v1/ac/prism-bench-probe/{probe_digest}"
+            probe_body = b'{"ok":true,"probe":"l1"}'
+            try:
+                t0 = time.monotonic()
+                c_put = UnixHTTP(sock, timeout=3.0)
+                try:
+                    c_put.request("PUT", probe_path, body=probe_body, headers={"Content-Type": "application/json", "Content-Length": str(len(probe_body))})
+                    r_put = c_put.getresponse()
+                    r_put.read(4096)
+                finally:
+                    c_put.close()
+                if r_put.status in (200, 201, 204):
+                    ac_l1_put_ms = round((time.monotonic() - t0) * 1000.0, 2)
+                    t1 = time.monotonic()
+                    c_get = UnixHTTP(sock, timeout=3.0)
+                    try:
+                        c_get.request("GET", probe_path)
+                        r_get = c_get.getresponse()
+                        got = r_get.read(4096)
+                    finally:
+                        c_get.close()
+                    if r_get.status == 200 and got == probe_body:
+                        ac_l1_hit_ms = round((time.monotonic() - t1) * 1000.0, 2)
+            except Exception:
+                pass
             for count in (1, 10):
                 keys = [f"prism-bench-probe/{i:064x}" for i in range(count)]
                 t0 = time.monotonic()
@@ -649,7 +691,7 @@ elif cmd == "bench":
         "ok": ok,
         "binaries": bins,
         "store": {"path": str(store), "exists": store.is_dir(), "cached_commits": cached_commits, "apfs_tree_cache_entries": apfs_trees},
-        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
+        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_l1_put_ms": ac_l1_put_ms, "ac_l1_hit_ms": ac_l1_hit_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
     }, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
 elif cmd == "gc":
@@ -751,6 +793,68 @@ elif cmd == "doctor":
     }
     print(json.dumps(report, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
+elif cmd in ("install-hooks", "uninstall-hooks"):
+    repo_dir = Path(sys.argv[2]).resolve()
+    worktree_py = Path(sys.argv[3]).resolve()
+    store_dir = sys.argv[4]
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise SystemExit(f"not a git repository: {repo_dir}")
+    hooks_dir = Path(proc.stdout.strip()) / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    begin = "# >>> cmux-prism-local-auto-warm >>>"
+    end = "# <<< cmux-prism-local-auto-warm <<<"
+    results = {}
+    for hook_name in ("post-merge", "post-checkout"):
+        hp = hooks_dir / hook_name
+        existing = hp.read_text(encoding="utf-8") if hp.is_file() else ""
+        # Strip any prior managed block cleanly.
+        lines = existing.splitlines(True)
+        kept = []
+        inside = False
+        for ln in lines:
+            if ln.strip() == begin:
+                inside = True
+                continue
+            if inside:
+                if ln.strip() == end:
+                    inside = False
+                continue
+            kept.append(ln)
+        cleaned = "".join(kept)
+        if cmd == "uninstall-hooks":
+            if hp.is_file():
+                stripped_body = [l for l in cleaned.splitlines() if l.strip() and not l.startswith("#!")]
+                if not stripped_body:
+                    hp.unlink(missing_ok=True)
+                    results[hook_name] = "removed"
+                else:
+                    hp.write_text(cleaned.rstrip() + "\n", encoding="utf-8")
+                    results[hook_name] = "cleaned"
+            else:
+                results[hook_name] = "absent"
+            continue
+        cond = '[ "${3:-1}" = "1" ] && ' if hook_name == "post-checkout" else ""
+        block = (
+            f"{begin}\n"
+            'if [ "${CMUX_PRISM_AUTO_WARM:-1}" != "0" ] && [ "${CMUX_PRISMD_DISABLE:-0}" != "1" ]; then\n'
+            f'  {cond}command -v prism-bench >/dev/null 2>&1 && [ -f "{worktree_py}" ] && (\n'
+            f'    nohup python3 -I "{worktree_py}" prism-warm HEAD --store "{store_dir}" >/dev/null 2>&1 &\n'
+            "  )\n"
+            "fi\n"
+            f"{end}\n"
+        )
+        if not cleaned.strip():
+            new_text = "#!/usr/bin/env bash\n" + block
+        else:
+            new_text = cleaned.rstrip() + "\n\n" + block
+        hp.write_text(new_text, encoding="utf-8")
+        os.chmod(hp, 0o755)
+        results[hook_name] = str(hp)
+    print(json.dumps({"ok": True, "action": cmd, "hooks": results}, indent=2, sort_keys=True))
 else:
     raise SystemExit(f"unknown internal cmd: {cmd}")
 PY
@@ -772,6 +876,10 @@ case "$ACTION" in
   gc)
     run_py_helper gc "$SOCKET_PATH" "$STORE_PATH"
     exit 0
+    ;;
+  install-hooks|uninstall-hooks)
+    run_py_helper "$ACTION" "${HOOK_REPO:-$PWD}" "$REPO_ROOT_DEFAULT/scripts/cmux_worktree.py" "$STORE_PATH"
+    exit $?
     ;;
   doctor)
     PROBE_FLAG="1"

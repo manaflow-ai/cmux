@@ -119,16 +119,28 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     };
     kick.current = start;
 
-    const resize = () => {
+    let sawPositiveSize = false;
+    const planResize = (fromObserver = false): (() => void) | undefined => {
       const rect = canvas.getBoundingClientRect();
-      scale = Math.min(view.devicePixelRatio || 1, 3);
-      canvas.width = Math.max(1, Math.round(rect.width * scale));
-      canvas.height = Math.max(1, Math.round(rect.height * scale));
-      current.resize(rect.width, rect.height);
-      context?.setTransform(scale, 0, 0, scale, 0, 0);
+      // Ignore hidden-tab 0x0 collapse once a positive canvas size has been measured.
+      if (fromObserver && rect.width <= 0 && rect.height <= 0 && sawPositiveSize) return undefined;
+      const nextScale = Math.min(view.devicePixelRatio || 1, 3);
+      const nextWidth = Math.max(1, Math.round(rect.width * nextScale));
+      const nextHeight = Math.max(1, Math.round(rect.height * nextScale));
+      const cssWidth = rect.width;
+      const cssHeight = rect.height;
+      return () => {
+        if (!canvas.isConnected) return;
+        if (cssWidth > 0 && cssHeight > 0) sawPositiveSize = true;
+        scale = nextScale;
+        if (canvas.width !== nextWidth) canvas.width = nextWidth;
+        if (canvas.height !== nextHeight) canvas.height = nextHeight;
+        current.resize(cssWidth, cssHeight);
+        context?.setTransform(scale, 0, 0, scale, 0, 0);
+      };
     };
-    resize();
-    const stopResize = observeElementResize(canvas, resize);
+    planResize(false)?.();
+    const stopResize = observeElementResize(canvas, () => planResize(true));
     const stopVisibility = observeElementIntersection(canvas, (entry) => {
       onScreen = entry.isIntersecting;
       if (onScreen) start();

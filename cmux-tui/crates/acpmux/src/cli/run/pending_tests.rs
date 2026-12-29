@@ -147,3 +147,63 @@ fn render_pending_compact_collapses_multiline_titles_and_causes() {
     );
     assert_eq!(lines[1], "coord [held] from=worker-1 (held by policy)");
 }
+
+#[test]
+fn parses_and_matches_pending_kind_and_summary_flags() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let parsed = Cli::try_parse_from([
+        "acpmux",
+        "pending",
+        "--kind",
+        "execute,Question",
+        "--kind",
+        "held",
+        "--summary",
+    ])?;
+    let Some(Command::Pending(args)) = parsed.command else {
+        anyhow::bail!("expected Pending");
+    };
+    assert!(args.summary);
+    assert_eq!(parse_kind_filters(&args.kinds), vec!["execute", "question", "held"]);
+
+    let exec_item = json!({"kind": "execute", "question": false});
+    let q_item = json!({"kind": "other", "question": true});
+    let edit_item = json!({"kind": "edit", "question": false});
+    assert!(matches_pending_kind(&exec_item, &["execute".to_owned()]));
+    assert!(!matches_pending_kind(&edit_item, &["execute".to_owned()]));
+    assert!(matches_pending_kind(&q_item, &["question".to_owned()]));
+    assert!(matches_pending_kind(&edit_item, &[]));
+
+    assert!(Cli::try_parse_from(["acpmux", "pending", "--summary", "--count"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "pending", "--summary", "--compact"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "pending", "--summary", "-q"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn render_pending_summary_text_and_json() {
+    let out = vec![
+        json!({"session": "alpha", "sessionId": "s1", "kind": "execute", "permissionId": "p1"}),
+        json!({"session": "alpha", "sessionId": "s1", "kind": "execute", "permissionId": "p2"}),
+        json!({"session": "beta", "sessionId": "s2", "kind": "edit", "permissionId": "p3"}),
+    ];
+    let held = vec![json!({"session": "beta", "sessionId": "s2", "fromName": "gamma"})];
+    let args = PendingArgs { summary: true, ..Default::default() };
+
+    let txt = render_pending(&out, &held, &args, false);
+    assert_eq!(
+        txt,
+        "total=4 pending=3 held=1 | kind: execute=2 edit=1 held=1 | sessions: alpha=2 beta=2\n"
+    );
+
+    let doc: Value = serde_json::from_str(&render_pending(&out, &held, &args, true)).unwrap();
+    assert_eq!(doc["total"], json!(4));
+    assert_eq!(doc["pending"], json!(3));
+    assert_eq!(doc["heldMessages"], json!(1));
+    assert_eq!(doc["byKind"], json!({"edit": 1, "execute": 2, "held": 1}));
+    assert_eq!(doc["bySession"], json!({"alpha": 2, "beta": 2}));
+
+    assert_eq!(render_pending(&[], &[], &args, false), "total=0 pending=0 held=0\n");
+}
