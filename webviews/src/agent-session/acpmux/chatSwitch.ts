@@ -167,7 +167,8 @@ export function playChatSwitch(
     for (let i = 0; i < prevAnimations.length; i += 1) {
       const animation = prevAnimations[i]!;
       if (animation.playState === "running" || animation.playState === "paused") {
-        (moving ??= new Set()).add((animation.effect as KeyframeEffect | null)?.target);
+        if (moving === undefined) moving = new Set();
+        moving.add((animation.effect as KeyframeEffect | null)?.target);
       }
     }
   }

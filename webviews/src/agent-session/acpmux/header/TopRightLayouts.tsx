@@ -29,6 +29,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { KeyHint } from "../../../ui/KeyHint";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { HeaderIcon } from "./HeaderIcon";
 import type { HeaderQuickTool } from "./headerQuickTools";
 import type { QuickActionId } from "./quickActions";
@@ -86,13 +87,16 @@ function motionMs(element: Element, token = "--agent-motion-in"): number {
 /// category: none with animation off or a hidden page; with Reduce Motion it only fades.
 function glide(from: Element | null, to: Element | null) {
   if (!from || !to) return;
-  const mode = motionMode(from.ownerDocument);
+  const doc = from.ownerDocument;
+  if (isPageHidden(doc)) return;
+  const mode = motionMode(doc);
   if (mode === "none") return;
   const glyph = from.querySelector(".acpmux-header-glyph");
   if (!glyph) return;
+  const ghost = glyph.cloneNode(true) as HTMLElement;
+  if (typeof ghost.animate !== "function") return;
   const start = glyph.getBoundingClientRect();
   const end = to.getBoundingClientRect();
-  const ghost = glyph.cloneNode(true) as HTMLElement;
   ghost.classList.add("acpmux-topright-ghost");
   Object.assign(ghost.style, {
     left: `${start.left}px`,
@@ -100,7 +104,7 @@ function glide(from: Element | null, to: Element | null) {
     width: `${start.width}px`,
     height: `${start.height}px`,
   });
-  from.ownerDocument.body.append(ghost);
+  doc.body.append(ghost);
   const dx = end.left + (end.width - start.width) / 2 - start.left;
   const dy = end.top + (end.height - start.height) / 2 - start.top;
   const ms = Math.max(motionMs(to) * 2, 1);
@@ -113,35 +117,89 @@ function glide(from: Element | null, to: Element | null) {
           { transform: `translate(${dx + 12}px, ${dy}px)`, opacity: 0 },
         ];
   const run = ghost.animate(frames, { duration: ms, easing: "cubic-bezier(0.2, 0, 0, 1)" });
-  const done = () => ghost.remove();
+  let stopVisibility: (() => void) | undefined;
+  const done = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+    ghost.remove();
+  };
   run.onfinish = done;
   run.oncancel = done;
+  if (typeof doc.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      done();
+      run.cancel();
+    }, doc);
+  }
 }
 
 /// FLIP for the strip: a tool that changes place (a pane opens and its icon becomes a tab) glides
 /// from its old spot. `web` category, as `glide`.
 function useFlip(container: RefObject<HTMLElement | null>, key: string) {
   const rects = useRef(new Map<string, DOMRect>());
+  const activeAnimations = useRef<Set<Animation>>(new Set());
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
+  const cancelAllActive = () => {
+    clearVisibility();
+    const active = Array.from(activeAnimations.current);
+    activeAnimations.current.clear();
+    for (const running of active) running.cancel();
+  };
   useLayoutEffect(() => {
     const root = container.current;
     if (!root) return;
-    const mode = motionMode(root.ownerDocument);
+    const doc = root.ownerDocument;
+    if (isPageHidden(doc)) {
+      cancelAllActive();
+      rects.current = new Map();
+      return;
+    }
+    const mode = motionMode(doc);
     const next = new Map<string, DOMRect>();
     for (const item of root.querySelectorAll<HTMLElement>("[data-quick-action]")) {
       const id = item.dataset.quickAction!;
       const rect = item.getBoundingClientRect();
       next.set(id, rect);
       const before = rects.current.get(id);
-      if (!before || mode !== "full") continue;
+      if (!before || mode !== "full" || typeof item.animate !== "function") continue;
       const dx = before.left - rect.left;
       if (Math.abs(dx) < 1) continue;
-      item.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0)" }], {
+      const animation = item.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0)" }], {
         duration: Math.max(motionMs(item), 1),
         easing: "cubic-bezier(0.2, 0, 0, 1)",
       });
+      activeAnimations.current.add(animation);
+      const done = () => {
+        activeAnimations.current.delete(animation);
+        if (activeAnimations.current.size === 0) clearVisibility();
+      };
+      animation.onfinish = done;
+      animation.oncancel = done;
+      if (animation.finished && typeof animation.finished.then === "function") {
+        void animation.finished.then(done, done);
+      }
     }
     rects.current = next;
+    if (!stopVisibility.current && activeAnimations.current.size > 0 && typeof doc.addEventListener === "function") {
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        cancelAllActive();
+        rects.current = new Map();
+      }, doc);
+    }
   }, [container, key]);
+
+  useEffect(
+    () => () => {
+      cancelAllActive();
+    },
+    [],
+  );
 }
 
 function ToolButton({
@@ -193,9 +251,38 @@ function MorphControl({
   const byKeyboard = useRef(false);
   const face = morphFace(tools, order);
   const openCount = openTools(tools, order).length;
+  const restoreFocusCleanup = useRef<(() => void) | undefined>(undefined);
+  const clearRestoreFocus = () => {
+    restoreFocusCleanup.current?.();
+    restoreFocusCleanup.current = undefined;
+  };
+  useEffect(() => clearRestoreFocus, []);
   useEffect(() => {
     if (!open) return;
+    clearRestoreFocus();
     const doc = root.current?.ownerDocument;
+    const closeForHide = () => {
+      const hadFocus = Boolean(doc?.activeElement && root.current?.contains(doc.activeElement));
+      setOpen(false);
+      if (!hadFocus) return;
+      focusRoute(trigger.current, "person", "Page hide closed the morph set: back to its control", {
+        preventScroll: true,
+      });
+      if (doc && typeof doc.addEventListener === "function") {
+        clearRestoreFocus();
+        restoreFocusCleanup.current = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          clearRestoreFocus();
+          focusRoute(trigger.current, "person", "Page show restored focus after morph set closed on hide", {
+            preventScroll: true,
+          });
+        }, doc);
+      }
+    };
+    if (isPageHidden(doc)) {
+      closeForHide();
+      return;
+    }
     const away = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -223,6 +310,12 @@ function MorphControl({
     };
     doc?.addEventListener("pointerdown", away, true);
     doc?.addEventListener("keydown", escape, true);
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) closeForHide();
+          }, doc)
+        : undefined;
     // From the keyboard, the set's first icon takes focus, as a toolbar's does.
     if (byKeyboard.current)
       focusRoute(
@@ -232,6 +325,7 @@ function MorphControl({
         { preventScroll: true },
       );
     return () => {
+      stopVisibility?.();
       doc?.removeEventListener("pointerdown", away, true);
       doc?.removeEventListener("keydown", escape, true);
     };

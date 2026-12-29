@@ -101,17 +101,23 @@ export function homeToolKind(step: HomeRunStep): HomeToolKind {
 
 /** Build the concise Home summary while retaining source steps for drill-in details. */
 export function homeToolGroup(steps: readonly HomeRunStep[]): HomeToolGroup {
-  const entries = steps
-    .filter((step) => !isHomeToolNoise(step))
-    .map((step) => ({ step, kind: homeToolKind(step), title: homeToolTitle(step) }));
-  const counts = new Map<HomeToolKind, number>();
-  for (const entry of entries) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
-  const parts: string[] = [];
-  for (const kind of HOME_TOOL_KINDS) {
-    const count = counts.get(kind);
-    if (count) parts.push(`${count} ${HOME_TOOL_LABELS[kind]}${count === 1 ? "" : "s"}`);
+  const entries: HomeToolEntry[] = [];
+  const counts: Record<HomeToolKind, number> = { command: 0, read: 0, edit: 0, search: 0, capture: 0, tool: 0 };
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (isHomeToolNoise(step)) continue;
+    const kind = homeToolKind(step);
+    counts[kind] += 1;
+    entries.push({ step, kind, title: homeToolTitle(step) });
   }
-  return { entries, summary: parts.length ? `Ran ${parts.join(", ")}` : "No visible tool calls" };
+  if (entries.length === 0) return { entries, summary: "No visible tool calls" };
+  const parts: string[] = [];
+  for (let i = 0; i < HOME_TOOL_KINDS.length; i += 1) {
+    const kind = HOME_TOOL_KINDS[i]!;
+    const count = counts[kind];
+    if (count > 0) parts.push(`${count} ${HOME_TOOL_LABELS[kind]}${count === 1 ? "" : "s"}`);
+  }
+  return { entries, summary: `Ran ${parts.join(", ")}` };
 }
 
 export function runBlocks(run: HomeRun, steps: readonly HomeRunStep[]): RunBlock[] {

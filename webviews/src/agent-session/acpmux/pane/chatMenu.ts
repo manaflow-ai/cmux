@@ -148,12 +148,19 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const display = {
     key: "display",
     label: t("chatDisplay.menu"),
-    onSelect: () =>
-      setDisplayAnchor(
-        Array.from(document.querySelectorAll<HTMLElement>(".acpmux-header-tools button")).find(
-          (button) => button.getAttribute("aria-label") === t("chatMenu.open"),
-        ) ?? document.querySelector<HTMLElement>(".acpmux-header-tools"),
-      ),
+    onSelect: () => {
+      const targetLabel = t("chatMenu.open");
+      const buttons = document.querySelectorAll<HTMLElement>(".acpmux-header-tools button");
+      let found: HTMLElement | null = null;
+      for (let i = 0; i < buttons.length; i += 1) {
+        const button = buttons[i]!;
+        if (button.getAttribute("aria-label") === targetLabel) {
+          found = button;
+          break;
+        }
+      }
+      setDisplayAnchor(found ?? document.querySelector<HTMLElement>(".acpmux-header-tools"));
+    },
   };
   // Messages, Normal, Thinking or Verbose for this chat, then Wrap lines and Text & Width… in one submenu.
   const transcriptView: ChatMenuItem = chatDetailRow(snapshot.sessionId, t, [wrapOutputRow(t), display]) ?? {
@@ -169,12 +176,25 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     row ? guardedChatMenu([row], sameChat).filter((item) => item !== "separator") : [];
   const remove = sessionId ? guarded(deleteChatRow(requestDelete, t)) : [];
 
-  // Quick Chat's panel is not a tab: only the chat's own actions (no Share, Mark as Unread, or Archive).
-  if (quick) return menuGroups([...fork, ...continueIn], [...(copy ? [copy] : []), transcriptView], remove);
+  const firstGroup: ChatMenuItem[] = [];
+  for (let i = 0; i < fork.length; i += 1) firstGroup.push(fork[i]!);
+  for (let i = 0; i < continueIn.length; i += 1) firstGroup.push(continueIn[i]!);
 
-  return menuGroups(
-    [...fork, ...continueIn],
-    [...(share ? [share] : []), ...(copy ? [copy] : []), transcriptView],
-    [...(markUnread ? [markUnread] : []), ...(archive ? [archive] : []), ...remove],
-  );
+  // Quick Chat's panel is not a tab: only the chat's own actions (no Share, Mark as Unread, or Archive).
+  if (quick) {
+    const secondGroup: ChatMenuItem[] = copy ? [copy, transcriptView] : [transcriptView];
+    return menuGroups(firstGroup, secondGroup, remove);
+  }
+
+  const secondGroup: ChatMenuItem[] = [];
+  if (share) secondGroup.push(share);
+  if (copy) secondGroup.push(copy);
+  secondGroup.push(transcriptView);
+
+  const thirdGroup: ChatMenuItem[] = [];
+  if (markUnread) thirdGroup.push(markUnread);
+  if (archive) thirdGroup.push(archive);
+  for (let i = 0; i < remove.length; i += 1) thirdGroup.push(remove[i]!);
+
+  return menuGroups(firstGroup, secondGroup, thirdGroup);
 }
