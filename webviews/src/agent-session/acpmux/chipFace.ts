@@ -104,13 +104,15 @@ function markOf(raw: string): string | undefined {
   return undefined;
 }
 
-/// The provider of a model whose own id names none ("Big Pickle" with id "big-pickle", or a custom
-/// profile named "Claude Opus"): checked only after `providerMark(model)`.
-function providerMarkFromName(name: string): string | undefined {
-  const first = name.trim().toLowerCase();
-  if (!first) return undefined;
-  const ws = first.search(WS_CHAR_RE);
-  return markOf(ws === -1 ? first : first.slice(0, ws));
+/// Falls back to a model's display name when its wire id is opaque (e.g. a placeholder id whose
+/// display name is "Gemini 3.1 Pro").
+function providerMarkFromName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const trimmed = name.trim();
+  if (!trimmed) return undefined;
+  const ws = trimmed.search(WS_CHAR_RE);
+  const first = (ws < 0 ? trimmed : trimmed.slice(0, ws)).toLowerCase();
+  return first ? markOf(first) : undefined;
 }
 
 /// The face of a chip that names `model`. The logo is the harness's when it runs another brand's

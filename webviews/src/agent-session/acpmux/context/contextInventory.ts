@@ -83,6 +83,7 @@ export function parseInventory(value: unknown): Inventory | undefined {
   const rawParts = overrides ? record(overrides.parts) : undefined;
   if (rawParts) {
     for (const id in rawParts) {
+      if (!Object.prototype.hasOwnProperty.call(rawParts, id)) continue;
       const prompt = record(rawParts[id]);
       const defaultText = text(prompt?.defaultText);
       if (!prompt || defaultText === undefined) continue;
