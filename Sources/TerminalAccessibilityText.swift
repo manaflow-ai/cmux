@@ -87,7 +87,7 @@ final class TerminalAccessibilityText {
     private enum Pending {
         case writing(Insertion)
         case awaitingReadback(Insertion)
-        case unchanged(Insertion, notifiedAt: TimeInterval?)
+        case unchanged(Insertion, readAt: TimeInterval, notifiedAt: TimeInterval?)
     }
     private var pending: Pending?
 
@@ -110,7 +110,8 @@ final class TerminalAccessibilityText {
             // the same observation. Only the first snapshot verifies a write.
             switch pending {
             case let .awaitingReadback(write):
-                pending = screen != nil && screen == valueChangedBaseline ? .unchanged(write, notifiedAt: nil) : nil
+                pending = screen != nil && screen == valueChangedBaseline
+                    ? .unchanged(write, readAt: now, notifiedAt: nil) : nil
             case .unchanged:
                 pending = nil
             default:
@@ -147,12 +148,13 @@ final class TerminalAccessibilityText {
     }
 
     func isPasteRetry(_ key: NSEvent) -> Bool {
-        guard case let .unchanged(_, notifiedAt) = pending, key.type == .keyDown, !key.isARepeat,
+        guard case let .unchanged(_, readAt, notifiedAt) = pending, key.type == .keyDown, !key.isARepeat,
               key.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
               key.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
         // AppKit may deliver an older key after the AX notification. Compare
         // event order once at admission, regardless of how long replay takes.
-        if let notifiedAt, key.timestamp <= 0 || key.timestamp > notifiedAt { return false }
+        guard key.timestamp >= readAt else { return false }
+        if let notifiedAt, key.timestamp > notifiedAt { return false }
         return GhosttyNSView.isKeyEventPostedByAnotherProcess(key)
     }
 
@@ -168,7 +170,7 @@ final class TerminalAccessibilityText {
     @discardableResult
     func beginInput(paste key: NSEvent? = nil) -> Insertion? {
         defer { pending = nil }
-        guard let key, isPasteRetry(key), case let .unchanged(write, _) = pending else { return nil }
+        guard let key, isPasteRetry(key), case let .unchanged(write, _, _) = pending else { return nil }
         return write
     }
 
@@ -212,7 +214,8 @@ final class TerminalAccessibilityText {
         // A first read after the notification belongs to a new observation.
         switch pending {
         case .awaitingReadback: pending = nil
-        case let .unchanged(write, _): pending = .unchanged(write, notifiedAt: ProcessInfo.processInfo.systemUptime)
+        case let .unchanged(write, readAt, _):
+            pending = .unchanged(write, readAt: readAt, notifiedAt: ProcessInfo.processInfo.systemUptime)
         default: break
         }
         invalidate()

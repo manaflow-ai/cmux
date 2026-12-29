@@ -63,22 +63,24 @@ private final class FakeSurfaceHost: TerminalSurfaceHosting {
         let matches: GhosttySurfaceCallbackContext.PasteRetry = (12, { text, address, generation in
             text == "words" && address == 0x51 && generation == 5
         })
-        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+        let standard = GHOSTTY_CLIPBOARD_STANDARD
+        #expect(origin.takeRuntimeClipboardPasteRetry(from: standard) == nil)
         let retry = try origin.withRuntimeClipboardPasteIntent(retry: matches) {
             #expect(other.hasRuntimeClipboardPasteIntent)
-            #expect(other.takeRuntimeClipboardPasteRetry() == nil)
+            #expect(other.takeRuntimeClipboardPasteRetry(from: standard) == nil)
+            #expect(origin.takeRuntimeClipboardPasteRetry(from: GHOSTTY_CLIPBOARD_SELECTION) == nil)
             origin.withRuntimeClipboardPasteIntent {
-                #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+                #expect(origin.takeRuntimeClipboardPasteRetry(from: standard) == nil)
             }
-            let claimed = try #require(origin.takeRuntimeClipboardPasteRetry())
-            #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+            let claimed = try #require(origin.takeRuntimeClipboardPasteRetry(from: standard))
+            #expect(origin.takeRuntimeClipboardPasteRetry(from: standard) == nil)
             return claimed
         }
         #expect(retry.changeCount == 12)
         #expect(retry.matches("words", 0x51, 5))
-        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+        #expect(origin.takeRuntimeClipboardPasteRetry(from: standard) == nil)
         origin.withRuntimeClipboardPasteIntent(retry: matches) {}
-        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+        #expect(origin.takeRuntimeClipboardPasteRetry(from: standard) == nil)
     }
 
     @Test @MainActor

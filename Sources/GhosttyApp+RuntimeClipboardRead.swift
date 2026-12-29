@@ -49,7 +49,7 @@ extension GhosttyApp {
             pasteboardReadLease.finish()
             return false
         }
-        let retry = callbackContext.takeRuntimeClipboardPasteRetry()
+        let retry = callbackContext.takeRuntimeClipboardPasteRetry(from: location)
 
         let (startEvents, startContinuation) = AsyncStream.makeStream(
             of: Void.self,

@@ -5855,7 +5855,6 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         willReceiveTerminalInput()
         return performBindingAction(action, pasteRetry: nil)
     }
-
     func performBindingAction(_ action: String, pasteRetry: GhosttySurfaceCallbackContext.PasteRetry?) -> Bool {
         if deferRuntimeInputDuringClipboardRead(
             estimatedBytes: action.utf8.count,
@@ -9707,6 +9706,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             super.otherMouseDown(with: event)
             return
         }
+        willReceiveTerminalInput()
         if routeInputDuringClipboardRead(event) { return }
         reconcileGhosttyMouseButtons(
             reason: "otherMouseDown.preflight",

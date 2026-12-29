@@ -229,7 +229,8 @@ public final class GhosttySurfaceCallbackContext {
 
     /// libghostty re-enters synchronously without an argument for the paste.
     /// Only the value escapes the marker's stack lifetime, never the pointer.
-    public func takeRuntimeClipboardPasteRetry() -> PasteRetry? {
+    public func takeRuntimeClipboardPasteRetry(from location: ghostty_clipboard_e) -> PasteRetry? {
+        guard location == GHOSTTY_CLIPBOARD_STANDARD else { return nil }
         guard let marker = pthread_getspecific(Self.runtimeClipboardPasteDispatchKey) else { return nil }
         let intent = marker.assumingMemoryBound(to: PasteIntent.self)
         guard intent.pointee.source == ObjectIdentifier(self) else { return nil }
