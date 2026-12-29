@@ -330,7 +330,7 @@ pub fn parse_time(name: &'static str, text: &str) -> Result<u32, YouTubeError> {
     if seconds > u64::from(MAX_SECONDS) {
         return Err(YouTubeError::TimeTooLate { name, seconds });
     }
-    Ok(seconds as u32)
+    u32::try_from(seconds).map_err(|_| YouTubeError::TimeTooLate { name, seconds })
 }
 
 /// A quality: one of [`QUALITIES`], as `720` or `720p`.
