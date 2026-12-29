@@ -15,7 +15,6 @@ final class WorkspaceRowView: SidebarRowView {
     let subtitle = SidebarRowView.label(font: SidebarStyle.subtitleFont)
     /// Expanded rows (`sidebar.density`, cx-13w3; WorkspaceRowView+Expanded): the age and the meta line.
     let timeLabel = SidebarRowView.label(font: SidebarStyle.subtitleFont), metaLabel = SidebarRowView.label(font: SidebarStyle.subtitleFont)
-    var timeWidthCache = SidebarLabelWidthCache()
     /// The row's status, in the sidebar's status colors (Lawrence msg 11983).
     let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.usesStatusColors = true; return view }()
     /// The running agent's brand mark (`SidebarAgentMarkVariant`); hidden when off.
@@ -89,8 +88,7 @@ final class WorkspaceRowView: SidebarRowView {
     /// `experiments.agentBadges` (WorkspaceRowView+AgentPill): the setting this row drew with, the pill it shows (nil:
     /// none) and for which workspace (a pill cross-fades only when the same workspace's state changes). The views are
     /// made the first time the experiment is on; off, the row has neither.
-    var agentBadges = AgentBadgesExperiment.off
-    var agentPill: SidebarAgentPill?
+    var agentBadges = AgentBadgesExperiment.off, agentPill: SidebarAgentPill?, timeWidthCache = SidebarLabelWidthCache()
     var shownAgentPill: (workspace: WorkspaceID, pill: SidebarAgentPill?)?
     var agentPillView: SidebarAgentPillView?, agentBeamView: SidebarAgentBeamView?
     /// The agents acting in the workspace (`sidebar.presenceDots`, cx-gg84).
