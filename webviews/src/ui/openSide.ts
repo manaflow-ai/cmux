@@ -4,8 +4,9 @@
 // while open, each on its own. `useOpenSide` resolves the side with the shared rule
 // (`resolveUiSide`) from the control's room at the moment it opens; the popup then keeps it
 // (`flip={false}`) and fits the room it got (`--available-height`).
-import { useCallback, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import { resolveUiSide } from "./anchor";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 export type UiPopupSide = "top" | "bottom";
 
@@ -29,17 +30,56 @@ export function useOpenSide(
   preferred: UiPopupSide,
   height: number,
 ): { open: boolean; setOpen(open: boolean): void; side: UiPopupSide } {
-  const [state, setState] = useState<{ open: boolean; side: UiPopupSide }>({ open: false, side: preferred });
+  const [state, setState] = useState<{ open: boolean; side: UiPopupSide; deferred: boolean }>({
+    open: false,
+    side: preferred,
+    deferred: false,
+  });
+  const measureSide = useCallback(
+    (element: HTMLElement | null): UiPopupSide | undefined => {
+      if (!element || isPageHidden(element.ownerDocument)) return undefined;
+      const rect = element.getBoundingClientRect();
+      const viewportHeight = element.ownerDocument.defaultView?.innerHeight ?? window.innerHeight;
+      const fits = resolveUiSide(rect, height, viewportHeight, { side: preferred === "top" ? "above" : "below" });
+      return fits === "above" ? "top" : "bottom";
+    },
+    [preferred, height],
+  );
   const setOpen = useCallback(
     (open: boolean) => {
-      const rect = open ? control.current?.getBoundingClientRect() : undefined;
-      const fits =
-        rect && resolveUiSide(rect, height, window.innerHeight, { side: preferred === "top" ? "above" : "below" });
+      if (!open) {
+        setState((last) => (!last.open && !last.deferred ? last : { open: false, side: last.side, deferred: false }));
+        return;
+      }
+      const element = control.current;
+      const doc = element?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+      if (isPageHidden(doc)) {
+        setState((last) => (last.open && last.deferred ? last : { open: true, side: last.side, deferred: true }));
+        return;
+      }
+      const nextSide = measureSide(element);
       setState((last) =>
-        last.open === open ? last : { open, side: fits ? (fits === "above" ? "top" : "bottom") : last.side },
+        last.open && !last.deferred ? last : { open: true, side: nextSide ?? last.side, deferred: false },
       );
     },
-    [control, preferred, height],
+    [control, measureSide],
   );
+  useEffect(() => {
+    if (!state.open || !state.deferred) return;
+    const doc = control.current?.ownerDocument ?? document;
+    const resolve = () => {
+      const element = control.current;
+      if (!element || isPageHidden(element.ownerDocument)) return;
+      const nextSide = measureSide(element);
+      setState((last) =>
+        !last.open || !last.deferred ? last : { open: true, side: nextSide ?? last.side, deferred: false },
+      );
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) resolve();
+    }, doc);
+    if (!isPageHidden(doc)) resolve();
+    return stop;
+  }, [control, measureSide, state.open, state.deferred]);
   return { open: state.open, setOpen, side: state.side };
 }

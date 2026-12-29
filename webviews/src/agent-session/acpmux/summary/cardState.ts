@@ -25,8 +25,20 @@ export const inlineChatFloor = (column: ChatColumn = chatColumnOf(), scale: numb
     : CHAT_MIN_WIDTH / scale;
 
 const PANEL_KEY = "cmux.acpmux.summaryPanel";
+const CHILD_LIST_OPTS: MutationObserverInit = { childList: true };
+const SERVER_HIDDEN = () => false;
 let panelHidden: boolean | undefined;
 const panelListeners = new Set<() => void>();
+let panelListenersSnapshot: (() => void)[] | null = null;
+
+function notifyPanelListeners(): void {
+  if (panelListeners.size === 0) return;
+  if (panelListenersSnapshot === null) {
+    panelListenersSnapshot = Array.from(panelListeners);
+  }
+  const snapshot = panelListenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function readPanelHidden() {
   if (panelHidden !== undefined) return panelHidden;
@@ -50,7 +62,7 @@ function setPanelHidden(hidden: boolean) {
   } catch {
     // Storage may be absent (tests, private windows): keep the in-page choice.
   }
-  for (const listener of panelListeners) listener();
+  notifyPanelListeners();
 }
 
 /// Forgets every chat's choice: the gallery mounts each variant on a clean slate, as all its chats
@@ -69,7 +81,7 @@ export function resetSummaryCards() {
 const onPanelStorage = (event: StorageEvent) => {
   if (event.key !== PANEL_KEY && event.key !== null) return;
   panelHidden = undefined;
-  for (const listener of panelListeners) listener();
+  notifyPanelListeners();
 };
 
 const subscribePanel = (listener: () => void) => {
@@ -77,8 +89,10 @@ const subscribePanel = (listener: () => void) => {
     globalThis.addEventListener?.("storage", onPanelStorage);
   }
   panelListeners.add(listener);
+  panelListenersSnapshot = null;
   return () => {
     panelListeners.delete(listener);
+    panelListenersSnapshot = null;
     if (panelListeners.size === 0) {
       globalThis.removeEventListener?.("storage", onPanelStorage);
     }
@@ -150,7 +164,7 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
     measure();
     schedule();
     const children = new MutationObserver(schedule);
-    children.observe(shell, { childList: true });
+    children.observe(shell, CHILD_LIST_OPTS);
     return () => {
       stopVisibility();
       if (frame) cancelAnimationFrame(frame);
@@ -163,7 +177,7 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
 
 /** Summary state for a pane with room for an inline column or a narrow popover. */
 export function useSummaryCard(column: boolean, hasContent: boolean) {
-  const hidden = useSyncExternalStore(subscribePanel, readPanelHidden, () => false);
+  const hidden = useSyncExternalStore(subscribePanel, readPanelHidden, SERVER_HIDDEN);
   const [popover, setPopover] = useState(false);
   const [explicit, setExplicit] = useState(false);
   const [collapsed, setCollapsed] = useState(false);

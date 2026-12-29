@@ -161,31 +161,70 @@ impl Automation {
 }
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
-/// Lowercase base32 of `bytes`, cut to `len` characters.
-pub(crate) fn base32(bytes: &[u8], len: usize) -> String {
-    let mut out = String::with_capacity(len);
+fn write_base32(bytes: &[u8], dst: &mut [u8]) -> usize {
+    let mut written = 0usize;
     let mut buffer = 0u32;
-    let mut bits = 0;
+    let mut bits = 0u32;
     for &b in bytes {
-        buffer = (buffer << 8) | b as u32;
+        buffer = (buffer << 8) | u32::from(b);
         bits += 8;
-        while bits >= 5 && out.len() < len {
+        while bits >= 5 && written < dst.len() {
             bits -= 5;
-            // The index is 5 bits, so `get` always finds a letter.
-            if let Some(&letter) = ALPHABET.get(((buffer >> bits) & 31) as usize) {
-                out.push(char::from(letter));
+            if let (Some(slot), Some(&letter)) =
+                (dst.get_mut(written), ALPHABET.get(((buffer >> bits) & 31) as usize))
+            {
+                *slot = letter;
+                written += 1;
             }
         }
     }
-    out
+    written
+}
+
+/// Lowercase base32 of `bytes`, cut to `len` characters.
+pub(crate) fn base32(bytes: &[u8], len: usize) -> String {
+    let mut out = vec![0u8; len];
+    let written = write_base32(bytes, &mut out);
+    out.truncate(written);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+pub(crate) fn format_handoff_id(bytes: &[u8; 16]) -> String {
+    let mut buf = [0u8; 35];
+    if let Some(prefix) = buf.get_mut(..3) {
+        prefix.copy_from_slice(b"tp_");
+    }
+    if let Some(hex_dst) = buf.get_mut(3..) {
+        for (pair, &b) in hex_dst.chunks_exact_mut(2).zip(bytes.iter()) {
+            if let ([dst_hi, dst_lo], Some(&hi), Some(&lo)) =
+                (pair, HEX_LOWER.get(usize::from(b >> 4)), HEX_LOWER.get(usize::from(b & 0x0f)))
+            {
+                *dst_hi = hi;
+                *dst_lo = lo;
+            }
+        }
+    }
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
+}
+
+pub(crate) fn format_automation_id(bytes: &[u8; 13]) -> String {
+    let mut buf = [0u8; 25];
+    if let Some(prefix) = buf.get_mut(..5) {
+        prefix.copy_from_slice(b"auto_");
+    }
+    if let Some(b32_dst) = buf.get_mut(5..) {
+        let _ = write_base32(bytes, b32_dst);
+    }
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
 }
 
 /// A fresh handoff id: `tp_` and 32 lowercase hex digits (the Chief teleport's shape).
 pub fn new_handoff_id() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(format!("tp_{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+    Ok(format_handoff_id(&bytes))
 }
 
 /// Whether `id` has the handoff id shape (`tp_` and 32 lowercase hex digits).
@@ -200,5 +239,5 @@ pub fn is_handoff_id(id: &str) -> bool {
 pub fn new_automation_id() -> std::io::Result<String> {
     let mut bytes = [0u8; 13];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(format!("auto_{}", base32(&bytes, 20)))
+    Ok(format_automation_id(&bytes))
 }
