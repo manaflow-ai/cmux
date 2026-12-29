@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextFocusUI
 import CmuxNextTerminal

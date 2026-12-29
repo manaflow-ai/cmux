@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CmuxNextDaemon
+@testable import CmuxNextDaemonService
 
 /// P-AUSTIN B7a, review 2: an answer applies only to the send that produced it; a store error is
 /// not a deterministic refusal; a session that is gone is forgotten without showing its refusal

@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 import Foundation
 
 /// What the app sent to the home session registry for each connected session (`put-session`), and

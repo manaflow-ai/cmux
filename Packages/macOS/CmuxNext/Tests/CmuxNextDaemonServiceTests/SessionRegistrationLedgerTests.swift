@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CmuxNextDaemon
+@testable import CmuxNextDaemonService
 
 /// P-AUSTIN B7a: the app records each connected session in the home registry (`put-session`).
 /// A refusal (the daemon refused every record over 4,096 bytes of capabilities) left the machine
