@@ -41,7 +41,8 @@ pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     };
     conn.busy_timeout(DEADLINE)?;
     conn.pragma_update(None, "query_only", true)?;
-    let deadline = Instant::now() + DEADLINE;
+    let now = Instant::now();
+    let deadline = now.checked_add(DEADLINE).unwrap_or(now);
     conn.progress_handler(10_000, Some(move || Instant::now() > deadline))?;
     Ok(conn)
 }

@@ -9,6 +9,12 @@ import CmuxNextDesignTokens
 /// (Reduce Motion, hidden, occluded), the three dots stay at full strength.
 /// The `bars` glyph (a status icon set's working mark) is the same
 /// replicator around one short rounded bar.
+struct StatusDotsGeometryKey: Equatable {
+    let size: CGSize
+    let bars: Bool
+    let scale: CGFloat
+}
+
 extension StatusIndicatorLayer {
     static let dotsCount = 3
 
@@ -25,18 +31,30 @@ extension StatusIndicatorLayer {
             return replicator
         }()
         if replicator.frame != rect { replicator.frame = rect }
-        let element = StatusGlyphGeometry.repeatedElement(in: rect.size, bars: bars)
-        replicator.instanceCount = Self.dotsCount
-        replicator.instanceTransform = CATransform3DMakeTranslation(element.step, 0, 0)
         guard let dot = replicator.sublayers?.first as? CAShapeLayer else { return }
-        dot.contentsScale = contentsScale
-        dot.frame = element.frame
+        let key = StatusDotsGeometryKey(size: rect.size, bars: bars, scale: contentsScale)
+        if dotsGeometryKey == key,
+           replicator.instanceCount == Self.dotsCount,
+           dot.contentsScale == contentsScale,
+           dot.path != nil {
+            return
+        }
+        let element = StatusGlyphGeometry.repeatedElement(in: rect.size, bars: bars)
+        if replicator.instanceCount != Self.dotsCount { replicator.instanceCount = Self.dotsCount }
+        let nextTransform = CATransform3DMakeTranslation(element.step, 0, 0)
+        if !CATransform3DEqualToTransform(replicator.instanceTransform, nextTransform) {
+            replicator.instanceTransform = nextTransform
+        }
+        if dot.contentsScale != contentsScale { dot.contentsScale = contentsScale }
+        if dot.frame != element.frame { dot.frame = element.frame }
         dot.path = StatusGlyphGeometry.repeatedElementPath(element.frame, bars: bars)
+        dotsGeometryKey = key
     }
 
     func removeDots() {
         dotsLayer?.removeFromSuperlayer()
         dotsLayer = nil
+        dotsGeometryKey = nil
     }
 
     /// The pulse on the first dot; the copies follow a third of a cycle
