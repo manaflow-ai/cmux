@@ -277,7 +277,7 @@ reuse_package_results() {
     if [ ! -f "$reused_packages" ]; then
       python3 scripts/ci/reuse_package_results.py --repository "${GITHUB_REPOSITORY:-}" \
         --branch "${CMUX_PACKAGE_REUSE_BRANCH:-}" --current-run-id "${GITHUB_RUN_ID:-0}" \
-        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" || : > "$reused_packages"
+        --selected "$selected" --keys "$package_keys" --reused "$reused_packages" --repo . || : > "$reused_packages"
     fi
     grep -vxF -f "$reused_packages" "$selected" > "$selected.remaining" || true
     mv "$selected.remaining" "$selected"
@@ -285,9 +285,15 @@ reuse_package_results() {
 }
 
 # record_passed PACKAGE...: write the input keys of these packages (each passed
-# here or was reused) as passed-packages.json for the workflow to publish.
+# here or was reused) as passed-packages.json for the workflow to publish, and
+# fail-open seed local prismd L1 Action Cache for cross-branch/commit reuse.
 record_passed() {
-  [ -f "$package_keys" ] && [ "$#" -gt 0 ] || return 0
+  [ "$#" -gt 0 ] || return 0
+  local prism_keys="${PACKAGE_INPUT_KEYS_FILE:-$package_keys}"
+  if [ -f "$prism_keys" ] && [ -f scripts/ci/reuse_package_results.py ]; then
+    python3 -I scripts/ci/reuse_package_results.py --keys "$prism_keys" --repo . --record-packages "$@" >/dev/null 2>&1 || true
+  fi
+  [ -f "$package_keys" ] || return 0
   local directory="$work/passed-packages"
   mkdir -p "$directory"
   python3 - "$package_keys" "$directory/passed-packages.json" "$@" <<'PY'
