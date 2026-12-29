@@ -143,7 +143,21 @@ function boundedId(id: string): string {
     high = Math.imul(high ^ code, 0x85ebca6b) >>> 0;
   }
   // Whole code points, so an emoji at the cut is never split into half a surrogate pair.
-  return `${Array.from(id).slice(0, ID_KEEP).join("")}#${low.toString(36)}${high.toString(36)}`;
+  let cut = 0;
+  let points = 0;
+  while (cut < id.length && points < ID_KEEP) {
+    const code = id.charCodeAt(cut);
+    cut +=
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      cut + 1 < id.length &&
+      id.charCodeAt(cut + 1) >= 0xdc00 &&
+      id.charCodeAt(cut + 1) <= 0xdfff
+        ? 2
+        : 1;
+    points += 1;
+  }
+  return `${id.slice(0, cut)}#${low.toString(36)}${high.toString(36)}`;
 }
 
 /// The actions one model's rows and buttons name: `add` keeps `run` under `id` (unique in the model,
