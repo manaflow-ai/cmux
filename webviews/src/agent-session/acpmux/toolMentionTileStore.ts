@@ -15,6 +15,9 @@ const listeners = new Set<() => void>();
 
 /** Registers the lazily loaded tool tile data URLs and wakes any mounted consumers. */
 export function registerToolMentionTiles(next: Record<ToolMentionTileId, string>): void {
+  const unchanged =
+    loaded && tiles["computer-use"] === next["computer-use"] && tiles["browser-use"] === next["browser-use"];
+  if (unchanged) return;
   tiles = { ...tiles, ...next };
   loaded = true;
   for (const listener of listeners) listener();
@@ -28,13 +31,15 @@ export function getToolMentionTile(id: ToolMentionTileId): string | undefined {
 /** Loads the 89 kB tool mention PNG tiles on demand (or during test preload via loadLazyChunks). */
 export const loadToolMentionTiles = lazyChunk((): Promise<TileMap> => {
   if (loaded) return Promise.resolve(tiles);
-  tileLoad ??= import("./toolMentionTiles").then(
-    () => tiles,
-    (error: unknown) => {
-      tileLoad = undefined;
-      throw error;
-    },
-  );
+  if (!tileLoad) {
+    tileLoad = import("./toolMentionTiles").then(
+      () => tiles,
+      (error: unknown) => {
+        tileLoad = undefined;
+        throw error;
+      },
+    );
+  }
   return tileLoad;
 });
 

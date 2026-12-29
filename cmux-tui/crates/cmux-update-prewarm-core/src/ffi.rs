@@ -8,7 +8,7 @@
 //! A reply buffer belongs to the caller, who frees it with
 //! `cmux_update_prewarm_bytes_free`.
 
-use crate::ops::{OpError, call_bytes};
+use crate::ops::{OpError, call_json_bytes};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -57,13 +57,6 @@ unsafe fn input<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
     // SAFETY: the caller's pointer is readable for `len` bytes.
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
-}
-
-/// Writes serialized JSON bytes to `out`.
-unsafe fn give_bytes(out: *mut CmuxUpdatePrewarmBytes, bytes: Vec<u8>) -> i32 {
-    // SAFETY: `out` is writable (checked non-null by every caller).
-    unsafe { *out = CmuxUpdatePrewarmBytes::from_vec(bytes) };
-    CMUX_UPDATE_PREWARM_OK
 }
 
 fn op_code(error: OpError) -> i32 {
@@ -119,9 +112,12 @@ pub unsafe extern "C" fn cmux_update_prewarm_call(
         let Some(bytes) = (unsafe { input(request_ptr, request_len) }) else {
             return CMUX_UPDATE_PREWARM_ERR_NULL;
         };
-        match call_bytes(op, bytes) {
-            // SAFETY: `out` checked non-null.
-            Ok(reply) => unsafe { give_bytes(out, reply) },
+        match call_json_bytes(op, bytes) {
+            Ok(reply) => {
+                // SAFETY: `out` checked non-null.
+                unsafe { *out = CmuxUpdatePrewarmBytes::from_vec(reply) };
+                CMUX_UPDATE_PREWARM_OK
+            }
             Err(error) => op_code(error),
         }
     })

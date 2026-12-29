@@ -58,7 +58,8 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     func configure(title: String, tabs: [SidebarTab], now: Date = Date(), machine: SidebarMachine? = nil) {
         let ordered = style.groupsByKind ? Self.grouped(tabs) : tabs
         let workspaceChanged = workspace != title
-        let changed = workspaceChanged || self.tabs.map(\.id) != ordered.map(\.id)
+        let idsChanged = self.tabs.count != ordered.count || zip(self.tabs, ordered).contains { $0.id != $1.id }
+        let changed = workspaceChanged || idsChanged
         let selected = self.tabs.indices.contains(selectedIndex) ? self.tabs[selectedIndex].id : nil
         if changed { showsKeyboardSelection = false }
         let retainedHoverIndex = workspaceChanged ? nil : hoveredRowIndex
@@ -158,18 +159,23 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
 
     /// The scroll area's height: the whole list up to `rowLimit` and one more tabs, else `rowLimit` and a
     /// half rows, so the cut row says the list scrolls.
-    private var listHeight: CGFloat {
-        let all = height(of: items(upTo: tabs.count))
+    private func listHeight(forTotal all: CGFloat) -> CGFloat {
         guard tabs.count > style.rowLimit + 1 else { return all }
         // `rowLimit` and one more rows, then half of the next: the cut row says the list scrolls.
         let shown = height(of: items(upTo: style.rowLimit + 1)) + rowPitch(style.rowLimit + 1) / 2
         return min(all, shown)
     }
 
+    private var listHeight: CGFloat { listHeight(forTotal: height(of: items(upTo: tabs.count))) }
+
     override var intrinsicContentSize: NSSize {
         // As wide as the widest row's title and whole detail line (the card caps it at its max width).
-        let rows = rowViews.prefix(tabs.count).map { $0.preferredWidth - 2 * WorkspaceTabHoverCardRow.fillOutset }
-        return NSSize(width: rows.max() ?? 0, height: listHeight)
+        let outset2 = 2 * WorkspaceTabHoverCardRow.fillOutset
+        var maxWidth: CGFloat = 0
+        for index in 0..<min(tabs.count, rowViews.count) {
+            maxWidth = max(maxWidth, rowViews[index].preferredWidth - outset2)
+        }
+        return NSSize(width: maxWidth, height: listHeight)
     }
 
     /// The row's ✕ closes its tab while the card has `onClose`; with none the row shows no ✕.
@@ -207,7 +213,7 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
         }
         for index in rowViews.indices {
             let hidden = index >= count
-            rowViews[index].isHidden = hidden
+            if rowViews[index].isHidden != hidden { rowViews[index].isHidden = hidden }
             if hidden { rowViews[index].isHovered = false }
             else { rowViews[index].configure(tabs[index], now: now, machine: machine) }
         }
@@ -222,8 +228,9 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
             groupLabels.append(label)
         }
         for (index, label) in groupLabels.enumerated() {
-            label.isHidden = index >= groups.count
-            if index < groups.count { label.stringValue = groups[index] }
+            let hidden = index >= groups.count
+            if label.isHidden != hidden { label.isHidden = hidden }
+            if !hidden, label.stringValue != groups[index] { label.stringValue = groups[index] }
         }
         invalidateIntrinsicContentSize()
         needsLayout = true
@@ -231,40 +238,41 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
         applyColors()
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
         let outset = WorkspaceTabHoverCardRow.fillOutset
         let width = bounds.width + 2 * outset
-        container.frame = CGRect(x: -outset, y: 0, width: width, height: bounds.height)
-        let list = listHeight
-        scrollView.frame = CGRect(x: 0, y: 0, width: width, height: list)
+        place(container, CGRect(x: -outset, y: 0, width: width, height: bounds.height))
         let shown = items(upTo: tabs.count)
+        let totalHeight = height(of: shown)
+        let list = listHeight(forTotal: totalHeight)
+        place(scrollView, CGRect(x: 0, y: 0, width: width, height: list))
         // A list that fits has no scroller: a legacy one (a mouse, or "Show scroll bars: Always") kept its width at the
         // rows' right though nothing scrolled, so each row's fill stopped short of the card's right edge (Lawrence
         // 2026-11-09, "right spacing is bad for the hover card"). A list that scrolls gives the legacy scroller its
         // width; an overlay scroller takes none.
-        let scrolls = height(of: shown) > list + 0.5
+        let scrolls = totalHeight > list + 0.5
         if scrollView.hasVerticalScroller != scrolls { scrollView.hasVerticalScroller = scrolls }
         let contentWidth = NSScrollView.contentSize(forFrameSize: NSSize(width: width, height: list), horizontalScrollerClass: nil,
                                                     verticalScrollerClass: scrolls ? NSScroller.self : nil,
                                                     borderType: scrollView.borderType, controlSize: .regular,
                                                     scrollerStyle: scrollView.scrollerStyle).width
-        document.frame = CGRect(x: 0, y: 0, width: contentWidth, height: height(of: shown))
-        var y: CGFloat = 0
-        var group = 0
+        place(document, CGRect(x: 0, y: 0, width: contentWidth, height: totalHeight))
+        var y: CGFloat = 0, group = 0
         let textX = outset + WorkspaceHoverCardView.textInset
         for item in shown {
             switch item {
             case let .tab(index):
-                rowViews[index].frame = CGRect(x: 0, y: y, width: contentWidth, height: rowHeight(index))
+                place(rowViews[index], CGRect(x: 0, y: y, width: contentWidth, height: rowHeight(index)))
                 rowViews[index].layoutSubtreeIfNeeded()
                 y += rowPitch(index)
             case .group:
                 let label = groupLabels[group]
-                let size = label.naturalSize
-                let pad = label.alignmentRectInsets.left
-                label.frame = CGRect(x: textX - pad, y: y + groupHeight - size.height - Metrics.space1,
-                                     width: min(size.width, contentWidth - textX + pad), height: size.height)
+                let size = label.naturalSize, pad = label.alignmentRectInsets.left
+                place(label, CGRect(x: textX - pad, y: y + groupHeight - size.height - Metrics.space1,
+                                    width: min(size.width, contentWidth - textX + pad), height: size.height))
                 group += 1
                 y += groupHeight
             }

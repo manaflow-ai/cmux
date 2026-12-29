@@ -48,6 +48,8 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
 
     /// GraphQL's non-null mark, spelled apart so the crash ratchet does not read it as an unwrap.
     private static let required = "!"
+    private static let iso8601Style = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
     /// `checkType: LATEST` drops a re-run's earlier attempts within a suite; an earlier suite of the
     /// same workflow (by id, not its display name) and event (the commit pushed again) is dropped in
     /// ``parse(_:)``. `hasNextPage` says the read was cut short.
@@ -79,17 +81,14 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
 
     /// A check run's state as the dashboard groups it.
     static func state(status: String?, conclusion: String?) -> String {
-        switch status?.uppercased() {
-        case "IN_PROGRESS": return "running"
-        case "QUEUED", "WAITING", "PENDING", "REQUESTED": return "queued"
-        default: break
+        if let status {
+            if asciiEqualsCI(status, "IN_PROGRESS") { return "running" }
+            if asciiEqualsCI(status, "QUEUED") || asciiEqualsCI(status, "WAITING")
+                || asciiEqualsCI(status, "PENDING") || asciiEqualsCI(status, "REQUESTED") { return "queued" }
         }
-        switch conclusion?.uppercased() {
-        case "SUCCESS", "NEUTRAL": return "passed"
-        case "SKIPPED": return "skipped"
-        case nil, "": return "queued"
-        default: return "failed"
-        }
+        guard let conclusion, !conclusion.isEmpty else { return "queued" }
+        if asciiEqualsCI(conclusion, "SUCCESS") || asciiEqualsCI(conclusion, "NEUTRAL") { return "passed" }
+        return asciiEqualsCI(conclusion, "SKIPPED") ? "skipped" : "failed"
     }
 
     static func parse(_ data: Data) -> GitHubChecks? {
@@ -104,8 +103,9 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
         let baseTarget = (pull["baseRef"] as? [String: Any])?["target"] as? [String: Any]
         for suite in nodes(baseTarget?["checkSuites"]) {
             guard let id = workflow(suite)?["databaseId"] as? Int else { continue }
-            for run in nodes(suite["checkRuns"]) where (run["conclusion"] as? String)?.uppercased() == "SUCCESS" {
-                guard let name = run["name"] as? String, let seconds = duration(run["startedAt"], run["completedAt"]) else { continue }
+            for run in nodes(suite["checkRuns"]) {
+                guard let c = run["conclusion"] as? String, asciiEqualsCI(c, "SUCCESS"),
+                      let name = run["name"] as? String, let seconds = duration(run["startedAt"], run["completedAt"]) else { continue }
                 expected["\(id)\u{0}\(name)"] = seconds
             }
         }
@@ -140,11 +140,10 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
         for context in contexts {
             guard let name = context["context"] as? String, !name.isEmpty else { continue }
             let key = "status\u{0}\(name)"
-            let state: String = switch (context["state"] as? String)?.uppercased() {
-            case "SUCCESS": "passed"
-            case "PENDING", "EXPECTED": "running"
-            default: "failed"
-            }
+            let raw = context["state"] as? String
+            let state: String = if let raw, asciiEqualsCI(raw, "SUCCESS") { "passed" }
+                else if let raw, asciiEqualsCI(raw, "PENDING") || asciiEqualsCI(raw, "EXPECTED") { "running" }
+                else { "failed" }
             if latest[key] == nil { order.append(key) }
             latest[key] = Job(id: 0, name: name, workflow: "", run: nil, state: state, startedAt: context["createdAt"] as? String ?? "",
                               completedAt: "", url: link(context["targetUrl"]), expected: nil)
@@ -154,11 +153,70 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
 
     /// Seconds from `start` to `end` (ISO 8601), nil unless both parse.
     static func duration(_ start: Any?, _ end: Any?) -> Double? {
-        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
-        guard let start = (start as? String).flatMap({ try? style.parse($0) }),
-              let end = (end as? String).flatMap({ try? style.parse($0) }),
-              end >= start else { return nil }
-        return end.timeIntervalSince(start)
+        guard let sText = start as? String, let eText = end as? String,
+              let s = parseISO8601Seconds(sText), let e = parseISO8601Seconds(eText), e >= s else { return nil }
+        return e - s
+    }
+
+    @inline(__always)
+    static func asciiEqualsCI(_ text: String, _ expected: StaticString) -> Bool {
+        let len = expected.utf8CodeUnitCount, ptr = expected.utf8Start
+        if let fast = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            guard buf.count == len else { return false }
+            var i = 0
+            while i < len {
+                let a = buf[i], b = ptr[i]
+                if a != b, ((a >= 0x41 && a <= 0x5A) ? a &+ 0x20 : a) != ((b >= 0x41 && b <= 0x5A) ? b &+ 0x20 : b) { return false }
+                i &+= 1
+            }
+            return true
+        }) { return fast }
+        var it = text.utf8.makeIterator(), i = 0
+        while i < len {
+            guard let a = it.next() else { return false }
+            let b = ptr[i]
+            if a != b, ((a >= 0x41 && a <= 0x5A) ? a &+ 0x20 : a) != ((b >= 0x41 && b <= 0x5A) ? b &+ 0x20 : b) { return false }
+            i &+= 1
+        }
+        return it.next() == nil
+    }
+
+    /// Fast UTF-8 parser for `YYYY-MM-DDTHH:MM:SS(Z|±HH:MM|±HHMM)`; falls back to `Date.ISO8601FormatStyle` otherwise.
+    private static func parseISO8601Seconds(_ text: String) -> Double? {
+        var it = text.utf8.makeIterator()
+        func d() -> Int? { guard let b = it.next(), b >= 0x30 && b <= 0x39 else { return nil }; return Int(b &- 0x30) }
+        if let y1 = d(), let y2 = d(), let y3 = d(), let y4 = d(), it.next() == 0x2D,
+           let m1 = d(), let m2 = d(), it.next() == 0x2D, let d1 = d(), let d2 = d(), it.next() == 0x54,
+           let h1 = d(), let h2 = d(), it.next() == 0x3A, let n1 = d(), let n2 = d(), it.next() == 0x3A,
+           let s1 = d(), let s2 = d(), let tz = it.next() {
+            let yr = y1 * 1000 + y2 * 100 + y3 * 10 + y4, mo = m1 * 10 + m2, dy = d1 * 10 + d2
+            let hr = h1 * 10 + h2, mn = n1 * 10 + n2, sc = s1 * 10 + s2
+            let leap = (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0
+            let maxDay: Int = switch mo {
+            case 1, 3, 5, 7, 8, 10, 12: 31
+            case 4, 6, 9, 11: 30
+            case 2: leap ? 29 : 28
+            default: 0
+            }
+            if yr >= 1600, dy >= 1 && dy <= maxDay, hr <= 23, mn <= 59, sc <= 59 {
+                var offset: Int?
+                if tz == 0x5A, it.next() == nil { offset = 0 }
+                else if tz == 0x2B || tz == 0x2D, let zh1 = d(), let zh2 = d(), let sep = it.next() {
+                    let zm1 = (sep == 0x3A) ? d() : (sep >= 0x30 && sep <= 0x39 ? Int(sep &- 0x30) : nil)
+                    if let zm1, let zm2 = d(), it.next() == nil {
+                        let zh = zh1 * 10 + zh2, zm = zm1 * 10 + zm2
+                        if zh <= 14 && zm <= 59 { offset = (tz == 0x2B ? 1 : -1) * (zh * 3600 + zm * 60) }
+                    }
+                }
+                if let offset {
+                    let y = mo <= 2 ? yr - 1 : yr, era = y / 400, yoe = y - era * 400
+                    let doy = (153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + dy - 1
+                    let days = era * 146_097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719_468
+                    return Double(days * 86_400 + hr * 3_600 + mn * 60 + sc - offset)
+                }
+            }
+        }
+        return (try? Self.iso8601Style.parse(text))?.timeIntervalSince1970
     }
 
     private static func link(_ value: Any?) -> String? {
@@ -213,27 +271,114 @@ public nonisolated struct GitHubJobFailure: Equatable, Sendable {
     static func failingStep(_ data: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let steps = object["steps"] as? [[String: Any]] else { return nil }
-        return steps.first { ["failure", "timed_out", "cancelled"].contains(($0["conclusion"] as? String)?.lowercased() ?? "") }?["name"] as? String
+        return steps.first {
+            guard let c = $0["conclusion"] as? String else { return false }
+            return GitHubChecks.asciiEqualsCI(c, "failure") || GitHubChecks.asciiEqualsCI(c, "timed_out")
+                || GitHubChecks.asciiEqualsCI(c, "cancelled")
+        }?["name"] as? String
     }
 
     /// The lines before and at the log's last `##[error]` (else its last lines), without the
     /// runner's timestamps, at most ``maximumLines`` and ``maximumCharacters``.
     static func excerpt(of data: Data) -> String {
         let tail = data.count > maximumLog ? data.suffix(maximumLog) : data
-        let text = String(decoding: tail, as: UTF8.self)
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            var line = String(line.trimmingCharacters(in: CharacterSet(charactersIn: "\r")))
-            // `2026-11-07T08:01:02.1234567Z text`: the runner's timestamp says nothing here.
-            if line.count > 29, line.prefix(4).allSatisfy(\.isNumber), let space = line.firstIndex(of: " "),
-               line.distance(from: line.startIndex, to: space) <= 30 {
-                line = String(line[line.index(after: space)...])
+        return tail.withUnsafeBytes { rawBuf -> String in
+            let buf = rawBuf.bindMemory(to: UInt8.self)
+            guard !buf.isEmpty else { return "" }
+            var activeEnd = buf.count, hasActive = false, tailCursor = buf.count, scanning = true
+            while scanning {
+                let lineStart = prevNewline(in: buf, before: tailCursor)
+                if !normalizeLogLine(buf, start: lineStart, end: tailCursor).isEmpty {
+                    activeEnd = tailCursor; hasActive = true; scanning = false
+                } else if lineStart == 0 {
+                    scanning = false
+                } else {
+                    tailCursor = lineStart &- 1
+                }
             }
-            return line
+            guard hasActive else { return "" }
+            var excerptEnd = activeEnd, searchEnd = activeEnd
+            while searchEnd >= 9 {
+                guard let matchStart = lastErrorMarker(in: buf, before: searchEnd) else { break }
+                let lineStart = prevNewline(in: buf, before: matchStart)
+                let lineEnd = nextNewline(in: buf, from: matchStart &+ 9, limit: activeEnd)
+                if normalizeLogLine(buf, start: lineStart, end: lineEnd).contains("##[error]") { excerptEnd = lineEnd; break }
+                if lineStart == 0 { break }
+                searchEnd = lineStart &- 1
+            }
+            var ranges: [(Int, Int)] = []
+            ranges.reserveCapacity(maximumLines)
+            var cursor = excerptEnd, hasMore = true
+            while hasMore && ranges.count < maximumLines {
+                let lineStart = prevNewline(in: buf, before: cursor)
+                ranges.append((lineStart, cursor))
+                if lineStart == 0 { hasMore = false } else { cursor = lineStart &- 1 }
+            }
+            var kept: [String] = []
+            kept.reserveCapacity(ranges.count)
+            for idx in stride(from: ranges.count - 1, through: 0, by: -1) {
+                let line = normalizeLogLine(buf, start: ranges[idx].0, end: ranges[idx].1)
+                kept.append(line.contains("##[error]") ? line.replacingOccurrences(of: "##[error]", with: "") : line)
+            }
+            let joined = kept.joined(separator: "\n")
+            return joined.count > maximumCharacters ? String(joined.suffix(maximumCharacters)) : joined
         }
-        while lines.last?.isEmpty == true { lines.removeLast() }
-        let end = (lines.lastIndex { $0.contains("##[error]") }).map { $0 + 1 } ?? lines.count
-        let kept = lines[max(0, end - maximumLines)..<end].map { $0.replacingOccurrences(of: "##[error]", with: "") }
-        let joined = kept.joined(separator: "\n")
-        return joined.count > maximumCharacters ? String(joined.suffix(maximumCharacters)) : joined
+    }
+
+    @inline(__always)
+    private static func prevNewline(in buf: UnsafeBufferPointer<UInt8>, before end: Int) -> Int {
+        var i = end
+        while i > 0 {
+            i &-= 1
+            if buf[i] == 0x0A && (i == 0 || buf[i &- 1] != 0x0D) { return i &+ 1 }
+        }
+        return 0
+    }
+
+    @inline(__always)
+    private static func nextNewline(in buf: UnsafeBufferPointer<UInt8>, from start: Int, limit: Int) -> Int {
+        var i = start
+        while i < limit {
+            if buf[i] == 0x0A && (i == 0 || buf[i &- 1] != 0x0D) { return i }
+            i &+= 1
+        }
+        return limit
+    }
+
+    @inline(__always)
+    private static func lastErrorMarker(in buf: UnsafeBufferPointer<UInt8>, before end: Int) -> Int? {
+        var k = end &- 1
+        while k >= 8 {
+            if buf[k] == 0x5D && buf[k &- 1] == 0x72 && buf[k &- 2] == 0x6F && buf[k &- 3] == 0x72
+                && buf[k &- 4] == 0x72 && buf[k &- 5] == 0x65 && buf[k &- 6] == 0x5B
+                && buf[k &- 7] == 0x23 && buf[k &- 8] == 0x23 { return k &- 8 }
+            k &-= 1
+        }
+        return nil
+    }
+
+    private static func normalizeLogLine(_ buf: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> String {
+        var lo = start, hi = end
+        while lo < hi && buf[lo] == 0x0D { lo &+= 1 }
+        while hi > lo && buf[hi &- 1] == 0x0D { hi &-= 1 }
+        guard lo < hi else { return "" }
+        var isASCII = true, i = lo
+        while i < hi { if buf[i] >= 0x80 || buf[i] == 0x0A { isASCII = false; break }; i &+= 1 }
+        if isASCII {
+            // `2026-11-07T08:01:02.1234567Z text`: the runner's timestamp says nothing here.
+            if hi &- lo > 29 && buf[lo] >= 0x30 && buf[lo] <= 0x39 && buf[lo &+ 1] >= 0x30 && buf[lo &+ 1] <= 0x39
+                && buf[lo &+ 2] >= 0x30 && buf[lo &+ 2] <= 0x39 && buf[lo &+ 3] >= 0x30 && buf[lo &+ 3] <= 0x39 {
+                let scanLimit = min(hi, lo &+ 31)
+                var s = lo &+ 4
+                while s < scanLimit { if buf[s] == 0x20 { lo = s &+ 1; break }; s &+= 1 }
+            }
+            return lo < hi ? String(decoding: UnsafeBufferPointer(rebasing: buf[lo..<hi]), as: UTF8.self) : ""
+        }
+        var line = String(decoding: UnsafeBufferPointer(rebasing: buf[lo..<hi]), as: UTF8.self)
+        if line.count > 29, line.prefix(4).allSatisfy(\.isNumber), let space = line.firstIndex(of: " "),
+           line.distance(from: line.startIndex, to: space) <= 30 {
+            line = String(line[line.index(after: space)...])
+        }
+        return line
     }
 }
