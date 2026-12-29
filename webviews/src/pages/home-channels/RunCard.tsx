@@ -25,13 +25,29 @@ import type { HomeMessage, HomeParticipant, HomeRun } from "./types";
 /** How many of a run's newest steps the card shows. */
 const CARD_STEPS = 3;
 const EMPTY_AGENT_NAMES: ReadonlyMap<string, string> = new Map();
+const EMPTY_BLOCKS: ReturnType<typeof runBlocks> = [];
+const EMPTY_STEPS_BY_ID: ReadonlyMap<string, RunEntry["steps"][number]> = new Map();
+
+function collectBlockSteps(
+  items: readonly { tool?: { id: string } }[] | undefined,
+  stepsById: ReadonlyMap<string, RunEntry["steps"][number]>,
+): RunEntry["steps"][number][] {
+  if (!items || items.length === 0) return [];
+  const out: RunEntry["steps"][number][] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    const step = tool ? stepsById.get(tool.id) : undefined;
+    if (step) out.push(step);
+  }
+  return out;
+}
 
 /** Names available to a Channels run's shared MessageCard rows. */
 export function participantNames(people?: ReadonlyMap<string, HomeParticipant>): ReadonlyMap<string, string> {
   if (!people || people.size === 0) return EMPTY_AGENT_NAMES;
-  const map = new Map<string, string>();
-  for (const [id, participant] of people) map.set(id, participant.name);
-  return map;
+  const out = new Map<string, string>();
+  for (const [id, participant] of people) out.set(id, participant.name);
+  return out;
 }
 
 /** Ticks once a second while `running` (the "Working for" clock); a finished run holds still.
@@ -104,15 +120,16 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
       ),
     [messageCache, steps, run.conversation, run.author, run.id],
   );
-  const shown = useMemo(() => (open ? runBlocks(run, work.slice(-CARD_STEPS)) : []), [open, run, work]);
+  const shown = useMemo(() => (open ? runBlocks(run, work.slice(-CARD_STEPS)) : EMPTY_BLOCKS), [open, run, work]);
   const stepsById = useMemo(() => {
-    const map = new Map<string, (typeof steps)[number]>();
+    if (!open || steps.length === 0) return EMPTY_STEPS_BY_ID;
+    const map = new Map<string, RunEntry["steps"][number]>();
     for (let i = 0; i < steps.length; i += 1) {
       const step = steps[i]!;
       map.set(step.id, step);
     }
     return map;
-  }, [steps]);
+  }, [open, steps]);
   const count = run.stepCount;
   // Tokens, not dollars: most runs go through a subscription or a router, where the harness's dollar
   // figure (pay-per-token API prices) is not what anyone pays. The run sheet keeps it, labelled.
@@ -170,10 +187,7 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
               <HomeToolGroup
                 key={block.key}
                 row={block.row}
-                steps={(block.row.items ?? []).flatMap((item) => {
-                  const step = item.tool ? stepsById.get(item.tool.id) : undefined;
-                  return step ? [step] : [];
-                })}
+                steps={collectBlockSteps(block.row.items, stepsById)}
                 agentNames={agentNames ?? EMPTY_AGENT_NAMES}
                 collapsed
               />
@@ -250,7 +264,7 @@ export function MessageRuns({
   return (
     <>
       {reply && (transcript ? placement === "before" : placement === "after") && card(reply)}
-      {placement === "after" && live.map((entry) => (entry === reply ? null : card(entry)))}
+      {placement === "after" && live.filter((entry) => entry !== reply).map(card)}
     </>
   );
 }

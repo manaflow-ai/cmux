@@ -16,6 +16,18 @@ final class HomeFirstRunHero: NSView {
     let title = ChromeLabel(labelWithString: HomeStrings.firstRunHeroTitle)
     let body = ChromeLabel(wrappingLabelWithString: HomeStrings.firstRunHeroBody)
     private var scale: CGFloat = 1
+    struct TextHeightsKey: Equatable {
+        let width: CGFloat
+        let scale: CGFloat
+        let backingScale: CGFloat
+    }
+    struct GlyphHeightKey: Equatable {
+        let text: String
+        let scale: CGFloat
+        let backingScale: CGFloat
+    }
+    private(set) var cachedTextHeights: (key: TextHeightsKey, title: CGFloat, body: CGFloat)?
+    private(set) var cachedGlyphHeight: (key: GlyphHeightKey, height: CGFloat)?
     /// The monogram drawn as the picture when there is no picture and no emoji; nil otherwise.
     private(set) var monogram: MonogramAvatar?
 
@@ -91,12 +103,33 @@ final class HomeFirstRunHero: NSView {
         body.textColor = secondary
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    private func wrappedHeights(for width: CGFloat) -> (title: CGFloat, body: CGFloat) {
+        let key = TextHeightsKey(width: width, scale: scale, backingScale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTextHeights, cached.key == key { return (cached.title, cached.body) }
+        let titleHeight = ceil(title.size(forWidth: width).height)
+        let bodyHeight = ceil(body.size(forWidth: width).height)
+        cachedTextHeights = (key, titleHeight, bodyHeight)
+        return (titleHeight, bodyHeight)
+    }
+
+    private func glyphHeight() -> CGFloat {
+        let key = GlyphHeightKey(text: glyph.stringValue, scale: scale, backingScale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedGlyphHeight, cached.key == key { return cached.height }
+        let height = ceil(glyph.intrinsicContentSize.height)
+        cachedGlyphHeight = (key, height)
+        return height
+    }
+
     /// The hero's height in a column `width` wide: the face, the title and the wrapped body.
     func height(for width: CGFloat) -> CGFloat {
         let side = Self.pictureSide * scale
-        let titleHeight = ceil(title.size(forWidth: width).height)
-        let bodyHeight = ceil(body.size(forWidth: width).height)
-        return side + Self.titleGap * scale + titleHeight + Self.bodyGap * scale + bodyHeight
+        let heights = wrappedHeights(for: width)
+        return side + Self.titleGap * scale + heights.title + Self.bodyGap * scale + heights.body
     }
 
     override func layout() {
@@ -106,11 +139,10 @@ final class HomeFirstRunHero: NSView {
         let face = CGRect(x: (width - side) / 2, y: 0, width: side, height: side)
         picture.frame = face
         picture.layer?.cornerRadius = side / 2
-        let glyphHeight = ceil(glyph.intrinsicContentSize.height)
-        glyph.frame = CGRect(x: 0, y: face.midY - glyphHeight / 2, width: width, height: glyphHeight)
-        let titleHeight = ceil(title.size(forWidth: width).height)
-        title.frame = CGRect(x: 0, y: face.maxY + Self.titleGap * scale, width: width, height: titleHeight)
-        let bodyHeight = ceil(body.size(forWidth: width).height)
-        body.frame = CGRect(x: 0, y: title.frame.maxY + Self.bodyGap * scale, width: width, height: bodyHeight)
+        let gh = glyphHeight()
+        glyph.frame = CGRect(x: 0, y: face.midY - gh / 2, width: width, height: gh)
+        let heights = wrappedHeights(for: width)
+        title.frame = CGRect(x: 0, y: face.maxY + Self.titleGap * scale, width: width, height: heights.title)
+        body.frame = CGRect(x: 0, y: title.frame.maxY + Self.bodyGap * scale, width: width, height: heights.body)
     }
 }

@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardScope } from "../../../ui/KeyboardScope";
 import { KeyHint } from "../../../ui/KeyHint";
 import { Listbox } from "../../../ui/Listbox";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { shortAge } from "../sessionList";
 import type { SteerActKind } from "./log";
@@ -30,6 +31,7 @@ type Step = { sessionId: string; act: SteerActKind | "open"; state: "sending" | 
 
 /// How long a row says what was done before it reads as the chat again.
 const DONE_MS = 2_400;
+const DIGIT_KEY_RE = /^[1-9]$/;
 
 /// The Steer queue (model.ts): a floating list over the chat, the field always focused, so the
 /// person moves with the arrows and acts with one key: Return steers (or opens a chat that waits on
@@ -60,7 +62,7 @@ export function SteerQueue({
   // stays on the chat they were looking at.
   // An initial chat that is not listed is no focus: the first row is, as when none is given.
   const [focusId, setFocusId] = useState(() =>
-    items.some((item) => item.sessionId === initialFocus) ? initialFocus : undefined,
+    initialFocus !== undefined && items.some((item) => item.sessionId === initialFocus) ? initialFocus : undefined,
   );
   const [text, setText] = useState("");
   const [step, setStep] = useState<Step>();
@@ -98,8 +100,35 @@ export function SteerQueue({
   }, []);
   useEffect(() => {
     if (step?.state !== "done") return;
-    const timer = window.setTimeout(() => setStep(undefined), DONE_MS);
-    return () => window.clearTimeout(timer);
+    const deadline = Date.now() + DONE_MS;
+    let timer: number | undefined;
+    const clear = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        setStep(undefined);
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setStep(undefined);
+      }, remaining);
+    };
+    arm();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clear();
+      else arm();
+    });
+    return () => {
+      clear();
+      stopVisibility();
+    };
   }, [step]);
 
   const move = (to: number) => {
@@ -152,7 +181,7 @@ export function SteerQueue({
       move(index + 1);
     else if (event.key === "ArrowUp" || (event.ctrlKey && !event.metaKey && !event.altKey && lower === "p"))
       move(index - 1);
-    else if (!text && !command && !event.altKey && /^[1-9]$/.test(event.key)) move(Number(event.key) - 1);
+    else if (!text && !command && !event.altKey && DIGIT_KEY_RE.test(event.key)) move(Number(event.key) - 1);
     else if (!focused) used = false;
     else if (command && event.key === ".") {
       if (focused.running) run(focused, "stop", () => actions.stop(focused));
@@ -311,9 +340,7 @@ function SteerDetail({ item, now }: { item: SteerItem; now: number }) {
     <aside className="acpmux-steer-detail">
       <div className="acpmux-steer-detail-name">{item.title}</div>
       <div className="acpmux-steer-detail-meta">
-        {[t(`steerQueue.reason.${item.reason}`), item.harness, item.host, shortAge(item.at, now, t)]
-          .filter(Boolean)
-          .join(" · ")}
+        {steerDetailMeta(t(`steerQueue.reason.${item.reason}`), item.harness, item.host, shortAge(item.at, now, t))}
       </div>
       {item.line ? <p className="acpmux-steer-detail-line">{item.line}</p> : null}
       {item.last ? (
@@ -324,6 +351,14 @@ function SteerDetail({ item, now }: { item: SteerItem; now: number }) {
       ) : null}
     </aside>
   );
+}
+
+function steerDetailMeta(reason: string, harness: string | undefined, host: string | undefined, age: string): string {
+  let out = reason;
+  if (harness) out = out ? `${out} · ${harness}` : harness;
+  if (host) out = out ? `${out} · ${host}` : host;
+  if (age) out = out ? `${out} · ${age}` : age;
+  return out;
 }
 
 function stepLabel(step: Step, t: ReturnType<typeof useT>): string {

@@ -3,6 +3,7 @@
 // editor or the source text. The editor mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   lazy,
   Suspense,
@@ -53,17 +54,41 @@ const ReadingSettings = lazy(() => import("./ReadingSettings").then((module) => 
  */
 function paneWidth(element: HTMLElement | null): (() => void) | void {
   if (!element) return;
-  let lastWidth = element.clientWidth;
-  if (lastWidth > 0) element.style.setProperty("--md-pane-width", `${lastWidth}px`);
-  return observeElementResize(element, (entry) => {
+  const doc = element.ownerDocument;
+  let active = true;
+  let pending = false;
+  let lastWidth = 0;
+  const applyWidth = (next: number) => {
+    if (!active || next <= 0 || next === lastWidth) return;
+    lastWidth = next;
+    element.style.setProperty("--md-pane-width", `${next}px`);
+  };
+  if (isPageHidden(doc)) {
+    pending = true;
+  } else {
+    applyWidth(element.clientWidth);
+  }
+  const stopResize = observeElementResize(element, (entry) => {
+    if (!active) return;
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     const raw = entry?.contentRect?.width;
     const next = raw && raw > 0 ? raw : element.clientWidth;
     if (next <= 0 || next === lastWidth) return;
-    lastWidth = next;
-    return () => {
-      element.style.setProperty("--md-pane-width", `${next}px`);
-    };
+    return () => applyWidth(next);
   });
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!active || hidden || !pending) return;
+    pending = false;
+    applyWidth(element.clientWidth);
+  }, doc);
+  return () => {
+    active = false;
+    stopVisibility();
+    stopResize();
+  };
 }
 
 export interface MarkdownPageProps {

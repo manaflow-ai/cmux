@@ -111,8 +111,11 @@ impl Hub {
         for session in self.session_handles() {
             // Cheap first: only chats that saved limits or a miss are read further.
             let (limits, miss) = session.read_meta(|m| {
-                let miss =
-                    m.usage.as_ref().and_then(|u| u.pointer("/_meta/acpmux/cacheMiss")).cloned();
+                let miss = m
+                    .usage
+                    .as_ref()
+                    .filter(|u| u.as_str().contains("cacheMiss"))
+                    .and_then(|u| u.to_value().pointer("/_meta/acpmux/cacheMiss").cloned());
                 (m.usage_limits.clone(), miss)
             });
             if limits.is_none() && miss.is_none() {
@@ -134,7 +137,7 @@ impl Hub {
             if claude_home(runs_in.as_deref()).as_ref() != Some(&want) {
                 continue;
             }
-            saved.extend(limits);
+            saved.extend(limits.map(|l| l.to_value()));
             misses.extend(miss);
         }
         let miss = newest_miss(&misses);

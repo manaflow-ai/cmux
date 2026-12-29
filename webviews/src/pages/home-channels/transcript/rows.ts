@@ -95,15 +95,14 @@ export type TranscriptRow =
 export const STREAM_PREFIX = "stream:";
 
 const isTextLike = (part: HomePart) => part.type !== "attachment";
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 /** The other participants' read cursors, by id (HomeMapping reads the first reader by id). */
-const EMPTY_FAILED_KEYS: ReadonlySet<string> = new Set();
-
 export function readersOf(readCursors: Readonly<Record<string, ReadCursor>> | undefined, me: string) {
-  const out: ({ id: string } & ReadCursor)[] = [];
+  const out: { id: string; seq: number; at: number }[] = [];
   if (!readCursors) return out;
   for (const id in readCursors) {
-    if (!Object.prototype.hasOwnProperty.call(readCursors, id) || id === me) continue;
+    if (id === me || !Object.prototype.hasOwnProperty.call(readCursors, id)) continue;
     const cursor = readCursors[id]!;
     out.push({ id, seq: cursor.seq, at: cursor.at });
   }
@@ -121,8 +120,8 @@ export function deliveryOf(
   if (message.author !== me) return undefined;
   if (message.id.startsWith(PENDING_PREFIX))
     return failed.has(message.id.slice(PENDING_PREFIX.length)) ? { state: "failed" } : { state: "sending" };
-  const reader = readers.find((cursor) => cursor.seq >= message.seq);
-  return reader ? { state: "read", at: reader.at } : { state: "delivered" };
+  for (const cursor of readers) if (cursor.seq >= message.seq) return { state: "read", at: cursor.at };
+  return { state: "delivered" };
 }
 
 /** Which of my messages carry a receipt (`receiptTargets`): my newest read one, and my newest delivered
@@ -180,8 +179,8 @@ export class RowCache {
   /** The cache for this conversation and cast (by value: an inbox refresh's new objects keep it);
    * another conversation, or a name or kind change, starts it over. */
   use(me: string, conversation: HomeConversation): this {
-    const people = conversation.participants.map((person) => `${person.id}\u0000${person.name}\u0000${person.kind}`);
-    const context = [me, conversation.id, conversation.kind, ...people].join("\u0001");
+    let context = `${me}\u0001${conversation.id}\u0001${conversation.kind}`;
+    for (const p of conversation.participants) context += `\u0001${p.id}\u0000${p.name}\u0000${p.kind}`;
     if (context !== this.context) {
       this.entries = new WeakMap();
       this.context = context;
@@ -235,29 +234,17 @@ export function transcriptRows(data: TranscriptData, now: number, cache?: RowCac
   const { me, conversation } = data;
   cache?.use(me, conversation);
   const people = new Map<string, HomeParticipant>();
-  for (let i = 0; i < conversation.participants.length; i += 1) {
-    const person = conversation.participants[i]!;
-    people.set(person.id, person);
-  }
+  for (const person of conversation.participants) people.set(person.id, person);
   const group = conversation.kind === "group";
   const messages = orderedMessages(data, now);
-  let failed: ReadonlySet<string> = EMPTY_FAILED_KEYS;
-  if (data.pending && data.pending.length > 0) {
-    let failedSet: Set<string> | null = null;
-    for (let i = 0; i < data.pending.length; i += 1) {
-      const entry = data.pending[i]!;
-      if (entry.failed) {
-        if (failedSet === null) failedSet = new Set<string>();
-        failedSet.add(entry.key);
-      }
-    }
-    if (failedSet !== null) failed = failedSet;
-  }
+  let failed: Set<string> | undefined;
+  for (const entry of data.pending ?? []) if (entry.failed) (failed ??= new Set()).add(entry.key);
+  const failedSet: ReadonlySet<string> = failed ?? EMPTY_STRING_SET;
   const readers = readersOf(data.readCursors, me);
   const deliveries = new Map<string, Delivery>();
   for (const message of messages) {
     if (message.author !== me) continue;
-    const delivery = deliveryOf(message, me, failed, readers);
+    const delivery = deliveryOf(message, me, failedSet, readers);
     if (delivery) deliveries.set(message.id, delivery);
   }
   const receipts = receiptTargets(messages, deliveries);
@@ -337,17 +324,24 @@ export function transcriptRows(data: TranscriptData, now: number, cache?: RowCac
       }
       // Text parts are a bubble each; a run of attachments is one row of media.
       const chunks: { index: number; parts: HomePart[] }[] = [];
-      message.parts.forEach((part, partIndex) => {
-        const open = chunks.at(-1);
+      for (let partIndex = 0; partIndex < message.parts.length; partIndex += 1) {
+        const part = message.parts[partIndex]!;
+        const open = chunks[chunks.length - 1];
         if (!isTextLike(part) && open && !isTextLike(open.parts[0]!)) open.parts.push(part);
         else chunks.push({ index: partIndex, parts: [part] });
-      });
+      }
       const markdown = people.get(message.author)?.kind === "agent";
-      chunks.forEach((chunk, chunkIndex) => {
+      const streaming = message.id.startsWith(STREAM_PREFIX) || undefined;
+      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+        const chunk = chunks[chunkIndex]!;
         const end = chunk.index + chunk.parts.length;
-        const reactions = message.reactions.length
-          ? message.reactions.filter((reaction) => reaction.partIndex >= chunk.index && reaction.partIndex < end)
-          : message.reactions;
+        let reactions: readonly HomeReaction[] = message.reactions;
+        if (message.reactions.length > 0) {
+          const matched: HomeReaction[] = [];
+          for (const reaction of message.reactions)
+            if (reaction.partIndex >= chunk.index && reaction.partIndex < end) matched.push(reaction);
+          reactions = matched;
+        }
         let partGap = chunkIndex === 0 ? gap : 3;
         // A tapback badge takes 27.5 over its part (a thread change above it is 5 less).
         if (reactions.length) partGap = (partGap >= 32 ? partGap - 5 : partGap) + 27.5;
@@ -366,9 +360,9 @@ export function transcriptRows(data: TranscriptData, now: number, cache?: RowCac
           delivery,
           reactions,
           markdown,
-          streaming: message.id.startsWith(STREAM_PREFIX) || undefined,
+          streaming,
         });
-      });
+      }
       if (message.editedAt) own.push({ kind: "label", key: `edited:${message.id}`, gap: 1, outgoing, label: "edited" });
       if (delivery?.state === "failed")
         own.push({ kind: "label", key: `failed:${message.id}`, gap: 1, outgoing, label: "notDelivered" });
@@ -380,8 +374,9 @@ export function transcriptRows(data: TranscriptData, now: number, cache?: RowCac
   }
   // Others typing, without anyone whose reply already shows as its bubble.
   const writer = data.draft?.text ? data.draft.participant : undefined;
-  const typists = (data.typing ?? []).filter((id) => id !== me && id !== writer);
-  if (typists.length) {
+  let typists: string[] | undefined;
+  for (const id of data.typing ?? []) if (id !== me && id !== writer) (typists ??= []).push(id);
+  if (typists) {
     const last = rows.at(-1)?.kind;
     rows.push({
       kind: "typing",

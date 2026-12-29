@@ -111,10 +111,11 @@ impl Hub {
             .collect::<Result<Vec<_>, _>>()?;
         // Charge every key up front: it may end in missing, unknown or rest.
         // 64 covers all three optional array names, brackets and separators.
-        let mut used = Frame::json(FrameKind::Page, &empty)?.encoded_len()
-            + key_sizes.iter().sum::<usize>()
-            + keys.len()
-            + 64;
+        let mut used = Frame::json(FrameKind::Page, &empty)?
+            .encoded_len()
+            .saturating_add(key_sizes.iter().sum::<usize>())
+            .saturating_add(keys.len())
+            .saturating_add(64);
         let mut plan = KeyedPlan { sid: request.sid.clone(), max, used: 0, entries: Vec::new() };
         let index = self.snapshot();
         let provider = self.page_provider.lock().ok().and_then(|slot| slot.clone());
@@ -122,7 +123,7 @@ impl Hub {
             // Do not read a row and then put its key back in rest. Reserve the
             // largest valid row before the lookup, except the first lookup:
             // that either makes progress or returns a named invalid-page error.
-            if position != 0 && used + MAX_WIRE_ROW_BYTES > max {
+            if position != 0 && used.saturating_add(MAX_WIRE_ROW_BYTES) > max {
                 plan.entries
                     .extend(keys.iter().skip(position).map(|key| Entry::Rest((*key).clone())));
                 break;
@@ -150,13 +151,18 @@ impl Hub {
                     serde_json::value::to_raw_value(row.as_ref())
                 }
                 .map_err(FrameError::Encode)?;
-                used = used - key_bytes + raw.get().len() + 1;
+                used = used
+                    .saturating_sub(*key_bytes)
+                    .saturating_add(raw.get().len())
+                    .saturating_add(1);
                 plan.entries.push(Entry::Row(raw));
                 if used > max {
                     // The conservative metadata reserve can exceed the exact
                     // frame size. Refuse only if this first answer truly fails.
                     plan.entries.extend(
-                        keys.iter().skip(position + 1).map(|key| Entry::Rest((*key).clone())),
+                        keys.iter()
+                            .skip(position.saturating_add(1))
+                            .map(|key| Entry::Rest((*key).clone())),
                     );
                     break;
                 }

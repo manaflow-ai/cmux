@@ -136,7 +136,8 @@ impl Coordinator {
                 let streak = match self.backoff {
                     Backoff::Clear => 0,
                     Backoff::RateLimited { streak, .. } => streak,
-                } + 1;
+                }
+                .saturating_add(1);
                 let jitter = 0.5 + 0.5 * self.next_unit();
                 let delay = team_scope_rate_limit_delay(*retry_after, streak, jitter);
                 self.backoff = Backoff::RateLimited { streak, delay };
@@ -160,7 +161,7 @@ impl Coordinator {
         if !self.needs_team_scope_recovery() || self.recovery != RecoveryLoop::Idle {
             return;
         }
-        self.generations.recovery += 1;
+        self.generations.recovery = self.generations.recovery.wrapping_add(1);
         let id = self.generations.recovery;
         self.recovery = RecoveryLoop::Sleeping { id, attempt: 0 };
         fx.push(Effect::SleepTeamScopeRecovery { id, delay: self.team_scope_recovery_wait(0) });
@@ -176,7 +177,7 @@ impl Coordinator {
             self.recovery = RecoveryLoop::Idle;
             return;
         }
-        self.recovery = RecoveryLoop::Sleeping { id, attempt: attempt + 1 };
+        self.recovery = RecoveryLoop::Sleeping { id, attempt: attempt.saturating_add(1) };
         // A launch that asked to clear auth starts no restore; the loop
         // still counted the attempt.
         let _ = self.check_existing_session(fx);

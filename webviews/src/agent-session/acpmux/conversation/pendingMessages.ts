@@ -40,14 +40,16 @@ export function dedupeMessages(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[]
   if (rows.length < 2) return rows;
   const ids = new Set<string>();
   let out: AcpmuxRow[] | undefined;
-  rows.forEach((row, index) => {
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
     const promptId = promptIdOf(row);
     const id = promptId ? `prompt:${promptId}` : `row:${row.id}`;
-    const seen = ids.has(id);
-    ids.add(id);
-    if (seen) out ??= rows.slice(0, index);
-    else out?.push(row);
-  });
+    if (ids.has(id)) out ??= rows.slice(0, index);
+    else {
+      ids.add(id);
+      out?.push(row);
+    }
+  }
   return out ?? rows;
 }
 
@@ -67,14 +69,21 @@ export function searchablePendingRows(
   // every snapshot, and a long chat waits on no message most of the time.
   const waiting = waitingReads.read(all).items;
   if (waiting.length === 0) return all;
-  const kept = new Set(dedupeMessages(waiting));
-  const visible = flattenInboxRows([...kept]);
-  return all
-    .filter(
-      (row) =>
-        (row.kind !== QUEUED_MESSAGE && !isWaitingMessage(row)) || (kept.has(row) && noticeOf(row)?.kind !== "inbox"),
-    )
-    .concat(visible.filter((row) => !kept.has(row)));
+  const deduped = dedupeMessages(waiting);
+  const kept = new Set(deduped);
+  const visible = flattenInboxRows(deduped);
+  const out: AcpmuxRow[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const row = all[i]!;
+    if ((row.kind !== QUEUED_MESSAGE && !isWaitingMessage(row)) || (kept.has(row) && noticeOf(row)?.kind !== "inbox")) {
+      out.push(row);
+    }
+  }
+  for (let i = 0; i < visible.length; i += 1) {
+    const row = visible[i]!;
+    if (!kept.has(row)) out.push(row);
+  }
+  return out;
 }
 
 /// The key a message's sender is grouped under: its chat here, else what its chat is asked for by
@@ -179,12 +188,37 @@ export function pendingMessagesRow(
   const members = dedupeMessages(eligible);
   if (members.length === 0) return undefined;
   const held = last?.pendingMessages?.rows;
-  if (held && held.length === members.length && held.every((row, index) => row === members[index])) return last;
-  const flat = members.some((row) => row.inboxDelivery === true || noticeOf(row)?.kind === "inbox");
+  if (held && held.length === members.length) {
+    let same = true;
+    for (let i = 0; i < held.length; i += 1) {
+      if (held[i] !== members[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return last;
+  }
+  let flat = false;
+  for (let i = 0; i < members.length; i += 1) {
+    const row = members[i]!;
+    if (row.inboxDelivery === true || noticeOf(row)?.kind === "inbox") {
+      flat = true;
+      break;
+    }
+  }
   const flattened = flattenInboxRows(members);
   // Inbox deliveries already form the flat message run required by the waiting card. Keep
   // report batching out of that run so no notice/report group can nest inside the outer card.
   const displayRows = flat ? flattened : batchLaneNotices(flattened);
+  let text = "";
+  for (let i = 0; i < displayRows.length; i += 1) {
+    const row = displayRows[i]!;
+    const part = row.incoming?.kind === "message" ? row.incoming.message.text : (row.text ?? "");
+    text = i === 0 ? part : `${text}\n\n${part}`;
+  }
+  const joined: string[] = [];
+  for (let i = 0; i < members.length; i += 1) joined.push(members[i]!.id);
+  for (let i = 0; i < displayRows.length; i += 1) joined.push(displayRows[i]!.id);
   return {
     id: PENDING_MESSAGES_ROW_ID,
     // The frame of this coming, kept while messages wait (`last`); none waited before: a new one.
@@ -193,11 +227,9 @@ export function pendingMessagesRow(
     at: members[0]!.at,
     kind: PENDING_MESSAGES,
     // Find counts the messages' words; the group opens for a match in one of them.
-    text: displayRows
-      .map((row) => (row.incoming?.kind === "message" ? row.incoming.message.text : (row.text ?? "")))
-      .join("\n\n"),
+    text,
     untyped: true,
-    joined: [...members.map((row) => row.id), ...displayRows.map((row) => row.id)],
+    joined,
     pendingMessages: { rows: members, displayRows, ...(flat ? { flat: true } : {}) },
   };
 }

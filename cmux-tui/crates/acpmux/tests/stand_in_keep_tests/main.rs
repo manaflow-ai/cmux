@@ -37,9 +37,17 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "CMUX_FAULT_RUNS",
     "CMUX_FAULT_SEED",
     "CMUX_FAULT_SEED_BASE",
+    "FPW_BYTES",
+    "FPW_DURESS_TURNS",
+    "FPW_LOADS",
+    "FPW_PROFILES",
+    "FPW_RUNS",
+    "FPW_WINDOWS",
 ]);
 
 mod delta_cost;
+#[cfg(unix)]
+mod file_put_window_bench;
 mod hub_rejoin_duress;
 mod permission_matrix;
 mod person_allow;

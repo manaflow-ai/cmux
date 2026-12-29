@@ -219,6 +219,7 @@ _PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
 _PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
 _PRISM_VERIFY_AC_SCOPED_SCHEMA = "cmux-verify-local/v4-scoped"
+_PRISM_UNCACHEABLE = "__PRISM_UNCACHEABLE__"
 
 # Verified self-contained static checks whose execution reads ONLY the listed
 # checkout-relative files (never git history or external state). Keying these
@@ -819,6 +820,181 @@ def _prism_scoped_input_digest(repo, name, script_rel, dirty_paths):
             ).encode("utf-8")
         ).hexdigest()
 
+    if name == "feature-flags":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/ci/cmux_now_epoch.py",
+            "scripts/retired-feature-flags.txt",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        cmux_now = os.environ.get("CMUX_NOW_EPOCH", "")
+        today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
+            "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        }
+
+        def _ls_tree(ref, pathspecs):
+            try:
+                proc = subprocess.run(
+                    ["git", "-C", str(repo), "ls-tree", "-z", ref, "--", *pathspecs],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if proc.returncode != 0:
+                return None
+            entries = []
+            for rec in proc.stdout.split(b"\0"):
+                if not rec:
+                    continue
+                tab = rec.find(b"\t")
+                if tab <= 0:
+                    return None
+                meta = rec[:tab].decode("utf-8", errors="replace").split()
+                if len(meta) < 3:
+                    return None
+                rel = os.fsdecode(rec[tab + 1:])
+                entries.append([rel, meta[0], meta[2]])
+            entries.sort()
+            return entries
+
+        head_trees = _ls_tree("HEAD", ["web", "Packages", "ios"])
+        if head_trees is None:
+            return None
+
+        # Mirror lint-feature-flags.py default_base() so expired-flag diff scoping is exact.
+        explicit_base = os.environ.get("FEATURE_FLAG_LINT_BASE", "").strip()
+        base_ref = None
+        if explicit_base:
+            base_ref = explicit_base
+        elif os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+            r = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD^1^{commit}"],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            base_ref = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+        else:
+            for remote in ("upstream", "origin"):
+                sym = subprocess.run(
+                    ["git", "-C", str(repo), "symbolic-ref", "-q", f"refs/remotes/{remote}/HEAD"],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                ref_name = sym.stdout.strip() if sym.returncode == 0 else ""
+                if ref_name:
+                    mb = subprocess.run(
+                        ["git", "-C", str(repo), "merge-base", ref_name, "HEAD"],
+                        capture_output=True, text=True, timeout=10, check=False,
+                    )
+                    if mb.returncode == 0 and mb.stdout.strip():
+                        base_ref = mb.stdout.strip()
+                        break
+        if base_ref is not None:
+            base_trees = _ls_tree(base_ref, ["web/app/lib/feature-flags.ts", "Packages", "ios"])
+            if base_trees is None:
+                return None
+        else:
+            base_trees = "none"
+
+        dirty_surface = []
+        for rel in dirty_paths:
+            if rel.startswith(("web/", "Packages/", "ios/")):
+                st = _prism_disk_state(repo, rel)
+                if st is None:
+                    return None
+                dirty_surface.append([rel, st])
+
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "kind": "feature-flags",
+                    "files": meta_files,
+                    "today": today_key,
+                    "base": base_trees,
+                    "head_trees": head_trees,
+                    "dirty": dirty_surface,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "backend-migrations":
+        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
+        if script_st is None:
+            return None
+        in_ci = any(
+            os.environ.get(k, "").lower() not in ("", "0", "false", "no")
+            for k in ("CI", "GITHUB_ACTIONS")
+        )
+        if in_ci:
+            return hashlib.sha256(
+                json.dumps(
+                    {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "ci"},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+
+        bases = []
+        for remote in ("origin", "upstream"):
+            for target in ("feat-cmux-next", "main"):
+                ref = f"refs/remotes/{remote}/{target}"
+                rv = subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "-q", "--verify", ref],
+                    capture_output=True, text=True, timeout=10, check=False,
+                )
+                if rv.returncode == 0:
+                    mb = subprocess.run(
+                        ["git", "-C", str(repo), "merge-base", ref, "HEAD"],
+                        capture_output=True, text=True, timeout=10, check=False,
+                    )
+                    if mb.returncode == 0 and mb.stdout.strip():
+                        bases.append((ref, mb.stdout.strip()))
+        if not bases:
+            return hashlib.sha256(
+                json.dumps(
+                    {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "no_base"},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+
+        def _ahead_count(pair):
+            c = subprocess.run(
+                ["git", "-C", str(repo), "rev-list", "--count", f"{pair[1]}..HEAD"],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            try:
+                return int(c.stdout.strip() or "0")
+            except ValueError:
+                return 0
+
+        _ref, base_sha = min(bases, key=_ahead_count)
+        committed_diff = subprocess.run(
+            ["git", "-C", str(repo), "diff", "--name-only", "--no-renames", base_sha, "HEAD", "--", "backend/db/migrations/"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if committed_diff.returncode != 0:
+            return None
+        has_committed = bool(committed_diff.stdout.strip())
+        has_dirty = any(rel.startswith("backend/db/migrations/") for rel in dirty_paths)
+        if has_committed or has_dirty:
+            # Migration files changed: check-backend-migration-flow.py consults live GitHub PR state via gh.
+            return _PRISM_UNCACHEABLE
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "backend-migrations", "script": [script_rel, script_st], "mode": "no_migration_changes"},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
     return None
 
 
@@ -840,6 +1016,8 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
         return None
 
     scoped_digest = _prism_scoped_input_digest(repo, name, script_rel, dirty_paths)
+    if scoped_digest == _PRISM_UNCACHEABLE:
+        return None
     if scoped_digest is not None:
         key_doc = {
             "schema": _PRISM_VERIFY_AC_SCOPED_SCHEMA,
