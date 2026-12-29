@@ -18,16 +18,15 @@ pub(crate) use super::super::unix::StandbyTerminalHost;
 pub(crate) use super::super::unix::remove_released as remove_released_pty_lock;
 pub(crate) use super::super::unix::serve_pty_custody;
 pub(crate) use super::super::unix::{HostChild, adopt_launch, host_signals};
-mod barrier_sync;
-use cmux_tui_stores::host_reaper;
-mod lease;
-mod listener;
-mod process;
-mod pty_readiness;
+use cmux_tui_runtime::terminal_host_sys::unix::barrier_sync;
+use cmux_tui_runtime::terminal_host_sys::unix::lease;
+use cmux_tui_runtime::terminal_host_sys::unix::listener;
+use cmux_tui_runtime::terminal_host_sys::unix::process;
+use cmux_tui_runtime::terminal_host_sys::unix::pty_readiness;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod record_root_watch;
-mod spawned_host;
-mod waker;
+use cmux_tui_runtime::terminal_host_sys::unix::spawned_host;
+use cmux_tui_runtime::terminal_host_sys::unix::waker;
 pub(crate) use crate::terminal_loss_log::remove_signals as remove_terminal_loss_signals;
 pub(crate) use barrier_sync::{barrier_sync, barrier_sync_dir};
 pub(crate) use lease::*;
@@ -322,11 +321,7 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
     }
 }
 
-pub(crate) fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
-    fs::create_dir_all(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
+pub(crate) use cmux_tui_runtime::terminal_host_sys::unix::prepare_private_dir;
 
 /// The shared `/tmp` directory that holds host sockets. Every user can
 /// create names there, so the directory must be a real one this user owns.

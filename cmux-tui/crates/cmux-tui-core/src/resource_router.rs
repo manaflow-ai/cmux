@@ -16,9 +16,8 @@ mod config;
 mod content;
 mod credential;
 mod effects;
-mod mouse;
 mod open_url;
-mod owner;
+pub(crate) use cmux_tui_runtime::resource_router_owner as owner;
 pub(crate) mod palette_rank;
 mod request;
 mod revision_conflict;
@@ -39,15 +38,14 @@ pub(crate) use revision_conflict::is_revision_conflict;
 use revision_conflict::revision_conflict_values;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::Engine;
 use serde_json::{Map, Value, json};
 
 use crate::resource::{
     NotificationPublicId, RequestEnvelope, RequestId, ResourceError, ResourceOperation,
-    ResponseEnvelope, Selector, TerminalPublicId, WireDecimal, WorkspacePublicId,
+    ResponseEnvelope, TerminalPublicId, WireDecimal, WorkspacePublicId,
 };
 use crate::resource_api::{
     ResourceMachineRequest, operation_failed, public_session_snapshot, public_terminal_snapshot,
@@ -55,9 +53,8 @@ use crate::resource_api::{
 };
 use crate::workspace_registry::{ResourceEffectOutcome, ResourceEffectPreparation};
 use crate::{Mux, ResolvedResourcePath, ResourceSelectors, ResourceTarget};
-use mouse::{validate_browser_mouse, validate_terminal_mouse};
 
-mod catalog_validation;
+use cmux_tui_runtime::catalog_validation;
 use catalog_validation::*;
 pub(crate) use catalog_validation::{validate_operation_error, validate_operation_outcome};
 

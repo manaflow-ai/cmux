@@ -121,7 +121,7 @@ use client_sizing_state::TerminalSizingEntry;
 use client_sizing_state::entry_owns;
 pub(crate) use client_sizing_state::sub_view_participant_id;
 pub(crate) use client_sizing_state::view_participant_id;
-mod terminal_exit_waiters;
+use cmux_tui_runtime::terminal_exit_waiters;
 use terminal_exit_waiters::TerminalExitDetachTracker;
 #[cfg(test)]
 use terminal_exit_waiters::TerminalExitStateQueryGuard;
@@ -193,7 +193,7 @@ mod agent_chat_columns;
 #[cfg(unix)]
 mod agent_chat_notices;
 #[cfg(unix)]
-mod agent_failure_code;
+use cmux_tui_runtime::agent_failure_code;
 pub(crate) mod agent_message_pump;
 mod agent_notice_stats;
 pub(crate) mod app_terminals;
@@ -203,7 +203,7 @@ mod client_resize;
 mod cloud_conversations;
 mod construct;
 mod conversations;
-mod deadline_fanout;
+use cmux_tui_runtime::deadline_fanout;
 mod terminal_warm_compact;
 #[cfg(test)]
 use deadline_fanout::DeadlineCompletion;
@@ -252,7 +252,7 @@ pub use agent_presence::{AgentActivity, AgentPresence};
 pub(crate) use agent_prompts::{
     with_agent_list_replies, with_agent_session, with_kept_session, with_last_reply,
 };
-mod agent_notification_delivery;
+use cmux_tui_runtime::agent_notification_delivery;
 mod agent_types;
 pub use agent_types::{AgentRecord, AgentSource, AgentState};
 use agent_types::{
@@ -277,7 +277,7 @@ mod layout_undo_commit;
 pub use events::{
     DeltaMutation, GraphicsStatus, LayoutDelta, MachineUsage, MuxEvent, TreeDelta, TreeDeltaKind,
 };
-mod notification_types;
+use cmux_tui_runtime::notification_types;
 mod notifications;
 pub use notification_types::{
     DELIVERY_REASONS, NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY,
@@ -285,12 +285,12 @@ pub use notification_types::{
     NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
 pub(crate) use notifications::NotificationClearScope;
-mod notification_level;
+use cmux_tui_runtime::notification_level;
 pub use notification_level::NotificationLevel;
 mod pairing_requests;
 mod personal;
 mod presentation;
-mod provider_authority;
+use cmux_tui_runtime::provider_authority;
 pub(crate) use provider_authority::ProviderWorkspaceState;
 pub use provider_authority::{
     ProviderWorkspaceAuthority, ProviderWorkspaceAuthorityStatus,

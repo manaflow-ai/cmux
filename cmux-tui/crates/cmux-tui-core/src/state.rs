@@ -14,11 +14,11 @@ pub(crate) mod agent_folder;
 #[cfg(test)]
 mod agent_folder_tests;
 pub(crate) mod agent_home_moves;
-pub(crate) mod agent_message_policy;
-pub(crate) mod agent_message_release;
+pub(crate) use cmux_tui_runtime::agent_messages::agent_message_policy;
+pub(crate) use cmux_tui_runtime::agent_messages::agent_message_release;
 pub(crate) use cmux_tui_hosts::state_models::agent_message_schema;
-pub(crate) mod agent_message_store;
-pub(crate) mod agent_message_unsend;
+pub(crate) use cmux_tui_runtime::agent_messages::agent_message_store;
+pub(crate) use cmux_tui_runtime::agent_messages::agent_message_unsend;
 pub(crate) mod agent_messages;
 pub(crate) mod agent_start;
 pub(crate) mod app_workspaces;
@@ -184,7 +184,7 @@ pub(crate) mod values;
 mod window_record_damaged_tests;
 #[cfg(test)]
 mod window_record_limit_tests;
-pub(crate) mod window_record_parts;
+pub(crate) use cmux_tui_runtime::window_record_parts;
 #[cfg(test)]
 mod window_record_parts_format_tests;
 pub(crate) mod window_record_patch;

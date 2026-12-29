@@ -18,13 +18,11 @@
 //! A threaded send (`threads: true`) keeps them as review threads instead,
 //! and `diff.comments.thread` adds replies and resolves (`thread.rs`).
 
-use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -36,12 +34,12 @@ use crate::resource_router::ParsedResourceRequest;
 use crate::{Mux, ResourceTarget};
 
 mod chase;
-pub(super) mod github;
+pub(super) use cmux_tui_runtime::diff_comments_model::github;
 mod send;
 #[cfg(test)]
 #[path = "diff_comments/send_tests.rs"]
 mod send_tests;
-mod thread;
+use cmux_tui_runtime::diff_comments_model::thread;
 
 /// Advertised in identify: the session host owns `diff.comments.*`.
 pub(crate) const CAPABILITY: &str = "diff-comments-v1";
@@ -174,81 +172,7 @@ fn cleared(
     (json!({"sent": sent, "cleared": cleared}), changed)
 }
 
-/// Stamps and stores `comment`: an edit of the comment its `id` names, or a
-/// new one. Returns `{comment}`.
-pub(super) fn save(
-    file: &mut File,
-    root: &str,
-    key: &str,
-    mut comment: Map<String, Value>,
-) -> Result<(Value, bool), ResourceError> {
-    const OPERATION: &str = "diff.comments.save";
-    let now = rfc3339(now_ms());
-    let given = comment.get("id").and_then(Value::as_str).map(str::to_string);
-    let existing = given.as_deref().and_then(|id| file.position(id));
-    let id = match (existing, given) {
-        (Some(_), Some(id)) => id,
-        (None, Some(id)) if well_formed_id(&id) => id,
-        // A new id from the key and root: a retry after a crash between the
-        // file write and the ledger commit edits the same comment again.
-        _ => new_id(root, key),
-    };
-    let existing = existing.or_else(|| file.position(&id));
-    // The thread (replies, resolved, what the agent read) is the daemon's.
-    thread::keep_thread(existing.and_then(|index| file.comments.get(index)), &mut comment);
-    let created = existing
-        .and_then(|index| file.comments.get(index)?.get("createdAt").cloned())
-        .filter(Value::is_string)
-        .unwrap_or_else(|| Value::String(now.clone()));
-    comment.insert("id".into(), Value::String(id));
-    comment.insert("createdAt".into(), created);
-    comment.insert("updatedAt".into(), Value::String(now));
-    let bytes = crate::json_bytes::object_bytes(&comment);
-    if bytes > MAX_COMMENT_BYTES {
-        return Err(ResourceError::validation_invalid(
-            Some("comment"),
-            format!("comment_too_large: a comment is at most {MAX_COMMENT_BYTES} bytes"),
-        ));
-    }
-    match existing {
-        Some(index) => {
-            if let Some(slot) = file.comments.get_mut(index) {
-                *slot = comment.clone();
-            }
-        }
-        None if file.comments.len() >= MAX_COMMENTS => {
-            let message = format!("this root already keeps {MAX_COMMENTS} comments");
-            let extra = json!({"message": message, "maximum": MAX_COMMENTS});
-            return Err(ResourceError::operation_failed(OPERATION, "too_many_comments", extra));
-        }
-        None => file.comments.push(comment.clone()),
-    }
-    Ok((json!({"comment": comment}), true))
-}
-
-/// Removes the comments `ids` names; unknown ids are ignored. A comment
-/// `versions` names stays unless its `updatedAt` is still that version, so
-/// an edit saved after the caller read it is never removed. Returns
-/// `{deleted, ids}`: the count and the ids removed.
-pub(super) fn delete(
-    file: &mut File,
-    ids: &[String],
-    versions: &Map<String, Value>,
-) -> (Value, bool) {
-    let mut removed = Vec::new();
-    file.comments.retain(|comment| {
-        let Some(id) = comment.get("id").and_then(Value::as_str) else { return true };
-        if !ids.iter().any(|x| x == id) {
-            return true;
-        }
-        if versions.get(id).is_some_and(|version| comment.get("updatedAt") != Some(version)) {
-            return true;
-        }
-        removed.push(id.to_string());
-        false
-    });
-    (json!({"deleted": removed.len(), "ids": removed}), !removed.is_empty())
-}
+pub(super) use cmux_tui_runtime::diff_comments_model::{delete, save};
 
 /// `root`: an absolute path, at most 4096 bytes, without NUL.
 pub(super) fn root(fields: &Map<String, Value>) -> Result<&str, ResourceError> {
@@ -332,56 +256,13 @@ pub(super) fn versions(
 }
 
 /// A caller-chosen id the daemon keeps: 1 to 128 visible ASCII characters.
-fn well_formed_id(id: &str) -> bool {
-    (1..=MAX_ID_LENGTH).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_graphic())
-}
-
-fn new_id(root: &str, key: &str) -> String {
-    let digest = Sha256::digest(format!("diff-comment\0{root}\0{key}").as_bytes());
-    format!("dc_{}", hex(digest.get(..16).unwrap_or_default()))
-}
-
 pub(super) fn io_failed(operation: &str, error: &io::Error) -> ResourceError {
     let message = format!("the diff comment store could not be read or written: {error}");
     ResourceError::operation_failed(operation, "store_failed", json!({"message": message}))
 }
 
 /// One root's comments, as stored.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub(super) struct File {
-    root: String,
-    pub(super) comments: Vec<Map<String, Value>>,
-    /// The pull request a review worktree's comments go to, when
-    /// `git.review.start` made the worktree: `{url, repo, number, title,
-    /// head, base}`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) review: Option<Value>,
-}
-
-impl File {
-    pub(super) fn root(&self) -> &str {
-        &self.root
-    }
-
-    fn position(&self, id: &str) -> Option<usize> {
-        self.comments
-            .iter()
-            .position(|comment| comment.get("id").and_then(Value::as_str) == Some(id))
-    }
-
-    /// Oldest first: by `createdAt` (RFC 3339 UTC, which sorts as text),
-    /// then insertion order.
-    pub(super) fn sorted(&self) -> Vec<&Map<String, Value>> {
-        let mut comments: Vec<_> = self.comments.iter().collect();
-        comments.sort_by_erased(|left, right| {
-            let created = |comment: &Map<String, Value>| {
-                comment.get("createdAt").and_then(Value::as_str).unwrap_or_default().to_string()
-            };
-            created(left).cmp(&created(right))
-        });
-        comments
-    }
-}
+pub(super) use cmux_tui_runtime::diff_comments_model::File;
 
 /// The session's diff comment directory.
 pub(super) struct Store {
