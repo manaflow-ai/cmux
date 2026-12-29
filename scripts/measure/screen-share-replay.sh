@@ -23,6 +23,8 @@
 # and the recording. Exit 0 when frames reached the glass, 1 when the replay did not present, 3 the rig could not
 # run it (no download, no CuaDriver, no app socket).
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/screen-share-replay"
@@ -67,7 +69,7 @@ cleanup() {
   if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -117,12 +119,12 @@ if [[ -n "$vdisplay_hz" ]]; then
   fi
 fi
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "SSR download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "SSR" || { echo "SSR download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 app="$work/app/cmux NIGHTLY.app"
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-hdiutil detach "$mnt" >/dev/null || exit 3
+measure_detach_dmg "$mnt" || exit 3
 mnt=""
 pb() { [[ -f "$app/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist" 2>/dev/null || true; }
 commit="$(pb CMUXCommit)"

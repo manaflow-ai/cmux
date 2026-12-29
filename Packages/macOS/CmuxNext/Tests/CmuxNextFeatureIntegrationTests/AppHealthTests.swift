@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextControl
+import CmuxNextAppHealth
 import CmuxNextSettings
 import CmuxNextWakeupsTestSupport
 import Testing
@@ -8,7 +8,7 @@ import Testing
 /// the injected clock, each action to its kind's repair, and the snapshot published only on change.
 /// Needs the model linked (`CCmuxHealthFFI` in the pinned app FFI); without it every case is skipped.
 @Suite(.timeLimit(.minutes(1)))
-struct AppHealthTests {
+nonisolated struct AppHealthTests {
     static let linked = AppHealth().isModelLinked
 
     /// Each repair the model asks for, in order; every repair "runs" (true).
@@ -194,7 +194,7 @@ struct AppHealthTests {
 }
 
 /// A value a `@Sendable` closure writes and the test reads.
-final class AppHealthTestBox<Value: Sendable>: Sendable {
+nonisolated final class AppHealthTestBox<Value: Sendable>: Sendable {
     private let state: Mutex<Value>
     init(_ value: Value) { state = Mutex(value) }
     var value: Value {

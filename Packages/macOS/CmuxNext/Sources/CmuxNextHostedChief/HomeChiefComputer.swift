@@ -18,7 +18,7 @@ public struct HomeChiefComputer: Equatable, Sendable {
     }
 
     /// The owner's answer of `GET v1/chiefs/<agent>/computer`.
-    public struct Status: Equatable, Sendable {
+    public nonisolated struct Status: Equatable, Sendable {
         /// The Chief has set up a computer at least once.
         public var used: Bool
         /// The computer now (its sandbox id and Freestyle state); nil when it has none.
@@ -100,11 +100,11 @@ public struct HomeChiefComputer: Equatable, Sendable {
     /// The section for `status` (nil hides it): a paid plan and a Chief with a computer now.
     public init?(status: Status?, paid: Bool, chief: String) {
         guard paid, let status, status.used, let computer = status.computer else { return nil }
-        self.init(machineID: computer.id, title: HomeEngineStrings.computerTitle(chief), state: Self.state(of: computer.state), acting: status.acting)
+        self.init(machineID: computer.id, title: HostedChiefSelection.computerTitle(chief), state: Self.state(of: computer.state), acting: status.acting)
     }
 
     /// Freestyle's VM states (`GET /v5/vms/ID`).
-    static func state(of freestyle: String) -> State {
+    package static func state(of freestyle: String) -> State {
         switch freestyle {
         case "running": .live
         case "paused", "suspended", "suspending", "stopped", "stopping": .asleep
