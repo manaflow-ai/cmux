@@ -2647,7 +2647,7 @@ async fn dispatch_method(
                 "_acpmux/place_chat answers on this machine's unix socket and the app's own pane only",
             ))
         }
-        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_PLACE_CHAT => Ok(super::place::place_chat(hub, &params).await),
         method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",

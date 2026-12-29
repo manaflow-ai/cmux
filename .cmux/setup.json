@@ -1,5 +1,9 @@
 {
   "schema": "cmux.setup/v1",
   "version": 1,
-  "steps": []
+  "steps": [],
+  "placement": {
+    "prefer": "devbox",
+    "localGitFetchRestricted": true
+  }
 }
