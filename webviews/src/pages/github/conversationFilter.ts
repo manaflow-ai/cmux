@@ -6,7 +6,18 @@ import type { ConversationEntry } from "./types";
 export type ConversationFilter = "all" | "unresolved" | "mine";
 export type ConversationOrder = "newest" | "oldest";
 
-const unresolved = (entry: ConversationEntry) => entry.comments.filter((comment) => comment.resolved === false);
+const PARSED_AT_CACHE_LIMIT = 512;
+const parsedAtCache = new Map<string, number>();
+
+function unresolved(entry: ConversationEntry): ConversationEntry["comments"] {
+  const comments = entry.comments;
+  const open: ConversationEntry["comments"] = [];
+  for (let i = 0; i < comments.length; i += 1) {
+    const comment = comments[i]!;
+    if (comment.resolved === false) open.push(comment);
+  }
+  return open;
+}
 
 function hasUnresolved(entry: ConversationEntry): boolean {
   for (let i = 0; i < entry.comments.length; i += 1) {
@@ -16,8 +27,17 @@ function hasUnresolved(entry: ConversationEntry): boolean {
 }
 
 function entryTime(entry: ConversationEntry): number {
-  const at = Date.parse(entry.at);
-  return Number.isFinite(at) ? at : 0;
+  const raw = entry.at;
+  const cached = parsedAtCache.get(raw);
+  if (cached !== undefined) return cached;
+  const at = Date.parse(raw);
+  const value = Number.isFinite(at) ? at : 0;
+  if (parsedAtCache.size >= PARSED_AT_CACHE_LIMIT) {
+    const oldest = parsedAtCache.keys().next().value;
+    if (oldest !== undefined) parsedAtCache.delete(oldest);
+  }
+  parsedAtCache.set(raw, value);
+  return value;
 }
 
 /** Whether `entry` was written by `viewer` (GitHub logins compare without case). */
