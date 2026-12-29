@@ -175,7 +175,8 @@ export function LinkEditView({ bubble }: { bubble: LinkBubbleState }) {
     element.select();
     query(bubble.href);
   };
-  const apply = (value = href.current) => bubble.apply(textField.current?.value ?? bubble.text, value.trim());
+  const apply = (value?: string) =>
+    bubble.apply(textField.current?.value ?? bubble.text, (value ?? href.current).trim());
   const submit = (event: FormEvent) => {
     event.preventDefault();
     apply();
