@@ -11,10 +11,7 @@ fn fake_builders(dir: &Path, fail: Option<&str>) {
         } else {
             "#!/bin/sh\nwhile [ \"$1\" != --out ]; do shift; done\nmkdir -p \"$2\" && echo built > \"$2/index.js\"\n".to_owned()
         };
-        std::fs::write(&path, body).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        crate::test_exec::write_executable(&path, body);
     }
 }
 

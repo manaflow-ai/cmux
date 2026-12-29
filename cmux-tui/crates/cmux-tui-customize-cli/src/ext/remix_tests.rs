@@ -3,7 +3,6 @@
 //! host (by commit, from a subfolder, and through the full-fetch fallback),
 //! and publishing through a fake `gh` that records what it was asked.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -311,8 +310,7 @@ fn fake_gh(dir: &Path, login: Option<&str>, taken: &[&str]) -> (PathBuf, PathBuf
         "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'api user') {user} ;;\n  'repo view') {taken}exit 1 ;;\nesac\nexit 0\n",
         log.display()
     );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_exec::write_executable(&gh, script);
     (gh, log)
 }
 
