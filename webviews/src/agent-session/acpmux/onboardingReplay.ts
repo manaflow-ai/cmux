@@ -6,6 +6,7 @@ import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
@@ -414,11 +415,21 @@ export function startOnboardingReplay(
     );
     let userScrolled = false;
     let stopScrollerResize: (() => void) | null = null;
+    let stopFocusVisibility: (() => void) | null = null;
+    let focusFrame = 0;
+    let pendingFocus = false;
     let detachUserListeners: (() => void) | null = null;
 
     const detachScrollLock = () => {
       stopScrollerResize?.();
       stopScrollerResize = null;
+      stopFocusVisibility?.();
+      stopFocusVisibility = null;
+      if (focusFrame) {
+        cancelAnimationFrame(focusFrame);
+        focusFrame = 0;
+      }
+      pendingFocus = false;
       detachUserListeners?.();
       detachUserListeners = null;
     };
@@ -463,11 +474,34 @@ export function startOnboardingReplay(
               scroller.removeEventListener("wheel", onUserInput);
               scroller.removeEventListener("pointerdown", onUserInput);
             };
+            const doc = scroller.ownerDocument;
             stopScrollerResize = observeElementResize(scroller, () => {
-              if (!cancelled && !userScrolled) {
-                requestAnimationFrame(() => focusNewMessage(false));
+              if (cancelled || userScrolled) return;
+              if (isPageHidden(doc)) {
+                pendingFocus = true;
+                return;
+              }
+              if (!focusFrame) {
+                focusFrame = requestAnimationFrame(() => {
+                  focusFrame = 0;
+                  if (!cancelled && !userScrolled && !isPageHidden(doc)) focusNewMessage(false);
+                });
               }
             });
+            stopFocusVisibility = onPageVisibilityChange((hidden) => {
+              if (cancelled || userScrolled) return;
+              if (hidden) {
+                if (focusFrame) {
+                  cancelAnimationFrame(focusFrame);
+                  focusFrame = 0;
+                  pendingFocus = true;
+                }
+                return;
+              }
+              if (!pendingFocus) return;
+              pendingFocus = false;
+              focusNewMessage(false);
+            }, doc);
             timers.push(setTimeout(detachScrollLock, 2500));
           }
           return true;
