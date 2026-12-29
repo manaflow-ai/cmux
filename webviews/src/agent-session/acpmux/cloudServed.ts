@@ -63,38 +63,43 @@ export function readCloudServed(reply: unknown): CloudServed | undefined {
       reasons?: unknown;
     };
   if (!families || typeof families !== "object" || !Array.isArray(runnableFamilies)) return undefined;
-  const runnable = runnableFamilies.filter((family): family is string => typeof family === "string");
-  const decided = runnable.flatMap((family) => {
+  const runnable: string[] = [];
+  const familyMap: Partial<Record<string, boolean>> = {};
+  let decidedCount = 0;
+  const reasonMap: Partial<Record<string, CloudConnectionReason>> = {};
+  let reasonCount = 0;
+  const hasReasons = Boolean(reasons && typeof reasons === "object");
+  for (const family of runnableFamilies) {
+    if (typeof family !== "string") continue;
+    runnable.push(family);
     const value = Object.getOwnPropertyDescriptor(families, family)?.value;
-    return typeof value === "boolean" ? [[family, value] as const] : [];
-  });
-  const exact = Array.isArray(servedHarnesses)
-    ? servedHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  const unavailable = Array.isArray(unavailableEndpointHarnesses)
-    ? unavailableEndpointHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  const pending = Array.isArray(pendingHarnesses)
-    ? pendingHarnesses.filter((id): id is string => typeof id === "string" && id.length > 0)
-    : [];
-  if (!decided.length && !exact.length && !pending.length && !unavailable.length) return undefined;
-  const locked =
-    reasons && typeof reasons === "object"
-      ? decided.flatMap(([family, ready]) => {
-          const value: unknown = Object.getOwnPropertyDescriptor(reasons, family)?.value;
-          return !ready && (value === "none" || value === "signedOut" || value === "off" || value === "cloudOff")
-            ? [[family, value] as const]
-            : [];
-        })
-      : [];
-  return {
-    runnableFamilies: runnable,
-    ...(exact.length ? { servedHarnesses: exact } : {}),
-    ...(pending.length ? { pendingHarnesses: pending } : {}),
-    ...(unavailable.length ? { unavailableEndpointHarnesses: unavailable } : {}),
-    families: Object.fromEntries(decided),
-    ...(locked.length ? { reasons: Object.fromEntries(locked) } : {}),
+    if (typeof value !== "boolean") continue;
+    familyMap[family] = value;
+    decidedCount += 1;
+    if (!value && hasReasons) {
+      const reason: unknown = Object.getOwnPropertyDescriptor(reasons, family)?.value;
+      if (reason === "none" || reason === "signedOut" || reason === "off" || reason === "cloudOff") {
+        reasonMap[family] = reason;
+        reasonCount += 1;
+      }
+    }
+  }
+  const readNonEmpty = (raw: unknown): string[] => {
+    const out: string[] = [];
+    if (!Array.isArray(raw)) return out;
+    for (const id of raw) if (typeof id === "string" && id.length > 0) out.push(id);
+    return out;
   };
+  const exact = readNonEmpty(servedHarnesses);
+  const unavailable = readNonEmpty(unavailableEndpointHarnesses);
+  const pending = readNonEmpty(pendingHarnesses);
+  if (!decidedCount && !exact.length && !pending.length && !unavailable.length) return undefined;
+  const result: CloudServed = { runnableFamilies: runnable, families: familyMap };
+  if (exact.length) result.servedHarnesses = exact;
+  if (pending.length) result.pendingHarnesses = pending;
+  if (unavailable.length) result.unavailableEndpointHarnesses = unavailable;
+  if (reasonCount) result.reasons = reasonMap;
+  return result;
 }
 
 /** Apply the returned family only if the composer is still on the same unsent pick. */

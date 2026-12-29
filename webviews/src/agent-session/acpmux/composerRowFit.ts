@@ -394,13 +394,17 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     let frame = 0;
     let chipsDirty = false;
     let lastWidth = element.clientWidth;
+    let sawPositiveWidth = lastWidth > 0;
     const fit = () => {
       frame = 0;
+      const clientWidth = element.clientWidth;
+      if (clientWidth <= 0 && sawPositiveWidth) return;
       if (chipsDirty) {
         chipsDirty = false;
         watchChips();
       }
-      lastWidth = element.clientWidth;
+      lastWidth = clientWidth;
+      if (clientWidth > 0) sawPositiveWidth = true;
       const { step, width } = rowStepWithWidth(element);
       show(element, step, width);
     };
@@ -411,20 +415,31 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
-    // Run synchronously pre-paint when the row's own width changes (pane split/close/resize) so
-    // frame N paints already fitted instead of snapping a frame later; chip-only resizes at the
-    // same width still coalesce via rAF so descendant form changes never trigger a ResizeObserver loop.
-    const onResize = () => {
-      const width = element.clientWidth;
-      if (width !== lastWidth) {
+    // Phase 1 reads layout cleanly; Phase 2 writes attributes pre-paint when the row's own width
+    // changes (pane split/close/resize) so frame N paints already fitted without dirtying sibling
+    // observers; chip-only resizes at the same width coalesce via rAF.
+    const onResize = (): (() => void) | undefined => {
+      const clientWidth = element.clientWidth;
+      if (clientWidth <= 0 && sawPositiveWidth) return undefined;
+      if (clientWidth !== lastWidth) {
         if (frame) {
           cancelAnimationFrame(frame);
           frame = 0;
         }
-        fit();
-        return;
+        const nextWatched = chipsDirty ? readWatchedChips() : undefined;
+        const { step, width } = rowStepWithWidth(element);
+        return () => {
+          if (!element.isConnected) return;
+          if (nextWatched) {
+            chipsDirty = false;
+            syncWatchedChips(nextWatched);
+          }
+          lastWidth = clientWidth;
+          if (clientWidth > 0) sawPositiveWidth = true;
+          show(element, step, width);
+        };
       }
-      schedule();
+      return schedule;
     };
     fit();
     // The row's own width (the pane), and a chip's (a new model or mode name, a chip that comes or goes).
@@ -438,11 +453,9 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
-    const watchChips = () => {
-      const now = new Set<Element>([
-        ...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"),
-        ...items(element),
-      ]);
+    const readWatchedChips = () =>
+      new Set<Element>([...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"), ...items(element)]);
+    const syncWatchedChips = (now: Set<Element>) => {
       for (const old of watched)
         if (!now.has(old)) {
           resize.unobserve(old);
@@ -454,6 +467,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
           watched.add(item);
         }
     };
+    const watchChips = () => syncWatchedChips(readWatchedChips());
     watchChips();
     const mutation = new MutationObserver(() => {
       chipsDirty = true;
@@ -497,9 +511,13 @@ export function useRowWrap(
     if (!element || !host) return;
     let frame = 0;
     let lastHostWidth = host.clientWidth;
+    let sawPositiveHostWidth = lastHostWidth > 0;
     const fit = () => {
       frame = 0;
-      lastHostWidth = host.clientWidth;
+      const hostWidth = host.clientWidth;
+      if (hostWidth <= 0 && sawPositiveHostWidth) return;
+      lastHostWidth = hostWidth;
+      if (hostWidth > 0) sawPositiveHostWidth = true;
       const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
       if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
     };
@@ -512,19 +530,26 @@ export function useRowWrap(
     };
     fit();
     // When hosted inside `.nt-screen` (whose border-box is locked to the pane viewport and never
-    // changes height when `host` toggles `data-row-wrap`), observe the screen directly and run `fit`
-    // synchronously pre-paint on width changes. Toggling `data-row-wrap` on `host` then settles in
-    // the same frame without triggering a ResizeObserver loop on `host`.
+    // changes height when `host` toggles `data-row-wrap`), observe the screen directly: Phase 1
+    // measures room/least width, Phase 2 toggles `data-row-wrap` pre-paint without dirtying siblings.
     const boundary = host.closest<HTMLElement>(".nt-screen");
     let stopResize: () => void;
     if (boundary) {
       const stopBoundary = observeElementResize(boundary, () => {
-        if (host.clientWidth !== lastHostWidth) {
+        const hostWidth = host.clientWidth;
+        if (hostWidth <= 0 && sawPositiveHostWidth) return;
+        if (hostWidth !== lastHostWidth) {
           if (frame) {
             cancelAnimationFrame(frame);
             frame = 0;
           }
-          fit();
+          const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
+          return () => {
+            if (!host.isConnected) return;
+            lastHostWidth = hostWidth;
+            if (hostWidth > 0) sawPositiveHostWidth = true;
+            if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
+          };
         }
       });
       const stopElement = observeElementResize(element, schedule);

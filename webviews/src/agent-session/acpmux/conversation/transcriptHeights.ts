@@ -38,14 +38,18 @@ function load(): Map<string, Entry> {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
     const stored = raw ? (JSON.parse(raw) as Stored[]) : [];
-    for (const chat of Array.isArray(stored) ? stored : []) {
-      if (typeof chat?.sessionId !== "string" || !Array.isArray(chat.ids) || !Array.isArray(chat.tops)) continue;
-      const tops = new Map<string, number>();
-      chat.ids.forEach((id, index) => {
-        const top = chat.tops[index];
-        if (typeof id === "string" && typeof top === "number" && Number.isFinite(top)) tops.set(id, top);
-      });
-      chats.set(chat.sessionId, { width: chat.width, tops });
+    if (Array.isArray(stored)) {
+      for (let c = 0; c < stored.length; c += 1) {
+        const chat = stored[c];
+        if (typeof chat?.sessionId !== "string" || !Array.isArray(chat.ids) || !Array.isArray(chat.tops)) continue;
+        const tops = new Map<string, number>();
+        for (let i = 0; i < chat.ids.length; i += 1) {
+          const id = chat.ids[i];
+          const top = chat.tops[i];
+          if (typeof id === "string" && typeof top === "number" && Number.isFinite(top)) tops.set(id, top);
+        }
+        chats.set(chat.sessionId, { width: chat.width, tops });
+      }
     }
   } catch {
     // A stored value from another build that does not parse is dropped; it is only a cache.
@@ -56,12 +60,16 @@ function load(): Map<string, Entry> {
 function save() {
   const store = storage();
   if (!store || !chats) return;
-  const out: Stored[] = [...chats].map(([sessionId, { width, tops }]) => ({
-    sessionId,
-    width,
-    ids: [...tops.keys()],
-    tops: [...tops.values()].map((top) => Math.round(top)),
-  }));
+  const out: Stored[] = [];
+  for (const [sessionId, { width, tops }] of chats) {
+    const ids: string[] = [];
+    const rounded: number[] = [];
+    for (const [id, top] of tops) {
+      ids.push(id);
+      rounded.push(Math.round(top));
+    }
+    out.push({ sessionId, width, ids, tops: rounded });
+  }
   try {
     const raw = JSON.stringify(out);
     if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
@@ -102,8 +110,13 @@ export function keepPromptTops(
     kept.every((prompt) => Math.abs((previous.tops.get(prompt.id) ?? Number.NaN) - prompt.top) < 1)
   )
     return;
+  const nextTops = new Map<string, number>();
+  for (let i = 0; i < kept.length; i += 1) {
+    const prompt = kept[i]!;
+    nextTops.set(prompt.id, prompt.top);
+  }
   all.delete(sessionId);
-  all.set(sessionId, { width, tops: new Map(kept.map((prompt) => [prompt.id, prompt.top])) });
+  all.set(sessionId, { width, tops: nextTops });
   while (all.size > MAX_CHATS) all.delete(all.keys().next().value!);
   save();
 }

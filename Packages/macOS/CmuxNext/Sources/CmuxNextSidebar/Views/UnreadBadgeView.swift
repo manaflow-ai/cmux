@@ -16,6 +16,7 @@ final class UnreadBadgeView: NSView {
     /// item whose unread is a dot, not a count (Home, Lawrence 2026-10-23).
     var notificationDot = false { didSet { if notificationDot != oldValue { needsDisplay = true } } }
     private let label = ChromeLabel(labelWithString: "")
+    private(set) var cachedCountTextWidth: (text: String, font: NSFont, width: CGFloat)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -54,12 +55,23 @@ final class UnreadBadgeView: NSView {
         return max(SidebarStyle.badgeHeight + Metrics.space2, ceil(size.width) + Metrics.space4)
     }
 
+    private func countTextWidth() -> CGFloat {
+        let text = label.stringValue
+        let font = label.font ?? SidebarStyle.badgeFont
+        if let cached = cachedCountTextWidth, cached.text == text, cached.font == font {
+            return cached.width
+        }
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        cachedCountTextWidth = (text, font, width)
+        return width
+    }
+
     /// Width this badge wants at the given height.
     var preferredWidth: CGFloat {
         switch state {
         case .none: 0
         case .dot: SidebarStyle.statusDotSize
-        case .count: max(SidebarStyle.badgeHeight + Metrics.space2, ceil(label.attributedStringValue.size().width) + Metrics.space4)
+        case .count: max(SidebarStyle.badgeHeight + Metrics.space2, countTextWidth() + Metrics.space4)
         }
     }
 

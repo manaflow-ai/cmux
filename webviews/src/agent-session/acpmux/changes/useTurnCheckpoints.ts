@@ -15,7 +15,9 @@ const answered = new Map<string, ReadonlyMap<string, TurnCheckpointLoad>>();
 const ANSWERED_CHATS = 16;
 
 function remember(sessionId: string, rowId: string, load: TurnCheckpointLoad) {
-  const map = new Map(answered.get(sessionId) ?? []).set(rowId, load);
+  const existing = answered.get(sessionId);
+  const map = existing ? new Map(existing) : new Map<string, TurnCheckpointLoad>();
+  map.set(rowId, load);
   answered.delete(sessionId);
   answered.set(sessionId, map);
   while (answered.size > ANSWERED_CHATS) answered.delete(answered.keys().next().value!);
@@ -23,8 +25,14 @@ function remember(sessionId: string, rowId: string, load: TurnCheckpointLoad) {
 
 /// Releases remembered checkpoint diffs for off-chat sessions when a page hides, preserving `keepSessionId`.
 export function trimTurnCheckpointsForHidden(keepSessionId?: string): number {
+  if (answered.size === 0) return 0;
+  if (keepSessionId === undefined) {
+    const evicted = answered.size;
+    answered.clear();
+    return evicted;
+  }
   let evicted = 0;
-  for (const id of Array.from(answered.keys())) {
+  for (const id of answered.keys()) {
     if (id === keepSessionId) continue;
     answered.delete(id);
     evicted += 1;
@@ -44,7 +52,11 @@ export function rememberedCheckpoints(sessionId: string | undefined): ReadonlyMa
 }
 
 function askedOf(sessionId: string | undefined) {
-  return new Map([...rememberedCheckpoints(sessionId)].map(([rowId, load]) => [rowId, load.state]));
+  const remembered = rememberedCheckpoints(sessionId);
+  const out = new Map<string, TurnCheckpointLoad["state"]>();
+  if (remembered.size === 0) return out;
+  for (const [rowId, load] of remembered) out.set(rowId, load.state);
+  return out;
 }
 
 type CheckpointVisit = {

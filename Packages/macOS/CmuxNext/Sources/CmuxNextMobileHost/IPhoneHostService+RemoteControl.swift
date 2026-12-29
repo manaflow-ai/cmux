@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Session Info's Remote Control switch (``AgentPaneRemoteControl``) on the iPhone host's side: it
@@ -9,12 +9,12 @@ import Foundation
 /// shown while this Mac can serve phones (an account signed in, a build that bundles hostd).
 extension IPhoneHostService {
     /// Wires ``remoteControl`` to `auth`'s sign-in and the settings `wire` follows (called by `wire`).
-    func wireRemoteControl(auth: CloudAuth, settings: @escaping @MainActor @Sendable () -> SettingsController?) {
+    func wireRemoteControl(auth: CloudAuth, settings: @escaping @MainActor @Sendable () -> (any MobileHostSettingsAccess)?) {
         let control = remoteControl
         // The person's own change, as Settings > Accounts > iPhone writes it (agent policy `userOnly`).
         control.set = { on in
             guard let settings = settings() else { throw CocoaError(.featureUnsupported) }
-            try await settings.setSetting(at: MobileSettings.allowIPhoneConnectionsPath, to: .bool(on), by: .user)
+            try await settings.setAllowIPhoneConnections(on)
         }
         // The tip's Remote Control is one app-wide switch (no per-chat exposure from the Mac's pages):
         // its rows write the setting above and read the state below.
@@ -22,7 +22,7 @@ extension IPhoneHostService {
         control.state = { [weak self] in
             guard let self, let settings = settings() else { return nil }
             return Self.remoteControlState(signedIn: auth.isSignedIn, servesPhones: servesPhones,
-                                           allowed: settings.snapshot.mobile.allowIPhoneConnections,
+                                           allowed: settings.allowIPhoneConnections,
                                            sessionID: nil, exposureConfigured: sessionExposureConfigured,
                                            exposedSessionIDs: exposedSessionIDs,
                                            blockedSessionIDs: blockedSessionIDs,

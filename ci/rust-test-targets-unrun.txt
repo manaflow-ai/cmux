@@ -137,8 +137,7 @@ cmux-agent-pane-policy:it
 cmux-automations:dst
 cmux-automations:it
 cmux-braid-path:quic_tcp_ttfb_bench
-cmux-browser-host:cdp_driver_fake
-cmux-browser-host:cli
+cmux-browser-host:it
 cmux-build-identity:build_identity
 cmux-chat-index:degenerate_transcripts
 cmux-chief:corpus
@@ -149,8 +148,7 @@ cmux-design-core:tokens
 cmux-egress:seeded_secret
 cmux-feed-core:feed_churn_stress
 cmux-files-host:host
-cmux-history:chat_search_fts_scale
-cmux-history:visits_search_scale
+cmux-history:it_scale
 cmux-holder:session_ended
 cmux-hop-relay:it
 cmux-image-linear:compare
@@ -158,24 +156,16 @@ cmux-kitty-media:throughput
 cmux-live-sync:it
 cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
 cmux-mobile-workspaces-list:it
-cmux-mock-codex:acpmux_records
-cmux-mock-codex:through_bridge
+cmux-mock-codex:it_bridge
 cmux-panic-log:named_frames
 cmux-pool-pod:live_host
 cmux-process:windows_tree
 cmux-projection:overlay_stress
 cmux-remote:direct_wss_e2e
-cmux-remote:first_dial_e2e
 cmux-remote:it
+cmux-remote:it_e2e
 cmux-remote:lane_setup_latency
-cmux-remote:machine_scale_stress_e2e
 cmux-remote:no_dead_view_mux_e2e
-cmux-remote:rc_faults
-cmux-remote:redial_budget_e2e
-cmux-remote:relay_busy_backoff_e2e
-cmux-remote:relay_do_batch_e2e
-cmux-remote:relay_mint_down_e2e
-cmux-remote:relay_registration_renewal_e2e
 cmux-remote:relay_wss_diagnostic
 cmux-remote:switch_duplicate_e2e
 cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux

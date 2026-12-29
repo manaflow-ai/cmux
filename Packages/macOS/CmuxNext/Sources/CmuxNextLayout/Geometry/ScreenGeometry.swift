@@ -87,8 +87,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             var geometry = ScreenGeometry(viewport: viewport, contentWidth: viewport.width, isColumns: false,
                                           stripWidth: viewport.width, stripHeight: viewport.height, uncoveredMaxX: viewport.width,
                                           uncoveredMaxY: viewport.height, clipMaxX: viewport.width, clipMaxY: viewport.height)
-            let result = geometry.layoutTree(root, in: CGRect(origin: .zero, size: viewport), style: style, scale: scale)
-            (geometry.panes, geometry.dividers) = (result.panes, result.dividers)
+            geometry.layoutTreeIntoSelf(root, in: CGRect(origin: .zero, size: viewport), style: style, scale: scale)
             return geometry
         case let .columns(all):
             if style.prototype.model != .off,
@@ -107,10 +106,20 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             )
             let columns = parts.scrolling
             let stripViewport = CGSize(width: placement.stripWidth, height: placement.stripHeight)
-            var strip = ColumnStripGeometry.frames(widths: columns.map(\.width), viewport: stripViewport, gap: gap, outerGap: outerGap,
-                                                   scale: scale, minimumWidths: columns.map(minimum))
+            var widths: [Double] = []
+            var minimumWidths: [CGFloat] = []
+            widths.reserveCapacity(columns.count)
+            minimumWidths.reserveCapacity(columns.count)
+            for column in columns {
+                widths.append(column.width)
+                minimumWidths.append(minimum(column))
+            }
+            var strip = ColumnStripGeometry.frames(widths: widths, viewport: stripViewport, gap: gap, outerGap: outerGap,
+                                                   scale: scale, minimumWidths: minimumWidths)
             if placement.leadingInset > 0 || placement.trailingInset > 0 || placement.stripMinY > 0 {
-                strip.frames = strip.frames.map { $0.offsetBy(dx: placement.leadingInset, dy: placement.stripMinY) }
+                for index in strip.frames.indices {
+                    strip.frames[index] = strip.frames[index].offsetBy(dx: placement.leadingInset, dy: placement.stripMinY)
+                }
                 strip.contentWidth += placement.leadingInset + placement.trailingInset
             }
             var geometry = ScreenGeometry(viewport: viewport, contentWidth: strip.contentWidth, isColumns: true,
@@ -121,6 +130,11 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
                                           clipMinX: placement.clipMinX, clipMaxX: placement.clipMaxX,
                                           clipMinY: placement.clipMinY, clipMaxY: placement.clipMaxY, dock: placement.dock)
             geometry.frameOrientation = style.frameOrientation
+            geometry.columns.reserveCapacity(columns.count + placement.dock.count)
+            geometry.panes.reserveCapacity(all.count)
+            geometry.columnOrder.reserveCapacity(columns.count)
+            geometry.columnEdges.reserveCapacity(columns.count + placement.dock.count)
+            geometry.gapZones.reserveCapacity(columns.count + 1)
             let stripY = placement.stripMinY, stripH = placement.stripHeight
             let edgeHit = style.columnEdgeHitThickness
             let dropWidth = max(gap, style.newColumnDropWidth)
@@ -129,9 +143,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             for (column, frame) in zip(columns, strip.frames) {
                 geometry.columns[column.id] = frame
                 geometry.columnOrder.append(column.id)
-                let result = geometry.layoutContent(of: column, in: frame, style: style, scale: scale)
-                geometry.panes.merge(result.panes) { _, new in new }
-                geometry.dividers.append(contentsOf: result.dividers)
+                geometry.layoutContentIntoSelf(of: column, in: frame, style: style, scale: scale)
                 let gapMid = frame.maxX + gap / 2
                 geometry.columnEdges.append(ColumnEdgeGeometry(
                     column: column.id,
@@ -144,8 +156,11 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             geometry.snapOffsets = ColumnStripGeometry.snapOffsets(frames: strip.frames, contentWidth: strip.contentWidth,
                                                                    viewportWidth: placement.stripWidth, gap: gap, outerGap: outerGap)
             for entry in placement.dock {
-                guard let column = all.first(where: { $0.id == entry.column }) else { continue }
-                geometry.addDock(column, frame: entry, style: style, scale: scale)
+                if let column = parts.dock(entry.dock.edge), column.id == entry.column {
+                    geometry.addDock(column, frame: entry, style: style, scale: scale)
+                } else if let column = all.first(where: { $0.id == entry.column }) {
+                    geometry.addDock(column, frame: entry, style: style, scale: scale)
+                }
             }
             return geometry
         }
@@ -159,12 +174,15 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
     /// resize handle on the inner edge.
     private mutating func addDock(_ column: LayoutColumn, frame entry: DockColumnFrame, style: LayoutStyle, scale: CGFloat) {
         // G5: a docked column holds rows like any column.
-        let result = layoutContent(of: column, in: entry.frame, style: style, scale: scale)
+        let dividerStart = dividers.count
+        layoutContentIntoSelf(of: column, in: entry.frame, style: style, scale: scale)
         columns[column.id] = entry.frame
-        panes.merge(result.panes) { _, new in new }
-        fixedPanes.formUnion(result.panes.keys)
-        dividers.append(contentsOf: result.dividers)
-        fixedSplits.formUnion(result.dividers.map(\.id))
+        if column.hasRows {
+            for row in column.rows { row.root.forEachPane { fixedPanes.insert($0) } }
+        } else {
+            column.root.forEachPane { fixedPanes.insert($0) }
+        }
+        for index in dividerStart..<dividers.count { fixedSplits.insert(dividers[index].id) }
         // The handle is centered on the strip gap beside the dock's inner
         // edge (`DockStripGeometry.place` leaves one `stripGap` there), like
         // every other handle: its line draws in the middle of the space
@@ -210,30 +228,52 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
         return result
     }
 
+    mutating func layoutContentIntoSelf(of column: LayoutColumn, in frame: CGRect, style: LayoutStyle, scale: CGFloat) {
+        guard column.hasRows else {
+            layoutTreeIntoSelf(column.root, in: frame, style: style, scale: scale)
+            return
+        }
+        let rowGap = style.shellIslands ? 0 : style.stripGap
+        let stack = RowStackGeometry.compute(column: column.id, rows: column.rows,
+                                             minimumHeights: column.rows.map { SplitGeometry.minimumSize(of: $0.root, style: style).height },
+                                             in: frame, gap: rowGap, fits: !style.rowsEnabled, scale: scale)
+        rowStacks[column.id] = stack
+        rowEdges.append(contentsOf: stack.edges(lineThickness: style.dividerThickness, hitThickness: style.columnEdgeHitThickness, scale: scale))
+        let dividerStart = dividers.count
+        for (row, placed) in zip(column.rows, stack.rows) {
+            layoutTreeIntoSelf(row.root, in: placed.frame, style: style, scale: scale)
+            row.root.forEachPane { rowColumnOfPane[$0] = column.id }
+        }
+        for index in dividerStart..<dividers.count { rowColumnOfSplit[dividers[index].id] = column.id }
+    }
+
     /// This geometry with each row column's content moved up by its
     /// vertical offset (`offsets`, content points): what the view shows and
     /// hit-tests at those offsets. Column frames and row stacks stay.
     public func shiftingRows(_ offsets: [ColumnID: CGFloat]) -> ScreenGeometry {
-        let live = offsets.filter { $0.value != 0 && rowStacks[$0.key] != nil }
-        guard !live.isEmpty else { return self }
+        guard !rowStacks.isEmpty, !offsets.isEmpty else { return self }
+        var hasLive = false
+        for (key, value) in offsets where value != 0 && rowStacks[key] != nil {
+            hasLive = true
+            break
+        }
+        guard hasLive else { return self }
         var shifted = self
         for (pane, column) in rowColumnOfPane {
-            guard let dy = live[column], let rect = panes[pane] else { continue }
+            guard let dy = offsets[column], dy != 0, rowStacks[column] != nil, let rect = panes[pane] else { continue }
             shifted.panes[pane] = rect.offsetBy(dx: 0, dy: -dy)
         }
-        shifted.dividers = dividers.map { divider in
-            guard let column = rowColumnOfSplit[divider.id], let dy = live[column] else { return divider }
-            var moved = divider
-            moved.frame = divider.frame.offsetBy(dx: 0, dy: -dy)
-            moved.hitFrame = divider.hitFrame.offsetBy(dx: 0, dy: -dy)
-            moved.container = divider.container.offsetBy(dx: 0, dy: -dy)
-            return moved
+        for index in shifted.dividers.indices {
+            let id = shifted.dividers[index].id
+            guard let column = rowColumnOfSplit[id], let dy = offsets[column], dy != 0, rowStacks[column] != nil else { continue }
+            shifted.dividers[index].frame = shifted.dividers[index].frame.offsetBy(dx: 0, dy: -dy)
+            shifted.dividers[index].hitFrame = shifted.dividers[index].hitFrame.offsetBy(dx: 0, dy: -dy)
+            shifted.dividers[index].container = shifted.dividers[index].container.offsetBy(dx: 0, dy: -dy)
         }
-        shifted.rowEdges = rowEdges.map { edge in
-            guard let dy = live[edge.column] else { return edge }
-            var moved = edge
-            moved.hitFrame = edge.hitFrame.offsetBy(dx: 0, dy: -dy)
-            return moved
+        for index in shifted.rowEdges.indices {
+            let column = shifted.rowEdges[index].column
+            guard let dy = offsets[column], dy != 0, rowStacks[column] != nil else { continue }
+            shifted.rowEdges[index].hitFrame = shifted.rowEdges[index].hitFrame.offsetBy(dx: 0, dy: -dy)
         }
         return shifted
     }

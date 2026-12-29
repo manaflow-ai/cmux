@@ -78,7 +78,12 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
         // or a crossfade (opacity, transform) moves nothing after it, so it never stops a glide: the
         // subagent icon row widening while the count rolls still glides the kinds after it.
         const easing = current.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
-        laid.current = glideFrom(current, selector, easing ? undefined : stillDrawnAt(laid.current));
+        const plan = planGlideFrom(current, selector, easing ? undefined : stillDrawnAt(laid.current), true);
+        if (!plan) return;
+        return () => {
+          if (!current.isConnected) return;
+          laid.current = applyGlidePlan(plan);
+        };
       });
     }
     const next = new Set<Element>();
@@ -142,23 +147,58 @@ function glideOffset(part: Element): number {
   return Number.parseFloat(translate) || 0;
 }
 
-/// Puts the parts in their places: each glides from where `first` drew it, unless the row changed
-/// width, motion may not run, or there is no `first`, when each lands at once. Returns where they lie.
-function glideFrom(node: HTMLElement, selector: string, first: Placed | undefined): Placed {
+type GlidePlan = {
+  placed: Placed;
+  cancel: Animation[];
+  animate: { part: HTMLElement; delta: number }[];
+  duration: number;
+  easing: string;
+};
+
+/// Reads the row and its gliding parts in one clean Phase-1 pass (no animation cancels or starts).
+function planGlideFrom(
+  node: HTMLElement,
+  selector: string,
+  first: Placed | undefined,
+  fromObserver = false,
+): GlidePlan | undefined {
   const origin = node.getBoundingClientRect();
+  // Ignore hidden-tab 0x0 collapse once a visible row was measured so tab switches do not glide from 0.
+  if (fromObserver && origin.width <= 0 && origin.height <= 0 && first && first.width > 0) return undefined;
   const duration = cssTimeMs(motionToken(node, "--agent-motion-move")) ?? 180;
   const moves =
     first !== undefined && Math.abs(origin.width - first.width) < 0.5 && duration > 0 && motionAllowed(node);
   const easing = motionToken(node, "--agent-ease-out") || "ease-out";
   const at = new Map<Element, number>();
+  const cancel: Animation[] = [];
+  const animate: { part: HTMLElement; delta: number }[] = [];
   for (const part of node.querySelectorAll<HTMLElement>(selector)) {
-    for (const glide of part.getAnimations()) if (glide.id === GLIDE) glide.cancel();
-    const left = part.getBoundingClientRect().left - origin.left;
+    const existing = part.getAnimations().filter((animation) => animation.id === GLIDE);
+    for (const glide of existing) cancel.push(glide);
+    const offset = existing.length > 0 ? glideOffset(part) : 0;
+    const left = part.getBoundingClientRect().left - origin.left - offset;
     at.set(part, left);
     const from = moves ? first.at.get(part) : undefined;
     if (from === undefined || Math.abs(from - left) < 0.5) continue;
-    const glide = part.animate([{ translate: `${from - left}px 0` }, { translate: "0 0" }], { duration, easing });
+    animate.push({ part, delta: from - left });
+  }
+  return { placed: { width: origin.width, at }, cancel, animate, duration, easing };
+}
+
+function applyGlidePlan(plan: GlidePlan): Placed {
+  for (const glide of plan.cancel) glide.cancel();
+  for (const { part, delta } of plan.animate) {
+    const glide = part.animate([{ translate: `${delta}px 0` }, { translate: "0 0" }], {
+      duration: plan.duration,
+      easing: plan.easing,
+    });
     glide.id = GLIDE;
   }
-  return { width: origin.width, at };
+  return plan.placed;
+}
+
+/// Puts the parts in their places: each glides from where `first` drew it, unless the row changed
+/// width, motion may not run, or there is no `first`, when each lands at once. Returns where they lie.
+function glideFrom(node: HTMLElement, selector: string, first: Placed | undefined): Placed {
+  return applyGlidePlan(planGlideFrom(node, selector, first, false)!);
 }

@@ -18,12 +18,15 @@ fn kept(filter: &RowFilter) -> Vec<String> {
 #[test]
 fn projected_listings_only_refresh_usage_when_they_show_it() {
     let plain = vec!["sessionId".to_owned(), "name".to_owned(), "status".to_owned()];
-    assert!(!shows_usage(false, true, Some(&plain)));
-    assert!(!shows_usage(true, false, Some(&plain)));
-    assert!(shows_usage(false, false, Some(&["usageStats.cost".to_owned()])));
-    assert!(shows_usage(false, true, None));
-    assert!(shows_usage(true, false, None));
-    assert!(!shows_usage(false, false, None));
+    assert!(!shows_usage(false, true, false, Some(&plain)));
+    assert!(!shows_usage(true, false, false, Some(&plain)));
+    assert!(shows_usage(false, false, false, Some(&["usageStats.cost".to_owned()])));
+    assert!(shows_usage(false, true, false, None));
+    assert!(shows_usage(true, false, false, None));
+    assert!(!shows_usage(false, false, false, None));
+    // `--count` discards row bodies and skips usage reads even with `--json`.
+    assert!(!shows_usage(false, true, true, None));
+    assert!(!shows_usage(true, true, true, None));
 }
 
 #[test]

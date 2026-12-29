@@ -48,14 +48,20 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         // Every start goes through `acpmux(exe, home)`, which calls `apply`.
         ("deny_tests/windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
         // A disposable-account run swaps in a relocated build; the next line calls `apply`.
-        ("person_allow.rs", "Command::new(machine_consent_home::binary(daemon_env::bin()))"),
+        (
+            "stand_in_keep_tests/person_allow.rs",
+            "Command::new(machine_consent_home::binary(daemon_env::bin()))",
+        ),
         // The same swap; `cli` clears the environment and sets `daemon_env::vars`.
-        ("machine_join.rs", "Command::new(machine_consent_home::binary(daemon_env::bin()))"),
+        (
+            "deny_keep_tests/machine_join.rs",
+            "Command::new(machine_consent_home::binary(daemon_env::bin()))",
+        ),
         // Sandbox helpers, not daemons: the keeper child gets `env_clear()` and a fixed PATH;
         // init and the canary inherit this process's hermetic environment (`HERMETIC`).
-        ("linux_sandbox_keeper.rs", "Command::new(daemon_env::bin())"),
+        ("deny_keep_tests/linux_sandbox_keeper.rs", "Command::new(daemon_env::bin())"),
         ("deny_tests/linux_sandbox_init.rs", "Command::new(daemon_env::bin())"),
-        ("remote_sandbox_linux.rs", "PathBuf::from(daemon_env::bin())"),
+        ("stand_in_keep_tests/remote_sandbox_linux.rs", "PathBuf::from(daemon_env::bin())"),
         // The binary `Daemon::start` runs after `apply`, and the copy of it a test replaces.
         ("durable_agents.rs", "let exe = daemon_env::bin().to_path_buf();"),
         ("deny_tests/antigravity_steer_restart.rs", "let exe = daemon_env::bin().to_path_buf();"),
@@ -63,7 +69,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ("durable_agents/streaming_restart_gap.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         // The copy a restart's check runs at the installed path; it starts with `command_at`,
         // which calls `apply`.
-        ("daemon_handoff.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
+        ("deny_keep_tests/daemon_handoff.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         // The god-chat bench's default binary; the next line starts it with `command_at`,
         // which calls `apply`.
         ("god_daemon.rs", ".unwrap_or_else(|| daemon_env::bin().to_path_buf());"),
@@ -79,7 +85,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ),
         // The session tail's default binary, or a base build for a before/after; it starts
         // only through `command_at` (`Fixture::command`), which calls `apply`.
-        ("session_tail_orphan.rs", "let tail_bin = daemon_env::bin();"),
+        ("deny_keep_tests/session_tail_orphan.rs", "let tail_bin = daemon_env::bin();"),
         // Compares an agent's ACPMUX_BIN with the binary; starts nothing.
         ("stand_in_tests/caller_declared_cli.rs", "canonical(daemon_env::bin())"),
     ];

@@ -9,7 +9,7 @@
 //!    page send it.
 //! 3. A token is mandatory and compared in constant time.
 //!
-//! Pure: no I/O, no allocation on the accept path beyond normalization.
+//! Pure: no I/O, no allocation on the accept path.
 //! [`frontend_proof`] holds the Mac app's install-key proof (P8 slice 3b-2).
 
 pub mod frontend_proof;
@@ -161,32 +161,35 @@ impl ListenerPolicy {
 
     fn host_allowed(&self, value: &str) -> bool {
         let Some(name) = host_without_port(value.trim()) else { return false };
-        let name = normalize_host_name(name);
-        is_loopback_name(&name)
-            || self.extra_hosts.contains(&name)
-            || (self.address_literal_hosts && name.parse::<std::net::IpAddr>().is_ok())
+        let bare = strip_host_decorators(name);
+        is_loopback_name_ci(bare)
+            || self.extra_hosts.iter().any(|h| h.eq_ignore_ascii_case(bare))
+            || (self.address_literal_hosts && bare.parse::<std::net::IpAddr>().is_ok())
     }
 
     fn origin_allowed(&self, value: &str) -> Result<(), Refusal> {
         if value.trim().eq_ignore_ascii_case("null") {
             return Err(Refusal::NullOrigin);
         }
-        let Some(origin) = parse_origin(value) else { return Err(Refusal::ForeignOrigin) };
-        if self.extra_origins.contains(&origin) {
-            return Ok(());
-        }
-        let Some(rest) = origin.strip_prefix("http://") else {
+        let Some(parts) = parse_origin_parts(value) else {
             return Err(Refusal::ForeignOrigin);
         };
-        // `parse_origin` already validated `rest`.
-        let (name, port) = match split_host_port(rest) {
-            Some(parts) => parts,
-            None => return Err(Refusal::ForeignOrigin),
-        };
-        let port = port.unwrap_or(80);
-        let name = normalize_host_name(name);
-        let own_name = is_loopback_name(&name) || self.extra_hosts.contains(&name);
-        if own_name && port == self.port { Ok(()) } else { Err(Refusal::ForeignOrigin) }
+        if !self.extra_origins.is_empty()
+            && self.extra_origins.iter().any(|allowed| parts.matches_normalized(allowed))
+        {
+            return Ok(());
+        }
+        if !parts.scheme.eq_ignore_ascii_case("http") || parts.host.is_empty() {
+            return Err(Refusal::ForeignOrigin);
+        }
+        let port = parts.explicit_port.unwrap_or(80);
+        if port != self.port {
+            return Err(Refusal::ForeignOrigin);
+        }
+        let bare = strip_host_decorators(parts.host);
+        let own_name = is_loopback_name_ci(bare)
+            || self.extra_hosts.iter().any(|h| h.eq_ignore_ascii_case(bare));
+        if own_name { Ok(()) } else { Err(Refusal::ForeignOrigin) }
     }
 }
 
@@ -226,24 +229,100 @@ pub fn query_token(query: &str) -> Option<&str> {
     query.split('&').find_map(|item| item.strip_prefix("token=")).filter(|token| !token.is_empty())
 }
 
-fn is_loopback_name(name: &str) -> bool {
-    matches!(name, "localhost" | "127.0.0.1" | "::1")
+#[inline]
+fn is_loopback_name_ci(name: &str) -> bool {
+    name == "127.0.0.1" || name == "::1" || name.eq_ignore_ascii_case("localhost")
+}
+
+#[inline]
+fn strip_host_decorators(name: &str) -> &str {
+    let name = name.trim().trim_end_matches('.');
+    name.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(name)
 }
 
 /// Lowercase, without a trailing dot and without IPv6 brackets.
 fn normalize_host_name(name: &str) -> String {
-    let name = name.trim().trim_end_matches('.');
-    let name = name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(name);
-    name.to_ascii_lowercase()
+    strip_host_decorators(name).to_ascii_lowercase()
 }
 
-/// The normalized form of an origin `scheme://host[:port]`: lowercase, no
-/// trailing slash, no default port (80 for http and ws, 443 for https and
-/// wss), IPv6 in brackets. None for `null`, a missing scheme, a path,
-/// userinfo or a bad port. `file://` (no host) is kept as is; the policy
-/// never accepts it unless a listener adds it.
-pub fn parse_origin(origin: &str) -> Option<String> {
-    let origin = origin.trim().to_ascii_lowercase();
+struct OriginParts<'a> {
+    scheme: &'a str,
+    host: &'a str,
+    explicit_port: Option<u16>,
+}
+
+impl OriginParts<'_> {
+    /// Zero-alloc comparison against an origin already normalized by [`parse_origin`].
+    #[inline]
+    fn matches_normalized(&self, normalized: &str) -> bool {
+        let Some((a_scheme, rest)) = normalized.split_once("://") else {
+            return false;
+        };
+        if !self.scheme.eq_ignore_ascii_case(a_scheme) {
+            return false;
+        }
+        if self.host.is_empty() {
+            return rest.is_empty();
+        }
+        match self.explicit_port {
+            Some(port) => {
+                let Some(a_host) = rest.get(..self.host.len()) else {
+                    return false;
+                };
+                if !self.host.eq_ignore_ascii_case(a_host) {
+                    return false;
+                }
+                let Some(port_str) = rest.get(self.host.len()..).and_then(|s| s.strip_prefix(':'))
+                else {
+                    return false;
+                };
+                let mut buf = [0u8; 5];
+                let port_bytes = format_u16_stack(port, &mut buf);
+                port_str.as_bytes() == port_bytes
+            }
+            None => self.host.eq_ignore_ascii_case(rest),
+        }
+    }
+}
+
+#[inline]
+fn format_u16_stack(mut value: u16, buf: &mut [u8; 5]) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        let digit = u8::try_from(value.wrapping_rem(10)).unwrap_or(0);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(digit);
+        }
+        value = value.wrapping_div(10);
+        if value == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).unwrap_or(b"0")
+}
+
+#[inline]
+fn push_ascii_lowercased(out: &mut String, s: &str) {
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_uppercase() {
+            if let Some(chunk) = s.get(start..idx) {
+                out.push_str(chunk);
+            }
+            out.push(b.to_ascii_lowercase() as char);
+            start = idx.saturating_add(1);
+        }
+    }
+    if let Some(tail) = s.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+#[inline]
+fn parse_origin_parts(origin: &str) -> Option<OriginParts<'_>> {
+    let origin = origin.trim();
     let (scheme, rest) = origin.split_once("://")?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     if scheme.is_empty()
@@ -252,37 +331,76 @@ pub fn parse_origin(origin: &str) -> Option<String> {
         return None;
     }
     if rest.is_empty() {
-        return (scheme == "file").then(|| "file://".to_owned());
+        return scheme.eq_ignore_ascii_case("file").then_some(OriginParts {
+            scheme,
+            host: "",
+            explicit_port: None,
+        });
     }
     let (name, port) = split_host_port(rest)?;
     let name = name.trim_end_matches('.');
     if name.is_empty() {
         return None;
     }
-    let default = match scheme {
-        "http" | "ws" => Some(80),
-        "https" | "wss" => Some(443),
-        _ => None,
+    let default = if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("ws") {
+        Some(80)
+    } else if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss") {
+        Some(443)
+    } else {
+        None
     };
-    Some(match port {
-        Some(port) if Some(port) != default => format!("{scheme}://{name}:{port}"),
-        _ => format!("{scheme}://{name}"),
-    })
+    let explicit_port = port.filter(|&p| Some(p) != default);
+    Some(OriginParts { scheme, host: name, explicit_port })
+}
+
+/// The normalized form of an origin `scheme://host[:port]`: lowercase, no
+/// trailing slash, no default port (80 for http and ws, 443 for https and
+/// wss), IPv6 in brackets. None for `null`, a missing scheme, a path,
+/// userinfo or a bad port. `file://` (no host) is kept as is; the policy
+/// never accepts it unless a listener adds it.
+pub fn parse_origin(origin: &str) -> Option<String> {
+    let parts = parse_origin_parts(origin)?;
+    if parts.host.is_empty() {
+        return Some("file://".to_owned());
+    }
+    let mut port_buf = [0u8; 5];
+    let port_str = parts
+        .explicit_port
+        .and_then(|p| std::str::from_utf8(format_u16_stack(p, &mut port_buf)).ok());
+    let extra_port = port_str.map_or(0, |s| s.len().saturating_add(1));
+    let mut out = String::with_capacity(
+        parts
+            .scheme
+            .len()
+            .saturating_add(3)
+            .saturating_add(parts.host.len())
+            .saturating_add(extra_port),
+    );
+    push_ascii_lowercased(&mut out, parts.scheme);
+    out.push_str("://");
+    push_ascii_lowercased(&mut out, parts.host);
+    if let Some(p) = port_str {
+        out.push(':');
+        out.push_str(p);
+    }
+    Some(out)
 }
 
 /// The host part of a `Host` value (`name`, `name:port`, `[v6]`, `[v6]:port`).
 /// None when the value is malformed.
+#[inline]
 fn host_without_port(value: &str) -> Option<&str> {
     split_host_port(value).map(|(name, _)| name)
 }
 
 fn split_host_port(value: &str) -> Option<(&str, Option<u16>)> {
-    if value.is_empty() || value.contains(['/', '@', ' ', '\t']) {
+    if value.is_empty() || value.as_bytes().iter().any(|&b| matches!(b, b'/' | b'@' | b' ' | b'\t'))
+    {
         return None;
     }
     if let Some(rest) = value.strip_prefix('[') {
         let (address, after) = rest.split_once(']')?;
-        let name = &value[..address.len() + 2];
+        let name = value.get(..address.len().saturating_add(2))?;
         return match after {
             "" => Some((name, None)),
             port => Some((name, Some(port.strip_prefix(':')?.parse().ok()?))),
@@ -290,7 +408,7 @@ fn split_host_port(value: &str) -> Option<(&str, Option<u16>)> {
     }
     match value.rsplit_once(':') {
         // A bare IPv6 address without brackets is not a valid Host value.
-        Some((name, _)) if name.contains(':') => None,
+        Some((name, _)) if name.as_bytes().contains(&b':') => None,
         Some((name, port)) => Some((name, Some(port.parse().ok()?))),
         None => Some((value, None)),
     }

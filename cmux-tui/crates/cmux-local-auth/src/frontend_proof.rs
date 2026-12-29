@@ -20,6 +20,46 @@ pub const CONTEXT: &[u8] = b"cmux-frontend-hello-v1";
 /// Longest install id the daemon accepts.
 pub const MAX_INSTALL_ID_LEN: usize = 128;
 
+/// 256-entry lowercase hex pair lookup table (zero unsafe, zero UTF-8 recheck).
+const HEX_PAIRS: [&str; 256] = [
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "0b", "0c", "0d", "0e", "0f",
+    "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1a", "1b", "1c", "1d", "1e", "1f",
+    "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "2a", "2b", "2c", "2d", "2e", "2f",
+    "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "3a", "3b", "3c", "3d", "3e", "3f",
+    "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "4a", "4b", "4c", "4d", "4e", "4f",
+    "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "5a", "5b", "5c", "5d", "5e", "5f",
+    "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "6a", "6b", "6c", "6d", "6e", "6f",
+    "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "7a", "7b", "7c", "7d", "7e", "7f",
+    "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "8a", "8b", "8c", "8d", "8e", "8f",
+    "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "9a", "9b", "9c", "9d", "9e", "9f",
+    "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "aa", "ab", "ac", "ad", "ae", "af",
+    "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "ba", "bb", "bc", "bd", "be", "bf",
+    "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "ca", "cb", "cc", "cd", "ce", "cf",
+    "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "da", "db", "dc", "dd", "de", "df",
+    "e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "ea", "eb", "ec", "ed", "ee", "ef",
+    "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "fa", "fb", "fc", "fd", "fe", "ff",
+];
+
+/// 256-entry hex nibble decode lookup table (`0..=15` valid, `0xff` invalid).
+const HEX_DECODE: [u8; 256] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
 /// HMAC-SHA256 of `message` under `key` (RFC 2104, RustCrypto `hmac`).
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     // crash-allow: HMAC (RFC 2104) accepts a key of any length; new_from_slice never fails.
@@ -38,20 +78,24 @@ pub fn valid_install_id(install_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// The bytes the proof covers.
-fn proof_message(install_id: &str, nonce: &[u8; NONCE_LEN]) -> Vec<u8> {
-    let mut message = Vec::with_capacity(CONTEXT.len() + install_id.len() + NONCE_LEN + 2);
-    message.extend_from_slice(CONTEXT);
-    message.push(0);
-    message.extend_from_slice(install_id.as_bytes());
-    message.push(0);
-    message.extend_from_slice(nonce);
-    message
+/// Streaming HMAC-SHA256 fed directly with `CONTEXT || 0 || install_id || 0 || nonce`
+/// without allocating an intermediate message buffer.
+#[inline]
+fn init_proof_mac(key: &[u8], install_id: &str, nonce: &[u8; NONCE_LEN]) -> Hmac<Sha256> {
+    // crash-allow: HMAC (RFC 2104) accepts a key of any length; new_from_slice never fails.
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(CONTEXT);
+    mac.update(&[0]);
+    mac.update(install_id.as_bytes());
+    mac.update(&[0]);
+    mac.update(nonce);
+    mac
 }
 
 /// The proof the app sends, as lowercase hex.
 pub fn hello_proof(key: &[u8], install_id: &str, nonce: &[u8; NONCE_LEN]) -> String {
-    hex(&hmac_sha256(key, &proof_message(install_id, nonce)))
+    let digest: [u8; 32] = init_proof_mac(key, install_id, nonce).finalize().into_bytes().into();
+    hex(&digest)
 }
 
 /// Checks `proof` (hex) in constant time. A malformed proof, a wrong key, a
@@ -66,19 +110,16 @@ pub fn verify_hello_proof(
         return false;
     }
     let Some(provided) = unhex::<32>(proof) else { return false };
-    // crash-allow: HMAC (RFC 2104) accepts a key of any length; new_from_slice never fails.
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(&proof_message(install_id, nonce));
-    mac.verify_slice(&provided).is_ok()
+    init_proof_mac(key, install_id, nonce).verify_slice(&provided).is_ok()
 }
 
 /// Lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(DIGITS[usize::from(byte >> 4)] as char);
-        out.push(DIGITS[usize::from(byte & 0x0f)] as char);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        if let Some(&pair) = HEX_PAIRS.get(usize::from(byte)) {
+            out.push_str(pair);
+        }
     }
     out
 }
@@ -86,23 +127,20 @@ pub fn hex(bytes: &[u8]) -> String {
 /// Exactly `N` bytes of lowercase or uppercase hex, else `None`.
 pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let bytes = text.as_bytes();
-    if bytes.len() != N * 2 {
+    if bytes.len() != N.saturating_mul(2) {
         return None;
     }
     let mut out = [0u8; N];
     for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+        let [b0, b1] = *pair else { return None };
+        let hi = HEX_DECODE.get(usize::from(b0)).copied().unwrap_or(0xff);
+        let lo = HEX_DECODE.get(usize::from(b1)).copied().unwrap_or(0xff);
+        if (hi | lo) >= 16 {
+            return None;
+        }
+        *slot = (hi << 4) | lo;
     }
     Some(out)
-}
-
-fn nibble(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        b'A'..=b'F' => Some(digit - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

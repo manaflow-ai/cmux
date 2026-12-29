@@ -180,7 +180,10 @@ export class Stabilizer {
     inside: Set<Place>,
   ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(source)) out[field] = this.read(value, place, field, depth + 1, inside);
+    for (const field in source) {
+      if (!Object.prototype.hasOwnProperty.call(source, field) || field === "__proto__") continue;
+      out[field] = this.read(source[field], place, field, depth + 1, inside);
+    }
     return out;
   }
 
@@ -198,8 +201,17 @@ function rowPlace(item: unknown, index: number): string | number {
 }
 
 function sameFields(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  const keys = Object.keys(b);
-  return keys.length === Object.keys(a).length && keys.every((key) => key in a && Object.is(a[key], b[key]));
+  let countB = 0;
+  for (const key in b) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
+    countB += 1;
+    if (!Object.prototype.hasOwnProperty.call(a, key) || !Object.is(a[key], b[key])) return false;
+  }
+  let countA = 0;
+  for (const key in a) {
+    if (Object.prototype.hasOwnProperty.call(a, key)) countA += 1;
+  }
+  return countA === countB;
 }
 
 /// `props` as a memoized component should get them: the same values while they are the same (see
@@ -225,19 +237,32 @@ export function useStableProps<P extends object>(
 ): P {
   const [holder] = useState(createStabilizerHolder);
   const stabilizer = holder.forOwner(owner);
-  const root: Record<string, unknown> = { ...(props as Record<string, unknown>) };
+  const source = props as Record<string, unknown>;
   const results: Record<string, unknown[]> = {};
-  for (const [name, calls] of Object.entries(eager ?? {}) as [string, unknown[][] | undefined][]) {
-    const fn = root[name];
-    if (typeof fn !== "function" || !calls) continue;
-    results[name] = calls.map((args) => (fn as Fn)(...args));
+  let hasEager = false;
+  if (eager) {
+    const eagerMap = eager as Record<string, readonly unknown[][] | undefined>;
+    for (const name in eagerMap) {
+      if (!Object.prototype.hasOwnProperty.call(eagerMap, name) || name === "__proto__") continue;
+      const calls = eagerMap[name];
+      const fn = source[name];
+      if (typeof fn !== "function" || !calls) continue;
+      const values: unknown[] = [];
+      for (let i = 0; i < calls.length; i += 1) values.push((fn as Fn)(...calls[i]!));
+      results[name] = values;
+      hasEager = true;
+    }
   }
-  const stable = stabilizer.run({ props: root, results });
+  const stable = stabilizer.run({ props: source, results });
+  if (!hasEager) return stable.props as P;
   const out = { ...(stable.props as Record<string, unknown>) };
   const kept = stable.results as Record<string, unknown[]>;
-  for (const [name, calls] of Object.entries(eager ?? {}) as [string, unknown[][] | undefined][]) {
-    if (!(name in kept) || !calls) continue;
-    out[name] = eagerCall(stabilizer, name, calls, kept[name]!);
+  const eagerMap = eager as Record<string, readonly unknown[][] | undefined>;
+  for (const name in eagerMap) {
+    if (!Object.prototype.hasOwnProperty.call(eagerMap, name) || name === "__proto__") continue;
+    const calls = eagerMap[name];
+    if (!Object.prototype.hasOwnProperty.call(kept, name) || !calls) continue;
+    out[name] = eagerCall(stabilizer, name, calls as unknown[][], kept[name]!);
   }
   return out as P;
 }
@@ -286,9 +311,10 @@ function sameRows<R extends object>(before: readonly R[], next: readonly R[]): b
 function sameRow(before: object, next: object): boolean {
   if (before === next) return true;
   if (!isPlainObject(before) || !isPlainObject(next)) return false;
-  const keys = Object.keys(next);
-  if (keys.length !== Object.keys(before).length) return false;
-  for (const key of keys) {
+  let nextCount = 0;
+  for (const key in next) {
+    if (!Object.prototype.hasOwnProperty.call(next, key)) continue;
+    nextCount += 1;
     const a = Object.getOwnPropertyDescriptor(before, key);
     const b = Object.getOwnPropertyDescriptor(next, key);
     if (!a || !b || a.get || b.get || a.set || b.set) return false;
@@ -297,5 +323,9 @@ function sameRow(before: object, next: object): boolean {
     for (let index = 0; index < b.value.length; index += 1)
       if (!Object.is(a.value[index], b.value[index])) return false;
   }
-  return true;
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.prototype.hasOwnProperty.call(before, key)) beforeCount += 1;
+  }
+  return beforeCount === nextCount;
 }

@@ -61,16 +61,20 @@ export function frameStats(timestamps: number[], nominal: number): FrameStats {
   };
 }
 
+function summaryInPlace(values: number[]): { p50_ms: number; p95_ms: number; p99_ms: number; max_ms: number } {
+  if (values.length > 1) values.sort((a, b) => a - b);
+  return {
+    p50_ms: round2(percentile(values, 0.5)),
+    p95_ms: round2(percentile(values, 0.95)),
+    // The tail the under-load harnesses report beside p95 (cmuxterm-hq docs/design/chat-instant-under-load.md, "The bench": "key to frame p50, p95, p99 and max").
+    p99_ms: round2(percentile(values, 0.99)),
+    max_ms: round2(values.length > 0 ? values[values.length - 1]! : 0),
+  };
+}
+
 /** p50/p95/max of `values` (unsorted), rounded. */
 export function summary(values: number[]): { p50_ms: number; p95_ms: number; p99_ms: number; max_ms: number } {
-  const sorted = [...values].sort((a, b) => a - b);
-  return {
-    p50_ms: round2(percentile(sorted, 0.5)),
-    p95_ms: round2(percentile(sorted, 0.95)),
-    // The tail the under-load harnesses report beside p95 (cmuxterm-hq docs/design/chat-instant-under-load.md, "The bench": "key to frame p50, p95, p99 and max").
-    p99_ms: round2(percentile(sorted, 0.99)),
-    max_ms: round2(sorted.at(-1) ?? 0),
-  };
+  return summaryInPlace(values.slice());
 }
 
 /** Pixel extent [top, bottom) of one run of mounted rows. */
@@ -181,17 +185,14 @@ export type TypingSample = {
 /// The display's frame interval as the keys show it: the fastest tenth of `next_frame_ms`, capped at a 60 Hz frame
 /// (under CPU load even the fastest tenth stretches, and a stretched interval would hide dropped frames).
 export function typingFrameInterval(samples: readonly TypingSample[]): number {
-  const intervals = samples.flatMap((sample) =>
-    sample.next_frame_ms !== undefined && sample.next_frame_ms > 1 ? [sample.next_frame_ms] : [],
-  );
-  if (!intervals.length) return 1000 / 60;
-  return Math.min(
-    1000 / 60,
-    percentile(
-      intervals.sort((a, b) => a - b),
-      0.1,
-    ),
-  );
+  const intervals: number[] = [];
+  for (let i = 0; i < samples.length; i += 1) {
+    const next = samples[i]!.next_frame_ms;
+    if (next !== undefined && next > 1) intervals.push(next);
+  }
+  if (intervals.length === 0) return 1000 / 60;
+  if (intervals.length > 1) intervals.sort((a, b) => a - b);
+  return Math.min(1000 / 60, percentile(intervals, 0.1));
 }
 
 /// Frames one key dropped against `nominal`: vsyncs between keydown and the frame drawing it (`frame`), plus those its own frame ran over (`next_frame_ms`).
@@ -261,39 +262,58 @@ const START_TRAIL = 8;
 
 /** Typing latency: keydown time to the next frame and to after it paints. */
 export function typingSummary(samples: TypingSample[]) {
-  const stages = (values: number[]) => ({
-    ...summary(values),
-    p99_ms: round2(
-      percentile(
-        [...values].sort((a, b) => a - b),
-        0.99,
-      ),
-    ),
-  });
   const nominal = typingFrameInterval(samples);
-  const dropped = samples.map((sample) => keyDroppedFrames(sample, nominal));
+  const frames: number[] = [];
+  const paints: number[] = [];
+  const submitted: number[] = [];
+  const submittedFloor: number[] = [];
+  const listener: number[] = [];
+  const work: number[] = [];
+  const beforeInput: number[] = [];
+  const edited: number[] = [];
+  const tick: number[] = [];
+  const ahead: number[] = [];
+  const copies: TypingSample[] = [];
+  let droppedTotal = 0;
+  let keysWithDrops = 0;
+  let maxChars = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i]!;
+    frames.push(sample.frame);
+    paints.push(sample.paint);
+    if (sample.submitted !== undefined) submitted.push(sample.submitted);
+    if (sample.submittedFloor !== undefined) submittedFloor.push(sample.submittedFloor);
+    if (sample.listener !== undefined) listener.push(sample.listener);
+    if (sample.work !== undefined) work.push(sample.work);
+    if (sample.before_input !== undefined) beforeInput.push(sample.before_input);
+    if (sample.edited !== undefined) edited.push(sample.edited);
+    if (sample.tick !== undefined) tick.push(sample.tick);
+    if (sample.ahead !== undefined) ahead.push(sample.ahead);
+    const drops = keyDroppedFrames(sample, nominal);
+    droppedTotal += drops;
+    if (drops > 0) keysWithDrops += 1;
+    const chars = sample.chars ?? 0;
+    if (chars > maxChars) maxChars = chars;
+    copies.push({ ...sample });
+  }
   return {
     keys: samples.length,
-    to_frame: stages(samples.map((sample) => sample.frame)),
-    to_paint: stages(samples.map((sample) => sample.paint)),
-    to_submitted: stages(samples.flatMap((sample) => (sample.submitted === undefined ? [] : [sample.submitted]))),
-    to_submitted_floor: stages(
-      samples.flatMap((sample) => (sample.submittedFloor === undefined ? [] : [sample.submittedFloor])),
-    ),
-    submitted_keys: samples.filter((sample) => sample.submitted !== undefined).length,
-    to_listener: stages(samples.flatMap((sample) => (sample.listener === undefined ? [] : [sample.listener]))),
-    to_work: stages(samples.flatMap((sample) => (sample.work === undefined ? [] : [sample.work]))),
-    to_before_input: stages(
-      samples.flatMap((sample) => (sample.before_input === undefined ? [] : [sample.before_input])),
-    ),
-    to_edited: stages(samples.flatMap((sample) => (sample.edited === undefined ? [] : [sample.edited]))),
-    to_tick: stages(samples.flatMap((sample) => (sample.tick === undefined ? [] : [sample.tick]))),
-    tick_to_callback: stages(samples.flatMap((sample) => (sample.ahead === undefined ? [] : [sample.ahead]))),
+    to_frame: summaryInPlace(frames),
+    to_paint: summaryInPlace(paints),
+    to_submitted: summaryInPlace(submitted),
+    to_submitted_floor: summaryInPlace(submittedFloor),
+    submitted_keys: submitted.length,
+    to_listener: summaryInPlace(listener),
+    to_work: summaryInPlace(work),
+    to_before_input: summaryInPlace(beforeInput),
+    to_edited: summaryInPlace(edited),
+    to_tick: summaryInPlace(tick),
+    tick_to_callback: summaryInPlace(ahead),
     frame_interval_ms: round2(nominal),
-    dropped_frames: dropped.reduce((total, frames) => total + frames, 0),
-    keys_with_drops: dropped.filter((frames) => frames > 0).length,
-    max_chars: samples.reduce((most, sample) => Math.max(most, sample.chars ?? 0), 0),
-    samples: samples.map((sample) => ({ ...sample })),
+    dropped_frames: droppedTotal,
+    keys_with_drops: keysWithDrops,
+    max_chars: maxChars,
+    samples: copies,
   };
 }
 
@@ -459,15 +479,19 @@ export class AcpmuxPerf {
   /** The start state a frame shows (`shown`, any stable text); recorded always, a string compare per change. */
   noteStartState(shown: string, now = performance.now()): void {
     const state = this.startState;
-    if (!state) this.startState = { shown, first: now, final: now, changes: 0, trail: [shown] };
-    else if (state.shown !== shown)
-      this.startState = {
-        shown,
-        first: state.first,
-        final: now,
-        changes: state.changes + 1,
-        trail: [...state.trail, shown].slice(-START_TRAIL),
-      };
+    if (!state) {
+      this.startState = { shown, first: now, final: now, changes: 0, trail: [shown] };
+      return;
+    }
+    if (state.shown === shown) return;
+    state.shown = shown;
+    state.final = now;
+    state.changes += 1;
+    if (state.trail.length < START_TRAIL) state.trail.push(shown);
+    else {
+      for (let i = 1; i < START_TRAIL; i += 1) state.trail[i - 1] = state.trail[i]!;
+      state.trail[START_TRAIL - 1] = shown;
+    }
   }
 
   /** The start the frames show now (`noteStartState`), for a bench to compare runs. */
@@ -683,36 +707,65 @@ export class AcpmuxPerf {
   /** The per-frame breakdown of the last recording. */
   stats(raw = false): Record<string, unknown> {
     const samples = this.ring.samples();
+    const intervals: number[] = [];
+    const layouts: number[] = [];
+    const reacts: number[] = [];
+    const others: number[] = [];
+    let blankFrames = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const sample = samples[i]!;
+      if (sample.blank) blankFrames += 1;
+      intervals.push(sample.interval);
+      layouts.push(sample.layout);
+      reacts.push(sample.react);
+      others.push(sample.other);
+    }
     const result: Record<string, unknown> = {
       frames: samples.length,
-      blank_frames: samples.filter((sample) => sample.blank).length,
-      interval: summary(samples.map((sample) => sample.interval)),
-      layout: summary(samples.map((sample) => sample.layout)),
-      react: summary(samples.map((sample) => sample.react)),
-      other: summary(samples.map((sample) => sample.other)),
+      blank_frames: blankFrames,
+      interval: summaryInPlace(intervals),
+      layout: summaryInPlace(layouts),
+      react: summaryInPlace(reacts),
+      other: summaryInPlace(others),
     };
     const cap = Math.max(1, this.ring.capacity);
     const take = Math.min(samples.length, this.spanCount);
     const start = (this.spanHead - take + cap) % cap;
-    const spanFrames: ReadonlyMap<string, number>[] = new Array(take);
+    const spanFrames: ReadonlyMap<string, number>[] = [];
     const names = new Set<string>();
     for (let i = 0; i < take; i += 1) {
       const frame = this.spanFrames[(start + i) % cap] ?? EMPTY_SPAN_MAP;
-      spanFrames[i] = frame;
+      spanFrames.push(frame);
       for (const name of frame.keys()) names.add(name);
     }
-    result.spans = Object.fromEntries(
-      [...names].map((name) => [name, summary(spanFrames.map((frame) => frame.get(name) ?? 0))]),
-    );
-    if (raw)
-      result.samples = samples.map((sample, index) => ({
-        spans: Object.fromEntries([...(spanFrames[index] ?? new Map())].map(([name, ms]) => [name, round2(ms)])),
-        interval_ms: round2(sample.interval),
-        layout_ms: round2(sample.layout),
-        react_ms: round2(sample.react),
-        other_ms: round2(sample.other),
-        blank: sample.blank,
-      }));
+    const spansSummary: Record<string, ReturnType<typeof summary>> = {};
+    const scratch: number[] = [];
+    for (const name of names) {
+      scratch.length = 0;
+      for (let i = 0; i < take; i += 1) scratch.push(spanFrames[i]!.get(name) ?? 0);
+      spansSummary[name] = summaryInPlace(scratch);
+    }
+    result.spans = spansSummary;
+    if (raw) {
+      const rawSamples: Record<string, unknown>[] = [];
+      for (let index = 0; index < samples.length; index += 1) {
+        const sample = samples[index]!;
+        const frameSpans: Record<string, number> = {};
+        const frameMap = spanFrames[index];
+        if (frameMap) {
+          for (const [name, ms] of frameMap) frameSpans[name] = round2(ms);
+        }
+        rawSamples.push({
+          spans: frameSpans,
+          interval_ms: round2(sample.interval),
+          layout_ms: round2(sample.layout),
+          react_ms: round2(sample.react),
+          other_ms: round2(sample.other),
+          blank: sample.blank,
+        });
+      }
+      result.samples = rawSamples;
+    }
     return result;
   }
 }

@@ -150,6 +150,10 @@ heartbeat_stop() {
   fi
   heartbeat_pid=""
 }
+# clone_app SRC DST: O(1) APFS copy-on-write clone on the same volume, falling back to ditto across volumes.
+clone_app() {
+  cp -cR "$1" "$2" 2>/dev/null || { rm -rf "$2"; ditto "$1" "$2"; }
+}
 # <<< follow-log
 # The heartbeat runs from here until the app is ready, and each step says its name first: a glass-perf step
 # on cmux-austin-mini-0 (1dc02f92) printed nothing after the worker's checkout, before reload.sh started,
@@ -162,7 +166,7 @@ app="" cached=false
 if [[ -n "$cache" && -f "$cache/$key/ok" ]]; then
   echo "split-spring: copying the cached app (key $key)"
   mkdir -p "$out/app"
-  ditto "$cache/$key/cmux DEV $tag.app" "$out/app/cmux DEV $tag.app"
+  clone_app "$cache/$key/cmux DEV $tag.app" "$out/app/cmux DEV $tag.app"
   touch "$cache/$key/ok"
   app="$out/app/cmux DEV $tag.app" cached=true
   echo "split-spring: the app of $sha from the app cache ($((SECONDS - build_start)) s)"
@@ -218,7 +222,7 @@ if [[ -z "$app" ]]; then
     mkdir -p "$cache"
     rm -rf "${cache:?}/$key.tmp"
     mkdir -p "$cache/$key.tmp"
-    if ditto "$app" "$cache/$key.tmp/cmux DEV $tag.app"; then
+    if clone_app "$app" "$cache/$key.tmp/cmux DEV $tag.app"; then
       rm -rf "${cache:?}/$key"
       mv "$cache/$key.tmp" "$cache/$key"
       touch "$cache/$key/ok"

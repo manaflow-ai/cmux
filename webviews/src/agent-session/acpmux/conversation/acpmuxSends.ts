@@ -1310,24 +1310,37 @@ function stdinOf(
       continue;
     }
     if (name === "echo") {
-      const args = words.slice(1);
-      while (args[0] && /^-[neE]+$/.test(args[0].text)) args.shift();
-      const text = args.map((word) => word.text).join(" ");
+      let start = 1;
+      while (start < words.length && ECHO_FLAG_RE.test(words[start]!.text)) start += 1;
+      let text = "";
+      let allLiteral = true;
+      for (let i = start; i < words.length; i += 1) {
+        const word = words[i]!;
+        if (i > start) text += " ";
+        text += word.text;
+        if (!word.literal) allLiteral = false;
+      }
       // zsh's echo, and bash's with -e, expands backslash escapes.
-      return { text, literal: !text.includes("\\") && args.every((word) => word.literal) };
+      return { text, literal: allLiteral && !text.includes("\\") };
     }
     // `printf 'text\n'`: its format is the text when it formats nothing.
     if (name === "printf" && words.length === 2) {
       const format = words[1]!;
       return {
-        text: format.text.replace(/\\n/g, "\n").replace(/\\t/g, "\t"),
-        literal: format.literal && !/[%\\]/.test(format.text.replace(/\\[nt]/g, "")),
+        text: format.text.replace(PRINTF_NEWLINE_RE, "\n").replace(PRINTF_TAB_RE, "\t"),
+        literal: format.literal && !PRINTF_UNSAFE_RE.test(format.text.replace(PRINTF_NT_RE, "")),
       };
     }
     if (name === "printf") return { text: "", literal: false };
     return undefined;
   }
 }
+
+const ECHO_FLAG_RE = /^-[neE]+$/;
+const PRINTF_NEWLINE_RE = /\\n/g;
+const PRINTF_TAB_RE = /\\t/g;
+const PRINTF_NT_RE = /\\[nt]/g;
+const PRINTF_UNSAFE_RE = /[%\\]/;
 
 /// The literal path a command's `< path` stdin names.
 const pathOf = (command: ShellCommand) => (command.stdinFile?.literal ? command.stdinFile.text : undefined);

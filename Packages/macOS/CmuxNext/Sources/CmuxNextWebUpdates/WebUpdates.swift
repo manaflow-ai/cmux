@@ -1,7 +1,6 @@
 import AppKit
 public import CmuxNextDaemon
-import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import CmuxNextUpdater
 import CmuxNextWakeups
 public import Foundation
@@ -22,6 +21,7 @@ public final class WebUpdates {
     public static let shared = WebUpdates()
 
     public private(set) var updater: WebUpdater?
+    @ObservationIgnored public var hostBridge: (any WebBundleHostBridge)?
     /// The folder open pages reload into at their safe points while any still reads an older one
     /// (`.some(nil)`: the bundled web).
     public private(set) var pending: URL??
@@ -75,7 +75,8 @@ public final class WebUpdates {
     /// bundled web even while the settings observer is still starting.
     /// `cli`: the app's bundled `cmux`, which reads the switch file of web pieces
     /// (WebUpdates+Pieces.swift); without it no piece is switched out.
-    public func prepare(_ settings: UpdatesSettings, bundle: Bundle = .main, cli: BundledExecutable? = nil) {
+    public func prepare(_ settings: any WebUpdatesSettingsProviding, bundle: Bundle = .main, cli: BundledExecutable? = nil, bridge: (any WebBundleHostBridge)? = nil) {
+        if let bridge { hostBridge = bridge }
         if let cli {
             bundledCLI = cli
             piecesCLI = { words in
@@ -91,7 +92,7 @@ public final class WebUpdates {
     /// (``WebUpdateTree/outputs``), so its requests read the active update: the agent pane, Agent
     /// Activity (the root the app registered for its page id at launch, before this runs) and the
     /// viewers (`appResources`: the app's resources folder).
-    static func registerBundledFolders(_ overlay: WebBundleOverlay, appResources: URL?) {
+    static func registerBundledFolders(_ overlay: any WebBundleOverlayRegistering, appResources: URL?) {
         if let agentPane = PageID.bundledRoot(for: "cmux.agent") {
             overlay.register(bundled: agentPane, output: WebUpdateTree.agentPaneOutput)
         }
@@ -105,24 +106,24 @@ public final class WebUpdates {
 
     /// Starts once. Before the first page loads, pages wait for the kept update's check; after,
     /// the kept update waits for a safe point.
-    private func start(bundle: Bundle, settings: UpdatesSettings? = nil) {
-        guard !started else { return }
-        started = true
-        guard Self.isAvailable(bundle),
-              let pages = WebBundleOverlay.bundledPages,
+    private func start(bundle: Bundle, settings: (any WebUpdatesSettingsProviding)? = nil) {
+        guard !started,
+              Self.isAvailable(bundle),
+              let bridge = hostBridge,
+              let pages = bridge.bundledPagesURL,
               let app = WebUpdater.App.bundled(pages: pages, infoPlist: bundle.bundleURL.appending(path: "Contents/Info.plist")),
               let store = WebUpdateStore.standard(bundleIdentifier: bundle.bundleIdentifier)
         else { return }
-        let overlay = WebBundleOverlay.shared
-        Self.registerBundledFolders(overlay, appResources: bundle.resourceURL)
+        started = true
+        Self.registerBundledFolders(bridge.overlayRegistrar, appResources: bundle.resourceURL)
         let updater = WebUpdater(store: store, app: app)
         updater.onReady = { [weak self] tree, pointer in
             self?.handedOver = true
             self?.ready(tree, version: pointer)
         }
-        updater.served = {
-            let overlay = WebBundleOverlay.shared
-            return Array(Set(WebBundleServedViews.shared.pinnedTrees + overlay.switchedTrees + [overlay.activeTree].compactMap { $0 }))
+        updater.served = { [weak self] in
+            guard let bridge = self?.hostBridge else { return [] }
+            return Array(Set(bridge.pinnedTrees + bridge.switchedTrees + [bridge.activeTree].compactMap { $0 }))
         }
         updater.onChecked = { [weak self] in self?.readPieces(offline: false) }
         updater.refuses = { [weak self, weak updater] pointer in
@@ -133,10 +134,10 @@ public final class WebUpdates {
         updater.foreground = NSApp?.isActive ?? false
         self.updater = updater
         if let settings { follow(settings, updater: updater) }
-        if WebBundleServedViews.shared.isEmpty {
+        if !bridge.hasServedViews {
             launchServed = true
             // The pieces switched out when cmux last ran stay out from the first page on.
-            overlay.load { [weak self] in
+            bridge.load { [weak self] in
                 let tree = await updater.launchTree()
                 let refused = await self?.restorePieces(updater) ?? false
                 return refused ? nil : tree
@@ -170,18 +171,18 @@ public final class WebUpdates {
     }
 
     /// `updates.*`: the channel and what downloads may use. The first call starts web updates.
-    public func follow(_ settings: UpdatesSettings, bundle: Bundle = .main) {
+    public func follow(_ settings: any WebUpdatesSettingsProviding, bundle: Bundle = .main) {
         start(bundle: bundle)
         guard let updater else { return }
         follow(settings, updater: updater)
     }
 
-    private func follow(_ settings: UpdatesSettings, updater: WebUpdater) {
-        updater.allowsConstrained = settings.meteredNetwork == .download
-        updater.allowsExpensive = settings.meteredNetwork != .deferExpensive
+    private func follow(_ settings: any WebUpdatesSettingsProviding, updater: WebUpdater) {
+        updater.allowsConstrained = settings.meteredNetworkRawValue == "download"
+        updater.allowsExpensive = settings.meteredNetworkRawValue != "deferExpensive"
         // RFD 0166: off by default; on, a miss of any kind takes the archive in the same check.
         updater.casFetch = settings.webCas ? casFetcher() : nil
-        updater.follow(WebUpdater.Channel(rawValue: settings.webInEffect.rawValue) ?? .off)
+        updater.follow(WebUpdater.Channel(rawValue: settings.webInEffectRawValue) ?? .off)
     }
 
     /// The update the pages serve now (nil: the bundled web). The updater's `state.active` runs
@@ -202,20 +203,20 @@ public final class WebUpdates {
         pendingGeneration += 1
         heldBy = nil
         swapped = .some(version)
-        WebBundleOverlay.shared.activate(tree)
+        hostBridge?.activate(tree)
         scheduleSafePoint()
     }
 
     /// What a page that loads `tree` (nil: the bundled web) is served now: `tree`, less the pieces
     /// the channel's switch file switched out.
-    func target(_ tree: URL?) -> WebBundleOverlay.Serving {
-        WebBundleOverlay.shared.serving(tree: tree)
+    func target(_ tree: URL?) -> WebBundleServingState {
+        hostBridge?.serving(tree: tree) ?? WebBundleServingState(tree: tree)
     }
 
     /// The switch file moved a piece to another folder (WebUpdates+Pieces.swift): each open page
     /// that reads that piece reloads at its own safe point, as for an update.
     func switchesChanged() async {
-        let tree = await WebBundleOverlay.shared.current()
+        let tree = await hostBridge?.currentTree()
         if pending == nil { pending = .some(tree) }
         pendingSince = .now
         pendingGeneration += 1
@@ -229,11 +230,11 @@ public final class WebUpdates {
     public func applyPending() -> Int {
         guard let tree = pending else { return 0 }
         let target = target(tree)
-        let behind = WebBundleServedViews.shared.behind(target)
+        let behind = hostBridge?.behind(target) ?? []
         finishPending()
         // A swap shows nothing (Leo, 2026-10-30: "i dont think i need to see this"); Settings'
         // Web UI card shows the served version.
-        return WebBundleServedViews.shared.reload(behind, to: target)
+        return hostBridge?.reload(behind, to: target) ?? 0
     }
 
     /// Every open page reads the pending update: nothing is pending any more, and the trees no

@@ -81,6 +81,17 @@ def probe_command(app, pid, socket, evidence, cu_host=None, phase=None):
                 ["--cu-host", cu_host] if cu_host else []) + (["--phase", phase] if phase else [])
 
 
+def launch_values(socket: str, state: Path, config: Path, credentials: Path | None = None) -> dict[str, str]:
+    """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-probe."""
+    values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
+              "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+              "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1",
+              "CMUX_DEV_AUTH_PROFILE": "agent"}
+    if credentials is not None:
+        values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+    return values
+
+
 def launch_app(app, values, env, cli_env):
     """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
     socket names this exact bundle, within 90 seconds."""
@@ -172,11 +183,7 @@ def main():
         config.write_text("{}\n")
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
-                  "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DEV_AUTH_PROFILE": "agent"}
-        if not sign_in_flow:
-            values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+        values = launch_values(socket, state, config, None if sign_in_flow else credentials)
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         launcher, owned_pid = launch_app(app, values, env, cli_env)
         if owned_pid is None:

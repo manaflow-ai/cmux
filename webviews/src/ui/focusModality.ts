@@ -151,15 +151,6 @@ export function installFocusModality(doc: Document = document): () => void {
     else view.removeEventListener("pointermove", onPointerMove, true);
   };
 
-  // Taking the ring away also forgets the last navigation key, so a focus move that follows (a
-  // click's, or an Escape handler's within the key's window) cannot earn it back.
-  const clear = () => {
-    navigationKeyAt = Number.NEGATIVE_INFINITY;
-    set("pointer");
-  };
-  // A navigation key's focus moves happen in its own task and the frame after (a focus guard, a
-  // handler, an effect, a list focusing its row once drawn). After the second frame the key is
-  // spent, so a later focus from code, or from a key the app's router took, cannot borrow it.
   let keyToken = 0;
   let frame1: number | undefined;
   let frame2: number | undefined;
@@ -173,23 +164,34 @@ export function installFocusModality(doc: Document = document): () => void {
       frame2 = undefined;
     }
   };
+  // Taking the ring away also forgets the last navigation key, so a focus move that follows (a
+  // click's, or an Escape handler's within the key's window) cannot earn it back.
+  const clear = () => {
+    keyToken += 1;
+    cancelFrames();
+    navigationKeyAt = Number.NEGATIVE_INFINITY;
+    set("pointer");
+  };
+  // A navigation key's focus moves happen in its own task and the frame after (a focus guard, a
+  // handler, an effect, a list focusing its row once drawn). After the second frame the key is
+  // spent, so a later focus from code, or from a key the app's router took, cannot borrow it.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;
     if (isNavigationKey(event)) {
       navigationKeyAt = now();
-      cancelFrames();
       const token = (keyToken += 1);
-      frame1 = view.requestAnimationFrame?.(() => {
-        frame1 = undefined;
-        frame2 = view.requestAnimationFrame?.(() => {
-          frame2 = undefined;
-          if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
-        });
-      });
-    } else if (!MODIFIER_KEYS.has(event.key)) {
       cancelFrames();
-      clear();
-    }
+      if (view.requestAnimationFrame) {
+        frame1 = view.requestAnimationFrame(() => {
+          frame1 = undefined;
+          if (token !== keyToken) return;
+          frame2 = view.requestAnimationFrame(() => {
+            frame2 = undefined;
+            if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
+          });
+        });
+      }
+    } else if (!MODIFIER_KEYS.has(event.key)) clear();
   };
   // Every focus change decides afresh: a navigation key just before it earns the ring; anything
   // else (a click, a shortcut, code) clears it, even while the ring was on.
@@ -213,6 +215,7 @@ export function installFocusModality(doc: Document = document): () => void {
   view.addEventListener("wheel", clear, { capture: true, passive: true });
   view.addEventListener("blur", clear);
   return () => {
+    keyToken += 1;
     cancelFrames();
     view.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("focusin", onFocusIn, true);
