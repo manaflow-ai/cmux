@@ -4,11 +4,18 @@ import CmuxNextDesign
 /// `Button`: its `title` (primary, or danger when `destructive`), or its children laid out in a row
 /// as the label. A click sends `tap`; hover and press paint the shared chrome fill.
 final class AppSceneButtonNSView: AppSceneNodeNSView {
+    struct TitleMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private let title = ChromeLabel(labelWithString: "")
     private let fill = CALayer()
     private var pointerHover: PointerHover?
     private var isHovered = false
     private var isPressed = false
+    private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -30,17 +37,33 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        title.stringValue = node.string("title") ?? ""
-        title.font = Typography.body
-        title.isHidden = node.string("title") == nil
-        setAccessibilityLabel(node.string("title") ?? node.string("help"))
+        let nextTitle = node.string("title")
+        let nextText = nextTitle ?? ""
+        if title.stringValue != nextText { title.stringValue = nextText }
+        let font = Typography.body
+        if title.font != font { title.font = font }
+        title.isHidden = nextTitle == nil
+        setAccessibilityLabel(nextTitle ?? node.string("help"))
+    }
+
+    private func currentTitleSize() -> NSSize {
+        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTitleSize, cached.key == key { return cached.size }
+        let size = title.naturalSize
+        cachedTitleSize = (key, size)
+        return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     /// Children label the button only when it has no title.
     private var labelChildren: [AppSceneNodeNSView] { title.isHidden ? childViews : [] }
 
     override var contentNaturalWidth: CGFloat? {
-        if !title.isHidden { return ceil(title.naturalSize.width) + 2 * Metrics.space2 }
+        if !title.isHidden { return ceil(currentTitleSize().width) + 2 * Metrics.space2 }
         var total: CGFloat = 0
         for child in labelChildren {
             guard let width = child.naturalWidth else { return nil }
@@ -50,7 +73,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
     }
 
     override func contentHeight(width: CGFloat) -> CGFloat {
-        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(title.naturalSize.height)
+        let label = title.isHidden ? (labelChildren.map { $0.height(width: width) }.max() ?? 0) : ceil(currentTitleSize().height)
         return max(label + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2)
     }
 
@@ -59,7 +82,7 @@ final class AppSceneButtonNSView: AppSceneNodeNSView {
         fill.cornerRadius = Metrics.buttonCornerRadius
         let inner = rect.insetBy(dx: Metrics.space2, dy: 0)
         if !title.isHidden {
-            let height = ceil(title.naturalSize.height)
+            let height = ceil(currentTitleSize().height)
             title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: inner.width, height: height).integral
             return
         }
