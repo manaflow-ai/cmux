@@ -85,11 +85,17 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         needsDisplay = true
     }
 
+    override func textDidEndEditing(_ notification: Notification) {
+        renderedRestKey = nil
+        super.textDidEndEditing(notification)
+    }
+
     override func becomeFirstResponder() -> Bool {
         probe?("field.becomeFirstResponder")
         let accepted = super.becomeFirstResponder()
         probe?("field.becameFirstResponder")
         if accepted {
+            renderedRestKey = nil
             performWithTheme {
                 (currentEditor() as? NSTextView)?.selectedTextAttributes = [.backgroundColor: OmnibarStyle.selection]
             }
@@ -184,6 +190,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
 
     private func recolor() {
         if let editor = currentEditor() as? NSTextView {
+            renderedRestKey = nil
             performWithTheme {
                 let color = OmnibarStyle.textPrimary
                 if let storage = editor.textStorage {
@@ -214,6 +221,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             write(text, style: style)
             return
         }
+        renderedRestKey = nil
         if let storage = editor.textStorage {
             storage.beginEditing()
             storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
