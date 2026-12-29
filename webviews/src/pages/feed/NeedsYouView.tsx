@@ -113,11 +113,23 @@ const NeedsYouRow = memo(function NeedsYouRow({ item, store, strings, ...answer 
 }, sameRow);
 
 function sameRow(a: RowProps, b: RowProps): boolean {
+  let countA = 0;
   for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+    countA += 1;
     if (key === "item") continue;
-    if (!Object.is(a[key as keyof RowProps], b[key as keyof RowProps])) return false;
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(a[key as keyof RowProps], b[key as keyof RowProps])
+    ) {
+      return false;
+    }
   }
-  return Object.keys(a).length === Object.keys(b).length && sameJson(a.item, b.item);
+  let countB = 0;
+  for (const key in b) {
+    if (Object.prototype.hasOwnProperty.call(b, key)) countB += 1;
+  }
+  return countA === countB && sameJson(a.item, b.item);
 }
 
 /** A request's age at the snapshot's clock: the one part of a row that reads it. */

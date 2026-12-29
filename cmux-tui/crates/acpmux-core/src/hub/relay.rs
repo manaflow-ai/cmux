@@ -168,7 +168,7 @@ impl Hub {
         relay: &Arc<dyn PageRelay>,
     ) -> Result<Relayed, HubError> {
         let max = request.max_bytes as usize;
-        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192 + request.sid.len() {
+        if max > crate::wire::MAX_PAGE_BYTES || max <= 8192usize.saturating_add(request.sid.len()) {
             return Err(HubError::InvalidPage);
         }
         // Each row and key the origin sends comes back with its name for `local`: ask for
@@ -178,7 +178,7 @@ impl Hub {
         // The origin's answer may come under a shorter sid than the asker's, which the asker's
         // frame carries: ask for less by the asker's sid too.
         let peer_max = max.saturating_sub(reserve).saturating_sub(request.sid.len());
-        if peer_max <= 8192 + request.sid.len() {
+        if peer_max <= 8192usize.saturating_add(request.sid.len()) {
             return Err(HubError::InvalidPage);
         }
         let to_peer = |position: &Option<Position>| -> Result<Option<Position>, HubError> {
@@ -233,7 +233,7 @@ impl Hub {
     ) -> Result<Relayed, HubError> {
         let max = request.max_bytes as usize;
         if max > crate::wire::MAX_PAGE_BYTES
-            || max <= 8192 + request.sid.len()
+            || max <= 8192usize.saturating_add(request.sid.len())
             || keys.is_empty()
             || keys.len() > 100
             || request.before.is_some()
@@ -248,7 +248,7 @@ impl Hub {
         for entry in &plan.entries {
             if let Entry::Ask(key) = entry {
                 match origins.iter_mut().find(|(origin, _)| *origin == key.origin) {
-                    Some((_, count)) => *count += 1,
+                    Some((_, count)) => *count = count.saturating_add(1),
                     None => origins.push((key.origin.clone(), 1)),
                 }
             }
@@ -259,7 +259,7 @@ impl Hub {
         // keys go to `rest`: a page that answers no key and has a `rest` would be asked again
         // the same way, and its client ends the connection on that.
         let room = max.saturating_sub(plan.used);
-        let least = 8192 + request.sid.len();
+        let least = 8192usize.saturating_add(request.sid.len());
         let mut grown = Vec::with_capacity(origins.len());
         for (origin, count) in origins {
             let grows = name_growth(&origin)?.saturating_mul(count);
@@ -267,7 +267,9 @@ impl Hub {
         }
         let origins = grown;
         let fits = |asked: usize| {
-            origins.iter().take(asked).all(|(_, grows)| room / asked > least + grows)
+            origins.iter().take(asked).all(|(_, grows)| {
+                room.checked_div(asked).unwrap_or(0) > least.saturating_add(*grows)
+            })
         };
         let asked = (1..=origins.len()).rev().find(|asked| fits(*asked)).unwrap_or(0);
         if asked == 0
@@ -281,7 +283,7 @@ impl Hub {
         let mut budgets: Vec<(String, usize)> = Vec::new();
         for (n, (origin, grows)) in origins.into_iter().enumerate() {
             if n < asked {
-                let peer_max = room / asked - grows;
+                let peer_max = room.checked_div(asked).unwrap_or(0).saturating_sub(grows);
                 budgets.push((origin, peer_max.min(crate::wire::MAX_PAGE_BYTES)));
             } else {
                 for entry in &mut plan.entries {
@@ -348,7 +350,8 @@ impl Hub {
             return None;
         }
         for origin in origins {
-            *in_flight.entry(origin.clone()).or_insert(0) += 1;
+            let slot = in_flight.entry(origin.clone()).or_insert(0);
+            *slot = slot.saturating_add(1);
         }
         Some(Slots { state: self.relay.clone(), origins: origins.to_vec() })
     }
@@ -359,7 +362,9 @@ impl RelayedPage {
     /// and builds the asker's frame. A view page whose origin failed is an error; a key it failed to answer is
     /// `unknown`.
     pub async fn answer(self) -> Result<Frame, RelayError> {
-        let deadline = tokio::time::Instant::now() + RELAY_PAGE_DEADLINE;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(RELAY_PAGE_DEADLINE)
+            .unwrap_or_else(tokio::time::Instant::now);
         let state = self.hub.clone();
         match self.work {
             Work::View { origin, sid, max, request } => {
@@ -425,8 +430,8 @@ pub(super) fn relayed_view_origin(request: &Page) -> Option<&str> {
 
 /// What naming `origin` adds to one row or key over naming `local`, in JSON bytes.
 fn name_growth(origin: &str) -> Result<usize, HubError> {
-    let named = serde_json::to_vec(origin).map_err(FrameError::Encode)?.len();
-    Ok(named.saturating_sub(PEER_LOCAL.len() + 2))
+    let named = crate::encode::json_str_len(origin).map_err(FrameError::Encode)?;
+    Ok(named.saturating_sub(PEER_LOCAL.len().saturating_add(2)))
 }
 
 /// A row of the origin's answer in this machine's form: its `local` named `origin`; a row of

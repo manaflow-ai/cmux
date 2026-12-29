@@ -38,10 +38,13 @@ import {
 import type { StashNotice, StashStore } from "./store";
 import type { StashGroup, StashMember } from "./types";
 import { intl } from "../../ui/intl";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
 
 /** Row and group-header heights before the first of their kind is measured (styles.css). */
 const ROW_ESTIMATE = 28;
+const NARROW_LIST_OPTS: Intl.ListFormatOptions = { style: "narrow" };
+const EMPTY_TABS: readonly string[] = [];
 const HEADER_ESTIMATE = 40;
 /** About one viewport of rows above and below the visible ones. */
 const OVERSCAN = 24;
@@ -136,12 +139,15 @@ export function StashPage({ store, strings }: { store: StashStore; strings: Stri
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
       const last = range.count - 1;
-      const neighbours = focusedItem >= 0 ? [focusedItem - 1, focusedItem + 1] : [];
-      for (const kept of [focusedItem, menuItem, 0, last, ...neighbours])
-        if (kept >= 0 && kept <= last && !indexes.includes(kept)) {
-          indexes.push(kept);
-          indexes.sort((a, b) => a - b);
-        }
+      if (last < 0) return indexes;
+      insertSortedUnique(indexes, 0, last);
+      insertSortedUnique(indexes, last, last);
+      insertSortedUnique(indexes, focusedItem, last);
+      insertSortedUnique(indexes, menuItem, last);
+      if (focusedItem >= 0) {
+        insertSortedUnique(indexes, focusedItem - 1, last);
+        insertSortedUnique(indexes, focusedItem + 1, last);
+      }
       return indexes;
     },
   });
@@ -472,11 +478,11 @@ const StashRow = memo(function StashRow({
   onMenu,
   onMenuKey,
 }: RowProps) {
-  const tabs = workspaceTabs(member);
   const workspace = isWorkspace(member);
+  const tabs = workspace ? workspaceTabs(member) : EMPTY_TABS;
   const aside = workspace
     ? tabs.length
-      ? intl.ListFormat(language, { style: "narrow" }).format(tabs)
+      ? intl.ListFormat(language, NARROW_LIST_OPTS).format(tabs)
       : undefined
     : memberHost(member);
   return (

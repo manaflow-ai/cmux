@@ -22,6 +22,11 @@ import {
 } from "./prompt";
 
 const step = (name: string) => typeScale.steps.find((entry) => entry.name === name)!;
+const STEP_BY_SIZE = new Map<number, string>();
+for (let i = 0; i < typeScale.steps.length; i += 1) {
+  const entry = typeScale.steps[i]!;
+  if (!STEP_BY_SIZE.has(entry.size)) STEP_BY_SIZE.set(entry.size, entry.name);
+}
 const body = step("body");
 const detail = step("detail");
 const caption = step("caption");
@@ -30,7 +35,8 @@ const padding = gridLength("cards-padding");
 /// The face the card is drawn in, `--font-ui`: the chat's Interface Font (chatUiFont.ts) as the
 /// canvas can measure it, the macOS system stack by default. A canvas can't read CSS variables.
 export function cardFont(): string {
-  return chatUiMeasureStack(chatDisplay().uiFont, chatDisplay().uiFamily);
+  const display = chatDisplay();
+  return chatUiMeasureStack(display.uiFont, display.uiFamily);
 }
 
 /// The letter-spacing the card's text at `size` px is drawn with, in px: its type-scale step's
@@ -38,9 +44,10 @@ export function cardFont(): string {
 /// track; the stacks they share with System UI and Inter don't tell them apart). `step` names the
 /// token when it isn't the size's own: the buttons draw body-size labels with detail's tracking.
 export function cardLetterSpacing(size: number, step?: string): number {
-  const name = step ?? typeScale.steps.find((entry) => entry.size === size)?.name;
+  const name = step ?? STEP_BY_SIZE.get(size);
+  const display = chatDisplay();
   // A font pack's family draws at its designed spacing (chatUiFontVariables).
-  return name && !chatDisplay().uiFamily ? chatUiTracking(chatDisplay().uiFont, name) * size : 0;
+  return name && !display.uiFamily ? chatUiTracking(display.uiFont, name) * size : 0;
 }
 
 // Pure-math line height estimate without OffscreenCanvas; real DOM height is measured by ResizeObserver.
@@ -130,11 +137,18 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   let height = 2 * EDGE + body.lineHeight;
   const description = external ? translate("permission.external.detail") : permissionDetail(permission);
   // The body slot is drawn only with a line or a plan in it; its lines are 4px apart.
-  const lines: number[] = [];
-  if (description) lines.push(textHeight(description, room, body.size, body.lineHeight));
+  let bodyLines = 0;
+  let bodySum = 0;
+  if (description) {
+    bodySum += textHeight(description, room, body.size, body.lineHeight);
+    bodyLines += 1;
+  }
   // The plan's Markdown, inset 8 by 12 and scrolled past 320px.
-  if (plan) lines.push(Math.min(320, 16 + textHeight(plan, room - 24, detail.size, detail.size * 1.5)));
-  if (lines.length) height += GAP + lines.reduce((sum, line) => sum + line, 0) + 4 * (lines.length - 1);
+  if (plan) {
+    bodySum += Math.min(320, 16 + textHeight(plan, room - 24, detail.size, detail.size * 1.5));
+    bodyLines += 1;
+  }
+  if (bodyLines > 0) height += GAP + bodySum + 4 * (bodyLines - 1);
   const { allowOnce, allowAlways, deny, others } = permissionAnswers(permission.options);
   const command = permissionCommand(permission);
   if (command) {
@@ -143,30 +157,29 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   }
   // A proposed edit's well: most diffs fill it; ResizeObserver reports a short one.
   if (permission.diffs?.length) height += GAP + DIFF_WELL;
-  const labels = [
-    ...(allowOnce ? [translate(plan ? "permission.plan.approve" : "permission.allow")] : []),
-    ...(allowAlways
-      ? [
-          translate(
-            permissionOptionKind(allowAlways) === "allow_chat" ? "permission.allowChat" : "permission.alwaysAllow",
-          ),
-        ]
-      : []),
-    ...(deny
-      ? [translate(plan ? "permission.plan.keepPlanning" : external ? "permission.external.skip" : "permission.deny")]
-      : []),
-    ...(external ? [translate("permission.external.openSettings")] : []),
-  ];
-  const taken = new Set(labels);
+  const taken = new Set<string>();
+  const widths: number[] = [];
   // Buttons are 12px either side of their label, which tracks as the detail step (styles.css); a
   // plan's Approve plan carries its build menu's chevron segment (PermissionCard `PlanBuildSplit`).
   const button = (label: string, weight = 400) => textWidth(label, body.size, weight, "detail");
-  const widths = labels.map(
-    (label, index) =>
-      button(label, allowOnce && index === 0 ? 600 : 400) +
-      24 +
-      (plan && allowOnce && index === 0 ? PLAN_BUILD_CHEVRON : 0),
-  );
+  const addStandard = (label: string, primary: boolean) => {
+    taken.add(label);
+    widths.push(button(label, primary ? 600 : 400) + 24 + (plan && primary ? PLAN_BUILD_CHEVRON : 0));
+  };
+  if (allowOnce) addStandard(translate(plan ? "permission.plan.approve" : "permission.allow"), true);
+  if (allowAlways) {
+    addStandard(
+      translate(permissionOptionKind(allowAlways) === "allow_chat" ? "permission.allowChat" : "permission.alwaysAllow"),
+      false,
+    );
+  }
+  if (deny) {
+    addStandard(
+      translate(plan ? "permission.plan.keepPlanning" : external ? "permission.external.skip" : "permission.deny"),
+      false,
+    );
+  }
+  if (external) addStandard(translate("permission.external.openSettings"), false);
   for (const option of others) {
     const label = optionButtonLabel(option, translate, taken);
     taken.add(label);
@@ -227,7 +240,16 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
   }
   // An ask of several questions is as tall on every page (QuestionCard `RowsSizer`): its title takes
   // the tallest question's lines and its body the tallest question's rows and preview.
-  const title = Math.max(...question.items.map((each) => text(each.prompt, inner, titleLine, contentSize)));
+  let title = -Infinity;
+  let hasAnyOptions = false;
+  let anyAllowsOther = false;
+  for (let i = 0; i < question.items.length; i += 1) {
+    const each = question.items[i]!;
+    const h = text(each.prompt, inner, titleLine, contentSize);
+    if (h > title) title = h;
+    if (each.options.length > 0) hasAnyOptions = true;
+    if (each.allowsOther) anyAllowsOther = true;
+  }
   let height = 16 + 28 + 2 + title + 8;
   // The rows and the preview share the body, inside the card's 8 px padding (questionCard.css). The
   // preview a page opens with is its first row's, else the first one (QuestionCard `shownPreview`).
@@ -264,13 +286,15 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
     }
     return rows;
   };
-  height += Math.max(...question.items.map(bodyHeight));
+  let maxBody = -Infinity;
+  for (let i = 0; i < question.items.length; i += 1) {
+    const h = bodyHeight(question.items[i]!);
+    if (h > maxBody) maxBody = h;
+  }
+  height += maxBody;
   // The last row (8 px gap with its hairline, unless no question has options); a narrow card wraps
   // Skip and Send under the typed answer, on every page when any question takes one.
-  height +=
-    (question.items.some((each) => each.options.length > 0) ? 8 : 0) +
-    36 +
-    (question.items.some((each) => each.allowsOther) && inner < 320 ? 28 : 0);
+  height += (hasAnyOptions ? 8 : 0) + 36 + (anyAllowsOther && inner < 320 ? 28 : 0);
   return height;
 }
 

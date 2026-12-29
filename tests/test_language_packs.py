@@ -293,6 +293,134 @@ class LanguagePacksTests(unittest.TestCase):
         self.assertLess(lp_idx, wait_idx, "language-packs should overlap with inner signing before parallel_wait")
         self.assertGreater(mv_idx, wait_idx, "tool-packs output must move under language-packs out only after wait")
 
+    def test_sign_cmux_bundle_tool_packs_stage_runs_under_set_u_and_cleans_up(self) -> None:
+        """Regression for #90858: CMUX_NEXT_TOOL_PACKS=1 must not hit WORK_DIR unbound variable,
+        must stage + move into CMUX_NEXT_LANGUAGE_PACKS_OUT/tools, and must clean up on success and failure."""
+        if not shutil.which("zstd"):
+            self.skipTest("needs zstd CLI")
+
+        with tempfile.TemporaryDirectory(prefix="sign-tool-packs-test-") as td:
+            root = Path(td)
+            scripts = root / "scripts"
+            (scripts / "cmux-next").mkdir(parents=True)
+            for rel in (
+                "scripts/sign-cmux-bundle.sh",
+                "scripts/codesign-parallel.sh",
+                "scripts/reconcile-entitlements-with-profile.py",
+                "scripts/cmux-next/tool-packs.py",
+                "scripts/cmux-next/language-packs.py",
+            ):
+                dst = root / rel
+                shutil.copy2(ROOT / rel, dst)
+
+            # Minimal stubs for inner signing tools; codesign-retry.sh exits with sentinel 42 at step 5
+            # (main bundle seal) so steps 0-4c execute completely on both Linux and macOS without signing certs.
+            for rel, body in (
+                ("scripts/cmux-next/bundle-screen-sharing-helper.sh", "#!/usr/bin/env bash\nexit 0\n"),
+                ("scripts/sign-cmux-bundle-helpers.sh",
+                 "#!/usr/bin/env bash\n[[ \"${FAIL_HELPERS:-}\" != 1 ]] || exit 19\nexit 0\n"),
+                ("scripts/sign-cmux-tui-ssh-payloads.sh", "#!/usr/bin/env bash\nexit 0\n"),
+                ("scripts/codesign-retry.sh", "#!/usr/bin/env bash\nexit 42\n"),
+            ):
+                p = root / rel
+                p.write_text(body, encoding="utf-8")
+                p.chmod(0o755)
+
+            app_ent = root / "app.entitlements"
+            app_ent.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict></dict></plist>\n',
+                encoding="utf-8",
+            )
+            helper_ent = root / "helper.entitlements"
+            helper_ent.write_text(app_ent.read_text(encoding="utf-8"), encoding="utf-8")
+
+            def make_sign_app(name: str) -> Path:
+                app = root / name / "cmux NIGHTLY.app"
+                b = app / "Contents" / "Resources" / "bin"
+                b.mkdir(parents=True)
+                (b / "cmux").write_bytes(b"multicall")
+                (b / "cmux").chmod(0o755)
+                (b / "cmux-mobile-host").write_bytes(b"\xcf\xfa\xed\xfe mobile host payload " * 64)
+                (b / "cmux-mobile-host").chmod(0o755)
+                return app
+
+            # 1. Both parallel (jobs=4) and serial (jobs=1) stage, move into OUT/tools, and leave no temp dirs.
+            for jobs in ("4", "1"):
+                app = make_sign_app(f"ok-j{jobs}")
+                out = root / f"packs-out-j{jobs}"
+                scratch_tmp = root / f"tmp-j{jobs}"
+                scratch_tmp.mkdir()
+                env = {
+                    **os.environ,
+                    "TMPDIR": str(scratch_tmp),
+                    "CMUX_HELPER_ENTITLEMENTS": str(helper_ent),
+                    "CMUX_SIGNING_KEYCHAIN_TOOL": "/usr/bin/true",
+                    "CMUX_CODESIGN_JOBS": jobs,
+                    "CMUX_NEXT_TOOL_PACKS": "1",
+                    "CMUX_NEXT_TOOL_PACKS_TOOLS": "cmux-mobile-host",
+                    "CMUX_NEXT_LANGUAGE_PACKS_OUT": str(out),
+                    "CMUX_TOOL_PACKS_CACHE": "0",
+                }
+                res = subprocess.run(
+                    ["bash", str(scripts / "sign-cmux-bundle.sh"), str(app), str(app_ent), "-"],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 42, f"jobs={jobs} stdout={res.stdout}\nstderr={res.stderr}")
+                self.assertNotIn("unbound variable", res.stderr)
+                self.assertTrue((out / "tools" / "tool-packs.json").is_file())
+                self.assertTrue((out / "tools" / "cmux-mobile-host.tar.zst").is_file())
+                self.assertTrue((app / "Contents" / "Resources" / "tool-packs.json").is_file())
+                self.assertTrue((app / "Contents" / "Resources" / "bin" / "cmux-mobile-host").is_symlink())
+                self.assertEqual(list(scratch_tmp.iterdir()), [], f"jobs={jobs} leaked temp entries")
+
+            # 2. Failure during inner signing cleans up the tool-packs stage root via EXIT trap.
+            fail_app = make_sign_app("fail-helpers")
+            fail_out = root / "packs-out-fail"
+            fail_tmp = root / "tmp-fail"
+            fail_tmp.mkdir()
+            res_fail = subprocess.run(
+                ["bash", str(scripts / "sign-cmux-bundle.sh"), str(fail_app), str(app_ent), "-"],
+                env={
+                    **os.environ,
+                    "TMPDIR": str(fail_tmp),
+                    "CMUX_HELPER_ENTITLEMENTS": str(helper_ent),
+                    "CMUX_SIGNING_KEYCHAIN_TOOL": "/usr/bin/true",
+                    "CMUX_CODESIGN_JOBS": "4",
+                    "CMUX_NEXT_TOOL_PACKS": "1",
+                    "CMUX_NEXT_TOOL_PACKS_TOOLS": "cmux-mobile-host",
+                    "CMUX_NEXT_LANGUAGE_PACKS_OUT": str(fail_out),
+                    "FAIL_HELPERS": "1",
+                },
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_fail.returncode, 19, f"stdout={res_fail.stdout}\nstderr={res_fail.stderr}")
+            self.assertNotIn("unbound variable", res_fail.stderr)
+            self.assertEqual(list(fail_tmp.iterdir()), [], "failure path leaked temp entries")
+
+            # 3. Already-split app logs already split and creates no stage dir.
+            split_app = root / "ok-j4" / "cmux NIGHTLY.app"
+            split_tmp = root / "tmp-already-split"
+            split_tmp.mkdir()
+            res_split = subprocess.run(
+                ["bash", str(scripts / "sign-cmux-bundle.sh"), str(split_app), str(app_ent), "-"],
+                env={
+                    **os.environ,
+                    "TMPDIR": str(split_tmp),
+                    "CMUX_HELPER_ENTITLEMENTS": str(helper_ent),
+                    "CMUX_SIGNING_KEYCHAIN_TOOL": "/usr/bin/true",
+                    "CMUX_CODESIGN_JOBS": "4",
+                    "CMUX_NEXT_TOOL_PACKS": "1",
+                    "CMUX_NEXT_LANGUAGE_PACKS_OUT": str(root / "packs-out-unused"),
+                },
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_split.returncode, 42, f"stdout={res_split.stdout}\nstderr={res_split.stderr}")
+            self.assertIn("tool packs: already split", res_split.stdout)
+            self.assertEqual(list(split_tmp.iterdir()), [], "already-split path leaked temp entries")
+
 
 if __name__ == "__main__":
     unittest.main()

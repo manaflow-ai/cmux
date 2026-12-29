@@ -5,8 +5,15 @@ import CmuxNextDesign
 /// rows). `value` is the state. With `onChange` a flip shows at once and sends `change {value}`, and
 /// the next `value` the app sends wins; without it the switch only shows the app's value, disabled.
 final class AppSceneToggleNSView: AppSceneNodeNSView {
+    struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private let label = ChromeLabel(labelWithString: "")
     private let control = DisplayOnlySwitch()
+    private(set) var cachedLabelHeight: (key: LabelMetricsKey, height: CGFloat)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -22,11 +29,26 @@ final class AppSceneToggleNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        label.stringValue = node.string("label") ?? ""
-        label.isHidden = node.string("label") == nil
+        let nextLabel = node.string("label")
+        let nextText = nextLabel ?? ""
+        if label.stringValue != nextText { label.stringValue = nextText }
+        label.isHidden = nextLabel == nil
         control.state = node.flag("value") ? .on : .off
         control.isEnabled = node.flag("onChange") && !node.flag("disabled")
-        control.setAccessibilityLabel(node.string("label"))
+        control.setAccessibilityLabel(nextLabel)
+    }
+
+    private func currentLabelHeight() -> CGFloat {
+        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelHeight, cached.key == key { return cached.height }
+        let height = ceil(label.naturalSize.height)
+        cachedLabelHeight = (key, height)
+        return height
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     @objc private func flipped() {
@@ -39,13 +61,14 @@ final class AppSceneToggleNSView: AppSceneNodeNSView {
     }
 
     override func contentHeight(width: CGFloat) -> CGFloat {
-        max(control.fittingSize.height, label.isHidden ? 0 : ceil(label.naturalSize.height))
+        max(control.fittingSize.height, label.isHidden ? 0 : currentLabelHeight())
     }
 
     override func layoutContent(in rect: CGRect) {
         let size = control.fittingSize
         control.frame = CGRect(x: rect.maxX - size.width, y: rect.midY - size.height / 2, width: size.width, height: size.height).integral
-        let height = ceil(label.naturalSize.height)
+        guard !label.isHidden else { return }
+        let height = currentLabelHeight()
         label.frame = CGRect(x: rect.minX, y: rect.midY - height / 2, width: max(0, control.frame.minX - Metrics.space2 - rect.minX),
                              height: height).integral
     }

@@ -11,9 +11,36 @@ import CmuxNextDesign
 /// (`PageFloatingOverlays`), clipped to its own page area, and never takes a
 /// click. A long address is cut in the middle, at most half the page wide.
 final class LinkStatusBubbleView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     private let label = NSTextField(labelWithString: "")
     private var maxWidth: NSLayoutConstraint?
     private let density = DensityBinding()
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -42,10 +69,13 @@ final class LinkStatusBubbleView: NSView {
             maxWidth,
         ])
         density.update { [label] in
-            label.font = BrowserMetrics.captionFont
-            leading.constant = BrowserMetrics.overlayPadding
-            trailing.constant = BrowserMetrics.overlayPadding
-            glass.cornerRadius = BrowserMetrics.overlayCornerRadius
+            let nextFont = BrowserMetrics.captionFont
+            if label.font != nextFont { label.font = nextFont }
+            let pad = BrowserMetrics.overlayPadding
+            if leading.constant != pad { leading.constant = pad }
+            if trailing.constant != pad { trailing.constant = pad }
+            let radius = BrowserMetrics.overlayCornerRadius
+            if glass.cornerRadius != radius { glass.cornerRadius = radius }
         }
         // Without this the values above never apply: the address ran edge to edge in the label font.
         density.start()
@@ -73,13 +103,27 @@ final class LinkStatusBubbleView: NSView {
     /// A bubble never takes the mouse: the page under it keeps its hover and clicks.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    private func applyColors() {
+        performWithTheme {
+            let color = Palette.textSecondary
+            let scale = window?.backingScaleFactor ?? 2
+            let key = ColorKey(color, in: effectiveAppearance).map { AppliedColorKey(color: $0, scale: scale) }
+            if let key, appliedColorKey == key { return }
+            label.textColor = color
+            appliedColorKey = key
+            onApplyColors?()
+        }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        performWithTheme { label.textColor = Palette.textSecondary }
+        applyColors()
+        needsDisplay = true
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        performWithTheme { label.textColor = Palette.textSecondary }
+        applyColors()
+        needsDisplay = true
     }
 }

@@ -76,7 +76,7 @@ pub fn page_region(region: &PageRegion) -> RegionReason {
     if taken > region.composite_ms {
         return RegionReason::TakenAfterComposite;
     }
-    if region.composite_ms - taken > MAX_PAGE_IMAGE_LAG_MS {
+    if region.composite_ms.saturating_sub(taken) > MAX_PAGE_IMAGE_LAG_MS {
         return RegionReason::TooOld;
     }
     RegionReason::Image

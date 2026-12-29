@@ -43,6 +43,8 @@ const START_OPTIONS: readonly string[] = [
   CLOUD_V2_OPTION.folder,
   CLOUD_V2_OPTION.machine,
 ];
+const START_OPTION_SET: ReadonlySet<string> = new Set(START_OPTIONS);
+const GITHUB_URL_REPO_RE = /^https:\/\/(?:[^@/]+@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 
 /// What the bridge says of a chat in `_meta["cmux.cloud"]`, as far as the page reads it.
 export type CloudV2Meta = {
@@ -84,16 +86,27 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
   if (repo) options[CLOUD_V2_OPTION.repo] = repo;
   const variables: Record<string, string> = {};
   const references: Record<string, string> = {};
-  for (const variable of request.envVars ?? []) {
-    if (!variable.name) continue;
-    // A secret (the app's mark or its name's shape, kept with the pick) never goes as a plain variable: Cloud v2
-    // has no vault to send it through, so it is left out here, before the bridge is told its name.
-    if (variable.secret || isSecretEnvName(variable.name)) continue;
-    if (variable.value !== undefined) variables[variable.name] = variable.value;
-    else if (variable.secretRef?.startsWith("folder:")) references[variable.name] = variable.secretRef;
+  let hasVariables = false;
+  let hasReferences = false;
+  const envVars = request.envVars;
+  if (envVars) {
+    for (let i = 0; i < envVars.length; i += 1) {
+      const variable = envVars[i]!;
+      if (!variable.name) continue;
+      // A secret (the app's mark or its name's shape, kept with the pick) never goes as a plain variable: Cloud v2
+      // has no vault to send it through, so it is left out here, before the bridge is told its name.
+      if (variable.secret || isSecretEnvName(variable.name)) continue;
+      if (variable.value !== undefined) {
+        variables[variable.name] = variable.value;
+        hasVariables = true;
+      } else if (variable.secretRef?.startsWith("folder:")) {
+        references[variable.name] = variable.secretRef;
+        hasReferences = true;
+      }
+    }
   }
-  if (Object.keys(variables).length) options[CLOUD_V2_OPTION.env] = JSON.stringify(variables);
-  if (Object.keys(references).length) options[CLOUD_V2_OPTION.envRefs] = JSON.stringify(references);
+  if (hasVariables) options[CLOUD_V2_OPTION.env] = JSON.stringify(variables);
+  if (hasReferences) options[CLOUD_V2_OPTION.envRefs] = JSON.stringify(references);
   return options;
 }
 
@@ -102,9 +115,7 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
 /// the machine's own folder).
 export function githubURLRepo(folder: string | undefined): string | undefined {
   if (!folder?.startsWith(GIT_URL_FOLDER_PREFIX)) return undefined;
-  const match = /^https:\/\/(?:[^@/]+@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
-    folder.slice(GIT_URL_FOLDER_PREFIX.length).trim(),
-  );
+  const match = GITHUB_URL_REPO_RE.exec(folder.slice(GIT_URL_FOLDER_PREFIX.length).trim());
   return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
@@ -116,9 +127,12 @@ export function splitCloudV2Options(options: Readonly<Record<string, string>>): 
 } {
   const held: Record<string, string> = {};
   const direct: [string, string][] = [];
-  for (const [id, value] of Object.entries(options))
-    if (START_OPTIONS.includes(id)) direct.push([id, value]);
+  for (const id in options) {
+    if (!Object.prototype.hasOwnProperty.call(options, id)) continue;
+    const value = options[id]!;
+    if (START_OPTION_SET.has(id)) direct.push([id, value]);
     else held[id] = value;
+  }
   return { held, direct };
 }
 

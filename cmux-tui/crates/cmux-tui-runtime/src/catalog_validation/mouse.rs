@@ -6,7 +6,9 @@ use crate::resource::ResourceError;
 use serde_json::{Map, Value, json};
 
 pub fn validate_browser_mouse(fields: &Map<String, Value>) -> Result<(), ResourceError> {
-    let kind = fields["kind"].as_str().expect("catalog enum validation");
+    let Some(kind) = fields.get("kind").and_then(Value::as_str) else {
+        return Err(invalid_value("browser.input.mouse.kind", "kind must be a string"));
+    };
     let has_button = fields.contains_key("button");
     let has_click_count = fields.contains_key("click_count");
     if matches!(kind, "down" | "up") && !has_button {
@@ -25,7 +27,9 @@ pub fn validate_browser_mouse(fields: &Map<String, Value>) -> Result<(), Resourc
 }
 
 pub fn validate_terminal_mouse(fields: &Map<String, Value>) -> Result<(), ResourceError> {
-    let kind = fields["kind"].as_str().expect("catalog enum validation");
+    let Some(kind) = fields.get("kind").and_then(Value::as_str) else {
+        return Err(invalid_value("terminal.input.mouse.kind", "kind must be a string"));
+    };
     let has_button = fields.contains_key("button");
     let has_delta = fields.contains_key("delta_rows");
     let valid = match kind {

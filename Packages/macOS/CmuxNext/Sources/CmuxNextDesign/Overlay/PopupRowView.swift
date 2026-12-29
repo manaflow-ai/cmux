@@ -171,20 +171,35 @@ open class PopupRowView: NSView {
         return isHighlighted || showsFocus || (rowLayout.hoverFills && isHovering)
     }
 
+    struct HighlightPathKey: Equatable {
+        let rect: NSRect
+        let radius: CGFloat
+    }
+
+    private(set) var cachedHighlightPaths: (key: HighlightPathKey, fill: NSBezierPath, ring: NSBezierPath)?
+
+    private func highlightPaths(for rect: NSRect, radius: CGFloat) -> (fill: NSBezierPath, ring: NSBezierPath) {
+        let key = HighlightPathKey(rect: rect, radius: radius)
+        if let cached = cachedHighlightPaths, cached.key == key { return (cached.fill, cached.ring) }
+        let fill = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: radius, yRadius: radius)
+        cachedHighlightPaths = (key, fill, ring)
+        return (fill, ring)
+    }
+
     open override func draw(_ dirtyRect: NSRect) {
         let pressed = isPressed && isEnabled && isInteractive
         guard pressed || drawsHighlight else { return }
         let radius = rowLayout.fillRadius ?? PopupStyle.standard.rowCornerRadius
         let rect = bounds.insetBy(dx: rowLayout.fillInset.width, dy: rowLayout.fillInset.height)
-        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let paths = highlightPaths(for: rect, radius: radius)
         performWithTheme {
             (pressed ? Palette.pressedFill : Palette.hoverFill).setFill()
-            path.fill()
+            paths.fill.fill()
             guard showsFocus else { return }
-            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: radius, yRadius: radius)
-            ring.lineWidth = Metrics.lineWidth(1.5)
+            paths.ring.lineWidth = Metrics.lineWidth(1.5)
             Palette.focusRing.setStroke()
-            ring.stroke()
+            paths.ring.stroke()
         }
     }
 

@@ -196,7 +196,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// a handoff runs; it keeps two Restart acpmux from stopping two daemons.
     private let daemons: AcpmuxLocalDaemons
     /// Stops this app's own daemon for ``restartOutdatedAcpmux(sessionId:)``; one per host.
-    private let daemonStop = AcpmuxDaemonStop(); nonisolated let tcpSocketScans = AcpmuxServerPeer.TCPSocketScanCache()
+    private let daemonStop = AcpmuxDaemonStop(); nonisolated let tcpSocketScans = AcpmuxServerPeer.TCPSocketScanCache(); private let verifiedEndpoints = AcpmuxVerifiedEndpointCache()
     /// Gets this Mac's approver key to each daemon this host connects (``AgentPanePeerApprover``); nil: none.
     private let peerApprover: AgentPanePeerApprover?
     /// Whether a lookup waits for this launch's build-home adoption (``AcpmuxAdoptionGate``; a stand-in in tests).
@@ -469,7 +469,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         let task = Task {
             let endpoint = if let lookup { try await lookup(environment, startsDaemon) } else {
                 try await Self.findOrStart(environment, daemons: daemons, startsDaemon: startsDaemon, owned: owned,
-                                           heal: heal, startOwner: startOwner, approver: approver, adoption: adoption, statusPool: statusPool, deadline: deadline)
+                                           heal: heal, startOwner: startOwner, approver: approver, adoption: adoption, statusPool: statusPool, verifiedEndpoints: verifiedEndpoints, deadline: deadline)
             }
             Self.markLookup("lookup_end", owned: owned)
             // A pane whose handshake loop stopped asks again now that acpmux answers (AgentPaneView
@@ -542,7 +542,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// enrolled, so its allows stay refused. (The pane also checks the port's listener and the
     /// accepted end before its first frame.)
     /// `deadline`: the lookup's; past it ``AgentPaneHostError/timedOut``.
-    private static func verifiedEndpoint(_ environment: AcpmuxEnvironment, until deadline: ContinuousClock.Instant) async throws -> AcpmuxWebEndpoint {
+    private static func verifiedEndpoint(_ environment: AcpmuxEnvironment, status: AcpmuxStatus? = nil, cache: AcpmuxVerifiedEndpointCache? = nil, until deadline: ContinuousClock.Instant) async throws -> AcpmuxWebEndpoint { if let status, let cached = cache?.cached(for: status, environment: environment) { return cached }
         let handoffEnds = ContinuousClock.now + .seconds(3)
         var delay: Duration = .milliseconds(100)
         // wakeup-allow: bounded retry while the daemon recreates its Unix socket; this exits at the deadline or on any non-transient refusal.
@@ -553,7 +553,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                 let result = try await AcpmuxServerPeer.call(socketPath: environment.socketPath, method: "_acpmux/status",
                                                              params: ["omitPeers": true], executable: environment.executable,
                                                              allowForeign: true, deadline: left)
-                return try AcpmuxStatus(result).endpoint()
+                let parsed = AcpmuxStatus(result); let endpoint = try parsed.endpoint(); cache?.store(endpoint, pid: parsed.pid ?? status?.pid, environment: environment); return endpoint
             } catch AcpmuxServerPeer.Refusal.timedOut {
                 logger.error("acpmux endpoint status unanswered by the lookup's deadline socket=\(environment.socketPath, privacy: .public)")
                 throw AgentPaneHostError.timedOut
@@ -719,7 +719,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                                     heal: (@Sendable (Int32) async -> Bool)?,
                                     startOwner: (@Sendable () async -> Bool)? = nil,
                                     approver: AgentPanePeerApprover? = nil,
-                                    adoption: AcpmuxAdoptionGate = .live, statusPool: AcpmuxStatusPool? = nil,
+                                    adoption: AcpmuxAdoptionGate = .live, statusPool: AcpmuxStatusPool? = nil, verifiedEndpoints: AcpmuxVerifiedEndpointCache? = nil,
                                     deadline: ContinuousClock.Instant) async throws -> AcpmuxWebEndpoint {
         Self.markLookup("lookup_start", owned: owned)
         // cmux NEXT adopts its old acpmux home before it asks or starts a daemon (cx-is1kf.9): the
@@ -766,7 +766,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                     }
                 }
                 do {
-                    return try await Self.verifiedEndpoint(environment, until: deadline)
+                    return try await Self.verifiedEndpoint(environment, status: status, cache: verifiedEndpoints, until: deadline)
                 } catch let refusal as AcpmuxServerPeer.Refusal {
                     // Only a refusal is a failure to reach acpmux; a replaced daemon that serves its chats is not.
                     if replaced, let pid = status.pid {
@@ -782,11 +782,11 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let stray = await AcpmuxStrayDaemon.handOffIfStray(status, environment: environment, daemons: daemons)
             let stale = stray ? true : await AcpmuxVersionHandoff.handOffIfStale(status, environment: environment, daemons: daemons)
             handedOff = stale
-            if stale { Self.markLookup("handed_off", owned: owned) }
+            if stale { verifiedEndpoints?.invalidate(socketPath: environment.socketPath); Self.markLookup("handed_off", owned: owned) }
             let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment, daemons: daemons)
             guard stopped else {
                 approver?.register(environment, daemonPid: status.pid)
-                return try await Self.verifiedEndpoint(environment, until: deadline)
+                return try await Self.verifiedEndpoint(environment, status: status, cache: verifiedEndpoints, until: deadline)
             }
         } catch AcpmuxStatusClient.Failure.unreachable {
             logger.info("acpmux status unreachable socket=\(environment.socketPath, privacy: .public) startsDaemon=\(startsDaemon, privacy: .public)")
@@ -860,7 +860,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                 guard status.serves(home: environment.home) else { throw Self.foreignHome(status, environment) }
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false)
                 approver?.register(environment, daemonPid: status.pid)
-                return try await Self.verifiedEndpoint(environment, until: deadline)
+                return try await Self.verifiedEndpoint(environment, status: status, cache: verifiedEndpoints, until: deadline)
             } catch let error as AgentPaneHostError {
                 throw error
             } catch let refusal as AcpmuxServerPeer.Refusal {

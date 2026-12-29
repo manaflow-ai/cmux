@@ -70,7 +70,7 @@ pub fn project_layout_columns(columns: &mut Vec<LayoutColumn>) -> ColumnProjecti
         column.normalize_rows();
     }
     if columns.len() == 1
-        && columns[0].rows.is_empty()
+        && columns.first().is_some_and(|col| col.rows.is_empty())
         && !is_lone_pinned(columns)
         && let Some(column) = columns.pop()
     {

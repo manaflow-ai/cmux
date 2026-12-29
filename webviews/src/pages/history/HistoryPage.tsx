@@ -49,6 +49,7 @@ import {
 import type { HistoryStore } from "./store";
 import { HISTORY_ACTORS, HISTORY_RANGES, type HistoryEntry } from "./types";
 import { focusRoute } from "../../ui/focusRoute";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { type LinkClick, linkClick } from "../shared/linkClick";
 
 type OpenMenu = { session: number; x: number; y: number; items: PageMenuItem[]; returnFocus: HTMLElement | null };
@@ -93,6 +94,7 @@ export function HistoryPage({
   // Even when two native menus open before the first reply, each owns its own actions.
   const menuSession = useRef(0);
   const { t, language } = strings;
+  const nowMs = now();
   // A lost history owner keeps the rows it had and says so only once it lasts (a launch, a daemon
   // restart: the store re-reads once the link is back), as a corner mark that takes no room.
   const down = snap.connection === "disconnected";
@@ -129,11 +131,8 @@ export function HistoryPage({
     // The selected and the focused rows stay mounted: Up/Down move from one, keys arrive at the other.
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const kept of [selectedItem, focusedItem])
-        if (kept >= 0 && !indexes.includes(kept)) {
-          indexes.push(kept);
-          indexes.sort((a, b) => a - b);
-        }
+      insertSortedUnique(indexes, selectedItem);
+      insertSortedUnique(indexes, focusedItem);
       return indexes;
     },
   });
@@ -399,7 +398,7 @@ export function HistoryPage({
                   key={`group:${item.group.id}`}
                   index={index}
                   top={start}
-                  title={groupTitle(item.group, snap.grouping, t, language, now())}
+                  title={groupTitle(item.group, snap.grouping, t, language, nowMs)}
                   measure={measure}
                 />
               ) : (
