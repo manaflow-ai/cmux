@@ -1,5 +1,4 @@
 package import CmuxNextCompat
-package import CmuxNextSettings
 import Foundation
 
 /// Which hidden pages hibernate now, and when to look again

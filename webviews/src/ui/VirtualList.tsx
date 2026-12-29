@@ -4,6 +4,7 @@
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   isValidElement,
   useCallback,
@@ -160,8 +161,20 @@ export function VirtualList(props: VirtualListProps) {
         pushSibling(prev);
       }
     }
+    const doc = viewport?.ownerDocument ?? scroller.current?.ownerDocument;
+    let pending = false;
     let observing = false;
-    const stop = observeElementsResize(targets, () => {
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measureMargin();
+      }
+    }, doc);
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const next = readMargin();
       if (next === undefined || next === lastMarginRef.current) return;
       const commit = () => {
@@ -171,8 +184,11 @@ export function VirtualList(props: VirtualListProps) {
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
-  }, [parent, readMargin, scrollParent]);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
+  }, [measureMargin, parent, readMargin, scrollParent]);
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: parent,

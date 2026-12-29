@@ -27,6 +27,7 @@
 //! now, whatever the setting. `acpmux restore ID` brings one back.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, HashSet};
 
 /// Whether done chats are archived and offloaded on their own.
@@ -357,7 +358,7 @@ impl Hub {
         let leaders = self.lifecycle_leaders();
         let cloud = self.store.cloud_configured();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| s.read_meta(last_active));
+        sessions.sort_by_key_erased(|s| s.read_meta(last_active));
         let (mut archived, mut offloaded, mut before, mut after) = (0u64, 0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: BTreeMap<String, u64> = BTreeMap::new();

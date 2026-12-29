@@ -22,6 +22,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod ops;
+mod reply_decode;
+mod wire;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -31,12 +33,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// Lowercase hex of `bytes` (the APNs device-token and sha256 spelling).
 pub fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
+    wire::hex_bytes(bytes)
 }
 
 /// `true` only for the JSON boolean true.
@@ -44,8 +41,35 @@ fn json_true(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Bool(true)))
 }
 
+fn json_str_ref(value: Option<&Value>) -> &str {
+    value.and_then(Value::as_str).unwrap_or_default()
+}
+
 fn json_str(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).unwrap_or_default().to_owned()
+    json_str_ref(value).to_owned()
+}
+
+#[inline]
+fn push_shown_field(out: &mut String, name: &str, value: &str) {
+    out.push_str(name);
+    out.push(':');
+    wire::push_u64_dec(out, u64::try_from(value.len()).unwrap_or(u64::MAX));
+    out.push(':');
+    out.push_str(value);
+    out.push('\n');
+}
+
+#[inline]
+fn push_shown_input(out: &mut String, key: &str, value: &str) {
+    out.push_str("input:");
+    wire::push_u64_dec(out, u64::try_from(key.len()).unwrap_or(u64::MAX));
+    out.push(':');
+    out.push_str(key);
+    out.push(':');
+    wire::push_u64_dec(out, u64::try_from(value.len()).unwrap_or(u64::MAX));
+    out.push(':');
+    out.push_str(value);
+    out.push('\n');
 }
 
 /// What the person saw on an agent's permission request (cx-aocz): the tool,
@@ -97,19 +121,65 @@ impl ShownText {
         }
     }
 
+    pub(crate) fn canonical_sha256_truncated_from_action(action: &Value) -> (String, String, bool) {
+        let tool = json_str_ref(action.get("tool"));
+        let summary = json_str_ref(action.get("summary"));
+        let command = json_str_ref(action.get("command"));
+        let truncated = json_true(action.get("truncated"));
+        let mut inputs: Vec<(&str, &str)> = action
+            .get("input")
+            .and_then(Value::as_object)
+            .map(|object| {
+                let mut pairs = Vec::with_capacity(object.len());
+                for (key, value) in object {
+                    if let Some(s) = value.as_str() {
+                        pairs.push((key.as_str(), s));
+                    }
+                }
+                pairs
+            })
+            .unwrap_or_default();
+        inputs.sort_unstable_by(|a, b| a.0.cmp(b.0));
+
+        let mut cap = 64usize
+            .saturating_add(tool.len())
+            .saturating_add(summary.len())
+            .saturating_add(command.len());
+        for &(k, v) in &inputs {
+            cap = cap.saturating_add(24).saturating_add(k.len()).saturating_add(v.len());
+        }
+        let mut text = String::with_capacity(cap);
+        text.push_str("cmux-feed-shown-v2\n");
+        push_shown_field(&mut text, "tool", tool);
+        push_shown_field(&mut text, "summary", summary);
+        push_shown_field(&mut text, "command", command);
+        for (k, v) in inputs {
+            push_shown_input(&mut text, k, v);
+        }
+        text.push_str(if truncated { "truncated:1\n" } else { "truncated:0\n" });
+        let digest = hex(&Sha256::digest(text.as_bytes()));
+        (text, digest, truncated)
+    }
+
     /// Unambiguous: a version line, then each field as
     /// `<name>:<UTF-8 byte count>:<value>` on its own line (a value may hold
     /// newlines), the input fields by name (bytewise UTF-8 order), then
     /// `truncated:0|1`.
     pub fn canonical(&self) -> String {
-        let mut text = String::from("cmux-feed-shown-v2\n");
-        for (name, value) in
-            [("tool", &self.tool), ("summary", &self.summary), ("command", &self.command)]
-        {
-            text.push_str(&format!("{name}:{}:{value}\n", value.len()));
-        }
+        let mut cap = 64usize
+            .saturating_add(self.tool.len())
+            .saturating_add(self.summary.len())
+            .saturating_add(self.command.len());
         for (key, value) in &self.input {
-            text.push_str(&format!("input:{}:{key}:{}:{value}\n", key.len(), value.len()));
+            cap = cap.saturating_add(24).saturating_add(key.len()).saturating_add(value.len());
+        }
+        let mut text = String::with_capacity(cap);
+        text.push_str("cmux-feed-shown-v2\n");
+        push_shown_field(&mut text, "tool", &self.tool);
+        push_shown_field(&mut text, "summary", &self.summary);
+        push_shown_field(&mut text, "command", &self.command);
+        for (key, value) in &self.input {
+            push_shown_input(&mut text, key, value);
         }
         text.push_str(if self.truncated { "truncated:1\n" } else { "truncated:0\n" });
         text
@@ -117,8 +187,76 @@ impl ShownText {
 
     /// Lowercase hex sha256 of [`ShownText::canonical`].
     pub fn sha256(&self) -> String {
-        hex(&Sha256::digest(self.canonical().as_bytes()))
+        let mut hasher = Sha256::new();
+        hasher.update(b"cmux-feed-shown-v2\n");
+        for (name, value) in [
+            (&b"tool:"[..], self.tool.as_str()),
+            (&b"summary:"[..], self.summary.as_str()),
+            (&b"command:"[..], self.command.as_str()),
+        ] {
+            hasher.update(name);
+            wire::hash_usize_dec(&mut hasher, value.len());
+            hasher.update(b":");
+            hasher.update(value.as_bytes());
+            hasher.update(b"\n");
+        }
+        for (key, value) in &self.input {
+            hasher.update(b"input:");
+            wire::hash_usize_dec(&mut hasher, key.len());
+            hasher.update(b":");
+            hasher.update(key.as_bytes());
+            hasher.update(b":");
+            wire::hash_usize_dec(&mut hasher, value.len());
+            hasher.update(b":");
+            hasher.update(value.as_bytes());
+            hasher.update(b"\n");
+        }
+        hasher.update(if self.truncated { b"truncated:1\n" } else { b"truncated:0\n" });
+        hex(&hasher.finalize())
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn format_approve_message(
+    environment: &str,
+    user: &str,
+    phone_install: &str,
+    mac_install: &str,
+    item: &str,
+    shown_sha256: &str,
+    decision: &str,
+    scope: &str,
+    timestamp_ms: i64,
+) -> String {
+    let cap = 49usize
+        .saturating_add(environment.len())
+        .saturating_add(user.len())
+        .saturating_add(phone_install.len())
+        .saturating_add(mac_install.len())
+        .saturating_add(item.len())
+        .saturating_add(shown_sha256.len())
+        .saturating_add(decision.len())
+        .saturating_add(scope.len());
+    let mut out = String::with_capacity(cap);
+    out.push_str("cmux-feed-approve-v1\n");
+    out.push_str(environment);
+    out.push('\n');
+    out.push_str(user);
+    out.push('\n');
+    out.push_str(phone_install);
+    out.push('\n');
+    out.push_str(mac_install);
+    out.push('\n');
+    out.push_str(item);
+    out.push('\n');
+    out.push_str(shown_sha256);
+    out.push('\n');
+    out.push_str(decision);
+    out.push('\n');
+    out.push_str(scope);
+    out.push('\n');
+    wire::push_i64_dec(&mut out, timestamp_ms);
+    out
 }
 
 /// The bytes a phone's presence key signs to answer an approve request it
@@ -142,8 +280,7 @@ pub struct ApproveMessage {
 
 impl ApproveMessage {
     pub fn text(&self) -> String {
-        [
-            "cmux-feed-approve-v1",
+        format_approve_message(
             &self.environment,
             &self.user,
             &self.phone_install,
@@ -152,9 +289,8 @@ impl ApproveMessage {
             &self.shown_sha256,
             &self.decision,
             &self.scope,
-            &self.timestamp_ms.to_string(),
-        ]
-        .join("\n")
+            self.timestamp_ms,
+        )
     }
 }
 
@@ -215,7 +351,17 @@ impl FeedPushCategory {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|category| category.id() == id)
+        match id {
+            "FEED_APPROVE" => Some(Self::Approve),
+            "FEED_CONFIRM" => Some(Self::Confirm),
+            "FEED_CHOICE" => Some(Self::Choice),
+            "FEED_QUESTION" => Some(Self::Question),
+            "FEED_SIGN_IN" => Some(Self::SignIn),
+            "FEED_PASSKEY" => Some(Self::Passkey),
+            "FEED_HANDOFF" => Some(Self::Handoff),
+            "FEED_NOTICE" => Some(Self::Notice),
+            _ => None,
+        }
     }
 
     /// The buttons the banner offers, in order. An empty list means the
@@ -282,7 +428,16 @@ impl FeedPushAction {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.id() == id)
+        match id {
+            "FEED_ALLOW" => Some(Self::Allow),
+            "FEED_ALLOW_SESSION" => Some(Self::AllowForSession),
+            "FEED_DENY" => Some(Self::Deny),
+            "FEED_CONFIRM_YES" => Some(Self::Confirm),
+            "FEED_CONFIRM_NO" => Some(Self::Cancel),
+            "FEED_REPLY" => Some(Self::Reply),
+            "FEED_OPEN_ON_MAC" => Some(Self::OpenOnMac),
+            _ => None,
+        }
     }
 
     pub fn style(self) -> FeedPushActionStyle {
@@ -426,6 +581,16 @@ impl CloudOp {
         }
     }
 
+    pub(crate) fn register_push_target_body(
+        token: &[u8],
+        topic: &str,
+        environment: ApnsEnvironment,
+        device_name: &str,
+        idempotency_key: &str,
+    ) -> String {
+        wire::register_push_target_body(token, topic, environment, device_name, idempotency_key)
+    }
+
     /// Removes the token (sign-out, notifications turned off).
     pub fn remove_push_target(token: &[u8], idempotency_key: &str) -> Self {
         let mut params = Map::new();
@@ -436,6 +601,10 @@ impl CloudOp {
             idempotency_key: idempotency_key.into(),
             origin: "cli".into(),
         }
+    }
+
+    pub(crate) fn remove_push_target_body(token: &[u8], idempotency_key: &str) -> String {
+        wire::remove_push_target_body(token, idempotency_key)
     }
 
     /// Answers a feed item from a banner action. The user acted: origin `user`.
@@ -451,6 +620,10 @@ impl CloudOp {
         }
     }
 
+    pub(crate) fn answer_body(item: &str, answer: &FeedAnswer, idempotency_key: &str) -> String {
+        wire::answer_body(item, answer, idempotency_key)
+    }
+
     /// The request body object.
     pub fn body_value(&self) -> Value {
         json!({
@@ -463,24 +636,40 @@ impl CloudOp {
 
     /// The JSON request body (keys sorted at every level).
     pub fn body(&self) -> String {
-        self.body_value().to_string()
+        wire::cloud_op_body(&self.idempotency_key, &self.op, &self.origin, &self.params)
     }
 }
 
 /// Cuts `value` to at most `limit` UTF-16 code units on a character
 /// (extended grapheme cluster) boundary.
 pub fn limited_utf16(value: &str, limit: usize) -> String {
-    let mut used = 0;
-    let mut out = String::new();
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        if bytes.len() <= limit {
+            return value.to_owned();
+        }
+        // In UAX #29, CRLF ("\r\n") is the only multi-byte ASCII extended grapheme cluster.
+        let cut = if limit > 0
+            && bytes.get(limit.saturating_sub(1)) == Some(&b'\r')
+            && bytes.get(limit) == Some(&b'\n')
+        {
+            limit.saturating_sub(1)
+        } else {
+            limit
+        };
+        return value.get(..cut).unwrap_or_default().to_owned();
+    }
+    let mut used: usize = 0;
+    let mut end: usize = 0;
     for grapheme in value.graphemes(true) {
-        let units = grapheme.encode_utf16().count();
-        if used + units > limit {
+        let units: usize = grapheme.chars().map(char::len_utf16).sum();
+        if used.saturating_add(units) > limit {
             break;
         }
-        used += units;
-        out.push_str(grapheme);
+        used = used.saturating_add(units);
+        end = end.saturating_add(grapheme.len());
     }
-    out
+    value.get(..end).unwrap_or_default().to_owned()
 }
 
 /// The API Worker's answer to `POST /v1/ops`. A domain refusal is HTTP 200
@@ -494,25 +683,9 @@ pub enum CloudOpReply {
 impl CloudOpReply {
     /// Decodes the body; an unreadable body is a refusal (fail closed).
     pub fn decode(body: &[u8]) -> Self {
-        let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(body) else {
-            return Self::invalid();
-        };
-        match object.get("ok") {
-            Some(Value::Bool(true)) => {
-                Self::Committed { replayed: json_true(object.get("replayed")) }
-            }
-            Some(Value::Bool(false)) => {
-                let error = object.get("error").and_then(Value::as_object);
-                Self::Rejected {
-                    code: error
-                        .and_then(|error| error.get("code"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                        .to_owned(),
-                    retryable: json_true(error.and_then(|error| error.get("retryable"))),
-                }
-            }
-            _ => Self::invalid(),
+        match serde_json::from_slice::<reply_decode::DecodedReply>(body) {
+            Ok(reply_decode::DecodedReply(reply)) => reply,
+            Err(_) => Self::invalid(),
         }
     }
 
@@ -580,35 +753,70 @@ pub enum FeedPushResponse {
 }
 
 impl FeedPushResponse {
-    /// FNV-1a 64-bit of the UTF-8 bytes, hex without leading zeros: short
-    /// and stable across launches.
-    pub fn digest(text: &str) -> String {
+    #[inline]
+    fn fnv1a_64(text: &str) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in text.bytes() {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
         }
-        format!("{hash:x}")
+        hash
+    }
+
+    /// FNV-1a 64-bit of the UTF-8 bytes, hex without leading zeros: short
+    /// and stable across launches.
+    pub fn digest(text: &str) -> String {
+        let mut out = String::with_capacity(16);
+        wire::push_u64_hex_lower(&mut out, Self::fnv1a_64(text));
+        out
     }
 
     pub fn new(action_identifier: &str, user_text: Option<&str>, user_info: &Value) -> Self {
-        let Some(payload) = FeedPushPayload::from_user_info(user_info) else { return Self::Ignore };
+        let Some(cmux) = user_info.get("cmux").and_then(Value::as_object) else {
+            return Self::Ignore;
+        };
+        let Some(item_str) = cmux.get("feed_item").and_then(Value::as_str) else {
+            return Self::Ignore;
+        };
+        if !FeedPushPayload::is_item_id(item_str) {
+            return Self::Ignore;
+        }
+        let category = user_info
+            .get("aps")
+            .and_then(|aps| aps.get("category"))
+            .and_then(Value::as_str)
+            .and_then(FeedPushCategory::from_id);
         // Only an action the item's own category offers can answer it.
         let answer = FeedPushAction::from_id(action_identifier).and_then(|action| {
-            let category = payload.category?;
+            let category = category?;
             if !category.actions().contains(&action) {
                 return None;
             }
             Some((action, FeedAnswer::for_action(action, user_text)?))
         });
-        let Some((action, answer)) = answer else { return Self::Open { item: payload.item } };
+        let Some((action, answer)) = answer else {
+            return Self::Open { item: item_str.to_owned() };
+        };
         // Stable per (item, action, answer): a repeated delivery of one tap is
         // applied once; a different reply text is a different answer.
-        let mut key = format!("feed-answer-{}-{}", payload.item, action.id());
+        let action_id = action.id();
+        let extra = if matches!(answer, FeedAnswer::Text { .. }) { 17usize } else { 0usize };
+        let mut key = String::with_capacity(
+            "feed-answer-"
+                .len()
+                .saturating_add(item_str.len())
+                .saturating_add(1)
+                .saturating_add(action_id.len())
+                .saturating_add(extra),
+        );
+        key.push_str("feed-answer-");
+        key.push_str(item_str);
+        key.push('-');
+        key.push_str(action_id);
         if let FeedAnswer::Text { value } = &answer {
             key.push('-');
-            key.push_str(&Self::digest(value));
+            wire::push_u64_hex_lower(&mut key, Self::fnv1a_64(value));
         }
-        Self::Send { item: payload.item, answer, idempotency_key: key }
+        Self::Send { item: item_str.to_owned(), answer, idempotency_key: key }
     }
 
     /// The op to send, for [`FeedPushResponse::Send`].
@@ -616,6 +824,15 @@ impl FeedPushResponse {
         match self {
             Self::Send { item, answer, idempotency_key } => {
                 Some(CloudOp::answer(item, answer, idempotency_key))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn op_body(&self) -> Option<String> {
+        match self {
+            Self::Send { item, answer, idempotency_key } => {
+                Some(CloudOp::answer_body(item, answer, idempotency_key))
             }
             _ => None,
         }

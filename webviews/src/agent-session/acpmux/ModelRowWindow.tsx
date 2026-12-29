@@ -9,7 +9,9 @@
 // transform, and the tests and styles that read rows as the list's children keep working. Names wrap,
 // so rows differ in height: each drawn row is measured, and a row never drawn takes the smallest
 // height measured for its kind.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** One item of the column: a model row or a group heading. `key` is the row's `data-flip`. */
@@ -104,7 +106,7 @@ function measureDrawn(list: HTMLElement, sizes: Sizes | undefined) {
     if (!next) next = new Map(base);
     next.set(key, height);
   };
-  for (const child of Array.from(list.children)) {
+  for (const child of list.children) {
     const element = child as HTMLElement;
     const key = element.dataset?.flip;
     if (key === undefined) continue;
@@ -174,7 +176,15 @@ export function ModelRowWindow({
   // Scrolling moves the drawn items a step at a time; a resize measures again.
   useLayoutEffect(() => {
     if (!list) return;
+    const doc = list.ownerDocument;
+    let pendingScroll = false;
+    let pendingResize = false;
     const scrolled = () => {
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      pendingScroll = false;
       const previous = viewRef.current;
       const top = previous ? quantized(list.scrollTop, previous.height) : 0;
       if (!previous || top === previous.top) return;
@@ -183,19 +193,43 @@ export function ModelRowWindow({
       setView(viewRef.current);
     };
     list.addEventListener("scroll", scrolled, { passive: true });
-    const resized = () => {
+    let observing = false;
+    const prepareResize = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pendingResize = true;
+        return;
+      }
+      pendingResize = false;
+      if (list.clientHeight <= 0 && list.clientWidth <= 0) return;
       const previous = viewRef.current;
       const height = list.clientHeight || previous?.height || 0;
       const width = list.clientWidth;
       if (!previous || (height === previous.height && width === previous.width)) return;
-      viewRef.current = { ...previous, height, width };
-      ownCommit.current = true;
-      setView(viewRef.current);
+      const next = { ...previous, height, width };
+      const commit = () => {
+        viewRef.current = next;
+        ownCommit.current = true;
+        setView(next);
+      };
+      return observing ? () => flushSync(commit) : commit;
     };
-    const stopResize = observeElementResize(list, resized);
+    const stopResize = observeElementResize(list, prepareResize);
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (pendingResize) {
+        pendingResize = false;
+        prepareResize()?.();
+      }
+      if (pendingScroll) {
+        pendingScroll = false;
+        scrolled();
+      }
+    }, doc);
     return () => {
       list.removeEventListener("scroll", scrolled);
       stopResize();
+      stopVisibility();
     };
   }, [list]);
 

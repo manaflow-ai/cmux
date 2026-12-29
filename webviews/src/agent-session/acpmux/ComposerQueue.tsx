@@ -170,13 +170,28 @@ function offsets(list: HTMLElement, el: Element) {
   return { top: rect.top - origin, bottom: rect.bottom - origin };
 }
 
-/** Sizes the list to whole rows under its cap. */
-function fitList(list: HTMLElement) {
+/** Computes the whole-row maxHeight for `list` without mutating styles; returns undefined when hidden or unchanged. */
+function planFitList(list: HTMLElement): string | undefined {
   // The list's own window (a test's DOM has no global one).
   const style = list.ownerDocument.defaultView?.getComputedStyle(list);
-  if (!style) return;
-  const pad = parseFloat(style.paddingBottom) || 0;
+  if (!style) return undefined;
   const items = [...list.children].filter((el) => !el.hasAttribute("hidden"));
+  // Ignore hidden-tab 0x0 collapse so the queue keeps its fitted maxHeight across tab switches
+  // without breaking unit tests that stub only row rects without clientWidth/clientHeight.
+  if (list.style.maxHeight && list.clientWidth <= 0 && list.clientHeight <= 0) {
+    const listRect = list.getBoundingClientRect();
+    if (
+      listRect.width <= 0 &&
+      listRect.height <= 0 &&
+      items.every((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width <= 0 && rect.height <= 0;
+      })
+    ) {
+      return undefined;
+    }
+  }
+  const pad = parseFloat(style.paddingBottom) || 0;
   const rows = items.filter((el) => el.classList.contains("acpmux-queued"));
   const opened = list.hasAttribute("data-unfolded") && rows.length > 3;
   // Where the list would end after each part: its bottom, or for the last, below the padding (padding under a cut row would show the next row's top).
@@ -186,7 +201,13 @@ function fitList(list: HTMLElement) {
   if (rows[0]) cap = Math.max(cap, ends[items.indexOf(rows[0])]);
   const fit = ends.filter((end) => end <= cap + 0.5).at(-1) ?? cap;
   const height = `${fit}px`;
-  if (list.style.maxHeight !== height) list.style.maxHeight = height;
+  return list.style.maxHeight !== height ? height : undefined;
+}
+
+/** Sizes the list to whole rows under its cap. */
+function fitList(list: HTMLElement) {
+  const height = planFitList(list);
+  if (height !== undefined) list.style.maxHeight = height;
 }
 
 /// The fit-ready marker is a paint boundary, but a gallery/test DOM may lack requestAnimationFrame; keep marker and cleanup deterministic there.
@@ -1079,18 +1100,29 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // What each part had given up when the hold began: only later shrinkage is handed back, so the
     // hold never moves the list under the pointer.
     const before = new WeakMap(above().map((part) => [part, squeezed(part)]));
-    const shrinkToRoom = () => {
-      if (!held.current || !current.isConnected) return;
+    const planShrinkToRoom = (): string | undefined => {
+      if (!held.current || !current.isConnected) return undefined;
       const box = current.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse so held height is not crushed to row-min across tab switches.
+      if (box.width <= 0 && box.height <= 0 && current.clientWidth <= 0 && current.clientHeight <= 0) {
+        return undefined;
+      }
       let room = heldCap(current, box.height);
       for (const part of above()) room = Math.min(room, box.height - (squeezed(part) - (before.get(part) ?? 0)));
-      if (room >= box.height - 0.5) return;
+      if (room >= box.height - 0.5) return undefined;
       const min = parseFloat(view?.getComputedStyle(current).getPropertyValue("--acpmux-stack-row-min") ?? "") || 34;
-      const height = `${Math.max(min, room)}px`;
+      return `${Math.max(min, room)}px`;
+    };
+    const applyShrinkToRoom = (height: string | undefined) => {
+      if (height === undefined || !held.current || !current.isConnected) return;
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = createSharedResizeObserver(shrinkToRoom);
+    const observer = createSharedResizeObserver(() => {
+      const height = planShrinkToRoom();
+      if (height === undefined) return;
+      return () => applyShrinkToRoom(height);
+    });
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);
@@ -1099,7 +1131,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // Later-arriving parts, or a card a part gains, are watched too and measured at once.
     const arrivals = new (view?.MutationObserver ?? MutationObserver)(() => {
       watch();
-      shrinkToRoom();
+      applyShrinkToRoom(planShrinkToRoom());
     });
     if (dock) arrivals.observe(dock, { childList: true, subtree: true });
     holding.current = {
@@ -1222,7 +1254,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const watched = useRef<{
     list: HTMLElement;
     stopList: () => void;
-    onRowResize: () => void;
+    onRowResize: () => (() => void) | void;
     rows: Map<Element, () => void>;
   }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
@@ -1273,12 +1305,25 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       watched.current = undefined;
       if (current) {
         let width = current.clientWidth;
+        const planObserverFit = (): (() => void) | void => {
+          if (held.current) return;
+          const height = planFitList(current);
+          if (height === undefined) return;
+          return () => {
+            if (!held.current && current.isConnected && current.style.maxHeight !== height) {
+              current.style.maxHeight = height;
+            }
+          };
+        };
         const stopList = observeElementResize(current, () => {
-          if (current.clientWidth === width) return;
-          width = current.clientWidth;
-          fit(current);
+          const nextWidth = current.clientWidth;
+          // Ignore hidden-tab collapse to 0x0 so cached width and fitted maxHeight stay intact.
+          if (nextWidth <= 0 && current.clientHeight <= 0 && width > 0) return;
+          if (nextWidth === width) return;
+          width = nextWidth;
+          return planObserverFit();
         });
-        const onRowResize = () => fit(current);
+        const onRowResize = () => planObserverFit();
         watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
@@ -1419,7 +1464,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (event.key !== "Enter" || !event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
       const target = event.target as Element | null;
       if (isEditableTarget(target)) return;
-      if (target?.closest(`[role="dialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)) return;
+      if (
+        target?.closest(`[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)
+      )
+        return;
       const doc = target?.ownerDocument ?? view.document;
       if (hasOpenAsk(listRef.current, doc)) return;
       if (queueActions.current.stopAndSend()) event.preventDefault();

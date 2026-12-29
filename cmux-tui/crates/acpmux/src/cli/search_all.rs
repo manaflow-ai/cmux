@@ -11,6 +11,7 @@ use crate::no_panic::LockExt as _;
 use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
+use cmux_tui_util::sort::SliceSortErased as _;
 use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -98,7 +99,7 @@ pub async fn run(client: Arc<Client>, args: SearchArgs, json_out: bool) -> Resul
                     }
                     hits.push(hit);
                 }
-                hits.sort_by_key(|hit| std::cmp::Reverse(hit["at"].as_u64().unwrap_or(0)));
+                hits.sort_by_key_erased(|hit| std::cmp::Reverse(hit["at"].as_u64().unwrap_or(0)));
                 hits.truncate(limit);
             }
             Err(error) => unreached.push(json!({

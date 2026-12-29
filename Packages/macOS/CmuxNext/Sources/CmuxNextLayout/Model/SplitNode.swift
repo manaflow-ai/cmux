@@ -30,9 +30,33 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
 
     /// Every split id in the tree, depth first.
     public var splits: [SplitID] {
+        var result: [SplitID] = []
+        collectSplits(into: &result)
+        return result
+    }
+
+    private func collectSplits(into result: inout [SplitID]) {
+        guard case let .split(id, _, _, a, b) = self else { return }
+        result.append(id)
+        a.collectSplits(into: &result)
+        b.collectSplits(into: &result)
+    }
+
+    /// Number of leaf panes without allocating an array.
+    var paneCount: Int {
         switch self {
-        case .leaf: []
-        case let .split(id, _, _, a, b): [id] + a.splits + b.splits
+        case .leaf: 1
+        case let .split(_, _, _, a, b): a.paneCount + b.paneCount
+        }
+    }
+
+    /// Visits every leaf pane in visual order without allocating an array.
+    func forEachPane(_ body: (PaneID) -> Void) {
+        switch self {
+        case let .leaf(pane): body(pane)
+        case let .split(_, _, _, a, b):
+            a.forEachPane(body)
+            b.forEachPane(body)
         }
     }
 

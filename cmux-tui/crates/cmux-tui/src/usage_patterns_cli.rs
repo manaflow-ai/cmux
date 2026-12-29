@@ -2,6 +2,7 @@
 //! patterns (cmux-usage-patterns), read from this machine's files. No daemon is asked and
 //! nothing leaves the machine. Counting is off until `diagnostics.usagePatterns` is on.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use cmux_usage_patterns::{Readout, Rollup};
 use std::fmt::Write as _;
 
@@ -182,7 +183,7 @@ fn section(out: &mut String, title: &str, rollup: &Rollup, family: &str, top: us
         return;
     };
     let mut rows: Vec<(&String, &u64)> = keys.iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    rows.sort_by_erased(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     let total = keys.values().fold(0u64, |sum, n| sum.saturating_add(*n));
     let _ = writeln!(out, "{title} ({} distinct, {total} total)", keys.len());
     for (key, n) in rows.into_iter().take(top) {

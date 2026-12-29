@@ -1,5 +1,6 @@
 [package]
 name = "cmux-codecs"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -51,3 +52,7 @@ debug = 1
 # is unchanged.
 [profile.release.build-override]
 strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

@@ -26,6 +26,7 @@ type VisibilityHub = {
 };
 
 const hubs = new WeakMap<Document, VisibilityHub>();
+const NOOP = () => {};
 
 /**
  * Calls `listener(hidden)` whenever `isPageHidden(doc)` flips, sharing one `visibilitychange`
@@ -35,7 +36,7 @@ export function onPageVisibilityChange(
   listener: (hidden: boolean) => void,
   doc: Document | null | undefined = typeof document === "undefined" ? undefined : document,
 ): () => void {
-  if (!doc) return () => {};
+  if (!doc) return NOOP;
   let hub = hubs.get(doc);
   if (!hub) {
     const listeners = new Set<(hidden: boolean) => void>();
@@ -48,7 +49,12 @@ export function onPageVisibilityChange(
       const next = isPageHidden(doc);
       if (next === current.hidden) return;
       current.hidden = next;
-      for (const fn of Array.from(listeners)) fn(next);
+      const size = listeners.size;
+      if (size === 1) {
+        listeners.values().next().value!(next);
+      } else if (size > 1) {
+        for (const fn of Array.from(listeners)) fn(next);
+      }
     };
     const stopRoot = observeRootAttributes(doc, [PAGE_HIDDEN_ATTRIBUTE], sync);
     doc.addEventListener("visibilitychange", sync);

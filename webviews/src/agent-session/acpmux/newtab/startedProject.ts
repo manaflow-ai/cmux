@@ -55,7 +55,7 @@ export function rememberStartedProject(
   // A start that settles after a newer pick or start (another page, while this one's chat was starting)
   // leaves that newer default as it is.
   if (sentAt !== undefined && rememberedAt() > sentAt) return;
-  const started = folder.replace(/\/+$/, "");
+  const started = folder.replace(TRAILING_SLASH_RE, "");
   try {
     const store = storage();
     if (store) {
@@ -88,7 +88,7 @@ export function rememberedStartedProject(): string | undefined {
 export function startedProjectChoices(fromApp: string | undefined): string[] {
   const choices = [rememberedStartedProject(), fromApp]
     .filter((folder): folder is string => isStartableProject(folder) && !isTemporaryFolder(folder))
-    .map((folder) => folder.replace(/(.)\/+$/, "$1"));
+    .map((folder) => folder.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1"));
   return [...new Set(choices)];
 }
 
@@ -100,9 +100,12 @@ export function startedProjectChoices(fromApp: string | undefined): string[] {
 // `cloudStarted`, the New Tab context's `cloudStartedProject`), as `started`: a page's own storage ends with
 // the launch, so a relaunch fell back to This Mac's folder.
 const CLOUD_KEY = "cmux.acpmux.newTab.cloudPick.v1";
+const TRAILING_SLASH_RE = /\/+$/;
+const KEEP_ROOT_TRAILING_SLASH_RE = /(.)\/+$/;
+const CLOUD_GITHUB_PICK_RE = /^github:[^/\s]+\/[^/\s]+$/;
 
 export function isCloudPick(folder: string | undefined): folder is string {
-  return /^github:[^/\s]+\/[^/\s]+$/.test(folder ?? "") || (isStartableProject(folder) && !isTemporaryFolder(folder));
+  return CLOUD_GITHUB_PICK_RE.test(folder ?? "") || (isStartableProject(folder) && !isTemporaryFolder(folder));
 }
 
 /// The app's copy as the last New Tab context named it, for a composer with no context of its own.
@@ -114,7 +117,7 @@ export function rememberCloudPick(
   post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
 ): void {
   if (!isCloudPick(folder)) return;
-  const picked = folder.replace(/(.)\/+$/, "$1");
+  const picked = folder.replace(KEEP_ROOT_TRAILING_SLASH_RE, "$1");
   try {
     const store = storage();
     if (store && store.getItem(CLOUD_KEY) !== picked) store.setItem(CLOUD_KEY, picked);

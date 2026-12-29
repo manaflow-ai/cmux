@@ -44,6 +44,24 @@ pub const FOLLOW_MARKS: [&str; 4] = [
     "attach.first_output_sent",
 ];
 
+const BIT_HOST_FIRST_OUTPUT: u8 = 1 << 0;
+const BIT_FIRST_PRINTABLE: u8 = 1 << 1;
+const BIT_FIRST_PROMPT_MARK: u8 = 1 << 2;
+const BIT_ATTACH_FIRST_OUTPUT: u8 = 1 << 3;
+const ALL_FOLLOW_BITS: u8 =
+    BIT_HOST_FIRST_OUTPUT | BIT_FIRST_PRINTABLE | BIT_FIRST_PROMPT_MARK | BIT_ATTACH_FIRST_OUTPUT;
+
+#[inline]
+fn follow_bit(name: &str) -> u8 {
+    match name {
+        "host.first_output" => BIT_HOST_FIRST_OUTPUT,
+        "first_printable_output" => BIT_FIRST_PRINTABLE,
+        "first_prompt_mark" => BIT_FIRST_PROMPT_MARK,
+        "attach.first_output_sent" => BIT_ATTACH_FIRST_OUTPUT,
+        _ => 0,
+    }
+}
+
 /// Followed terminals kept at most; a terminal that never prints is dropped
 /// oldest first.
 const FOLLOW_LIMIT: usize = 64;
@@ -57,7 +75,7 @@ struct Followed {
     label: &'static str,
     terminal: String,
     start: Instant,
-    left: Vec<&'static str>,
+    left_bits: u8,
 }
 
 static FOLLOWED: Mutex<std::collections::VecDeque<Followed>> =
@@ -156,7 +174,7 @@ pub fn follow(terminal: &str) {
             label: trace.label,
             terminal: terminal.to_owned(),
             start: trace.start,
-            left: FOLLOW_MARKS.to_vec(),
+            left_bits: ALL_FOLLOW_BITS,
         })
     });
     let Some(followed) = followed else { return };
@@ -176,17 +194,20 @@ pub fn following() -> bool {
 
 /// Whether `terminal` is still owed `name`.
 pub fn owes(terminal: &str, name: &'static str) -> bool {
-    following()
+    let bit = follow_bit(name);
+    bit != 0
+        && following()
         && FOLLOWED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .any(|entry| entry.terminal == terminal && entry.left.contains(&name))
+            .any(|entry| entry.terminal == terminal && (entry.left_bits & bit) != 0)
 }
 
 /// Record `name` for `terminal` the first time, if it is followed.
 pub fn terminal_mark(terminal: &str, name: &'static str) {
-    if !following() {
+    let bit = follow_bit(name);
+    if bit == 0 || !following() {
         return;
     }
     let (label, elapsed) = {
@@ -195,15 +216,18 @@ pub fn terminal_mark(terminal: &str, name: &'static str) {
         if owed.is_empty() {
             FOLLOWING.store(false, Ordering::Release);
         }
-        let Some(index) =
-            owed.iter().position(|entry| entry.terminal == terminal && entry.left.contains(&name))
+        let Some(index) = owed
+            .iter()
+            .position(|entry| entry.terminal == terminal && (entry.left_bits & bit) != 0)
         else {
             return;
         };
-        let entry = &mut owed[index];
-        entry.left.retain(|left| *left != name);
+        let Some(entry) = owed.get_mut(index) else {
+            return;
+        };
+        entry.left_bits &= !bit;
         let found = (entry.label, entry.start.elapsed().as_micros() as u64);
-        if entry.left.is_empty() {
+        if entry.left_bits == 0 {
             owed.remove(index);
         }
         if owed.is_empty() {
@@ -211,12 +235,7 @@ pub fn terminal_mark(terminal: &str, name: &'static str) {
         }
         found
     };
-    write_line(&serde_json::json!({
-        "label": format!("{label}.follow"),
-        "terminal": terminal,
-        "total_us": elapsed,
-        "marks": [[name, elapsed]],
-    }));
+    write_follow_line(label, terminal, name, elapsed);
 }
 
 /// OSC 133;A, the shell's prompt start (`ShellMark::PromptStart`).
@@ -230,14 +249,63 @@ pub fn output_marks(terminal: &str, output: &[u8]) {
     if !following() {
         return;
     }
-    terminal_mark(terminal, "host.first_output");
-    if owes(terminal, "first_printable_output") && has_printable_text(output) {
-        terminal_mark(terminal, "first_printable_output");
+    // Check which output bits are owed in a single lock acquisition.
+    let owed_bits = {
+        let mut owed = FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner);
+        owed.retain(|entry| entry.start.elapsed() < FOLLOW_WINDOW);
+        if owed.is_empty() {
+            FOLLOWING.store(false, Ordering::Release);
+            return;
+        }
+        owed.iter().find(|entry| entry.terminal == terminal).map_or(0, |entry| entry.left_bits)
+            & (BIT_HOST_FIRST_OUTPUT | BIT_FIRST_PRINTABLE | BIT_FIRST_PROMPT_MARK)
+    };
+    if owed_bits == 0 {
+        return;
     }
-    if owes(terminal, "first_prompt_mark")
+    let mut fired = owed_bits & BIT_HOST_FIRST_OUTPUT;
+    if (owed_bits & BIT_FIRST_PRINTABLE) != 0 && has_printable_text(output) {
+        fired |= BIT_FIRST_PRINTABLE;
+    }
+    if (owed_bits & BIT_FIRST_PROMPT_MARK) != 0
         && output.windows(PROMPT_START.len()).any(|window| window == PROMPT_START)
     {
-        terminal_mark(terminal, "first_prompt_mark");
+        fired |= BIT_FIRST_PROMPT_MARK;
+    }
+    if fired == 0 {
+        return;
+    }
+    let claimed = {
+        let mut owed = FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(index) = owed.iter().position(|entry| entry.terminal == terminal) else {
+            return;
+        };
+        let Some(entry) = owed.get_mut(index) else {
+            return;
+        };
+        let actual = entry.left_bits & fired;
+        if actual == 0 {
+            return;
+        }
+        entry.left_bits &= !actual;
+        let result = (entry.label, entry.start.elapsed().as_micros() as u64, actual);
+        if entry.left_bits == 0 {
+            owed.remove(index);
+        }
+        if owed.is_empty() {
+            FOLLOWING.store(false, Ordering::Release);
+        }
+        result
+    };
+    let (label, elapsed, actual) = claimed;
+    if (actual & BIT_HOST_FIRST_OUTPUT) != 0 {
+        write_follow_line(label, terminal, "host.first_output", elapsed);
+    }
+    if (actual & BIT_FIRST_PRINTABLE) != 0 {
+        write_follow_line(label, terminal, "first_printable_output", elapsed);
+    }
+    if (actual & BIT_FIRST_PROMPT_MARK) != 0 {
+        write_follow_line(label, terminal, "first_prompt_mark", elapsed);
     }
 }
 
@@ -247,33 +315,45 @@ pub fn output_marks(terminal: &str, output: &[u8]) {
 /// sequence split across two chunks may be misread; this only times a debug
 /// mark.
 fn has_printable_text(output: &[u8]) -> bool {
-    let mut bytes = output.iter().copied().peekable();
-    while let Some(byte) = bytes.next() {
+    let mut i = 0usize;
+    while let Some(&byte) = output.get(i) {
+        i = i.saturating_add(1);
         match byte {
-            0x1b => match bytes.next() {
+            0x1b => match output.get(i).copied() {
                 Some(b'[') => {
-                    for byte in bytes.by_ref() {
-                        if (0x40..=0x7e).contains(&byte) {
+                    i = i.saturating_add(1);
+                    while let Some(&b) = output.get(i) {
+                        i = i.saturating_add(1);
+                        if (0x40..=0x7e).contains(&b) {
                             break;
                         }
                     }
                 }
                 Some(b']' | b'P' | b'X' | b'^' | b'_') => {
-                    while let Some(byte) = bytes.next() {
-                        if byte == 0x07 || (byte == 0x1b && bytes.next_if_eq(&b'\\').is_some()) {
+                    i = i.saturating_add(1);
+                    while let Some(&b) = output.get(i) {
+                        i = i.saturating_add(1);
+                        if b == 0x07 {
+                            break;
+                        }
+                        if b == 0x1b && output.get(i) == Some(&b'\\') {
+                            i = i.saturating_add(1);
                             break;
                         }
                     }
                 }
                 // Intermediates, then one final byte.
                 Some(0x20..=0x2f) => {
-                    for byte in bytes.by_ref() {
-                        if !(0x20..=0x2f).contains(&byte) {
+                    i = i.saturating_add(1);
+                    while let Some(&b) = output.get(i) {
+                        i = i.saturating_add(1);
+                        if !(0x20..=0x2f).contains(&b) {
                             break;
                         }
                     }
                 }
-                _ => {}
+                Some(_) => i = i.saturating_add(1),
+                None => {}
             },
             0x21..=0x7e | 0xc2..=0xf4 => return true,
             _ => {}
@@ -285,26 +365,57 @@ fn has_printable_text(output: &[u8]) -> bool {
 /// Append `trace` to the marks file.
 pub fn finish(trace: Option<Trace>) {
     let Some(trace) = trace else { return };
-    let marks = trace
-        .marks
-        .iter()
-        .map(|(name, elapsed)| serde_json::json!([name, elapsed]))
-        .collect::<Vec<_>>();
-    let mut line = serde_json::json!({
-        "label": trace.label,
-        "total_us": trace.start.elapsed().as_micros() as u64,
-        "marks": marks,
-    });
-    if let (Some(terminal), Some(object)) = (trace.terminal, line.as_object_mut()) {
-        object.insert("terminal".to_owned(), terminal.into());
+    let total_us = trace.start.elapsed().as_micros() as u64;
+    let mut buf = Vec::with_capacity(96usize.saturating_add(trace.marks.len().saturating_mul(32)));
+    buf.extend_from_slice(b"{\"label\":");
+    let _ = serde_json::to_writer(&mut buf, trace.label);
+    buf.extend_from_slice(b",\"marks\":[");
+    for (i, (name, elapsed)) in trace.marks.iter().enumerate() {
+        if i > 0 {
+            buf.push(b',');
+        }
+        buf.push(b'[');
+        let _ = serde_json::to_writer(&mut buf, name.as_ref());
+        let _ = write!(buf, ",{elapsed}]");
     }
-    write_line(&line);
+    buf.push(b']');
+    if let Some(terminal) = &trace.terminal {
+        buf.extend_from_slice(b",\"terminal\":");
+        let _ = serde_json::to_writer(&mut buf, terminal);
+    }
+    let _ = writeln!(buf, ",\"total_us\":{total_us}}}");
+    write_raw(&buf);
 }
 
-fn write_line(line: &serde_json::Value) {
+fn write_follow_line(label: &str, terminal: &str, name: &str, elapsed: u64) {
+    let mut buf = Vec::with_capacity(
+        96usize
+            .saturating_add(label.len())
+            .saturating_add(terminal.len())
+            .saturating_add(name.len()),
+    );
+    buf.extend_from_slice(b"{\"label\":\"");
+    // label is a static ASCII trace label; escape safely via serde_json if needed.
+    if label.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        buf.extend_from_slice(label.as_bytes());
+        buf.extend_from_slice(b".follow\"");
+    } else {
+        buf.truncate(b"{\"label\":".len());
+        let full = format!("{label}.follow");
+        let _ = serde_json::to_writer(&mut buf, &full);
+    }
+    buf.extend_from_slice(b",\"marks\":[[");
+    let _ = serde_json::to_writer(&mut buf, name);
+    let _ = write!(buf, ",{elapsed}]],\"terminal\":");
+    let _ = serde_json::to_writer(&mut buf, terminal);
+    let _ = writeln!(buf, ",\"total_us\":{elapsed}}}");
+    write_raw(&buf);
+}
+
+fn write_raw(bytes: &[u8]) {
     let Some(sink) = sink() else { return };
     if let Ok(mut file) = sink.lock() {
-        let _ = writeln!(file, "{line}");
+        let _ = file.write_all(bytes);
     }
 }
 

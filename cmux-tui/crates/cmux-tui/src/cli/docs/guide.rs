@@ -5,6 +5,7 @@
 //! by `bun web/scripts/export-next-docs.ts` (web/tests/next-docs.test.ts fails when they are
 //! stale). This build embeds them, so the guide an agent reads matches the CLI that prints it.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{self, Write};
 use std::sync::OnceLock;
 
@@ -84,7 +85,7 @@ pub(in crate::cli) fn matching(query: &str) -> Vec<&'static Page> {
             (terms.iter().filter(|term| head.contains(term.as_str())).count(), page)
         })
         .collect::<Vec<_>>();
-    found.sort_by(|(left, _), (right, _)| right.cmp(left));
+    found.sort_by_erased(|(left, _), (right, _)| right.cmp(left));
     found.into_iter().take(3).map(|(_, page)| page).collect()
 }
 

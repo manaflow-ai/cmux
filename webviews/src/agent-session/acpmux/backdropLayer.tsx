@@ -137,13 +137,20 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       radiusDirty = true;
       schedule();
     };
-    const placeOnResize = () => {
+    const placeOnResize = (): (() => void) | undefined => {
       radiusDirty = true;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
-      place();
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      const at = box.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse once placed so the composer list layer keeps its geometry across tab switches.
+      if (initialized && at.width <= 0 && at.height <= 0) return undefined;
+      return () => place();
     };
     place();
     // A scroller around the box but not the layer moves one without the other; the transcript's

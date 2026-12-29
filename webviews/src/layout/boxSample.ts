@@ -113,7 +113,11 @@ const idOf = (element: Element) => {
 function labelOf(element: Element): string {
   const row = element.getAttribute("data-row-id");
   const role = element.getAttribute("role");
-  const className = typeof element.className === "string" ? element.className.split(" ")[0] : "";
+  let className = "";
+  if (typeof element.className === "string") {
+    const space = element.className.indexOf(" ");
+    className = space === -1 ? element.className : element.className.slice(0, space);
+  }
   return `${element.tagName.toLowerCase()}${className ? `.${className}` : ""}${row ? `[row ${row}]` : role ? `[${role}]` : ""}`;
 }
 
@@ -136,7 +140,9 @@ export function sampleBoxes(doc: Document, target: StepTargets, extra: Element[]
   const moving = animatedElements(doc);
   const folding = foldMovedElements(doc);
   const pinnedLines = pinnedLiveLines(doc);
-  const tracked = new Set([...doc.querySelectorAll(TRACK_SELECTOR), ...extra]);
+  const tracked = new Set<Element>();
+  for (const el of doc.querySelectorAll(TRACK_SELECTOR)) tracked.add(el);
+  for (const el of extra) tracked.add(el);
   const clips = new Map<Element, Box | null>();
   for (const element of tracked) {
     const rect = element.getBoundingClientRect();
@@ -207,19 +213,23 @@ function intersect(a: Box, b: Box): Box {
   };
 }
 
+const INSET_RE = /^inset\(([^)]*)\)/;
+const ROUND_SPLIT_RE = /\s+round\s+/;
+const WS_SPLIT_RE = /\s+/;
+const PX_NUM_RE = /^-?[\d.]+(?:px)?$/;
+
+const isClippingOverflow = (value: string | undefined) => value !== undefined && value !== "" && value !== "visible";
+
 /** What a `clip-path: inset(...)` in px crops off `box` (its top, right, bottom and left, never
  *  less than 0: a negative inset crops nothing), or null for no clip or one this does not read. */
 export function insetCrop(clipPath: string): [number, number, number, number] | null {
-  const inset = /^inset\(([^)]*)\)/.exec(clipPath.trim());
+  const inset = INSET_RE.exec(clipPath.trim());
   if (!inset) return null;
-  const words = inset[1]!
-    .split(/\s+round\s+/)[0]!
-    .trim()
-    .split(/\s+/);
+  const words = inset[1]!.split(ROUND_SPLIT_RE)[0]!.trim().split(WS_SPLIT_RE);
   if (!words.length || words.length > 4) return null;
   const sides: number[] = [];
   for (const word of words) {
-    if (!/^-?[\d.]+(px)?$/.test(word)) return null;
+    if (!PX_NUM_RE.test(word)) return null;
     sides.push(Math.max(0, Number.parseFloat(word)));
   }
   const [top, right = top, bottom = top, left = right] = sides as [number, ...number[]];
@@ -257,8 +267,11 @@ export function shownBox(
     let clip = clips.get(node);
     if (clip === undefined) {
       const style = view.getComputedStyle(node);
-      const clipping = (value: string) => value !== "" && value !== "visible";
-      if ([style.overflow, style.overflowX, style.overflowY].some((value) => clipping(value ?? ""))) {
+      if (
+        isClippingOverflow(style.overflow) ||
+        isClippingOverflow(style.overflowX) ||
+        isClippingOverflow(style.overflowY)
+      ) {
         const rect = node.getBoundingClientRect();
         clip = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
       } else clip = null;
@@ -290,6 +303,18 @@ function pinnedLiveLines(doc: Document): Set<Element> {
  *  (`element.animate`: neither a CSSAnimation nor a CSSTransition) that moves a box, inside a thread
  *  that has `data-turn-end-folding`. */
 export const TURN_END_FOLDING = "[data-turn-end-folding]";
+/** Keyframe properties that move a box without a layout change. */
+const MOVING_PROPERTIES = new Set(["transform", "translate", "scale", "rotate"]);
+
+function hasMovingKeyframe(effect: KeyframeEffect): boolean {
+  for (const frame of effect.getKeyframes()) {
+    for (const key in frame) {
+      if (Object.prototype.hasOwnProperty.call(frame, key) && MOVING_PROPERTIES.has(key)) return true;
+    }
+  }
+  return false;
+}
+
 function foldMovedElements(doc: Document): Set<Element> {
   const moved = new Set<Element>();
   if (!doc.querySelector(TURN_END_FOLDING)) return moved;
@@ -298,14 +323,10 @@ function foldMovedElements(doc: Document): Set<Element> {
     if ("animationName" in animation || "transitionProperty" in animation) continue;
     const effect = animation.effect as KeyframeEffect | null;
     if (!effect?.target?.closest(TURN_END_FOLDING)) continue;
-    const moves = effect.getKeyframes().some((frame) => Object.keys(frame).some((key) => MOVING_PROPERTIES.has(key)));
-    if (moves) moved.add(effect.target);
+    if (hasMovingKeyframe(effect)) moved.add(effect.target);
   }
   return moved;
 }
-
-/** Keyframe properties that move a box without a layout change. */
-const MOVING_PROPERTIES = new Set(["transform", "translate", "scale", "rotate"]);
 
 /** The elements a keyframe animation (a CSSAnimation, not a transition, which can carry a real
  *  shift) is moving, running or waiting to start: an entrance rise. A shimmer or fade moves nothing
@@ -317,8 +338,7 @@ function animatedElements(doc: Document): Set<Element> {
     if (!("animationName" in animation)) continue;
     const effect = animation.effect as KeyframeEffect | null;
     if (!effect?.target) continue;
-    const moves = effect.getKeyframes().some((frame) => Object.keys(frame).some((key) => MOVING_PROPERTIES.has(key)));
-    if (moves) moving.add(effect.target);
+    if (hasMovingKeyframe(effect)) moving.add(effect.target);
   }
   return moving;
 }

@@ -2,6 +2,7 @@
 //! started. Index the whole snapshot before filtering, so moving a tab never
 //! leaves a second copy in its old workspace.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -272,7 +273,7 @@ fn rows(
             out.push(row(terminal, Some(s), "env"));
         }
     }
-    out.sort_by(|a, b| {
+    out.sort_by_erased(|a, b| {
         (a.state != "live", &a.name, &a.session, &a.tab_id).cmp(&(
             b.state != "live",
             &b.name,

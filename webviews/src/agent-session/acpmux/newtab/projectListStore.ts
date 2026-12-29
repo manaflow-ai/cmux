@@ -26,10 +26,18 @@ const projectListCache = new WeakMap<object, { raw: string; value: StoredProject
 
 function cloneJsonValue(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(cloneJsonValue);
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i += 1) out.push(cloneJsonValue(value[i]));
+    return out;
+  }
+  const source = value as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>))
+  for (const k in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, k) || k === "__proto__") continue;
+    const v = source[k];
     if (v !== undefined) copy[k] = cloneJsonValue(v);
+  }
   return copy;
 }
 
@@ -73,24 +81,37 @@ export function storedProjectList(): StoredProjectList | undefined {
 /// Keeps a `project.list` answer of this Mac. An empty answer keeps nothing: a page the host has not
 /// wired yet answers none, and the next page should still start from the real list.
 export function storeProjectList(answer: { projects?: unknown; repos?: unknown } | undefined): void {
-  const projects = Array.isArray(answer?.projects)
-    ? answer.projects
-        .filter((path): path is string => typeof path === "string" && path.length > 0)
-        .slice(0, MAX_PROJECTS)
-    : [];
+  const projects: string[] = [];
+  if (Array.isArray(answer?.projects)) {
+    for (let i = 0; i < answer.projects.length && projects.length < MAX_PROJECTS; i += 1) {
+      const path = answer.projects[i];
+      if (typeof path === "string" && path.length > 0) projects.push(path);
+    }
+  }
   if (projects.length === 0) return;
-  const given = answer?.repos && typeof answer.repos === "object" && !Array.isArray(answer.repos) ? answer.repos : {};
+  const given =
+    answer?.repos && typeof answer.repos === "object" && !Array.isArray(answer.repos)
+      ? (answer.repos as Record<string, unknown>)
+      : undefined;
   const repos: Record<string, unknown> = {};
-  for (const path of projects) {
-    const repo = (given as Record<string, unknown>)[path];
-    if (repo !== undefined) repos[path] = repo;
+  if (given) {
+    for (let i = 0; i < projects.length; i += 1) {
+      const path = projects[i]!;
+      if (path !== "__proto__" && Object.prototype.hasOwnProperty.call(given, path)) {
+        const repo = given[path];
+        if (repo !== undefined) repos[path] = repo;
+      }
+    }
   }
   const text = JSON.stringify({ projects, repos });
   try {
     const store = storage();
     if (!store) return;
-    if (store.getItem(KEY) !== text) store.setItem(KEY, text);
+    const prevRaw = store.getItem(KEY);
+    if (prevRaw !== text) store.setItem(KEY, text);
     if (text.length <= MAX_TEXT) {
+      const cached = projectListCache.get(store);
+      if (prevRaw === text && cached && cached.raw === text) return;
       projectListCache.set(store, {
         raw: text,
         value: cloneProjectList({ projects, repos }),

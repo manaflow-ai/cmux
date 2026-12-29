@@ -249,6 +249,8 @@ final class SidebarListView: NSView {
     /// The tab the pointer's row was last reported as, so a reload that changes that row's focused
     /// tab in place reports it again (`refreshHoverTab`).
     var hoverTabSent: TabID?
+    /// The pinned workspace under the pointer when `hoveredKey` is a `.block` row (nil off every pinned pill).
+    var hoveredBlockWorkspace: WorkspaceID?
     /// How long a scroll rests before the row it left under a still pointer is forwarded
     /// (`onHoverTab`, `onHoverWorkspace`). A scroll moves the hover to a new row almost every frame,
     /// and each forward is cross-process work (a `chat.prefetch` script into the chat page on screen,
@@ -456,29 +458,6 @@ final class SidebarListView: NSView {
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.
         releaseHeldModelChangeIfPointerLeft()
     }
-    /// Hover after a pointer event (`windowPoint`), or after rows moved or
-    /// scrolled under a possibly still pointer (no point: the coordinator's
-    /// pointer location, and the card re-hit-tests as a geometry change).
-    func updateHover(_ windowPoint: NSPoint? = nil) {
-        if let window, let hoverOccluded,
-           hoverOccluded(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer())) {
-            setHovered(nil)
-            // Off the rows, as the pointer leaving the list: a shown row card closes on its grace.
-            hoverCards.pointerMoved(to: nil)
-            return
-        }
-        defer {
-            if let windowPoint, let window {
-                hoverCards.pointerMoved(to: window.convertPoint(toScreen: windowPoint))
-            } else if !hoverFollowsScroll || hoverCards.machine.activeTarget != nil {
-                hoverCards.geometryChanged(in: window)
-            }
-        }
-        guard drag == nil, let window else { return setHovered(nil) }
-        let point = convert(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)
-        guard visibleRect.contains(point) else { return setHovered(nil) }
-        setHovered(hoverHit(at: point)?.key)
-    }
     /// The row the pointer at `point` hovers (`SidebarLayout.hoverRow`). The
     /// hover pill sits inside the drawn fill: `Metrics.space1` in from its top
     /// and bottom, corners rounded `Metrics.space1` more (Leo 2026-10-19).
@@ -502,31 +481,6 @@ final class SidebarListView: NSView {
     }
     func clickHit(at point: CGPoint) -> SidebarRow? {
         hoverHit(at: point) ?? displayed.row(at: point.y)
-    }
-    func setHovered(_ key: SidebarRowKey?) {
-        guard key != hoveredKey else { return }
-        if let hoveredKey, let view = rowViews[hoveredKey] { setHover(false, on: view) }
-        hoveredKey = key
-        if let key, let view = rowViews[key] { setHover(true, on: view) }
-        // A pointer over a group header may open its editor next: its page is made now, not at launch.
-        if case .group? = key { groupEditor.prepareSurface() }
-        scrollHoverGeneration &+= 1
-        guard hoverFollowsScroll else {
-            scrollHoverForward.cancel()
-            return forwardHover(key)
-        }
-        // A scroll moved this row under a still pointer: forward the row it rests on, once (`scrollHoverSettle`).
-        let generation = scrollHoverGeneration
-        scrollHoverForward.schedule(after: scrollHoverSettle) { @MainActor [weak self] in
-            guard let self, self.scrollHoverGeneration == generation else { return }
-            self.forwardHover(self.hoveredKey)
-        }
-    }
-    private func setHover(_ hovered: Bool, on view: SidebarRowView) {
-        view.isHovered = hovered
-        guard hoverFollowsScroll else { return }
-        view.fadesNextFill = false
-        view.fadesNextHover = false
     }
 }
 

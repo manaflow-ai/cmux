@@ -34,7 +34,7 @@ mod program_resume;
 mod pty_surface;
 mod render_tap;
 mod render_view;
-pub(crate) mod resume_ring;
+pub(crate) use cmux_tui_stores::resume_ring;
 mod scrolling;
 mod shutdown;
 pub(crate) mod spawn;

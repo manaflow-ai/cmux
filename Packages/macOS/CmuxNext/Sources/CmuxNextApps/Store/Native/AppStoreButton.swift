@@ -16,8 +16,15 @@ final class AppStoreButton: ClickableButton {
     private var plainTitle: String
     private let handler: @MainActor () -> Void
     private var pointerHover: PointerHover?
+    private struct TitleKey: Equatable {
+        let title: String, font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
+    }
     private var isHovered = false
     private var isHeld = false
+    private var renderedTitleKey: TitleKey?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
+        NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+    }
 
     init(_ title: String, style: Style, identifier: String? = nil, action: @escaping @MainActor () -> Void) {
         self.style = style
@@ -39,8 +46,9 @@ final class AppStoreButton: ClickableButton {
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         pointerHover = PointerHover(self) { [weak self] hovering in
-            self?.isHovered = hovering
-            self?.applyStyle()
+            guard let self, hovering != self.isHovered else { return }
+            self.isHovered = hovering
+            self.applyStyle()
         }
         applyStyle()
     }
@@ -49,7 +57,7 @@ final class AppStoreButton: ClickableButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isEnabled: Bool {
-        didSet { applyStyle() }
+        didSet { if isEnabled != oldValue { applyStyle() } }
     }
 
     override var intrinsicContentSize: NSSize {
@@ -107,11 +115,20 @@ final class AppStoreButton: ClickableButton {
                 fill = ChromeHover.fillColor(ChromeHover.State(hovering: isHovered && isEnabled, pressed: isHeld))
             }
             ChromeHover.paint(layer, fill, animated: window != nil, pressed: isHeld)
-            attributedTitle = NSAttributedString(string: plainTitle, attributes: [
-                .font: Typography.bodyEmphasized,
-                .foregroundColor: isEnabled ? ink : ink.withAlphaComponent(0.5),
-            ])
+            let font = Typography.bodyEmphasized
+            let titleColor = isEnabled ? ink : ink.withAlphaComponent(0.5)
+            var resolved: NSColor?
+            effectiveAppearance.performAsCurrentDrawingAppearance { resolved = titleColor.usingColorSpace(.extendedSRGB) }
+            let key = resolved.map {
+                TitleKey(title: plainTitle, font: font, red: $0.redComponent, green: $0.greenComponent,
+                         blue: $0.blueComponent, alpha: $0.alphaComponent)
+            }
+            if key == nil || renderedTitleKey != key || attributedTitle.length != plainTitle.utf16.count {
+                let fontChanged = renderedTitleKey?.font != font || renderedTitleKey?.title != plainTitle
+                attributedTitle = makeAttributedTitle(plainTitle, font, titleColor)
+                renderedTitleKey = key
+                if fontChanged { invalidateIntrinsicContentSize() }
+            }
         }
-        invalidateIntrinsicContentSize()
     }
 }

@@ -88,14 +88,20 @@ export function cloudV2Plan(meta: unknown): { state: "active" | "none"; max_size
   const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
   const sizes = (cloud as { machines?: { sizes?: unknown } } | undefined)?.machines?.sizes;
   if (!Array.isArray(sizes) || sizes.length === 0) return undefined;
-  const allowed = new Set(
-    sizes.flatMap((raw) => {
-      const { id, allowed } = (raw ?? {}) as Record<string, unknown>;
-      return typeof id === "string" && allowed === true ? [id] : [];
-    }),
-  );
+  const allowed = new Set<string>();
+  for (const raw of sizes) {
+    const entry = raw as Record<string, unknown> | null | undefined;
+    if (typeof entry?.id === "string" && entry.allowed === true) allowed.add(entry.id);
+  }
   // The largest of the ladder (cloudPlans.ts CLOUD_SIZES) the backend allows.
-  const largest = [...CLOUD_SIZES].reverse().find((size) => allowed.has(size));
+  let largest: string | undefined;
+  for (let i = CLOUD_SIZES.length - 1; i >= 0; i--) {
+    const size = CLOUD_SIZES[i]!;
+    if (allowed.has(size)) {
+      largest = size;
+      break;
+    }
+  }
   return largest ? { state: "active", max_size: largest } : { state: "none" };
 }
 
@@ -109,15 +115,22 @@ export function cloudV2MachinesError(meta: unknown): string | undefined {
 
 /// The machines last read, for what is not a host call: which ids are Cloud v2's, and their folders.
 let known: readonly CloudV2MachineRow[] = [];
+const knownById = new Map<string, CloudV2MachineRow>();
+
+function setKnown(rows: readonly CloudV2MachineRow[]): void {
+  known = rows;
+  knownById.clear();
+  for (const row of rows) knownById.set(row.id, row);
+}
 
 /// Whether `id` is one of the person's Cloud v2 machines, as last read.
 export function isCloudV2Machine(id: string | undefined): boolean {
-  return id !== undefined && known.some((machine) => machine.id === id);
+  return id !== undefined && knownById.has(id);
 }
 
 /// The Cloud v2 machine of id `id`, as last read.
 export function cloudV2MachineById(id: string | undefined): CloudV2MachineRow | undefined {
-  return id === undefined ? undefined : known.find((machine) => machine.id === id);
+  return id === undefined ? undefined : knownById.get(id);
 }
 
 /// The Cloud v2 machines' folders for the composer: each folder a chat worked in on one, under the machine's row
@@ -135,24 +148,32 @@ export function cloudV2MachineFolders(
   machines: readonly CloudV2MachineRow[] = known,
   stage: (peer: string) => string | undefined = () => undefined,
 ): CloudFolder[] {
-  return machines
-    .filter((machine) => machine.stage !== "failed")
-    .flatMap((machine) => {
-      const peer = rowId(machine.id);
-      const said = stage(peer);
-      const row = {
-        peer,
-        machine: machine.name,
-        ...(said ? { stage: said } : {}),
-        ...(machine.last ? { note: machine.last } : {}),
-      };
-      const folders = machine.folders.filter(offered);
-      if (folders.length === 0) {
-        const home = machine.folders.map((path) => MACHINE_HOME.exec(path)?.[1]).find(Boolean);
-        return [{ id: home ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, home: true as const, ...row }];
+  const out: CloudFolder[] = [];
+  for (const machine of machines) {
+    if (machine.stage === "failed") continue;
+    const peer = rowId(machine.id);
+    const said = stage(peer);
+    const row = {
+      peer,
+      machine: machine.name,
+      ...(said ? { stage: said } : {}),
+      ...(machine.last ? { note: machine.last } : {}),
+    };
+    let added = 0;
+    let inferredHome: string | undefined;
+    for (const path of machine.folders) {
+      if (offered(path)) {
+        out.push({ id: path, label: label(path), ...row });
+        added += 1;
+      } else if (inferredHome === undefined) {
+        inferredHome = MACHINE_HOME.exec(path)?.[1];
       }
-      return folders.map((path) => ({ id: path, label: label(path), ...row }));
-    });
+    }
+    if (added === 0) {
+      out.push({ id: inferredHome ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, home: true, ...row });
+    }
+  }
+  return out;
 }
 
 /// A machine's home as a folder row's label, and its id when no chat's folder says where home is: a pick of it
@@ -217,7 +238,7 @@ export function cloudV2MachinesCall(
   let plan: ReturnType<typeof cloudV2Plan>;
   const keep = (rows: CloudV2MachineRow[]) => {
     last = { at: now(), rows };
-    known = rows;
+    setKnown(rows);
     return rows;
   };
   // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
@@ -298,6 +319,6 @@ export function cloudV2MachinesCall(
 
 /// Tests start from nothing read and nothing picked.
 export function resetCloudV2MachinesForTest(): void {
-  known = [];
+  setKnown([]);
   picked = undefined;
 }

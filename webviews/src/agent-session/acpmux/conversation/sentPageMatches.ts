@@ -7,18 +7,30 @@ import type { SentEntry } from "./toolGroups";
 /// message that carries it alone, so one word in a 1,025-recipient send mounts one row, not every row.
 export function sentPageMatches(entries: readonly SentEntry[], reveal: { toolId?: string; needle: string }): number[] {
   const firsts = new Map<AcpmuxActivity, number>();
-  for (const [at, { item }] of entries.entries()) if (!firsts.has(item)) firsts.set(item, at);
-  if (reveal.toolId !== undefined)
-    return [...firsts].filter(([item]) => item.tool?.id === reveal.toolId).map(([, at]) => at);
-  const hit = (value: string | undefined) => value !== undefined && foldFind(value).includes(reveal.needle);
+  for (let at = 0; at < entries.length; at += 1) {
+    const item = entries[at]!.item;
+    if (!firsts.has(item)) firsts.set(item, at);
+  }
+  if (reveal.toolId !== undefined) {
+    const matched: number[] = [];
+    for (const [item, at] of firsts) {
+      if (item.tool?.id === reveal.toolId) matched.push(at);
+    }
+    return matched;
+  }
+  const needle = reveal.needle;
+  const hit = (value: string | undefined) => value !== undefined && foldFind(value).includes(needle);
   const payloads = new Map<AcpmuxActivity, Set<string>>();
   const own = (entry: SentEntry) => {
     if (entry.type !== "send") return false;
     if (hit(entry.send.target)) return true;
     if (!hit(entry.send.text) && !hit(entry.send.file)) return false;
     const key = `${entry.send.text ?? ""}\0${entry.send.file ?? ""}`;
-    const seen = payloads.get(entry.item) ?? new Set<string>();
-    payloads.set(entry.item, seen);
+    let seen = payloads.get(entry.item);
+    if (!seen) {
+      seen = new Set<string>();
+      payloads.set(entry.item, seen);
+    }
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -27,16 +39,25 @@ export function sentPageMatches(entries: readonly SentEntry[], reveal: { toolId?
   const calls = new Map<AcpmuxActivity, boolean>();
   const inCall = (item: AcpmuxActivity) => {
     let found = calls.get(item);
-    if (found === undefined) calls.set(item, (found = foldFind(activityText(item)).includes(reveal.needle)));
+    if (found === undefined) calls.set(item, (found = foldFind(activityText(item)).includes(needle)));
     return found;
   };
-  const out = new Set<number>();
+  const out: number[] = [];
   const reached = new Set<AcpmuxActivity>();
-  for (const [at, entry] of entries.entries())
+  for (let at = 0; at < entries.length; at += 1) {
+    const entry = entries[at]!;
     if (own(entry) || (entry.type !== "send" && inCall(entry.item))) {
-      out.add(at);
+      out.push(at);
       reached.add(entry.item);
     }
-  for (const [item, at] of firsts) if (!reached.has(item) && inCall(item)) out.add(at);
-  return [...out].sort((x, y) => x - y);
+  }
+  let addedFallback = false;
+  for (const [item, at] of firsts) {
+    if (!reached.has(item) && inCall(item)) {
+      out.push(at);
+      addedFallback = true;
+    }
+  }
+  if (addedFallback && out.length > 1) out.sort((x, y) => x - y);
+  return out;
 }

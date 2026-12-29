@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextBrowserCore
 public import CmuxNextDaemon
 import CmuxNextRemoteLocalhost

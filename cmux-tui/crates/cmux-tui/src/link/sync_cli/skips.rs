@@ -2,6 +2,7 @@
 //! a plain reason, so the person is told what stayed on this Mac instead of
 //! a bare count (design/cloud.md, "Anything skipped is said, by name").
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -191,7 +192,7 @@ impl Skips {
     /// `skipped_counts` (`{kind: N}`) of the summary.
     pub(super) fn json(&self) -> (Value, Value) {
         let mut listed = self.listed.clone();
-        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        listed.sort_by_erased(|a, b| a.0.cmp(&b.0));
         let files: Vec<Value> = listed
             .iter()
             .map(|(path, why)| json!({"path": path, "kind": why.kind(), "why": why.text()}))

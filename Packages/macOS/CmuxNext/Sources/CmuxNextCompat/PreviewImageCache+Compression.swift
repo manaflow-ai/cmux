@@ -42,11 +42,13 @@ extension PreviewImageCache {
 
     /// True when `image` has no alpha, or no transparent pixel in a 32 x 32 sample of it (a
     /// transparent background spans most of a page; an engine's opaque picture often has alpha).
+    private nonisolated static let deviceRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     nonisolated static func isOpaque(_ image: CGImage) -> Bool {
         if [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
         let side = 32
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      space: Self.deviceRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let pixels = context.data?.bindMemory(to: UInt8.self, capacity: side * side * 4) else { return false }
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         return stride(from: 3, to: side * side * 4, by: 4).allSatisfy { pixels[$0] == 255 }

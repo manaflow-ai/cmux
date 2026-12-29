@@ -526,7 +526,12 @@ export function orderedEfforts(values: readonly unknown[]): EffortValue[] {
 export function readModelCatalog(value: unknown): ModelCatalog | undefined {
   if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.harnesses)) return undefined;
   if (!isRecord(value.models) || !isRecord(value.providers)) return undefined;
-  const harnesses = (value.harnesses as unknown[]).filter(isCatalogHarness).map(withoutDisabled);
+  const rawHarnesses = value.harnesses as unknown[];
+  const harnesses: CatalogHarness[] = [];
+  for (let i = 0; i < rawHarnesses.length; i += 1) {
+    const candidate = rawHarnesses[i];
+    if (isCatalogHarness(candidate)) harnesses.push(withoutDisabled(candidate));
+  }
   const { searchWords: rawWords, ...rest } = value as ModelCatalog;
   const searchWords = readSearchWords(rawWords);
   return { ...rest, ...(searchWords ? { searchWords } : {}), harnesses: withProviderHarnesses(harnesses) };
@@ -539,12 +544,25 @@ function readSearchWords(value: unknown): SearchWords | undefined {
   const table = (raw: unknown) => {
     if (!isRecord(raw)) return undefined;
     const out: Record<string, string[]> = {};
-    for (const [id, words] of Object.entries(raw))
-      if (Array.isArray(words)) {
-        const kept = words.filter((word): word is string => typeof word === "string" && word.length <= 64);
-        if (kept.length > 0) out[id] = kept;
+    let hasAny = false;
+    for (const id in raw) {
+      if (!Object.hasOwn(raw, id)) continue;
+      const words = raw[id];
+      if (!Array.isArray(words)) continue;
+      let kept: string[] | undefined;
+      for (let i = 0; i < words.length; i += 1) {
+        const word = words[i];
+        if (typeof word === "string" && word.length <= 64) {
+          kept ??= [];
+          kept.push(word);
+        }
       }
-    return Object.keys(out).length > 0 ? out : undefined;
+      if (kept) {
+        out[id] = kept;
+        hasAny = true;
+      }
+    }
+    return hasAny ? out : undefined;
   };
   const efforts = table(value.efforts);
   const modes = table(value.modes);
@@ -564,23 +582,69 @@ function pickerSearchWords(catalog: ModelCatalog): SearchWords | undefined {
 
 function catalogSearchWords(catalog: ModelCatalog): SearchWords | undefined {
   const models: Record<string, string[]> = {};
-  for (const [id, words] of Object.entries(catalog.searchWords?.models ?? {})) models[id] = [...words];
-  for (const harness of catalog.harnesses)
-    for (const model of harness.models)
-      if (model.aliases?.length) models[model.id] = [...new Set([...(models[model.id] ?? []), ...model.aliases])];
-  const hasModels = Object.keys(models).length > 0;
+  let hasModels = false;
+  const baseModels = catalog.searchWords?.models;
+  if (baseModels) {
+    for (const id in baseModels) {
+      if (!Object.hasOwn(baseModels, id)) continue;
+      models[id] = baseModels[id]!.slice();
+      hasModels = true;
+    }
+  }
+  for (let h = 0; h < catalog.harnesses.length; h += 1) {
+    const harnessModels = catalog.harnesses[h]!.models;
+    for (let m = 0; m < harnessModels.length; m += 1) {
+      const model = harnessModels[m]!;
+      const aliases = model.aliases;
+      if (!aliases || aliases.length === 0) continue;
+      const existing = Object.hasOwn(models, model.id) ? models[model.id] : undefined;
+      const merged: string[] = [];
+      const seen = new Set<string>();
+      if (existing) {
+        for (let i = 0; i < existing.length; i += 1) {
+          const word = existing[i]!;
+          if (!seen.has(word)) {
+            seen.add(word);
+            merged.push(word);
+          }
+        }
+      }
+      for (let i = 0; i < aliases.length; i += 1) {
+        const alias = aliases[i]!;
+        if (!seen.has(alias)) {
+          seen.add(alias);
+          merged.push(alias);
+        }
+      }
+      models[model.id] = merged;
+      hasModels = true;
+    }
+  }
   if (!catalog.searchWords && !hasModels) return undefined;
   return { ...catalog.searchWords, ...(hasModels ? { models } : {}) };
 }
 
 /** Drops the models the catalog disabled, and a default model that is one of them. */
 function withoutDisabled(harness: CatalogHarness): CatalogHarness {
-  const disabled = new Set(harness.models.filter((m) => m?.status === "disabled").map((m) => m.id));
-  if (disabled.size === 0) return harness;
+  let disabled: Set<string> | undefined;
+  const rawModels = harness.models;
+  for (let i = 0; i < rawModels.length; i += 1) {
+    const model = rawModels[i];
+    if (model?.status === "disabled") {
+      disabled ??= new Set();
+      disabled.add(model.id);
+    }
+  }
+  if (!disabled) return harness;
+  const kept: typeof rawModels = [];
+  for (let i = 0; i < rawModels.length; i += 1) {
+    const model = rawModels[i]!;
+    if (!disabled.has(model.id)) kept.push(model);
+  }
   const { defaultModel, ...rest } = harness;
   return {
     ...rest,
-    models: harness.models.filter((m) => !disabled.has(m.id)),
+    models: kept,
     ...(defaultModel && !disabled.has(defaultModel) ? { defaultModel } : {}),
   };
 }

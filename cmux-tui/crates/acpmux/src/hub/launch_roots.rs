@@ -12,6 +12,7 @@
 //! recorded; no other env value is ever stored.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -108,7 +109,7 @@ pub fn launch_roots(
             }
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.harness.cmp(&b.harness)));
+    out.sort_by_erased(|a, b| a.path.cmp(&b.path).then_with(|| a.harness.cmp(&b.harness)));
     out
 }
 

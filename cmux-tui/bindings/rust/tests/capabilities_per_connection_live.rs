@@ -9,7 +9,6 @@
 //! `cmux-tui-sdks.yml` live conformance job sets it). Without the variable the
 //! test reports the skip and passes.
 // Unix sockets and a live Unix daemon; the Windows suite is separate.
-#![cfg(unix)]
 
 use cmux::raw::{ClientConfig, NewConversationTabRequest, Optional};
 use cmux::{

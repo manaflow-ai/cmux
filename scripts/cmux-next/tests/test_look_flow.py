@@ -185,6 +185,18 @@ class Selection(unittest.TestCase):
         self.assertGreaterEqual(len(mid), 2, "shots while the reply streams")
         self.assertGreaterEqual(next(s["chat"] for s in steps if "chat" in s).get("history", 0), 8)
 
+    def test_transcript_virtualizer_and_list_files_select_transcript_streaming(self):
+        changed = [
+            "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+            "webviews/src/agent-session/acpmux/list/AnchoredList.tsx",
+            "webviews/src/agent-session/acpmux/transcript/useHiddenRelease.ts",
+            "webviews/src/ui/useChatVirtualizer.ts",
+        ]
+        flow, paths = lf.select(lf.load_flows(), ["README.md", *changed])
+        self.assertIsNotNone(flow)
+        self.assertEqual(flow["name"], "transcript-streaming")
+        self.assertEqual(paths, changed)
+
     def test_no_match_is_no_flow(self):
         self.assertEqual(lf.select(lf.load_flows(), ["README.md", "rust/x.rs"]), (None, []))
         self.assertEqual(lf.select(lf.load_flows(), []), (None, []))

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Where the current page load is.

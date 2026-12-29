@@ -1,4 +1,4 @@
-public import CmuxUpdater
+public import CmuxUpdater; public import CmuxNextCompat
 public import CmuxNextWakeups
 import CmuxNextSettings
 import Network

@@ -10,6 +10,7 @@
 //! app's store) apply to the listed array. Without the document the order
 //! is unchanged.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 use cmux_layout_reducer::sidebar_doc::{Doc, Item, SectionId, machine_section_id};
@@ -112,7 +113,7 @@ pub(crate) fn sort_workspaces(
         |workspace: &Value| workspace[id_field].as_str().and_then(|id| rank.get(id).copied());
     let (mut placed, unplaced): (Vec<Value>, Vec<Value>) =
         std::mem::take(workspaces).into_iter().partition(|workspace| rank_of(workspace).is_some());
-    placed.sort_by_key(|workspace| rank_of(workspace).unwrap_or(usize::MAX));
+    placed.sort_by_key_erased(|workspace| rank_of(workspace).unwrap_or(usize::MAX));
     let top = placed
         .iter()
         .take_while(|workspace| rank_of(workspace).is_some_and(|rank| rank < order.machine_start))

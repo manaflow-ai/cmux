@@ -34,6 +34,7 @@
 use super::Hub;
 use super::media_handles::Handles;
 use crate::rpc::{RpcError, method};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs::File;
@@ -195,7 +196,7 @@ fn locate(roots: &[PathBuf], path: &str) -> Result<(Root, Vec<OsString>), RpcErr
             [(spelled.clone(), root), (real.path.clone(), real)]
         })
         .collect();
-    spellings.sort_by_key(|(spelled, _)| std::cmp::Reverse(spelled.components().count()));
+    spellings.sort_by_key_erased(|(spelled, _)| std::cmp::Reverse(spelled.components().count()));
     let (spelled, root) =
         spellings.into_iter().find(|(spelled, _)| p.starts_with(spelled)).ok_or_else(outside)?;
     let rest = p.strip_prefix(&spelled).map_err(|_| bad())?;

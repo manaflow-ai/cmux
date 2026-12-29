@@ -44,6 +44,7 @@
 //! to take. One log line per pass, with the bytes before and after.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::time::{Duration, Instant};
 
 /// How often the worker measures the store when nothing woke it.
@@ -517,7 +518,7 @@ impl Hub {
                 .into_iter()
                 .filter(|s| s.read_meta(|m| m.status) == SessionStatus::Closed)
                 .collect();
-            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+            sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
             let mut since_measure = 0u64;
             for session in sessions {
                 if self.shutting_down() || now.relieved() {

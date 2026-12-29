@@ -44,8 +44,41 @@ const chatOf = (sessionId: string | undefined): string => {
 /// (as far as the bound reaches). A height drawn or estimated at another revision was taken in another
 /// open state. O(1).
 export function rowRevision(sessionId: string | undefined, rowId: string): number {
+  if (rowChanges.size === 0) return 0;
   // A change kept in no chat (a thought's, thoughtChoices.ts) counts for the row in every chat.
-  return Math.max(rowChanges.get(rowKey(chatOf(sessionId), rowId)) ?? 0, rowChanges.get(rowKey("", rowId)) ?? 0);
+  const chat = chatOf(sessionId);
+  const globalRev = rowChanges.get(rowKey("", rowId)) ?? 0;
+  if (chat === "") return globalRev;
+  const chatRev = rowChanges.get(rowKey(chat, rowId)) ?? 0;
+  return chatRev > globalRev ? chatRev : globalRev;
+}
+
+function recordRowChange(chat: string, id: string): void {
+  const key = rowKey(chat, id);
+  rowChanges.delete(key);
+  rowChanges.set(key, revision);
+}
+
+function trimRowChanges(): void {
+  while (rowChanges.size > ROW_LIMIT) rowChanges.delete(rowChanges.keys().next().value!);
+}
+
+function emitDisclosure(): void {
+  // A snapshot: a listener that subscribes while this runs waits for the next change.
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  for (const listener of Array.from(listeners)) listener();
+}
+
+function notifySingleRow(sessionId: string | undefined, row: string): void {
+  revision += 1;
+  recordRowChange(chatOf(sessionId), row);
+  trimRowChanges();
+  emitDisclosure();
 }
 
 /// Tells every listener the open state changed; `rows` (of chat `sessionId`) are the rows it changed.
@@ -53,15 +86,10 @@ export function notifyDisclosure(sessionId?: string, rows?: Iterable<string>): v
   revision += 1;
   if (rows) {
     const chat = chatOf(sessionId);
-    for (const id of rows) {
-      const key = rowKey(chat, id);
-      rowChanges.delete(key);
-      rowChanges.set(key, revision);
-    }
-    while (rowChanges.size > ROW_LIMIT) rowChanges.delete(rowChanges.keys().next().value!);
+    for (const id of rows) recordRowChange(chat, id);
+    trimRowChanges();
   }
-  // A snapshot: a listener that subscribes while this runs waits for the next change.
-  for (const listener of Array.from(listeners)) listener();
+  emitDisclosure();
 }
 
 /// A page-lifetime space of the store: open choices by key, kept while the page lives (a row scrolled
@@ -74,10 +102,14 @@ export class PageSpace {
     readonly name: string,
     private readonly rowOf?: (key: string) => string | undefined,
   ) {}
-  private rowsFor(key: string, rows: Iterable<string> | undefined): Iterable<string> | undefined {
-    if (rows) return rows;
+  private notifyFor(key: string, sessionId: string | undefined, rows: Iterable<string> | undefined): void {
+    if (rows) {
+      notifyDisclosure(sessionId, rows);
+      return;
+    }
     const row = this.rowOf?.(key);
-    return row === undefined ? undefined : [row];
+    if (row !== undefined) notifySingleRow(sessionId, row);
+    else notifyDisclosure(sessionId);
   }
   get size(): number {
     return this.values.size;
@@ -92,23 +124,26 @@ export class PageSpace {
   set(key: string, open: boolean, sessionId?: string, rows?: Iterable<string>): this {
     if (this.values.get(key) === open) return this;
     this.values.set(key, open);
-    notifyDisclosure(sessionId, this.rowsFor(key, rows));
+    this.notifyFor(key, sessionId, rows);
     return this;
   }
   delete(key: string, sessionId?: string, rows?: Iterable<string>): boolean {
     if (!this.values.delete(key)) return false;
-    notifyDisclosure(sessionId, this.rowsFor(key, rows));
+    this.notifyFor(key, sessionId, rows);
     return true;
   }
   /// Deletes every key `match` names, with one notification.
   deleteWhere(match: (key: string, open: boolean) => boolean): void {
     let changed = false;
-    const touched: string[] = [];
+    let touched: string[] | undefined;
     for (const [key, open] of this.values)
       if (match(key, open)) {
         this.values.delete(key);
         const row = this.rowOf?.(key);
-        if (row !== undefined) touched.push(row);
+        if (row !== undefined) {
+          if (!touched) touched = [];
+          touched.push(row);
+        }
         changed = true;
       }
     if (changed) notifyDisclosure(undefined, touched);

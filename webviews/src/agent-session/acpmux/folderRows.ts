@@ -51,24 +51,46 @@ export function keptRows(kept: ShownRows, blocks: readonly RowBlock[], current: 
   if (kept.source === blocks && kept.ordered) return kept.ordered;
   const placed: { at: number; rows: string[] }[] = [];
   const late: string[] = [];
-  const keptOrder = new Map([...kept.rows].map((row, index) => [row, index]));
-  blocks.forEach((block) => {
+  const keptOrder = new Map<string, number>();
+  let orderIndex = 0;
+  for (const row of kept.rows) keptOrder.set(row, orderIndex++);
+  for (let b = 0; b < blocks.length; b += 1) {
+    const block = blocks[b]!;
     let at: number | undefined;
-    for (const id of block.ids) {
-      const place = kept.places.get(id);
+    for (let i = 0; i < block.ids.length; i += 1) {
+      const place = kept.places.get(block.ids[i]!);
       if (place !== undefined && (at === undefined || place < at)) at = place;
     }
     if (at === undefined) {
-      if (current !== undefined && block.ids.includes(current)) late.push(...block.rows);
-      return;
+      if (current !== undefined && block.ids.includes(current)) {
+        for (let i = 0; i < block.rows.length; i += 1) late.push(block.rows[i]!);
+      }
+      continue;
     }
     // The live lead first (it carries the repository's disclosure), then the other rows as they were shown.
-    const [lead, ...rest] = block.rows;
-    const others = rest.filter((row) => keptOrder.has(row)).sort((a, b) => keptOrder.get(a)! - keptOrder.get(b)!);
-    placed.push({ at, rows: lead === undefined ? others : [lead, ...others] });
-  });
-  placed.sort((left, right) => left.at - right.at);
-  return [...placed.flatMap((block) => block.rows), ...late];
+    const blockRows = block.rows;
+    if (blockRows.length === 0) {
+      placed.push({ at, rows: [] });
+      continue;
+    }
+    const others: string[] = [];
+    for (let i = 1; i < blockRows.length; i += 1) {
+      const row = blockRows[i]!;
+      if (keptOrder.has(row)) others.push(row);
+    }
+    if (others.length > 1) others.sort((a, b) => keptOrder.get(a)! - keptOrder.get(b)!);
+    const outRows: string[] = [blockRows[0]!];
+    for (let i = 0; i < others.length; i += 1) outRows.push(others[i]!);
+    placed.push({ at, rows: outRows });
+  }
+  if (placed.length > 1) placed.sort((left, right) => left.at - right.at);
+  const out: string[] = [];
+  for (let i = 0; i < placed.length; i += 1) {
+    const rows = placed[i]!.rows;
+    for (let r = 0; r < rows.length; r += 1) out.push(rows[r]!);
+  }
+  for (let i = 0; i < late.length; i += 1) out.push(late[i]!);
+  return out;
 }
 
 /// The one place a location's icon is chosen: GitHub's mark only for a repository from the GitHub connection

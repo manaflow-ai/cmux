@@ -31,6 +31,7 @@
 //! `daemon.log` is capped already (`daemon/log_cap.rs`), and so is a background task's output.
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -156,7 +157,7 @@ impl Watch {
     /// with every one over.
     pub(crate) fn json(&self, on: bool) -> Value {
         let mut rows: Vec<(&String, &Entry)> = self.sessions.iter().collect();
-        rows.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes).then(a.0.cmp(b.0)));
+        rows.sort_by_erased(|a, b| b.1.bytes.cmp(&a.1.bytes).then(a.0.cmp(b.0)));
         let over = |e: &Entry| self.budget > 0 && e.bytes >= self.budget;
         let listed: Vec<Value> = rows
             .iter()

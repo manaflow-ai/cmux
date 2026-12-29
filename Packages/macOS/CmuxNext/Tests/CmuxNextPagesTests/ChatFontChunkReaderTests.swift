@@ -187,4 +187,38 @@ struct ChatFontChunkReaderTests {
         #expect(await reader.readFont(named: "Inter-latin-wght.woff2") == looseBytes)
         #expect(await reader.readFont(named: "Geist-latin-wght.woff2") == archivedBytes)
     }
+
+    @Test func readsChatFontChunkFromSolidV2ChunksPackArchive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chat-font-v2-\(UUID().uuidString)", isDirectory: true)
+        let chunks = root.appendingPathComponent("chunks", isDirectory: true)
+        try FileManager.default.createDirectory(at: chunks, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fontBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x11, 0x22, 0x33, 0x44])
+        let chunkSource = Data("var V=\"data:font/woff2;base64,\(fontBytes.base64EncodedString())\";export{V as default};\n".utf8)
+        let deflated = try (chunkSource as NSData).compressed(using: .zlib) as Data
+
+        let entryName = "Geist-latin-wght-V2123456.js"
+        let nameData = Data(entryName.utf8)
+        var archive = Data("CMUXPK02".utf8)
+        func appendLE32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { archive.append(contentsOf: $0) }
+        }
+        // 1 entry, 0 solid blocks, header(16) + 1*entry(20) = 36
+        appendLE32(1)
+        appendLE32(0)
+        appendLE32(36)
+        appendLE32(UInt32(nameData.count))
+        appendLE32(UInt32.max)
+        appendLE32(UInt32(36 + nameData.count))
+        appendLE32(UInt32(deflated.count))
+        archive.append(nameData)
+        archive.append(deflated)
+        try archive.write(to: chunks.appendingPathComponent(PagePackedFile.archiveName))
+
+        let reader = ChatFontChunkReader(chunksDirectory: chunks)
+        #expect(await reader.readFont(named: "Geist-latin-wght.woff2") == fontBytes)
+        #expect(await reader.readFont(named: "Missing-latin-wght.woff2") == nil)
+    }
 }

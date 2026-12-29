@@ -92,15 +92,23 @@ const STAR_GLYPH_SIDES: Record<string, number> = {
 };
 
 /** Swift `DensityPreset.isOmnibarToken`: every `omnibar*` size and the toolbar glyphs beside the bar. */
-const omnibarTokens = (tokens: Record<string, number>) =>
-  Object.fromEntries(Object.entries(tokens).filter(([key]) => key.startsWith("omnibar") || key === "toolbarGlyphSize"));
+function omnibarTokens(tokens: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const key in tokens) {
+    if (Object.prototype.hasOwnProperty.call(tokens, key) && (key.startsWith("omnibar") || key === "toolbarGlyphSize"))
+      out[key] = tokens[key]!;
+  }
+  return out;
+}
 
 /** A built-in as Swift `DensityPreset.tokens` makes it: Default's level, spacing and body text times one factor,
  *  and the owner's row height exact (Lucas 2026-11-16: 24, 28, 30, 32 and 36 pt rows). */
 function preset(id: string, name: string, nameKey: string, factor: number, row: number): Density & { nameKey: string } {
-  const tokens = Object.fromEntries(
-    Object.entries(REFERENCE_TOKENS).map(([key, value]) => [key, half(value * factor)]),
-  );
+  const tokens: Record<string, number> = {};
+  for (const key in REFERENCE_TOKENS) {
+    if (Object.prototype.hasOwnProperty.call(REFERENCE_TOKENS, key))
+      tokens[key] = half(REFERENCE_TOKENS[key]! * factor);
+  }
   for (const key of ["tabTitleSize", "sidebarTitleSize", "omnibarFontSize"])
     tokens[key] = REFERENCE_TOKENS[key]! * factor;
   tokens.sidebarLineBoxBaseline = 1;
@@ -263,28 +271,30 @@ export function resolve(density: Density): Resolved {
 
 const clamp = (value: number, range: { min: number; max: number }) => Math.min(Math.max(value, range.min), range.max);
 
+const SLUG_BAD_RE = /[^a-z0-9]+/g;
+const SLUG_TRIM_RE = /^-+|-+$/g;
+const PRESET_IDS: ReadonlySet<string> = new Set(PRESETS.map((entry) => entry.id));
+
 /** The custom densities stored in `value` (a cmux.json list); anything else is none. */
 export function customDensities(value: unknown): Density[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): Density[] => {
-    if (typeof entry !== "object" || entry === null) return [];
+  const out: Density[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue;
     const item = entry as Record<string, unknown>;
-    if (typeof item.id !== "string" || typeof item.name !== "string") return [];
-    const number = (key: string) => (typeof item[key] === "number" ? (item[key] as number) : undefined);
-    const tokens =
-      typeof item.tokens === "object" && item.tokens !== null ? (item.tokens as Record<string, number>) : undefined;
-    return [
-      {
-        id: item.id,
-        name: item.name,
-        ...(typeof item.basedOn === "string" ? { basedOn: item.basedOn } : {}),
-        level: number("level") ?? 0,
-        ...(number("spacing") !== undefined ? { spacing: number("spacing") } : {}),
-        ...(number("fontSize") !== undefined ? { fontSize: number("fontSize") } : {}),
-        ...(tokens ? { tokens } : {}),
-      },
-    ];
-  });
+    if (typeof item.id !== "string" || typeof item.name !== "string") continue;
+    const density: Density = {
+      id: item.id,
+      name: item.name,
+      level: typeof item.level === "number" ? item.level : 0,
+    };
+    if (typeof item.basedOn === "string") density.basedOn = item.basedOn;
+    if (typeof item.spacing === "number") density.spacing = item.spacing;
+    if (typeof item.fontSize === "number") density.fontSize = item.fontSize;
+    if (typeof item.tokens === "object" && item.tokens !== null) density.tokens = item.tokens as Record<string, number>;
+    out.push(density);
+  }
+  return out;
 }
 
 /** The JSON a density is stored and exported as (Swift `CustomDensitiesSetting.json`). */
@@ -299,13 +309,10 @@ export function toJSON(density: Density): Record<string, unknown> {
 
 /** An id for `name` that no built-in and none of `existing` uses (Swift `CustomDensitiesSetting.uniqueID`). */
 export function uniqueID(name: string, existing: ReadonlyArray<Density>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
+  const slug = name.toLowerCase().replace(SLUG_BAD_RE, "-").replace(SLUG_TRIM_RE, "").slice(0, 40);
   const base = slug === "" ? "custom" : slug;
-  const taken = new Set([...existing.map((density) => density.id), ...PRESETS.map((preset) => preset.id)]);
+  const taken = new Set(PRESET_IDS);
+  for (const density of existing) taken.add(density.id);
   if (!taken.has(base)) return base;
   let index = 2;
   while (taken.has(`${base}-${index}`)) index += 1;
@@ -314,7 +321,7 @@ export function uniqueID(name: string, existing: ReadonlyArray<Density>): string
 
 /** A custom copy of `base` named `name`. */
 export function duplicate(base: Density, name: string, existing: ReadonlyArray<Density>): Density {
-  const builtIn = PRESETS.some((preset) => preset.id === base.id);
+  const builtIn = PRESET_IDS.has(base.id);
   const { nameKey: _nameKey, ...plain } = base as Density & { nameKey?: string };
   return { ...plain, id: uniqueID(name, existing), name, basedOn: builtIn ? base.id : base.basedOn };
 }
@@ -332,6 +339,6 @@ export function parseExport(text: string, existing: ReadonlyArray<Density>): Den
   return {
     ...density,
     id: uniqueID(density.id, existing),
-    basedOn: PRESETS.some((preset) => preset.id === density.id) ? density.id : density.basedOn,
+    basedOn: PRESET_IDS.has(density.id) ? density.id : density.basedOn,
   };
 }

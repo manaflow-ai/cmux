@@ -15,6 +15,7 @@ use super::*;
 use crate::workspace_registry::workspace_rows_commit::{
     MovedWorkspace, later_workspace_rows, stored_live_workspace,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// One new workspace and its place in the order (the count of workspaces for
 /// an append): a commit that adds it and changes nothing else.
@@ -299,7 +300,7 @@ impl WorkspaceCommitIntent {
                 }
             }
         }
-        owed.sort_by_key(|(position, _)| *position);
+        owed.sort_by_key_erased(|(position, _)| *position);
         let active = active.map(WorkspacePublicId::as_str);
         let mut deltas = Vec::with_capacity(owed.len() + 4);
         for (position, workspace) in &owed {

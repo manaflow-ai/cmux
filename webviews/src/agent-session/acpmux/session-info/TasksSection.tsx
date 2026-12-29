@@ -18,6 +18,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useArrivals } from "../../../ui/presence";
 import { OpenBackgroundTasks } from "../backgroundTasks/openBackgroundTasks";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { formatDuration, spanDuration } from "../conversation/turns";
 import { usePaneLanguage, useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -254,7 +255,7 @@ export function StopButton({
   solid?: boolean;
 }) {
   const t = useT();
-  const [state, setState] = useState<"idle" | "stopping" | "failed">("idle");
+  const [state, setState] = useSessionScopedState<"idle" | "stopping" | "failed">(id, "idle");
   const mounted = useRef(true);
   const pending = useRef(false);
   const generation = useRef(0);
@@ -269,7 +270,6 @@ export function StopButton({
   useEffect(() => {
     generation.current += 1;
     pending.current = false;
-    setState("idle");
   }, [id]);
   const label =
     state !== "failed" && idleLabel

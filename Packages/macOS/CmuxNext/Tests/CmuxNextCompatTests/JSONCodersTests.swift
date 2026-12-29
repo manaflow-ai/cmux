@@ -226,5 +226,16 @@ nonisolated struct JSONCodersTests {
         #expect(JSONCoders.rawJSONContainerField("chromium_calls", in: raw) == #"[{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390}}]"#)
         #expect(JSONCoders.rawJSONContainerField("width", in: raw) == nil)
         #expect(JSONCoders.rawJSONContainerField("missing", in: raw) == nil)
+
+        struct Dated: Codable, Equatable { let url: String; let when: Date }
+        let sample = Dated(url: "https://example.com/a/b", when: Date(timeIntervalSince1970: 1_735_000_000))
+        let pretty = String(decoding: try JSONCoders.encodePrettySortedWithoutEscapingSlashes(sample), as: UTF8.self)
+        #expect(pretty.contains("https://example.com/a/b") && pretty.contains("\n"))
+        let iso = String(decoding: try JSONCoders.encodeISO8601PrettySorted(sample), as: UTF8.self)
+        #expect(iso.contains("2024-12-24T"))
+        let sec = try JSONCoders.encodeSecondsSince1970Sorted(sample)
+        #expect(try JSONCoders.decodeSecondsSince1970(Dated.self, from: sec) == sample)
+        let ms = try JSONCoders.encodeMillisecondsSince1970Sorted(sample)
+        #expect(try JSONCoders.decodeMillisecondsSince1970(Dated.self, from: ms) == sample)
     }
 }

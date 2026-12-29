@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextDesign
 package import CmuxVisibleRows
 
 /// The panel's rows: the document of its scroll view. Only the rows in the
@@ -19,6 +20,7 @@ package final class NotificationsPanelList: NSView {
     package var open: (NotificationsPanelRow) -> Void = { _ in }
     package var dismiss: (NotificationsPanelRow) -> Void = { _ in }
     package var rowMenu: (NotificationsPanelRow) -> NSMenu = { _ in NSMenu() }
+    package var hover: (NotificationsPanelRow?) -> Void = { _ in }
 
     private(set) var rows: [NotificationsPanelRow] = []
     /// Each row's top; the last is the list's height.
@@ -34,6 +36,7 @@ package final class NotificationsPanelList: NSView {
     private var sizer: NotificationRowView?
     private var now = Date()
     private(set) var selectedID: String?
+    private(set) var hoveredID: String?
     /// The rows this list configured, laid out and walked (the visible-rows contract).
     package let listWork = ListWorkMeter()
     /// Views parked for reuse past this many are dropped: a scroll step parks one or two.
@@ -79,6 +82,10 @@ package final class NotificationsPanelList: NSView {
         indexByID = index
         heights = kept
         if let selectedID, index[selectedID] == nil { self.selectedID = nil }
+        if let hoveredID, index[hoveredID] == nil {
+            self.hoveredID = nil
+            hover(nil)
+        }
         setFrameSize(NSSize(width: width, height: y))
         realize()
     }
@@ -130,6 +137,7 @@ package final class NotificationsPanelList: NSView {
             if pool.count < Self.poolLimit { pool.append(view) }
         }
         mounted = keep
+        if let window { PointerHover.refresh(in: window) }
     }
 
     private func makeView(_ row: NotificationsPanelRow) -> NotificationRowView {
@@ -138,9 +146,17 @@ package final class NotificationsPanelList: NSView {
         view.callbacks = .init(
             open: { [weak self, weak view] in if let view { self?.open(view.row) } },
             dismiss: { [weak self, weak view] in if let view { self?.dismiss(view.row) } },
-            menu: { [weak self, weak view] in view.flatMap { self?.rowMenu($0.row) } ?? NSMenu() }
+            menu: { [weak self, weak view] in view.flatMap { self?.rowMenu($0.row) } ?? NSMenu() },
+            hover: { [weak self, weak view] hovering in if let view { self?.noteHover(view.row.id, hovering: hovering) } }
         )
         return view
+    }
+
+    func noteHover(_ id: String, hovering: Bool) {
+        let next: String? = hovering ? id : (hoveredID == id ? nil : hoveredID)
+        guard next != hoveredID else { return }
+        hoveredID = next
+        hover(next.flatMap { rowID in indexByID[rowID].map { rows[$0] } })
     }
 
     /// Selects the row `id` names (nil: none) and scrolls it into view; touches only the rows it changes.

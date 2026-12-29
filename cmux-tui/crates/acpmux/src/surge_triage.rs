@@ -29,6 +29,7 @@
 //!   never from message or model text; a message the model gives its owner when its thread has
 //!   none (or the owner is this chat) is `needs_this_session`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -737,7 +738,7 @@ fn render(head: String, session: &str, lines: &[&Line], read_link: bool) -> Stri
         threads.entry(l.thread_id.as_str()).or_default().push(l);
     }
     let mut order: Vec<(&str, Vec<&Line>)> = threads.into_iter().collect();
-    order.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    order.sort_by_erased(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
     let total = order.len();
     let mut out = head;
     for (shown, (thread, list)) in order.into_iter().enumerate() {

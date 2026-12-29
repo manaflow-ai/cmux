@@ -2,33 +2,48 @@
 // color (`light-dark()`, `color-mix()`, `var()`); the engine resolves it on a probe element inside the
 // editor (so the scheme and the user's theme.css apply) and this module reads the computed color.
 
+const RGB_RE = /^rgba?\(\s*([^,\s/]+)[\s,]+([^,\s/]+)[\s,]+([^,\s/)]+)(?:\s*[,/]\s*([^)\s]+))?\s*\)$/i;
+const SRGB_RE = /^color\(\s*srgb\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^)\s]+))?\s*\)$/i;
+const HEX_SHORT_RE = /^#[0-9a-f]{3,8}$/i;
+const HEX_DIGITS_RE = /^#([0-9a-f]+)$/i;
+
+function parseChannel(text: string, scale: number): number | null {
+  const number = Number.parseFloat(text);
+  if (!Number.isFinite(number)) return null;
+  return Math.max(0, Math.min(255, Math.round(text.trim().endsWith("%") ? (number / 100) * 255 : number * scale)));
+}
+
+function parseAlpha(text: string | undefined): number {
+  if (text === undefined) return 255;
+  const number = Number.parseFloat(text);
+  if (!Number.isFinite(number)) return 255;
+  return Math.max(0, Math.min(255, Math.round((text.trim().endsWith("%") ? number / 100 : number) * 255)));
+}
+
+function hexByte(value: number): string {
+  return value < 16 ? `0${value.toString(16)}` : value.toString(16);
+}
+
 /** `rgb()`/`rgba()`/`color(srgb ...)` as computed by WebKit or Chromium, to hex; null otherwise. */
 export function computedColorToHex(computed: string): string | null {
   const value = computed.trim();
-  const channel = (text: string, scale: number) => {
-    const number = Number.parseFloat(text);
-    if (!Number.isFinite(number)) return null;
-    return Math.max(0, Math.min(255, Math.round(text.trim().endsWith("%") ? (number / 100) * 255 : number * scale)));
-  };
-  const alpha = (text: string | undefined) => {
-    if (text === undefined) return 255;
-    const number = Number.parseFloat(text);
-    if (!Number.isFinite(number)) return 255;
-    return Math.max(0, Math.min(255, Math.round((text.trim().endsWith("%") ? number / 100 : number) * 255)));
-  };
-  let rgba: number[] | null = null;
-  const rgb = value.match(/^rgba?\(\s*([^,\s/]+)[\s,]+([^,\s/]+)[\s,]+([^,\s/)]+)(?:\s*[,/]\s*([^)\s]+))?\s*\)$/i);
+  const rgb = RGB_RE.exec(value);
   if (rgb) {
-    const parts = [channel(rgb[1], 1), channel(rgb[2], 1), channel(rgb[3], 1)];
-    if (parts.every((part) => part !== null)) rgba = [...(parts as number[]), alpha(rgb[4])];
+    const r = parseChannel(rgb[1]!, 1);
+    const g = parseChannel(rgb[2]!, 1);
+    const b = parseChannel(rgb[3]!, 1);
+    if (r === null || g === null || b === null) return null;
+    return `#${hexByte(r)}${hexByte(g)}${hexByte(b)}${hexByte(parseAlpha(rgb[4]))}`;
   }
-  const srgb = value.match(/^color\(\s*srgb\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^)\s]+))?\s*\)$/i);
+  const srgb = SRGB_RE.exec(value);
   if (srgb) {
-    const parts = [channel(srgb[1], 255), channel(srgb[2], 255), channel(srgb[3], 255)];
-    if (parts.every((part) => part !== null)) rgba = [...(parts as number[]), alpha(srgb[4])];
+    const r = parseChannel(srgb[1]!, 255);
+    const g = parseChannel(srgb[2]!, 255);
+    const b = parseChannel(srgb[3]!, 255);
+    if (r === null || g === null || b === null) return null;
+    return `#${hexByte(r)}${hexByte(g)}${hexByte(b)}${hexByte(parseAlpha(srgb[4]))}`;
   }
-  if (!rgba) return null;
-  return `#${rgba.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+  return null;
 }
 
 /** Resolves a CSS color value inside `scope` and returns it as hex, or null when it is not a color. */
@@ -36,7 +51,7 @@ export function cssColorToHex(value: string, scope: HTMLElement): string | null 
   const text = value.trim();
   if (!text) return null;
   if (text === "transparent") return "#00000000";
-  if (/^#[0-9a-f]{3,8}$/i.test(text)) return text;
+  if (HEX_SHORT_RE.test(text)) return text;
   const probe = scope.ownerDocument.createElement("span");
   probe.style.display = "none";
   probe.style.color = text;
@@ -51,7 +66,7 @@ export function cssColorToHex(value: string, scope: HTMLElement): string | null 
 
 /** Parses `#rgb`, `#rgba`, `#rrggbb`, or `#rrggbbaa` into `[r, g, b, a]` bytes (0-255). */
 export function parseHexRgba(hex: string): [number, number, number, number] | null {
-  const match = hex.trim().match(/^#([0-9a-f]+)$/i);
+  const match = HEX_DIGITS_RE.exec(hex.trim());
   if (!match) return null;
   const digits = match[1];
   if (digits.length === 3 || digits.length === 4) {

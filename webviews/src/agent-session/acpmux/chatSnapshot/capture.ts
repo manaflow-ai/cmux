@@ -22,6 +22,7 @@ const TRANSCRIPT_SCROLL_SELECTOR = ".acpmux-scroll";
 const DROPPED = "script, iframe, object, embed, frame, frameset, video, audio, canvas";
 
 type Plan = { drop: boolean; scroll?: string; checked?: boolean; shadow?: ShadowRoot; style?: string };
+const DROP_PLAN: Plan = { drop: true };
 
 /// A length the style attribute writes rounded: the CSSOM writes a number with six significant digits,
 /// so a row placed past a million pixels down a long chat (6000 turns) reads `top: 1.02621e+06px`, up
@@ -68,10 +69,10 @@ function exactStyle(element: Element): string | undefined {
 function planFor(element: Element, viewHeight: number): Plan | undefined {
   let plan: Plan | undefined;
   // What the next launch's first frame won't draw leaves the copy (``SNAPSHOT_TRANSIENT_ATTRIBUTE``).
-  if (element.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)) return { drop: true };
+  if (element.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)) return DROP_PLAN;
   if (element.matches(ROW_SELECTOR)) {
     const rect = element.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > viewHeight) return { drop: true };
+    if (rect.bottom < 0 || rect.top > viewHeight) return DROP_PLAN;
   }
   const scrolled = element.scrollTop > 0 || element.scrollLeft > 0;
   // A transcript that fit its window is at its end at offset 0, and is marked so too: a window a tab
@@ -111,7 +112,13 @@ function planFor(element: Element, viewHeight: number): Plan | undefined {
 
 function sheetText(sheet: CSSStyleSheet): string {
   try {
-    return Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n");
+    const rules = sheet.cssRules;
+    let out = "";
+    for (let i = 0; i < rules.length; i += 1) {
+      const text = rules[i]!.cssText;
+      out = i === 0 ? text : `${out}\n${text}`;
+    }
+    return out;
   } catch {
     return "";
   }
@@ -124,17 +131,21 @@ function shadowTemplate(doc: Document, shadow: ShadowRoot): HTMLTemplateElement 
   template.innerHTML = shadow.innerHTML;
   // Scroll offsets are not markup: a scrolled block inside the root (a code or diff block scrolled
   // sideways) keeps its offsets as the light DOM's do (``planFor``).
-  const live = Array.from(shadow.querySelectorAll("*"));
-  const copied = Array.from(template.content.querySelectorAll("*"));
-  if (live.length === copied.length)
-    live.forEach((element, index) => {
-      if (element.scrollTop > 0 || element.scrollLeft > 0)
+  const live = shadow.querySelectorAll("*");
+  const copied = template.content.querySelectorAll("*");
+  if (live.length === copied.length) {
+    for (let index = 0; index < live.length; index += 1) {
+      const element = live[index]!;
+      if (element.scrollTop > 0 || element.scrollLeft > 0) {
         copied[index]!.setAttribute(
           SNAPSHOT_SCROLL_ATTRIBUTE,
           `${Math.round(element.scrollTop)},${Math.round(element.scrollLeft)}`,
         );
-    });
-  for (const node of Array.from(template.content.querySelectorAll(DROPPED))) node.remove();
+      }
+    }
+  }
+  const dropped = template.content.querySelectorAll(DROPPED);
+  for (let i = 0; i < dropped.length; i += 1) dropped[i]!.remove();
   return template;
 }
 
@@ -146,22 +157,42 @@ const LABEL_INPUTS = new Set(["button", "submit", "reset", "image", "checkbox", 
 /// in the markup and in its shadow roots' templates. The chat's composer draft is the prompt
 /// editor's own markup, not a field, so the copy still shows it.
 function scrubFields(root: ParentNode): void {
-  for (const field of Array.from(root.querySelectorAll("input, textarea"))) {
+  const fields = root.querySelectorAll("input, textarea");
+  for (let i = 0; i < fields.length; i += 1) {
+    const field = fields[i]!;
     if (field.tagName === "TEXTAREA") field.textContent = "";
     else if (!LABEL_INPUTS.has((field.getAttribute("type") ?? "text").toLowerCase())) field.removeAttribute("value");
   }
-  for (const template of Array.from(root.querySelectorAll("template"))) scrubFields(template.content);
+  const templates = root.querySelectorAll("template");
+  for (let i = 0; i < templates.length; i += 1) scrubFields(templates[i]!.content);
+}
+
+function stripElementHandlers(element: Element): void {
+  const attrs = element.attributes;
+  for (let i = attrs.length - 1; i >= 0; i -= 1) {
+    const name = attrs[i]!.name;
+    if (name.length >= 2) {
+      const c0 = name.charCodeAt(0);
+      const c1 = name.charCodeAt(1);
+      if ((c0 === 111 || c0 === 79) && (c1 === 110 || c1 === 78)) element.removeAttribute(name);
+    }
+  }
+  if (element.tagName === "TEMPLATE") stripHandlers((element as HTMLTemplateElement).content);
 }
 
 function stripHandlers(root: ParentNode): void {
   // By shape, not `instanceof` (the page's realm is not always this module's).
-  const self = "attributes" in root ? [root as Element] : [];
-  const elements = [...self, ...Array.from(root.querySelectorAll("*"))];
-  for (const element of elements) {
-    for (const attribute of Array.from(element.attributes))
-      if (/^on/i.test(attribute.name)) element.removeAttribute(attribute.name);
-    if (element.tagName === "TEMPLATE") stripHandlers((element as HTMLTemplateElement).content);
-  }
+  if ("attributes" in root) stripElementHandlers(root as Element);
+  const elements = root.querySelectorAll("*");
+  for (let i = 0; i < elements.length; i += 1) stripElementHandlers(elements[i]!);
+}
+
+function* snapshotElements(copy: Element, docElement: Element, body: Element): IterableIterator<Element> {
+  yield copy;
+  const descendants = copy.querySelectorAll("*");
+  for (let i = 0; i < descendants.length; i += 1) yield descendants[i]!;
+  yield docElement;
+  yield body;
 }
 
 /// The theme's own sheet (WebTheme's bootstrap), which `<html>` already carries under the copy.
@@ -214,54 +245,71 @@ export function captureSnapshot(doc: Document, theme: string): ChatSnapshot | un
   missed = "no chat drawn";
   if (!theme || !view || !live || !doc.body || live.childElementCount === 0) return undefined;
   const viewHeight = view.innerHeight;
-  const liveElements = Array.from(live.querySelectorAll("*"));
-  const plans = liveElements.map((element) => planFor(element, viewHeight));
+  const liveElements = live.querySelectorAll("*");
+  const plans: (Plan | undefined)[] = [];
+  for (let i = 0; i < liveElements.length; i += 1) plans.push(planFor(liveElements[i]!, viewHeight));
   const copy = live.cloneNode(true) as HTMLElement;
   // The live root is held at opacity 0 while a drawn copy covers it (paint.ts, until the swap): a
   // write in that time must not keep an invisible root.
   copy.style.removeProperty("opacity");
   if (copy.getAttribute("style") === "") copy.removeAttribute("style");
-  const copyElements = Array.from(copy.querySelectorAll("*"));
+  const copyElements = copy.querySelectorAll("*");
   missed = "the copy's elements differ";
   if (copyElements.length !== liveElements.length) return undefined;
   const sheets = new Map<CSSStyleSheet, number>();
-  copyElements.forEach((element, index) => {
+  for (let index = 0; index < copyElements.length; index += 1) {
     const plan = plans[index];
-    if (!plan) return;
+    if (!plan) continue;
+    const element = copyElements[index]!;
     if (plan.drop) {
       element.remove();
-      return;
+      continue;
     }
     if (plan.scroll) element.setAttribute(SNAPSHOT_SCROLL_ATTRIBUTE, plan.scroll);
     if (plan.style !== undefined) element.setAttribute("style", plan.style);
     if (plan.checked === true) element.setAttribute("checked", "");
     else if (plan.checked === false) element.removeAttribute("checked");
     if (plan.shadow) {
-      const adopted = plan.shadow.adoptedStyleSheets ?? [];
-      const indexes = adopted.map((sheet) => {
-        let at = sheets.get(sheet);
-        if (at === undefined) {
-          at = sheets.size;
-          sheets.set(sheet, at);
+      const adopted = plan.shadow.adoptedStyleSheets;
+      if (adopted && adopted.length > 0) {
+        let indexes = "";
+        for (let i = 0; i < adopted.length; i += 1) {
+          const sheet = adopted[i]!;
+          let at = sheets.get(sheet);
+          if (at === undefined) {
+            at = sheets.size;
+            sheets.set(sheet, at);
+          }
+          indexes = i === 0 ? String(at) : `${indexes},${at}`;
         }
-        return at;
-      });
-      if (indexes.length > 0) element.setAttribute(SNAPSHOT_SHEETS_ATTRIBUTE, indexes.join(","));
+        element.setAttribute(SNAPSHOT_SHEETS_ATTRIBUTE, indexes);
+      }
       element.prepend(shadowTemplate(doc, plan.shadow));
     }
-  });
-  for (const node of Array.from(copy.querySelectorAll(DROPPED))) node.remove();
+  }
+  const dropped = copy.querySelectorAll(DROPPED);
+  for (let i = 0; i < dropped.length; i += 1) dropped[i]!.remove();
   stripHandlers(copy);
   scrubFields(copy);
   const html = copy.outerHTML;
-  const sheetTexts = Array.from(sheets.keys(), sheetText);
+  const sheetTexts: string[] = [];
+  let sheetChars = 0;
+  for (const sheet of sheets.keys()) {
+    const text = sheetText(sheet);
+    sheetTexts.push(text);
+    sheetChars += text.length;
+  }
   const root = attributesOf(doc.documentElement);
   const body = attributesOf(doc.body);
-  const used = usedNames([copy, ...Array.from(copy.querySelectorAll("*")), doc.documentElement, doc.body]);
+  const used = usedNames(snapshotElements(copy, doc.documentElement, doc.body));
   const styles = pageStyles(doc, used, `${html}\n${root.style ?? ""}\n${body.style ?? ""}`);
-  const total = [html, ...sheetTexts, ...styles].reduce((sum, text) => sum + text.length, 0);
-  missed = `too large: markup ${html.length}, shadow sheets ${sheetTexts.length} of ${sheetTexts.reduce((sum, text) => sum + text.length, 0)}, page sheets ${styles.length} of ${styles.reduce((sum, text) => sum + text.length, 0)} chars`;
-  if (total > SNAPSHOT_MAX_CHARS) return undefined;
+  let styleChars = 0;
+  for (let i = 0; i < styles.length; i += 1) styleChars += styles[i]!.length;
+  const total = html.length + sheetChars + styleChars;
+  if (total > SNAPSHOT_MAX_CHARS) {
+    missed = `too large: markup ${html.length}, shadow sheets ${sheetTexts.length} of ${sheetChars}, page sheets ${styles.length} of ${styleChars} chars`;
+    return undefined;
+  }
   missed = "";
   return {
     v: SNAPSHOT_VERSION,

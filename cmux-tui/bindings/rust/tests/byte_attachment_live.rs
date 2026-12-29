@@ -5,7 +5,6 @@
 //! test reports the skip and passes, because the SDK package lanes do not
 //! build the daemon.
 // Unix sockets and a live Unix daemon; the Windows suite is separate.
-#![cfg(unix)]
 
 use cmux::raw::{
     AttachOptions, AttachTarget, AttachmentItem, ByteAttachment, ByteAttachmentReader, CellSize,

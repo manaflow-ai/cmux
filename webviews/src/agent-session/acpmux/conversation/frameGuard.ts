@@ -11,6 +11,8 @@
 // It stops once the offset has stood still `idleMs` (only a move the read reports restarts that clock;
 // an arm does too), and at `stop` (the transcript unmounting): no frame is asked for after either.
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 type Observer = { observe(node: Element): void; unobserve(node: Element): void; disconnect(): void };
 
 const defaultObserver = (callback: () => void): Observer | undefined =>
@@ -38,6 +40,9 @@ export class FrameGuard {
   private observer: Observer | undefined;
   private movedAt = Number.NEGATIVE_INFINITY;
   private stopped = false;
+  private deferredWhileHidden = false;
+  private visibilityDoc: Document | null = null;
+  private stopVisibility: (() => void) | undefined;
   private readonly now: () => number;
   private readonly requestFrame: (callback: () => void) => number;
   private readonly cancelFrame: (handle: number) => void;
@@ -76,10 +81,53 @@ export class FrameGuard {
     this.movedAt = this.now();
   }
 
+  private doc(): Document | null {
+    return this.options.node()?.ownerDocument ?? null;
+  }
+
+  private ensureVisibility(doc: Document | null): void {
+    if (doc === this.visibilityDoc) return;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.visibilityDoc = doc;
+    if (!doc) return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (this.stopped) return;
+      if (hidden) {
+        if (this.handle !== undefined) {
+          this.cancelFrame(this.handle);
+          this.handle = undefined;
+          this.deferredWhileHidden = true;
+        }
+        const node = this.options.node();
+        if (node) this.observer?.unobserve(node);
+        return;
+      }
+      if (!this.deferredWhileHidden) return;
+      this.deferredWhileHidden = false;
+      if (!this.options.node()) return;
+      this.moved();
+      this.observer ??= this.makeObserver();
+      if (this.observer) this.watch();
+      if (this.handle === undefined) this.handle = this.requestFrame(this.tick);
+    }, doc);
+  }
+
   /// A scroll or an input that may move the offset: read it this frame and each frame until it is still.
   arm(): void {
     this.stopped = false;
     this.moved();
+    const doc = this.doc();
+    this.ensureVisibility(doc);
+    if (isPageHidden(doc)) {
+      if (this.handle !== undefined) {
+        this.cancelFrame(this.handle);
+        this.handle = undefined;
+      }
+      this.deferredWhileHidden = true;
+      return;
+    }
+    this.deferredWhileHidden = false;
     this.observer ??= this.makeObserver();
     // This frame too, when it can: an observation made now is delivered before this frame paints.
     if (this.observer) this.watch();
@@ -90,6 +138,10 @@ export class FrameGuard {
   /// No frame is asked for after this, and the observer lets go of the scroller.
   stop(): void {
     this.stopped = true;
+    this.deferredWhileHidden = false;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.visibilityDoc = null;
     if (this.handle !== undefined) this.cancelFrame(this.handle);
     this.handle = undefined;
     this.observer?.disconnect();
@@ -99,6 +151,12 @@ export class FrameGuard {
   private readonly tick = () => {
     this.handle = undefined;
     if (this.stopped || !this.options.node()) return;
+    const doc = this.doc();
+    if (isPageHidden(doc)) {
+      this.ensureVisibility(doc);
+      this.deferredWhileHidden = true;
+      return;
+    }
     this.options.frame?.();
     this.watch();
     if (this.now() - this.movedAt < this.options.idleMs || this.options.keep?.())

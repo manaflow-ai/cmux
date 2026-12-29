@@ -2,6 +2,7 @@
 //! `session move`, without its SSH probes or any side effects. A later probe may select a fallback.
 
 use super::{Candidate, Work};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,7 @@ pub(crate) fn targets(
             source.as_ref() != Some(&name) && seen.insert(name)
         })
         .collect();
-    peers.sort_by_key(|row| {
+    peers.sort_by_key_erased(|row| {
         row.get("name").and_then(Value::as_str).unwrap_or_default().to_lowercase()
     });
     let candidates: Vec<Candidate> = peers.iter().filter_map(|row| Candidate::peer(row)).collect();
@@ -153,7 +154,7 @@ pub(crate) fn ranked(
         }
         usable_hosts.push(h);
     }
-    usable_hosts.sort_by(|a, b| {
+    usable_hosts.sort_by_erased(|a, b| {
         let fits = |h: &Value| h.get("ok").and_then(Value::as_bool) == Some(true) && room(h) >= 1.0;
         fits(b).cmp(&fits(a)).then(room(b).total_cmp(&room(a))).then(busy(a).total_cmp(&busy(b)))
     });

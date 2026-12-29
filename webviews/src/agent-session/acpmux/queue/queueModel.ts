@@ -41,7 +41,8 @@ export type QueueItem = {
 /// that does not say).
 export type QueueReply = { items: QueueItem[]; peersOmitted: string[]; now: number; total: number };
 
-const KINDS: readonly QueueKind[] = ["approval", "plan", "question", "pr"];
+const KIND_SET: ReadonlySet<string> = new Set<QueueKind>(["approval", "plan", "question", "pr"]);
+const OLDER_DAEMON_RE = /method not found|unknown method/i;
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const record = (value: unknown) =>
@@ -126,22 +127,18 @@ export function readQueue(value: unknown, fallbackNow = Date.now()): QueueReply 
     const item = readItem(raw, now);
     if (item) items.push(item);
   }
-  const peersOmitted = (Array.isArray(body?.peersOmitted) ? body.peersOmitted : []).flatMap((peer) => {
-    const name = text(peer) ?? text(record(peer)?.name);
-    return name ? [name] : [];
-  });
+  const peersOmitted: string[] = [];
+  if (Array.isArray(body?.peersOmitted)) {
+    for (const peer of body.peersOmitted) {
+      const name = text(peer) ?? text(record(peer)?.name);
+      if (name) peersOmitted.push(name);
+    }
+  }
   const total = Math.max(num(body?.total) ?? 0, items.length);
-  return { items: sortQueue(rowIds(items)), peersOmitted, now, total };
-}
-
-/// A row's id for the page. acpmux names a pull request `pr:{url}` in every chat and on every
-/// machine that has it, and two machines can each have an ask `acpmux:p1`: a pull request's row
-/// and another machine's row are told apart by machine and chat. The same item always gets the
-/// same id, however many others share acpmux's, so a draft or an answer never moves to another row.
-function rowIds(items: QueueItem[]): QueueItem[] {
-  return items.map((item) =>
-    item.kind === "pr" || item.host ? { ...item, id: `${item.id}@${item.host ?? ""}/${item.sessionId}` } : item,
-  );
+  for (const item of items) {
+    if (item.kind === "pr" || item.host) item.id = `${item.id}@${item.host ?? ""}/${item.sessionId}`;
+  }
+  return { items: sortQueue(items), peersOmitted, now, total };
 }
 
 function readItem(raw: unknown, now: number): QueueItem | undefined {
@@ -149,20 +146,28 @@ function readItem(raw: unknown, now: number): QueueItem | undefined {
   const id = text(item?.id);
   const kind = item?.kind as QueueKind;
   const sessionId = text(item?.sessionId);
-  if (!item || !id || !KINDS.includes(kind) || (!sessionId && kind !== "pr")) return undefined;
+  if (!item || !id || typeof kind !== "string" || !KIND_SET.has(kind) || (!sessionId && kind !== "pr"))
+    return undefined;
   const at = num(item.at) ?? now - (num(item.ageMs) ?? 0);
-  const options = (Array.isArray(item.options) ? item.options : []).flatMap((option) => {
-    const value = record(option);
-    const optionId = text(value?.optionId);
-    if (!optionId) return [];
-    const kindText = text(value?.kind);
-    return [{ optionId, name: text(value?.name) ?? optionId, ...(kindText ? { kind: kindText } : {}) }];
-  });
-  const optional = (key: string) => {
-    const value = text(item[key]);
-    return value ? { [key]: value } : {};
-  };
-  return {
+  const options: QueueOption[] = [];
+  if (Array.isArray(item.options)) {
+    for (const option of item.options) {
+      const value = record(option);
+      const optionId = text(value?.optionId);
+      if (!optionId) continue;
+      const parsed: QueueOption = { optionId, name: text(value?.name) ?? optionId };
+      const kindText = text(value?.kind);
+      if (kindText) parsed.kind = kindText;
+      options.push(parsed);
+    }
+  }
+  const impactReasons: string[] = [];
+  if (Array.isArray(item.impactReasons)) {
+    for (const reason of item.impactReasons) {
+      if (typeof reason === "string" && reason.length > 0) impactReasons.push(reason);
+    }
+  }
+  const out: QueueItem = {
     id,
     kind,
     sessionId: sessionId ?? "",
@@ -170,21 +175,28 @@ function readItem(raw: unknown, now: number): QueueItem | undefined {
     ask: text(item.ask) ?? "",
     at,
     impact: num(item.impact) ?? 0,
-    impactReasons: (Array.isArray(item.impactReasons) ? item.impactReasons : []).filter(
-      (reason): reason is string => typeof reason === "string" && reason.length > 0,
-    ),
+    impactReasons,
     score: num(item.score) ?? 0,
     options,
-    ...optional("host"),
-    ...optional("harness"),
-    ...optional("vendor"),
-    ...optional("workspaceId"),
-    ...optional("detail"),
-    ...optional("permissionId"),
-    ...optional("turnId"),
-    ...optional("prUrl"),
-    ...(item.question !== undefined && item.question !== null ? { question: item.question } : {}),
   };
+  const host = text(item.host);
+  if (host) out.host = host;
+  const harness = text(item.harness);
+  if (harness) out.harness = harness;
+  const vendor = text(item.vendor);
+  if (vendor) out.vendor = vendor;
+  const workspaceId = text(item.workspaceId);
+  if (workspaceId) out.workspaceId = workspaceId;
+  const detail = text(item.detail);
+  if (detail) out.detail = detail;
+  const permissionId = text(item.permissionId);
+  if (permissionId) out.permissionId = permissionId;
+  const turnId = text(item.turnId);
+  if (turnId) out.turnId = turnId;
+  const prUrl = text(item.prUrl);
+  if (prUrl) out.prUrl = prUrl;
+  if (item.question !== undefined && item.question !== null) out.question = item.question;
+  return out;
 }
 
 /// Highest score first; equal scores, the one asked first; then by id, so the order never shuffles.
@@ -284,24 +296,30 @@ export type QueueReason =
   | { kind: "age" };
 
 export function queueReasons(item: QueueItem): QueueReason[] {
-  return item.impactReasons.flatMap((reason): QueueReason[] => {
-    const [name, value] = reason.split(":", 2);
-    const n = value === undefined ? NaN : Number(value);
+  const out: QueueReason[] = [];
+  for (const reason of item.impactReasons) {
+    const colon = reason.indexOf(":");
+    const name = colon === -1 ? reason : reason.slice(0, colon);
+    const n = colon === -1 ? NaN : Number(reason.slice(colon + 1));
     switch (name) {
       case "blocksTurn":
-        return [{ kind: "blocksTurn" }];
+        out.push({ kind: "blocksTurn" });
+        break;
       case "queuedPrompts":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "queuedPrompts", n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "queuedPrompts", n });
+        break;
       case "costUsd":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "costUsd", usd: n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "costUsd", usd: n });
+        break;
       case "subsessions":
-        return Number.isFinite(n) && n > 0 ? [{ kind: "subsessions", n }] : [];
+        if (Number.isFinite(n) && n > 0) out.push({ kind: "subsessions", n });
+        break;
       case "age":
-        return [{ kind: "age" }];
-      default:
-        return [];
+        out.push({ kind: "age" });
+        break;
     }
-  });
+  }
+  return out;
 }
 
 /// The review verdict a pull request item sends (`_acpmux/review_verdict`): acpmux records it
@@ -326,7 +344,7 @@ export function isOlderDaemon(error: unknown): boolean {
   const code = record(error)?.code;
   if (code === -32601 || code === "-32601" || code === "transport.method_refused") return true;
   const message = error instanceof Error ? error.message : text(record(error)?.message);
-  return typeof message === "string" && /method not found|unknown method/i.test(message);
+  return typeof message === "string" && OLDER_DAEMON_RE.test(message);
 }
 
 /// The audit trail's entries, oldest first, page after page (`next` is the cursor of the page

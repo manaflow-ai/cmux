@@ -34,9 +34,5 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "acpmux_records"
-path = "tests/acpmux_records.rs"
-
-[[test]]
-name = "through_bridge"
-path = "tests/through_bridge.rs"
+name = "it_bridge"
+path = "tests/it_bridge/main.rs"

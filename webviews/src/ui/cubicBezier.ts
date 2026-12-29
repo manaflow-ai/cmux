@@ -7,37 +7,65 @@ export type CubicBezier = readonly [number, number, number, number];
 /** CSS accepts any y; the editor and the parser keep y in this range so a curve stays on screen. */
 export const BEZIER_Y_RANGE = [-1, 2] as const;
 
+const BEZIER_PREFIX_RE = /^cubic-bezier\(\s*/i;
+const BEZIER_SUFFIX_RE = /\s*\)$/;
+const UNICODE_WS_RE = /\s/;
+
+function isBezierSep(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c === 44 || c === 32 || (c >= 9 && c <= 13)) return true;
+  return c >= 160 && UNICODE_WS_RE.test(text[index]!);
+}
+
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 export function cssBezier(curve: CubicBezier): string {
-  return `cubic-bezier(${curve.map(round).join(", ")})`;
+  return `cubic-bezier(${round(curve[0])}, ${round(curve[1])}, ${round(curve[2])}, ${round(curve[3])})`;
 }
 
 /** The URL form: `0.2,0.6,0.1,1`. */
 export function formatBezier(curve: CubicBezier): string {
-  return curve.map(round).join(",");
+  return `${round(curve[0])},${round(curve[1])},${round(curve[2])},${round(curve[3])}`;
 }
 
 /** Four numbers split by commas or spaces, with or without `cubic-bezier( )`; x in 0...1. */
 export function parseBezier(text: string): CubicBezier | undefined {
-  const inner = text
-    .trim()
-    .replace(/^cubic-bezier\(\s*/i, "")
-    .replace(/\s*\)$/, "");
-  const parts = inner
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map(Number);
-  if (parts.length !== 4 || !parts.every(Number.isFinite)) return undefined;
-  const [x1, y1, x2, y2] = parts as [number, number, number, number];
+  const inner = text.trim().replace(BEZIER_PREFIX_RE, "").replace(BEZIER_SUFFIX_RE, "");
+  const len = inner.length;
+  let i = 0;
+  let count = 0;
+  let x1 = 0;
+  let y1 = 0;
+  let x2 = 0;
+  let y2 = 0;
+  while (i < len) {
+    while (i < len && isBezierSep(inner, i)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !isBezierSep(inner, i)) i += 1;
+    if (count === 4) return undefined;
+    const num = Number(inner.slice(start, i));
+    if (!Number.isFinite(num)) return undefined;
+    if (count === 0) x1 = num;
+    else if (count === 1) y1 = num;
+    else if (count === 2) x2 = num;
+    else y2 = num;
+    count += 1;
+  }
+  if (count !== 4) return undefined;
   const [low, high] = BEZIER_Y_RANGE;
   if (x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1) return undefined;
-  if ([y1, y2].some((y) => y < low || y > high)) return undefined;
+  if (y1 < low || y1 > high || y2 < low || y2 > high) return undefined;
   return [x1, y1, x2, y2];
 }
 
 export function sameBezier(a: CubicBezier, b: CubicBezier): boolean {
-  return a.every((value, index) => round(value) === round(b[index]!));
+  return (
+    round(a[0]) === round(b[0]) &&
+    round(a[1]) === round(b[1]) &&
+    round(a[2]) === round(b[2]) &&
+    round(a[3]) === round(b[3])
+  );
 }
 
 /** One coordinate of the curve at parameter t, for control values p1 and p2. */

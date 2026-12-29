@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Sound the observer cannot find (issue 38062): `observerScript` looks for `<video>` and `<audio>`
