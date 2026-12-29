@@ -227,13 +227,13 @@ impl CacheIndex {
         self.remove(key);
         if self.pinned.contains(&key.0) {
             self.kept.insert(key, bytes);
-            self.kept_bytes += bytes;
+            self.kept_bytes = self.kept_bytes.saturating_add(bytes);
             return;
         }
-        self.tick += 1;
+        self.tick = self.tick.saturating_add(1);
         self.blobs.insert(key, (bytes, self.tick));
         self.order.insert(self.tick, key);
-        self.bytes += bytes;
+        self.bytes = self.bytes.saturating_add(bytes);
     }
 
     fn touch(&mut self, key: Key) {
@@ -309,7 +309,8 @@ fn cache_on_disk(cache: &Path) -> CacheIndex {
         .filter_map(|entry| {
             let key = cache_key(entry.file_name().to_str()?)?;
             let meta = entry.metadata().ok()?;
-            let written = meta.mtime().saturating_mul(1_000_000_000) + meta.mtime_nsec();
+            let written =
+                meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
             meta.is_file().then_some((written, key, meta.len()))
         })
         .collect();
@@ -412,7 +413,7 @@ impl MutationGuard<'_> {
 impl Drop for MutationGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.active -= 1;
+        state.active = state.active.saturating_sub(1);
         if self.replacing {
             state.replacing = false;
         }
@@ -446,7 +447,7 @@ impl MutationGate {
             return Err(libc::EROFS);
         }
         state.admitted = true;
-        state.active += 1;
+        state.active = state.active.saturating_add(1);
         let admitted = MutationGuard { gate: self, replacing: false };
         drop(state);
         #[cfg(test)]
@@ -470,7 +471,7 @@ impl MutationGate {
             return Err(libc::EBUSY);
         }
         state.replacing = true;
-        state.active += 1;
+        state.active = state.active.saturating_add(1);
         Ok(MutationGuard { gate: self, replacing: true })
     }
 
@@ -604,36 +605,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Reads up to `size` bytes at `offset`, fewer at the end of the file.
-fn read_at(file: &fs::File, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
-    let mut bytes = vec![0u8; size as usize];
-    let mut got = 0usize;
-    while let Some(rest) = bytes.get_mut(got..).filter(|rest| !rest.is_empty()) {
-        match file.read_at(rest, offset.saturating_add(got as u64)) {
-            Ok(0) => break,
-            Ok(read) => got += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(io_errno(&error)),
-        }
-    }
-    bytes.truncate(got);
-    Ok(bytes)
-}
-
-/// `None` if short (damaged cache file).
-fn read_range(file: &fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
-    let mut bytes = vec![0u8; len];
-    let mut filled = 0;
-    while filled < len {
-        match file.read_at(bytes.get_mut(filled..)?, offset + filled as u64) {
-            Ok(0) => return None,
-            Ok(read) => filled += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return None,
-        }
-    }
-    Some(bytes)
-}
+use room::{read_at, read_range};
 
 /// Whether `folder` holds a [`MARKERS`] file (a project's folder).
 fn marked(manifest: &Lower, folder: u32) -> bool {
@@ -667,7 +639,7 @@ fn read_ahead(manifest: &Lower, index: u32, skip: impl Fn(u32, &Entry) -> bool) 
         if pick.full() {
             break;
         }
-        pick.scanned += 1;
+        pick.scanned = pick.scanned.saturating_add(1);
         if folder.kind != Kind::Dir
             || other == own
             || (pick.skip)(other, folder)
@@ -692,7 +664,8 @@ struct Pick<'a, F> {
 
 impl<F: Fn(u32, &Entry) -> bool> Pick<'_, F> {
     fn full(&self) -> bool {
-        self.picked.len() + 1 >= crate::tune::readahead_files() || self.scanned >= BATCH_SCAN
+        self.picked.len().saturating_add(1) >= crate::tune::readahead_files()
+            || self.scanned >= BATCH_SCAN
     }
 
     /// Looks at the children of `folder` in name order and takes its small files.
@@ -701,16 +674,16 @@ impl<F: Fn(u32, &Entry) -> bool> Pick<'_, F> {
             if self.full() {
                 return;
             }
-            self.scanned += 1;
+            self.scanned = self.scanned.saturating_add(1);
             if (self.skip)(other, child) {
                 continue;
             }
             if child.kind == Kind::File
                 && other != self.index
                 && child.size <= CHUNK
-                && self.bytes + child.size <= crate::tune::readahead_bytes()
+                && self.bytes.saturating_add(child.size) <= crate::tune::readahead_bytes()
             {
-                self.bytes += child.size;
+                self.bytes = self.bytes.saturating_add(child.size);
                 self.picked.push(other);
             }
         }
@@ -749,7 +722,7 @@ impl Overlay {
         };
         let (whiteouts, logged, rewrite) = parse_whiteouts(&bytes);
         let rewrite = rewrite || whiteouts_due(logged, whiteouts.len());
-        let next = manifest.len() as u64 + 2;
+        let next = (manifest.len() as u64).saturating_add(2);
         let cache_index = Mutex::new(cache_on_disk(&cache));
         let content =
             if fetch.cache() { content::Content::open(&state.join("content")) } else { None };
@@ -758,7 +731,7 @@ impl Overlay {
         let pins_file = state.join(pin::PINS_FILE);
         let pins = pin::read_pins(&pins_file)?;
         let restated = load_restated(&cache.join(RESTATED_FILE));
-        let generation = AtomicU64::new(restated.len() as u64 + 1);
+        let generation = AtomicU64::new((restated.len() as u64).saturating_add(1));
         let overlay = Self {
             manifest: Lower::new(manifest),
             fetch,
@@ -1127,7 +1100,7 @@ impl Overlay {
         loop {
             match self.read_version(index, offset, size) {
                 // Re-listed under the read: again at the new version.
-                Err(RETRY) if retries < RETRIES => retries += 1,
+                Err(RETRY) if retries < RETRIES => retries = retries.saturating_add(1),
                 Err(RETRY) => return Err(EIO),
                 done => return done,
             }
@@ -1142,7 +1115,7 @@ impl Overlay {
         if offset >= end {
             return Ok(Vec::new());
         }
-        let len = (end - offset) as usize;
+        let len = usize::try_from(end.saturating_sub(offset)).map_err(|_| EIO)?;
         if total <= CHUNK {
             // Only the asked range off the disk, not the whole cached file per request.
             if let Some(bytes) = self.cached_range((index, WHOLE), offset, len) {
@@ -1162,18 +1135,24 @@ impl Overlay {
         while at < end {
             let chunk = u32::try_from(at / CHUNK).map_err(|_| EIO)?;
             let base = u64::from(chunk) * CHUNK;
-            let (start, stop) = (at - base, (end - base).min(CHUNK));
+            let (start, stop) = (at.saturating_sub(base), end.saturating_sub(base).min(CHUNK));
+            let span = usize::try_from(stop.saturating_sub(start)).map_err(|_| EIO)?;
             // A cached chunk gives only the asked range, not its 4 MiB per 128 KiB request.
-            if let Some(bytes) = self.cached_range((index, chunk), start, (stop - start) as usize) {
+            if let Some(bytes) = self.cached_range((index, chunk), start, span) {
                 out.extend_from_slice(&bytes);
             } else if pack {
-                out.extend_from_slice(&self.pack_range(index, base + start, base + stop)?);
+                out.extend_from_slice(&self.pack_range(
+                    index,
+                    base.saturating_add(start),
+                    base.saturating_add(stop),
+                )?);
             } else {
                 let bytes = self.chunk(index, chunk)?;
-                let stop = (stop as usize).min(bytes.len());
-                out.extend_from_slice(bytes.get(start as usize..stop).ok_or(EIO)?);
+                let start_usize = usize::try_from(start).map_err(|_| EIO)?;
+                let stop_usize = usize::try_from(stop).unwrap_or(usize::MAX).min(bytes.len());
+                out.extend_from_slice(bytes.get(start_usize..stop_usize).ok_or(EIO)?);
             }
-            at = base + CHUNK;
+            at = base.saturating_add(CHUNK);
         }
         Ok(out)
     }
@@ -1206,7 +1185,7 @@ impl Overlay {
             {
                 return false;
             }
-            let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+            let generation = self.generation.fetch_add(1, Ordering::Relaxed).saturating_add(1);
             restated.insert(index, (stat, generation));
             self.keep_restated(&restated);
         }
@@ -1284,7 +1263,7 @@ impl Overlay {
             return false;
         }
         let key = if stat.size <= CHUNK { (index, WHOLE) } else { (index, 0) };
-        if self.cache_lock().has(key) || self.cache_path(key).exists() || self.in_content(key) {
+        if self.cache_lock().has(key) || self.in_content(key) {
             return false;
         }
         let _ = self.read_lower(index, 0, 1);
@@ -1308,6 +1287,9 @@ impl Overlay {
         if !self.fetch.cache() {
             return None;
         }
+        if !self.cache_lock().has(key) {
+            return self.content_read(key);
+        }
         let Ok(bytes) = fs::read(self.cache_path(key)) else {
             self.cache_lock().remove(key);
             return self.content_read(key);
@@ -1321,6 +1303,11 @@ impl Overlay {
     fn cached_range(&self, key: Key, offset: u64, len: usize) -> Option<Vec<u8>> {
         if !self.fetch.cache() {
             return None;
+        }
+        if !self.cache_lock().has(key) {
+            let bytes = self.content_read(key)?;
+            let from = usize::try_from(offset).ok()?;
+            return bytes.get(from..from.checked_add(len)?).map(<[u8]>::to_vec);
         }
         let Ok(file) = fs::File::open(self.cache_path(key)) else {
             self.cache_lock().remove(key);
@@ -1485,12 +1472,12 @@ impl Overlay {
         {
             let picked = {
                 let inner = self.lock();
+                let cache = self.cache_lock();
                 read_ahead(&self.manifest, index, |other, entry| {
                     self.manifest.kept(other).is_some()
                         || Self::hidden(&inner, &self.manifest.path_of(other))
                         || (entry.kind == Kind::File
-                            && (self.cache_path((other, WHOLE)).exists()
-                                || self.in_content((other, WHOLE))))
+                            && (cache.has((other, WHOLE)) || self.in_content((other, WHOLE))))
                 })
             };
             let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1546,15 +1533,17 @@ impl Overlay {
     /// chunks fetched whole packs. Block = part [`PACK_BLOCKS`] + n; a cached chunk wins.
     fn pack_range(&self, index: u32, from: u64, to: u64) -> Result<Vec<u8>, i32> {
         let total = self.manifest.entry(index).map_or(0, |entry| entry.size);
-        let mut out = Vec::with_capacity((to - from) as usize);
+        let mut out =
+            Vec::with_capacity(usize::try_from(to.saturating_sub(from)).map_err(|_| EIO)?);
         let mut at = from;
         while at < to {
             let block = at / PACK_BLOCK;
-            let base = block * PACK_BLOCK;
-            let stop = to.min(base + PACK_BLOCK);
+            let base = block.saturating_mul(PACK_BLOCK);
+            let stop = to.min(base.saturating_add(PACK_BLOCK));
             let part = u32::try_from(block).ok().and_then(|block| PACK_BLOCKS.checked_add(block));
             let key = (index, part.ok_or(EIO)?);
-            let (start, len) = (at - base, (stop - at) as usize);
+            let start = at.saturating_sub(base);
+            let len = usize::try_from(stop.saturating_sub(at)).map_err(|_| EIO)?;
             if let Some(bytes) = self.cached_range(key, start, len) {
                 out.extend_from_slice(&bytes);
             } else {
@@ -1576,8 +1565,9 @@ impl Overlay {
                         bytes
                     }
                 };
-                let end = (start as usize + len).min(bytes.len());
-                out.extend_from_slice(bytes.get(start as usize..end).ok_or(EIO)?);
+                let start_usize = usize::try_from(start).map_err(|_| EIO)?;
+                let end = start_usize.saturating_add(len).min(bytes.len());
+                out.extend_from_slice(bytes.get(start_usize..end).ok_or(EIO)?);
             }
             at = stop;
         }
@@ -1711,7 +1701,7 @@ impl Overlay {
             }
             match landed {
                 // Re-listed under the copy: again at the new version.
-                Err(RETRY) if retries < RETRIES => retries += 1,
+                Err(RETRY) if retries < RETRIES => retries = retries.saturating_add(1),
                 Err(RETRY) => return Err(EIO),
                 done => return done,
             }
@@ -2261,9 +2251,11 @@ impl Overlay {
     #[must_use]
     pub fn time_of(ns: i64) -> std::time::SystemTime {
         if ns >= 0 {
-            UNIX_EPOCH + Duration::from_nanos(u64::try_from(ns).unwrap_or(0))
+            UNIX_EPOCH
+                .checked_add(Duration::from_nanos(u64::try_from(ns).unwrap_or(0)))
+                .unwrap_or(UNIX_EPOCH)
         } else {
-            UNIX_EPOCH - Duration::from_nanos(ns.unsigned_abs())
+            UNIX_EPOCH.checked_sub(Duration::from_nanos(ns.unsigned_abs())).unwrap_or(UNIX_EPOCH)
         }
     }
 }

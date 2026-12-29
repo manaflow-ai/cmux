@@ -35,54 +35,75 @@ export function dictationSourceName(source: DictationSource, t: Translate): stri
 /// Sources that are apps (their icon goes on the mic); cmux and macOS Dictation keep the mic.
 export const isAppSource = (source: DictationSource) => source !== "cmux" && source !== "macos";
 
-let installed: readonly InstalledDictationApp[] = [];
+const EMPTY_APPS: readonly InstalledDictationApp[] = [];
+const EMPTY_PARAMS = {};
+let installed: readonly InstalledDictationApp[] = EMPTY_APPS;
 let asking = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
-const isSource = (value: unknown): value is DictationSource => typeof value === "string" && value in APP_NAMES;
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+const isSource = (value: unknown): value is DictationSource =>
+  typeof value === "string" && Object.hasOwn(APP_NAMES, value);
 
 /// Asks the host which dictation apps this Mac has (at most one ask at a time). An older host, or a
 /// page with none, lists none: the menu then offers cmux and macOS Dictation only.
 export function refreshDictationApps(): void {
   if (asking) return;
   asking = true;
-  void callHost("dictation.sources", {})
+  void callHost("dictation.sources", EMPTY_PARAMS)
     .then((answer) => {
       const list = (answer as { sources?: unknown } | null | undefined)?.sources;
-      return Array.isArray(list)
-        ? list.flatMap((item: unknown) => {
-            const app = item as Partial<InstalledDictationApp> | null;
-            return app && isSource(app.id) && typeof app.bundleId === "string"
-              ? [{ id: app.id, bundleId: app.bundleId }]
-              : [];
-          })
-        : [];
+      if (!Array.isArray(list) || list.length === 0) return EMPTY_APPS;
+      const parsed: InstalledDictationApp[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const app = list[i] as Partial<InstalledDictationApp> | null;
+        if (app && isSource(app.id) && typeof app.bundleId === "string") {
+          parsed.push({ id: app.id, bundleId: app.bundleId });
+        }
+      }
+      return parsed.length === 0 ? EMPTY_APPS : parsed;
     })
-    .catch(() => [])
+    .catch(() => EMPTY_APPS)
     .then((next) => {
       asking = false;
-      const same =
-        next.length === installed.length &&
-        next.every((app, index) => {
-          const was = installed[index];
-          return was && was.id === app.id && was.bundleId === app.bundleId;
-        });
+      let same = next.length === installed.length;
+      if (same) {
+        for (let i = 0; i < next.length; i += 1) {
+          const app = next[i]!;
+          const was = installed[i];
+          if (!was || was.id !== app.id || was.bundleId !== app.bundleId) {
+            same = false;
+            break;
+          }
+        }
+      }
       if (same) return;
       installed = next;
-      for (const listener of listeners) listener();
+      notifyListeners();
     });
 }
 
 /// Test and gallery seam: the apps as a host would list them.
 export function setDictationApps(apps: readonly InstalledDictationApp[]): void {
   installed = apps;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
     listeners.delete(listener);
+    listenersSnapshot = null;
   };
 };
 const read = () => installed;

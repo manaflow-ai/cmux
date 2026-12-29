@@ -417,14 +417,46 @@ impl PlaygroundEntry {
 
 /// The playground's order: failing themes first, then by name (`load(folders:)`'s sort; Swift
 /// compares `String`s, which for these names is Rust's `str` order).
-pub fn playground_sorted(mut entries: Vec<PlaygroundEntry>) -> Vec<PlaygroundEntry> {
-    entries.sort_by(|a, b| (!a.fails(), &a.name).cmp(&(!b.fails(), &b.name)));
-    entries
+pub fn playground_sorted(entries: Vec<PlaygroundEntry>) -> Vec<PlaygroundEntry> {
+    let mut keyed: Vec<(bool, PlaygroundEntry)> =
+        entries.into_iter().map(|e| (!e.fails(), e)).collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    keyed.into_iter().map(|(_, e)| e).collect()
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    let n = needle.len();
+    if n == 0 {
+        return true;
+    }
+    if haystack.len() < n {
+        return false;
+    }
+    let first = needle.first().copied().unwrap_or(0);
+    let first_lo = first.to_ascii_lowercase();
+    let first_hi = first.to_ascii_uppercase();
+    let limit = haystack.len() - n;
+    for i in 0..=limit {
+        let b = haystack.get(i).copied().unwrap_or(0);
+        if (b == first_lo || b == first_hi)
+            && haystack.get(i..i + n).is_some_and(|w| w.eq_ignore_ascii_case(needle))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `name` contains `query`, case-insensitively (`localizedCaseInsensitiveContains`,
 /// approximated by Unicode lowercase folding).
 pub fn name_matches(name: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    if name.is_ascii() && query.is_ascii() {
+        return contains_ascii_ci(name.as_bytes(), query.as_bytes());
+    }
     name.to_lowercase().contains(&query.to_lowercase())
 }
 
@@ -434,11 +466,31 @@ pub fn playground_shown(
     query: &str,
     failures_only: bool,
 ) -> Vec<usize> {
+    if query.is_empty() {
+        return entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !failures_only || e.fails())
+            .map(|(i, _)| i)
+            .collect();
+    }
+    let query_is_ascii = query.is_ascii();
+    let query_lower = (!query_is_ascii).then(|| query.to_lowercase());
+    let query_bytes = query.as_bytes();
     entries
         .iter()
         .enumerate()
         .filter(|(_, e)| {
-            (!failures_only || e.fails()) && (query.is_empty() || name_matches(&e.name, query))
+            if failures_only && !e.fails() {
+                return false;
+            }
+            if query_is_ascii && e.name.is_ascii() {
+                contains_ascii_ci(e.name.as_bytes(), query_bytes)
+            } else if let Some(ql) = query_lower.as_deref() {
+                e.name.to_lowercase().contains(ql)
+            } else {
+                e.name.to_lowercase().contains(&query.to_lowercase())
+            }
         })
         .map(|(i, _)| i)
         .collect()

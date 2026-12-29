@@ -130,22 +130,25 @@ pub(super) fn file_uri_path(uri: &str) -> Option<String> {
         return None;
     }
     let bytes = path.as_bytes();
+    if memchr::memchr(b'%', bytes).is_none() {
+        return (!path.is_empty()).then(|| path.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
+    let mut at = 0usize;
     while let Some(&byte) = bytes.get(at) {
         let hex = |byte: u8| char::from(byte).to_digit(16).and_then(|d| u8::try_from(d).ok());
         match (
             byte,
-            bytes.get(at + 1).copied().and_then(hex),
-            bytes.get(at + 2).copied().and_then(hex),
+            bytes.get(at.saturating_add(1)).copied().and_then(hex),
+            bytes.get(at.saturating_add(2)).copied().and_then(hex),
         ) {
             (b'%', Some(high), Some(low)) => {
-                out.push(high * 16 + low);
-                at += 3;
+                out.push((high << 4) | low);
+                at = at.saturating_add(3);
             }
             (byte, _, _) => {
                 out.push(byte);
-                at += 1;
+                at = at.saturating_add(1);
             }
         }
     }

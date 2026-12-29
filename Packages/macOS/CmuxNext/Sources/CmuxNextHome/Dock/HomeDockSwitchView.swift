@@ -94,7 +94,8 @@ open class HomeDockSwitchView: NSView {
         super.layout()
         // Under the tab row while the shown view's tools are in it (the pane lays this view under the strip then).
         let cover = layoutRowTools()
-        content.frame = NSRect(x: 0, y: isFlipped ? cover : 0, width: bounds.width, height: max(0, bounds.height - cover))
+        let contentFrame = NSRect(x: 0, y: isFlipped ? cover : 0, width: bounds.width, height: max(0, bounds.height - cover))
+        if content.frame != contentFrame { content.frame = contentFrame }
     }
 
     /// Switches to `target` (the other view when nil) with `selection`, else the current selection

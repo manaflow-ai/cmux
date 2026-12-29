@@ -6,7 +6,8 @@
 // Opened at this card by `#/settings/privacy?focus=card.sharedLinks`. The list is read with the
 // section (sectionQueries) and after each revoke; it does not poll.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
@@ -44,9 +45,7 @@ export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   // The list's ref apart from the window: the compiler takes a property set as a `ref` for a ref
   // object and every other read of the window for a ref read during render.
   const { list: rowList, ready } = rowWindow;
-  useLayoutEffect(() => {
-    if (drawn && reveal && ready) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal, ready]);
+  useRevealWhenVisible(card, drawn && reveal && ready);
   const revoke = (ids: string[]) => {
     setBusy(true);
     return store

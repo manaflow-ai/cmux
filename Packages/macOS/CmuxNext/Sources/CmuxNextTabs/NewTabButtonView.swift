@@ -7,6 +7,7 @@ import QuartzCore
 final class NewTabButtonView: NSView {
     var showsChevron = false {
         didSet {
+            guard oldValue != showsChevron else { return }
             setAccessibilityRole(showsChevron ? .popUpButton : .button)
             look.showsChevron = showsChevron
         }

@@ -209,7 +209,12 @@ pub fn system_title(path: &str, aerial_names: &BTreeMap<String, String>) -> Stri
     if let Some(aerial) = aerial_names.get(&name) {
         return aerial.clone();
     }
-    [" Light", " Dark", " Landscape"].iter().fold(name, |name, cut| name.replace(cut, ""))
+    if !name.contains(' ') {
+        return name;
+    }
+    [" Light", " Dark", " Landscape"]
+        .iter()
+        .fold(name, |name, cut| if name.contains(cut) { name.replace(cut, "") } else { name })
 }
 
 /// What the picker lists besides the art and shaders, as the app read it.

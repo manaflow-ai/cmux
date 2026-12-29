@@ -122,7 +122,7 @@ impl Tx<'_> {
             .get_mut(&p.comment)
             .ok_or_else(|| not_found("comment", &p.comment))?;
         c.body = p.body.clone();
-        c.version += 1;
+        c.version = c.version.saturating_add(1);
         c.edited_at = Some(self.now);
         let snapshot = c.clone();
         let task = snapshot.task.clone();

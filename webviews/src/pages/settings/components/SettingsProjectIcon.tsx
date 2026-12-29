@@ -101,10 +101,9 @@ function useSettingsProjectIcon(path: string | undefined, repo?: string | null, 
   useEffect(() => {
     if (!key || cache.byKey.has(key)) return;
     let live = true;
-    const params: { path?: string; repo?: string } = {
-      ...(path ? { path } : {}),
-      ...(normalizedRepo ? { repo: normalizedRepo } : {}),
-    };
+    const params: { path?: string; repo?: string } = {};
+    if (path) params.path = path;
+    if (normalizedRepo) params.repo = normalizedRepo;
     void loadProjectIcon(store, key, params, root, owner).then((icon) => {
       if (live) setState({ key, icon });
     });

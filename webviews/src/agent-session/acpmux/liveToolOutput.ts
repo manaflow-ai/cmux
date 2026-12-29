@@ -208,11 +208,17 @@ function lastSpace(text: string, from = text.length, stop = 0): number {
 /// `tail` read on with `chunk`: whether the new text may name something the pane reads, plus the
 /// new end. O(chunk).
 function readOn(tail: Tail, chunk: string): { names: boolean; next: Tail } {
-  const rawText = tail.carry + chunk;
-  const unfinished = UNFINISHED_ESCAPE.exec(rawText);
-  const cut = unfinished && rawText.length - unfinished.index <= CARRY_CAP ? unfinished.index : rawText.length;
-  const plain = stripAnsi(rawText.slice(0, cut));
-  const scanned = tail.text + plain;
+  const rawText = tail.carry ? tail.carry + chunk : chunk;
+  const esc = rawText.lastIndexOf("\x1b");
+  let cut = rawText.length;
+  let plain: string;
+  if (esc < 0) {
+    plain = rawText;
+  } else {
+    if (rawText.length - esc <= CARRY_CAP && UNFINISHED_ESCAPE.test(rawText.slice(esc))) cut = esc;
+    plain = stripAnsi(cut === rawText.length ? rawText : rawText.slice(0, cut));
+  }
+  const scanned = tail.text ? tail.text + plain : plain;
   // A space first ends the open word; any other text (or none yet) may change it.
   const continues = !(plain.length > 0 && isSpace(plain.charCodeAt(0)));
   const names = (tail.open && continues) || NAMES_SOMETHING.test(scanned);
@@ -222,8 +228,11 @@ function readOn(tail: Tail, chunk: string): { names: boolean; next: Tail } {
       ? NAMES_SOMETHING.test(plain.slice(space + 1))
       : tail.open || NAMES_SOMETHING.test(tail.text.slice(lastSpace(tail.text) + 1) + plain);
   const end = tail.end + chunk.length;
-  const raw = (tail.raw + chunk).slice(-OVERLAP);
-  return { names, next: { end, raw, carry: rawText.slice(cut), text: scanned.slice(-OVERLAP), open } };
+  const raw = chunk.length >= OVERLAP ? chunk.slice(-OVERLAP) : (tail.raw + chunk).slice(-OVERLAP);
+  return {
+    names,
+    next: { end, raw, carry: cut === rawText.length ? "" : rawText.slice(cut), text: scanned.slice(-OVERLAP), open },
+  };
 }
 
 /// Call `id`'s output end as of `old`: the kept one if read to there, else re-read from its last
@@ -270,7 +279,7 @@ export function toolRowOutputGrew(
   after: AcpmuxRow | undefined,
 ): { id: string; output: string; before: string | undefined } | undefined {
   if (!before || !after || before.id !== after.id || after.kind !== "activity") return undefined;
-  if (!sameExcept(before, after, ROW_KEYS)) return undefined;
+  if (!sameExcept2(before, after, "version", "items")) return undefined;
   const was = before.items;
   const now = after.items;
   if (!was || !now || was.length !== now.length) return undefined;
@@ -279,14 +288,14 @@ export function toolRowOutputGrew(
     const a = was[index]!;
     const b = now[index]!;
     if (a === b) continue;
-    if (changed || !a.tool || !b.tool || !sameExcept(a, b, ITEM_KEYS)) return undefined;
+    if (changed || !a.tool || !b.tool || !sameExcept1(a, b, "tool")) return undefined;
     changed = { from: a.tool, to: b.tool, item: b };
   }
   if (!changed) return undefined;
   const { from, to, item } = changed;
   if (to.status !== "in_progress") tails.delete(to.id);
   if (to.kind !== "execute" || to.status !== "in_progress" || from.id !== to.id) return undefined;
-  if (!sameExcept(from, to, TOOL_KEYS)) return undefined;
+  if (!sameExcept1(from, to, "output")) return undefined;
   // A call's first output makes it more than a draft (toolGroups.ts `isDraftCall`); output of a send,
   // a who-else question or a dispatch is read into rows of its own (`outputShapesRows`). Both shape
   // the pane's rows.
@@ -299,16 +308,38 @@ export function toolRowOutputGrew(
   return { id: to.id, output, before: from.output };
 }
 
-const JSON_START = /^\s*[[{]/;
+function isJsonStart(output: string | undefined): boolean {
+  if (!output) return false;
+  for (let i = 0; i < output.length; i += 1) {
+    const c = output.charCodeAt(i);
+    if (c === 91 || c === 123) return true;
+    if (
+      c === 32 ||
+      (c >= 9 && c <= 13) ||
+      c === 0xa0 ||
+      c === 0x1680 ||
+      (c >= 0x2000 && c <= 0x200a) ||
+      c === 0x2028 ||
+      c === 0x2029 ||
+      c === 0x202f ||
+      c === 0x205f ||
+      c === 0x3000 ||
+      c === 0xfeff
+    )
+      continue;
+    return false;
+  }
+  return false;
+}
 
 /// Whether the row readers (toolGroups.ts `outputShapesRows`) make rows from this running shell
 /// call. They decide from command, title and input, which output updates leave alone (`TOOL_KEYS`),
 /// except that a dispatch card also takes its kind from JSON output (`{"event":{"kind":…}}`). So the
 /// readers run once per call without output (`staticShapes`), and again per update only when output
-/// is JSON. Ordinary output costs a lookup and one regex per update.
+/// is JSON. Ordinary output costs a lookup and one leading-char scan per update.
 function shapesRows(item: AcpmuxActivity, tool: Tool): boolean {
   if (staticShapes(item, tool)) return true;
-  return JSON_START.test(tool.output ?? "") && outputShapesRows(item);
+  return isJsonStart(tool.output) && outputShapesRows(item);
 }
 
 type ShapesMemo = {
@@ -333,22 +364,32 @@ function staticShapes(item: AcpmuxActivity, tool: Tool): boolean {
   if (shapesMemo.size > SHAPES_MEMO_CAP) shapesMemo.delete(shapesMemo.keys().next().value!);
   return shapes;
 }
-const ROW_KEYS = new Set(["version", "items"]);
-const ITEM_KEYS = new Set(["tool"]);
-const TOOL_KEYS = new Set(["output"]);
-
-/// Every own field of the two objects is the same, except those in `except` (maybe absent on one
-/// side).
-function sameExcept(previous: object, next: object, except: ReadonlySet<string>): boolean {
+/// Every own field of the two objects is the same, except `skip` (maybe absent on one side).
+function sameExcept1(previous: object, next: object, skip: string): boolean {
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
   let count = 0;
   for (const key in after) {
-    if (except.has(key)) continue;
+    if (key === skip) continue;
     count += 1;
     if (!Object.is(before[key], after[key])) return false;
   }
-  for (const key in before) if (!except.has(key)) count -= 1;
+  for (const key in before) if (key !== skip) count -= 1;
+  return count === 0;
+}
+
+/// Every own field of the two objects is the same, except `skip1` and `skip2` (maybe absent on one
+/// side).
+function sameExcept2(previous: object, next: object, skip1: string, skip2: string): boolean {
+  const before = previous as Record<string, unknown>;
+  const after = next as Record<string, unknown>;
+  let count = 0;
+  for (const key in after) {
+    if (key === skip1 || key === skip2) continue;
+    count += 1;
+    if (!Object.is(before[key], after[key])) return false;
+  }
+  for (const key in before) if (key !== skip1 && key !== skip2) count -= 1;
   return count === 0;
 }
 
@@ -357,11 +398,29 @@ function sameExcept(previous: object, next: object, except: ReadonlySet<string>)
 /// Link states and client reasons ("connected", "attached", "failed", "session changed",
 /// "waiting: daemon") are neither, so each stays its own value.
 const WORD_RECORD_KINDS: ReadonlySet<string> = new Set(["status", "response", "mode", "plan", "titled", "tools"]);
-const RECORD_KIND = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)+$/;
 
 /// Whether `connection` names the live record kind that moved the snapshot, not a link state.
 export function recordReason(connection: unknown): boolean {
-  return typeof connection === "string" && (RECORD_KIND.test(connection) || WORD_RECORD_KINDS.has(connection));
+  if (typeof connection !== "string") return false;
+  const len = connection.length;
+  if (len === 0) return false;
+  const first = connection.charCodeAt(0);
+  if (first < 97 || first > 122) return false;
+  let hasSep = false;
+  let afterSep = false;
+  for (let i = 1; i < len; i += 1) {
+    const c = connection.charCodeAt(i);
+    if (c === 46 || c === 95) {
+      if (afterSep) return false;
+      hasSep = true;
+      afterSep = true;
+    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) {
+      afterSep = false;
+    } else {
+      return false;
+    }
+  }
+  return hasSep ? !afterSep : WORD_RECORD_KINDS.has(connection);
 }
 
 /// Whether two `connection` values draw the same: equal, or both a live record's kind. That kind is
@@ -376,20 +435,28 @@ export function sameLink(before: unknown, after: unknown): boolean {
 export function sameButRows(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  if (keys.length !== Object.keys(before).length) return false;
-  for (const key of keys) {
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
     if (key === "rows") continue;
-    if (Object.is(before[key], after[key])) continue;
+    if (!Object.hasOwn(before, key)) return false;
+    const left = before[key];
+    const right = after[key];
+    if (Object.is(left, right)) continue;
     // `direct.ts` projects this metadata anew on every snapshot, but `lastSeq` and `forkSeqs` stay
     // the same. Treat the value-equivalent wrapper as unchanged so row-local streams stay fast.
-    if (key === "settled" && sameSettled(before[key], after[key])) continue;
+    if (key === "settled" && sameSettled(left, right)) continue;
     // `connection` is why the client emitted: the link state, or the kind of the record that moved a
     // row (`sameLink`).
-    if (key === "connection" && sameLink(before[key], after[key])) continue;
+    if (key === "connection" && sameLink(left, right)) continue;
     return false;
   }
-  return true;
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 function sameSettled(before: unknown, after: unknown): boolean {
@@ -399,6 +466,9 @@ function sameSettled(before: unknown, after: unknown): boolean {
   if (left.lastSeq !== right.lastSeq || left.forkSeqs === right.forkSeqs) return left.lastSeq === right.lastSeq;
   const leftSeqs = left.forkSeqs;
   const rightSeqs = right.forkSeqs;
-  if (!Array.isArray(leftSeqs) || !Array.isArray(rightSeqs)) return false;
-  return leftSeqs.length === rightSeqs.length && leftSeqs.every((value, index) => value === rightSeqs[index]);
+  if (!Array.isArray(leftSeqs) || !Array.isArray(rightSeqs) || leftSeqs.length !== rightSeqs.length) return false;
+  for (let i = 0; i < leftSeqs.length; i += 1) {
+    if (leftSeqs[i] !== rightSeqs[i]) return false;
+  }
+  return true;
 }

@@ -216,7 +216,9 @@ pub fn preview_of(message: &Message, markdown: bool, words: &Words) -> Option<St
         match (&mut first_text, &mut joined) {
             (None, None) => first_text = Some(text.as_str()),
             (Some(first), None) => {
-                let mut buf = String::with_capacity(first.len() + sep.len() + text.len());
+                let mut buf = String::with_capacity(
+                    first.len().saturating_add(sep.len()).saturating_add(text.len()),
+                );
                 buf.push_str(first);
                 buf.push_str(sep);
                 buf.push_str(text);
