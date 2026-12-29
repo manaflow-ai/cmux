@@ -58,7 +58,7 @@ public struct ProxyRequestHead: Sendable, Equatable {
         }
         let consumed = endOffset + 4
         guard consumed <= maxBytes else { throw .tooLarge }
-        let parsed: ProxyRequestHead = try buffer.withUnsafeBytes { (raw) throws(ParseError) -> ProxyRequestHead in
+        let parsed: Result<ProxyRequestHead, ParseError> = buffer.withUnsafeBytes { raw in
             let buf = raw.bindMemory(to: UInt8.self)
             var isPureASCII = true
             var check = 0
@@ -69,13 +69,18 @@ public struct ProxyRequestHead: Sendable, Equatable {
             if !isPureASCII {
                 let sliceEnd = buffer.index(buffer.startIndex, offsetBy: endOffset)
                 guard String(data: buffer[buffer.startIndex..<sliceEnd], encoding: .utf8) != nil else {
-                    throw .malformed("head is not UTF-8")
+                    return .failure(.malformed("head is not UTF-8"))
                 }
             }
             let firstEnd = nextCRLF(in: buf, from: 0, limit: endOffset)
-            let (mSpan, tSpan, vSpan) = try parseRequestLine(buf, end: firstEnd)
+            let mSpan: (Int, Int), tSpan: (Int, Int), vSpan: (Int, Int)
+            do throws(ParseError) {
+                (mSpan, tSpan, vSpan) = try parseRequestLine(buf, end: firstEnd)
+            } catch {
+                return .failure(error)
+            }
             let version = decodeSlice(buf, vSpan.0, vSpan.1)
-            guard version == "HTTP/1.1" || version == "HTTP/1.0" else { throw .malformed("version \(version)") }
+            guard version == "HTTP/1.1" || version == "HTTP/1.0" else { return .failure(.malformed("version \(version)")) }
             let method = decodeSlice(buf, mSpan.0, mSpan.1)
 
             var headers: [(String, String)] = []
@@ -88,11 +93,11 @@ public struct ProxyRequestHead: Sendable, Equatable {
                     if buf[k] == 0x3A { colon = k; break }
                     k &+= 1
                 }
-                guard colon > pos else { throw .malformed("header") }
+                guard colon > pos else { return .failure(.malformed("header")) }
                 var j = pos
                 while j < colon {
                     let b = buf[j]
-                    if b == 0x20 || b == 0x09 { throw .malformed("header name") }
+                    if b == 0x20 || b == 0x09 { return .failure(.malformed("header name")) }
                     j &+= 1
                 }
                 let name = decodeSlice(buf, pos, colon)
@@ -111,29 +116,33 @@ public struct ProxyRequestHead: Sendable, Equatable {
             }
 
             if method == "CONNECT" {
-                let (host, port) = try authority(decodeSlice(buf, tSpan.0, tSpan.1), defaultPort: nil)
-                return ProxyRequestHead(kind: .connect, method: method, host: host, port: port, path: "",
-                                        version: version, headers: headers)
+                do throws(ParseError) {
+                    let (host, port) = try authority(decodeSlice(buf, tSpan.0, tSpan.1), defaultPort: nil)
+                    return .success(ProxyRequestHead(kind: .connect, method: method, host: host, port: port, path: "",
+                                                     version: version, headers: headers))
+                } catch {
+                    return .failure(error)
+                }
             }
             if isPureASCII, let fast = parseFastHTTPTarget(buf, start: tSpan.0, end: tSpan.1) {
-                return ProxyRequestHead(kind: .forward, method: method, host: fast.host, port: fast.port,
-                                        path: fast.path, version: version, headers: headers)
+                return .success(ProxyRequestHead(kind: .forward, method: method, host: fast.host, port: fast.port,
+                                                 path: fast.path, version: version, headers: headers))
             }
             let target = decodeSlice(buf, tSpan.0, tSpan.1)
             guard let components = URLComponents(string: target), let scheme = components.scheme?.lowercased() else {
-                throw .malformed("absolute-form target")
+                return .failure(.malformed("absolute-form target"))
             }
-            guard scheme == "http" else { throw .unsupportedScheme(scheme) }
-            guard let rawHost = components.percentEncodedHost, !rawHost.isEmpty else { throw .malformed("host") }
+            guard scheme == "http" else { return .failure(.unsupportedScheme(scheme)) }
+            guard let rawHost = components.percentEncodedHost, !rawHost.isEmpty else { return .failure(.malformed("host")) }
             let port = components.port ?? 80
-            guard (1...65535).contains(port) else { throw .malformed("port") }
+            guard (1...65535).contains(port) else { return .failure(.malformed("port")) }
             var path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
             if let query = components.percentEncodedQuery { path += "?" + query }
             let host = rawHost.hasPrefix("[") ? String(rawHost.dropFirst().dropLast()) : rawHost
-            return ProxyRequestHead(kind: .forward, method: method, host: host, port: UInt16(port), path: path,
-                                    version: version, headers: headers)
+            return .success(ProxyRequestHead(kind: .forward, method: method, host: host, port: UInt16(port), path: path,
+                                             version: version, headers: headers))
         }
-        return (parsed, consumed)
+        return (try parsed.get(), consumed)
     }
 
     /// The `Proxy-Authorization` value, if any.
