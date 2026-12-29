@@ -494,6 +494,11 @@ def shard_key_scopes(
         for p in (inv or ())
         if p.startswith(focused_tests.BASENAME_DIRS)
     ]
+    basename_index = (
+        focused_tests.BasenameCandidateIndex(basename_candidates)
+        if hasattr(focused_tests, "BasenameCandidateIndex")
+        else None
+    )
     module_texts: dict[str, str] = {}
     module_imports_cache: dict[str, set[str]] = {}
 
@@ -536,9 +541,12 @@ def shard_key_scopes(
                 globs.add(g)
         globs.update(extra_by_test.get(test_path, ()))
         combined = "\n".join(helper_texts)
-        for cand_path, dist_name in basename_candidates:
-            if cand_path != test_path and (cand_path in combined or (dist_name and dist_name in combined)):
-                globs.add(cand_path)
+        if basename_index is not None:
+            globs.update(basename_index.match_text(combined, exclude=test_path))
+        else:
+            for cand_path, dist_name in basename_candidates:
+                if cand_path != test_path and (cand_path in combined or (dist_name and dist_name in combined)):
+                    globs.add(cand_path)
         per_test_globs[test_path] = globs
         per_test_diff_sensitive[test_path] = any(m in combined for m in _DIFF_SENSITIVE_MARKERS)
 

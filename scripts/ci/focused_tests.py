@@ -1196,6 +1196,138 @@ def distinctive(path: str) -> str | None:
     return name
 
 
+def extract_char_windows(text: str, ch: str, left: int, right: int) -> set[str]:
+    """Return every substring ``text[i-left : i+right+1]`` centered at occurrences of ``ch``."""
+    out: set[str] = set()
+    limit = len(text) - right
+    if limit <= left:
+        return out
+    idx = text.find(ch, left)
+    span = right + 1
+    while 0 <= idx < limit:
+        out.add(text[idx - left : idx + span])
+        idx = text.find(ch, idx + 1)
+    return out
+
+
+class BasenameCandidateIndex:
+    """Bit-exact anchor-window prefilter for ``cand_path in text or (dist_name and dist_name in text)``.
+
+    Indexes each candidate on an 11-char ``(8, 2)`` window around its last ``.`` (or a 7-char
+    ``(2, 4)`` window around its last ``/`` when no dot window fits). Any literal occurrence in
+    ``text`` MUST produce that exact window; candidates shorter than the window fall back to direct
+    substring checks, and every bucket hit is verified with exact ``in text`` for 100% bit-exactness.
+    """
+
+    def __init__(self, candidates: list[tuple[str, str | None]]) -> None:
+        self._dot_map: dict[str, list[tuple[str, str | None]]] = {}
+        self._slash_map: dict[str, list[tuple[str, str | None]]] = {}
+        self._fallback_paths: list[tuple[str, str | None]] = []
+        self._fallback_dists: list[tuple[str, str]] = []
+        for cand_path, dist_name in candidates:
+            d = cand_path.rfind(".")
+            covered_by_dot = False
+            if d >= 8 and d + 3 <= len(cand_path):
+                self._dot_map.setdefault(cand_path[d - 8 : d + 3], []).append((cand_path, dist_name))
+                covered_by_dot = True
+            else:
+                s = cand_path.rfind("/")
+                if s >= 2 and s + 5 <= len(cand_path):
+                    self._slash_map.setdefault(cand_path[s - 2 : s + 5], []).append((cand_path, dist_name))
+                else:
+                    self._fallback_paths.append((cand_path, dist_name))
+            if dist_name:
+                dd = dist_name.rfind(".")
+                if not (covered_by_dot and dd >= 8 and dd + 3 <= len(dist_name) and dist_name[dd - 8 : dd + 3] == cand_path[d - 8 : d + 3]):
+                    if dd >= 8 and dd + 3 <= len(dist_name):
+                        self._dot_map.setdefault(dist_name[dd - 8 : dd + 3], []).append((cand_path, dist_name))
+                    else:
+                        self._fallback_dists.append((cand_path, dist_name))
+
+    def match_text(self, text: str, *, exclude: str = "") -> set[str]:
+        hits: set[str] = set()
+        if not text:
+            return hits
+        if self._dot_map:
+            for win in extract_char_windows(text, ".", 8, 2):
+                pairs = self._dot_map.get(win)
+                if pairs is not None:
+                    for cand_path, dist_name in pairs:
+                        if cand_path != exclude and cand_path not in hits and (cand_path in text or (dist_name and dist_name in text)):
+                            hits.add(cand_path)
+        if self._slash_map:
+            for win in extract_char_windows(text, "/", 2, 4):
+                pairs = self._slash_map.get(win)
+                if pairs is not None:
+                    for cand_path, dist_name in pairs:
+                        if cand_path != exclude and cand_path not in hits and (cand_path in text or (dist_name and dist_name in text)):
+                            hits.add(cand_path)
+        for cand_path, dist_name in self._fallback_paths:
+            if cand_path != exclude and cand_path not in hits and (cand_path in text or (dist_name and dist_name in text)):
+                hits.add(cand_path)
+        for cand_path, dist_name in self._fallback_dists:
+            if cand_path != exclude and cand_path not in hits and dist_name in text:
+                hits.add(cand_path)
+        return hits
+
+
+class _CorpusWindowIndex:
+    """Inverted `(dot_window, slash_window) -> [test_path]` index over ``corpus`` for ``plan()``."""
+
+    def __init__(self, corpus: dict[str, str]) -> None:
+        self._corpus = corpus
+        self._by_dot: dict[str, list[str]] = {}
+        self._by_slash: dict[str, list[str]] = {}
+        for test, text in corpus.items():
+            for win in extract_char_windows(text, ".", 8, 2):
+                self._by_dot.setdefault(win, []).append(test)
+            for win in extract_char_windows(text, "/", 2, 4):
+                self._by_slash.setdefault(win, []).append(test)
+
+    def tests_naming(self, path: str, name: str | None) -> list[tuple[str, str]]:
+        d = path.rfind(".")
+        if d >= 8 and d + 3 <= len(path):
+            path_cands: list[str] | None = self._by_dot.get(path[d - 8 : d + 3], [])
+        else:
+            s = path.rfind("/")
+            if s >= 2 and s + 5 <= len(path):
+                path_cands = self._by_slash.get(path[s - 2 : s + 5], [])
+            else:
+                path_cands = None
+        if name:
+            dd = name.rfind(".")
+            if dd >= 8 and dd + 3 <= len(name):
+                name_cands: list[str] | None = self._by_dot.get(name[dd - 8 : dd + 3], [])
+            else:
+                name_cands = None
+        else:
+            name_cands = []
+        if path_cands is None or name_cands is None:
+            out: list[tuple[str, str]] = []
+            for test, text in self._corpus.items():
+                if test != path and (path in text or (name and name in text)):
+                    out.append((test, path if path in text else name))  # type: ignore[arg-type]
+            return out
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for test in path_cands:
+            if test != path and test not in seen:
+                seen.add(test)
+                ordered.append(test)
+        for test in name_cands:
+            if test != path and test not in seen:
+                seen.add(test)
+                ordered.append(test)
+        out = []
+        for test in ordered:
+            text = self._corpus[test]
+            if path in text:
+                out.append((test, path))
+            elif name and name in text:
+                out.append((test, name))
+        return out
+
+
 def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: bool = False) -> dict:
     """NAMES_DATA False: a test that only spells a data path (outside BASENAME_DIRS) is not selected for it;
     its readers are, through test_reads(). PYTHON_ONLY returns just the identical ``python`` rows, without
@@ -1213,6 +1345,7 @@ def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: 
     docs: list[str] = []
     unmapped = []
     reads = None  # indexed test_reads(), read on the first path
+    corpus_windows: _CorpusWindowIndex | None = None
     corpus_web = None  # WebTests, read on the first webviews change
     inventory: list[str] | None = None
     inventory_loaded = False
@@ -1311,10 +1444,18 @@ def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: 
                 python.setdefault(test, f"reads {via} (reaches {path})")
                 hit = True
         name = distinctive(path)
-        for test, text in (corpus.items() if names_data or path.startswith(BASENAME_DIRS) else ()):
-            if test != path and (path in text or (name and name in text)):
-                python.setdefault(test, f"names {path if path in text else name}")
-                hit = True
+        if names_data or path.startswith(BASENAME_DIRS):
+            if corpus_windows is None and len(files) >= 4:
+                corpus_windows = _CorpusWindowIndex(corpus)
+            if corpus_windows is not None:
+                for test, matched_ref in corpus_windows.tests_naming(path, name):
+                    python.setdefault(test, f"names {matched_ref}")
+                    hit = True
+            else:
+                for test, text in corpus.items():
+                    if test != path and (path in text or (name and name in text)):
+                        python.setdefault(test, f"names {path if path in text else name}")
+                        hit = True
         reached = py_imports.reach(path) if py_imports else set()
         for test, imported in test_imports.items():
             via = sorted(imported & reached)
