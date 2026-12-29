@@ -18,11 +18,12 @@
    "cmux-terminal-client": 1,
    "cmux-tui": 71,
    "cmux-tui-apps": 21,
-   "cmux-tui-core": 154,
+   "cmux-tui-core": 141,
    "cmux-tui-hooks": 10,
    "cmux-tui-hosts": 1,
    "cmux-tui-platform": 1,
    "cmux-tui-remote-access": 1,
+   "cmux-tui-runtime": 13,
    "cmux-tui-stores": 1,
    "cmux-tui-util": 1,
    "cmux-wg": 3
@@ -32,7 +33,8 @@
    "chatmux-relay": 1,
    "cmux-remote": 11,
    "cmux-tui": 33,
-   "cmux-tui-core": 24
+   "cmux-tui-core": 23,
+   "cmux-tui-runtime": 1
   },
   "unwrap": {
    "acpmux": 94,
@@ -41,9 +43,10 @@
    "cmux-terminal-client": 30,
    "cmux-tui": 429,
    "cmux-tui-apps": 44,
-   "cmux-tui-core": 1024,
+   "cmux-tui-core": 991,
    "cmux-tui-platform": 16,
    "cmux-tui-remote-access": 5,
+   "cmux-tui-runtime": 33,
    "cmux-tui-util": 12
   }
  },
