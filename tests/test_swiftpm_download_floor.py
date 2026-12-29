@@ -180,6 +180,83 @@ class ARealCrawlEndsInsideItsBudget(unittest.TestCase):
             PREFETCH.bounded_try(PREFETCH.CURL_ARGS + [URL], time.monotonic())
 
 
+class Wave56PrefetchCacheAndProxyCircuitTests(unittest.TestCase):
+    def test_stored_artifact_stat_sidecar_skips_rehash_and_fails_closed_on_tamper(self) -> None:
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            payload = b"xcframework-zip-bytes"
+            checksum = hashlib.sha256(payload).hexdigest()
+            downloads = []
+
+            def fake_download(url: str, partial: Path) -> None:
+                downloads.append(url)
+                partial.write_bytes(payload)
+
+            blob = PREFETCH.stored_artifact(URL, checksum, store, download=fake_download)
+            self.assertEqual(downloads, [URL])
+            self.assertTrue(PREFETCH._verified_stat_path(blob).is_file())
+
+            # Warm hit uses verified .stat sidecar without re-hashing the blob.
+            with mock.patch.object(PREFETCH, "sha256", side_effect=AssertionError("must not rehash verified blob")):
+                blob2 = PREFETCH.stored_artifact(URL, checksum, store, download=fake_download)
+            self.assertEqual(blob2, blob)
+            self.assertEqual(downloads, [URL])
+
+            # Mutating the blob on disk invalidates the .stat sidecar and triggers re-download.
+            blob.write_bytes(b"corrupted-different-size")
+            blob3 = PREFETCH.stored_artifact(URL, checksum, store, download=fake_download)
+            self.assertEqual(blob3.read_bytes(), payload)
+            self.assertEqual(downloads, [URL, URL])
+
+    def test_release_tag_cache_coalesces_assets_and_proxy_circuit_skips_dead_proxy(self) -> None:
+        tag_calls = []
+        assets_json = PREFETCH.json.dumps({
+            "assets": [
+                {"name": "Sentry-Dynamic.xcframework.zip", "url": "https://api.github.com/repos/getsentry/sentry-cocoa/releases/assets/10"},
+                {"name": "Sentry.xcframework.zip", "url": "https://api.github.com/repos/getsentry/sentry-cocoa/releases/assets/11"},
+            ]
+        })
+
+        def fake_api(args, **kwargs):
+            tag_calls.append(args[-1])
+            return PREFETCH.subprocess.CompletedProcess(args, 0, assets_json, "")
+
+        release_cache: dict = {}
+        release_lock = threading.Lock()
+        u1 = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry-Dynamic.xcframework.zip"
+        u2 = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip"
+        a1 = PREFETCH.github_release_asset_url(u1, "tok", run=fake_api, release_cache=release_cache, release_lock=release_lock)
+        a2 = PREFETCH.github_release_asset_url(u2, "tok", run=fake_api, release_cache=release_cache, release_lock=release_lock)
+        self.assertEqual(a1, "https://api.github.com/repos/getsentry/sentry-cocoa/releases/assets/10")
+        self.assertEqual(a2, "https://api.github.com/repos/getsentry/sentry-cocoa/releases/assets/11")
+        self.assertEqual(len(tag_calls), 1)
+
+        # Proxy circuit breaker skips a failing controller proxy on subsequent calls in the same batch.
+        proxy_calls = []
+        fetched = []
+        failed_proxies: set[str] = set()
+        proxy_lock = threading.Lock()
+
+        def failing_proxy_run(args, **kwargs):
+            proxy_calls.append(args[-1])
+            raise PREFETCH.subprocess.CalledProcessError(28, args)
+
+        env = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://127.0.0.1:18765/v1/github-release"}
+        for u in (u1, u2):
+            PREFETCH.curl_download(
+                u,
+                Path("/nonexistent"),
+                environ=env,
+                run=failing_proxy_run,
+                fetch=lambda url, _d, _e, _r, _dl: fetched.append(url),
+                failed_proxies=failed_proxies,
+                proxy_lock=proxy_lock,
+            )
+        self.assertEqual(len(proxy_calls), 1)
+        self.assertEqual(fetched, [u1, u2])
+
+
 
 
 def _run_one_parallel_case(item):

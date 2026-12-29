@@ -120,6 +120,11 @@ TRY_MAX_SECONDS = 300
 # A git fetch ends only on no byte at all: while GitHub builds a pack it sends only keepalives, and a 1 KB/s floor
 # kills a fetch that is working (hq#29032).
 GIT_HTTP_LOW_SPEED_LIMIT = "1"
+# Re-touch verified store blobs for LRU eviction at most once per hour so warm
+# runs preserve mtime_ns and hit the .stat verification fast path without re-hashing
+# hundreds of megabytes of .xcframework.zip archives on every Swift CI step.
+_STORE_TOUCH_INTERVAL_S = 3600
+_STORE_STAT_SCHEMA = 1
 
 
 def warn(message: str) -> None:
@@ -1130,14 +1135,19 @@ def egress_fronts(environ, connect=None) -> list[str]:
 GITHUB_RELEASE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)$")
 
 
-def github_release_asset_url(url: str, token: str, run=subprocess.run) -> str | None:
-    """The API URL of a github.com release asset, read with the job's token. GitHub answers anonymous
-    github.com downloads from the office Macs' shared address with 403 (11-26); api.github.com with a token
-    is counted against the token. None when `url` is not a release download or the API does not list it."""
-    match = GITHUB_RELEASE.match(url)
-    if not match or not token:
-        return None
-    owner, repo, tag, name = match.groups()
+def _github_release_assets_map(owner: str, repo: str, tag: str, token: str, run=subprocess.run,
+                               release_cache: dict | None = None,
+                               release_lock: threading.Lock | None = None) -> dict[str, str] | None:
+    cache_key = None
+    if release_cache is not None:
+        token_fp = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+        cache_key = (owner, repo, tag, token_fp)
+        if release_lock is not None:
+            with release_lock:
+                if cache_key in release_cache:
+                    return release_cache[cache_key]
+        elif cache_key in release_cache:
+            return release_cache[cache_key]
     api = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}"
     # The token goes to curl on stdin (a config file), never argv.
     done = run(["curl", "--fail", "--silent", "--show-error", "--connect-timeout", "30", "--max-time", "120",
@@ -1146,14 +1156,42 @@ def github_release_asset_url(url: str, token: str, run=subprocess.run) -> str | 
                capture_output=True, text=True, timeout=180)
     if done.returncode != 0:
         return None
+    mapping: dict[str, str] = {}
     for asset in json.loads(done.stdout).get("assets") or []:
-        if asset.get("name") == unquote(name) and asset.get("url"):
-            return asset["url"]
-    return None
+        aname = asset.get("name")
+        aurl = asset.get("url")
+        if isinstance(aname, str) and aname and isinstance(aurl, str) and aurl:
+            mapping[aname] = aurl
+    if release_cache is not None and cache_key is not None:
+        if release_lock is not None:
+            with release_lock:
+                release_cache[cache_key] = mapping
+        else:
+            release_cache[cache_key] = mapping
+    return mapping
+
+
+def github_release_asset_url(url: str, token: str, run=subprocess.run, *,
+                             release_cache: dict | None = None,
+                             release_lock: threading.Lock | None = None) -> str | None:
+    """The API URL of a github.com release asset, read with the job's token. GitHub answers anonymous
+    github.com downloads from the office Macs' shared address with 403 (11-26); api.github.com with a token
+    is counted against the token. None when `url` is not a release download or the API does not list it."""
+    match = GITHUB_RELEASE.match(url)
+    if not match or not token:
+        return None
+    owner, repo, tag, name = match.groups()
+    mapping = _github_release_assets_map(owner, repo, tag, token, run,
+                                         release_cache=release_cache, release_lock=release_lock)
+    if mapping is None:
+        return None
+    return mapping.get(unquote(name))
 
 
 def github_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
-                    deadline: float | None = None) -> None:
+                    deadline: float | None = None, *,
+                    release_cache: dict | None = None,
+                    release_lock: threading.Lock | None = None) -> None:
     """Download `url`. A github.com release asset is fetched through the API with the job's token
     (GH_TOKEN or GITHUB_TOKEN) first; curl drops the Authorization header on the redirect to GitHub's asset
     host. Anything else, or an authenticated try that fails, is the anonymous download it always was. Every
@@ -1162,7 +1200,7 @@ def github_download(url: str, destination: Path, environ=os.environ, run=subproc
         deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
     token = (environ.get("GH_TOKEN") or environ.get("GITHUB_TOKEN") or "").strip()
     try:
-        asset = github_release_asset_url(url, token, run)
+        asset = github_release_asset_url(url, token, run, release_cache=release_cache, release_lock=release_lock)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         warn(f"could not look up {url} through the API: {error}")
         asset = None
@@ -1189,8 +1227,17 @@ def github_download(url: str, destination: Path, environ=os.environ, run=subproc
     run(args, check=True, timeout=timeout)
 
 
+def _proxy_origin(proxied_url: str) -> str:
+    match = re.match(r"^(https?://[^/]+)", proxied_url)
+    return match.group(1) if match else proxied_url
+
+
 def curl_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
-                  fetch=github_download) -> None:
+                  fetch=github_download, *,
+                  failed_proxies: set[str] | None = None,
+                  proxy_lock: threading.Lock | None = None,
+                  release_cache: dict | None = None,
+                  release_lock: threading.Lock | None = None) -> None:
     """Download `url`, through the controller's release proxy first when the worker names one; then GitHub
     (the job's token through the API when it has one, else anonymously)."""
     started = time.monotonic()
@@ -1198,31 +1245,114 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
     try:
         proxied = release_proxy_url(url, environ)
         if proxied:
-            try:
-                # Use a tight connect/throughput bound with no retry for the optional release proxy:
-                # GitHub is the immediate fallback, so a dead or crawling proxy must not burn 30-71 s
-                # before failing over.
-                args, timeout = bounded_try(PROXY_CURL_ARGS + ["--output", str(destination), proxied], deadline)
-                run(args, check=True, timeout=timeout)
-                return
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
-                warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
-        fetch(url, destination, environ, run, deadline)
+            origin = _proxy_origin(proxied)
+            skip_proxy = False
+            if failed_proxies is not None:
+                if proxy_lock is not None:
+                    with proxy_lock:
+                        skip_proxy = origin in failed_proxies
+                else:
+                    skip_proxy = origin in failed_proxies
+            if not skip_proxy:
+                try:
+                    # Use a tight connect/throughput bound with no retry for the optional release proxy:
+                    # GitHub is the immediate fallback, so a dead or crawling proxy must not burn 30-71 s
+                    # before failing over.
+                    args, timeout = bounded_try(PROXY_CURL_ARGS + ["--output", str(destination), proxied], deadline)
+                    run(args, check=True, timeout=timeout)
+                    return
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+                    if failed_proxies is not None:
+                        if proxy_lock is not None:
+                            with proxy_lock:
+                                failed_proxies.add(origin)
+                        else:
+                            failed_proxies.add(origin)
+                    warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
+        if fetch is github_download:
+            fetch(url, destination, environ, run, deadline,
+                  release_cache=release_cache, release_lock=release_lock)
+        else:
+            fetch(url, destination, environ, run, deadline)
     finally:
         # Record transport and retries when this worker finishes, before the checksum and cache install.
         report_timing("archive_download", started)
+
+
+def _verified_stat_path(blob: Path) -> Path:
+    return blob.with_name(blob.name + ".stat")
+
+
+def _blob_matches_verified_stat(blob: Path, checksum: str) -> os.stat_result | None:
+    """Return blob's lstat result when it is a regular file matching its verified .stat sidecar, else None."""
+    try:
+        st = os.lstat(blob)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    try:
+        meta = json.loads(_verified_stat_path(blob).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict) or meta.get("v") != _STORE_STAT_SCHEMA:
+        return None
+    if (
+        meta.get("sha256") == checksum
+        and meta.get("dev") == st.st_dev
+        and meta.get("ino") == st.st_ino
+        and meta.get("size") == st.st_size
+        and meta.get("mtime_ns") == st.st_mtime_ns
+    ):
+        return st
+    return None
+
+
+def _write_verified_stat(blob: Path, checksum: str) -> None:
+    try:
+        st = os.lstat(blob)
+        if not stat.S_ISREG(st.st_mode):
+            return
+        payload = json.dumps({
+            "v": _STORE_STAT_SCHEMA,
+            "sha256": checksum,
+            "dev": st.st_dev,
+            "ino": st.st_ino,
+            "size": st.st_size,
+            "mtime_ns": st.st_mtime_ns,
+        }, separators=(",", ":"))
+        stat_path = _verified_stat_path(blob)
+        tmp = stat_path.with_name(f".{stat_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            tmp.replace(stat_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def stored_artifact(url: str, checksum: str, store: Path, download=curl_download) -> Path:
     """The store's file for `checksum`, downloaded from `url` when missing; ValueError on a mismatch."""
     blob = store / "sha256" / f"{checksum}.zip"
     if blob.is_file():
+        verified_st = _blob_matches_verified_stat(blob, checksum)
+        if verified_st is not None:
+            now = time.time()
+            if isinstance(now, (int, float)) and (now - verified_st.st_mtime) > _STORE_TOUCH_INTERVAL_S:
+                with contextlib.suppress(OSError):
+                    os.utime(blob)
+                    _write_verified_stat(blob, checksum)
+            return blob
         if sha256(blob) == checksum:
             # The disk registry (cmux-ci config/disk-registry.toml swiftpm-artifact-store) evicts this store least
             # recently used first under a byte cap; a use is a touch, since a read need not move the access time.
             with contextlib.suppress(OSError):
                 os.utime(blob)
+            _write_verified_stat(blob, checksum)
             return blob
+        with contextlib.suppress(OSError):
+            _verified_stat_path(blob).unlink(missing_ok=True)
         blob.unlink()
     blob.parent.mkdir(parents=True, exist_ok=True)
     partial = blob.with_name(f".{checksum}.{os.getpid()}.partial")
@@ -1232,6 +1362,7 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
         if actual != checksum:
             raise ValueError(f"{url} has checksum {actual}, the manifest says {checksum}")
         partial.replace(blob)
+        _write_verified_stat(blob, checksum)
     finally:
         partial.unlink(missing_ok=True)
     return blob
@@ -1426,8 +1557,26 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
         # Leo, 2026-12-06: "bro it's been like 30 minutes ... but still no nightly!"
         items = sorted(artifacts.items())
         started = time.monotonic()
+        worker_download = download
+        if download is curl_download:
+            failed_proxies: set[str] = set()
+            proxy_lock = threading.Lock()
+            release_cache: dict = {}
+            release_lock = threading.Lock()
+
+            def _batch_download(u: str, dest: Path) -> None:
+                curl_download(
+                    u,
+                    dest,
+                    failed_proxies=failed_proxies,
+                    proxy_lock=proxy_lock,
+                    release_cache=release_cache,
+                    release_lock=release_lock,
+                )
+
+            worker_download = _batch_download
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
-            futures = [pool.submit(stored_artifact, url, checksum, store, download) for url, checksum in items]
+            futures = [pool.submit(stored_artifact, url, checksum, store, worker_download) for url, checksum in items]
         report_timing("archive_store", started)
         started = time.monotonic()
         for (url, checksum), future in zip(items, futures):
