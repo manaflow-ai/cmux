@@ -14,7 +14,7 @@
 //   4. when CMUX_BIN names a cmux built from this tree, runs `cmux ext design --listing DIR --json`
 //      on it and prints the verdict.
 //
-// --out (default cmux-tui/crates/cmux-tui/src/cli/ext/cold_model) keeps each run's folder. The Rust
+// --out (default cmux-tui/crates/cmux-tui-customize-cli/src/ext/cold_model) keeps each run's folder. The Rust
 // test cli::ext::publish_tests::cold_model_widgets_pass_the_design_check runs registry review's
 // check on every folder there, so a run that is kept is a run CI checks again. The model sees
 // only the page and the task: nothing else in the prompt names a helper.
@@ -27,7 +27,7 @@ import { pack } from "./pack.ts"
 
 const root = join(import.meta.dir, "../../../..")
 const page = join(root, "skills/cmux-customization/references/extension-design.md")
-const template = join(root, "cmux-tui/crates/cmux-tui/src/cli/ext/templates/widget")
+const template = join(root, "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget")
 const sdk = join(root, "cmux-tui/crates/cmux-extension-sdk/typescript/src/index.ts")
 const SIZES = ["small", "medium"] as const
 /** The clock every scene is drawn at: 2026-11-16 09:41 local time. */
@@ -56,7 +56,7 @@ function args() {
   const argv = process.argv.slice(2)
   const tasks: string[] = []
   let model = "claude-haiku-5-5"
-  let out = join(root, "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model")
+  let out = join(root, "cmux-tui/crates/cmux-tui-customize-cli/src/ext/cold_model")
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === "--model") model = argv[++i]!
