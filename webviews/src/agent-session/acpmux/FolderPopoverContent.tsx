@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
@@ -187,6 +188,24 @@ export function FolderPopoverContent({
   const [searchCollapsed, setSearchCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   // A click on a worktree count holds the menu's height while the pointer stays in it. The menu fits its rows and is pinned at the chip, so opening or closing worktrees would move every row. Leaving or closing refits.
   const [heldHeight, setHeldHeight] = useState<number>();
+  const heldMenuBox = useRef<HTMLElement | null>(null);
+  const hasHeldHeight = heldHeight !== undefined;
+  useEffect(() => {
+    if (!hasHeldHeight) return;
+    const clearHeld = () => {
+      if (heldMenuBox.current) {
+        delete heldMenuBox.current.dataset.holdBound;
+        heldMenuBox.current = null;
+      }
+      setHeldHeight(undefined);
+    };
+    const doc = heldMenuBox.current?.ownerDocument ?? document;
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) clearHeld();
+    }, doc);
+    if (isPageHidden(doc)) clearHeld();
+    return stop;
+  }, [hasHeldHeight]);
   const highlighted = useRef<string | undefined>(undefined);
   const [highlightBy, setHighlightBy] = useState<"keyboard" | "pointer" | "none">("none");
   const trigger = useRef<HTMLButtonElement>(null);
@@ -652,8 +671,9 @@ export function FolderPopoverContent({
                   event.preventDefault();
                   event.stopPropagation();
                   const menuBox = event.currentTarget.closest<HTMLElement>(".acpmux-folder-popover");
-                  if (menuBox) {
+                  if (menuBox && !isPageHidden(menuBox.ownerDocument)) {
                     const nextHeight = Math.round(menuBox.getBoundingClientRect().height);
+                    heldMenuBox.current = menuBox;
                     setHeldHeight((prev) => (prev === undefined ? nextHeight : prev));
                     if (!menuBox.dataset.holdBound) {
                       menuBox.dataset.holdBound = "1";
@@ -661,6 +681,7 @@ export function FolderPopoverContent({
                         "pointerleave",
                         () => {
                           delete menuBox.dataset.holdBound;
+                          if (heldMenuBox.current === menuBox) heldMenuBox.current = null;
                           setHeldHeight(undefined);
                         },
                         { once: true },
