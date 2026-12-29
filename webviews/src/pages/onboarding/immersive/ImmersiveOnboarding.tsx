@@ -1,5 +1,6 @@
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
@@ -361,7 +362,22 @@ function ImmersiveOnboardingPage({
   const [splashIdle, setSplashIdle] = useState(false);
   const [agentsInlineSignIn, setAgentsInlineSignIn] = useState(false);
   const [ctaHop, setCtaHop] = useState(false);
+  const ctaHopRafRef = useRef<number | null>(null);
   const ctaHopTimerRef = useRef<number | null>(null);
+  const ctaHopStopVisRef = useRef<(() => void) | null>(null);
+
+  const cancelCtaHop = useCallback(() => {
+    if (ctaHopRafRef.current !== null) {
+      window.cancelAnimationFrame(ctaHopRafRef.current);
+      ctaHopRafRef.current = null;
+    }
+    if (ctaHopTimerRef.current !== null) {
+      window.clearTimeout(ctaHopTimerRef.current);
+      ctaHopTimerRef.current = null;
+    }
+    ctaHopStopVisRef.current?.();
+    ctaHopStopVisRef.current = null;
+  }, []);
   const lastCtaHopAtRef = useRef(0);
   // Pre-decode installed browser icons & dark-template probe while Permissions is on screen so
   // Stage 5 (Import) lands with zero icon pop-in or vertical layout shift.
@@ -387,23 +403,37 @@ function ImmersiveOnboardingPage({
 
   const overlayIdleShake = useIdleCtaShake(overlayCtaReady, overlayActivityKey);
 
-  useEffect(() => {
-    return () => {
-      if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
-    };
-  }, []);
+  useEffect(() => cancelCtaHop, [cancelCtaHop]);
 
   const triggerOverlayCtaHop = () => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) return;
     const now = performance.now();
     if (now - lastCtaHopAtRef.current < 450) return;
     lastCtaHopAtRef.current = now;
-    if (ctaHopTimerRef.current !== null) window.clearTimeout(ctaHopTimerRef.current);
+    cancelCtaHop();
     setCtaHop(false);
-    window.requestAnimationFrame(() => {
+    if (doc && typeof doc.addEventListener === "function") {
+      ctaHopStopVisRef.current = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          cancelCtaHop();
+          setCtaHop(false);
+        }
+      }, doc);
+    }
+    ctaHopRafRef.current = window.requestAnimationFrame(() => {
+      ctaHopRafRef.current = null;
+      if (isPageHidden(doc)) {
+        cancelCtaHop();
+        setCtaHop(false);
+        return;
+      }
       setCtaHop(true);
       ctaHopTimerRef.current = window.setTimeout(() => {
-        setCtaHop(false);
         ctaHopTimerRef.current = null;
+        ctaHopStopVisRef.current?.();
+        ctaHopStopVisRef.current = null;
+        setCtaHop(false);
       }, 400);
     });
   };

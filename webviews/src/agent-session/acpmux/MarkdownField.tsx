@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { holdFlag } from "./heldFlag";
 import { KeyHint } from "../../ui/KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useUnsettledHeight } from "./conversation/unsettledHeights";
 import { PASTE_FILE_CHARS } from "./pastedText";
 import { escapeDefinitions, insertReplyQuote } from "./quoteReply";
@@ -1391,12 +1392,59 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       let returnKeyDown = false;
       let wholeNow = false;
       // A paste that ends the draft shows the field's whole end, bottom inset too: WebKit's caret reveal stops short, leaving the last line under the bottom fade (markdownField.css). Every paste path ends here.
+      let pastedEndFrame = 0;
+      let stopPastedEndVisibility: (() => void) | undefined;
+      const cancelPastedEnd = () => {
+        if (pastedEndFrame) {
+          cancelAnimationFrame(pastedEndFrame);
+          pastedEndFrame = 0;
+        }
+        stopPastedEndVisibility?.();
+        stopPastedEndVisibility = undefined;
+      };
+      const schedulePastedEnd = () => {
+        cancelPastedEnd();
+        if (disposed) return;
+        const doc = root.ownerDocument;
+        const waitForVisible = () => {
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden) return;
+            stopPastedEndVisibility?.();
+            stopPastedEndVisibility = undefined;
+            const currentView = view.current;
+            if (currentView && Selection.atEnd(currentView.state.doc).to !== currentView.state.selection.to) return;
+            schedulePastedEnd();
+          }, doc);
+        };
+        if (isPageHidden(doc)) {
+          waitForVisible();
+          return;
+        }
+        stopPastedEndVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden) return;
+          if (pastedEndFrame) {
+            cancelAnimationFrame(pastedEndFrame);
+            pastedEndFrame = 0;
+          }
+          waitForVisible();
+        }, doc);
+        pastedEndFrame = requestAnimationFrame(() => {
+          pastedEndFrame = 0;
+          stopPastedEndVisibility?.();
+          stopPastedEndVisibility = undefined;
+          if (disposed) return;
+          if (isPageHidden(doc)) {
+            waitForVisible();
+            return;
+          }
+          const field = root.parentElement;
+          if (field) field.scrollTop = field.scrollHeight;
+        });
+      };
       const showPastedEnd = (state: EditorState) => {
         if (Selection.atEnd(state.doc).to !== state.selection.to) return;
-        requestAnimationFrame(() => {
-          const field = root.parentElement;
-          if (!disposed && field) field.scrollTop = field.scrollHeight;
-        });
+        schedulePastedEnd();
       };
       // A paste read as Markdown (`richPasteMarkdown`) goes in as the blocks typing it would make; an end paragraph joins the text around the caret. False if the editor is not made or the Markdown does not parse: the paste goes in as plain lines.
       const insertMarkdown = (editorView: EditorView, markdown: string) => {
@@ -1994,6 +2042,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         });
       return () => {
         disposed = true;
+        cancelPastedEnd();
         // A quote taken while the editor was being made goes back to the owner, not with the field.
         const unplaced = pendingQuotes.current.splice(0);
         if (unplaced.length) latest.current.onUnplacedQuotes?.(unplaced);
