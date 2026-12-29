@@ -34,8 +34,11 @@ const ITALIC_SUFFIX_RE = /:italic$/;
 /// The valid faces in `raw` (the faces key's value), in a stable order.
 export function resolveChatFontFaces(raw: unknown): ChatFontFace[] {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const record = raw as Record<string, unknown>;
   const faces: ChatFontFace[] = [];
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
     if (typeof value !== "string") continue;
     const match = DATA_URL.exec(value);
     if (!match) continue;
@@ -44,18 +47,24 @@ export function resolveChatFontFaces(raw: unknown): ChatFontFace[] {
     if (!FACE_FAMILY.test(family)) continue;
     faces.push({ family, italic, src: value, format: FORMATS[match[1] as keyof typeof FORMATS] });
   }
-  return faces.sort((a, b) => a.family.localeCompare(b.family) || Number(a.italic) - Number(b.italic));
+  if (faces.length > 1) {
+    faces.sort((a, b) => a.family.localeCompare(b.family) || Number(a.italic) - Number(b.italic));
+  }
+  return faces;
 }
 
 /// The @font-face rules for `faces`.
 export function chatFontFaceCss(faces: readonly ChatFontFace[]): string {
-  return faces
-    .map(
-      (face) =>
-        `@font-face{font-family:"${face.family}";src:url("${face.src}") format("${face.format}");` +
-        `font-weight:1 1000;font-style:${face.italic ? "italic" : "normal"};font-display:block}`,
-    )
-    .join("\n");
+  if (faces.length === 0) return "";
+  let css = "";
+  for (let i = 0; i < faces.length; i += 1) {
+    const face = faces[i]!;
+    if (i > 0) css += "\n";
+    css +=
+      `@font-face{font-family:"${face.family}";src:url("${face.src}") format("${face.format}");` +
+      `font-weight:1 1000;font-style:${face.italic ? "italic" : "normal"};font-display:block}`;
+  }
+  return css;
 }
 
 /// A cheap key of a faces value: its keys, each value's length and ends. A host push brings a new
@@ -84,11 +93,22 @@ export function declaresFirstFamily(raw: unknown, stack: string | null): boolean
 
 export function chatFontFacesKey(raw: unknown): string {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
-  return Object.entries(raw as Record<string, unknown>)
-    .map(([key, value]) =>
-      typeof value === "string" ? `${key}\u0000${value.length}\u0000${value.slice(0, 48)}${value.slice(-48)}` : key,
-    )
-    .join("\u0001");
+  const record = raw as Record<string, unknown>;
+  let out = "";
+  let first = true;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    const entry =
+      typeof value === "string" ? `${key}\u0000${value.length}\u0000${value.slice(0, 48)}${value.slice(-48)}` : key;
+    if (first) {
+      out = entry;
+      first = false;
+    } else {
+      out += `\u0001${entry}`;
+    }
+  }
+  return out;
 }
 
 /// The families the current map declares (lower case), and those of them whose faces have loaded.
@@ -111,7 +131,8 @@ export function applyChatFontFaces(faces: readonly ChatFontFace[], ready: () => 
   appliedCss = css;
   const run = ++generation;
   epoch += 1;
-  declared = new Set(faces.map((face) => face.family.toLowerCase()));
+  declared = new Set<string>();
+  for (let i = 0; i < faces.length; i += 1) declared.add(faces[i]!.family.toLowerCase());
   loaded.clear();
   if (typeof document === "undefined") return true;
   const existing = document.getElementById(CHAT_FONT_FACES_STYLE_ID);
@@ -138,34 +159,46 @@ export function applyChatFontFaces(faces: readonly ChatFontFace[], ready: () => 
   return true;
 }
 
-/// The names in a family stack, unquoted.
-const names = (stack: string): string[] =>
-  stack
-    .split(",")
-    .map((name) => name.trim().replace(EDGE_QUOTE_RE, ""))
-    .filter(Boolean);
-
 /// The names CSS and a canvas read as keywords, never quoted.
 const KEYWORDS =
   /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|fangsong|system-ui|ui-[a-z-]+|-apple-system|BlinkMacSystemFont)$/i;
 
+function visitStackNames(stack: string, onName: (name: string) => void): void {
+  let start = 0;
+  while (start <= stack.length) {
+    const comma = stack.indexOf(",", start);
+    const end = comma < 0 ? stack.length : comma;
+    const raw = stack.slice(start, end).trim();
+    const name = raw.length > 0 ? raw.replace(EDGE_QUOTE_RE, "") : "";
+    if (name) onName(name);
+    if (comma < 0) break;
+    start = comma + 1;
+  }
+}
+
 /// A stack (`Folio Sans, Georgia, serif`) as CSS and a canvas font string read it: every name but a
 /// generic keyword quoted, so a name such as `1942` or `Foo's` cannot invalidate the whole stack.
-export const quoteFamilyStack = (stack: string): string =>
-  names(stack)
-    .map((name) => (KEYWORDS.test(name) ? name : `"${name}"`))
-    .join(", ");
+export function quoteFamilyStack(stack: string): string {
+  let out = "";
+  visitStackNames(stack, (name) => {
+    const formatted = KEYWORDS.test(name) ? name : `"${name}"`;
+    out = out ? `${out}, ${formatted}` : formatted;
+  });
+  return out;
+}
 
 /// `stack` as the estimator's canvas can draw it now: without the pack's families whose faces have
 /// not loaded yet, and once any map was applied, the faces' epoch (a name no canvas has) after them.
 /// Empty when none remains.
 export function measurableStack(stack: string): string {
-  const kept: string[] = [];
-  for (const name of names(stack)) {
+  let out = "";
+  visitStackNames(stack, (name) => {
     const lower = name.toLowerCase();
-    if (!declared.has(lower) || loaded.has(lower)) kept.push(KEYWORDS.test(name) ? name : `"${name}"`);
-  }
-  if (!kept.length) return "";
-  if (epoch) kept.push(`"cmux-pack-${epoch}"`);
-  return kept.join(", ");
+    if (!declared.has(lower) || loaded.has(lower)) {
+      const formatted = KEYWORDS.test(name) ? name : `"${name}"`;
+      out = out ? `${out}, ${formatted}` : formatted;
+    }
+  });
+  if (!out) return "";
+  return epoch ? `${out}, "cmux-pack-${epoch}"` : out;
 }
