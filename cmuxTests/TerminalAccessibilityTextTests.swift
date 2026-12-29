@@ -143,8 +143,8 @@ struct TerminalAccessibilityTextTests {
         return try #require(NSEvent(cgEvent: key))
     }
 
-    @Test("An echo between verification and Cmd+V preserves one retry without exposing the input")
-    func echoAfterUnchangedReadback() throws {
+    @Test("A rendered echo preserves the retry until the client reads the change", arguments: [false, true])
+    func echoAfterUnchangedReadback(confirmEcho: Bool) throws {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         let view = NSView()
@@ -160,7 +160,10 @@ struct TerminalAccessibilityTextTests {
         #expect(text.screenDidChange { screen + "words" })
         #expect(!text.screenDidChange { screen + "more" })
         #expect(completions == 1)
-        #expect(text.takePasteRetry(for: retry)?.committedText == "words")
+        if confirmEcho {
+            #expect(text.value(now: testNow) { screen + "words" } == screen + "words")
+        }
+        #expect(text.takePasteRetry(for: retry)?.committedText == (confirmEcho ? nil : "words"))
         #expect(text.takePasteRetry(for: retry) == nil)
     }
 
