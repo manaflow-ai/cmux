@@ -970,3 +970,72 @@ async fn poll_emits_delta_only_parent_messages_once_and_skips_activity_only_chur
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }
+
+
+#[tokio::test]
+async fn reconcile_expires_silent_running_antigravity_transcript_past_age_out() -> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!(
+        "acpmux-agy-aged-reconcile-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let conv_id = "27da1636-52a4-420e-b8da-617f18f3e06b";
+    let tdir = home.join("brain").join(conv_id).join(".system_generated/logs");
+    std::fs::create_dir_all(&tdir)?;
+    // Transcript ended days ago on a SYSTEM_MESSAGE (e.g. parent hit usage.limit): state is Running
+    // forever unless reconcile enforces AGE_OUT_MS against last_activity_ms.
+    let stale_ts = "2020-01-01T00:00:00Z";
+    std::fs::write(
+        tdir.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 1,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": stale_ts,
+                "content": "Background notification after usage limit"
+            })
+        ),
+    )?;
+
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent"))?;
+    let hub = Hub::new(cfg, store);
+    let session = hub.new_session(NewRequest::default()).await?;
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.harness = "antigravity".into();
+        meta.family = Some("antigravity".into());
+    }
+    let call_id = "call_stale_agy_1";
+    let mut spawn_params = json!({
+        "sessionId": session.id,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call_id,
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": conv_id}
+        }
+    });
+    {
+        let mut tree = session.subagents.lock().unwrap();
+        tree.set_clock(crate::store::now_ms());
+        tree.annotate_live(&mut spawn_params, true);
+    }
+    hub.refresh_work_below(&session);
+    assert_eq!(session.subagents.lock().unwrap().background_running(), 1);
+    assert!(!hub.idle_eligible(&session), "running background subagent holds harness awake");
+
+    // Reconcile against the stale transcript: must expire as aged_out and unblock hibernation.
+    let still_running = hub.reconcile_antigravity_subagents_in(&session, &[home.clone()]);
+    assert!(!still_running, "stale silent transcript must not remain running");
+    assert_eq!(session.subagents.lock().unwrap().background_running(), 0);
+    assert!(hub.idle_eligible(&session), "expired subagent must unblock idle hibernation");
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}

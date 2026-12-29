@@ -141,6 +141,13 @@ pub(super) fn unaccounted<'a>(
             {
                 // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
                 harness.push(p.pid);
+            } else if p.ppid == leader
+                && let Some(leader_who) = &leader_identity
+                && tool_pack_relay(who, leader_who, path)
+            {
+                // A bundled `cmux` tool-pack stub (`cmux-cloud-v2-bridge`) running its cached
+                // tool-pack binary as a child (`cmux_tui_runtime::tool_packs::run_as`).
+                harness.push(p.pid);
             } else if let Some(w) =
                 wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w, path))
             {

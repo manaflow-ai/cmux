@@ -63,7 +63,7 @@ use futures::StreamExt as _;
 /// an agent reading it included. Each such record used to give the harness a full idle period
 /// again, so a chat that was only read, or whose daemon restarted, never slept.
 pub(super) fn bookkeeping(dir: &str, kind: &str, msg: &Value) -> bool {
-    dir == "mux"
+    (dir == "mux"
         && (kind == super::usage_view::RECORD_KIND
             || kind == "host_adopted"
             || (kind == "status" && msg.get("read") == Some(&Value::Bool(true)))
@@ -71,7 +71,15 @@ pub(super) fn bookkeeping(dir: &str, kind: &str, msg: &Value) -> bool {
             // start, its end and a listing's repair of it start no idle period either. One that
             // brings its end to the chat (`notify`) does so as a turn of its own.
             || (kind == "process_update"
-                && msg.pointer("/process/daemonTask") == Some(&Value::Bool(true))))
+                && msg.pointer("/process/daemonTask") == Some(&Value::Bool(true)))
+            // Expiring dead/aged subagents drops the count/work-below mark to zero; that cleanup
+            // must not start a fresh idle period.
+            || (kind == "subagents_running" && msg.get("count") == Some(&json!(0)))
+            || (kind == "subagents_working"
+                && msg.get("since").is_some_and(Value::is_null))))
+        || (dir == "in"
+            && kind == "subagent_state_update"
+            && msg.pointer("/params/update/recovered") == Some(&Value::Bool(true)))
 }
 
 /// How many due harnesses one idle pass ends at once (`stop_idle_children`).
@@ -508,9 +516,23 @@ impl Hub {
         let busy = session.turn_lock.try_lock().is_err()
             || session.spawn_lock.try_lock().is_err()
             || session.harness_use.try_write().is_err();
-        // An unstored conversation Claude stored after all no longer holds it awake.
+        // An unstored conversation Claude stored after all no longer holds it awake, and silent
+        // background subagents whose harness never reported their end (e.g. Antigravity hitting
+        // usage.limit) settle or age out on idle passes instead of keeping the harness up for days.
         if !busy {
             self.confirm_claude_stored(&session).await;
+            let has_bg_subagents = session
+                .subagents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .background_running()
+                > 0;
+            if has_bg_subagents {
+                if session.read_meta(super::stream::is_antigravity_meta) {
+                    let _ = self.reconcile_antigravity_subagents(&session).await;
+                }
+                self.finish_sweep_aged_subagents(&session, false);
+            }
         }
         // A recap the person will want is asked before the process goes (`away_recap.rs`), and
         // an armed cache compaction runs now, into this live harness, while its cache is warm:

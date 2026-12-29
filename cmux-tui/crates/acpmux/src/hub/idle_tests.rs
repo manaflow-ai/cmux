@@ -445,3 +445,22 @@ async fn a_prompt_to_a_moved_chat_answers_moved_at_once_even_while_it_is_busy() 
     drop(_busy);
     hub.shutdown_all().await;
 }
+
+
+#[test]
+fn bookkeeping_treats_recovered_subagent_expiry_as_non_activity() {
+    assert!(bookkeeping(
+        "in",
+        "subagent_state_update",
+        &json!({"params": {"update": {"state": "disconnected", "recovered": true}}}),
+    ));
+    assert!(!bookkeeping(
+        "in",
+        "subagent_state_update",
+        &json!({"params": {"update": {"state": "completed"}}}),
+    ));
+    assert!(bookkeeping("mux", "subagents_running", &json!({"count": 0})));
+    assert!(!bookkeeping("mux", "subagents_running", &json!({"count": 2})));
+    assert!(bookkeeping("mux", "subagents_working", &json!({"since": null})));
+    assert!(!bookkeeping("mux", "subagents_working", &json!({"since": 12345})));
+}
