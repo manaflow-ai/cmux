@@ -2,6 +2,7 @@
 // header, transcript, side panels, asks, composer slot and dialogs), moved out of App.tsx as it was.
 // A plain render function AcpmuxPane calls inline for its `pane`, so React sees the same element
 // tree (no component boundary of its own); every hook stays in AcpmuxPane, and this holds no state.
+import { isPageHidden } from "../../../ui/visibleInterval";
 import type { HatPillPlace } from "../hatPillPlace.experiment";
 import type React from "react";
 import type { createCloudPlanSubscribe } from "../cloudPlanSubscribe";
@@ -891,6 +892,7 @@ export function drawPaneBody({
               // this Mac's acpmux and never from New Tab: there the card offers no Open Chat.
               openSession: (sessionId) => {
                 if (sessionId === snapshot.sessionId) {
+                  if (isPageHidden(document)) return;
                   const failures = document.querySelectorAll(".cv-turn-error__cause");
                   failures[failures.length - 1]?.scrollIntoView({ block: "nearest" });
                   return;

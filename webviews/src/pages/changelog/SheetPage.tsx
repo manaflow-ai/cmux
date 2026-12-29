@@ -32,6 +32,7 @@
 // section, unfolds the area that hides it, and marks it for a moment (useFocusScroll).
 // A curated change whose highlight carries a before/after pair shows it under its line
 // (MediaCompare.tsx); the sheet shows no other pictures.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
@@ -491,6 +492,7 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
   const main = useRef<HTMLElement>(null);
   const handled = useRef<string>(undefined);
   const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const [, setVisibleTick] = useState(0);
   const key = focus ? `${focus.area ?? ""}\n${focus.entry ?? ""}\n${focus.n ?? ""}` : undefined;
   useEffect(() => {
     const root = main.current;
@@ -506,6 +508,19 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
     // The days are drawn a render after the list mounts, the focused change's day a render after it
     // is found: until then the focus waits (a change no day lists falls back to its area's section).
     if (!row && (listed || !pinned.every((index) => root.querySelector(`.cls-day[data-index="${index}"]`)))) return;
+    if (isPageHidden(root.ownerDocument)) {
+      const stop = onPageVisibilityChange((hidden) => {
+        if (!hidden) {
+          stop();
+          setVisibleTick((tick) => tick + 1);
+        }
+      }, root.ownerDocument);
+      if (!isPageHidden(root.ownerDocument)) {
+        stop();
+        setVisibleTick((tick) => tick + 1);
+      }
+      return stop;
+    }
     handled.current = key;
     if (!target) return;
     target.scrollIntoView?.({ block: row ? "center" : "start", behavior: lessMotion() ? "auto" : "smooth" });
