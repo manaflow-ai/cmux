@@ -14,7 +14,7 @@ pub(crate) fn key(fd: RawFd) -> Option<String> {
     const SOL_LOCAL: libc::c_int = 0;
     const LOCAL_PEERTOKEN: libc::c_int = 0x006;
     let mut token = [0_u32; 8];
-    let mut length = size_of_val(&token) as libc::socklen_t;
+    let mut length = libc::socklen_t::try_from(size_of_val(&token)).ok()?;
     // SAFETY: the out-buffer is valid for `length` bytes.
     let result = unsafe {
         libc::getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, token.as_mut_ptr().cast(), &raw mut length)
