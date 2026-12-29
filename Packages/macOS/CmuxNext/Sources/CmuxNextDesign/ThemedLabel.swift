@@ -33,6 +33,29 @@ public enum ThemeInk: Sendable {
 /// the color is read inside `performWithTheme` whenever the label joins a
 /// window, shows or the theme changes, so it is never frozen at creation.
 public final class ThemedLabel: ChromeLabel {
+    struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private var appliedColorKey: ColorKey?
+    private var applyingThemeColor = false
+    var onApplyTextColor: (@MainActor () -> Void)?
+
     /// A style color read in the label's scope; nil draws `ink`.
     public var themeColor: (() -> NSColor)? {
         didSet { applyThemeColor() }
@@ -40,7 +63,11 @@ public final class ThemedLabel: ChromeLabel {
 
     /// One of the theme's text colors, when `themeColor` is nil.
     public var ink: ThemeInk = .primary {
-        didSet { applyThemeColor() }
+        didSet { if ink != oldValue { applyThemeColor() } }
+    }
+
+    override public var textColor: NSColor? {
+        didSet { if !applyingThemeColor { appliedColorKey = nil } }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -61,12 +88,25 @@ public final class ThemedLabel: ChromeLabel {
     }
 
     private func applyThemeColor() {
-        performWithTheme { textColor = themeColor?() ?? ink.color }
+        performWithTheme {
+            let color = themeColor?() ?? ink.color
+            let key = ColorKey(color, appearance: effectiveAppearance)
+            if let key, appliedColorKey == key { return }
+            applyingThemeColor = true
+            textColor = color
+            applyingThemeColor = false
+            appliedColorKey = key
+            onApplyTextColor?()
+        }
     }
 }
 
 /// An image view whose tint follows its theme scope, like `ThemedLabel`.
 public final class ThemedImageView: NSImageView {
+    private var appliedTintKey: ThemedLabel.ColorKey?
+    private var applyingThemeTint = false
+    var onApplyTintColor: (@MainActor () -> Void)?
+
     /// A style color read in the view's scope; nil tints with `ink`.
     public var themeTint: (() -> NSColor)? {
         didSet { applyThemeTint() }
@@ -74,7 +114,11 @@ public final class ThemedImageView: NSImageView {
 
     /// One of the theme's text colors, when `themeTint` is nil.
     public var ink: ThemeInk? {
-        didSet { applyThemeTint() }
+        didSet { if ink != oldValue { applyThemeTint() } }
+    }
+
+    override public var contentTintColor: NSColor? {
+        didSet { if !applyingThemeTint { appliedTintKey = nil } }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -95,6 +139,15 @@ public final class ThemedImageView: NSImageView {
 
     private func applyThemeTint() {
         guard themeTint != nil || ink != nil else { return }
-        performWithTheme { contentTintColor = themeTint?() ?? ink?.color }
+        performWithTheme {
+            let color = themeTint?() ?? ink?.color
+            let key = color.flatMap { ThemedLabel.ColorKey($0, appearance: effectiveAppearance) }
+            if let key, appliedTintKey == key { return }
+            applyingThemeTint = true
+            contentTintColor = color
+            applyingThemeTint = false
+            appliedTintKey = key
+            onApplyTintColor?()
+        }
     }
 }

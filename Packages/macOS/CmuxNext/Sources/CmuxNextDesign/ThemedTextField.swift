@@ -11,17 +11,45 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
     public var fill: @MainActor () -> NSColor = { Palette.windowBackground }
     /// The text's ink, resolved in the field's scope: an inline rename takes the ink of the label it
     /// edits in place, so the text keeps its color as editing starts.
+    struct ThemeColorKey: Equatable {
+        struct ChannelKey: Equatable {
+            let red, green, blue, alpha: CGFloat
+            init?(_ color: NSColor, appearance: NSAppearance) {
+                var resolved: NSColor?
+                appearance.performAsCurrentDrawingAppearance {
+                    resolved = color.usingColorSpace(.extendedSRGB)
+                }
+                guard let resolved else { return nil }
+                red = resolved.redComponent
+                green = resolved.greenComponent
+                blue = resolved.blueComponent
+                alpha = resolved.alphaComponent
+            }
+        }
+
+        let fill: ChannelKey
+        let ink: ChannelKey
+        let secondary: ChannelKey
+        let caret: ChannelKey
+        let selection: ChannelKey
+        let placeholder: String?
+        let font: NSFont
+        let editorID: ObjectIdentifier?
+    }
+
     public var ink: @MainActor () -> NSColor = { Palette.textPrimary }
     private var placeholderText: String?
     /// AppKit's own placeholder bookkeeping while the themed one is set is not the caller's.
     private var applyingColors = false
+    private var appliedColorKey: ThemeColorKey?
+    var onApplyThemeColors: (@MainActor () -> Void)?
     /// Called with true when the field takes the keyboard and false when its edit ends, for a
     /// container that shows focus (`ThemedFieldBox`).
     public var onEditingChange: ((Bool) -> Void)?
 
     /// The placeholder carries its own font: it follows the field's.
     public override var font: NSFont? {
-        didSet { applyThemeColors() }
+        didSet { if font != oldValue { applyThemeColors() } }
     }
 
     /// Every themed field uses ``MenuEditingTextFieldCell``: in a menu item (an app scene's `TextField`
@@ -47,7 +75,7 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
     public override var placeholderString: String? {
         get { placeholderText }
         set {
-            guard !applyingColors else { return }
+            guard !applyingColors, newValue != placeholderText else { return }
             placeholderText = newValue
             applyThemeColors()
         }
@@ -81,7 +109,15 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         guard !applyingColors else { return }
         applyingColors = true
         defer { applyingColors = false }
-        performWithTheme { applyThemedFieldColors(fill: fill(), placeholder: placeholderText, ink: ink()) }
+        performWithTheme {
+            let nextFill = fill()
+            let nextInk = ink()
+            let key = makeThemeColorKey(fill: nextFill, ink: nextInk, placeholder: placeholderText)
+            if let key, appliedColorKey == key { return }
+            applyThemedFieldColors(fill: nextFill, placeholder: placeholderText, ink: nextInk)
+            appliedColorKey = key
+            onApplyThemeColors?()
+        }
     }
 }
 
@@ -93,13 +129,15 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
     private var placeholderText: String?
     /// AppKit's own placeholder bookkeeping while the themed one is set is not the caller's.
     private var applyingColors = false
+    private var appliedColorKey: ThemedTextField.ThemeColorKey?
+    var onApplyThemeColors: (@MainActor () -> Void)?
     /// Called with true when the field takes the keyboard and false when its edit ends, for a
     /// container that shows focus (`ThemedFieldBox`).
     public var onEditingChange: ((Bool) -> Void)?
 
     /// The placeholder carries its own font: it follows the field's.
     public override var font: NSFont? {
-        didSet { applyThemeColors() }
+        didSet { if font != oldValue { applyThemeColors() } }
     }
 
     public override init(frame frameRect: NSRect) {
@@ -117,7 +155,7 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
     public override var placeholderString: String? {
         get { placeholderText }
         set {
-            guard !applyingColors else { return }
+            guard !applyingColors, newValue != placeholderText else { return }
             placeholderText = newValue
             applyThemeColors()
         }
@@ -151,7 +189,14 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
         guard !applyingColors else { return }
         applyingColors = true
         defer { applyingColors = false }
-        performWithTheme { applyThemedFieldColors(fill: fill(), placeholder: placeholderText) }
+        performWithTheme {
+            let nextFill = fill()
+            let key = makeThemeColorKey(fill: nextFill, ink: Palette.textPrimary, placeholder: placeholderText)
+            if let key, appliedColorKey == key { return }
+            applyThemedFieldColors(fill: nextFill, placeholder: placeholderText)
+            appliedColorKey = key
+            onApplyThemeColors?()
+        }
     }
 }
 
@@ -190,6 +235,21 @@ extension NSTextField {
         }
         cell.placeholderAttributedString = placeholder
         needsDisplay = true
+    }
+
+    func makeThemeColorKey(fill: NSColor, ink: NSColor, placeholder: String?) -> ThemedTextField.ThemeColorKey? {
+        let appearance = effectiveAppearance
+        guard let fillKey = ThemedTextField.ThemeColorKey.ChannelKey(fill, appearance: appearance),
+              let inkKey = ThemedTextField.ThemeColorKey.ChannelKey(ink, appearance: appearance),
+              let secondaryKey = ThemedTextField.ThemeColorKey.ChannelKey(Palette.textSecondary, appearance: appearance),
+              let caretKey = ThemedTextField.ThemeColorKey.ChannelKey(Palette.caret, appearance: appearance),
+              let selectionKey = ThemedTextField.ThemeColorKey.ChannelKey(Palette.textSelection, appearance: appearance) else {
+            return nil
+        }
+        return ThemedTextField.ThemeColorKey(
+            fill: fillKey, ink: inkKey, secondary: secondaryKey, caret: caretKey, selection: selectionKey,
+            placeholder: placeholder, font: font ?? Typography.body, editorID: currentEditor().map(ObjectIdentifier.init)
+        )
     }
 
     /// Text, placeholder, fill and the active field editor's caret and selection in the active
