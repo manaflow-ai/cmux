@@ -89,7 +89,10 @@ public final class PaneZoomIndicatorView: NSView {
     @discardableResult
     public func place(in content: NSRect, top: CGFloat, elsewhere: Bool = false) -> CGFloat {
         let hidden = elsewhere || model?.zoomsSelected != true
-        if isHidden != hidden { isHidden = hidden }
+        if isHidden != hidden {
+            isHidden = hidden
+            if !hidden { needsLayout = true }
+        }
         guard !hidden else { return 0 }
         if surface == nil {
             let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonCornerRadius + Self.padding, tone: .neutralGlass(.transient))
@@ -125,7 +128,7 @@ public final class PaneZoomIndicatorView: NSView {
         performWithTheme {
             let color = Palette.litGlyph
             let key = ColorKey(color).map { AppliedTintKey(litGlyph: $0, scale: scale) }
-            if let key, appliedTintKey == key { return }
+            if let key, appliedTintKey == key, button.contentTintColor.flatMap(ColorKey.init) == key.litGlyph { return }
             button.contentTintColor = color
             appliedTintKey = key
             onApplyTint?()
@@ -148,18 +151,18 @@ public final class PaneZoomIndicatorView: NSView {
             if moved { onLayoutFrames?() }
         }
         let radius = Metrics.buttonCornerRadius
-        if button.layer?.cornerRadius != radius { button.layer?.cornerRadius = Metrics.buttonCornerRadius }
+        if button.layer?.cornerRadius != radius { button.layer?.cornerRadius = radius }
         applyTint()
     }
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        applyTint()
+        needsLayout = true
     }
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyTint()
+        needsLayout = true
     }
 
     /// The layout that shows the pane has it zoomed, or has it not (`PaneContentChrome.setPaneShownZoomed`): the

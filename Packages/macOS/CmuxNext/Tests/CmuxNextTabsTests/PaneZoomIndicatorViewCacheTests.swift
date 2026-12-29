@@ -42,5 +42,18 @@ import Testing
         #expect(tintApplies == afterFirstTint + 1)
         indicator.applyTint()
         #expect(tintApplies == afterFirstTint + 1)
+
+        // TitlebarBandButton.applyInk() clobbering contentTintColor on unhide/appearance change
+        // must NOT be masked by appliedTintKey; layout restores Palette.litGlyph.
+        indicator.button.viewDidUnhide()
+        indicator.needsLayout = true
+        indicator.layoutSubtreeIfNeeded()
+        #expect(tintApplies == afterFirstTint + 2)
+        indicator.button.viewDidChangeEffectiveAppearance()
+        indicator.viewDidChangeEffectiveAppearance()
+        indicator.layoutSubtreeIfNeeded()
+        #expect(tintApplies == afterFirstTint + 3)
+        let expectedTint = indicator.performWithTheme { ColorKey(Palette.litGlyph) }
+        #expect(indicator.button.contentTintColor.flatMap(ColorKey.init) == expectedTint)
     }
 }

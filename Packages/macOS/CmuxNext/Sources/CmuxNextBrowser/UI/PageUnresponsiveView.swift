@@ -119,10 +119,10 @@ final class PageUnresponsiveView: NSView {
             if let key, appliedColorKey == key { return }
             titleLabel.textColor = primary
             messageLabel.textColor = secondary
-            glass?.applyTheme()
             appliedColorKey = key
             onApplyColors?()
         }
+        glass?.applyTheme()
     }
 
     @objc private func waitForPage() { onWait?() }

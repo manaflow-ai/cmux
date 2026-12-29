@@ -161,7 +161,7 @@ public final class CmuxDialogFieldBox: NSView {
                 : (contrast ? 0.45 : (isDark ? 0.10 : 0.11))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = CmuxDialogMetrics.buttonCornerRadius }
+            if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
             layer?.backgroundColor = ink.withAlphaComponent(fillAlpha).cgColor
             layer?.borderColor = ink.withAlphaComponent(borderAlpha).cgColor
             layer?.borderWidth = borderWidth
