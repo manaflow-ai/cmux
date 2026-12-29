@@ -12,6 +12,11 @@ import QuartzCore
 /// thread backdrop does): system materials and Liquid Glass lay their own tint over the card and blur far more (clear
 /// glass read as sigma 10 pt). Without those classes the rows only fade.
 final class PaletteFieldBlurView: NSView {
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let rendersTopDown: Bool
+    }
+
     /// The list's top mask, points down from the card's top to the rows' alpha there (Raycast, fitted per 4 pt band):
     /// 3 to 13 % under the field, then a straight ramp from 14 % at 48 pt to whole at 97 pt.
     static let rowFade: [CGPoint] = [
@@ -23,6 +28,7 @@ final class PaletteFieldBlurView: NSView {
     /// Blur sigma in points down from the card's top (Raycast): whole to 20 pt, a quarter at 50 pt, none at 60 pt.
     static let blurSigma: CGFloat = 2
     static let blurStops: [CGPoint] = [CGPoint(x: 0, y: 1), CGPoint(x: 20, y: 1), CGPoint(x: 50, y: 0.25), CGPoint(x: 60, y: 0)]
+    private static let blurStopColors: [CGColor] = blurStops.map { NSColor.black.withAlphaComponent($0.y).cgColor }
     /// How far down the blur reaches, in points.
     static var reach: CGFloat { blurStops.last?.x ?? 0 }
     /// CAFilter's radius per point of sigma (the Messages lab measured radius 10 as sigma 9.5 pt).
@@ -32,6 +38,8 @@ final class PaletteFieldBlurView: NSView {
     /// The blur's strength down the view (``blurStops``), on this view's layer: the blurred backdrop crossfades into
     /// the sharp rows, which reads as a blur that narrows.
     private let mask = CAGradientLayer()
+    private var appliedLayoutKey: LayoutKey?
+    var layoutApplyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -40,24 +48,30 @@ final class PaletteFieldBlurView: NSView {
         setAccessibilityElement(false)
         if let backdrop { layer?.addSublayer(backdrop) }
         layer?.masksToBounds = true
-        mask.colors = Self.blurStops.map { NSColor.black.withAlphaComponent($0.y).cgColor }
+        mask.colors = Self.blurStopColors
         layer?.mask = mask
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func layout() {
         super.layout()
         guard let layer else { return }
+        let rendersTopDown = ScrollEdgeFadeView.rendersTopDown(layer)
+        let key = LayoutKey(bounds: layer.bounds, rendersTopDown: rendersTopDown)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         Motion.overlays.transaction(nil) {
             backdrop?.frame = layer.bounds
             mask.frame = layer.bounds
             mask.locations = Self.blurStops.map { NSNumber(value: Double($0.x / max(layer.bounds.height, 1))) }
             // Gradient location 0 is the field's top on screen.
-            let top: CGFloat = ScrollEdgeFadeView.rendersTopDown(layer) ? 0 : 1
+            let top: CGFloat = rendersTopDown ? 0 : 1
             mask.startPoint = CGPoint(x: 0.5, y: top)
             mask.endPoint = CGPoint(x: 0.5, y: 1 - top)
         }
