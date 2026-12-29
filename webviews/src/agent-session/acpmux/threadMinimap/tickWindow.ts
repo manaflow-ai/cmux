@@ -18,6 +18,146 @@ export function tickOverscan(rows: number): number {
   return Math.max(TICK_OVERSCAN, Math.ceil(rows / 4));
 }
 
+function pushMergedRange(merged: Array<[number, number]>, start: number, stop: number): void {
+  const len = merged.length;
+  if (len > 0 && start <= merged[len - 1]![1]) {
+    if (stop > merged[len - 1]![1]) merged[len - 1]![1] = stop;
+  } else if (stop > start) {
+    merged.push([start, stop]);
+  }
+}
+
+function mergeExtraKeep(
+  first: number,
+  end: number,
+  count: number,
+  last: number,
+  keep: ReadonlyArray<number | undefined>,
+  startIndex: number,
+  firstExtra: number,
+): Array<[number, number]> {
+  let e0 = firstExtra;
+  let e1 = -1;
+  let e2 = -1;
+  let extraCount = 1;
+  let extra: number[] | undefined;
+  for (let i = startIndex + 1; i < keep.length; i += 1) {
+    const index = keep[i];
+    if (index !== undefined && index >= 0 && index < count && (index < first || index >= last)) {
+      if (extraCount === 1) {
+        e1 = index;
+        extraCount = 2;
+      } else if (extraCount === 2) {
+        e2 = index;
+        extraCount = 3;
+      } else {
+        if (extra === undefined) extra = [e0, e1, e2, index];
+        else extra.push(index);
+        extraCount += 1;
+      }
+    }
+  }
+  if (extraCount === 1) {
+    if (end <= first) return [[e0, e0 + 1]];
+    if (e0 < first) {
+      return e0 + 1 >= first
+        ? [[e0, Math.max(end, e0 + 1)]]
+        : [
+            [e0, e0 + 1],
+            [first, end],
+          ];
+    }
+    return e0 <= end
+      ? [[first, Math.max(end, e0 + 1)]]
+      : [
+          [first, end],
+          [e0, e0 + 1],
+        ];
+  }
+  if (extraCount === 2) {
+    if (e0 > e1) {
+      const t = e0;
+      e0 = e1;
+      e1 = t;
+    }
+    const merged: Array<[number, number]> = [];
+    let baseInserted = end <= first;
+    if (!baseInserted && first <= e0) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, e0, e0 + 1);
+    if (!baseInserted && first <= e1) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, e1, e1 + 1);
+    if (!baseInserted) pushMergedRange(merged, first, end);
+    return merged;
+  }
+  if (extraCount === 3) {
+    if (e0 > e1) {
+      const t = e0;
+      e0 = e1;
+      e1 = t;
+    }
+    if (e1 > e2) {
+      const t = e1;
+      e1 = e2;
+      e2 = t;
+    }
+    if (e0 > e1) {
+      const t = e0;
+      e0 = e1;
+      e1 = t;
+    }
+    const merged: Array<[number, number]> = [];
+    let baseInserted = end <= first;
+    if (!baseInserted && first <= e0) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, e0, e0 + 1);
+    if (!baseInserted && first <= e1) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, e1, e1 + 1);
+    if (!baseInserted && first <= e2) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, e2, e2 + 1);
+    if (!baseInserted) pushMergedRange(merged, first, end);
+    return merged;
+  }
+  if (extra!.length <= 16) {
+    for (let i = 1; i < extra!.length; i += 1) {
+      const value = extra![i]!;
+      let j = i - 1;
+      while (j >= 0 && extra![j]! > value) {
+        extra![j + 1] = extra![j]!;
+        j -= 1;
+      }
+      extra![j + 1] = value;
+    }
+  } else {
+    extra!.sort((a, b) => a - b);
+  }
+  const merged: Array<[number, number]> = [];
+  let baseInserted = end <= first;
+  for (let i = 0; i < extra!.length; i += 1) {
+    const idx = extra![i]!;
+    if (!baseInserted && first <= idx) {
+      pushMergedRange(merged, first, end);
+      baseInserted = true;
+    }
+    pushMergedRange(merged, idx, idx + 1);
+  }
+  if (!baseInserted) pushMergedRange(merged, first, end);
+  return merged;
+}
+
 /// Half-open ranges of row indexes to draw, sorted and disjoint: the rows the list's view shows
 /// (`listTop`, `height` in px) with tickOverscan past each edge, plus each of `keep` (the focused,
 /// hovered and described rows, which must stay mounted for focus and aria). The window's ends snap
@@ -33,22 +173,18 @@ export function tickRanges(
   if (count <= 0) return [];
   // An offset past the list's end (it had more rows: another chat, before its scroll catches up)
   // reads as the end, so the rows draw.
-  const top = Math.max(0, Math.min(listTop, count * pitch - Math.max(0, height)));
   const view = Math.max(0, height);
+  const top = Math.max(0, Math.min(listTop, count * pitch - view));
   const overscan = tickOverscan(Math.ceil(view / pitch));
   const step = Math.max(1, Math.ceil(overscan / 2));
   const first = Math.max(0, Math.floor((Math.floor(top / pitch) - overscan) / step) * step);
   const last = Math.min(count, Math.ceil((Math.ceil((top + view) / pitch) + overscan) / step) * step);
-  const ranges: Array<[number, number]> = [[first, Math.max(first, last)]];
-  for (const index of keep)
-    if (index !== undefined && index >= 0 && index < count && (index < first || index >= last))
-      ranges.push([index, index + 1]);
-  ranges.sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous && range[0] <= previous[1]) previous[1] = Math.max(previous[1], range[1]);
-    else if (range[1] > range[0]) merged.push([range[0], range[1]]);
+  const end = Math.max(first, last);
+  for (let i = 0; i < keep.length; i += 1) {
+    const index = keep[i];
+    if (index !== undefined && index >= 0 && index < count && (index < first || index >= last)) {
+      return mergeExtraKeep(first, end, count, last, keep, i, index);
+    }
   }
-  return merged;
+  return end > first ? [[first, end]] : [];
 }
