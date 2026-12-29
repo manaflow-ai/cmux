@@ -451,5 +451,281 @@ def _run_parallel_main() -> None:
     _sys.stderr.write(f"OK{suffix}\n")
 
 
+class _FakePrismdStaticChecksServer:
+    """Threaded AF_UNIX HTTP server speaking /v1/ac/has and /v1/ac/<scope>/<digest>."""
+
+    def __init__(self, sock_path: str) -> None:
+        import http.server
+        import json as _json
+        import socketserver
+
+        self.sock_path = sock_path
+        self.store: dict[str, bytes] = {}
+        self.has_calls: list[list[str]] = []
+        self.put_calls: list[tuple[str, str | None]] = []
+        parent = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):  # noqa: ARG002
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = _json.loads(self.rfile.read(length).decode("utf-8"))
+                keys = body.get("keys", [])
+                parent.has_calls.append(list(keys))
+                present = [k for k in keys if k in parent.store]
+                out = _json.dumps({"present": present}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                prefix = "/v1/ac/"
+                key = self.path[len(prefix):] if self.path.startswith(prefix) else self.path
+                val = parent.store.get(key)
+                if val is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(val)))
+                self.end_headers()
+                self.wfile.write(val)
+
+            def do_PUT(self):
+                prefix = "/v1/ac/"
+                key = self.path[len(prefix):] if self.path.startswith(prefix) else self.path
+                length = int(self.headers.get("Content-Length", "0"))
+                parent.store[key] = self.rfile.read(length)
+                parent.put_calls.append((key, self.headers.get("X-Prism-TTL-Seconds")))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        class _UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self._srv = _UnixHTTPServer(sock_path, _Handler)
+        self._thread = threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
+        self._thread.join(timeout=2)
+
+
+class StaticChecksHeadPrismCacheTests(unittest.TestCase):
+    def _make_two_dir_repo(self, root: Path) -> None:
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "tests").mkdir()
+        (root / "x").mkdir()
+        (root / "y").mkdir()
+        git(root, "init", "-q")
+        (root / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+        (root / "x/a.txt").write_text("alpha-v1\n", encoding="utf-8")
+        (root / "y/b.txt").write_text("beta-v1\n", encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "base")
+        git(root, "commit", "-q", "--allow-empty", "-m", "head")
+
+    def test_head_guards_cold_warm_cross_commit_and_history_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-head-") as td:
+            root = Path(td) / "repo"
+            self._make_two_dir_repo(root)
+            counter = Path(td) / "runs.log"
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\ny/b.txt\n", encoding="utf-8")
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+
+            def _py_guard(tag: str) -> list[str]:
+                code = (
+                    f"open({str(counter)!r}, 'a').write('{tag}' + chr(10)); "
+                    f"print('ok-{tag}')"
+                )
+                return ["python3", "-c", code]
+
+            guards = [
+                ("alpha guard", _py_guard("alpha"), ("x/",)),
+                ("beta guard", _py_guard("beta"), ("y/",)),
+                (mod.COPY_GUARD, _py_guard("copy"), ("x/",)),
+            ]
+            env_patch = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                # 1. Cold run: all 3 execute; only alpha & beta stored under static-checks-head (COPY_GUARD fails closed).
+                out1 = io.StringIO()
+                with contextlib.redirect_stdout(out1):
+                    rc1 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc1, 0, out1.getvalue())
+                self.assertEqual(sorted(counter.read_text().splitlines()), ["alpha", "beta", "copy"])
+                head_puts = [(k, ttl) for k, ttl in srv.put_calls if k.startswith("static-checks-head/")]
+                self.assertEqual(len(head_puts), 2)
+                self.assertTrue(all(ttl == "604800" for _, ttl in head_puts))
+                self.assertTrue(any(
+                    all(k.startswith("static-checks-head/") for k in batch) and len(batch) == 2
+                    for batch in srv.has_calls
+                ))
+                self.assertNotIn("cached (prismd)", out1.getvalue())
+
+                # 2. Warm run: alpha & beta hit cache (0 re-runs), COPY_GUARD still runs live.
+                counter.write_text("")
+                out2 = io.StringIO()
+                with contextlib.redirect_stdout(out2):
+                    rc2 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc2, 0, out2.getvalue())
+                self.assertEqual(counter.read_text().splitlines(), ["copy"])
+                self.assertIn("static checks: 2/3 merge guard(s) cached (prismd)", out2.getvalue())
+
+            # 3. All-green cached fast path: 0 executions AND 0 base exports!
+            pure_guards = guards[:2]
+            counter.write_text("")
+            with mock.patch.object(mod, "GUARDS", pure_guards), \
+                    mock.patch.object(mod, "export", side_effect=AssertionError("must not export")), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out3 = io.StringIO()
+                with contextlib.redirect_stdout(out3):
+                    rc3 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc3, 0, out3.getvalue())
+                self.assertEqual(counter.read_text().splitlines(), [])
+                self.assertIn("static checks: 2/2 merge guard(s) cached (prismd)", out3.getvalue())
+
+            # 4. Cross-commit edit to y/b.txt: alpha STAYS cached, only beta re-runs!
+            (root / "y/b.txt").write_text("beta-v2\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "edit y only")
+            counter.write_text("")
+            with mock.patch.object(mod, "GUARDS", pure_guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out4 = io.StringIO()
+                with contextlib.redirect_stdout(out4):
+                    rc4 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc4, 0, out4.getvalue())
+                self.assertEqual(counter.read_text().splitlines(), ["beta"])
+                self.assertIn("static checks: 1/2 merge guard(s) cached (prismd)", out4.getvalue())
+
+    def test_head_red_base_debt_cached_and_skips_both_runs_and_export(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-debt-") as td:
+            root = Path(td) / "repo"
+            self._make_two_dir_repo(root)
+            counter = Path(td) / "runs.log"
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\n", encoding="utf-8")
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+
+            code = (
+                f"import sys; open({str(counter)!r}, 'a').write('ran' + chr(10)); "
+                "print('{root}/x/a.txt:1: pre-existing debt'); sys.exit(1)"
+            )
+            guards = [("debt guard", ["python3", "-c", code], ("x/",))]
+            env_patch = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out1 = io.StringIO()
+                with contextlib.redirect_stdout(out1):
+                    rc1 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc1, 0, out1.getvalue())
+                self.assertIn("fail (base debt)", out1.getvalue())
+
+                # Second run: both HEAD and BASE hit prismd -> 0 guard runs, 0 exports, identical base-debt verdict!
+                counter.write_text("")
+                out2 = io.StringIO()
+                with mock.patch.object(mod, "export", side_effect=AssertionError("must not export")), \
+                        contextlib.redirect_stdout(out2):
+                    rc2 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc2, 0, out2.getvalue())
+                self.assertEqual(counter.read_text().splitlines(), [])
+                self.assertIn("static checks: 1/1 merge guard(s) cached (prismd)", out2.getvalue())
+                self.assertIn("fail (base debt)", out2.getvalue())
+
+    def test_head_cache_opt_outs_rule0_and_dirty_tree_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-opt-") as td:
+            root = Path(td) / "repo"
+            self._make_two_dir_repo(root)
+            counter = Path(td) / "runs.log"
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\n", encoding="utf-8")
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+
+            guards = [
+                ("alpha guard", ["python3", "-c", f"open({str(counter)!r}, 'a').write('ran' + chr(10)); print('ok')"], ("x/",)),
+            ]
+            base_env = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            # Seed cache first.
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertTrue(any(k.startswith("static-checks-head/") for k in srv.store))
+
+            # Rule #0: PRISM_DAEMON_SOCKET="" must return None even if CMUX_PRISMD_SOCKET is set.
+            self.assertIsNone(mod._resolve_prismd_socket({"PRISM_DAEMON_SOCKET": "", "CMUX_PRISMD_SOCKET": srv.sock_path}))
+
+            opt_outs = [
+                ({}, ["--no-prism-cache"]),
+                ({"CMUX_PRISMD_DISABLE": "1"}, []),
+                ({"PRISM_DAEMON_SOCKET": ""}, []),
+                ({"CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "1"}, []),
+                ({"CMUX_NEW_RED_ONLY_RECHECK_PATHS": "x/a.txt"}, []),
+            ]
+            for extra_env, extra_args in opt_outs:
+                counter.write_text("")
+                has_before = len(srv.has_calls)
+                out = io.StringIO()
+                with mock.patch.object(mod, "GUARDS", guards), \
+                        mock.patch.dict(os.environ, {**base_env, **extra_env}, clear=False), \
+                        contextlib.redirect_stdout(out):
+                    rc = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed), *extra_args])
+                self.assertEqual(rc, 0, out.getvalue())
+                self.assertEqual(counter.read_text().splitlines(), ["ran"])
+                self.assertEqual(len(srv.has_calls), has_before)
+                self.assertNotIn("cached (prismd)", out.getvalue())
+
+            # Dirty working tree fails closed for HEAD cache.
+            (root / "x/a.txt").write_text("alpha-dirty\n", encoding="utf-8")
+            counter.write_text("")
+            out_d = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_d):
+                rc_d = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+            self.assertEqual(rc_d, 0, out_d.getvalue())
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+            self.assertNotIn("cached (prismd)", out_d.getvalue())
+
+
 if __name__ == "__main__":
     _run_parallel_main()
