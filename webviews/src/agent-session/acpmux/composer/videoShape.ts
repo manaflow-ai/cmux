@@ -13,6 +13,8 @@
 /// thumbnail goes (imageWork.ts thumbRatio, 4:1), so a 16:9 or a short wide screen recording is its
 /// own shape, whole; a tall phone recording is cropped to 3:4 rather than drawn as a sliver the play
 /// glyph and its × do not fit.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 export const VIDEO_RATIO = { min: 0.75, max: 4 } as const;
 
 /// The tile's width over its height for a video of `size`: its own shape within VIDEO_RATIO, the
@@ -129,14 +131,49 @@ export function videoShapeOf(file: Blob): Promise<number | undefined> {
   let read = reads.get(file);
   if (!read) {
     read = new Promise<number | undefined>((resolve) => {
-      // timeout: an unreadable file must not hold its tile unseen.
-      const deadline = setTimeout(() => resolve(undefined), VIDEO_HEADER_WAIT_MS);
+      const start = Date.now();
+      let done = false;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
+      const finish = (value: number | undefined) => {
+        if (done) return;
+        done = true;
+        if (deadline !== undefined) {
+          clearTimeout(deadline);
+          deadline = undefined;
+        }
+        unsubscribe();
+        resolve(value);
+      };
+      const arm = (now = Date.now()) => {
+        if (done || deadline !== undefined || isPageHidden()) return;
+        const remaining = Math.max(0, VIDEO_HEADER_WAIT_MS - Math.max(0, now - start));
+        if (remaining === 0) {
+          finish(undefined);
+          return;
+        }
+        // timeout: an unreadable file must not hold its tile unseen (hibernates while hidden)
+        deadline = setTimeout(() => {
+          deadline = undefined;
+          if (!done && !isPageHidden()) finish(undefined);
+        }, remaining);
+      };
+      arm(start);
+      if (!done) {
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (deadline !== undefined) {
+              clearTimeout(deadline);
+              deadline = undefined;
+            }
+            return;
+          }
+          arm();
+        });
+      }
       void videoHeaderSize(file)
         .catch(() => undefined)
-        .then((size) => {
-          clearTimeout(deadline);
-          resolve(size ? videoRatio(size) : undefined);
-        });
+        .then((size) => finish(size ? videoRatio(size) : undefined));
     });
     reads.set(file, read);
   }

@@ -15,13 +15,42 @@
 //! task is named this way (its name, or where it was spawned).
 
 use std::future::Future;
+use std::panic::Location;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
+
+use crate::live::TaskName;
+
+/// Lazy task name stored in the thread slot; avoids allocating `Arc<str>` on every spawn or poll.
+#[derive(Clone)]
+pub(crate) enum PollName {
+    Static(&'static str),
+    At(&'static Location<'static>),
+    Owned(Arc<str>),
+}
+
+impl PollName {
+    #[inline]
+    pub(crate) fn from_task_name(name: TaskName) -> Self {
+        match name {
+            TaskName::Named(label) => Self::Static(label),
+            TaskName::At(location) => Self::At(location),
+        }
+    }
+
+    fn to_arc_str(&self) -> Arc<str> {
+        match self {
+            Self::Static(label) => Arc::from(*label),
+            Self::At(location) => Arc::from(format!("{}:{}", location.file(), location.line())),
+            Self::Owned(label) => Arc::clone(label),
+        }
+    }
+}
 
 /// One thread's slot: what it polls now, and since when.
 struct Slot {
     thread: String,
-    now: Mutex<Option<(Arc<str>, Instant)>>,
+    now: Mutex<Option<(PollName, Instant)>>,
 }
 
 /// Every thread's slot that polled a named task; a thread that ended drops its own.
@@ -55,24 +84,59 @@ pub struct Polled {
     pub for_: Duration,
 }
 
+/// Restores the slot's outer entry and reclaims `PollName` without cloning `Arc<str>` on each poll.
+struct Restore<'a> {
+    slot: &'a Slot,
+    outer: Option<(PollName, Instant)>,
+    name_slot: &'a mut Option<PollName>,
+}
+
+impl Drop for Restore<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        let returned = std::mem::replace(
+            &mut *self.slot.now.lock().unwrap_or_else(PoisonError::into_inner),
+            self.outer.take(),
+        );
+        if let Some((name, _)) = returned {
+            *self.name_slot = Some(name);
+        }
+    }
+}
+
+#[inline(always)]
+fn poll_with_name<F: Future>(
+    name_slot: &mut Option<PollName>,
+    mut future: std::pin::Pin<&mut F>,
+    cx: &mut std::task::Context<'_>,
+) -> std::task::Poll<F::Output> {
+    // A thread whose locals are being torn down polls with no name.
+    match MINE.try_with(|slot| {
+        let entry = name_slot.take().map(|label| (label, Instant::now()));
+        let outer =
+            std::mem::replace(&mut *slot.now.lock().unwrap_or_else(PoisonError::into_inner), entry);
+        let _restore = Restore { slot, outer, name_slot };
+        future.as_mut().poll(cx)
+    }) {
+        Ok(out) => out,
+        Err(_) => future.poll(cx),
+    }
+}
+
 /// Polls `future`, its `name` in this thread's slot while each poll runs.
+#[inline]
 pub async fn named<F: Future>(name: Arc<str>, future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
-    std::future::poll_fn(move |cx| {
-        // A thread whose locals are being torn down polls with no name.
-        let Ok(slot) = MINE.try_with(Arc::clone) else {
-            return future.as_mut().poll(cx);
-        };
-        let outer = slot
-            .now
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace((name.clone(), Instant::now()));
-        let out = future.as_mut().poll(cx);
-        *slot.now.lock().unwrap_or_else(PoisonError::into_inner) = outer;
-        out
-    })
-    .await
+    let mut name_slot = Some(PollName::Owned(name));
+    std::future::poll_fn(move |cx| poll_with_name(&mut name_slot, future.as_mut(), cx)).await
+}
+
+/// Internal variant that avoids allocating an `Arc<str>` for static names or caller locations.
+#[inline]
+pub(crate) async fn named_task<F: Future>(name: PollName, future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut name_slot = Some(name);
+    std::future::poll_fn(move |cx| poll_with_name(&mut name_slot, future.as_mut(), cx)).await
 }
 
 /// Every named poll running now, the longest first. A slot being written this instant is passed
@@ -84,14 +148,16 @@ pub fn polling_now() -> Vec<Polled> {
         .iter()
         .filter_map(Weak::upgrade)
         .collect();
-    let mut out: Vec<Polled> = slots
-        .iter()
-        .filter_map(|slot| {
-            let now = slot.now.try_lock().ok()?;
-            let (name, from) = now.as_ref()?;
-            Some(Polled { thread: slot.thread.clone(), name: name.clone(), for_: from.elapsed() })
-        })
-        .collect();
+    let mut out = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        let Ok(now) = slot.now.try_lock() else { continue };
+        let Some((name, from)) = now.as_ref() else { continue };
+        out.push(Polled {
+            thread: slot.thread.clone(),
+            name: name.to_arc_str(),
+            for_: from.elapsed(),
+        });
+    }
     out.sort_by_key(|p| std::cmp::Reverse(p.for_));
     out
 }

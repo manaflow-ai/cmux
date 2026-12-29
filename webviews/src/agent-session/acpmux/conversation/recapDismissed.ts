@@ -12,13 +12,6 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 const NONE: readonly string[] = [];
 
-function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
-}
-
 export function subscribeRecapDismissed(listener: () => void): () => void {
   listeners.add(listener);
   listenersSnapshot = null;
@@ -40,14 +33,14 @@ function readEntry(): RecapCache {
     const value: unknown = JSON.parse(raw);
     let keys: readonly string[] = NONE;
     if (Array.isArray(value) && value.length > 0) {
-      const parsed: string[] = [];
+      const parsedKeys: string[] = [];
       for (let i = 0; i < value.length; i += 1) {
         const key = value[i];
-        if (typeof key === "string") parsed.push(key);
+        if (typeof key === "string") parsedKeys.push(key);
       }
-      keys = parsed.length > 0 ? parsed : NONE;
+      if (parsedKeys.length > 0) keys = parsedKeys;
     }
-    cache = keys === NONE && raw === "[]" ? EMPTY_CACHE : { raw, keys, set: new Set(keys) };
+    cache = { raw, keys, set: new Set(keys) };
     return cache;
   } catch {
     return EMPTY_CACHE;
@@ -77,15 +70,19 @@ export function rememberRecapDismissed(key: string): void {
   try {
     const store = globalThis.localStorage;
     const raw = JSON.stringify(next);
-    if (store) {
-      const shouldWrite = cache ? cache.raw !== raw : store.getItem(DISMISSED) !== raw;
-      if (shouldWrite) store.setItem(DISMISSED, raw);
-    }
+    if (store && store.getItem(DISMISSED) !== raw) store.setItem(DISMISSED, raw);
     cache = { raw: store ? raw : "[]", keys: next, set: new Set(next) };
   } catch {
     // Storage refused: the recap is gone from this page only (the list read keeps it until the
     // stored text changes).
     cache = { raw: cache?.raw ?? "[]", keys: next, set: new Set(next) };
   }
-  notifyListeners();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
