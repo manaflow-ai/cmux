@@ -101,8 +101,8 @@ fn validate_origin(origin: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn new_id(prefix: &str) -> String {
-    crate::sqlite_open::new_prefixed_uuid_v4_compact(prefix)
+fn new_id(prefix: &str) -> anyhow::Result<String> {
+    crate::sqlite_open::try_new_prefixed_uuid_v4_compact(prefix)
 }
 
 /// The attachments `inputs` name: a kept id stays, a new one gets an id, and a
@@ -141,7 +141,7 @@ pub fn resolve_attachments(
             let id = match &input.id {
                 Some(id) if is_attachment_id(id) => id.clone(),
                 Some(_) => return Err(bad_request("attachment id must be att_ and 32 hex digits")),
-                None => new_id("att"),
+                None => new_id("att")?,
             };
             if !seen.insert(id.clone()) {
                 return Err(bad_request("an attachment id is listed twice"));
@@ -216,7 +216,7 @@ pub fn add_item(
             "a workspace checklist holds at most {MAX_CHECKLIST_ITEMS} items"
         )));
     }
-    let id = new_id("chk");
+    let id = new_id("chk")?;
     let now = i64::try_from(now_ms)?;
     transaction.execute(
         "INSERT INTO workspace_checklist_items(

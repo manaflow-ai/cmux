@@ -153,34 +153,6 @@ fn format_uuid_v4(mut bytes: [u8; 16]) -> String {
     std::str::from_utf8(&out).unwrap_or_default().to_owned()
 }
 
-fn fallback_uuid_bytes() -> [u8; 16] {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let pid = u64::from(std::process::id());
-    let mix = |mut z: u64| {
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    };
-    let hi = mix((nanos as u64).wrapping_add(seq.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-    let lo = mix(((nanos >> 64) as u64) ^ pid.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seq);
-    let [a0, a1, a2, a3, a4, a5, a6, a7] = hi.to_le_bytes();
-    let [b0, b1, b2, b3, b4, b5, b6, b7] = lo.to_le_bytes();
-    [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7]
-}
-
-fn uuid_v4_bytes_or_fallback() -> [u8; 16] {
-    let mut bytes = [0u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        bytes = fallback_uuid_bytes();
-    }
-    bytes
-}
-
 pub fn format_prefixed_uuid_v4_compact(prefix: &str, mut bytes: [u8; 16]) -> String {
     if let Some(b6) = bytes.get_mut(6) {
         *b6 = (*b6 & 0x0f) | 0x40;
@@ -195,8 +167,11 @@ pub fn format_prefixed_uuid_v4_compact(prefix: &str, mut bytes: [u8; 16]) -> Str
     out
 }
 
-pub fn new_prefixed_uuid_v4_compact(prefix: &str) -> String {
-    format_prefixed_uuid_v4_compact(prefix, uuid_v4_bytes_or_fallback())
+pub fn try_new_prefixed_uuid_v4_compact(prefix: &str) -> anyhow::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("operating system randomness unavailable"))?;
+    Ok(format_prefixed_uuid_v4_compact(prefix, bytes))
 }
 
 pub fn try_new_uuid_v4() -> anyhow::Result<String> {
@@ -206,8 +181,12 @@ pub fn try_new_uuid_v4() -> anyhow::Result<String> {
     Ok(format_uuid_v4(bytes))
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "infallible UUID helper must fail closed when OS CSPRNG is unavailable rather than emit predictable entropy; fallible callers use try_new_uuid_v4"
+)]
 pub fn new_uuid_v4() -> String {
-    format_uuid_v4(uuid_v4_bytes_or_fallback())
+    try_new_uuid_v4().expect("operating system randomness unavailable")
 }
 
 pub fn hex_sha256(digest: [u8; 32]) -> String {
