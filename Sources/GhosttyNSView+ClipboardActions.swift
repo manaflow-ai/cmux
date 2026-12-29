@@ -13,24 +13,20 @@ extension GhosttyNSView {
     }
 
     @IBAction func paste(_ sender: Any?) {
-        guard prepareSurfaceForPaste(reason: "paste.missingSurface") else {
-            return
-        }
-        recordDirectAgentHibernationTerminalInput()
-        if performBindingAction("paste_from_clipboard") {
-            terminalSurface?.didAcceptExplicitInput()
-        }
+        let event = sender as? NSEvent ?? (sender is NSMenuItem ? NSApp?.currentEvent : nil)
+        paste(from: event, reason: "paste.missingSurface")
     }
 
     /// Pastes clipboard text as plain text, stripping any rich formatting.
     @IBAction func pasteAsPlainText(_ sender: Any?) {
-        guard prepareSurfaceForPaste(
-            reason: "pasteAsPlainText.missingSurface"
-        ) else {
-            return
-        }
+        paste(from: nil, reason: "pasteAsPlainText.missingSurface")
+    }
+
+    private func paste(from event: NSEvent?, reason: String) {
+        let retry = terminalAccessibilityText.beginInput(paste: event)
+        guard prepareSurfaceForPaste(reason: reason) else { return }
         recordDirectAgentHibernationTerminalInput()
-        if performBindingAction("paste_from_clipboard") {
+        if performBindingAction("paste_from_clipboard", pasteRetry: retry) {
             terminalSurface?.didAcceptExplicitInput()
         }
     }
@@ -54,6 +50,7 @@ extension GhosttyNSView {
         guard let text = multiLineClipboardPlainText else { return }
         let joined = TerminalPasteLineJoin(text).joined
         guard !joined.isEmpty else { return }
+        terminalAccessibilityText.beginInput()
         _ = terminalSurface?.sendTextResult(joined)
     }
 }

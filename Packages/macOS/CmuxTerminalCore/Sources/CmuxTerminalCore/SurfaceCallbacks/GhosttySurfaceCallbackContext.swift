@@ -131,10 +131,7 @@ public final class GhosttySurfaceCallbackContext {
         self.rendererMailboxDidDrainHandler = rendererMailboxDidDrain
         self.rendererFramePresentedHandler = rendererFramePresented
         self.rendererFrameFailedHandler = rendererFrameFailed
-        self.maximumRuntimeClipboardRequests = max(
-            0,
-            maximumRuntimeClipboardRequests
-        )
+        self.maximumRuntimeClipboardRequests = max(0, maximumRuntimeClipboardRequests)
         _ = Self.runtimeClipboardPasteDispatchKey
     }
 
@@ -202,26 +199,42 @@ public final class GhosttySurfaceCallbackContext {
         }
     }
 
+    /// Matches prepared text against a delivered write on one native surface and generation.
+    public typealias PasteRetry = @Sendable (_ text: String, _ address: UInt, _ generation: UInt64) -> Bool
+    private typealias PasteIntent = (source: ObjectIdentifier, retry: PasteRetry?)
+
     /// Marks a synchronous native input dispatch as a potential user paste.
     ///
     /// Only clipboard reads re-entering on the same thread and call stack see
     /// the intent. Concurrent OSC 52 reads therefore remain unsequenced, while
     /// every read in a chained paste binding preserves input ordering.
     ///
+    /// - Parameter retry: Optional match for the first paste on the originating surface.
     /// - Parameter body: The native binding, key, or pointer dispatch to perform.
     /// - Returns: The value returned by `body`.
     /// - Throws: Any error thrown by `body`.
     public func withRuntimeClipboardPasteIntent<Result>(
+        retry: PasteRetry? = nil,
         _ body: () throws -> Result
     ) rethrows -> Result {
         let key = Self.runtimeClipboardPasteDispatchKey
         let previousMarker = pthread_getspecific(key)
-        let marker = Unmanaged.passUnretained(self).toOpaque()
-        precondition(pthread_setspecific(key, marker) == 0)
-        defer {
-            precondition(pthread_setspecific(key, previousMarker) == 0)
+        var intent = PasteIntent(ObjectIdentifier(self), retry)
+        return try withUnsafeMutablePointer(to: &intent) { marker in
+            precondition(pthread_setspecific(key, marker) == 0)
+            defer { precondition(pthread_setspecific(key, previousMarker) == 0) }
+            return try body()
         }
-        return try body()
+    }
+
+    /// libghostty re-enters synchronously without an argument for the paste.
+    /// Only the value escapes the marker's stack lifetime, never the pointer.
+    public func takeRuntimeClipboardPasteRetry() -> PasteRetry? {
+        guard let marker = pthread_getspecific(Self.runtimeClipboardPasteDispatchKey) else { return nil }
+        let intent = marker.assumingMemoryBound(to: PasteIntent.self)
+        guard intent.pointee.source == ObjectIdentifier(self) else { return nil }
+        defer { intent.pointee.retry = nil }
+        return intent.pointee.retry
     }
 
     /// Whether the current synchronous callback dispatch carries a native paste
@@ -272,9 +285,7 @@ public final class GhosttySurfaceCallbackContext {
         ) -> Void
     ) -> Bool {
         let requestLimit = maximumRuntimeClipboardRequests
-        let hasPasteIntent = pthread_getspecific(
-            Self.runtimeClipboardPasteDispatchKey
-        ) != nil
+        let hasPasteIntent = hasRuntimeClipboardPasteIntent
         return runtimeClipboardState.withLock { state in
             guard state.acceptsRequests,
                   state.surfaceAddress != nil,

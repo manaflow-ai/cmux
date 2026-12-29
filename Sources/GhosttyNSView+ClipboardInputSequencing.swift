@@ -128,10 +128,16 @@ extension GhosttyNSView {
     }
 
     func withPotentialClipboardPasteIntent<Result>(
+        delivery: TerminalAccessibilityText.Delivery? = nil,
         _ body: () throws -> Result
     ) rethrows -> Result {
         guard let terminalSurface else { return try body() }
-        return try terminalSurface.withRuntimeClipboardPasteIntent(body)
+        let retry: GhosttySurfaceCallbackContext.PasteRetry? = delivery.map { receipt in
+            { @Sendable text, address, generation in
+                receipt.matches(text, on: .init(surfaceAddress: address, generation: generation))
+            }
+        }
+        return try terminalSurface.withRuntimeClipboardPasteIntent(retry: retry, body)
     }
 
     func withPointerDispatchIntents<Result>(

@@ -91,14 +91,6 @@ final class TerminalAccessibilityText {
     }
     private var pending: Pending?
 
-    /// AppKit menu actions and Ghostty's synchronous C callback carry no
-    /// caller argument. Scope the gesture to this view and this call stack.
-    enum Dispatch {
-        case keyEquivalent(NSEvent)
-        case paste(Insertion)
-    }
-    private var dispatch: Dispatch?
-
     nonisolated init() {}
 
     /// Returns the cached snapshot, reading a fresh one when it has expired.
@@ -155,43 +147,20 @@ final class TerminalAccessibilityText {
         invalidate()
     }
 
-    /// Ordinary text input interrupts verification. Text from the AX setter
-    /// instead carries the write through the existing input queue.
-    func committedInput() -> Insertion? {
-        if case let .writing(write) = pending { return write }
-        cancelPasteRetry()
-        return nil
-    }
-
-    func cancelPasteRetry() {
-        pending = nil
-    }
-
-    func withDispatch<Result>(_ scope: Dispatch, _ perform: () throws -> Result) rethrows -> Result {
-        let previous = dispatch
-        dispatch = scope
-        defer { dispatch = previous }
-        return try perform()
-    }
-
-    /// The first paste spends the readback before deferral.
-    func takePasteRetry(for event: NSEvent?) -> Insertion? {
-        defer { cancelPasteRetry() }
-        guard case let .unchanged(write) = pending else { return nil }
-        let key: NSEvent?
-        if case .keyEquivalent(let equivalent) = dispatch { key = equivalent } else { key = event }
-        guard let key, key.type == .keyDown, !key.isARepeat,
+    func isPasteRetry(_ key: NSEvent) -> Bool {
+        guard case .unchanged = pending, key.type == .keyDown, !key.isARepeat,
               key.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
-              key.charactersIgnoringModifiers?.lowercased() == "v",
-              GhosttyNSView.isKeyEventPostedByAnotherProcess(key) else { return nil }
-        return write
+              key.charactersIgnoringModifiers?.lowercased() == "v" else { return false }
+        return GhosttyNSView.isKeyEventPostedByAnotherProcess(key)
     }
 
-    /// Transfer a completed write to exactly one registered clipboard request.
-    func claimDelivery() -> Delivery? {
-        guard case .paste(let write) = dispatch else { return nil }
-        dispatch = nil
-        return write.delivery
+    /// Spend verification on the next input or loss of focus, before any
+    /// deferral. Only an injected Paste can carry the write into the queue.
+    @discardableResult
+    func beginInput(paste key: NSEvent? = nil) -> Insertion? {
+        defer { pending = nil }
+        guard let key, isPasteRetry(key), case let .unchanged(write) = pending else { return nil }
+        return write
     }
 
     /// Waits for the terminal's next screen update before announcing an AX

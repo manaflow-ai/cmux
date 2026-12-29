@@ -57,6 +57,30 @@ private final class FakeSurfaceHost: TerminalSurfaceHosting {
     }
 
     @Test @MainActor
+    func onlyTheOriginatingPasteCanClaimARetryOnce() throws {
+        let origin = try makeBoundContext()
+        let other = try makeBoundContext()
+        let matches: GhosttySurfaceCallbackContext.PasteRetry = { text, address, generation in
+            text == "words" && address == 0x51 && generation == 5
+        }
+        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+        let retry = try origin.withRuntimeClipboardPasteIntent(retry: matches) {
+            #expect(other.hasRuntimeClipboardPasteIntent)
+            #expect(other.takeRuntimeClipboardPasteRetry() == nil)
+            origin.withRuntimeClipboardPasteIntent {
+                #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+            }
+            let claimed = try #require(origin.takeRuntimeClipboardPasteRetry())
+            #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+            return claimed
+        }
+        #expect(retry("words", 0x51, 5))
+        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+        origin.withRuntimeClipboardPasteIntent(retry: matches) {}
+        #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
+    }
+
+    @Test @MainActor
     func manualMirrorReadsRequireNativePasteIntent() {
         let controller = FakeSurfaceController()
         controller.requiresClipboardReadGesture = true

@@ -155,11 +155,11 @@ extension GhosttyNSView {
         // multi-line text takes the paste path only on a live runtime.
         let multiline = TerminalAccessibilityText.containsLineBreak(body) && terminalSurface?.hasLiveSurface == true
         let paste = multiline ? TerminalAccessibilityText.pastePayload(Self.sanitizeExternalCommittedText(body)) : nil
-        let typed = multiline ? lineBreaks : content
+        let typed = multiline ? lineBreaks : Self.sanitizeExternalCommittedText(content)
         // The clipboard still holds the original words, including any bytes
         // removed before the terminal receives the paste and trailing Return.
         terminalAccessibilityText.insert(
-            content, normalized: (paste ?? "") + Self.sanitizeExternalCommittedText(typed),
+            content, normalized: (paste ?? "") + typed,
             on: TerminalClipboardRequestSurfaceIdentity(terminalSurface: terminalSurface),
             for: self,
             send: { insertion in
@@ -167,9 +167,9 @@ extension GhosttyNSView {
                     unmarkText()
                     if !paste.isEmpty { pasteAccessibilityPayload(paste, insertion: insertion) }
                 }
-                if !typed.isEmpty {
+                if !multiline || !typed.isEmpty {
                     withExternalCommittedText {
-                        insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                        insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0), insertion: insertion)
                     }
                 }
             },

@@ -49,7 +49,7 @@ extension TerminalPlainTextPasteStartupTests {
         view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
         view.setAccessibilitySelectedText(words)
         try #require(view.accessibilityValue() as? String == before)
-        let retry = try #require(view.terminalAccessibilityText.takePasteRetry(for: key))
+        let retry = try #require(view.terminalAccessibilityText.beginInput(paste: key))
         #expect(retry.delivery == nil)
         if deliver {
             view.completeClipboardRead(1, confirmed: false)

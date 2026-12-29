@@ -160,7 +160,7 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
         _ = text.value(now: testNow) { screen }
-        let retry = try #require(text.takePasteRetry(for: event))
+        let retry = try #require(text.beginInput(paste: event))
         #expect(retry.delivery?.matches("words", on: surface) == true)
     }
 
@@ -183,9 +183,9 @@ struct TerminalAccessibilityTextTests {
         if confirmEcho {
             #expect(text.value(now: testNow) { screen + "words" } == screen + "words")
         }
-        let delivery = text.takePasteRetry(for: retry)?.delivery
+        let delivery = text.beginInput(paste: retry)?.delivery
         #expect((delivery?.matches("words", on: surface) == true) == !confirmEcho)
-        #expect(text.takePasteRetry(for: retry) == nil)
+        #expect(text.beginInput(paste: retry) == nil)
     }
 
     @Test("A paste needs a complete write, an unchanged AX readback and an injected Cmd+V")
@@ -198,7 +198,7 @@ struct TerminalAccessibilityTextTests {
                 if let accepted { write?.accept(accepted) }
             })
             if let readback { _ = text.value(now: testNow) { readback } }
-            return text.takePasteRetry(for: event)?.delivery
+            return text.beginInput(paste: event)?.delivery
         }
         #expect(attempt(accepted: nil, readback: screen, event: retry) == nil)
         #expect(attempt(accepted: "word", readback: screen, event: retry) == nil)
@@ -220,7 +220,7 @@ struct TerminalAccessibilityTextTests {
         text.insert("one\ntwo\n", on: surface, for: NSView(), send: { deferred = $0 })
         let insertion = try #require(deferred)
         _ = text.value(now: testNow) { screen }
-        let queued = try #require(text.takePasteRetry(for: retry))
+        let queued = try #require(text.beginInput(paste: retry))
         insertion.accept("one\ntwo")
         #expect(queued.delivery == nil)
         insertion.accept("\n")
@@ -236,25 +236,19 @@ struct TerminalAccessibilityTextTests {
             text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
             _ = text.value(now: testNow) { screen }
         }
-        let write = try #require(text.takePasteRetry(for: retry))
+        let write = try #require(text.beginInput(paste: retry))
         #expect(write.delivery?.matches("words", on: surface) == true)
-        #expect(text.takePasteRetry(for: retry) == nil)
+        #expect(text.beginInput(paste: retry) == nil)
     }
 
-    @Test("A clipboard read can claim the matching delivery once and only on the original runtime")
-    func pasteDispatchOwnsDelivery() throws {
+    @Test("Only the first paste can match the original bytes and surface generation")
+    func matchingPasteDelivery() throws {
         let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
         text.insert("é", on: surface, for: NSView(), send: { $0?.accept("é") })
         _ = text.value(now: testNow) { screen }
-        let retry = try #require(text.takePasteRetry(for: key))
-        #expect(text.claimDelivery() == nil)
-        let delivery = try text.withDispatch(.paste(retry)) {
-            let claimed = try #require(text.claimDelivery())
-            #expect(text.claimDelivery() == nil)
-            return claimed
-        }
-        #expect(text.claimDelivery() == nil)
+        let delivery = try #require(text.beginInput(paste: key)?.delivery)
+        #expect(text.beginInput(paste: key) == nil)
         #expect(delivery.matches("é", on: surface))
         #expect(!delivery.matches("e\u{301}", on: surface))
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 1, generation: 3)))
@@ -271,7 +265,7 @@ struct TerminalAccessibilityTextTests {
         #expect(text.screenDidChange { screen + "words" })
         // The command finished and the prompt looks the same again.
         _ = text.value(now: testNow) { screen }
-        #expect(text.takePasteRetry(for: key) == nil)
+        #expect(text.beginInput(paste: key) == nil)
     }
 
     @Test("A later client's first read cannot turn an old write into a paste retry")
@@ -281,7 +275,7 @@ struct TerminalAccessibilityTextTests {
         text.insert("yes", on: surface, for: NSView(), send: { $0?.accept("yes") })
         #expect(text.screenDidChange { screen + "yes" })
         _ = text.value(now: testNow) { screen }
-        #expect(text.takePasteRetry(for: key) == nil)
+        #expect(text.beginInput(paste: key) == nil)
     }
 
     @Test("A shortcut handling a key does not confirm that the terminal received the text")

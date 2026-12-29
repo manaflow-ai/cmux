@@ -1,5 +1,6 @@
 public import Foundation
 public import GhosttyKit
+public import CmuxTerminalCore
 internal import Darwin
 
 // MARK: - Binding actions, keyboard copy mode, selection
@@ -42,18 +43,20 @@ extension TerminalSurface {
     /// can claim this intent. Reads arriving independently, such as OSC 52, do
     /// not participate in paste input sequencing.
     ///
+    /// - Parameter retry: Optional match for the originating paste request.
     /// - Parameter body: The native input dispatch to perform.
     /// - Returns: The value returned by `body`.
     /// - Throws: Any error thrown by `body`.
     @MainActor
     public func withRuntimeClipboardPasteIntent<Result>(
+        retry: GhosttySurfaceCallbackContext.PasteRetry? = nil,
         _ body: () throws -> Result
     ) rethrows -> Result {
         guard let callbackContext = surfaceCallbackContext?
             .takeUnretainedValue() else {
             return try body()
         }
-        return try callbackContext.withRuntimeClipboardPasteIntent(body)
+        return try callbackContext.withRuntimeClipboardPasteIntent(retry: retry, body)
     }
 
     /// Marks a native pointer dispatch so its clipboard writes count as copy-on-select.

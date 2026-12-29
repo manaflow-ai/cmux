@@ -5848,24 +5848,21 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         return true
     }
     func performBindingAction(_ action: String) -> Bool {
-        let retry = action == "paste_from_clipboard"
-            ? terminalAccessibilityText.takePasteRetry(for: NSApp?.currentEvent)
-            : nil
-        return performBindingAction(action, pasteRetry: retry)
+        terminalAccessibilityText.beginInput()
+        return performBindingAction(action, pasteRetry: nil)
     }
 
-    private func performBindingAction(_ action: String, pasteRetry: TerminalAccessibilityText.Insertion?) -> Bool {
+    func performBindingAction(_ action: String, pasteRetry: TerminalAccessibilityText.Insertion?) -> Bool {
         if deferRuntimeInputDuringClipboardRead(
             estimatedBytes: action.utf8.count,
             replay: { [weak self] in _ = self?.performBindingAction(action, pasteRetry: pasteRetry) }
         ) { return true }
-        guard let pasteRetry else { return performBindingActionImmediately(action) }
-        return terminalAccessibilityText.withDispatch(.paste(pasteRetry)) { performBindingActionImmediately(action) }
+        return performBindingActionImmediately(action, delivery: pasteRetry?.delivery)
     }
 
-    private func performBindingActionImmediately(_ action: String) -> Bool {
+    private func performBindingActionImmediately(_ action: String, delivery: TerminalAccessibilityText.Delivery? = nil) -> Bool {
         guard let surface = surface else { return false }
-        return withPotentialClipboardPasteIntent {
+        return withPotentialClipboardPasteIntent(delivery: delivery) {
             action.withCString { cString in
                 ghostty_surface_binding_action(
                     surface,
@@ -7096,7 +7093,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
         if result {
-            terminalAccessibilityText.cancelPasteRetry()
+            terminalAccessibilityText.beginInput()
             imeConsumedKeyUps.removeAll()
             manualNamedKeyConsumedKeyUps.removeAll()
             textEditingGestureConsumedKeyUps.removeAll()
@@ -7250,23 +7247,21 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             // path so that Edit > Paste handles Cmd+V instead of keyDown double-
             // firing the clipboard request through both interpretKeyEvents and
             // ghostty_surface_key.
-            if shouldRetryMainMenu && isConsumed && !isAll && keySequence.isEmpty && keyTables.isEmpty {
-                let handled = terminalAccessibilityText.withDispatch(.keyEquivalent(event)) {
-                    NSApp.mainMenu?.performKeyEquivalent(with: event) == true
-                }
-                if handled { return true }
-            }
+            if isConsumed, !isAll, keySequence.isEmpty, keyTables.isEmpty {
+                // A directly forwarded key may not be NSApp.currentEvent. Give
+                // a verified retry's event to Paste before the menu loses it.
+                let direct = shouldRetryMainMenu && terminalAccessibilityText.isPasteRetry(event)
+                if shouldRetryMainMenu, !direct, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
 
-            // Claim only the actual paste binding, then use the native action's
-            // clipboard sequencing instead of replaying the key into Ghostty.
-            if isConsumed, !isAll, keySequence.isEmpty, keyTables.isEmpty,
-               flags == [.command] || flags == [.command, .shift],
-               event.charactersIgnoringModifiers?.lowercased() == "v",
-               ghosttyConsumeMenuAction("paste_from_clipboard", for: event, surface: surface) {
-                terminalAccessibilityText.withDispatch(.keyEquivalent(event)) {
-                    if flags.contains(.shift) { pasteAsPlainText(nil) } else { paste(nil) }
+                // Claim only the actual paste binding, then use the native action's
+                // clipboard sequencing instead of replaying the key into Ghostty.
+                if flags == [.command] || flags == [.command, .shift],
+                   event.charactersIgnoringModifiers?.lowercased() == "v",
+                   ghosttyConsumeMenuAction("paste_from_clipboard", for: event, surface: surface) {
+                    if flags.contains(.shift) { pasteAsPlainText(nil) } else { paste(event) }
+                    return true
                 }
-                return true
+                if direct, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
             }
 
             // Other bindings remain on Ghostty's normal keyDown path.
@@ -7384,7 +7379,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     override func keyDown(with event: NSEvent) {
-        terminalAccessibilityText.cancelPasteRetry()
+        terminalAccessibilityText.beginInput()
         processTerminalKeyDown(event)
     }
 
@@ -14490,9 +14485,9 @@ extension GhosttyNSView: NSTextInputClient {
     /// keep their normal interactive behaviors (autosuggestions, Return
     /// execution, etc.). Programmatic callers can preserve literal ESC bytes so
     /// automation payloads remain byte-for-byte stable.
-    fileprivate func sendTextToSurface(_ chars: String, preserveLiteralEscape: Bool) {
+    fileprivate func sendTextToSurface(_ chars: String, preserveLiteralEscape: Bool, insertion: TerminalAccessibilityText.Insertion?) {
         guard !chars.isEmpty else { return }
-        let insertion = terminalAccessibilityText.committedInput()
+        if insertion == nil { terminalAccessibilityText.beginInput() }
         terminalSurface?.didReceiveExplicitInput()
         recordDirectAgentHibernationTerminalInput()
         sendTextToSurfaceAfterInputNotification(
@@ -14958,6 +14953,10 @@ extension GhosttyNSView: NSTextInputClient {
     }
 
     func insertText(_ string: Any, replacementRange: NSRange) {
+        insertText(string, replacementRange: replacementRange, insertion: nil)
+    }
+
+    func insertText(_ string: Any, replacementRange: NSRange, insertion: TerminalAccessibilityText.Insertion?) {
         if terminalSurface?.sharingViewDetached == true { return }
 #if DEBUG
         let typingTimingStart = CmuxTypingTiming.start()
@@ -15011,7 +15010,7 @@ extension GhosttyNSView: NSTextInputClient {
         }
 
         let isExternalCommittedText = externalCommittedTextDepth > 0
-        let sanitizedChars = if isExternalCommittedText {
+        let sanitizedChars = if isExternalCommittedText && insertion == nil {
             // Only sanitize explicit external committed-text paths used by
             // AX/dictation integrations. Programmatic NSTextInputClient callers
             // may intentionally start with ESC/CSI bytes.
@@ -15032,7 +15031,7 @@ extension GhosttyNSView: NSTextInputClient {
         guard !sanitizedChars.isEmpty else { return }
         sendTextToSurface(
             sanitizedChars,
-            preserveLiteralEscape: !isExternalCommittedText
+            preserveLiteralEscape: !isExternalCommittedText, insertion: insertion
         )
     }
 
