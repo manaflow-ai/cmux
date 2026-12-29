@@ -53,12 +53,24 @@ impl std::error::Error for Mismatch {}
 
 /// The name this Mac keeps `local` synced to `remote_root` under: the
 /// SHA-256 of the folder, a NUL and the machine folder.
+/// Lowercase hex encoding in a single allocation without per-byte `format!`.
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let nibble =
+        |n: u8| if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) };
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(nibble(byte >> 4));
+        out.push(nibble(byte & 0x0f));
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 pub(super) fn key(local: &Path, remote_root: &str) -> String {
     let mut key = Sha256::new();
     key.update(local.as_os_str().as_encoded_bytes());
     key.update([0]);
     key.update(remote_root.as_bytes());
-    key.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hex_lower(&key.finalize())
 }
 
 fn path_of(local: &Path, remote_root: &str) -> anyhow::Result<PathBuf> {
@@ -165,7 +177,7 @@ impl cmux_sync::two_way::Store for Revisions {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    hex_lower(&Sha256::digest(bytes))
 }
 
 /// The base kept for `local` synced to `remote_root`, as bytes: None when none is kept.

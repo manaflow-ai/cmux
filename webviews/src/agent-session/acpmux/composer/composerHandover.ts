@@ -18,6 +18,7 @@ import { MOTION_EASE_OUT, MOTION_SPRING } from "../../../motion/scale.generated"
 import { declareMove } from "../../../layout/motionContract";
 import { motionMode, springEasing } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 type Place = { left: number; top: number; width: number; height: number };
 type Held = { card: Place; field?: Place; at: number };
@@ -51,6 +52,10 @@ const fieldPlace = (element: Element | null | undefined) => place(element, (rect
 
 /** Called as New Tab leaves for the chat it started: remembers where its card and field drew. */
 export function holdComposerPlace(doc: Document = document): void {
+  if (isPageHidden(doc)) {
+    held = undefined;
+    return;
+  }
   const card = place(doc.querySelector(NEW_TAB_CARD));
   held = card ? { card, field: place(first(doc, NEW_TAB_FIELD)), at: performance.now() } : undefined;
 }
@@ -68,9 +73,12 @@ export function glideComposerFromHeld(form: HTMLElement | null): void {
   const from = held;
   held = undefined;
   if (!form || !from || performance.now() - from.at > HELD_MS) return;
-  const mode = motionMode(form.ownerDocument, form);
+  const doc = form.ownerDocument;
+  if (isPageHidden(doc)) return;
+  const mode = motionMode(doc, form);
+  if (mode === "none" || typeof form.animate !== "function") return;
   const duration = moveMs(form);
-  if (mode === "none" || !(duration > 0) || typeof form.animate !== "function") return;
+  if (!(duration > 0)) return;
   // Every place is read before anything moves: a started animation's transform shows in the rects.
   const cardElement = form.querySelector<HTMLElement>(CHAT_CARD);
   const card = place(cardElement) ?? place(form);
@@ -111,5 +119,21 @@ export function glideComposerFromHeld(form: HTMLElement | null): void {
   // the glide is still judged.
   if (glides.length === 0) return;
   const undeclare = declareMove({ event: "enter", scope: "targets", targets: [form], by: "composer handover glide" });
-  void Promise.allSettled(glides.map((glide) => glide.finished)).then(undeclare);
+  let settled = false;
+  let stopVisibility: (() => void) | undefined;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    stopVisibility?.();
+    stopVisibility = undefined;
+    undeclare();
+  };
+  if (typeof doc?.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      for (const glide of glides) glide.cancel();
+      finish();
+    }, doc);
+  }
+  void Promise.allSettled(glides.map((glide) => glide.finished)).then(finish);
 }

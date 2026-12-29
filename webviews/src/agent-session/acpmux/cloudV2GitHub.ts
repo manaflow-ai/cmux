@@ -51,6 +51,9 @@ export type CloudV2GitHubPort = {
   ask(value: string): Promise<unknown>;
 };
 
+const WS_SPLIT_RE = /\s+/;
+const RATE_LIMIT_RE = /rate limit/i;
+
 /// How long one answer serves the menu: its status read, then its list read, are one ask.
 export const CLOUD_V2_PICKER_FRESH_MS = 60_000;
 /// How long after an ask that failed the next is held back.
@@ -61,14 +64,20 @@ export function cloudV2PickerOf(answer: unknown): CloudV2Picker | undefined {
   const cloud = (answer as { _meta?: Record<string, unknown> } | undefined)?._meta?.["cmux.cloud"];
   const raw = (cloud as { githubPicker?: unknown } | undefined)?.githubPicker as Partial<CloudV2Picker> | undefined;
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.accounts) || !Array.isArray(raw.repos)) return undefined;
-  return {
-    accounts: raw.accounts.filter((a) => a && typeof a.user === "string"),
+  const accounts: CloudV2Picker["accounts"] = [];
+  for (let i = 0; i < raw.accounts.length; i += 1) {
+    const a = raw.accounts[i];
+    if (a && typeof a.user === "string") accounts.push(a);
+  }
+  const picker: CloudV2Picker = {
+    accounts,
     carried: raw.carried !== false,
     repos: raw.repos,
     truncated: raw.truncated === true,
-    ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
-    ...(raw.pending === true ? { pending: true } : {}),
   };
+  if (typeof raw.error === "string" && raw.error) picker.error = raw.error;
+  if (raw.pending === true) picker.pending = true;
+  return picker;
 }
 
 function activeBridgeAccount(picker: CloudV2Picker | undefined): { host: string; user: string } | undefined {
@@ -110,12 +119,11 @@ function mergeHostAuthMeta(
   status: Record<string, unknown>,
   hostReply: HostStatusReply | undefined,
 ): Record<string, unknown> {
-  return {
-    ...status,
-    ...(hostReply?.github_auth_mode !== undefined ? { github_auth_mode: hostReply.github_auth_mode } : {}),
-    ...(hostReply?.use_my_github_login !== undefined ? { use_my_github_login: hostReply.use_my_github_login } : {}),
-    ...(hostReply?.local_account !== undefined ? { local_account: hostReply.local_account } : {}),
-  };
+  const out: Record<string, unknown> = { ...status };
+  if (hostReply?.github_auth_mode !== undefined) out.github_auth_mode = hostReply.github_auth_mode;
+  if (hostReply?.use_my_github_login !== undefined) out.use_my_github_login = hostReply.use_my_github_login;
+  if (hostReply?.local_account !== undefined) out.local_account = hostReply.local_account;
+  return out;
 }
 
 /// The picker's host (`createGitHubPicker`'s `call`) with App-first Cloud v2 local `gh` and cmux GitHub App routing.
@@ -130,10 +138,23 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
   // What was read last, with `query`'s words over it; undefined when nothing ever was.
   const stale = (query: string | null): CloudV2Picker | undefined => {
     if (!last) return undefined;
-    const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    const repos = last.picker.repos.filter((repo) =>
-      words.every((word) => repo.full_name.toLowerCase().includes(word)),
-    );
+    const trimmed = query?.trim();
+    if (!trimmed) return last.picker;
+    const words = trimmed.toLowerCase().split(WS_SPLIT_RE);
+    const source = last.picker.repos;
+    const repos: CloudV2Picker["repos"] = [];
+    for (let i = 0; i < source.length; i += 1) {
+      const repo = source[i]!;
+      const lower = repo.full_name.toLowerCase();
+      let ok = true;
+      for (let j = 0; j < words.length; j += 1) {
+        if (!lower.includes(words[j]!)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) repos.push(repo);
+    }
     return { ...last.picker, repos };
   };
   let running: Promise<CloudV2Picker | undefined> | undefined;
@@ -249,7 +270,7 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
       }
       if (!picker.accounts.length || !picker.carried) throw refusal("github.not_connected", "");
       if (picker.error && !picker.repos.length)
-        throw refusal(/rate limit/i.test(picker.error) ? "github.rate_limited" : "github.unavailable", picker.error);
+        throw refusal(RATE_LIMIT_RE.test(picker.error) ? "github.rate_limited" : "github.unavailable", picker.error);
       return { repos: picker.repos, truncated: picker.truncated };
     }
     if (method === "github.connect") {

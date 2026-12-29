@@ -134,6 +134,7 @@ def outside_app_build(name: str) -> bool:
     return name.startswith(OUTSIDE_APP_BUILD) or PACKAGE_TESTS.match(name) is not None
 NOTICES_CACHE = 'notices-crates'
 NOTICES_CACHE_MAX_BYTES = 8 << 30
+NOTICES_CACHE_KEPT = ('registry', 'git', 'origin-tags')
 
 
 def owned(runner: str) -> bool:
@@ -142,12 +143,19 @@ def owned(runner: str) -> bool:
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
     # against 254 s on the signer Mac, run 39396919366).
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
+    if re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None:
+        return True
+    return (
+        os.environ.get('RUNNER_ENVIRONMENT', '').strip() == 'self-hosted'
+        and bool(runner)
+        and os.environ.get('RUNNER_NAME', '') == runner
+        and not runner.lower().startswith(('blacksmith-', 'github actions'))
+    )
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-[glaeda-]nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda-)?nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:
@@ -212,31 +220,82 @@ def one_job_host_root(home: Path) -> Path:
     return home / STATE_ROOT / ONE_JOB_STATE / HOST_ROOT_NAME
 
 
+def _proc_ppid_and_argv0(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, argv0) from /proc on Linux without forking ps; None if unavailable."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            stat_bytes = handle.read()
+        rparen = stat_bytes.rfind(b")")
+        if rparen == -1:
+            return None
+        rest = stat_bytes[rparen + 2:].split(None, 3)
+        if len(rest) < 2 or not rest[1].isdigit():
+            return None
+        ppid = int(rest[1])
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            cmd = handle.read()
+        argv0 = cmd.split(b"\0", 1)[0].decode("utf-8", "replace").strip() if cmd else ""
+        return ppid, argv0
+    except OSError:
+        return None
+
+
 def worker_pid() -> int:
     """This job's Runner.Worker: the nearest ancestor of this process by that name, 0 when there is none."""
     pid = os.getpid()
+    if os.path.isdir("/proc"):
+        for _ in range(64):
+            info = _proc_ppid_and_argv0(pid)
+            if info is None:
+                break
+            ppid, argv0 = info
+            if os.path.basename(argv0) == 'Runner.Worker':
+                return pid
+            if ppid <= 1:
+                return 0
+            pid = ppid
+        return 0
+    # macOS / non-procfs: fetch the process table in a single ps call instead of up to 64 forks.
+    try:
+        out = run_bounded(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True,
+                          timeout=10, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    table: dict[int, tuple[int, str]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        table[int(parts[0])] = (int(parts[1]), parts[2].split(' ', 1)[0].strip())
     for _ in range(64):
-        try:
-            out = run_bounded(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
-                                 timeout=10, check=False).stdout.split(None, 1)
-        except (OSError, subprocess.TimeoutExpired):
+        entry = table.get(pid)
+        if entry is None:
             return 0
-        if len(out) < 2 or not out[0].isdigit():
-            return 0
-        if os.path.basename(out[1].split(' ', 1)[0].strip()) == 'Runner.Worker':
+        ppid, argv0 = entry
+        if os.path.basename(argv0) == 'Runner.Worker':
             return pid
-        pid = int(out[0])
-        if pid <= 1:
+        if ppid <= 1:
             return 0
+        pid = ppid
     return 0
 
 
 def live_worker(pid: int) -> bool:
     if pid <= 1:
         return False
+    if os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                cmd = handle.read()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True  # cannot tell: treat the holder as live
+        argv0 = cmd.split(b"\0", 1)[0].decode("utf-8", "replace").strip() if cmd else ""
+        return os.path.basename(argv0) == 'Runner.Worker'
     try:
         command = run_bounded(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True,
-                                 timeout=10, check=False).stdout.strip()
+                              timeout=10, check=False).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return True  # cannot tell: treat the holder as live
     return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
@@ -677,12 +736,21 @@ def link(path: Path, target: Path) -> None:
 
 def tree_bytes(path: Path) -> int:
     total = 0
-    for parent, _, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(parent, name)).st_size
-            except OSError:
-                pass
+    stack = [os.fspath(path)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -692,14 +760,25 @@ def notices_cache(home: Path, runner: str, *, overlap: bool = False) -> Path:
     if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
-    # which the notices read as text. The cmux-tui
-    # checkouts are where generate-third-party-notices.sh runs cargo, so
-    # each job checks them out again: a file another job planted there
-    # (a .cargo/config.toml) never runs in this one.
+    # which the notices read as text, and origin-tags/, the stamps
+    # lib/origin-net.sh's origin_tag writes once origin answered that a source
+    # tag (cmux-rbh-src-*, cmux-tui-src-*, cmux-notices-src-*) exists. Those tags
+    # never move, and each stamp is one line the notices compare, never run.
+    # Emptied here, every nightly asked github.com again with `git ls-remote`,
+    # and with GitHub down the notices step failed the run (RFD 0265 game-day
+    # drill, 2026-12-16: that call was the warm build's one GitHub dependency).
+    # The cmux-tui checkouts are where generate-third-party-notices.sh runs
+    # cargo, so each job checks them out again: a file another job planted
+    # there (a .cargo/config.toml) never runs in this one.
     if cache.is_dir():
         for entry in sorted(cache.iterdir()):
-            if entry.name not in ('registry', 'git') or not entry.is_dir() or entry.is_symlink():
+            if entry.name not in NOTICES_CACHE_KEPT or not entry.is_dir() or entry.is_symlink():
                 remove(entry)
+        stamps = cache / 'origin-tags'
+        if stamps.is_dir():
+            for stamp in sorted(stamps.iterdir()):
+                if not stamp.is_file() or stamp.is_symlink():
+                    remove(stamp)
     # Directories an interrupted fetch left; fetch_crates.py starts them again.
     for pattern in ('registry/src/*/*.partial', 'git/checkouts/*/*.partial'):
         for partial in sorted(cache.glob(pattern)):
@@ -771,39 +850,199 @@ def toolchain_identity() -> str:
     return toolchain
 
 
+SHARED_HOST_CHANNELS = ('nightly-next', 'rc', 'release')
+ONE_JOB_HOST_CHANNELS = (ONE_JOB_STATE, OVERLAP_STATE, f'rc-{ONE_JOB_STATE}', f'release-{ONE_JOB_STATE}')
+DEFAULT_SHARED_XCODE_ROOT = Path('/Users/Shared/cmux-build-fleet/xcode')
+
+
+def sibling_host_roots(root: Path) -> list[Path]:
+    """Other channel host roots on this Mac (shared xcode/{nightly-next,rc,release} AND
+    $HOME/Library/Caches/cmux-nightly-next/{one-job,one-job-overlap,rc-one-job,release-one-job}/host),
+    newest mtime first. RC builds in /Users/Shared/.../xcode/rc while nightly-next-build/prebuild/one keep
+    warm state in one-job/host, so bridging both tiers lets RC APFS-clonefile-seed from nightly-next."""
+    raw: list[Path] = []
+    home = Path.home()
+    shared_base = Path(os.environ.get('CMUX_NIGHTLY_SHARED_XCODE_ROOT', str(DEFAULT_SHARED_XCODE_ROOT)))
+    if root.name in SHARED_HOST_CHANNELS:
+        for name in SHARED_HOST_CHANNELS:
+            if name != root.name:
+                raw.append(root.parent / name)
+        for name in ONE_JOB_HOST_CHANNELS:
+            raw.append(home / STATE_ROOT / name / HOST_ROOT_NAME)
+    elif root.name == HOST_ROOT_NAME and root.parent.name in ONE_JOB_HOST_CHANNELS:
+        for name in ONE_JOB_HOST_CHANNELS:
+            if name != root.parent.name:
+                raw.append(root.parent.parent / name / HOST_ROOT_NAME)
+        for name in SHARED_HOST_CHANNELS:
+            raw.append(shared_base / name)
+    seen: set[Path] = set()
+    try:
+        seen.add(root.resolve())
+    except OSError:
+        pass
+    scored: list[tuple[float, Path]] = []
+    for sib in raw:
+        try:
+            if not sib.is_dir() or sib.is_symlink():
+                continue
+            resolved = sib.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            scored.append((last_write(sib), sib))
+        except OSError:
+            pass
+    scored.sort(key=lambda item: (-item[0], item[1].name))
+    return [sib for _, sib in scored]
+
+
+def _sibling_lock_handle(sib: Path):
+    """Try a non-blocking exclusive flock on SIB/lock so we never clone a sibling mid-compile.
+    Returns an open file handle (caller must close) when safe to clone, or None when busy."""
+    lock_path = sib / 'lock'
+    if not lock_path.exists():
+        return False  # no lock file: quiescent
+    import fcntl
+    try:
+        fh = open(lock_path, 'r+', encoding='utf-8')
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return None
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def _dir_has_entries(path: Path) -> bool:
+    try:
+        return path.is_dir() and not path.is_symlink() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def _apfs_clone_tree(source: Path, staging: Path) -> bool:
+    try:
+        import apfs_clone
+        return apfs_clone.clone_directory(source, staging)
+    except (ImportError, OSError):
+        return False
+
+
 def seed_packages(packages: Path, workspace: Path) -> None:
-    """The host's package checkouts, seeded once from this slot's own (or sibling nightly-next host root for rc)
-    as a clone so nothing is fetched again, without workspace-state.json."""
-    if packages.exists():
+    """The host's package checkouts, seeded once from this slot's own or any warm sibling channel host root
+    (nightly-next <-> rc <-> release) as a clone so nothing is fetched again, without workspace-state.json."""
+    if _dir_has_entries(packages):
         return
-    candidates = [workspace / '.spm-cache']
-    if packages.parent.name == 'rc':
-        candidates.append(packages.parent.parent / 'nightly-next' / 'SourcePackages')
-    for slot in candidates:
+    candidates: list[tuple[Path, Path | None]] = [(workspace / '.spm-cache', None)]
+    candidates.extend((sib / 'SourcePackages', sib) for sib in sibling_host_roots(packages.parent))
+    for slot, sib in candidates:
         if not slot.is_dir():
             continue
         resolved = slot.resolve()
         if not any(resolved.iterdir()):
             continue
+        lock_fh = _sibling_lock_handle(sib) if sib is not None else False
+        if lock_fh is None:
+            continue
         staging = packages.with_name(f'{packages.name}.seed.{os.getpid()}')
         remove(staging)
         try:
-            import apfs_clone
-            cloned = apfs_clone.clone_directory(resolved, staging)
-        except (ImportError, OSError):
-            cloned = False
-        try:
+            cloned = _apfs_clone_tree(resolved, staging)
             if not cloned:
                 shutil.copytree(resolved, staging, symlinks=True)
             # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
             # that one slot's artifacts (run 43304572615). The build's resolve writes this tree's own.
             remove(staging / 'workspace-state.json')
+            remove(packages)
             staging.replace(packages)
             return
         except OSError as error:
             print(f'::warning title=nightly host build root::package checkouts not seeded ({error})')
             remove(staging)
+        finally:
+            if lock_fh:
+                lock_fh.close()
     packages.mkdir(parents=True, exist_ok=True)
+
+
+def seed_compilation_cache(cache: Path, root: Path) -> str:
+    """APFS clonefile-seed ROOT's CompilationCache from the freshest quiescent warm sibling channel (0 extra disk blocks)."""
+    if _dir_has_entries(cache):
+        return ''
+    for sib in sibling_host_roots(root):
+        donor = sib / 'CompilationCache'
+        if not _dir_has_entries(donor):
+            continue
+        lock_fh = _sibling_lock_handle(sib)
+        if lock_fh is None:
+            continue
+        staging = cache.with_name(f'{cache.name}.seed.{os.getpid()}')
+        remove(staging)
+        started = time.monotonic()
+        try:
+            if not _apfs_clone_tree(donor, staging):
+                remove(staging)
+                return ''
+            remove(cache)
+            staging.replace(cache)
+            donor_label = sib.parent.name if sib.name == HOST_ROOT_NAME else sib.name
+            print(f'NEXT host CompilationCache seeded from {donor_label} via APFS clonefile '
+                  f'({(time.monotonic() - started) * 1000:.0f} ms)', flush=True)
+            return donor_label
+        except OSError as error:
+            print(f'::warning title=nightly host build root::CompilationCache not seeded ({error})')
+            remove(staging)
+            return ''
+        finally:
+            if lock_fh:
+                lock_fh.close()
+    return ''
+
+
+def seed_derived_data(derived_data: Path, root: Path) -> str:
+    """APFS clonefile-seed a missing ROOT/DerivedData from the freshest quiescent warm sibling channel
+    (0 extra disk blocks). Strips prior channel .app bundles, CompilationCache.noindex symlink, and XCBuildData
+    so Xcode replans cleanly."""
+    if (derived_data / 'Build').is_dir():
+        return ''
+    for sib in sibling_host_roots(root):
+        donor = sib / 'DerivedData'
+        if not (donor / 'Build').is_dir() or donor.is_symlink():
+            continue
+        lock_fh = _sibling_lock_handle(sib)
+        if lock_fh is None:
+            continue
+        staging = derived_data.with_name(f'{derived_data.name}.seed.{os.getpid()}')
+        remove(staging)
+        started = time.monotonic()
+        try:
+            if not _apfs_clone_tree(donor, staging):
+                remove(staging)
+                return ''
+            remove(staging / 'CompilationCache.noindex')
+            for bundle in sorted((staging / 'Build' / 'Products').glob('*/*.app')):
+                remove(bundle)
+            for name in BUILD_DATABASE:
+                remove(staging / name)
+            remove(derived_data)
+            staging.replace(derived_data)
+            donor_label = sib.parent.name if sib.name == HOST_ROOT_NAME else sib.name
+            print(f'NEXT host DerivedData seeded from {donor_label} via APFS clonefile '
+                  f'({(time.monotonic() - started) * 1000:.0f} ms)', flush=True)
+            return donor_label
+        except OSError as error:
+            print(f'::warning title=nightly host build root::DerivedData not seeded ({error})')
+            remove(staging)
+            return ''
+        finally:
+            if lock_fh:
+                lock_fh.close()
+    return '' 
 
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
@@ -933,6 +1172,29 @@ def prune_host(root: Path, workspace: Path | None = None) -> str:
     return why
 
 
+def report_host_selection(root: Path, clean: str, note: str, after_failure: bool, pruned: bool) -> None:
+    """Checks API receipt for the actual host tree. Reasons can contain source paths, so use fixed codes."""
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    tree = {ONE_JOB_STATE: 'primary', OVERLAP_STATE: 'overlap'}.get(root.parent.name, 'shared')
+    mode = 'clean' if clean else 'incremental'
+    if clean:
+        reason = 'no_prior_build' if clean == 'no earlier build on this builder' else 'unknown'
+    elif after_failure:
+        reason = 'after_failure'
+    elif note == 'the toolchain, a build setting, a lockfile or a submodule changed':
+        reason = 'inputs_changed'
+    elif note in ('no readable record of the last build', 'the last built commit cannot be compared'):
+        reason = 'prior_unknown'
+    else:
+        reason = 'structure_changed' if note else 'kept'
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import host_headline  # noqa: PLC0415  (same scripts/ci directory; Leo, 2026-12-16: ''load ' is meaningless we cant keep doing load')
+    print(f'::notice title=Nightly Release state::v=1 mode={mode} reason={reason} '
+          f'cas_pruned={int(pruned)} tree={tree} {host_headline.fields(host_headline.read())} '
+          f'cpus={os.cpu_count() or "unknown"}')
+
+
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
     """Ready ROOT/DerivedData for the tree cloned into ROOT/src; returns (mode, reason). The caller
     holds ROOT's lock."""
@@ -940,18 +1202,24 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    prune_host(root, workspace)
+    pruned = bool(prune_host(root, workspace))
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
     cleanup_start = time.monotonic()
     bundle_candidates = 0
+    seeded_dd_from = ''
     if reason:
         cleanup_mode = 'clean'
         remove(derived_data)
     elif not (derived_data / 'Build').is_dir():
-        cleanup_mode = 'missing'
-        reason = 'no earlier build on this builder'
+        seeded_dd_from = seed_derived_data(derived_data, root)
+        if seeded_dd_from:
+            cleanup_mode = f'seeded:{seeded_dd_from}'
+            note = f'seeded DerivedData from {seeded_dd_from} via APFS clonefile' + (f'; {note}' if note else '')
+        else:
+            cleanup_mode = 'missing'
+            reason = 'no earlier build on this builder'
     else:
         cleanup_mode = 'incremental'
         for bundle in sorted((derived_data / 'Build' / 'Products').glob('*/*.app')):
@@ -960,7 +1228,9 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     print(f'NEXT host product cleanup: mode={cleanup_mode} bundle_candidates={bundle_candidates} '
           f'elapsed_seconds={time.monotonic() - cleanup_start:.3f}', flush=True)
     derived_data.mkdir(parents=True, exist_ok=True)
-    # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds.
+    # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds and seed from sibling channel.
+    if not pruned:
+        seed_compilation_cache(root / 'CompilationCache', root)
     link(derived_data / 'CompilationCache.noindex', root / 'CompilationCache')
     seed_packages(root / 'SourcePackages', workspace)
     link(src / '.spm-cache', root / 'SourcePackages')
@@ -971,6 +1241,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     temporary = state_file.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
+    report_host_selection(root, reason, note, state['after_failure'], pruned)
     if reason:
         log_build(root, 'clean', reason, head)
         return 'clean', reason
