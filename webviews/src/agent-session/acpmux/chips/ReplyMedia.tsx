@@ -20,6 +20,7 @@ import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
@@ -231,24 +232,51 @@ export function MediaPlayer({
     if (kind !== "video") return;
     const video = media.current?.querySelector("video");
     if (!video) return;
+    const doc = video.ownerDocument;
+    let active = true;
+    let pending = false;
     // Two native 37 px bars, two 8 px clearances, our 28 px target and its 4 px margin.
     // If they cannot fit, reserve an action row above the player, including before playback.
     let lastShort: boolean | undefined;
-    const initialHeight = video.getBoundingClientRect().height;
-    if (initialHeight > 0) {
-      lastShort = initialHeight < 126;
-      setShort(lastShort);
-    }
-    return observeElementResize(video, () => {
+    const syncShort = () => {
       const height = video.getBoundingClientRect().height;
       if (height <= 0) return;
       const next = height < 126;
       if (next === lastShort) return;
       lastShort = next;
+      setShort(next);
+    };
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      syncShort();
+    }
+    const stopResize = observeElementResize(video, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const height = video.getBoundingClientRect().height;
+      if (height <= 0) return;
+      const next = height < 126;
+      if (next === lastShort) return;
       return () => {
+        if (!active) return;
+        lastShort = next;
         setShort(next);
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      syncShort();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [kind]);
   if (kind === "audio")
     return (
