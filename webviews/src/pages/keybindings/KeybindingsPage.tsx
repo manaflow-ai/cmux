@@ -821,15 +821,31 @@ function Recorder({
     recording.confirmed > 0 &&
     !recording.held &&
     (!recording.key || keyMatches(recording.key, { key: binding.key, exact: true }));
-  const saved = showsSaved
-    ? binding.conflicts.flatMap((id) => bindings.filter((other) => other.id === id && !other.removed))
-    : [];
   const prompt = recording.prompt;
-  const owners = prompt
-    ? [...new Set(prompt.conflicts.map((other) => formatCommandTitle(other.title)))].join(", ")
-    : "";
+  let owners = "";
+  if (prompt && prompt.conflicts.length > 0) {
+    const seenOwners = new Set<string>();
+    for (let i = 0; i < prompt.conflicts.length; i += 1) {
+      const title = formatCommandTitle(prompt.conflicts[i]!.title);
+      if (seenOwners.has(title)) continue;
+      seenOwners.add(title);
+      owners = owners ? `${owners}, ${title}` : title;
+    }
+  }
   const scoped = Boolean(prompt?.conflicts.length) && prompt!.conflicts.every((other) => other.takesAll === false);
-  const titles = prompt ? [] : [...new Set(saved.map((other) => formatCommandTitle(other.title)))];
+  const titles: string[] = [];
+  if (!prompt && showsSaved && binding.conflicts.length > 0) {
+    const conflictIds = new Set(binding.conflicts);
+    const seenTitles = new Set<string>();
+    for (let i = 0; i < bindings.length; i += 1) {
+      const other = bindings[i]!;
+      if (other.removed || !conflictIds.has(other.id)) continue;
+      const title = formatCommandTitle(other.title);
+      if (seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      titles.push(title);
+    }
+  }
   const taken = Boolean(prompt || recording.refusal);
   const cleanTitle = formatCommandTitle(binding.title);
   const refusalOwner = recording.refusalOwner ? formatCommandTitle(recording.refusalOwner) : undefined;
