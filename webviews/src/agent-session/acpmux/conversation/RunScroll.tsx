@@ -70,9 +70,12 @@ function useScrollFades(follow: boolean) {
         scrollFrame.current = 0;
       }
     };
-    const stopResize = observeElementResize(inner, () => {
+    let pendingResize = false;
+    const planResize = () => {
       const scrollHeight = node.scrollHeight;
-      const end = scrollHeight - node.clientHeight;
+      const clientHeight = node.clientHeight;
+      if (clientHeight <= 0 && scrollHeight <= 0) return undefined;
+      const end = scrollHeight - clientHeight;
       if (following.current && atEnd.current) {
         const nextTop = Math.max(0, end);
         atEnd.current = true;
@@ -88,6 +91,14 @@ function useScrollFades(follow: boolean) {
         cancelPendingScrollFades();
         writeFades(node, top > 1, top < end - 1);
       };
+    };
+    const stopResize = observeElementResize(inner, () => {
+      if (isPageHidden(node.ownerDocument)) {
+        pendingResize = true;
+        return undefined;
+      }
+      pendingResize = false;
+      return planResize();
     });
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
@@ -95,6 +106,9 @@ function useScrollFades(follow: boolean) {
           node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
           scrollFrame.current = 0;
         }
+      } else if (pendingResize) {
+        pendingResize = false;
+        if (node.isConnected) planResize()?.();
       } else if (pendingFades.current && !scrollFrame.current) {
         const win = node.ownerDocument.defaultView;
         if (win?.requestAnimationFrame) {
