@@ -2,6 +2,9 @@
 /// scroll controller, imports nothing), so `links.ts` can hold a reveal's momentum without pulling
 /// the transcript's model (and its fonts) into every page that copies a link.
 import { writeScrollTop } from "../conversation/scrollController";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
+const RELEASE_EVENTS = ["pointerdown", "touchstart", "keydown"] as const;
 
 /// A trackpad fling's momentum after a scroll made from code (Leo 2026-11-12: "it doesn't, like,
 /// break the momentum and jump to bottom immediately"). WebKit keeps sending the fling's momentum as
@@ -101,13 +104,31 @@ export function installMomentumHold(
       event.stopImmediatePropagation();
     }
   };
-  page.addEventListener("wheel", wheel, { capture: true, passive: true });
-  for (const name of ["pointerdown", "touchstart", "keydown"]) page.addEventListener(name, release, true);
-  node.addEventListener("scroll", scroll, { capture: true, passive: true });
-  return () => {
+  const doc = node.ownerDocument;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    page.addEventListener("wheel", wheel, { capture: true, passive: true });
+    for (const name of RELEASE_EVENTS) page.addEventListener(name, release, true);
+    node.addEventListener("scroll", scroll, { capture: true, passive: true });
+  };
+  const detach = () => {
+    state.hold = undefined;
+    if (!attached) return;
+    attached = false;
     page.removeEventListener("wheel", wheel, true);
-    for (const name of ["pointerdown", "touchstart", "keydown"]) page.removeEventListener(name, release, true);
+    for (const name of RELEASE_EVENTS) page.removeEventListener(name, release, true);
     node.removeEventListener("scroll", scroll, true);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    unsubscribe();
+    detach();
     if (momentum.get(node) === state) momentum.delete(node);
   };
 }
