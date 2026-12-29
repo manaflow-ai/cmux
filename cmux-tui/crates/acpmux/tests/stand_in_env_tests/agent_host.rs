@@ -2,37 +2,31 @@
 //! runs under its own `__agent-host` process, keeps running while no
 //! controller is attached, and a new controller resumes after the last entry
 //! it logged without losing or repeating one.
-#![cfg(unix)]
-
-#[path = "agent_host/adopt_unlogged_tail.rs"]
+#[path = "../agent_host/adopt_unlogged_tail.rs"]
 mod adopt_unlogged_tail;
-#[path = "agent_host/answer_after_reattach.rs"]
+#[path = "../agent_host/answer_after_reattach.rs"]
 mod answer_after_reattach;
-#[path = "agent_host/carried_hold.rs"]
+#[path = "../agent_host/carried_hold.rs"]
 mod carried_hold;
-#[path = "agent_host/claude_record.rs"]
+#[path = "../agent_host/claude_record.rs"]
 mod claude_record;
-#[path = "agent_host/codex_pool_keeper.rs"]
+#[path = "../agent_host/codex_pool_keeper.rs"]
 mod codex_pool_keeper;
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-#[path = "agent_host/interrupt_text.rs"]
+use crate::daemon_env;
+#[path = "../agent_host/interrupt_text.rs"]
 mod interrupt_text;
-#[path = "agent_host/managed_suggestions.rs"]
+#[path = "../agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
-#[path = "agent_host/mcp_leftovers.rs"]
+#[path = "../agent_host/mcp_leftovers.rs"]
 mod mcp_leftovers;
-#[path = "agent_host/orphan_exit.rs"]
+#[path = "../agent_host/orphan_exit.rs"]
 mod orphan_exit;
-#[path = "agent_host/reattach_once.rs"]
+#[path = "../agent_host/reattach_once.rs"]
 mod reattach_once;
 // Debug builds only, as the watch it tests (`daemon/owner_exit.rs`).
 #[cfg(debug_assertions)]
-#[path = "agent_host/test_owner.rs"]
+#[path = "../agent_host/test_owner.rs"]
 mod test_owner;
-// This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().with_env(&[("LC_API_TOKEN", "synthetic-locale-shaped-secret")]);
 
 use acpmux::agent_host::link::{self, Connect, HostLauncher, Link};
 use acpmux::agent_host::{
@@ -172,6 +166,8 @@ fn write_executable(path: &Path, text: &str) {
 
 #[tokio::test]
 async fn agent_host_parent_does_not_retain_the_controller_environment() {
+    let _env = crate::env_guard::lock().await;
+    crate::env_guard::set("LC_API_TOKEN", "synthetic-locale-shaped-secret");
     let dir = scratch("parent-env");
     let parent = dir.join("parent.txt");
     let wrapper = dir.join("agent");
@@ -205,6 +201,7 @@ async fn agent_host_parent_does_not_retain_the_controller_environment() {
 
 #[tokio::test]
 async fn host_keeps_the_turn_running_without_a_controller_and_resumes_exactly() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("resume");
     let record = link::spawn(&launcher(), &spec(&dir, "s-resume")).await.expect("spawn host");
     let lock = live_lock(&dir, &record);
@@ -259,6 +256,7 @@ async fn host_keeps_the_turn_running_without_a_controller_and_resumes_exactly() 
 
 #[tokio::test]
 async fn detach_hands_off_and_a_second_owner_supersedes_the_first() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("detach");
     let record = link::spawn(&launcher(), &spec(&dir, "s-detach")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -286,6 +284,7 @@ async fn detach_hands_off_and_a_second_owner_supersedes_the_first() {
 
 #[tokio::test]
 async fn an_incompatible_controller_is_refused_and_the_agent_keeps_running() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("incompat");
     let record = link::spawn(&launcher(), &spec(&dir, "s-incompat")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -339,6 +338,7 @@ async fn an_incompatible_controller_is_refused_and_the_agent_keeps_running() {
 
 #[tokio::test]
 async fn a_wrong_token_gets_no_hello() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("token");
     let record = link::spawn(&launcher(), &spec(&dir, "s-token")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -360,6 +360,7 @@ async fn a_wrong_token_gets_no_hello() {
 /// told no as well, and the host serves on after both.
 #[tokio::test]
 async fn a_host_with_no_holder_answers_a_custody_ask_with_no() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("nohold");
     let record = link::spawn(&launcher(), &spec(&dir, "s-nohold")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -384,6 +385,7 @@ async fn a_host_with_no_holder_answers_a_custody_ask_with_no() {
 
 #[tokio::test]
 async fn a_replacement_host_keeps_a_partial_line_ending_in_a_key_prefix() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("split-grant");
     let mut launch = spec(&dir, "s-split-grant");
     launch.holder = Some(agent_host::HolderSpec::default());
@@ -452,6 +454,7 @@ sys.stdin.read()
 /// nothing, is asked as before.
 #[test]
 fn custody_is_not_asked_of_a_bridged_or_translated_host() {
+    let _env = crate::env_guard::read_blocking();
     let dir = scratch("bridged");
     let mut native = spec(&dir, "s-native");
     native.holder = Some(agent_host::HolderSpec::default());
@@ -482,6 +485,7 @@ fn custody_is_not_asked_of_a_bridged_or_translated_host() {
 /// instead of waiting for that pipe forever (and living forever).
 #[tokio::test]
 async fn an_escaped_grandchild_does_not_hold_back_the_exit() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("escape");
     let pid_file = dir.join("grandchild.pid");
     let mut spec = spec(&dir, "s-escape");
@@ -523,6 +527,7 @@ async fn an_escaped_grandchild_does_not_hold_back_the_exit() {
 /// the Exit once a controller reads them, however late it connects.
 #[tokio::test]
 async fn paced_output_left_in_the_pipe_at_exit_is_kept() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("paced");
     let mut spec = spec(&dir, "s-paced");
     // About 20 KB of lines: above the cap, below a pipe's buffer, so the
@@ -558,6 +563,7 @@ async fn paced_output_left_in_the_pipe_at_exit_is_kept() {
 /// not on a closed pipe.
 #[tokio::test]
 async fn a_line_that_is_not_utf8_never_ends_the_harness_output() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("bytes");
     let mut spec = spec(&dir, "s-bytes");
     spec.program = "python3".into();
@@ -610,6 +616,7 @@ async fn a_line_that_is_not_utf8_never_ends_the_harness_output() {
 /// made the fresh host's record watch end it, harness and turn with it.
 #[tokio::test]
 async fn cleaning_up_a_dead_incarnation_spares_the_newer_host_of_its_chat() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("stale");
     let launch = spec(&dir, "s-stale");
     let record = link::spawn(&launcher(), &launch).await.expect("spawn host");
@@ -641,6 +648,7 @@ async fn cleaning_up_a_dead_incarnation_spares_the_newer_host_of_its_chat() {
 /// liveness lock file behind: a stale `.live` file would outlive the session.
 #[tokio::test]
 async fn a_failed_start_leaves_no_live_file() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("nolive");
     let mut spec = spec(&dir, "s-nolive");
     spec.program = "/nonexistent/harness".into();
@@ -664,6 +672,7 @@ async fn a_failed_start_leaves_no_live_file() {
 
 #[tokio::test]
 async fn a_start_waits_for_a_harness_binary_an_update_is_replacing() {
+    let _env = crate::env_guard::read().await;
     // `npm install --global` removes the package and its bin link and writes
     // them again; a chat started in between failed with "spawn harness
     // process: No such file or directory (os error 2)".
@@ -703,6 +712,7 @@ async fn a_start_waits_for_a_harness_binary_an_update_is_replacing() {
 
 #[tokio::test]
 async fn a_harness_binary_that_never_comes_back_names_its_path() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("gone");
     let mut launch = spec(&dir, "s-gone");
     launch.program = dir.join("missing").join("agent").to_string_lossy().into_owned();
@@ -716,6 +726,7 @@ async fn a_harness_binary_that_never_comes_back_names_its_path() {
 
 #[test]
 fn discovery_rejects_linked_records_and_socket_paths_outside_the_host_namespace() {
+    let _env = crate::env_guard::read_blocking();
     use std::os::unix::fs::PermissionsExt;
 
     let dir = scratch("record-paths");
@@ -824,6 +835,7 @@ async fn hosted_agent(
 /// requests), and ends with this side's "agent process closed" once that death is proven.
 #[tokio::test]
 async fn a_fenced_request_cut_off_by_a_new_controller_settles_only_with_its_host() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-taken");
     let record = link::spawn(&launcher(), &never_reader(&dir, "s-fenced-taken")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -858,6 +870,7 @@ async fn a_fenced_request_cut_off_by_a_new_controller_settles_only_with_its_host
 /// when its controller stopped reading because an entry could not be logged (review 87).
 #[tokio::test]
 async fn a_fenced_answer_settles_once_its_host_is_killed() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-killed");
     let record = link::spawn(&launcher(), &never_reader(&dir, "s-fenced-killed")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -881,6 +894,7 @@ async fn a_fenced_answer_settles_once_its_host_is_killed() {
 /// (Claude's `cancelled`). The line stays unsettled while its host lives.
 #[tokio::test]
 async fn an_answer_does_not_settle_a_request_its_host_still_writes() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-answered");
     let error = json!({"jsonrpc": "2.0", "id": 1,
         "error": {"code": -32603, "message": "codex app-server stopped: it exited"}});
@@ -924,6 +938,7 @@ async fn an_answer_does_not_settle_a_request_its_host_still_writes() {
 /// stays unsettled while its host lives, also when that `Exit` is never acknowledged.
 #[tokio::test]
 async fn a_harness_exit_does_not_settle_a_line_its_host_still_writes() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-kept");
     let pid_file = dir.join("kept.pid");
     let hold = format!(
@@ -966,6 +981,7 @@ async fn a_harness_exit_does_not_settle_a_line_its_host_still_writes() {
 /// start nonce, and the line can not reach the harness after it.
 #[tokio::test]
 async fn a_cut_of_an_unproven_line_to_a_protocol_1_host_ends_that_host() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("cut-v1");
     let record = link::spawn(&launcher(), &slow_reader(&dir, "s-cut-v1")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -999,6 +1015,7 @@ async fn a_cut_of_an_unproven_line_to_a_protocol_1_host_ends_that_host() {
 /// a harness that reads nothing yet holds it.
 #[tokio::test]
 async fn a_fenced_line_settles_once_the_harness_has_it() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced");
     let slow = dir.join("agent");
     // Reads nothing for 3 s: the host's write of a line larger than the pipe waits that long.
@@ -1033,6 +1050,7 @@ async fn a_fenced_line_settles_once_the_harness_has_it() {
 /// settles once the harness reads it, through the new connection.
 #[tokio::test]
 async fn a_fenced_line_keeps_its_receipt_across_a_new_connection() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("refenced");
     let slow = dir.join("agent");
     // Reads nothing for 3 s: the host's write of a line larger than the pipe waits that long.
@@ -1071,6 +1089,7 @@ async fn a_fenced_line_keeps_its_receipt_across_a_new_connection() {
 /// settles only once nothing can write it any more (its host ended).
 #[tokio::test]
 async fn a_fenced_line_to_a_protocol_1_host_is_not_counted_written() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-v1");
     let record = link::spawn(&launcher(), &slow_reader(&dir, "s-fenced-v1")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -1103,6 +1122,7 @@ async fn a_fenced_line_to_a_protocol_1_host_is_not_counted_written() {
 /// frame it does not know, also when the host owes a receipt to the connection before it.
 #[tokio::test]
 async fn an_older_controller_gets_no_frame_it_does_not_know() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("v1-frames");
     let record = link::spawn(&launcher(), &slow_reader(&dir, "s-v1-frames")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -1151,6 +1171,7 @@ async fn an_older_controller_gets_no_frame_it_does_not_know() {
 /// the line settles (it is never written), it does not hold its fence forever.
 #[tokio::test]
 async fn a_fenced_line_to_a_closed_stdin_settles() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("fenced-closed");
     let closed = dir.join("agent");
     write_executable(&closed, "#!/bin/sh\nexec 0<&-\nexec sleep 30\n");
@@ -1178,6 +1199,7 @@ async fn a_fenced_line_to_a_closed_stdin_settles() {
 /// tell from the log which fenced lines its harness may not have yet.
 #[tokio::test]
 async fn a_fenced_line_is_logged_as_queued_before_it_and_written_after() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("queued");
     let record = link::spawn(&launcher(), &slow_reader(&dir, "s-queued")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -1217,6 +1239,7 @@ async fn a_fenced_line_is_logged_as_queued_before_it_and_written_after() {
 /// (`acked_h` equals `last_h`).
 #[tokio::test]
 async fn a_streamed_turn_leaves_no_entry_unacked_once_the_link_is_idle() {
+    let _env = crate::env_guard::read().await;
     use acpmux::agent::{Attached, ChildAgent};
     use acpmux::rpc::method;
     use std::sync::Arc;
