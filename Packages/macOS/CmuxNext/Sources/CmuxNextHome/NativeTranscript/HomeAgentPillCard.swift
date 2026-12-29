@@ -22,8 +22,19 @@ final class HomeAgentPillCard {
     private let start: (() -> Void)?
     private let popup = NativePopupHost(panel: NativePopupPanel(identifier: "cmux.home.agentPillCard"))
     private let card: OverlaySurfaceView
+    struct HeightKey: Equatable {
+        let userScale: CGFloat
+        let buttonTitle: String?
+        let scale: CGFloat
+    }
+
     /// The button's target (it runs ``startNow()``); the card keeps it.
     private var action: HomeAgentPillAction?
+    private var cachedHeight: (key: HeightKey, height: CGFloat)?
+    var measureHeight: @MainActor (NSStackView) -> CGFloat = { stack in
+        stack.layoutSubtreeIfNeeded()
+        return ceil(stack.fittingSize.height)
+    }
 
     /// - Parameters:
     ///   - peer: The agent's id.
@@ -78,9 +89,16 @@ final class HomeAgentPillCard {
         popup.panel.adoptThemeScope(of: view)
         card.applyTheme()
         let anchor = window.convertToScreen(view.convert(pill, to: nil))
-        content.layoutSubtreeIfNeeded()
-        let size = CGSize(width: Self.width, height: ceil(content.fittingSize.height))
+        let size = CGSize(width: Self.width, height: fittingHeight(scale: window.backingScaleFactor))
         popup.show(size: size, anchor: anchor, in: window, preferred: .below, makeKey: true)
+    }
+
+    func fittingHeight(scale: CGFloat) -> CGFloat {
+        let key = HeightKey(userScale: Typography.userScale, buttonTitle: startNowButton?.title, scale: scale)
+        if let cached = cachedHeight, cached.key == key { return cached.height }
+        let height = measureHeight(content)
+        cachedHeight = (key, height)
+        return height
     }
 
     func close() { popup.closePanel() }

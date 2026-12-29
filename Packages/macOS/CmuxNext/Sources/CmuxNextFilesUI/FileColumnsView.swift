@@ -21,6 +21,9 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
     private let root = FileColumnNode(entry: FileEntry(url: URL(fileURLWithPath: "/"), kind: .folder))
     private var showsHidden = false
     private var applying = false
+    private var appliedListing: (path: String, entries: [FileEntry])?
+    private(set) var listingBuildCount = 0
+    private(set) var iconCopyCount = 0
 
     init(actions: FilesPaneActions, icons: FileIconProvider, lister: any DirectoryListing) {
         self.actions = actions
@@ -46,12 +49,17 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
         guard value != showsHidden else { return }
         showsHidden = value
         listings.removeAll()
+        appliedListing = nil
         browser.loadColumnZero()
     }
 
     func show(_ entries: [FileEntry], of folder: URL, selection: Set<String>) {
         let folderPath = folder.standardizedFileURL.path
-        listings[folderPath] = FileSortOrder().sorted(entries).map(FileColumnNode.init)
+        if appliedListing?.path != folderPath || appliedListing?.entries != entries || listings[folderPath] == nil {
+            listings[folderPath] = FileSortOrder().sorted(entries).map(FileColumnNode.init)
+            appliedListing = (folderPath, entries)
+            listingBuildCount += 1
+        }
         var path = folderPath
         if selection.count == 1, let name = selection.first { path = (path as NSString).appendingPathComponent(name) }
         guard browser.path() != path else { return }
@@ -86,6 +94,7 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
             let entries = (try? await lister.list(url)) ?? []
             guard let self else { return }
             self.loading.remove(path)
+            if self.appliedListing?.path == path { self.appliedListing = nil }
             self.listings[path] = FileSortOrder().sorted(entries.filter { hidden || !$0.isHidden }).map(FileColumnNode.init)
             guard self.browser.lastColumn >= 0 else { return }
             for column in 0...self.browser.lastColumn where self.browser.parentForItems(inColumn: column) as? FileColumnNode === node {
@@ -126,12 +135,14 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
         copy.size = NSSize(width: 16, height: 16)
         if sizedIcons.count >= Self.maxSizedIcons { sizedIcons.removeAll(keepingCapacity: true) }
         sizedIcons[key] = (raw, copy)
+        iconCopyCount += 1
         return copy
     }
 
     func browser(_ browser: NSBrowser, willDisplayCell cell: Any, atRow row: Int, column: Int) {
         guard let cell = cell as? NSBrowserCell, let node = browser.item(ifValidRow: row, inColumn: column) as? FileColumnNode else { return }
-        cell.image = sizedIcon(for: node.entry)
+        let image = sizedIcon(for: node.entry)
+        if cell.image !== image { cell.image = image }
     }
 }
 

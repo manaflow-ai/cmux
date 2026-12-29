@@ -28,6 +28,8 @@ final class HomeChiefReactionRows: NSStackView {
     private var shown: [ObjectIdentifier: String] = [:]
     /// Wake Chief's value that runs while this Chief sets none ("true", "false"); nil while it sets one.
     private(set) var standingWake: String?
+    private(set) var menuBuildCount = 0
+    private(set) var fieldWriteCount = 0
 
     init(width: CGFloat) {
         super.init(frame: .zero)
@@ -38,6 +40,7 @@ final class HomeChiefReactionRows: NSStackView {
         canWake.action = #selector(pickedWake(_:))
         canWake.font = Typography.body
         canWake.setAccessibilityLabel(HomeEngineStrings.reactionsCanWake)
+        populateCanWakeItemsIfNeeded()
         add(HomeChiefSettingsView.row(HomeEngineStrings.reactionsCanWake, canWake))
         add(disclosureRow())
         for (field, title, action) in [(harness, HomeEngineStrings.reactionHarness, #selector(editedHarness(_:))),
@@ -124,13 +127,10 @@ final class HomeChiefReactionRows: NSStackView {
         let resolved = snapshot.effective
         let own = snapshot.reactionsCanWake.flatMap { ["true", "false"].contains($0) ? $0 : nil }
         standingWake = own == nil ? ((resolved?.reactionsCanWake ?? true) ? "true" : "false") : nil
-        canWake.removeAllItems()
-        for (value, title) in [("true", HomeEngineStrings.reactionsOn), ("false", HomeEngineStrings.reactionsOff)] {
-            canWake.addItem(withTitle: title)
-            canWake.lastItem?.representedObject = value
-        }
+        populateCanWakeItemsIfNeeded()
         let shownWake = own ?? standingWake
-        canWake.selectItem(at: canWake.itemArray.firstIndex { $0.representedObject as? String == shownWake } ?? 0)
+        let targetIndex = canWake.itemArray.firstIndex { $0.representedObject as? String == shownWake } ?? 0
+        if canWake.indexOfSelectedItem != targetIndex { canWake.selectItem(at: targetIndex) }
         fill(harness, own: snapshot.classifierHarness, placeholder: Self.named(resolved?.classifierHarness, else: HomeEngineStrings.reactionHarnessClaudeRoute))
         fill(model, own: snapshot.classifierModel, placeholder: Self.named(resolved?.classifierModel, else: ""))
         fill(prompt, own: snapshot.classifierPrompt, placeholder: resolved?.classifierPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? HomeEngineStrings.reactionPromptBuiltIn)
@@ -142,10 +142,31 @@ final class HomeChiefReactionRows: NSStackView {
         return value
     }
 
+    private func populateCanWakeItemsIfNeeded() {
+        let expected = [("true", HomeEngineStrings.reactionsOn), ("false", HomeEngineStrings.reactionsOff)]
+        let items = canWake.itemArray
+        if items.count == expected.count,
+           zip(items, expected).allSatisfy({ ($0.representedObject as? String) == $1.0 && $0.title == $1.1 }) {
+            return
+        }
+        canWake.removeAllItems()
+        for (value, title) in expected {
+            canWake.addItem(withTitle: title)
+            canWake.lastItem?.representedObject = value
+        }
+        menuBuildCount += 1
+    }
+
     private func fill(_ field: NSTextField, own: String?, placeholder: String) {
         let text = own.flatMap { $0 == "default" ? nil : $0 } ?? ""
-        if field.currentEditor() == nil { field.stringValue = text }
-        field.placeholderString = placeholder
+        if field.currentEditor() == nil, field.stringValue != text {
+            field.stringValue = text
+            fieldWriteCount += 1
+        }
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+            fieldWriteCount += 1
+        }
         shown[ObjectIdentifier(field)] = text
     }
 
