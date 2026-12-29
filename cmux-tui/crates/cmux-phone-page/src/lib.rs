@@ -72,9 +72,17 @@ pub const VERBS: &[&str] = &[
     "browser.page.screenshot",
 ];
 
+const VERB_NAMES: &str = "navigate, back, forward, reload, state, eval, text, screenshot";
+
 /// Whether a phone tab answers `method`.
 pub fn supports(method: &str) -> bool {
-    VERBS.contains(&method)
+    let Some(verb) = method.strip_prefix("browser.page.") else {
+        return false;
+    };
+    matches!(
+        verb,
+        "navigate" | "back" | "forward" | "reload" | "state" | "eval" | "text" | "screenshot"
+    )
 }
 
 /// How long hostd waits for the phone's answer to `method` (a screenshot
@@ -103,10 +111,15 @@ impl Address {
     /// plain `tab_…` stays the Mac's tab).
     pub fn parse(target: &str) -> Option<Self> {
         let (tab, device) = target.split_once('@')?;
-        let valid_tab = tab.len() > "tab_".len()
-            && tab.starts_with("tab_")
-            && tab.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        if !valid_tab || device.is_empty() || device.chars().any(char::is_whitespace) {
+        let rest = tab.strip_prefix("tab_")?;
+        let valid_tab = !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let has_whitespace = if device.is_ascii() {
+            device.bytes().any(|b| b == b' ' || (0x09..=0x0D).contains(&b))
+        } else {
+            device.chars().any(char::is_whitespace)
+        };
+        if !valid_tab || device.is_empty() || has_whitespace {
             return None;
         }
         let device = (device != ANY_PHONE).then(|| device.to_owned());
@@ -141,6 +154,27 @@ impl Refusal {
     }
 }
 
+fn format_listed(linked: &[Linked]) -> String {
+    let cap = linked.iter().fold(0usize, |acc, p| {
+        acc.saturating_add(p.device_id.len()).saturating_add(p.name.len()).saturating_add(5)
+    });
+    let mut out = String::with_capacity(cap);
+    for (idx, phone) in linked.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        if phone.name.is_empty() {
+            out.push_str(&phone.device_id);
+        } else {
+            out.push_str(&phone.name);
+            out.push_str(" (");
+            out.push_str(&phone.device_id);
+            out.push(')');
+        }
+    }
+    out
+}
+
 /// The phone `device` names among `linked`: by device id, else by name
 /// (case-insensitive); `None` is the only one linked.
 pub fn pick<'a>(linked: &'a [Linked], device: Option<&str>) -> Result<&'a Linked, Refusal> {
@@ -151,63 +185,56 @@ pub fn pick<'a>(linked: &'a [Linked], device: Option<&str>) -> Result<&'a Linked
              (signed in, this Mac connected) and show the tab there with Open on iPhone",
         )
     };
-    let listed = || {
-        linked
-            .iter()
-            .map(|phone| {
-                if phone.name.is_empty() {
-                    phone.device_id.clone()
-                } else {
-                    format!("{} ({})", phone.name, phone.device_id)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let Some(device) = device else {
         return match linked {
             [] => Err(not_linked()),
             [one] => Ok(one),
             _ => Err(Refusal::new(
                 AMBIGUOUS,
-                format!("several iPhones are linked: {}; name one as tab_…@<device id>", listed()),
+                format!(
+                    "several iPhones are linked: {}; name one as tab_…@<device id>",
+                    format_listed(linked)
+                ),
             )),
         };
     };
     if let Some(phone) = linked.iter().find(|phone| phone.device_id == device) {
         return Ok(phone);
     }
-    let by_name: Vec<&Linked> =
-        linked.iter().filter(|phone| phone.name.eq_ignore_ascii_case(device)).collect();
-    match by_name.as_slice() {
-        [one] => Ok(one),
-        [] if linked.is_empty() => Err(not_linked()),
-        [] => Err(Refusal::new(
+    let mut matched: Option<&'a Linked> = None;
+    for phone in linked {
+        if phone.name.eq_ignore_ascii_case(device) {
+            if matched.is_some() {
+                return Err(Refusal::new(
+                    AMBIGUOUS,
+                    format!(
+                        "several iPhones are named {device}: {}; use a device id",
+                        format_listed(linked)
+                    ),
+                ));
+            }
+            matched = Some(phone);
+        }
+    }
+    match matched {
+        Some(phone) => Ok(phone),
+        None if linked.is_empty() => Err(not_linked()),
+        None => Err(Refusal::new(
             NOT_LINKED,
-            format!("no linked iPhone is named {device}; linked: {}", listed()),
-        )),
-        _ => Err(Refusal::new(
-            AMBIGUOUS,
-            format!("several iPhones are named {device}: {}; use a device id", listed()),
+            format!("no linked iPhone is named {device}; linked: {}", format_listed(linked)),
         )),
     }
+}
+
+fn unsupported_refusal(method: &str) -> Refusal {
+    Refusal::new(UNSUPPORTED, format!("a phone tab answers {VERB_NAMES}; not {method}"))
 }
 
 /// Checks an agent's call before it goes to the phone: a verb the phone
 /// answers, params an object with the tab. Returns the params to send.
 pub fn check(method: &str, params: &Value) -> Result<Map<String, Value>, Refusal> {
     if !supports(method) {
-        return Err(Refusal::new(
-            UNSUPPORTED,
-            format!(
-                "a phone tab answers {}; not {method}",
-                VERBS
-                    .iter()
-                    .map(|v| v.trim_start_matches("browser.page."))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ));
+        return Err(unsupported_refusal(method));
     }
     let Some(params) = params.as_object() else {
         return Err(Refusal::new(BAD_REQUEST, "params must be an object"));
@@ -218,10 +245,77 @@ pub fn check(method: &str, params: &Value) -> Result<Map<String, Value>, Refusal
     Ok(params.clone())
 }
 
+fn estimate_map_json_len(map: &Map<String, Value>) -> usize {
+    let mut total: usize = 2;
+    for (k, v) in map {
+        total = total.saturating_add(k.len()).saturating_add(6);
+        match v {
+            Value::String(s) => {
+                total = total.saturating_add(s.len()).saturating_add(2);
+            }
+            Value::Object(inner) => {
+                total = total.saturating_add(inner.len().saturating_mul(24));
+            }
+            Value::Array(items) => {
+                total = total.saturating_add(items.len().saturating_mul(12));
+            }
+            _ => {
+                total = total.saturating_add(16);
+            }
+        }
+    }
+    total
+}
+
+fn estimate_value_json_len(value: &Value) -> usize {
+    match value {
+        Value::String(s) => s.len().saturating_add(2),
+        Value::Object(map) => estimate_map_json_len(map),
+        Value::Array(items) => items.len().saturating_mul(12).saturating_add(2),
+        _ => 16,
+    }
+}
+
+fn push_u64(buf: &mut Vec<u8>, mut n: u64) {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = digits.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(n % 10).unwrap_or(0));
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = digits.get(pos..) {
+        buf.extend_from_slice(slice);
+    }
+}
+
+fn push_json_str(buf: &mut Vec<u8>, text: &str) {
+    let bytes = text.as_bytes();
+    if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+        buf.push(b'"');
+        buf.extend_from_slice(bytes);
+        buf.push(b'"');
+    } else {
+        let _ = serde_json::to_writer(buf, text);
+    }
+}
+
 /// hostd → phone: one call, `{"id":N,"method":M,"params":{…}}\n`.
 pub fn request_line(id: u64, method: &str, params: &Map<String, Value>) -> Vec<u8> {
-    let mut line = json!({"id": id, "method": method, "params": params}).to_string().into_bytes();
-    line.push(b'\n');
+    let cap = 48usize.saturating_add(method.len()).saturating_add(estimate_map_json_len(params));
+    let mut line = Vec::with_capacity(cap);
+    line.extend_from_slice(b"{\"id\":");
+    push_u64(&mut line, id);
+    line.extend_from_slice(b",\"method\":");
+    push_json_str(&mut line, method);
+    line.extend_from_slice(b",\"params\":");
+    let _ = serde_json::to_writer(&mut line, params);
+    line.extend_from_slice(b"}\n");
     line
 }
 
@@ -239,45 +333,88 @@ pub struct Request {
 pub fn parse_request(line: &[u8]) -> Result<Request, (Option<u64>, Refusal)> {
     let value: Value = serde_json::from_slice(line)
         .map_err(|_| (None, Refusal::new(BAD_REQUEST, "one JSON line")))?;
-    let id = value
-        .get("id")
-        .and_then(Value::as_u64)
-        .ok_or((None, Refusal::new(BAD_REQUEST, "no id")))?;
-    let method = value.get("method").and_then(Value::as_str).unwrap_or_default();
-    let params = check(method, value.get("params").unwrap_or(&Value::Null))
-        .map_err(|refusal| (Some(id), refusal))?;
-    let tab = params
-        .get("tab")
-        .and_then(Value::as_str)
-        .ok_or_else(|| (Some(id), Refusal::new(BAD_REQUEST, "a request needs a tab")))?
-        .to_owned();
-    Ok(Request { id, method: method.to_owned(), tab, params })
+    let Value::Object(mut obj) = value else {
+        return Err((None, Refusal::new(BAD_REQUEST, "no id")));
+    };
+    let id =
+        obj.get("id").and_then(Value::as_u64).ok_or((None, Refusal::new(BAD_REQUEST, "no id")))?;
+    let method = match obj.remove("method") {
+        Some(Value::String(s)) => s,
+        _ => String::new(),
+    };
+    if !supports(&method) {
+        return Err((Some(id), unsupported_refusal(&method)));
+    }
+    let params = match obj.remove("params") {
+        Some(Value::Object(map)) => map,
+        _ => return Err((Some(id), Refusal::new(BAD_REQUEST, "params must be an object"))),
+    };
+    let Some(tab) = params.get("tab").and_then(Value::as_str).filter(|tab| tab.starts_with("tab_"))
+    else {
+        return Err((Some(id), Refusal::new(BAD_REQUEST, "params.tab must name a tab_… id")));
+    };
+    let tab = tab.to_owned();
+    Ok(Request { id, method, tab, params })
 }
 
 /// phone → hostd: the answer to call `id`, `{"id":N,"ok":true,"value":V}\n` or
 /// `{"id":N,"error":{"code":C,"message":M}}\n`.
 pub fn answer_line(id: u64, answer: Result<Value, (&str, &str)>) -> Vec<u8> {
-    let value = match answer {
-        Ok(value) => json!({"id": id, "ok": true, "value": value}),
-        Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
-    };
-    let mut line = value.to_string().into_bytes();
-    line.push(b'\n');
-    line
+    match answer {
+        Ok(value) => {
+            let cap = 48usize.saturating_add(estimate_value_json_len(&value));
+            let mut line = Vec::with_capacity(cap);
+            line.extend_from_slice(b"{\"id\":");
+            push_u64(&mut line, id);
+            line.extend_from_slice(b",\"ok\":true,\"value\":");
+            let _ = serde_json::to_writer(&mut line, &value);
+            line.extend_from_slice(b"}\n");
+            line
+        }
+        Err((code, message)) => {
+            let cap = 64usize.saturating_add(code.len()).saturating_add(message.len());
+            let mut line = Vec::with_capacity(cap);
+            line.extend_from_slice(b"{\"error\":{\"code\":");
+            push_json_str(&mut line, code);
+            line.extend_from_slice(b",\"message\":");
+            push_json_str(&mut line, message);
+            line.extend_from_slice(b"},\"id\":");
+            push_u64(&mut line, id);
+            line.extend_from_slice(b"}\n");
+            line
+        }
+    }
 }
 
 /// hostd's reading of one answer line: the call's id and its result, the
 /// refusal as `{code, message}`.
 pub fn parse_answer(line: &[u8]) -> Option<(u64, Result<Value, Value>)> {
-    let value: Value = serde_json::from_slice(line).ok()?;
-    let id = value.get("id").and_then(Value::as_u64)?;
-    if value.get("ok").and_then(Value::as_bool) == Some(true) {
-        return Some((id, Ok(value.get("value").cloned().unwrap_or(Value::Null))));
+    let Value::Object(mut obj) = serde_json::from_slice::<Value>(line).ok()? else {
+        return None;
+    };
+    let id = obj.get("id").and_then(Value::as_u64)?;
+    if obj.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Some((id, Ok(obj.remove("value").unwrap_or(Value::Null))));
     }
-    let error = value.get("error")?;
-    let code = error.get("code").and_then(Value::as_str).unwrap_or("operation.failed");
-    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
-    Some((id, Err(json!({"code": code, "message": message}))))
+    let error = obj.remove("error")?;
+    let (code, message) = match error {
+        Value::Object(mut err_obj) => {
+            let code = match err_obj.remove("code") {
+                Some(Value::String(s)) => s,
+                _ => "operation.failed".to_owned(),
+            };
+            let message = match err_obj.remove("message") {
+                Some(Value::String(s)) => s,
+                _ => String::new(),
+            };
+            (code, message)
+        }
+        _ => ("operation.failed".to_owned(), String::new()),
+    };
+    let mut err_map = Map::new();
+    err_map.insert("code".to_owned(), Value::String(code));
+    err_map.insert("message".to_owned(), Value::String(message));
+    Some((id, Err(Value::Object(err_map))))
 }
 
 #[cfg(test)]
