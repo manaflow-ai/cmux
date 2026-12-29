@@ -126,7 +126,11 @@ export function PermissionActionButton({
     ...(hold ? holdButtonProps(hold, holdDescription ?? "") : {}),
     title: hold ? holdTitle(buttonProps.title, holdDescription ?? "") : buttonProps.title,
     "aria-label": label,
-    "aria-keyshortcuts": [cardKey?.aria, shortcut].filter(Boolean).join(" ") || undefined,
+    "aria-keyshortcuts": cardKey?.aria
+      ? shortcut
+        ? `${cardKey.aria} ${shortcut}`
+        : cardKey.aria
+      : shortcut || undefined,
   };
   if (kind)
     return (
@@ -662,7 +666,15 @@ export function PermissionCard({
             <AskExpand
               expanded={well.expanded}
               overflow={codeOverflow || diffOverflow}
-              controls={[command && `${wellId}-code`, files.length && `${wellId}-diff`].filter(Boolean).join(" ")}
+              controls={
+                command
+                  ? files.length
+                    ? `${wellId}-code ${wellId}-diff`
+                    : `${wellId}-code`
+                  : files.length
+                    ? `${wellId}-diff`
+                    : ""
+              }
               onToggle={well.toggle}
             />
           )
@@ -671,7 +683,7 @@ export function PermissionCard({
         {fileTitle && file ? (
           <AskTitle
             text={t("permission.verb.edit")}
-            code={file.path.split("/").pop() || file.path}
+            code={lastPathPart(file.path)}
             full={file.path}
             added={file.additions}
             removed={file.deletions}
@@ -699,7 +711,7 @@ export function PermissionCard({
                 className="acpmux-permission-plan acpmux-permission-plan-editor"
                 aria-label={t("permission.plan.editLabel")}
                 value={planEdit.text}
-                rows={Math.min(16, Math.max(4, planEdit.text.split("\n").length + 1))}
+                rows={Math.min(16, Math.max(4, countLinesCapped(planEdit.text, 15) + 1))}
                 spellCheck
                 // oxlint-disable-next-line jsx-a11y/no-autofocus -- the editor opens on the person's own click on Edit plan.
                 autoFocus
@@ -748,7 +760,13 @@ export function PermissionCard({
         <Surface.Actions className="acpmux-permission-buttons">
           {others.map((option, index) => {
             const label = otherLabels[index]!;
-            const full = [option.name.trim(), option.description?.trim()].filter(Boolean).join(" · ");
+            const trimmedName = option.name.trim();
+            const trimmedDesc = option.description?.trim();
+            const full = trimmedName
+              ? trimmedDesc
+                ? `${trimmedName} · ${trimmedDesc}`
+                : trimmedName
+              : (trimmedDesc ?? "");
             const more = full && full !== label ? full : undefined;
             const fullId = `${otherId}-${index}`;
             return (
@@ -937,7 +955,31 @@ function invokeAnswer(fn: () => unknown): Promise<unknown> {
   }
 }
 
+function countLinesCapped(text: string, maxLines: number): number {
+  let lines = 1;
+  let pos = 0;
+  while (lines < maxLines) {
+    const nl = text.indexOf("\n", pos);
+    if (nl < 0) break;
+    lines += 1;
+    pos = nl + 1;
+  }
+  return lines;
+}
+
+function lastPathPart(path: string): string {
+  const slash = path.lastIndexOf("/");
+  if (slash < 0) return path;
+  const tail = path.slice(slash + 1);
+  return tail || path;
+}
+
 function joinDescribedBy(...ids: Array<string | undefined>): string | undefined {
-  const joined = ids.filter(Boolean).join(" ");
+  let joined = "";
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i];
+    if (!id) continue;
+    joined = joined ? `${joined} ${id}` : id;
+  }
   return joined || undefined;
 }
