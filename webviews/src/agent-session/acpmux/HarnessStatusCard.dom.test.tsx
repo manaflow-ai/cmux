@@ -114,6 +114,27 @@ test("a value copies without replacing its selectable text, and Copy all uses la
   expect(copied.at(-1)).toContain("CWD: /Users/leo/cmux");
 });
 
+test("Session status keeps the cmux ID and copies the Claude Code transcript ID separately and in Copy all", async () => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const { container, copied } = await render(undefined, { family: "claude", harness: "work", agentSessionId: id });
+  expect(rowsOf(container)).toMatchObject({ Session: "session-123", "Claude Code session ID": id });
+  const value = container.querySelector<HTMLButtonElement>('[data-copy-label="Claude Code session ID"]')!;
+  await act(async () => value.click());
+  expect(copied).toEqual([id]);
+  expect(value.textContent).toContain("Copied");
+  await act(async () => container.querySelector<HTMLButtonElement>(".acpmux-harness-status__copy-all")!.click());
+  expect(copied[1]).toContain(`Session: session-123\nClaude Code session ID: ${id}\n`);
+});
+
+test.each([
+  { harness: "claude", agentSessionId: "  " },
+  { harness: "codex", agentSessionId: "thread" },
+  { harness: "claude", family: "codex", agentSessionId: "thread" },
+])("Session status omits a missing or non-Claude transcript ID (%o)", async (extra) => {
+  const { container } = await render(undefined, extra);
+  expect(rowsOf(container)).not.toHaveProperty("Claude Code session ID");
+});
+
 test("a non-collapsed selection inside a value remains a partial-copy gesture", async () => {
   const { container, copied } = await render();
   const value = container.querySelector<HTMLElement>(".acpmux-harness-status__value-text")!;

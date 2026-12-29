@@ -170,6 +170,42 @@ async function renderSessionInfo(props: ComponentProps<typeof SessionInfo>): Pro
   return container.querySelector<HTMLElement>('ul[data-section="environment"]')!;
 }
 
+test("Claude Code's resumable session id is visible and copyable", async () => {
+  const container = installDom();
+  const copied: string[] = [];
+  Object.defineProperty(dom!.window.navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void copied.push(text) },
+  });
+  const id = "claude-transcript-123";
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <EnvironmentSection
+        summary={{ sessionId: "cmux-session", family: "claude", agentSessionId: id, cwd: SCRATCHPAD } as Summary}
+      />,
+    );
+  });
+
+  const row = [...container.querySelectorAll<HTMLButtonElement>("button.acpmux-session-info-row")].find((button) =>
+    button.textContent?.includes(id),
+  );
+  expect(row).not.toBeUndefined();
+  expect(row?.textContent).toContain(translate("sessionInfo.environment.claudeSessionId"));
+  expect(row?.getAttribute("aria-label")).toBe(`${translate("sessionInfo.environment.claudeSessionId")}: ${id}`);
+  await act(async () => row!.click());
+  expect(copied).toEqual([id]);
+
+  await act(async () =>
+    root!.render(
+      <EnvironmentSection
+        summary={{ sessionId: "codex-session", family: "codex", agentSessionId: id, cwd: SCRATCHPAD } as Summary}
+      />,
+    ),
+  );
+  expect(container.textContent).not.toContain(id);
+});
+
 test("a repository's chat lists its project by name, its path only in the tooltip; it opens in Files", async () => {
   const base = chat(projectsRows);
   const folders: string[] = [];
