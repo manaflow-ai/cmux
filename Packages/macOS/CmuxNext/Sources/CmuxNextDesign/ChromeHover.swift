@@ -33,6 +33,22 @@ public final class ChromeHover {
         }
     }
 
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedRefreshKey: Equatable {
+        let paintsFill: Bool
+        let fill: ColorKey?
+        let borderWidth: CGFloat
+        let border: ColorKey?
+        let pressed: Bool
+    }
+
     private static let noGeometryActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull()]
 
     private weak var view: NSView?
@@ -40,6 +56,9 @@ public final class ChromeHover {
     private let outset: NSSize
     private let trackingOptions: NSTrackingArea.Options
     private var tracking: NSTrackingArea?
+    private var appliedRefreshKey: AppliedRefreshKey?
+    private var appliedFillCGColor: CGColor?
+    var onRefreshApplied: (@MainActor () -> Void)?
     /// The pointer hover that sets `state.hovering` (`followPointer`).
     public private(set) var pointer: PointerHover?
     public var state = State() {
@@ -192,16 +211,33 @@ public final class ChromeHover {
     public func refresh(animated: Bool = true) {
         guard let view else { return }
         view.performWithTheme {
-            // `paint` eases from the color at alpha 0, so the first hover fades in too.
-            Self.paint(fill, paintsFill ? Self.fillColor(state) : nil, animated: animated, pressed: state.pressed)
+            let targetFill = paintsFill ? Self.fillColor(state) : nil
             let targetBorderWidth = state.focused ? Metrics.lineWidth(1.5) : 0
-            let targetBorderColor: CGColor? = targetBorderWidth > 0 ? Palette.focusRing.cgColor : nil
+            let targetBorderNSColor: NSColor? = targetBorderWidth > 0 ? Palette.focusRing : nil
+            let key = AppliedRefreshKey(
+                paintsFill: paintsFill,
+                fill: targetFill.map(ColorKey.init),
+                borderWidth: targetBorderWidth,
+                border: targetBorderNSColor.map(ColorKey.init),
+                pressed: state.pressed
+            )
+            let needsSnap = !animated && fill.animation(forKey: "backgroundColor") != nil
+            let fillAligned = targetFill == nil
+                ? (fill.backgroundColor == nil || fill.backgroundColor?.alpha == 0)
+                : (fill.backgroundColor == appliedFillCGColor)
+            guard appliedRefreshKey != key || needsSnap || !fillAligned || fill.borderWidth != targetBorderWidth else { return }
+            appliedRefreshKey = key
+            // `paint` eases from the color at alpha 0, so the first hover fades in too.
+            Self.paint(fill, targetFill, animated: animated, pressed: state.pressed)
+            appliedFillCGColor = fill.backgroundColor
+            let targetBorderColor = targetBorderNSColor?.cgColor
             if fill.borderWidth != targetBorderWidth || (targetBorderWidth > 0 && fill.borderColor != targetBorderColor) {
                 Motion.feedback.transaction(nil) {
                     if let targetBorderColor { fill.borderColor = targetBorderColor }
                     fill.borderWidth = targetBorderWidth
                 }
             }
+            onRefreshApplied?()
         }
     }
 }

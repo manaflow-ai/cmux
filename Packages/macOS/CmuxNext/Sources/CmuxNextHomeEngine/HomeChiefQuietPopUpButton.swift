@@ -10,6 +10,21 @@ import CmuxNextIcons
 /// double-chevron indicator.
 @MainActor
 final class HomeChiefQuietPopUpButton: NSPopUpButton {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let isDarkTheme: Bool
+        let titleInk, chevronInk, pressedFill: ColorKey
+        let hoverFill, borderColor: ColorKey?
+        let borderWidth: CGFloat
+    }
+
     /// Visible pill height (26pt, matching V3 `.sel { height: 26px }`) plus 1pt top/bottom shadow room.
     static let pillInset: CGFloat = 1
     static let pillHeight: CGFloat = 26
@@ -55,9 +70,11 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     private var borderWidth: CGFloat = 0.5
     private var isDarkTheme = true
     private var cachedTitleSize: (title: String, font: NSFont, size: NSSize)?
-    private var cachedTintedMark: (ink: NSColor, image: NSImage)?
+    private var cachedTintedMark: (ink: ColorKey, image: NSImage)?
     private var cachedPillPath: (rect: NSRect, radius: CGFloat, path: NSBezierPath)?
     private var cachedStrokePath: (rect: NSRect, borderWidth: CGFloat, radius: CGFloat, path: NSBezierPath)?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
     var measureTitleSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         (text as NSString).size(withAttributes: [.font: font, .paragraphStyle: HomeChiefQuietPopUpButton.rightTruncatingStyle])
     }
@@ -267,10 +284,11 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     static let markPointSize: CGFloat = 9
 
     private func tintedMark(for ink: NSColor) -> NSImage {
-        if let cached = cachedTintedMark, cached.ink == ink { return cached.image }
+        let key = ColorKey(ink)
+        if let cached = cachedTintedMark, cached.ink == key { return cached.image }
         let mark = Self.mark ?? NSImage.icon(.disclosureExpanded, size: Self.chevronSide)
         let image = Self.tinted(mark, color: ink)
-        cachedTintedMark = (ink, image)
+        cachedTintedMark = (key, image)
         return image
     }
 
@@ -285,19 +303,38 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         return tinted
     }
 
-    private func applyTheme() {
+    func applyTheme() {
         let active = isPointerHovering || isRowHovering
         let showPill = isPointerHovering && isEnabled && DesignSettings.shared.showsHoverFills
         let scale = window?.backingScaleFactor ?? 2
+        let nextBorderWidth = Metrics.lineWidth(1 / scale)
         performWithTheme {
-            isDarkTheme = themeTokens.isDark
-            titleInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textPrimary : Palette.textSecondary)
-            chevronInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textSecondary : Palette.textTertiary)
-            hoverFill = showPill ? ChromeHover.raisedHoverFill : nil
-            pressedFill = Palette.pressedFill
-            borderColor = showPill ? Palette.paneBorder : nil
-            borderWidth = Metrics.lineWidth(1 / scale)
+            let nextDark = themeTokens.isDark
+            let nextTitleInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textPrimary : Palette.textSecondary)
+            let nextChevronInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textSecondary : Palette.textTertiary)
+            let nextHoverFill = showPill ? ChromeHover.raisedHoverFill : nil
+            let nextPressedFill = Palette.pressedFill
+            let nextBorderColor = showPill ? Palette.paneBorder : nil
+            let key = AppliedThemeKey(
+                isDarkTheme: nextDark,
+                titleInk: ColorKey(nextTitleInk),
+                chevronInk: ColorKey(nextChevronInk),
+                pressedFill: ColorKey(nextPressedFill),
+                hoverFill: nextHoverFill.map(ColorKey.init),
+                borderColor: nextBorderColor.map(ColorKey.init),
+                borderWidth: nextBorderWidth
+            )
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            isDarkTheme = nextDark
+            titleInk = nextTitleInk
+            chevronInk = nextChevronInk
+            hoverFill = nextHoverFill
+            pressedFill = nextPressedFill
+            borderColor = nextBorderColor
+            borderWidth = nextBorderWidth
+            needsDisplay = true
+            onApplyTheme?()
         }
-        needsDisplay = true
     }
 }
