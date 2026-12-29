@@ -16,7 +16,7 @@
 // card, its one row until the reader opens it) or never (the plain tool rows); `scope` turn, or
 // session (one card, at the session's latest edit).
 import { useContext, useMemo, useState } from "react";
-import { commonDirectory, turnFiles, turnPathsOnly, type PathRef, type TurnFile } from "../diff";
+import { commonDirectory, turnFiles, turnPathsOnly, type TurnFile } from "../diff";
 import { EditDiff } from "./EditDiff";
 import { cornerAction } from "./cornerActions";
 import { useAnchoredCollapse } from "./useAnchoredCollapse";
@@ -98,10 +98,17 @@ function Card({
   // The store outlives the card leaving the virtualized transcript; one open-state store
   // (useDisclosure.ts): a click is one transition of the transcript's owner.
   const { open: userOpened, set: setOpen } = useDisclosure({ card: row.id });
-  const edits = rows.flatMap((one) =>
-    (one.items ?? []).filter((item) => item.tool?.kind === "edit" || item.tool?.kind === "fileChange"),
-  );
-  const toolFiles = useMemo(() => turnFiles([...rows]), [rows]);
+  const edits: NonNullable<AcpmuxRow["items"]>[number][] = [];
+  for (let r = 0; r < rows.length; r += 1) {
+    const items = rows[r]!.items;
+    if (!items) continue;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const kind = item.tool?.kind;
+      if (kind === "edit" || kind === "fileChange") edits.push(item);
+    }
+  }
+  const toolFiles = useMemo(() => turnFiles(rows.slice()), [rows]);
   // An edit whose tool call carried no diff, or a Write whose old contents are unknown: a path
   // without counts.
   const labels = plainEditLabels(edits);
@@ -126,31 +133,52 @@ function Card({
   // failed call's, which no checkpoint file covers unless a later call changed that same file: a
   // call that succeeded on that file lists wherever its file lists, and any other path is that
   // file only by `namesCheckpointFile` (/tmp/x is /private/tmp/x, but docs/x is not x).
-  const same = (entry: PathRef) => (file: PathRef) => pathKey(file) === pathKey(entry);
-  const plain =
-    counts.files === toolFiles
-      ? labels.filter((entry) => !entry.path || !files.some(same({ ...entry, path: entry.path })))
-      : [
-          ...outsideRepository(
-            labels.flatMap((entry) => (entry.path && !entry.failed ? [{ ...entry, path: entry.path }] : [])),
-            counts.root,
-            files,
-          ),
-          ...labels.filter((entry) => {
-            if (!entry.failed) return false;
-            if (!entry.path) return true;
-            const named = { ...entry, path: entry.path };
-            return !(
-              toolFiles.some(same(named)) ||
-              pathsOnly.some(same(named)) ||
-              files.some((file) => namesCheckpointFile(named, file, counts.root))
-            );
-          }),
-        ];
+  const toolFileKeys = new Set<string>();
+  for (let i = 0; i < toolFiles.length; i += 1) toolFileKeys.add(pathKey(toolFiles[i]!));
+  let plain: typeof labels;
+  if (counts.files === toolFiles) {
+    plain = [];
+    for (let i = 0; i < labels.length; i += 1) {
+      const entry = labels[i]!;
+      if (!entry.path || !toolFileKeys.has(pathKey({ path: entry.path, canonical: entry.canonical }))) {
+        plain.push(entry);
+      }
+    }
+  } else {
+    const succeeded: ((typeof labels)[number] & { path: string })[] = [];
+    const pathsOnlyKeys = new Set<string>();
+    for (let i = 0; i < pathsOnly.length; i += 1) pathsOnlyKeys.add(pathKey(pathsOnly[i]!));
+    for (let i = 0; i < labels.length; i += 1) {
+      const entry = labels[i]!;
+      if (entry.path && !entry.failed) succeeded.push({ ...entry, path: entry.path });
+    }
+    plain = outsideRepository(succeeded, counts.root, files).slice();
+    for (let i = 0; i < labels.length; i += 1) {
+      const entry = labels[i]!;
+      if (!entry.failed) continue;
+      if (!entry.path) {
+        plain.push(entry);
+        continue;
+      }
+      const named = { ...entry, path: entry.path };
+      const key = pathKey(named);
+      if (toolFileKeys.has(key) || pathsOnlyKeys.has(key)) continue;
+      let matchedCheckpoint = false;
+      for (let f = 0; f < files.length; f += 1) {
+        if (namesCheckpointFile(named, files[f]!, counts.root)) {
+          matchedCheckpoint = true;
+          break;
+        }
+      }
+      if (!matchedCheckpoint) plain.push(entry);
+    }
+  }
   // Undo leaves the paths listed without counts as they are: the page never had their old text.
-  const kept = pathsOnly
-    .filter((entry) => !toolFiles.some((file) => pathKey(file) === pathKey(entry)))
-    .map((entry) => entry.path);
+  const kept: string[] = [];
+  for (let i = 0; i < pathsOnly.length; i += 1) {
+    const entry = pathsOnly[i]!;
+    if (!toolFileKeys.has(pathKey(entry))) kept.push(entry.path);
+  }
   const total = files.length + plain.length;
   const single = total === 1 && files.length === 1 ? files[0] : undefined;
   // Read only, Undo would write the owner's files.
