@@ -25,7 +25,7 @@ final class SidebarNowPlayingLevels: NSView {
         ([0.65, 0.35, 0.9, 0.5, 1.0, 0.65], 1.3),
         ([0.3, 0.75, 0.45, 0.9, 0.5, 0.3], 1.9),
     ]
-    private let bars = (0..<3).map { _ in CALayer() }
+    let bars = (0..<3).map { _ in CALayer() }
     private(set) var isPlaying = false
     /// Pins Reduce Motion for these bars only (tests); nil follows `Motion.animatesLoops`.
     var reduceMotionOverride: Bool? { didSet { update() } }
@@ -33,8 +33,12 @@ final class SidebarNowPlayingLevels: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let disabledActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull(),
+        ]
         for bar in bars {
             // Centered, so a bar grows up and down from the controls' center line.
+            bar.actions = disabledActions
             bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             layer?.addSublayer(bar)
         }
