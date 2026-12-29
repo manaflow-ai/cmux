@@ -611,6 +611,127 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             got_jobs = ghostty_mod._load_trusted_run_jobs("o/r", 500, "tok")
         self.assertEqual(got_jobs, [{"id": 1, "name": "j"}])
 
+    def test_feed_watch_and_ios_internal_notes_parallel_and_redirect(self) -> None:
+        import datetime as dt
+        import http.server
+        import subprocess
+        import threading
+
+        feed_mod = _load_file("nightly_next_feed_watch_w140", CI / "nightly_next_feed_watch.py")
+        notes_mod = _load_file("ios_internal_notes_w140", CI / "ios_internal_notes.py")
+
+        # 1. fetch_feed() follows 302 redirects through the pooled ConnectionPool.
+        xml_body = b"<rss><channel><item><pubDate>Tue, 29 Dec 2026 12:00:00 +0000</pubDate></item></channel></rss>"
+
+        class RedirectHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                if self.path == "/feed.xml":
+                    self.send_response(302)
+                    self.send_header("Location", "/target.xml")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(xml_body)))
+                self.end_headers()
+                self.wfile.write(xml_body)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            got_xml = feed_mod.fetch_feed(f"http://127.0.0.1:{srv.server_port}/feed.xml")
+            self.assertIn("29 Dec 2026", got_xml)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 2. starvation_dispatch parallelizes active_workflows and workflow_runs parallelizes pages 2..N.
+        wf_barrier = threading.Barrier(2, timeout=5.0)
+        page_barrier = threading.Barrier(2, timeout=5.0)
+
+        class FakeFeedGh(feed_mod.GitHub):
+            def __init__(self):
+                super().__init__("o/r", "tok", dry_run=True)
+                self.dispatched = []
+
+            def ref_sha(self, branch):
+                return "b" * 40
+
+            def call(self, method, path, body=None):
+                import urllib.parse
+                pg = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("page", [""])[0]
+                if pg == "1":
+                    return {"total_count": 250, "workflow_runs": [{"id": i, "status": "completed"} for i in range(100)]}
+                page_barrier.wait()
+                if pg == "2":
+                    return {"total_count": 250, "workflow_runs": [{"id": 100 + i, "status": "completed"} for i in range(100)]}
+                return {"total_count": 250, "workflow_runs": [{"id": 200 + i, "status": "completed"} for i in range(50)]}
+
+            def dispatch(self, workflow, ref, inputs=None):
+                self.dispatched.append((workflow, ref, inputs))
+
+        gh_pages = FakeFeedGh()
+        all_runs = gh_pages.workflow_runs("nightly.yml", "main")
+        self.assertEqual(len(all_runs), 250)
+
+        class ParallelStarveGh:
+            def __init__(self):
+                self.dispatched = []
+
+            def ref_sha(self, branch):
+                return "b" * 40
+
+            def workflow_runs(self, workflow, branch):
+                wf_barrier.wait()
+                return []
+
+            def dispatch(self, workflow, ref, inputs=None):
+                self.dispatched.append((workflow, ref, inputs))
+
+        now = dt.datetime(2026, 12, 29, 12, 0, tzinfo=dt.timezone.utc)
+        sgh = ParallelStarveGh()
+        res = feed_mod.starvation_dispatch(
+            sgh, now, feed=now - dt.timedelta(minutes=30), published_sha="a" * 40,
+            branch="feat-cmux-next", workflow="nightly-next-tick.yml", ref="main",
+            active_workflows=[("wf1.yml", "main"), ("wf2.yml", "main")],
+        )
+        self.assertIn("dispatched", res)
+        self.assertEqual(len(sgh.dispatched), 1)
+
+        # 3. ios_internal_notes parallelizes builder_runs(), _batched(), and preserves 502 split fallback.
+        builder_barrier = threading.Barrier(len(notes_mod.BUILD_WORKFLOWS), timeout=5.0)
+        batch_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_gh(args, stdin=None):
+            builder_barrier.wait()
+            wf = args[0]
+            if "ios-internal-nightly.yml" in wf:
+                return {"workflow_runs": [{"id": 1, "display_title": "build " + "a" * 40, "conclusion": "success", "created_at": "2026-12-29T01:00:00Z"}]}
+            return {"workflow_runs": [{"id": 2, "head_sha": "b" * 40, "conclusion": "success", "created_at": "2026-12-28T01:00:00Z"}]}
+
+        with mock.patch.object(notes_mod, "_gh", side_effect=fake_gh):
+            bruns = notes_mod.builder_runs()
+        self.assertEqual([r["id"] for r in bruns], [1, 2])
+
+        def fake_read(batch):
+            if len(batch) == 2:
+                batch_barrier.wait()
+                if 2 in batch:
+                    raise subprocess.CalledProcessError(1, "gh")
+            if batch == [2]:
+                raise subprocess.CalledProcessError(1, "gh")
+            return {x: x * 10 for x in batch}
+
+        got_batched = notes_mod._batched([1, 2, 3, 4], 2, fake_read)
+        self.assertEqual(got_batched, {1: 10, 2: None, 3: 30, 4: 40})
+
+
 
 
 def _run_pool_case(item):

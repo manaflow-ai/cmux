@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import importlib.util
 import json
@@ -472,19 +473,29 @@ def _graphql(fields: list[str]) -> dict:
 
 def _batched(items: list, size: int, read) -> dict:
     """read(batch) for each batch; a batch GitHub refuses (502 on a heavy query) is split in half and retried."""
+    def run_one(batch: list) -> dict:
+        out: dict = {}
+        pending = [batch]
+        while pending:
+            cur = pending.pop(0)
+            try:
+                out.update(read(cur))
+            except subprocess.CalledProcessError:
+                if len(cur) <= 1:  # one item GitHub keeps refusing: it falls back alone, the rest keep their PRs
+                    key = cur[0]["oid"] if isinstance(cur[0], dict) else cur[0]
+                    out[key] = None
+                    continue
+                half = len(cur) // 2
+                pending[:0] = [cur[:half], cur[half:]]
+        return out
+
+    batches = [items[i:i + size] for i in range(0, len(items), size)]
+    if len(batches) <= 1:
+        return run_one(batches[0]) if batches else {}
     out: dict = {}
-    pending = [items[i:i + size] for i in range(0, len(items), size)]
-    while pending:
-        batch = pending.pop(0)
-        try:
-            out.update(read(batch))
-        except subprocess.CalledProcessError:
-            if len(batch) <= 1:  # one item GitHub keeps refusing: it falls back alone, the rest keep their PRs
-                key = batch[0]["oid"] if isinstance(batch[0], dict) else batch[0]
-                out[key] = None
-                continue
-            half = len(batch) // 2
-            pending[:0] = [batch[:half], batch[half:]]
+    with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+        for chunk in pool.map(run_one, batches):
+            out.update(chunk)
     return out
 
 
@@ -522,19 +533,29 @@ def fetch_prs(commits: list[dict]) -> dict[str, dict | None]:
 
 def builder_runs() -> list[dict]:
     """Recent upload runs of the builder and the retired manual lane: {id, sha, conclusion, created_at}."""
-    runs = []
-    for wf in BUILD_WORKFLOWS:
+    def fetch_wf(wf: str) -> list[dict]:
         try:
             data = _gh([f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=30"])
         except subprocess.CalledProcessError:
-            continue
+            return []
+        out = []
         for r in data.get("workflow_runs", []):
             if wf == "ios-internal-nightly.yml":
                 m = re.search(r"\b([0-9a-f]{40})\b", r.get("display_title") or "")
                 sha = m.group(1) if m else None
             else:  # the retired lane built its branch head on push
                 sha = r.get("head_sha")
-            runs.append({"id": r["id"], "sha": sha, "conclusion": r.get("conclusion"), "created_at": r.get("created_at")})
+            out.append({"id": r["id"], "sha": sha, "conclusion": r.get("conclusion"), "created_at": r.get("created_at")})
+        return out
+
+    runs: list[dict] = []
+    if len(BUILD_WORKFLOWS) > 1:
+        with ThreadPoolExecutor(max_workers=len(BUILD_WORKFLOWS)) as pool:
+            for chunk in pool.map(fetch_wf, BUILD_WORKFLOWS):
+                runs.extend(chunk)
+    else:
+        for wf in BUILD_WORKFLOWS:
+            runs.extend(fetch_wf(wf))
     return runs
 
 
@@ -625,25 +646,43 @@ def find_base(repo: str, sha: str, base: str | None, asc_ref: str | None) -> tup
 def cmd_notes(sha: str, base: str | None, asc_ref: str | None, repo: str, out: Path | None) -> int:
     sha = resolve(repo, sha) or sys.exit(f"notes: {sha} is not a commit here")
     base, source = find_base(repo, sha, base, asc_ref)
-    prefixes = app_prefixes(repo, sha)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_prefixes = pool.submit(app_prefixes, repo, sha)
+        f_version = pool.submit(app_version, repo, sha)
+        prefixes = f_prefixes.result()
+        version = f_version.result()
     if base:
         commits = app_commits(repo, [f"{base}..{sha}"], prefixes)
     else:
         commits = app_commits(repo, [sha], prefixes, limit=UNKNOWN_BASE_COMMITS)
-    try:
-        prs = fetch_prs(commits)
-    except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as error:
-        # The note still ships: commit subjects stand in for every PR.
-        print(f"notes: PR lookup failed ({type(error).__name__}); using commit subjects", file=sys.stderr)
-        prs = {}
-    yolo = None
-    if base:
+
+    def _safe_fetch_prs() -> dict[str, dict | None]:
         try:
-            yolo = yolo_prs(_git(repo, "log", "--first-parent", "--merges", "--reverse", "--format=%s",
+            return fetch_prs(commits)
+        except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as error:
+            # The note still ships: commit subjects stand in for every PR.
+            print(f"notes: PR lookup failed ({type(error).__name__}); using commit subjects", file=sys.stderr)
+            return {}
+
+    def _safe_yolo() -> list[int] | None:
+        if not base:
+            return None
+        try:
+            return yolo_prs(_git(repo, "log", "--first-parent", "--merges", "--reverse", "--format=%s",
                                  f"{base}..{sha}").splitlines())
         except subprocess.CalledProcessError:
-            yolo = None
-    text = build_note(sha=sha, version=app_version(repo, sha), base=base, base_source=source, commits=commits, prs=prs,
+            return None
+
+    if base:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_prs = pool.submit(_safe_fetch_prs)
+            f_yolo = pool.submit(_safe_yolo)
+            prs = f_prs.result()
+            yolo = f_yolo.result()
+    else:
+        prs = _safe_fetch_prs()
+        yolo = None
+    text = build_note(sha=sha, version=version, base=base, base_source=source, commits=commits, prs=prs,
                       yolo=yolo)
     if out:
         out.write_text(text)

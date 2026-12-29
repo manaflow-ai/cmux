@@ -21,6 +21,7 @@ Needs GH_TOKEN with actions: read and issues: write.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import datetime as dt
 import email.utils
@@ -180,14 +181,31 @@ class GitHub:
         return self.call("GET", f"/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]
 
     def workflow_runs(self, workflow: str, branch: str | None = None) -> list[dict]:
-        runs: list[dict] = []
-        for page in range(1, 11):
-            query = {"per_page": 100, "page": page}
+        query = {"per_page": 100, "page": 1}
+        if branch:
+            query["branch"] = branch
+        first = self.call("GET", f"/actions/workflows/{workflow}/runs?{urllib.parse.urlencode(query)}")
+        batch = list(first["workflow_runs"])
+        if len(batch) < 100:
+            return batch
+        total_count = first.get("total_count")
+        max_page = min(10, (int(total_count) + 99) // 100) if isinstance(total_count, int) and total_count > 0 else 10
+        if max_page <= 1:
+            return batch
+
+        def fetch_page(page: int) -> list[dict]:
+            q = {"per_page": 100, "page": page}
             if branch:
-                query["branch"] = branch
-            batch = self.call("GET", f"/actions/workflows/{workflow}/runs?{urllib.parse.urlencode(query)}")["workflow_runs"]
-            runs.extend(batch)
-            if len(batch) < 100:
+                q["branch"] = branch
+            return list(self.call("GET", f"/actions/workflows/{workflow}/runs?{urllib.parse.urlencode(q)}")["workflow_runs"])
+
+        pages = list(range(2, max_page + 1))
+        with ThreadPoolExecutor(max_workers=min(6, len(pages))) as pool:
+            rest = list(pool.map(fetch_page, pages))
+        runs = batch
+        for page_runs in rest:
+            runs.extend(page_runs)
+            if len(page_runs) < 100:
                 break
         return runs
 
@@ -233,7 +251,7 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
                         published_sha: str, branch: str, workflow: str,
                         ref: str, inputs: dict[str, str] | None = None,
                         active_workflows: list[tuple[str, str | None]] | None = None,
-                        minutes: float = 25.0) -> str:
+                        minutes: float = 25.0, tip_sha: str | None = None) -> str:
     """Start one current-tip tick after 25 minutes of no publication.
 
     GitHub concurrency is deliberately not used as the starvation guard: a
@@ -244,7 +262,7 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
     """
     if feed is None or (now - feed).total_seconds() < minutes * 60:
         return "fresh"
-    tip = gh.ref_sha(branch)
+    tip = tip_sha if tip_sha is not None else gh.ref_sha(branch)
     if not tip or tip == published_sha:
         return "unchanged"
     # A nightly that is already building the candidate is the only build that
@@ -268,8 +286,14 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
             return run.get("event") == "workflow_dispatch" and "Promote nightly-next to" in title
         return True
 
-    active = [run for name, run_branch in (active_workflows or [(workflow, branch)])
-              for run in gh.workflow_runs(name, run_branch)
+    workflows = active_workflows or [(workflow, branch)]
+    if len(workflows) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(workflows))) as pool:
+            wf_runs = list(pool.map(lambda wb: gh.workflow_runs(wb[0], wb[1]), workflows))
+    else:
+        wf_runs = [gh.workflow_runs(workflows[0][0], workflows[0][1])]
+    active = [run for (name, run_branch), runs in zip(workflows, wf_runs)
+              for run in runs
               if blocks_candidate(name, run_branch, run)]
     if active:
         return f"running {active[0].get('html_url', active[0].get('id', '?'))}"
@@ -308,7 +332,7 @@ def fetch_feed(url: str) -> str:
     opener = urllib.request.urlopen
     pool = _http_pool() if opener is _STDLIB_URLOPEN else None
     if pool is not None:
-        _, data, _ = pool.request(request, 30, raise_errors=True)
+        _, data, _ = pool.request(request, 30, follow_redirects=True, raise_errors=True)
         return data.decode("utf-8", "replace")
     with opener(request, timeout=30) as response:
         return response.read().decode("utf-8", "replace")
@@ -446,7 +470,7 @@ def main(argv: list[str]) -> int:
         legacy_message = "not watched: NIGHTLY_NEXT_LEGACY_IDENTITY is off"
     else:
         try:
-            legacy_xml = fetch_feed(args.legacy_feed_url)
+            legacy_xml = next_xml if args.legacy_feed_url == args.feed_url else fetch_feed(args.legacy_feed_url)
             legacy_build, legacy_message = legacy_lag(now, next_xml, legacy_xml)
         except OSError as error:
             legacy_message = f"could not compare cmux NIGHTLY's feed {args.legacy_feed_url}: {error}"
@@ -460,20 +484,35 @@ def main(argv: list[str]) -> int:
         print("cmux NIGHTLY feed: " + legacy_message)
     stage: Stage | None = None
     try:
-        published_sha = published_commit(gh)
-        try:
-            classic_newest = read_feed(args.classic_feed_url)
-        except OSError as error:
-            print(f"::warning::could not read classic feed {args.classic_feed_url}: {error}")
-            classic_newest = None
-        oldest = oldest_waiting_push(gh, published_sha, newest)
+        def _read_classic_feed() -> dt.datetime | None:
+            try:
+                return read_feed(args.classic_feed_url)
+            except OSError as error:
+                print(f"::warning::could not read classic feed {args.classic_feed_url}: {error}")
+                return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            f_pub = pool.submit(published_commit, gh)
+            f_classic_feed = pool.submit(_read_classic_feed)
+            f_nightly = pool.submit(gh.runs, "nightly.yml", "nightly-next", newest)
+            f_artifacts = pool.submit(gh.runs, "cmux-tui-artifacts.yml", "feat-cmux-next", None, 1)
+            f_compiles = pool.submit(gh.runs, "cmux-next.yml", "feat-cmux-next", None, 5)
+            f_classic_sha = pool.submit(published_commit_for_release, gh, "nightly")
+            f_feat_tip = pool.submit(gh.ref_sha, "feat-cmux-next")
+            published_sha = f_pub.result()
+            f_oldest = pool.submit(oldest_waiting_push, gh, published_sha, newest)
+            classic_newest = f_classic_feed.result()
+            oldest = f_oldest.result()
+            nightly_runs = f_nightly.result()
+            artifact_runs = f_artifacts.result()
+            compile_runs = f_compiles.result()
         stage = assess(
             now, newest,
             pushes=[oldest] if oldest else [],
-            nightly=gh.runs("nightly.yml", "nightly-next", newest),
+            nightly=nightly_runs,
             jobs_of=gh.jobs,
-            artifacts=gh.runs("cmux-tui-artifacts.yml", "feat-cmux-next", per_page=1),
-            compiles=gh.runs("cmux-next.yml", "feat-cmux-next", per_page=5),
+            artifacts=artifact_runs,
+            compiles=compile_runs,
             max_lag_hours=args.max_lag_hours,
         )
         print(f"feed newest {newest.isoformat()}, waited {stage.waited_hours:.1f}h: {stage.reason}")
@@ -484,17 +523,25 @@ def main(argv: list[str]) -> int:
         # cancelled; each guard reads the branch tip when it dispatches. The
         # tick's request job performs the shared cmux-next/tui-tree check and
         # skips a stale or not-yet-ready candidate before promoting it.
-        print("next starvation: " + starvation_dispatch(
-            gh, now, feed=newest, published_sha=published_sha,
-            branch="feat-cmux-next", workflow="nightly-next-tick.yml", ref="main",
-            inputs={"sha": gh.ref_sha("feat-cmux-next")},
-            active_workflows=[("nightly-next-tick.yml", "main"), ("nightly-next-train.yml", "feat-cmux-next"),
-                              ("nightly.yml", "nightly-next"), ("nightly.yml", "main")]))
-        classic_sha = published_commit_for_release(gh, "nightly")
-        print("classic starvation: " + starvation_dispatch(
-            gh, now, feed=classic_newest, published_sha=classic_sha,
-            branch="main", workflow="nightly.yml", ref="main",
-            inputs={"force": "false"}))
+        feat_tip = f_feat_tip.result()
+        classic_sha = f_classic_sha.result()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_next_starve = pool.submit(
+                starvation_dispatch,
+                gh, now, feed=newest, published_sha=published_sha,
+                branch="feat-cmux-next", workflow="nightly-next-tick.yml", ref="main",
+                inputs={"sha": feat_tip}, tip_sha=feat_tip,
+                active_workflows=[("nightly-next-tick.yml", "main"), ("nightly-next-train.yml", "feat-cmux-next"),
+                                  ("nightly.yml", "nightly-next"), ("nightly.yml", "main")],
+            )
+            f_classic_starve = pool.submit(
+                starvation_dispatch,
+                gh, now, feed=classic_newest, published_sha=classic_sha,
+                branch="main", workflow="nightly.yml", ref="main",
+                inputs={"force": "false"},
+            )
+            print("next starvation: " + f_next_starve.result())
+            print("classic starvation: " + f_classic_starve.result())
     except OSError as error:  # urllib.error.URLError and HTTPError; the next check runs in 30 minutes
         print(f"::warning::GitHub API error, skipped this check: {error}")
     if legacy_build is not None:
