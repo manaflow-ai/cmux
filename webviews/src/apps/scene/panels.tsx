@@ -1,6 +1,6 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
 import type { SessionInfoSectionId } from "../../agent-session/acpmux/session-info/sessionInfoState";
@@ -79,25 +79,43 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
     visibleSlice?.get ?? noSlice,
   );
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     const doc = element.ownerDocument;
     let pending = false;
+    let lastHeight: number | undefined;
+    const readHeight = (target: Element, fromObserver: boolean): number | undefined => {
+      const height = target.getBoundingClientRect().height;
+      // Ignore hidden-tab 0-height collapse once a positive height has been reported.
+      if (fromObserver && height <= 0 && lastHeight !== undefined && lastHeight > 0) return undefined;
+      if (height === lastHeight) return undefined;
+      return height;
+    };
+    const sendHeight = (height: number | undefined) => {
+      if (height === undefined || height === lastHeight) return;
+      lastHeight = height;
+      layout(height);
+    };
     if (isPageHidden(doc)) pending = true;
-    else layout(element.getBoundingClientRect().height);
+    else sendHeight(readHeight(element, false));
     const stopResize = observeElementResize(element, (entry) => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
       pending = false;
-      if (entry) layout(entry.target.getBoundingClientRect().height);
+      if (!entry) return;
+      const height = readHeight(entry.target, true);
+      if (height === undefined) return;
+      return () => {
+        if (element.isConnected) sendHeight(height);
+      };
     });
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        layout(element.getBoundingClientRect().height);
+        sendHeight(readHeight(element, false));
       }
     }, doc);
     return () => {
