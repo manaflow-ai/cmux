@@ -8,7 +8,13 @@ import type { StartedSession } from "./started/startedSessions";
 /// The range acpmux takes for `maxRunning`.
 export const MAX_RUNNING = { min: 1, max: 1000 } as const;
 
-const SOURCES: readonly SubsessionLimitSource[] = ["session", "inherited", "workspace", "settings", "default"];
+const SOURCES: ReadonlySet<string> = new Set<SubsessionLimitSource>([
+  "session",
+  "inherited",
+  "workspace",
+  "settings",
+  "default",
+]);
 
 const count = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
@@ -23,15 +29,16 @@ export function subsessionLimits(value: unknown): SubsessionLimits | undefined {
   const limits = value as Record<string, unknown>;
   const max = count(limits.maxRunning);
   if (max === undefined || max < MAX_RUNNING.min) return undefined;
-  const source = SOURCES.find((each) => each === limits.maxRunningSource);
+  const rawSource = limits.maxRunningSource;
+  const source =
+    typeof rawSource === "string" && SOURCES.has(rawSource) ? (rawSource as SubsessionLimitSource) : undefined;
   const running = count(limits.running);
   const queued = count(limits.queued);
-  return {
-    maxRunning: Math.min(MAX_RUNNING.max, max),
-    ...(source ? { maxRunningSource: source } : {}),
-    ...(running !== undefined ? { running } : {}),
-    ...(queued !== undefined ? { queued } : {}),
-  };
+  const out: SubsessionLimits = { maxRunning: Math.min(MAX_RUNNING.max, max) };
+  if (source) out.maxRunningSource = source;
+  if (running !== undefined) out.running = running;
+  if (queued !== undefined) out.queued = queued;
+  return out;
 }
 
 /// The chat's sub-sessions running a turn now and those waiting for a free slot. Read live from

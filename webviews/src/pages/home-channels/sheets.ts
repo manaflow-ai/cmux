@@ -43,6 +43,14 @@ export interface SheetsHost {
 
 const NONE: HomeCapabilities = { start: false, invite: false, chiefs: false };
 const SELECTORS = { machine: "current", session: "current" };
+const CONVERSATION_HASH_RE = /^#\/conversation\/[A-Za-z0-9_]+/;
+
+function hasOwnKeys(record: object): boolean {
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) return true;
+  }
+  return false;
+}
 
 const describe = (error: unknown) => userMessage(error);
 
@@ -56,6 +64,7 @@ export class HomeSheets {
     pictures: new Map(),
   };
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private nextKey = 0;
   /** The open route came from the page URL's hash. */
   private fromHash = false;
@@ -77,7 +86,10 @@ export class HomeSheets {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   /** Reads what this connection may do, then the Chiefs. */
@@ -116,7 +128,7 @@ export class HomeSheets {
     const hash = routeHash(route);
     // Back to the conversation the sheet opened over (never a message link: that would open it again).
     if (typeof window !== "undefined" && !parseRoute(window.location.hash))
-      this.back = /^#\/conversation\/[A-Za-z0-9_]+/.exec(window.location.hash)?.[0] ?? "#/";
+      this.back = CONVERSATION_HASH_RE.exec(window.location.hash)?.[0] ?? "#/";
     if (typeof window !== "undefined" && window.location.hash !== hash) window.location.hash = hash;
     else this.set({ route });
   }
@@ -140,8 +152,13 @@ export class HomeSheets {
         chiefs: HomeChief[];
         can_create?: boolean;
       }>(HomeOps.chiefs, {});
+      const byId = new Map<string, HomeChief>();
+      for (let i = 0; i < chiefs.length; i += 1) {
+        const chief = chiefs[i]!;
+        byId.set(chief.id, chief);
+      }
       this.set({
-        chiefs: new Map(chiefs.map((chief) => [chief.id, chief])),
+        chiefs: byId,
         canCreateChief: canCreate !== false,
       });
       void this.probeHost(chiefs);
@@ -318,7 +335,7 @@ export class HomeSheets {
     const { profile, picture } = save;
     const taught = gestureFields(before, save);
     try {
-      if (Object.keys(taught).length > 0) {
+      if (hasOwnKeys(taught)) {
         if (!this.chiefHost || !this.snapshot.chiefGrants) return false;
         await this.chiefHost.update(before.id, taught);
       }
@@ -368,6 +385,20 @@ export class HomeSheets {
 
   private set(patch: Partial<SheetsSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }

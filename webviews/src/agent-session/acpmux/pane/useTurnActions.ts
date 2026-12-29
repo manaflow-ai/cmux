@@ -69,6 +69,15 @@ import { subagentRowsFrom, type SubagentRows } from "../subagents/subagentRows";
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 type Held = { session?: string; keys: ReadonlySet<string> };
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function unionStringSets(a: ReadonlySet<string>, b: Iterable<string>, c?: Iterable<string>): Set<string> {
+  const out = new Set<string>(a);
+  for (const item of b) out.add(item);
+  if (c) for (const item of c) out.add(item);
+  return out;
+}
+
 /// The reader's click on a Worked for held open at its turn's end (`heldWorked`): returns the hold
 /// without it, naming the fold in `letGo` so the click's pass does not hold it again. Undefined if not held.
 export function letGoHeldWorked<T extends Held & { letGo?: ReadonlySet<string> }>(held: T, id: string): T | undefined {
@@ -317,20 +326,22 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     // The render first showing another chat runs with the previous chat's folds; AcpmuxPane sets the shown chat's folds in `expanded` later, so React re-renders and discards this pass. Shaping here under mismatched folds reshaped every turn, and keeping that pass doubled it again (bench chat_switch: two whole shapes a switch). So the chat's kept turns stand in and nothing is kept.
     if (last && foldsSeen.current.session !== shownSessionId && foldsSeen.current.folds === folds)
       return withoutAskedCalls(withShellRows(last.subagents.rows, chatShellRuns), panelAsks);
-    if (heldCalls.current.session !== shownSessionId) heldCalls.current = { session: shownSessionId, keys: new Set() };
+    if (heldCalls.current.session !== shownSessionId)
+      heldCalls.current = { session: shownSessionId, keys: EMPTY_STRING_SET };
     // Null while the view follows the latest row: held-out rows go back in. Following again with calls held (`callRelease`) reshapes for that.
     void callRelease;
     const viewNow = transcriptInView.current?.();
-    if (!viewNow && heldCalls.current.keys.size > 0) heldCalls.current = { ...heldCalls.current, keys: new Set() };
+    if (!viewNow && heldCalls.current.keys.size > 0)
+      heldCalls.current = { ...heldCalls.current, keys: EMPTY_STRING_SET };
     // The reader asked for held runs (`showHeldRuns`): all go back in; this pass holds none.
     const asked = heldRuns.current.asked === true;
     if (heldRuns.current.session !== shownSessionId || asked || (!viewNow && heldRuns.current.keys.size > 0))
-      heldRuns.current = { session: shownSessionId, keys: new Set() };
+      heldRuns.current = { session: shownSessionId, keys: EMPTY_STRING_SET };
     if (heldWorked.current.session !== shownSessionId)
-      heldWorked.current = { session: shownSessionId, keys: new Set() };
+      heldWorked.current = { session: shownSessionId, keys: EMPTY_STRING_SET };
     else if (!viewNow && heldWorked.current.keys.size > 0) {
       // Back at the latest row: the Worked for held open closes in the turn's end motion (VirtualTranscript `heldWorkedClosing`), not in one frame.
-      heldWorked.current = { session: shownSessionId, keys: new Set() };
+      heldWorked.current = { session: shownSessionId, keys: EMPTY_STRING_SET };
       heldWorkedClosing.current = true;
     }
     const shapeFrom = (source: readonly AcpmuxRow[], open: Folds) =>
@@ -363,35 +374,36 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     if (workedLetGo) heldWorked.current = { session: heldWorked.current.session, keys: heldWorked.current.keys };
     const ownChange = foldsSeen.current.session !== shownSessionId || foldsSeen.current.folds !== folds;
     foldsSeen.current = { session: shownSessionId, folds };
-    if (heldFolds.current.session !== shownSessionId) heldFolds.current = { session: shownSessionId, keys: new Set() };
+    if (heldFolds.current.session !== shownSessionId)
+      heldFolds.current = { session: shownSessionId, keys: EMPTY_STRING_SET };
     // Open folds plus what a turn's end holds: the reader's held folds and a deferred Worked for.
     const heldOpen = () =>
       heldWorked.current.keys.size === 0 && !turnEndKeep?.current?.folds.size
         ? heldFolds.current.keys
-        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys, ...(turnEndKeep?.current?.folds ?? [])]);
+        : unionStringSets(heldFolds.current.keys, heldWorked.current.keys, turnEndKeep?.current?.folds);
     let turns = shape(withHeldFolds(folds, heldOpen()));
     const inView = ownChange ? null : transcriptInView.current?.();
     if (inView) {
       const worked = new Set<string>();
       const held = foldsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, inView, folds, worked);
-      for (const key of workedLetGo ?? []) worked.delete(key);
+      if (workedLetGo) for (const key of workedLetGo) worked.delete(key);
       if (worked.size > 0) {
-        heldWorked.current = { session: shownSessionId, keys: new Set([...heldWorked.current.keys, ...worked]) };
+        heldWorked.current = { session: shownSessionId, keys: unionStringSets(heldWorked.current.keys, worked) };
         turns = shape(withHeldFolds(folds, heldOpen()));
       }
       if (held.length > 0) {
         const kept = heldFolds.current.keys;
-        heldFolds.current = { session: shownSessionId, keys: new Set([...kept, ...held]) };
+        heldFolds.current = { session: shownSessionId, keys: unionStringSets(kept, held) };
         turns = shape(withHeldFolds(folds, heldOpen()));
         // One key per message run, the one its line closes by (turnEndHold.ts), so line and rows draw alike.
         const one = oneKeyPerMessageRun(held, turns.rows, turns.reusedRows);
         if (one.length !== held.length)
-          heldFolds.current = { session: shownSessionId, keys: new Set([...kept, ...one]) };
+          heldFolds.current = { session: shownSessionId, keys: unionStringSets(kept, one) };
       }
       // Finished runs a running turn kept hidden, redrawn by this update between rows in view (another agent's prompt ends their stretch), stay out while the reader is scrolled up (turnEndHold.ts `rowsToHold`).
       const back = asked ? [] : rowsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, inView);
       if (back.length > 0) {
-        heldRuns.current = { session: shownSessionId, keys: new Set([...heldRuns.current.keys, ...back]) };
+        heldRuns.current = { session: shownSessionId, keys: unionStringSets(heldRuns.current.keys, back) };
         turns = shape(withHeldFolds(folds, heldOpen()));
       }
     }
