@@ -84,39 +84,15 @@ from __future__ import annotations
 
 import argparse
 import base64
-import concurrent.futures
 import datetime
 import json
 import os
 import re
 import subprocess
 import sys
-import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-
-_STDLIB_URLOPEN = urllib.request.urlopen
-_HTTP_POOL = None
-_HTTP_POOL_LOCK = threading.Lock()
-
-
-def _http_pool():
-    global _HTTP_POOL
-    if _HTTP_POOL is None:
-        with _HTTP_POOL_LOCK:
-            if _HTTP_POOL is None:
-                try:
-                    ci_dir = os.path.dirname(os.path.abspath(__file__))
-                    if ci_dir not in sys.path:
-                        sys.path.insert(0, ci_dir)
-                    import deadline_http  # noqa: PLC0415
-                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-                except ImportError:
-                    return None
-    return _HTTP_POOL
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
 
 PROTECTED = ("refs/heads/main", "refs/heads/feat-cmux-next")
 PIN_PREFIX = "refs/heads/cmux-tui-pin-"
@@ -161,12 +137,7 @@ def api(path: str) -> tuple[int, object]:
             },
         )
         try:
-            opener = urllib.request.urlopen
-            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
-            if pool is not None:
-                resp_status, raw, _ = pool.request(request, 20, raise_errors=True)
-                return resp_status, json.loads(raw.decode() or "null")
-            with opener(request, timeout=20) as response:
+            with urllib.request.urlopen(request, timeout=20) as response:
                 return response.status, json.loads(response.read().decode() or "null")
         except urllib.error.HTTPError as error:
             status = error.code
@@ -185,7 +156,7 @@ def ls_remote(remote: str, *patterns: str) -> str:
         command += ["-c", f"http.extraHeader=Authorization: Basic {basic}"]
     command += ["ls-remote", remote, *patterns]
     try:
-        return run_bounded(command, capture_output=True, text=True, timeout=30, check=True).stdout
+        return subprocess.run(command, capture_output=True, text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise ApiError(f"git ls-remote {' '.join(patterns)}: {type(error).__name__}") from error
 
@@ -236,7 +207,7 @@ def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
 def asks_for_daemon_tests(sha: str) -> bool:
     """Whether the checked-out head commit carries the trailer Cmux-Daemon-Tests: run (daemon-policy's opt-in)."""
     try:
-        value = run_bounded(
+        value = subprocess.run(
             ["git", "log", "-1", "--format=%(trailers:key=Cmux-Daemon-Tests,valueonly)", sha],
             capture_output=True, text=True, timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError):
@@ -311,20 +282,13 @@ def integration_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
         return None
     branch = ref.removeprefix("refs/heads/")
     owner = os.environ["GITHUB_REPOSITORY"].partition("/")[0]
-    base_q = f"base={urllib.parse.quote(branch)}"
-    head_q = f"head={urllib.parse.quote(f'{owner}:{branch}')}"
-    dispatch_path = f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1"
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        base_fut = pool.submit(api, f"pulls?state=open&{base_q}&per_page=1")
-        head_fut = pool.submit(api, f"pulls?state=open&{head_q}&per_page=1")
-        dispatch_fut = pool.submit(api, dispatch_path)
-        for query, fut in ((base_q, base_fut), (head_q, head_fut)):
-            status, data = fut.result()
-            if status != 200 or not isinstance(data, list):
-                raise ApiError(f"GET pulls?{query}: HTTP {status}")
-            if data:
-                return None
-        status, data = dispatch_fut.result()
+    for query in (f"base={urllib.parse.quote(branch)}", f"head={urllib.parse.quote(f'{owner}:{branch}')}"):
+        status, data = api(f"pulls?state=open&{query}&per_page=1")
+        if status != 200 or not isinstance(data, list):
+            raise ApiError(f"GET pulls?{query}: HTTP {status}")
+        if data:
+            return None
+    status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
     if status != 200 or not isinstance(data, dict):
         raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
     if data.get("total_count") or data.get("workflow_runs"):
