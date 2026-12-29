@@ -19,14 +19,27 @@ struct CEFCookieStore {
     private nonisolated static func decodeCookies(from json: String) async throws -> [BrowserCookie] {
         guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let list = object["cookies"] as? [[String: Any]] else { throw BrowserTabError.unsupported("Network.getAllCookies") }
-        return list.compactMap { entry in
+        return Self.parse(list)
+    }
+
+    /// The cookies of a `Network.getAllCookies` reply. `partitionKey` is an object (a string before Chromium 127), and an
+    /// opaque one has no site: it reads as the empty site, which no page is on.
+    static func parse(_ list: [[String: Any]]) -> [BrowserCookie] {
+        list.compactMap { entry in
             guard let name = entry["name"] as? String, let domain = entry["domain"] as? String else { return nil }
             let session = entry["session"] as? Bool ?? true
             let expires = (entry["expires"] as? NSNumber)?.doubleValue
             return BrowserCookie(name: name, value: entry["value"] as? String ?? "", domain: domain, path: entry["path"] as? String ?? "/",
                                  expires: session ? nil : expires.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil },
-                                 secure: entry["secure"] as? Bool ?? false, httpOnly: entry["httpOnly"] as? Bool ?? false, sameSite: entry["sameSite"] as? String)
+                                 secure: entry["secure"] as? Bool ?? false, httpOnly: entry["httpOnly"] as? Bool ?? false, sameSite: entry["sameSite"] as? String,
+                                 partitionSite: partitionSite(entry), partitionCrossSiteAncestor: (entry["partitionKey"] as? [String: Any])?["hasCrossSiteAncestor"] as? Bool ?? false)
         }
+    }
+
+    private static func partitionSite(_ entry: [String: Any]) -> String? {
+        if entry["partitionKeyOpaque"] as? Bool == true { return "" }
+        guard let key = entry["partitionKey"] else { return nil }
+        return (key as? [String: Any])?["topLevelSite"] as? String ?? key as? String ?? ""
     }
 
     func set(_ cookie: BrowserCookie) async throws {

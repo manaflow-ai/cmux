@@ -1,0 +1,175 @@
+{
+ "prelude": "const L=/(\\/login|sign-?in|signup|sign_in|session\\/new|\\/flow\\/|ServiceLogin|identifier|\\/auth(\\/|$)|welcome|\\/oauth)/i;const n=(document.body?.innerText||\"\").length;const out={path:(location.host+location.pathname).replace(/[A-Za-z0-9_-]{16,}/g,\"*\").slice(0,60),n};const gate=L.test(location.pathname)||!!document.querySelector(\"input[type=password],input[type=email]\")||[...document.querySelectorAll(\"a,button\")].slice(0,400).some(e=>/^(log ?in|sign ?in|sign up)$/i.test((e.textContent||\"\").trim()));",
+ "sites": [
+  {
+   "name": "GitHub",
+   "url": "https://github.com/settings/profile",
+   "signed_in": "out.in=!!document.querySelector(\"meta[name=user-login]\")?.content;"
+  },
+  {
+   "name": "GitLab",
+   "url": "https://gitlab.com/-/user_settings/profile",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Google Account",
+   "url": "https://myaccount.google.com/",
+   "signed_in": "out.in=location.host===\"myaccount.google.com\"&&!gate;"
+  },
+  {
+   "name": "Gmail",
+   "url": "https://mail.google.com/mail/u/0/",
+   "signed_in": "out.in=location.host===\"mail.google.com\"&&!gate&&n>200;"
+  },
+  {
+   "name": "Vercel",
+   "url": "https://vercel.com/dashboard",
+   "signed_in": "const r=await fetch(\"/api/user\").catch(()=>null);out.in=r?.status===200;"
+  },
+  {
+   "name": "Linear",
+   "url": "https://linear.app/settings/account/preferences",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Notion",
+   "url": "https://www.notion.so/login",
+   "signed_in": "out.in=!/login|signup/.test(location.pathname)&&n>60;"
+  },
+  {
+   "name": "Slack",
+   "url": "https://app.slack.com/client",
+   "signed_in": "out.gate=[...document.querySelectorAll(\"button,a,h1,h2\")].some(e=>/Continue in the Slack app|no longer supported/.test(e.textContent));out.in=/\\/client\\/T/.test(location.pathname)&&n>200;out.known=/-?workspace|\\/client/.test(location.host+location.pathname)&&!gate;"
+  },
+  {
+   "name": "Figma",
+   "url": "https://www.figma.com/files/recent",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Atlassian (Jira)",
+   "url": "https://home.atlassian.com/",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Stack Overflow",
+   "url": "https://stackoverflow.com/users/current",
+   "signed_in": "out.in=/^\\/users\\/\\d+/.test(location.pathname);"
+  },
+  {
+   "name": "AWS console",
+   "url": "https://console.aws.amazon.com/console/home",
+   "signed_in": "out.in=/console\\.aws\\.amazon\\.com$/.test(location.host)&&!gate&&n>60;"
+  },
+  {
+   "name": "Cloudflare",
+   "url": "https://dash.cloudflare.com/",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Netlify",
+   "url": "https://app.netlify.com/",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Sentry",
+   "url": "https://sentry.io/settings/account/details/",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Datadog",
+   "url": "https://app.datadoghq.com/account/settings",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "npm",
+   "url": "https://www.npmjs.com/settings/profile",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Hugging Face",
+   "url": "https://huggingface.co/settings/profile",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "OpenAI Platform",
+   "url": "https://platform.openai.com/settings/organization/general",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "ChatGPT",
+   "url": "https://chatgpt.com/",
+   "signed_in": "const r=await fetch(\"/api/auth/session\",{credentials:\"include\"}).then(r=>r.json()).catch(()=>null);out.in=!!(r?.user);"
+  },
+  {
+   "name": "Claude Console",
+   "url": "https://platform.claude.com/settings/profile",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Claude",
+   "url": "https://claude.ai/settings/account",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "X",
+   "url": "https://x.com/home",
+   "signed_in": "out.in=location.pathname===\"/home\"&&/(^|; )twid=/.test(document.cookie)&&n>0;"
+  },
+  {
+   "name": "Discord",
+   "url": "https://discord.com/channels/@me",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Supabase",
+   "url": "https://supabase.com/dashboard/organizations",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Fly.io",
+   "url": "https://fly.io/dashboard",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Railway",
+   "url": "https://railway.com/dashboard",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Render",
+   "url": "https://dashboard.render.com/",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Postman",
+   "url": "https://go.postman.co/home",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "CircleCI",
+   "url": "https://app.circleci.com/home",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Docker Hub",
+   "url": "https://app.docker.com/settings",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Grafana Cloud",
+   "url": "https://grafana.com/profile/org",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Medium",
+   "url": "https://medium.com/me/settings",
+   "signed_in": "out.in=!gate&&n>60;"
+  },
+  {
+   "name": "Reddit",
+   "url": "https://www.reddit.com/settings/account",
+   "signed_in": "const r=await fetch(\"/api/me.json\",{credentials:\"include\"}).then(r=>r.json()).catch(()=>null);out.in=!!(r?.data?.name);"
+  }
+ ]
+}

@@ -895,12 +895,19 @@ phone.
   device id (Aziz, 2026-12-04: per machine, not per site). Nothing is asked
   of the Mac before that consent (`MacSignInConsentTests`). This is the
   phone user's choice for their phone's browser, not a limit the Mac puts on
-  the phone. A page whose consent was refused, whose Mac refused, or whose
+  the phone. Always Allow also covers a site such a page goes to later (a link,
+  a sign-in's hop through its provider): the phone asks the Mac for that site
+  once per launch, and only when this iPhone holds no cookie of it, so nothing
+  replaces a sign-in the person made here. Allow covers the first page alone.
+  A page whose consent was refused, whose Mac refused, or whose
   site ignores the cookies loads signed out on the phone and stays there. No
   Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
 - **What comes.** For a browser tab the Mac lists now, at an `http(s)`
-  address: its registrable domain's cookies (Domain that site or below it)
-  and its origins' storage, from any profile, the Agents profile included,
+  address: its registrable domain's cookies (Domain that site or below it; the
+  registrable domain by the full Public Suffix List since 2026-12-27, where a
+  short list read `a.com.tr` as `com.tr` and took other sites' cookies along;
+  a partitioned cookie only from the site's own partition)
+  and its origins' local storage and the tab's session storage, from any profile, the Agents profile included,
   with their own expiry, HttpOnly, Secure and SameSite. No trigger, count or
   expiry limit applies to the owner's phone (T45); the hand-off is one frame
   of at most 2 MiB (`MAX_BYTES`). hostd still refuses an incognito store

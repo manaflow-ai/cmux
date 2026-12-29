@@ -15,6 +15,8 @@ workspace = true
 anyhow.workspace = true
 base64.workspace = true
 bytes.workspace = true
+# The Public Suffix List site of a host, as the browser host names it (src/site_data.rs).
+cmux-browser-grants.workspace = true
 cmux-build-space.workspace = true
 # The Chief's push body as words, not Markdown (src/notify.rs).
 cmux-message-preview.workspace = true

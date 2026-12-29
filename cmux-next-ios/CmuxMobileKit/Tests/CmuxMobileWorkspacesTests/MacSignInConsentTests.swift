@@ -190,6 +190,60 @@ import WebKit
         await cleanUp(rig)
     }
 
+    // MARK: Sites the page goes to later
+
+    /// A link to another signed-in site, or a sign-in's hop through its provider: only the first page brought its
+    /// sign-in, so the next site opened signed out though the Mac's choice is Always Allow.
+    @Test func alwaysBringsTheSignInOfASiteThePageGoesToLaterOnce() async throws {
+        let rig = rig(choice: .always)
+        let model = try newTab(rig, "t1")
+        await until { !model.isPreparing }
+        let next = try #require(URL(string: "https://provider.example/authorize"))
+        let bring = try #require(model.bringSignIn?(next))
+        await bring()
+        #expect(rig.mac.asked.map(\.url) == ["https://signin.example/dashboard", "https://provider.example/authorize"])
+        #expect(await cookies(model) == ["acme_session", "acme_session"])
+        #expect(model.bringSignIn?(next) == nil, "asked once")
+        #expect(model.bringSignIn?(try #require(URL(string: "https://signin.example/again"))) == nil, "the first page's site is settled")
+        await cleanUp(rig)
+    }
+
+    @Test func aSiteThisIPhoneAlreadyHoldsCookiesOfIsLeftAlone() async throws {
+        let rig = rig(choice: .always)
+        let model = try newTab(rig, "t1")
+        await until { !model.isPreparing }
+        let own = try #require(HTTPCookie(properties: [.name: "mine", .value: "v", .domain: ".provider.example", .path: "/"]))
+        await model.webView.configuration.websiteDataStore.httpCookieStore.setCookie(own)
+        await model.bringSignIn?(try #require(URL(string: "https://login.provider.example/")))?()
+        #expect(rig.mac.asked.count == 1, "the person signed in here themselves: nothing of the Mac's comes over it")
+        await cleanUp(rig)
+    }
+
+    @Test func laterSitesNeedAlwaysAllow() async throws {
+        let next = try #require(URL(string: "https://provider.example/"))
+        let asking = rig()
+        let model = try newTab(asking, "t1")
+        await until { model.signInPrompt != nil }
+        model.answerSignInPrompt(.allow)
+        await until { !model.isPreparing }
+        #expect(model.bringSignIn?(next) == nil, "Allow is the first page only")
+        await cleanUp(asking)
+        let never = rig(choice: .never)
+        #expect(try newTab(never, "t1").bringSignIn?(next) == nil)
+        await cleanUp(never)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMacThatNeverAnswersDoesNotHoldThePage() async {
+        let value = await FirstOf<Data>.value(within: .milliseconds(20)) {
+            await withCheckedContinuation { (never: CheckedContinuation<Void, Never>) in
+                Task { try? await Task.sleep(for: .seconds(2)); never.resume() }
+            }
+            return Data()
+        }
+        #expect(value == nil)
+        #expect(await FirstOf<Int>.value(within: .seconds(30)) { 7 } == 7)
+    }
+
     // MARK: Macs that don't hand over
 
     @Test func aMacWithItsSwitchOffSaysSoOnce() async throws {

@@ -19,6 +19,24 @@ fn cookie(name: &str, domain: &str, expires_ms: Option<i64>) -> Cookie {
         secure: true,
         http_only: true,
         same_site: Some("lax".into()),
+        partition_site: None,
+        partition_cross_site_ancestor: false,
+    }
+}
+
+fn partitioned(name: &str, value: &str, top: &str, ancestor: bool) -> Cookie {
+    Cookie {
+        value: value.into(),
+        partition_site: Some(top.into()),
+        partition_cross_site_ancestor: ancestor,
+        ..cookie(name, "app.example.co.uk", None)
+    }
+}
+
+fn area(items: Vec<(&str, String)>) -> StorageArea {
+    StorageArea {
+        origin: "https://app.example.co.uk".into(),
+        items: items.into_iter().map(|(k, v)| (k.into(), v)).collect(),
     }
 }
 
@@ -79,6 +97,11 @@ fn site_is_the_registrable_domain() {
     assert_eq!(site_of("GOOGLE.com."), "google.com");
     assert_eq!(site_of("a.b.example.co.uk"), "example.co.uk");
     assert_eq!(site_of("me.github.io"), "me.github.io");
+    // Not on the short suffix list this used to read: the site was the suffix, so every other site
+    // under it went to the phone too.
+    assert_eq!(site_of("app.example.com.tr"), "example.com.tr");
+    assert!(!on_site("other.com.tr", &site_of("app.example.com.tr")));
+    assert_eq!(site_of("app.localhost"), "app.localhost");
     assert_eq!(site_of("localhost"), "localhost");
     assert_eq!(site_of("192.168.1.20"), "192.168.1.20");
     assert_eq!(web_site("http://localhost:3000/x").as_deref(), Some("localhost"));
@@ -197,6 +220,54 @@ fn t45_a_hand_off_is_bounded_by_bytes_only() {
         ..FromApp::default()
     };
     assert_eq!(package(&ask(), big, NOW).unwrap_err().code, "too_large");
+}
+
+/// CHIPS: a cookie of another site's partition has the real one's name, Domain and Path. The app's jar
+/// holds both, and sent as ordinary cookies the last one won on the phone.
+#[test]
+fn a_partitioned_cookie_goes_only_from_the_sites_own_partition() {
+    let real = Cookie { value: "real".into(), ..cookie("sid", "app.example.co.uk", None) };
+    let from_app = FromApp {
+        cookies: vec![
+            partitioned("sid", "own partition", "https://example.co.uk", false),
+            real,
+            partitioned("sid", "embedded", "https://other.example", false),
+            partitioned("chips", "own", "https://example.co.uk", false),
+            partitioned("nested", "x", "https://example.co.uk", true),
+            partitioned("opaque", "x", "", false),
+        ],
+        ..FromApp::default()
+    };
+    let sent = package(&ask(), from_app, NOW).unwrap();
+    let got: Vec<_> = sent.cookies.iter().map(|c| (c.name.as_str(), c.value.as_str())).collect();
+    assert_eq!(got, [("sid", "real"), ("chips", "own")]);
+    let wire = serde_json::to_string(&sent).unwrap();
+    assert!(!wire.contains("partition"), "the phone sets ordinary cookies: {wire}");
+}
+
+/// A page whose storage is larger than the frame was refused whole (`too_large`), so it opened signed
+/// out though its cookies fit.
+#[test]
+fn storage_over_the_frame_never_costs_the_cookies_or_the_small_items() {
+    let from_app = FromApp {
+        cookies: vec![cookie("sid", "app.example.co.uk", None)],
+        local_storage: vec![area(vec![("cache", "x".repeat(MAX_BYTES)), ("token", "t".into())])],
+        ..FromApp::default()
+    };
+    let sent = package(&ask(), from_app, NOW).unwrap();
+    assert_eq!(sent.cookies.len(), 1);
+    assert_eq!(sent.local_storage[0].items, [("token".to_owned(), "t".to_owned())]);
+}
+
+#[test]
+fn session_storage_goes_for_the_sites_origins_only() {
+    let other = StorageArea { origin: "https://other.example".into(), items: vec![("k".into(), "v".into())] };
+    let from_app =
+        FromApp { session_storage: vec![area(vec![("tenant", "a".into())]), other], ..FromApp::default() };
+    let sent = package(&ask(), from_app, NOW).unwrap();
+    assert_eq!(sent.session_storage, [area(vec![("tenant", "a".into())])]);
+    let none = package(&ask(), FromApp::default(), NOW).unwrap();
+    assert!(!serde_json::to_string(&none).unwrap().contains("session_storage"));
 }
 
 #[test]

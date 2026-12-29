@@ -115,9 +115,9 @@ import WebKit
         let big = Cookie(name: "big", value: String(repeating: "x", count: HandOff.maxBytes + 1), domain: "example.com")
         #expect(HandOff(site: "example.com", cookies: [big]).bounded(pageURL: page, now: now) == nil)
         let half = String(repeating: "x", count: HandOff.maxBytes / 2)
-        #expect(HandOff(site: "example.com", cookies: [Cookie(name: "a", value: half, domain: "example.com")],
-                        localStorage: [.init(origin: "https://example.com", items: [["k", half]])])
-            .bounded(pageURL: page, now: now) == nil, "cookies and storage share the frame")
+        let shared = HandOff(site: "example.com", cookies: [Cookie(name: "a", value: half, domain: "example.com")],
+                             localStorage: [.init(origin: "https://example.com", items: [["k", half]])]).bounded(pageURL: page, now: now)
+        #expect(shared?.cookies.count == 1 && shared?.localStorage.isEmpty == true, "they share the frame, the sign-in's cookies first")
         #expect(HandOff(site: "example.com", cookies: [Cookie(name: "c", value: "1", domain: "other.com")])
             .bounded(pageURL: page, now: now) == nil, "nothing left")
     }
@@ -149,14 +149,96 @@ import WebKit
         }
     }
 
-    @Test func theStorageScriptFillsOnlyMissingKeysOncePerTab() throws {
-        let handOff = HandOff(site: "example.com", cookies: [],
-                              localStorage: [.init(origin: "https://example.com", items: [["theme", "dark"]])])
-        let script = try #require(handOff.storageScript)
-        #expect(script.contains(#""https://example.com":[["theme","dark"]]"#))
-        #expect(script.contains("localStorage.getItem(k) === null"))
-        #expect(script.contains("sessionStorage.getItem(\"__cmuxSiteData\")"))
-        #expect(HandOff(site: "example.com", cookies: []).storageScript == nil)
+    /// A page of `https://example.com` in a private store, with no network.
+    private func page(_ webView: WKWebView) async throws {
+        webView.loadHTMLString("<!doctype html><p>page", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<600 {
+            if !webView.isLoading, webView.url != nil { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("the page never loaded")
+    }
+
+    private func stored(_ webView: WKWebView, _ area: String, _ key: String) async throws -> String? {
+        try await webView.callAsyncJavaScript("return window[area].getItem(key)", arguments: ["area": area, "key": key], contentWorld: .page) as? String
+    }
+
+    private func webView() -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        return WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: configuration)
+    }
+
+    /// This iPhone opened the site signed out before: the token the page kept then stayed ("only missing keys"), and a
+    /// second Open on iPhone in the same tab brought nothing ("once per tab").
+    @Test func theMacsStorageReplacesThePhonesOncePerHandOff() async throws {
+        let webView = webView()
+        try await page(webView)
+        _ = try await webView.callAsyncJavaScript("localStorage.setItem('token','anonymous')", arguments: [:], contentWorld: .page)
+        func handOff(_ token: String) -> HandOff {
+            HandOff(site: "example.com", cookies: [], localStorage: [.init(origin: "https://example.com", items: [["token", token]])],
+                    sessionStorage: [.init(origin: "https://example.com", items: [["tenant", token]])])
+        }
+        await handOff("first").apply(to: webView)
+        try await page(webView)
+        #expect(try await stored(webView, "localStorage", "token") == "first")
+        #expect(try await stored(webView, "sessionStorage", "tenant") == "first")
+
+        _ = try await webView.callAsyncJavaScript("localStorage.setItem('token','refreshed')", arguments: [:], contentWorld: .page)
+        try await page(webView)
+        #expect(try await stored(webView, "localStorage", "token") == "refreshed", "the page's own later token stays")
+
+        await handOff("second").apply(to: webView)
+        try await page(webView)
+        try await page(webView)
+        #expect(try await stored(webView, "localStorage", "token") == "second", "a later hand-off counts, the first never returns")
+    }
+
+    @Test func noStorageIsNoScript() {
+        #expect(HandOff(site: "example.com", cookies: []).storageScript(id: "1") == nil)
+        #expect(HandOff(site: "example.com", cookies: [], localStorage: [.init(origin: "https://example.com", items: [])]).storageScript(id: "1") == nil)
+    }
+
+    /// `sid` set by the site's own host while signed out, beside the Mac's `.example.com` one: both were sent.
+    @Test func aCookieThePhoneKeptSignedOutNeverShadowsTheMacs() async throws {
+        let webView = webView()
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        func own(_ name: String, _ domain: String) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.name: name, .value: "anonymous", .domain: domain, .path: "/", .secure: "TRUE"]))
+        }
+        for cookie in [try own("sid", "app.example.com"), try own("theme", "app.example.com"), try own("sid", "other.test"), try own("pair", "app.example.com")] {
+            await store.setCookie(cookie)
+        }
+        await HandOff(site: "example.com", cookies: [
+            Cookie(name: "sid", value: "good", domain: ".example.com", secure: true),
+            Cookie(name: "pair", value: "a", domain: ".example.com", secure: true),
+            Cookie(name: "pair", value: "b", domain: "app.example.com", secure: true),
+        ]).apply(to: webView)
+        let left = Set(await store.allCookies().map { "\($0.name)@\($0.domain)=\($0.value)" })
+        #expect(left == ["sid@.example.com=good", "theme@app.example.com=anonymous", "sid@other.test=anonymous",
+                         "pair@.example.com=a", "pair@app.example.com=b"])
+    }
+
+    /// Every cookie class a sign-in uses, as WebKit keeps it: `__Host-` and `__Secure-` names, host-only and Domain
+    /// scope, Path, session and persistent, HttpOnly, Secure and SameSite.
+    @Test func webKitKeepsEveryCookieClass() async throws {
+        let webView = webView()
+        let soon = Int64(Date().timeIntervalSince1970 * 1000) + day
+        let all = [
+            Cookie(name: "__Host-sid", value: "1", domain: "app.example.com", expiresMs: soon, secure: true, httpOnly: true, sameSite: "lax"),
+            Cookie(name: "__Secure-sid", value: "1", domain: ".example.com", expiresMs: soon, secure: true, httpOnly: true, sameSite: "none"),
+            Cookie(name: "session", value: "1", domain: "app.example.com", secure: true, httpOnly: true, sameSite: "strict"),
+            Cookie(name: "scoped", value: "1", domain: "app.example.com", path: "/api", expiresMs: soon),
+            Cookie(name: "empty", value: "", domain: ".example.com", expiresMs: soon),
+        ]
+        await HandOff(site: "example.com", cookies: all).apply(to: webView)
+        let kept = Dictionary(uniqueKeysWithValues: await webView.configuration.websiteDataStore.httpCookieStore.allCookies().map { ($0.name, $0) })
+        for cookie in all {
+            let got = try #require(kept[cookie.name], "\(cookie.name) was not kept")
+            #expect(got.domain == cookie.domain && got.path == cookie.path, "\(cookie.name)")
+            #expect(got.isSecure == cookie.secure && got.isHTTPOnly == cookie.httpOnly && got.isSessionOnly == (cookie.expiresMs == nil), "\(cookie.name)")
+        }
+        #expect(kept["session"]?.sameSitePolicy == .sameSiteStrict && kept["__Host-sid"]?.sameSitePolicy == .sameSiteLax)
     }
 
     @Test func setsTheCookiesInTheWebViewsStore() async throws {

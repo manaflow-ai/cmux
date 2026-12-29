@@ -1,4 +1,4 @@
-#if os(iOS)
+#if canImport(WebKit)
 import Foundation
 import WebKit
 
@@ -58,11 +58,13 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
     var site: String
     var cookies: [Cookie]
     var localStorage: [StorageArea]
+    /// The Mac tab's `sessionStorage` (a Mac before 2026-12-27 sends none).
+    var sessionStorage: [StorageArea]
 
-    enum CodingKeys: String, CodingKey { case v, site, cookies, localStorage }
+    enum CodingKeys: String, CodingKey { case v, site, cookies, localStorage, sessionStorage }
 
-    init(v: Int = 1, site: String, cookies: [Cookie], localStorage: [StorageArea] = []) {
-        (self.v, self.site, self.cookies, self.localStorage) = (v, site, cookies, localStorage)
+    init(v: Int = 1, site: String, cookies: [Cookie], localStorage: [StorageArea] = [], sessionStorage: [StorageArea] = []) {
+        (self.v, self.site, self.cookies, self.localStorage, self.sessionStorage) = (v, site, cookies, localStorage, sessionStorage)
     }
 
     init(from decoder: any Decoder) throws {
@@ -71,6 +73,7 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
         site = try c.decode(String.self, forKey: .site)
         cookies = try c.decodeIfPresent([Cookie].self, forKey: .cookies) ?? []
         localStorage = try c.decodeIfPresent([StorageArea].self, forKey: .localStorage) ?? []
+        sessionStorage = try c.decodeIfPresent([StorageArea].self, forKey: .sessionStorage) ?? []
     }
 
     var description: String { "SiteDataHandOff(\(site), \(cookies.count) cookies, \(localStorage.count) origins)" }
@@ -102,8 +105,8 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
     /// What this iPhone sets, checked again here as hostd checks it: nothing unless the page
     /// `pageURL` is on the handed site; only cookies whose Domain is that site or below it and that
     /// have not expired, each keeping the Mac's expiry (a session cookie stays a session cookie),
-    /// and only storage of http(s) origins on it. Nil when nothing is left or its names and values
-    /// are over hostd's one frame (``maxBytes``).
+    /// and only storage of http(s) origins on it that fits hostd's one frame (``maxBytes``) with
+    /// them. Nil when nothing is left or the cookies alone are over the frame.
     func bounded(pageURL: URL, now: Date = Date()) -> SiteDataHandOff? {
         guard v == 1, let scheme = pageURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = pageURL.host(percentEncoded: false), Self.on(host, site: site) else { return nil }
@@ -115,18 +118,29 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
             bytes += cookie.name.utf8.count + cookie.value.utf8.count + cookie.domain.utf8.count + cookie.path.utf8.count
             kept.append(cookie)
         }
+        // Storage takes what the cookies leave: too much of it never costs the page its sign-in.
+        guard bytes <= Self.maxBytes else { return nil }
+        let session = areas(sessionStorage, bytes: &bytes)
+        let local = areas(localStorage, bytes: &bytes)
+        guard !(kept.isEmpty && session.isEmpty && local.isEmpty) else { return nil }
+        return SiteDataHandOff(v: v, site: site, cookies: kept, localStorage: local, sessionStorage: session)
+    }
+
+    /// The areas of the site's http(s) origins that fit in the frame with the `bytes` already taken.
+    private func areas(_ storage: [StorageArea], bytes: inout Int) -> [StorageArea] {
         var areas: [StorageArea] = []
-        for area in localStorage {
+        for area in storage {
             guard let origin = URL(string: area.origin), let originScheme = origin.scheme?.lowercased(),
                   ["http", "https"].contains(originScheme),
                   let originHost = origin.host(percentEncoded: false), Self.on(originHost, site: site) else { continue }
             let pairs = area.items.filter { $0.count == 2 }
             guard !pairs.isEmpty else { continue }
-            bytes += pairs.reduce(0) { $0 + $1[0].utf8.count + $1[1].utf8.count }
+            let size = pairs.reduce(0) { $0 + $1[0].utf8.count + $1[1].utf8.count }
+            guard bytes + size <= Self.maxBytes else { continue }
+            bytes += size
             areas.append(StorageArea(origin: area.origin, items: pairs))
         }
-        guard bytes <= Self.maxBytes, !(kept.isEmpty && areas.isEmpty) else { return nil }
-        return SiteDataHandOff(v: v, site: site, cookies: kept, localStorage: areas)
+        return areas
     }
 
     /// Each cookie as WebKit sets it: HttpOnly, Secure and SameSite as the Mac had them.
@@ -148,35 +162,73 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
         }
     }
 
-    /// A document-start script that fills each handed origin's `localStorage` once per tab
-    /// (keys the page already has are kept).
-    var storageScript: String? {
-        let areas = localStorage.filter { !$0.items.isEmpty }
-        guard !areas.isEmpty,
-              let json = try? JSONSerialization.data(withJSONObject: Dictionary(
-                  areas.map { ($0.origin, $0.items.filter { $0.count == 2 }) }, uniquingKeysWith: { a, _ in a }),
-                                                       options: [.withoutEscapingSlashes, .sortedKeys]),
+    /// A document-start script that puts each handed origin's storage in place, once per hand-off
+    /// and tab. The Mac's value replaces the phone's: this iPhone may have opened the site signed out
+    /// before, and what the page kept then (an anonymous id, an old token) would sign it out again.
+    /// `id` names the hand-off: a later one runs again in the same tab, and an earlier one's script,
+    /// still in the web view, never puts its old values back.
+    func storageScript(id: String) -> String? {
+        func table(_ areas: [StorageArea]) -> [String: [[String]]] {
+            Dictionary(areas.map { ($0.origin, $0.items.filter { $0.count == 2 }) }.filter { !$0.1.isEmpty }, uniquingKeysWith: { a, _ in a })
+        }
+        let tables = ["local": table(localStorage), "session": table(sessionStorage)]
+        guard tables.values.contains(where: { !$0.isEmpty }),
+              let json = try? JSONSerialization.data(withJSONObject: tables, options: [.withoutEscapingSlashes, .sortedKeys]),
               let text = String(data: json, encoding: .utf8) else { return nil }
         return """
         (() => { try {
-          const items = (\(text))[location.origin];
-          if (!items || sessionStorage.getItem("__cmuxSiteData")) return;
-          for (const [k, v] of items) { if (localStorage.getItem(k) === null) localStorage.setItem(k, v); }
-          sessionStorage.setItem("__cmuxSiteData", "1");
+          const all = \(text), id = "\(id)", key = "__cmuxSiteData";
+          const local = all.local[location.origin], session = all.session[location.origin];
+          if (!local && !session) return;
+          const done = (sessionStorage.getItem(key) || "").split(",");
+          if (done.includes(id)) return;
+          sessionStorage.setItem(key, done.concat(id).filter(Boolean).join(","));
+          const put = (area, items) => { for (const [k, v] of items || []) { try { area.setItem(k, v); } catch (_) {} } };
+          put(sessionStorage, session);
+          put(localStorage, local);
         } catch (_) {} })();
         """
+    }
+
+    /// The phone's own cookies that would shadow a handed one: the same name for the same pages under
+    /// another Domain or Path spelling (`example.com` beside `.example.com`). Both would be sent, and
+    /// which one a site reads is up to its server: it may be the one it set while this iPhone was
+    /// signed out. A pair the Mac itself holds stays a pair.
+    func shadowing(_ stored: [HTTPCookie]) -> [HTTPCookie] {
+        let handed = Set(cookies.map(Place.init))
+        let names = Dictionary(grouping: cookies, by: \.name)
+        return stored.filter { old in
+            guard Self.on(old.domain, site: site), !handed.contains(Place(old)) else { return false }
+            return names[old.name]?.contains { new in
+                (Self.on(old.domain, site: Self.host(new.domain)) || Self.on(new.domain, site: Self.host(old.domain)))
+                    && (old.path.hasPrefix(new.path) || new.path.hasPrefix(old.path))
+            } ?? false
+        }
+    }
+
+    private static func host(_ domain: String) -> String { domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+
+    /// Where a cookie sits in a store.
+    private struct Place: Hashable {
+        var name: String, domain: String, path: String
+        init(_ cookie: Cookie) { (name, domain, path) = (cookie.name, cookie.domain.lowercased(), cookie.path) }
+        init(_ cookie: HTTPCookie) { (name, domain, path) = (cookie.name, cookie.domain.lowercased(), cookie.path) }
     }
 
     /// Puts it in `webView`'s data store; returns once the cookies are set (or the load moved on).
     @MainActor
     func apply(to webView: WKWebView, isCurrent: @MainActor () -> Bool = { true }) async {
         let store = webView.configuration.websiteDataStore.httpCookieStore
+        for cookie in shadowing(await store.allCookies()) {
+            guard isCurrent() else { return }
+            await store.deleteCookie(cookie)
+        }
         for cookie in httpCookies {
             guard isCurrent() else { return }
             await store.setCookie(cookie)
         }
         guard isCurrent() else { return }
-        if let storageScript {
+        if let storageScript = storageScript(id: UUID().uuidString) {
             webView.configuration.userContentController.addUserScript(
                 WKUserScript(source: storageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
