@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { countGridTracks, mergeHeldIndices } from "../src/pages/github/ChecksDashboard";
+import { countGridTracks, mergeHeldIndices } from "../src/pages/github/checksModel";
 import { fileCells } from "../src/pages/github/GitHubPage";
 import { keepUnchanged, sameValue } from "../src/pages/github/keepUnchanged";
 import { buildTree, urlCount } from "../src/pages/bookmarks/model";
