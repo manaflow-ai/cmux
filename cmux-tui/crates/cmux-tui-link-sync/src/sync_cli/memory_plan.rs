@@ -27,7 +27,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Context as _, bail};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::place::{self, Dir, Entry};
@@ -119,35 +119,72 @@ pub(super) struct Sources {
     pub ledger: Option<PathBuf>,
 }
 
-/// Secret shapes, by the name each is refused under.
+/// Secret shapes, by the name each is refused under (evaluated in a single RegexSet pass).
+const SECRET_SPECS: [(&str, &str); 11] = [
+    ("anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{16,}"),
+    ("openai key", r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{32,}"),
+    ("github token", r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})"),
+    ("gitlab token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    ("slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
+    ("aws key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    ("aws credentials", r"(?im)^\s*aws_secret_access_key\s*="),
+    ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----"),
+    ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
+    ("netrc", r"(?m)^\s*machine\s+\S+\s+(?:login\s+\S+\s+)?password\s+\S+"),
+    ("credential json", r#""(?:private_key|refresh_token|client_secret)"\s*:\s*""#),
+];
+
 static SECRETS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    [
-        ("anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{16,}"),
-        ("openai key", r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{32,}"),
-        ("github token", r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})"),
-        ("gitlab token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
-        ("slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
-        ("aws key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-        ("aws credentials", r"(?im)^\s*aws_secret_access_key\s*="),
-        ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----"),
-        ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
-        ("netrc", r"(?m)^\s*machine\s+\S+\s+(?:login\s+\S+\s+)?password\s+\S+"),
-        ("credential json", r#""(?:private_key|refresh_token|client_secret)"\s*:\s*""#),
-    ]
-    .into_iter()
-    .filter_map(|(name, pattern)| Regex::new(pattern).ok().map(|regex| (name, regex)))
-    .collect()
+    SECRET_SPECS
+        .iter()
+        .filter_map(|&(name, pattern)| Regex::new(pattern).ok().map(|regex| (name, regex)))
+        .collect()
 });
+
+/// Single SIMD literal prefilter covering all 10 case-sensitive secret patterns (every pattern
+/// requires one of these exact substrings). Avoids 10 separate full-file scans on clean notes.
+static SECRET_LITERALS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        "sk-|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xoxa-|xoxb-|xoxp-|xoxr-|xoxs-|AKIA|ASIA|-----BEGIN |eyJ|password|private_key|refresh_token|client_secret",
+    )
+    .ok()
+});
+
+/// Exact regex for the single case-insensitive secret pattern (`aws_secret_access_key`).
+static AWS_CREDS_SECRET: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?im)^\s*aws_secret_access_key\s*=").ok());
 
 /// The first secret shape `text` matches, by name.
 pub(super) fn secret_in(text: &str) -> Option<&'static str> {
+    if let (Some(lit), Some(aws)) = (SECRET_LITERALS.as_ref(), AWS_CREDS_SECRET.as_ref())
+        && !lit.is_match(text)
+    {
+        // `aws_secret_access_key = ...` always requires both `=` and `_`; skip the
+        // case-insensitive regex scan entirely on prose notes lacking either byte.
+        let bytes = text.as_bytes();
+        if !bytes.contains(&b'=') || !bytes.contains(&b'_') {
+            return None;
+        }
+        return aws.is_match(text).then_some("aws credentials");
+    }
     SECRETS.iter().find(|(_, regex)| regex.is_match(text)).map(|(name, _)| *name)
 }
 
 /// Claude's folder name for a working folder: every character that is not
 /// an ASCII letter or digit becomes `-`.
 pub(super) fn claude_slug(folder: &str) -> String {
-    folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    if folder.is_ascii() {
+        let mut out = Vec::with_capacity(folder.len());
+        for &b in folder.as_bytes() {
+            out.push(if b.is_ascii_alphanumeric() { b } else { b'-' });
+        }
+        return String::from_utf8(out).unwrap_or_default();
+    }
+    let mut out = String::with_capacity(folder.len());
+    for c in folder.chars() {
+        out.push(if c.is_ascii_alphanumeric() { c } else { '-' });
+    }
+    out
 }
 
 /// One file read for the plan, or why not.
@@ -174,8 +211,9 @@ fn read_one(root: &Dir, relative: &str, caps: Caps) -> Result<(Vec<u8>, u32), St
     if meta.len() > caps.file_bytes {
         return Err(format!("over the file cap ({} bytes)", caps.file_bytes));
     }
-    let mut bytes = Vec::new();
-    file.take(caps.file_bytes + 1)
+    let hint = usize::try_from(meta.len().min(caps.file_bytes)).unwrap_or(0).saturating_add(1);
+    let mut bytes = Vec::with_capacity(hint);
+    file.take(caps.file_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|error| format!("unreadable: {error}"))?;
     if bytes.len() as u64 > caps.file_bytes {
@@ -185,14 +223,33 @@ fn read_one(root: &Dir, relative: &str, caps: Caps) -> Result<(Vec<u8>, u32), St
     if dir.inode(&name).ok().flatten() != Some((meta.dev(), meta.ino())) {
         return Err("replaced while read".into());
     }
-    let Ok(text) = std::str::from_utf8(&bytes) else { return Err("not text".into()) };
-    if text.contains('\0') {
+    if bytes.contains(&0) {
         return Err("not text".into());
     }
+    let Ok(text) = std::str::from_utf8(&bytes) else { return Err("not text".into()) };
     if let Some(kind) = secret_in(text) {
         return Err(format!("secret: {kind}"));
     }
     Ok((bytes, mode))
+}
+
+#[derive(Deserialize)]
+struct TranscriptCwd {
+    cwd: Option<String>,
+}
+
+/// Extracts `cwd` fields from transcript JSONL bytes without allocating a full DOM per line.
+pub(super) fn extract_transcript_cwds(raw: &[u8], found: &mut BTreeSet<String>) {
+    for line in String::from_utf8_lossy(raw).lines() {
+        if !line.contains("\"cwd\"") {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<TranscriptCwd>(line)
+            && let Some(cwd) = entry.cwd
+        {
+            found.insert(cwd);
+        }
+    }
 }
 
 /// The working folders Claude recorded in a slug's transcripts (`cwd`), at
@@ -205,26 +262,21 @@ fn transcript_folders(projects: &Path, slug: &str) -> BTreeSet<String> {
         return found;
     }
     let Ok(entries) = std::fs::read_dir(&folder) else { return found };
+    let mut head = Vec::with_capacity(64 * 1024);
     for entry in entries.flatten().take(64) {
         let path = entry.path();
         let is_file = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
         if !is_file || path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
             continue;
         }
-        let mut head = Vec::new();
+        head.clear();
         if std::fs::File::open(&path)
             .and_then(|file| file.take(64 * 1024).read_to_end(&mut head))
             .is_err()
         {
             continue;
         }
-        for line in String::from_utf8_lossy(&head).lines() {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(line)
-                && let Some(cwd) = value.get("cwd").and_then(|cwd| cwd.as_str())
-            {
-                found.insert(cwd.to_string());
-            }
-        }
+        extract_transcript_cwds(&head, &mut found);
     }
     found
 }
@@ -277,12 +329,18 @@ pub(super) fn plan(home: &Path, sources: &Sources, caps: Caps) -> anyhow::Result
             plan.refused.push(Refused { path: (*never).into(), reason: "never carried".into() });
         }
     }
+    fn project_memory_parts(path: &str) -> Option<(&str, &str)> {
+        let rest = path.strip_prefix(".claude/projects/")?;
+        let (slug, tail) = rest.split_once('/')?;
+        if tail == "memory" {
+            Some((slug, ""))
+        } else {
+            tail.strip_prefix("memory/").map(|sub| (slug, sub))
+        }
+    }
     let slugs: BTreeSet<String> = found
         .iter()
-        .filter_map(|path| match path.split('/').collect::<Vec<_>>().as_slice() {
-            [".claude", "projects", slug, "memory", ..] => Some((*slug).to_string()),
-            _ => None,
-        })
+        .filter_map(|path| project_memory_parts(path).map(|(slug, _)| slug.to_owned()))
         .collect();
     let mapped = map_slugs(home, &slugs, sources)?;
     for path in found {
@@ -297,18 +355,18 @@ pub(super) fn plan(home: &Path, sources: &Sources, caps: Caps) -> anyhow::Result
             refuse(&mut plan, reason.into());
             continue;
         }
-        let (project, name) = match path.split('/').collect::<Vec<_>>().as_slice() {
-            [".claude", "projects", slug, "memory", rest @ ..] => {
-                let Some(mapped) = mapped.get(*slug) else { continue };
+        let (project, name) = match project_memory_parts(&path) {
+            Some((slug, rest)) => {
+                let Some(mapped) = mapped.get(slug) else { continue };
                 match &mapped.project {
-                    Some(id) => (Some(id.clone()), Some(rest.join("/"))),
+                    Some(id) => (Some(id.clone()), Some(rest.to_owned())),
                     None => {
                         refuse(&mut plan, format!("project {}", mapped.state));
                         continue;
                     }
                 }
             }
-            _ => (None, None),
+            None => (None, None),
         };
         match read_one(&root, &path, caps) {
             Ok((bytes, mode)) => {

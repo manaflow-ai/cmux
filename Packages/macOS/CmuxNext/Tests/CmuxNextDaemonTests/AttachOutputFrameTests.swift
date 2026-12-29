@@ -5,8 +5,8 @@ import Testing
 /// `attach-frames-v1` (terminal-throughput G5): the daemon sends plain `output` as binary OUTPUT frames, and
 /// the reader takes the PTY bytes as they are, with no JSON scan and no base64 decode.
 @Suite struct AttachOutputFrameTests {
-    private func split(_ chunks: [Data]) -> (lines: [Data], frames: [Data], splitter: LineSplitter) {
-        var splitter = LineSplitter()
+    private func split(_ chunks: [Data]) -> (lines: [Data], frames: [Data], splitter: CmuxNextDaemon.LineSplitter) {
+        var splitter = CmuxNextDaemon.LineSplitter()
         var lines: [Data] = []
         var frames: [Data] = []
         for chunk in chunks { splitter.append(chunk, line: { lines.append($0) }, frame: { frames.append($0) }) }
