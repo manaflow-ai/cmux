@@ -360,10 +360,102 @@ cmux_prism_git_sync() {
     [[ -n "$store" ]] || store="$(cmux_prism__default_store)"
     local common_git_dir
     common_git_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s' "$repo")"
-    if (
+    if [[ -f "$dest/.git" ]] && command -v python3 >/dev/null 2>&1; then
+      # Registered Git worktree: .git is a gitdir file, so run `workspace --sync --preserve .git`
+      # without `--git`, persist the tree marker inside wt_gitdir, and refresh index via `git-index`.
+      if (
+        cmux_prism_export_daemon_socket
+        PRISM_STORE="$store" python3 -I - "$dest" "$common_git_dir" "$commit" "$store" "${preserves[@]}" <<'PY'
+import os, shutil, subprocess, sys, uuid
+from pathlib import Path
+
+dest = Path(sys.argv[1]).resolve()
+common_gitdir = Path(sys.argv[2])
+commit = sys.argv[3]
+store = Path(sys.argv[4])
+preserves = sys.argv[5:]
+
+dot_git = dest / ".git"
+raw = dot_git.read_text(encoding="utf-8").strip()
+if not raw.startswith("gitdir: "):
+    sys.exit(1)
+wt_gitdir = Path(raw[len("gitdir: "):])
+if not wt_gitdir.is_absolute():
+    wt_gitdir = (dest / wt_gitdir).resolve()
+
+marker_wt = dest / ".prism-workspace-tree"
+marker_gd = wt_gitdir / "prism-workspace-tree"
+had_wt_marker = marker_wt.is_file()
+cur_tree = ""
+if had_wt_marker:
+    cur_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
+elif marker_gd.is_file():
+    cur_tree = marker_gd.read_text(encoding="utf-8", errors="ignore").strip()
+if len(cur_tree) != 64:
+    cur_head = subprocess.run(["git", "-C", str(dest), "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, timeout=15, check=False)
+    if cur_head.returncode == 0:
+        tbc = store / "trees-by-commit" / cur_head.stdout.strip()
+        if tbc.is_file():
+            cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
+if len(cur_tree) != 64:
+    sys.exit(1)
+
+cmd = ["prism-bench", "workspace", str(common_gitdir), commit, str(dest), "--sync", "--preserve", ".git"]
+for p in preserves:
+    if p and p != ".git":
+        cmd.extend(["--preserve", p])
+
+try:
+    if not had_wt_marker:
+        marker_wt.write_text(f"{cur_tree}\n", encoding="utf-8")
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+    if proc.returncode != 0:
+        sys.exit(1)
+    if marker_wt.is_file():
+        new_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
+        if len(new_tree) == 64:
+            marker_gd.write_text(f"{new_tree}\n", encoding="utf-8")
+        if not had_wt_marker:
+            marker_wt.unlink(missing_ok=True)
+finally:
+    if not had_wt_marker:
+        marker_wt.unlink(missing_ok=True)
+
+indexed = False
+saved = dest / f".prism-wt-gitfile-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+if (common_gitdir / "objects").is_dir():
+    try:
+        os.replace(dot_git, saved)
+        shim = dest / ".git"
+        try:
+            shim.mkdir()
+            os.symlink(common_gitdir / "objects", shim / "objects")
+            for extra in ("refs", "packed-refs"):
+                if (common_gitdir / extra).exists():
+                    os.symlink(common_gitdir / extra, shim / extra)
+            (shim / "HEAD").write_text(f"{commit}\n", encoding="utf-8")
+            gi = subprocess.run(["prism-bench", "git-index", str(dest), commit], capture_output=True, text=True, timeout=30, check=False)
+            if gi.returncode == 0 and (shim / "index").is_file():
+                os.replace(shim / "index", wt_gitdir / "index")
+                indexed = True
+        finally:
+            shutil.rmtree(shim, ignore_errors=True)
+            os.replace(saved, dot_git)
+    except OSError:
+        if saved.exists() and not dot_git.exists():
+            os.replace(saved, dot_git)
+
+(wt_gitdir / "HEAD").write_text(f"{commit}\n", encoding="utf-8")
+if not indexed:
+    subprocess.run(["git", "-C", str(dest), "read-tree", "HEAD"], check=True, capture_output=True, timeout=120)
+    subprocess.run(["git", "-C", str(dest), "update-index", "--refresh", "-q"], check=False, capture_output=True, timeout=120)
+PY
+      ); then
+        return 0
+      fi
+    elif (
       cmux_prism_export_daemon_socket
-      export PRISM_STORE="$store"
-      local -a cmd=(prism-bench workspace "$common_git_dir" "$commit" "$dest" --git --sync)
+      local -a cmd=(env PRISM_STORE="$store" prism-bench workspace "$common_git_dir" "$commit" "$dest" --git --sync)
       local p
       for p in "${preserves[@]}"; do
         cmd+=(--preserve "$p")
@@ -378,4 +470,155 @@ cmux_prism_git_sync() {
   [[ "$force" == "1" ]] && fb+=(--force)
   fb+=("$commit")
   "${fb[@]}"
+}
+
+# Run a read-only local check/command with clean-tree prismd L1 Action Cache
+# acceleration (Wave 10). Honors Rule #0 (Yield-If-Set) and opt-out kill
+# switches (`CMUX_PRISM_AC_RUN=0`, `CMUX_PRISMD_DISABLE=1`, `CMUX_PRISM_DAEMON=off`).
+# Never activates in CI or on dirty working trees.
+#
+# Usage:
+#   cmux_prism_ac_run --scope SCOPE [--repo REPO] [--extra KEY=VAL]... -- CMD [ARGS...]
+cmux_prism_ac_run() {
+  local scope="" repo="."
+  local -a extras=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --scope) scope="${2:?missing --scope}"; shift 2 ;;
+      --repo) repo="${2:?missing --repo}"; shift 2 ;;
+      --extra) extras+=("${2:?missing --extra}"); shift 2 ;;
+      --) shift; break ;;
+      *) echo "cmux_prism_ac_run: unknown option: $1" >&2; return 2 ;;
+    esac
+  done
+  if [[ -z "$scope" || $# -eq 0 ]]; then
+    echo "cmux_prism_ac_run: --scope and -- CMD are required" >&2
+    return 2
+  fi
+
+  local ac_flag
+  ac_flag="$(printf '%s' "${CMUX_PRISM_AC_RUN:-1}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$ac_flag" == "0" || "$ac_flag" == "off" || "$ac_flag" == "false" || "$ac_flag" == "no" ]] \
+     || cmux_prism__is_disabled \
+     || [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
+    "$@"
+    return $?
+  fi
+
+  local sock=""
+  sock="$(cmux_prism_detect_socket 2>/dev/null || true)"
+  if [[ -z "$sock" || ! -S "$sock" ]] || ! command -v python3 >/dev/null 2>&1; then
+    "$@"
+    return $?
+  fi
+
+  local extra_joined=""
+  if [[ ${#extras[@]} -gt 0 ]]; then
+    extra_joined="$(printf '%s\n' "${extras[@]}")"
+  fi
+
+  python3 -I - "$sock" "$scope" "$repo" "$extra_joined" "$@" <<'PY'
+import hashlib, http.client, json, os, platform, socket, subprocess, sys, time
+from pathlib import Path
+
+sock, scope, repo_str, extra_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+cmd = sys.argv[5:]
+repo = Path(repo_str).resolve()
+
+def git(*args):
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10, check=False)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+clean = git("status", "--porcelain", "--untracked-files=normal") == ""
+head = git("rev-parse", "HEAD") if clean else None
+tree = git("rev-parse", "HEAD^{tree}") if clean else None
+if not (clean and head and tree):
+    sys.exit(subprocess.run(cmd).returncode)
+
+key_obj = {
+    "schema": "cmux-prism-ac-run/v1",
+    "scope": scope,
+    "head": head,
+    "tree": tree,
+    "cmd": cmd,
+    "extras": [x for x in extra_raw.splitlines() if x],
+    "system": platform.system(),
+    "machine": platform.machine(),
+}
+digest = hashlib.sha256(json.dumps(key_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+ac_path = f"/v1/ac/{scope}/{digest}"
+
+class _UnixConn(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=2.0)
+        self._path = path
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._path)
+        self.sock = s
+
+try:
+    c = _UnixConn(sock)
+    try:
+        c.request("GET", ac_path)
+        r = c.getresponse()
+        raw = r.read(1024 * 1024)
+    finally:
+        c.close()
+    if r.status == 200:
+        data = json.loads(raw.decode("utf-8"))
+        if (
+            isinstance(data, dict)
+            and data.get("schema") == "cmux-prism-ac-run/v1"
+            and data.get("status") == "passed"
+            and data.get("head") == head
+            and data.get("tree") == tree
+        ):
+            out = data.get("stdout") or ""
+            if out:
+                sys.stdout.write(out)
+            sys.stderr.write(f"[prismd-cache hit] {scope} ({data.get('elapsed_s', 0.0):.2f}s saved)\n")
+            sys.exit(0)
+except Exception:
+    pass
+
+t0 = time.monotonic()
+proc = subprocess.run(cmd, capture_output=True, text=True)
+elapsed = round(time.monotonic() - t0, 3)
+if proc.stdout:
+    sys.stdout.write(proc.stdout)
+if proc.stderr:
+    sys.stderr.write(proc.stderr)
+
+if proc.returncode == 0:
+    # Drift check before storing passing verdict.
+    if (
+        git("status", "--porcelain", "--untracked-files=normal") == ""
+        and git("rev-parse", "HEAD") == head
+        and git("rev-parse", "HEAD^{tree}") == tree
+    ):
+        payload = json.dumps({
+            "schema": "cmux-prism-ac-run/v1",
+            "status": "passed",
+            "head": head,
+            "tree": tree,
+            "elapsed_s": elapsed,
+            "stdout": proc.stdout[:262144],
+        }, separators=(",", ":")).encode("utf-8")
+        try:
+            c = _UnixConn(sock)
+            try:
+                c.request("PUT", ac_path, body=payload, headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(payload)),
+                })
+                c.getresponse().read(4096)
+            finally:
+                c.close()
+        except Exception:
+            pass
+
+sys.exit(proc.returncode)
+PY
 }
