@@ -118,6 +118,15 @@ function environmentSearchText(environment: Environment, sections: ReturnType<ty
 }
 
 const CLOUD_CONNECT_KINDS: ReadonlySet<ConnectKind> = new Set(["cloud", "cloudSignIn", "cloudPage", "move"]);
+const EMPTY_QUERY_WORDS: readonly string[] = [];
+const EMPTY_SAVED_LABELS: ReadonlyMap<string, string> = new Map();
+const QUERY_SPLIT_RE = /\s+/;
+
+function splitQueryWords(query: string): readonly string[] {
+  const trimmed = query.trim();
+  if (trimmed === "") return EMPTY_QUERY_WORDS;
+  return trimmed.toLowerCase().split(QUERY_SPLIT_RE);
+}
 
 function EnvironmentPickerRows({
   label,
@@ -440,10 +449,12 @@ function EnvironmentPickerRows({
   const sections = useMemo(() => environmentSections(environments), [environments]);
   const isLocalId = (id: string) => sections.get(id) === "local";
   const isLocal = (environment: Environment) => isLocalId(environment.id);
-  const numbers = useMemo(
-    () => new Map(numberedEnvironments(environments).map((environment, index) => [environment.id, index + 1])),
-    [environments],
-  );
+  const numbers = useMemo(() => {
+    const numbered = numberedEnvironments(environments);
+    const map = new Map<string, number>();
+    for (let i = 0; i < numbered.length; i += 1) map.set(numbered[i]!.id, i + 1);
+    return map;
+  }, [environments]);
   // Only the machine list searches, and only when long (Leo, 2026-10-31): a few machines read at a glance.
   const machineList = list === "machines" || listRows === "machines";
   // Other devices: the person's own machines (neither This Mac nor Cloud; the machine control's `ownOnly`), in list order. Third row in Where; in combined only where a machine can be added.
@@ -460,10 +471,15 @@ function EnvironmentPickerRows({
     [offersDevices, cloudDevices, environments, sections],
   );
   // Its row's count: machines a chat can start on now, including ones still dialing.
-  const ownReady = devices.filter(
-    (environment) => !isCloudDevice(environment) && environmentPickable(environment),
-  ).length;
-  const devicesReady = ownReady || devices.filter((environment) => environmentPickable(environment)).length;
+  let ownReady = 0;
+  let totalPickable = 0;
+  for (let i = 0; i < devices.length; i += 1) {
+    const environment = devices[i]!;
+    if (!environmentPickable(environment)) continue;
+    totalPickable += 1;
+    if (!isCloudDevice(environment)) ownReady += 1;
+  }
+  const devicesReady = ownReady || totalPickable;
   // Other devices keeps own machines in its list; only agent machines (acpmux `group: agent`, or a numbered pool by name: environmentSections) sit behind one row opening to the side. Main list stays This Mac, AutoCloud, Cloud, Other devices (Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was before").
   // The person's own Cloud machines (live or kept, last seen) are theirs, not agent machines: environmentSections files
   // them as "fleet" for its section order, but Other devices lists them inline (`cloudDevices`, the user 2026-11-24;
@@ -476,49 +492,69 @@ function EnvironmentPickerRows({
     () => devices.filter((environment) => isAgentMachineRow(environment, sections)),
     [devices, sections],
   );
-  const agentsReady = agentMachines.filter((environment) => environmentPickable(environment)).length;
-  const agentWords = useMemo(() => agentsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean), [agentsQuery]);
-  const devicesWords = useMemo(() => devicesQuery.trim().toLowerCase().split(/\s+/).filter(Boolean), [devicesQuery]);
+  let agentsReady = 0;
+  for (let i = 0; i < agentMachines.length; i += 1) {
+    if (environmentPickable(agentMachines[i]!)) agentsReady += 1;
+  }
+  const agentWords = useMemo(() => splitQueryWords(agentsQuery), [agentsQuery]);
+  const devicesWords = useMemo(() => splitQueryWords(devicesQuery), [devicesQuery]);
   // Other devices' search shows once its list is long, as the machine list's does.
   const devicesSearchable = devices.length >= ENVIRONMENT_SEARCH_MIN;
   const searchable = machineList && environments.length + listedSaved.length >= ENVIRONMENT_SEARCH_MIN;
-  const words = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
+  const words = useMemo(() => splitQueryWords(query), [query]);
   // The field names what the list holds: devices, machines, or (with saved environments listed) environments.
   const searchKey: StringKey =
     list === "machines" && listedSaved.length > 0 ? "composer.environmentSearch" : "composer.machineSearch";
   // What search matches on a machine row: its name, section and how it connects.
   const shown = useMemo(
-    () => ordered.filter((environment) => matches(words, environmentSearchText(environment, sections))),
+    () =>
+      words.length === 0
+        ? ordered
+        : ordered.filter((environment) => matches(words, environmentSearchText(environment, sections))),
     [ordered, sections, words],
   );
   // Each saved environment's name (savedEnvironmentLabel); one that would read like a machine's row ("workstation-1", no folder) says it is saved.
   const savedLabels = useMemo(() => {
-    const machineNames = new Set(environments.map((environment) => environment.label.toLowerCase()));
-    return new Map(
-      listedSaved.map((environment) => {
-        const label = savedEnvironmentLabel(environment);
-        return [
-          environment.id,
-          machineNames.has(label.toLowerCase()) ? `${label} · ${t("composer.envSaved")}` : label,
-        ] as const;
-      }),
-    );
+    if (listedSaved.length === 0) return EMPTY_SAVED_LABELS;
+    const machineNames = new Set<string>();
+    for (let i = 0; i < environments.length; i += 1) machineNames.add(environments[i]!.label.toLowerCase());
+    const savedTag = t("composer.envSaved");
+    const map = new Map<string, string>();
+    for (let i = 0; i < listedSaved.length; i += 1) {
+      const environment = listedSaved[i]!;
+      const label = savedEnvironmentLabel(environment);
+      map.set(environment.id, machineNames.has(label.toLowerCase()) ? `${label} · ${savedTag}` : label);
+    }
+    return map;
   }, [environments, listedSaved]);
   // Saved environments first, ordered by name, machine and Saved section name.
   const savedShown = useMemo(
     () =>
-      listedSaved.filter((environment) =>
-        matches(words, `${savedLabels.get(environment.id) ?? environment.name} ${t("composer.envSaved")}`),
-      ),
+      words.length === 0
+        ? listedSaved
+        : listedSaved.filter((environment) =>
+            matches(words, `${savedLabels.get(environment.id) ?? environment.name} ${t("composer.envSaved")}`),
+          ),
     [listedSaved, savedLabels, words],
   );
   // Each shown row's environment and place in the list.
-  const positions = useMemo(
-    () => new Map(shown.map((environment, index) => [environment.id, { environment, index }])),
-    [shown],
-  );
+  const positions = useMemo(() => {
+    const map = new Map<string, { environment: Environment; index: number }>();
+    for (let i = 0; i < shown.length; i += 1) {
+      const environment = shown[i]!;
+      map.set(environment.id, { environment, index: i });
+    }
+    return map;
+  }, [shown]);
   // Every machine by id, as a row draws it whichever list (and search) shows it.
-  const byId = useMemo(() => new Map(ordered.map((environment) => [environment.id, { environment }])), [ordered]);
+  const byId = useMemo(() => {
+    const map = new Map<string, { environment: Environment }>();
+    for (let i = 0; i < ordered.length; i += 1) {
+      const environment = ordered[i]!;
+      map.set(environment.id, { environment });
+    }
+    return map;
+  }, [ordered]);
   // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "Just a little
   // cloud icon or the selection", then "we ideally also can just hide the machines too and
   // it's just a cloud button"): This Mac and Cloud. No machine list, no section headers and no

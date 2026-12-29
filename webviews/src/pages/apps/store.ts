@@ -293,26 +293,39 @@ export class AppsStore {
       if (generation !== this.generation) return;
       // The icons already loaded go on first, so a listing that did not change keeps its object
       // (and its memoized card) across the reload.
-      const listed = keepUnchangedApps(
-        this.snapshot.catalog,
-        catalog.apps.filter(listedInStore).map((app) => {
-          const icon = this.withIcon(app.id, app.icon);
-          return icon === app.icon ? app : { ...app, icon };
-        }),
-      );
+      const listedCandidates: AppEntry[] = [];
+      for (let i = 0; i < catalog.apps.length; i += 1) {
+        const app = catalog.apps[i]!;
+        if (!listedInStore(app)) continue;
+        const icon = this.withIcon(app.id, app.icon);
+        listedCandidates.push(icon === app.icon ? app : { ...app, icon });
+      }
+      const listed = keepUnchangedApps(this.snapshot.catalog, listedCandidates);
       // Installed rows carry no icon: they take their listing's.
-      const iconOf = new Map(listed.map((app) => [app.id, app.icon]));
-      const installedRows = installed.apps
-        .filter(listedInStore)
-        .map((app) => (app.icon || !iconOf.get(app.id) ? app : { ...app, icon: iconOf.get(app.id) }));
-      const installedIds = new Set(installedRows.map((app) => app.id));
+      const iconOf = new Map<string, AppEntry["icon"]>();
+      for (let i = 0; i < listed.length; i += 1) iconOf.set(listed[i]!.id, listed[i]!.icon);
+      const installedRows: AppEntry[] = [];
+      const installedIds = new Set<string>();
+      for (let i = 0; i < installed.apps.length; i += 1) {
+        const app = installed.apps[i]!;
+        if (!listedInStore(app)) continue;
+        const fallbackIcon = app.icon ? undefined : iconOf.get(app.id);
+        const row = fallbackIcon ? { ...app, icon: fallbackIcon } : app;
+        installedRows.push(row);
+        installedIds.add(row.id);
+      }
       const acceptUpdates = updatesGeneration === this.updatesGeneration;
-      const updates = (
-        acceptUpdates
-          ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
-          : this.snapshot.updates
-      ).filter((update) => installedIds.has(update.app));
-      const updatesByApp = new Map(updates.map((update) => [update.app, update]));
+      const rawUpdates = acceptUpdates
+        ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
+        : this.snapshot.updates;
+      const updates: AppUpdate[] = [];
+      const updatesByApp = new Map<string, AppUpdate>();
+      for (let i = 0; i < rawUpdates.length; i += 1) {
+        const update = rawUpdates[i]!;
+        if (!installedIds.has(update.app)) continue;
+        updates.push(update);
+        updatesByApp.set(update.app, update);
+      }
       const mergedInstalled = installedRows.map((app) => {
         const update = updatesByApp.get(app.id);
         if (!update) return app;
@@ -385,9 +398,16 @@ export class AppsStore {
     try {
       const result = await listUpdates(this.client);
       if (updatesGeneration !== this.updatesGeneration) return;
-      const installedIds = new Set(this.snapshot.installed.map((app) => app.id));
-      const updates = result.updates.filter((update) => installedIds.has(update.app));
-      const updatesByApp = new Map(updates.map((update) => [update.app, update]));
+      const installedIds = new Set<string>();
+      for (let i = 0; i < this.snapshot.installed.length; i += 1) installedIds.add(this.snapshot.installed[i]!.id);
+      const updates: AppUpdate[] = [];
+      const updatesByApp = new Map<string, AppUpdate>();
+      for (let i = 0; i < result.updates.length; i += 1) {
+        const update = result.updates[i]!;
+        if (!installedIds.has(update.app)) continue;
+        updates.push(update);
+        updatesByApp.set(update.app, update);
+      }
       this.set({
         updates,
         updatesLoading: false,
