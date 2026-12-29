@@ -284,7 +284,7 @@ open class PopupRowView: NSView {
 
     open override func keyDown(with event: NSEvent) {
         // Return, Enter, Space.
-        guard [36, 76, 49].contains(event.keyCode), isEnabled else { return super.keyDown(with: event) }
+        guard event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49, isEnabled else { return super.keyDown(with: event) }
         activate()
     }
 

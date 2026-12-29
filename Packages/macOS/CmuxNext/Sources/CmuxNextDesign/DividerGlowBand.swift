@@ -67,15 +67,18 @@ public final class DividerGlowBand {
     /// centered across it, `thickness` wide (``coreThickness`` by default; a pane split passes its line's own thickness, so
     /// the band never lights the panes beside it). `vertical` is true for a line that runs top to bottom.
     public func place(along line: CGRect, vertical: Bool, thickness: CGFloat = coreThickness) {
+        let t = thickness
+        let radius = t / 2
+        let frame = vertical
+            ? CGRect(x: line.midX - radius, y: line.minY, width: t, height: line.height)
+            : CGRect(x: line.minX, y: line.midY - radius, width: line.width, height: t)
+        let coreBounds = CGRect(origin: .zero, size: frame.size)
+        guard layer.frame != frame || core.cornerRadius != radius || core.frame != coreBounds else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let t = thickness
-        core.cornerRadius = t / 2
-        let frame = vertical
-            ? CGRect(x: line.midX - t / 2, y: line.minY, width: t, height: line.height)
-            : CGRect(x: line.minX, y: line.midY - t / 2, width: line.width, height: t)
-        layer.frame = frame
-        core.frame = layer.bounds
+        if core.cornerRadius != radius { core.cornerRadius = radius }
+        if layer.frame != frame { layer.frame = frame }
+        if core.frame != coreBounds { core.frame = coreBounds }
         CATransaction.commit()
     }
 

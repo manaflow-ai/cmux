@@ -125,44 +125,47 @@ final class GlassParityBackdropView: NSView {
         }
     }
 
+    private static let wallpaperGradient = NSGradient(colors: [
+        rgb(0xFA6B36), rgb(0xED2E8C), rgb(0x4559F2), rgb(0x1AC7B2),
+    ])
+    private static let wallpaperStripeColor = rgb(0xFFFFFF, alpha: 0.28).cgColor
+    private static let wallpaperDiscs: [(CGFloat, CGFloat, CGFloat, CGColor)] = [
+        (40, 30, 34, rgb(0xFFD91A).cgColor),
+        (250, 90, 40, rgb(0x0D0D1A).cgColor),
+        (380, 34, 30, rgb(0xFFFFFF).cgColor),
+        (566, 96, 36, rgb(0x1AE64C).cgColor),
+        (120, 150, 30, rgb(0xFFFFFF).cgColor),
+        (300, 200, 44, rgb(0x1AE64C).cgColor),
+        (520, 150, 34, rgb(0x0D0D1A).cgColor),
+        (60, 300, 36, rgb(0x0D0D1A).cgColor),
+        (262, 326, 34, rgb(0xFFD91A).cgColor),
+        (450, 270, 40, rgb(0xFFD91A).cgColor),
+    ]
+    private static let terminalWords: [NSString] = [
+        "$", "cargo", "build", "--release", "Compiling", "cmux-tui", "v0.1.0", "warning:", "unused", "ok", "142",
+        "tests", "passed;", "0", "failed", "finished", "in", "3.21s", "git", "status", "modified:", "glass.css",
+    ]
+
     static func drawWallpaper(in bounds: CGRect) {
-        let gradient = NSGradient(colors: [
-            Self.rgb(0xFA6B36),
-            Self.rgb(0xED2E8C),
-            Self.rgb(0x4559F2),
-            Self.rgb(0x1AC7B2),
-        ])
-        gradient?.draw(in: bounds, angle: -60)
+        wallpaperGradient?.draw(in: bounds, angle: -60)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Diagonal stripes: a rim's lensing bends them, a blur softens them.
-        Self.rgb(0xFFFFFF, alpha: 0.28).setFill()
+        ctx.setFillColor(wallpaperStripeColor)
         let step: CGFloat = 18
         var x = bounds.minX - bounds.height
         while x < bounds.maxX {
-            let stripe = NSBezierPath()
-            stripe.move(to: CGPoint(x: x, y: bounds.minY))
-            stripe.line(to: CGPoint(x: x + 7, y: bounds.minY))
-            stripe.line(to: CGPoint(x: x + 7 + bounds.height, y: bounds.maxY))
-            stripe.line(to: CGPoint(x: x + bounds.height, y: bounds.maxY))
-            stripe.close()
-            stripe.fill()
+            ctx.move(to: CGPoint(x: x, y: bounds.minY))
+            ctx.addLine(to: CGPoint(x: x + 7, y: bounds.minY))
+            ctx.addLine(to: CGPoint(x: x + 7 + bounds.height, y: bounds.maxY))
+            ctx.addLine(to: CGPoint(x: x + bounds.height, y: bounds.maxY))
+            ctx.closePath()
             x += step
         }
+        ctx.fillPath()
         // Discs of strong color across every surface's edge (the stage's grid, GlassParityPlayground).
-        let discs: [(CGFloat, CGFloat, CGFloat, NSColor)] = [
-            (40, 30, 34, Self.rgb(0xFFD91A)),
-            (250, 90, 40, Self.rgb(0x0D0D1A)),
-            (380, 34, 30, Self.rgb(0xFFFFFF)),
-            (566, 96, 36, Self.rgb(0x1AE64C)),
-            (120, 150, 30, Self.rgb(0xFFFFFF)),
-            (300, 200, 44, Self.rgb(0x1AE64C)),
-            (520, 150, 34, Self.rgb(0x0D0D1A)),
-            (60, 300, 36, Self.rgb(0x0D0D1A)),
-            (262, 326, 34, Self.rgb(0xFFD91A)),
-            (450, 270, 40, Self.rgb(0xFFD91A)),
-        ]
-        for (cx, cy, radius, color) in discs {
-            color.setFill()
-            NSBezierPath(ovalIn: CGRect(x: bounds.minX + cx - radius, y: bounds.minY + cy - radius, width: radius * 2, height: radius * 2)).fill()
+        for (cx, cy, radius, color) in wallpaperDiscs {
+            ctx.setFillColor(color)
+            ctx.fillEllipse(in: CGRect(x: bounds.minX + cx - radius, y: bounds.minY + cy - radius, width: radius * 2, height: radius * 2))
         }
     }
 
@@ -173,22 +176,19 @@ final class GlassParityBackdropView: NSView {
         bounds.fill(using: .sourceOver)
         let font = NSFont.monospacedSystemFont(ofSize: TypeScale.detail, weight: .regular)
         let palette: [NSColor] = isDark
-            ? [Self.rgb(0xD9D9D9), Self.rgb(0x8CD973),
-               Self.rgb(0x73B2FF), Self.rgb(0xFF8C80)]
-            : [Self.rgb(0x262626), Self.rgb(0x1A801A),
-               Self.rgb(0x1A4CCC), Self.rgb(0xBF261A)]
-        let words = ["$", "cargo", "build", "--release", "Compiling", "cmux-tui", "v0.1.0", "warning:", "unused", "ok", "142",
-                     "tests", "passed;", "0", "failed", "finished", "in", "3.21s", "git", "status", "modified:", "glass.css"]
+            ? [Self.rgb(0xD9D9D9), Self.rgb(0x8CD973), Self.rgb(0x73B2FF), Self.rgb(0xFF8C80)]
+            : [Self.rgb(0x262626), Self.rgb(0x1A801A), Self.rgb(0x1A4CCC), Self.rgb(0xBF261A)]
+        let attrsByColor: [[NSAttributedString.Key: Any]] = palette.map { [.font: font, .foregroundColor: $0] }
+        let words = Self.terminalWords
+        let widths = words.map { $0.size(withAttributes: attrsByColor[0]).width + 7 }
         var index = 0
         var y = bounds.minY + 4
         while y < bounds.maxY {
             var x = bounds.minX + 6
             while x < bounds.maxX - 20 {
-                let word = words[index % words.count]
-                let color = palette[(index / 3) % palette.count]
-                let text = NSAttributedString(string: word, attributes: [.font: font, .foregroundColor: color])
-                text.draw(at: CGPoint(x: x, y: y))
-                x += text.size().width + 7
+                let wordIndex = index % words.count
+                words[wordIndex].draw(at: CGPoint(x: x, y: y), withAttributes: attrsByColor[(index / 3) % attrsByColor.count])
+                x += widths[wordIndex]
                 index += 1
             }
             y += 15

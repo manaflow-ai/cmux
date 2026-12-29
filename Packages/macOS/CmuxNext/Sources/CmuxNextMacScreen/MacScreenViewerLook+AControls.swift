@@ -81,11 +81,11 @@ final class MacScreenPictureMark: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
         guard let kind, let row = rows[kind] else { return }
         let size = row.fittingSize
-        row.frame = CGRect(x: Metrics.space5, y: (bounds.height - size.height) / 2, width: bounds.width - Metrics.space5 * 2,
-                           height: size.height).integral
+        let next = CGRect(x: Metrics.space5, y: (bounds.height - size.height) / 2, width: bounds.width - Metrics.space5 * 2, height: size.height).integral
+        if row.frame != next { row.frame = next }
     }
 }
 
@@ -155,7 +155,8 @@ final class MacScreenScopeSegments: NSView, MacScreenInked {
         var x = Self.inset
         for segment in segments {
             let width = segment.intrinsicContentSize.width
-            segment.frame = CGRect(x: x, y: Self.inset, width: width, height: bounds.height - Self.inset * 2)
+            let next = CGRect(x: x, y: Self.inset, width: width, height: bounds.height - Self.inset * 2)
+            if segment.frame != next { segment.frame = next }
             x += width
         }
     }
@@ -360,18 +361,19 @@ final class MacScreenStatsPanel: MacScreenThemedView {
         return style
     }
 
+    private static let newline = NSAttributedString(string: "\n")
+
     private func paint() {
-        cachedFittingSize = nil
-        cachedFittingPadding = nil
-        let font = MacScreenType.stats
-        let style = statsParagraphStyle(for: font)
+        cachedFittingSize = nil; cachedFittingPadding = nil
+        let font = MacScreenType.stats, style = statsParagraphStyle(for: font), rateLabel = MacScreenQualityReadout.rateLabel
+        let labelAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.tertiary, .paragraphStyle: style]
+        let valueAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.primary, .paragraphStyle: style]
+        let strainedAttrs: [NSAttributedString.Key: Any]? = strained ? [.font: font, .foregroundColor: colors.attention, .paragraphStyle: style] : nil
         let out = NSMutableAttributedString()
-        let rateLabel = MacScreenQualityReadout.rateLabel
         for (index, row) in rows.enumerated() {
-            if index > 0 { out.append(NSAttributedString(string: "\n")) }
-            out.append(NSAttributedString(string: row.label + "\t", attributes: [.font: font, .foregroundColor: colors.tertiary, .paragraphStyle: style]))
-            let ink = strained && row.label == rateLabel ? colors.attention : colors.primary
-            out.append(NSAttributedString(string: row.value, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style]))
+            if index > 0 { out.append(Self.newline) }
+            out.append(NSAttributedString(string: row.label + "\t", attributes: labelAttrs))
+            out.append(NSAttributedString(string: row.value, attributes: (row.label == rateLabel ? strainedAttrs : nil) ?? valueAttrs))
         }
         text.attributedStringValue = out
         setAccessibilityValue(rows.map { "\($0.label) \($0.value)" }.joined(separator: ", "))
@@ -391,7 +393,8 @@ final class MacScreenStatsPanel: MacScreenThemedView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
-        text.frame = bounds.insetBy(dx: Metrics.space4, dy: Metrics.space3)
+        if surface.frame != bounds { surface.frame = bounds }
+        let inset = bounds.insetBy(dx: Metrics.space4, dy: Metrics.space3)
+        if text.frame != inset { text.frame = inset }
     }
 }

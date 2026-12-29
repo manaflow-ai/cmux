@@ -72,6 +72,7 @@ package final class RemoteVideoView: NSView {
 
     /// The pixel space of the image rect and the cursor overlay (a `cmux.rd/1` stream's size).
     package func setFramePixels(_ size: CGSize) {
+        guard size != framePixels else { return }
         framePixels = size
         needsLayout = true
     }
@@ -94,6 +95,7 @@ package final class RemoteVideoView: NSView {
     /// The remote cursor and whether the overlay draws it. Moves the layer at once (a
     /// cursor update must not wait for the next layout pass).
     func setRemoteCursor(_ cursor: RemoteCursorState?, drawsOverlay: Bool) {
+        guard cursor != self.cursor || drawsOverlay != drawsCursorOverlay else { return }
         self.cursor = cursor
         drawsCursorOverlay = drawsOverlay
         placeCursor()
@@ -121,11 +123,13 @@ package final class RemoteVideoView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let geometry {
-            presenter?.layer.frame = geometry.imageRect
-            presenter?.layer.isHidden = false
-        } else {
-            presenter?.layer.isHidden = true
+        if let layer = presenter?.layer {
+            if let geometry {
+                if layer.frame != geometry.imageRect { layer.frame = geometry.imageRect }
+                if layer.isHidden { layer.isHidden = false }
+            } else if !layer.isHidden {
+                layer.isHidden = true
+            }
         }
         // Bounds, frame or picture size changed (every one of them asks for a layout).
         applyScaling()
@@ -136,27 +140,35 @@ package final class RemoteVideoView: NSView {
     /// The overlay at the remote position, in the remote shape at the picture's scale
     /// (the system arrow until a shape arrived).
     private func placeCursor() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         guard drawsCursorOverlay, let geometry, let cursor, cursor.visible,
               geometry.containsStreamPixel(cursor.position.x, cursor.position.y) else {
+            guard !cursorLayer.isHidden else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             cursorLayer.isHidden = true
+            CATransaction.commit()
             return
         }
         let point = geometry.panePoint(forStreamPixel: cursor.position.x, cursor.position.y)
+        let nextContents: AnyObject
         let frame: CGRect
         if let shape = cursor.shape {
             let scale = geometry.pointsPerStreamPixel
-            if cursorLayer.contents as AnyObject? !== shape.image { cursorLayer.contents = shape.image }
+            nextContents = shape.image
             frame = CGRect(x: point.x - shape.hotSpot.x * scale, y: point.y - shape.hotSpot.y * scale,
                            width: shape.pixelSize.width * scale, height: shape.pixelSize.height * scale)
         } else {
             let arrow = NSCursor.arrow
-            if cursorLayer.contents as AnyObject? !== arrow.image { cursorLayer.contents = arrow.image }
+            nextContents = arrow.image
             frame = CGRect(origin: CGPoint(x: point.x - arrow.hotSpot.x, y: point.y - arrow.hotSpot.y), size: arrow.image.size)
         }
-        cursorLayer.frame = frame
-        cursorLayer.isHidden = false
+        let sameContents = (cursorLayer.contents as AnyObject?) === nextContents
+        guard cursorLayer.isHidden || !sameContents || cursorLayer.frame != frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if !sameContents { cursorLayer.contents = nextContents }
+        if cursorLayer.frame != frame { cursorLayer.frame = frame }
+        if cursorLayer.isHidden { cursorLayer.isHidden = false }
+        CATransaction.commit()
     }
 }
