@@ -258,7 +258,7 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
             const title = value.title ?? value.name;
             if (typeof id === "string" && typeof title === "string" && title.trim())
               pairs.push([id, cleanText(title).trim()]);
-            for (const entry of Object.values(value)) collect(entry, depth + 1);
+            for (const key in value) collect(value[key], depth + 1);
           }
         };
         if ((tool.output?.length ?? 0) <= NAMES_MAX_CHARS) collect(deepClean(mcpValue(tool.output)), 0);
@@ -279,18 +279,34 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
 /// The last maps `mcpNames` handed out, newest first: one per row whose calls change at a time.
 const RECENT_NAMES = 8;
 const recentNames: McpNames[] = [];
-const sameNames = (a: McpNames, b: McpNames) => a.size === b.size && [...a].every(([id, title]) => b.get(id) === title);
+function sameNames(a: McpNames, b: McpNames): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, title] of a) {
+    if (b.get(id) !== title) return false;
+  }
+  return true;
+}
+
+const UNDERSCORES_RE = /_+/g;
+const COLLAPSE_WS_RE = /\s+/g;
+const EMPTY_MCP_NAMES: McpNames = new Map();
 
 /// What a call acts on: a name among its arguments, or an id the run's names resolve.
 export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
   const args = call.args;
   if (!isRecord(args)) return undefined;
-  for (const key of mcpAction(call) === "message" ? MESSAGE_KEYS : NAME_KEYS) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim() && value.length <= 200) return value.trim();
+  const keys = mcpAction(call) === "message" ? MESSAGE_KEYS : NAME_KEYS;
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = args[keys[i]!];
+    if (typeof value === "string" && value.length <= 200) {
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    }
   }
-  for (const [key, value] of Object.entries(args))
-    if (ID_KEY.test(key) && typeof value === "string" && names.has(value)) return names.get(value);
+  for (const key in args) {
+    const value = args[key];
+    if (typeof value === "string" && ID_KEY.test(key) && names.has(value)) return names.get(value);
+  }
   return undefined;
 }
 
@@ -303,13 +319,13 @@ export function mcpRawName(tool: Tool, call: McpCall): string {
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
 function serverWords(server: string): string {
-  return server.replace(/_+/g, " ").trim() || server;
+  return server.replace(UNDERSCORES_RE, " ").trim() || server;
 }
 
 /// A call in plain words where no translation is at hand (the running line, a permission's
 /// subject): the server, then the tool's words and what it acts on, as in
 /// "cmux-subsessions · start session sidebar-drag-bugs" or "cmux · list workspaces".
-export function mcpPlainName(call: McpCall, names: McpNames = new Map()): string {
+export function mcpPlainName(call: McpCall, names: McpNames = EMPTY_MCP_NAMES): string {
   const target = mcpTarget(call, names);
   const action = words(call.tool).join(" ") || call.tool;
   return `${serverWords(call.server)} · ${action}${target ? ` ${target}` : ""}`;
@@ -367,17 +383,30 @@ function plainLabel(t: Translate, calls: readonly McpCall[], names: McpNames): s
   const n = calls.length;
   const times = (line: string) => (n > 1 ? `${line} ×${n}` : line);
   if (action === "search") {
-    const queries = new Set(
-      calls.map((call) => {
-        const callArgs = isRecord(call.args) ? call.args : {};
-        const key = QUERY_KEYS.find(
-          (name) => typeof callArgs[name] === "string" && String(callArgs[name]).trim() !== "",
-        );
-        return key ? String(callArgs[key]).replace(/\s+/g, " ").trim() : undefined;
-      }),
-    );
-    const query = queries.size === 1 ? [...queries][0] : undefined;
-    if (query && query.length <= 120) return times(t("tools.mcp.searchedFor", { server, query }));
+    let query: string | undefined;
+    let same = true;
+    for (let i = 0; i < n; i += 1) {
+      const callArgs = calls[i]!.args;
+      let nextQuery: string | undefined;
+      if (isRecord(callArgs)) {
+        for (let k = 0; k < QUERY_KEYS.length; k += 1) {
+          const val = callArgs[QUERY_KEYS[k]!];
+          if (typeof val === "string") {
+            const trimmed = val.trim();
+            if (trimmed !== "") {
+              nextQuery = trimmed.replace(COLLAPSE_WS_RE, " ");
+              break;
+            }
+          }
+        }
+      }
+      if (i === 0) query = nextQuery;
+      else if (nextQuery !== query) {
+        same = false;
+        break;
+      }
+    }
+    if (same && query && query.length <= 120) return times(t("tools.mcp.searchedFor", { server, query }));
     return times(t("tools.mcp.search", { target: server }));
   }
   if (action !== "call") {
@@ -409,9 +438,14 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
   const first = calls[0]!;
   const plain = mcpPlainLine(t, calls, names, running);
   if (plain) return plain;
-  const targets = new Set(calls.map((call) => mcpTarget(call, names)));
-  const target = targets.size === 1 ? [...targets][0] : undefined;
   const n = calls.length;
+  let target = mcpTarget(first, names);
+  for (let i = 1; i < n; i += 1) {
+    if (mcpTarget(calls[i]!, names) !== target) {
+      target = undefined;
+      break;
+    }
+  }
   const action = mcpAction(first);
   if (action === "message") {
     if (target) return n === 1 ? t("tools.mcp.message.one", { target }) : t("tools.mcp.message.other", { n, target });
@@ -439,7 +473,7 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
 export function mcpDescription(call: McpCall): string | undefined {
   const value = call.description?.trim() || (isRecord(call.args) ? call.args.description : undefined);
   if (typeof value !== "string") return undefined;
-  const line = value.replace(/\s+/g, " ").trim();
+  const line = value.replace(COLLAPSE_WS_RE, " ").trim();
   return line || undefined;
 }
 

@@ -218,24 +218,36 @@ export function tasksSection(
       item.endedAt !== undefined && item.startedAt !== undefined
         ? spanDuration(t, item.endedAt - item.startedAt)
         : undefined;
-    return command(item, [time, t(COMMAND_STATE[item.state])].filter(Boolean).join(" · "));
+    const stateLabel = t(COMMAND_STATE[item.state]);
+    return command(item, time ? (stateLabel ? `${time} · ${stateLabel}` : time) : stateLabel);
   };
   // The ended commands and scheduled items as one list, latest first.
-  const finishedRows = [
-    ...finished.map((item) => ({ at: item.endedAt ?? item.startedAt, row: () => finishedCommand(item) })),
-    ...ended.map((entry) => ({ at: entry.status.endedAt, row: () => scheduledRow(entry) })),
-  ].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
-  if (finishedRows.length > 0) {
+  const finishedCount = finished.length + ended.length;
+  if (finishedCount > 0) {
     const finishedOpen = input.finishedOpen ?? false;
     const onFinishedOpen = input.onFinishedOpen;
     rows.push({
       id: "finished",
       symbol: finishedOpen ? "chevron.down" : "chevron.right",
-      title: t("rail.finished", { count: finishedRows.length }),
+      title: t("rail.finished", { count: finishedCount }),
       tone: "muted",
       ...(onFinishedOpen ? { action: actions.add("tasks.finished", () => onFinishedOpen(!finishedOpen)) } : {}),
     });
-    if (finishedOpen) for (const entry of finishedRows) rows.push(entry.row());
+    if (finishedOpen) {
+      const finishedRows: { at: number | undefined; kind: 0 | 1; index: number }[] = [];
+      for (let i = 0; i < finished.length; i += 1) {
+        const item = finished[i]!;
+        finishedRows.push({ at: item.endedAt ?? item.startedAt, kind: 0, index: i });
+      }
+      for (let i = 0; i < ended.length; i += 1) {
+        finishedRows.push({ at: ended[i]!.status.endedAt, kind: 1, index: i });
+      }
+      finishedRows.sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+      for (let i = 0; i < finishedRows.length; i += 1) {
+        const entry = finishedRows[i]!;
+        rows.push(entry.kind === 0 ? finishedCommand(finished[entry.index]!) : scheduledRow(ended[entry.index]!));
+      }
+    }
   }
   for (const row of agentSide)
     rows.push({
@@ -248,8 +260,11 @@ export function tasksSection(
       tone: "muted",
     });
 
-  const runningCount =
-    running.length + servers.length + workflows.filter((workflow) => workflow.state === "running").length;
+  let runningWorkflows = 0;
+  for (let i = 0; i < workflows.length; i += 1) {
+    if (workflows[i]!.state === "running") runningWorkflows += 1;
+  }
+  const runningCount = running.length + servers.length + runningWorkflows;
   return {
     id: "tasks",
     group: "running",
@@ -273,22 +288,30 @@ export function reconcileNativeWorkflowPhases(
 ): NativeWorkflowPhaseChoices {
   const next: Record<string, PhaseChoice> = {};
   let changed = false;
-  for (const workflow of workflows) {
-    for (const phase of workflow.phases) {
+  let nextCount = 0;
+  for (let w = 0; w < workflows.length; w += 1) {
+    const workflow = workflows[w]!;
+    for (let p = 0; p < workflow.phases.length; p += 1) {
+      const phase = workflow.phases[p]!;
       const key = `${workflow.id}/${phase.id}`;
       const agents = phaseAgents(workflow, phase);
       const started = phaseState(agents) !== "pending";
       const was = previous[key];
       const opens = workflow.state === "running" && tally(agents).running > 0;
-      next[key] = !was
+      const choice = !was
         ? { started, open: opens }
         : was.started !== started
           ? { started, open: started ? opens : was.open }
           : was;
-      if (next[key] !== was) changed = true;
+      if (!Object.prototype.hasOwnProperty.call(next, key)) nextCount += 1;
+      next[key] = choice;
+      if (choice !== was) changed = true;
     }
   }
-  return changed || Object.keys(next).length !== Object.keys(previous).length ? next : previous;
+  if (changed) return next;
+  let prevCount = 0;
+  for (const _ in previous) prevCount += 1;
+  return nextCount !== prevCount ? next : previous;
 }
 
 /// Keep folds in the page; Swift only sends the phase's action id back. Pass no workflows when the
@@ -297,8 +320,10 @@ export function useNativeWorkflowPhases(workflows: readonly WorkflowSummary[]) {
   const [choices, setChoices] = useState<NativeWorkflowPhaseChoices>({});
   const next = reconcileNativeWorkflowPhases(workflows, choices);
   if (next !== choices) setChoices(next);
+  const phases: Record<string, boolean> = {};
+  for (const key in next) phases[key] = next[key]!.open;
   return {
-    phases: Object.fromEntries(Object.entries(next).map(([key, choice]) => [key, choice.open])),
+    phases,
     onPhase: (key: string, open: boolean) =>
       setChoices((current) => {
         const choice = current[key];
@@ -385,7 +410,10 @@ function workflowRows(
         tone: "muted",
         indent: 1,
       });
-    for (const phase of item.phases) {
+    let sharedComputed = false;
+    let shared: ReturnType<typeof sharedModel> = {};
+    for (let p = 0; p < item.phases.length; p += 1) {
+      const phase = item.phases[p]!;
       const agents = phaseAgents(item, phase);
       const counts = tally(agents);
       const key = `${item.id}/${phase.id}`;
@@ -396,25 +424,34 @@ function workflowRows(
         : counts.total > 0
           ? `${counts.done}/${counts.total}`
           : "";
+      const marks: NativeInfoTone[] = [];
+      for (let a = 0; a < agents.length; a += 1) marks.push(phaseMark(agents[a]!.state));
       rows.push({
         id: `phase:${key}`,
         ...(agents.length > 0 ? { symbol: open ? "chevron.down" : "chevron.right" } : {}),
         title: phase.name || t("workflow.unassigned"),
         ...(label ? { trailing: label } : {}),
-        marks: agents.map((agent) => phaseMark(agent.state)),
+        marks,
         indent: 1,
         ...(agents.length > 0 && onPhase
           ? { action: actions.add(`tasks.phase:${key}`, () => onPhase(key, !open)) }
           : {}),
       });
       if (!open) continue;
-      const shared = sharedModel(item.agents);
-      for (const agent of agents) {
+      if (!sharedComputed) {
+        shared = sharedModel(item.agents);
+        sharedComputed = true;
+      }
+      const onOpen = input.onOpenWorkflowAgent;
+      for (let a = 0; a < agents.length; a += 1) {
+        const agent = agents[a]!;
         // The web row's rule (summary/workflowView.ts `agentModelLabel`).
         const own = agentModelLabel(agent, shared);
+        const ownModelName = own?.model ? modelName(own.model) : undefined;
         const model = own?.model
           ? t("workflow.model", {
-              model: [modelName(own.model), own.effort].filter((value): value is string => Boolean(value)).join(" · "),
+              model:
+                ownModelName && own.effort ? `${ownModelName} · ${own.effort}` : (ownModelName ?? own.effort ?? ""),
             })
           : own?.effort;
         // In words, never its last shell command or a JSON result (summary/workflowView.ts). This row
@@ -425,21 +462,26 @@ function workflowRows(
           (agent.state === "running" && agent.startedAt !== undefined
             ? Math.max(0, input.now - agent.startedAt)
             : undefined);
-        const onOpen = input.onOpenWorkflowAgent;
         const openable = Boolean(onOpen && workflowDetailRequest(item, agent));
         const time =
           agent.state === "waiting" || agent.state === "pending" || elapsed === undefined
             ? undefined
             : formatDuration(elapsed);
         const state = workflowStateWord(t, agent.state);
+        const trailing = state && time ? `${state} · ${time}` : state || time || "";
+        let help = agent.name;
+        if (model) help = help ? `${help}, ${model}` : model;
+        if (message) help = help ? `${help}, ${message}` : message;
+        if (state) help = help ? `${help}, ${state}` : state;
+        if (time) help = help ? `${help}, ${time}` : time;
         rows.push({
           id: `workflowAgent:${item.id}/${agent.id}`,
           symbol: workflowAgentSymbol(agent.state),
           title: agent.name,
           ...(model ? { detail: model } : {}),
           ...(message ? { subtitle: message } : {}),
-          trailing: [state, time].filter(Boolean).join(" · "),
-          help: [agent.name, model, message, state, time].filter(Boolean).join(", "),
+          trailing,
+          help,
           tone: WORKFLOW_TONE[agent.state],
           indent: 2,
           ...(openable
