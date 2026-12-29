@@ -376,6 +376,10 @@ describe("Wave 47: hidden-tab rAF and paste-scroll guards", () => {
     cleanups.push(() => act(() => root.unmount()));
 
     let ready = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
     let value = "";
     await act(async () => {
       root.render(
@@ -386,16 +390,14 @@ describe("Wave 47: hidden-tab rAF and paste-scroll guards", () => {
           },
           onReady: () => {
             ready = true;
+            resolveReady();
           },
         }),
       );
     });
-    // Wait for async Milkdown Editor.create() microtasks to settle.
-    for (let i = 0; i < 40 && !ready; i += 1) {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
-    }
+    await act(async () => {
+      await readyPromise;
+    });
     expect(ready).toBe(true);
 
     const field = container.querySelector<HTMLElement>(".acpmux-md-field")!;
