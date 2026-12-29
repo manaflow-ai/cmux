@@ -28,25 +28,52 @@ const folding = (tray: HTMLElement | null) =>
 export function useTrayToggle(dock: HTMLElement | null | undefined, engine: TrayView) {
   useEffect(() => {
     if (!dock) return;
+    const doc = dock.ownerDocument;
     let frame = 0;
+    let pendingAt: number | undefined;
+    const cancelFrame = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
     const height = () => dockTrayOf(dock)?.getBoundingClientRect().height ?? 0;
+    const scheduleCheck = (at: number) => {
+      cancelFrame();
+      pendingAt = at;
+      if (isPageHidden(doc)) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (isPageHidden(doc)) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (isPageHidden(doc)) return;
+          const expected = pendingAt;
+          pendingAt = undefined;
+          if (expected !== undefined && Math.abs(height() - expected) < 0.5 && !folding(dockTrayOf(dock))) {
+            engine.trayToggled(false);
+          }
+        });
+      });
+    };
     const toggled = (event: MouseEvent) => {
+      if (isPageHidden(doc)) return;
       const target = event.target instanceof Element ? event.target : null;
       const toggle = target?.closest("[aria-expanded]");
       if (!toggle || toggle.closest(".acpmux-running-tray")?.parentElement !== dock) return;
       engine.trayToggled(true);
-      const at = height();
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          if (Math.abs(height() - at) < 0.5 && !folding(dockTrayOf(dock))) engine.trayToggled(false);
-        });
-      });
+      scheduleCheck(height());
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelFrame();
+      else if (pendingAt !== undefined) scheduleCheck(pendingAt);
+    }, doc);
     dock.addEventListener("click", toggled, { capture: true });
     return () => {
+      stopVisibility();
       dock.removeEventListener("click", toggled, { capture: true });
-      cancelAnimationFrame(frame);
+      cancelFrame();
+      pendingAt = undefined;
     };
   }, [dock, engine]);
 }

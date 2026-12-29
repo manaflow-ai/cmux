@@ -60,7 +60,6 @@ package final class TableRows<Row: Equatable, ID: Hashable> {
         all = new
         // Every row is compared: the model hands over a whole new list (FileExplorerModel.rebuild).
         listWork.walked(old.count + new.count)
-        let columns = IndexSet(integersIn: 0..<max(table.numberOfColumns, 1))
         switch RowDiff.between(old, new, id: id, limit: Self.diffLimit) {
         case .reloadAll:
             fullReloads += 1
@@ -72,7 +71,7 @@ package final class TableRows<Row: Equatable, ID: Hashable> {
                 table.insertRows(at: IndexSet(inserted), withAnimation: [])
                 table.endUpdates()
             }
-            if !changed.isEmpty { table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: columns) }
+            if !changed.isEmpty { table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integersIn: 0..<max(table.numberOfColumns, 1))) }
         }
     }
 }

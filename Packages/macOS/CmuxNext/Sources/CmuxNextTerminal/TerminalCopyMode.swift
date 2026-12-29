@@ -241,14 +241,12 @@ final class TerminalCopyMode {
               let frame = CopyModeCursorFrame(cellWidth: metrics.cell_width, cellHeight: metrics.cell_height,
                                               paddingLeft: metrics.padding_left, paddingTop: metrics.padding_top,
                                               viewHeight: view.bounds.height)
-        else {
-            session.cursorBox.isHidden = true
-            return
-        }
-        session.cursorBox.frame = frame.rect(column: Int(end.column), row: Int(end.row),
-                                             widthCells: Int(end.width_cells))
-        session.cursorBox.layer?.borderColor = GhosttyRuntime.shared.copyCursorColor.cgColor
-        session.cursorBox.isHidden = false
+        else { if !session.cursorBox.isHidden { session.cursorBox.isHidden = true }; return }
+        let box = session.cursorBox, targetFrame = frame.rect(column: Int(end.column), row: Int(end.row), widthCells: Int(end.width_cells))
+        if box.frame != targetFrame { box.frame = targetFrame }
+        let borderColor = GhosttyRuntime.shared.copyCursorColor.cgColor
+        if box.layer?.borderColor != borderColor { box.layer?.borderColor = borderColor }
+        if box.isHidden { box.isHidden = false }
     }
 }
 
