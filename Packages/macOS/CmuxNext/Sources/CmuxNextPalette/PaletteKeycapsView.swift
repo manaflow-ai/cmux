@@ -45,11 +45,23 @@ final class PaletteKeycapsView: NSView {
     private static let glyphMetricsCacheLimit = 64
     private(set) var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
 
+    private struct PlateKey: Equatable {
+        let y: CGFloat
+        let size: CGFloat
+        let gap: CGFloat
+        let radius: CGFloat
+        let outlined: Bool
+        let widths: [CGFloat]
+        let pieces: [Piece]
+    }
+
     private var layoutCache: LayoutCache?
+    private var cachedPlatePath: (key: PlateKey, path: NSBezierPath)?
     var measureGlyphInk: @MainActor (String, NSFont) -> CGRect = PaletteKeycapsView.defaultGlyphInk
 
     private func invalidateLayoutCache() {
         layoutCache = nil
+        cachedPlatePath = nil
     }
 
     nonisolated override var isFlipped: Bool { true }
@@ -221,40 +233,67 @@ final class PaletteKeycapsView: NSView {
         return CGPoint(x: device.x.rounded(), y: device.y.rounded()).applying(toDevice.inverted())
     }
 
+    func platePathForCurrentBounds() -> NSBezierPath? {
+        let layout = resolvedLayout()
+        guard !layout.pieces.isEmpty else { return nil }
+        return platePath(for: layout, y: (bounds.height - layout.keycapSize) / 2, radius: PaletteLayout.keycapCornerRadius)
+    }
+
+    private func platePath(for layout: LayoutCache, y: CGFloat, radius: CGFloat) -> NSBezierPath {
+        let key = PlateKey(y: y, size: layout.keycapSize, gap: layout.keycapGap, radius: radius,
+                           outlined: outlined, widths: layout.widths, pieces: layout.pieces)
+        if let cached = cachedPlatePath, cached.key == key { return cached.path }
+        let path = NSBezierPath()
+        var x: CGFloat = 0
+        for index in layout.pieces.indices {
+            let width = layout.widths[index]
+            if case .cap = layout.pieces[index] {
+                let rect = NSRect(x: x, y: y, width: width, height: layout.keycapSize)
+                if outlined {
+                    path.appendRoundedRect(rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+                } else {
+                    path.appendRoundedRect(rect, xRadius: radius, yRadius: radius)
+                }
+            }
+            x += width + layout.keycapGap
+        }
+        if outlined { path.lineWidth = 1 }
+        cachedPlatePath = (key, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let layout = resolvedLayout()
         guard !layout.pieces.isEmpty else { return }
-        var x: CGFloat = 0
         let size = layout.keycapSize
         let gap = layout.keycapGap
         let y = (bounds.height - size) / 2
         let legendY = (legendMidY ?? bounds.midY) - size / 2
         let radius = PaletteLayout.keycapCornerRadius
+        let plates = platePath(for: layout, y: y, radius: radius)
         performWithTheme {
             let capAttributes: [NSAttributedString.Key: Any] = [.font: layout.font, .foregroundColor: Palette.textSecondary]
             let thenAttrs: [NSAttributedString.Key: Any]? = layout.keycapThen == nil
                 ? nil
                 : [.font: layout.rowFont, .foregroundColor: Palette.textTertiary]
-            let outlineColor = outlined ? Palette.textPrimary.withAlphaComponent(Self.outlineAlpha) : nil
-            let fillColor = outlined ? nil : Palette.badgeFill
+            if !plates.isEmpty {
+                if outlined {
+                    Palette.textPrimary.withAlphaComponent(Self.outlineAlpha).setStroke()
+                    plates.stroke()
+                } else {
+                    // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
+                    Palette.badgeFill.setFill()
+                    plates.fill()
+                }
+            }
+            var x: CGFloat = 0
             for index in layout.pieces.indices {
                 let piece = layout.pieces[index]
                 let width = layout.widths[index]
                 let metrics = layout.metrics[index]
-                let rect = NSRect(x: x, y: y, width: width, height: size)
                 let legendRect = NSRect(x: x, y: legendY, width: width, height: size)
                 switch piece {
                 case .cap(let legend):
-                    if let outlineColor {
-                        outlineColor.setStroke()
-                        let plate = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
-                        plate.lineWidth = 1
-                        plate.stroke()
-                    } else if let fillColor {
-                        // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
-                        fillColor.setFill()
-                        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-                    }
                     (legend as NSString).draw(with: NSRect(origin: baseline(for: metrics, in: legendRect, capHeight: layout.font.capHeight), size: .zero),
                                               options: [], attributes: capAttributes)
                 case .then:
