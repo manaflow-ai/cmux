@@ -1,6 +1,5 @@
-public import CmuxNextControl
-import CmuxNextPageContract
-import CmuxNextUpdater
+import CmuxNextSettings
+public import CmuxNextWebUpdates
 import Foundation
 
 // Web updates (plans/cmux-next/web-ota.md). `updates.web.status`: the channel, the update served
@@ -13,6 +12,7 @@ import Foundation
 // explicit ask, for tests and support; a draft being typed is not saved first.
 // `updates.web.pieces.check`: reads the channel's switch file of web pieces now and answers with
 // the status.
+@MainActor
 extension WebUpdates {
     /// The `updates.web.*` methods, for the App's control router.
     public var controlMethods: [ControlMethod] {
@@ -51,7 +51,10 @@ extension WebUpdates {
             }.withDeadline(.fixed(.seconds(60))),
             .mainActor("updates.web.pieces.check") { call in
                 let drill = call.params["drill"]?.boolValue
-                return .followUp { await web.piecesChecked(drill: drill) }
+                return .followUp {
+                    await web.refreshPieces(drill: drill)
+                    return await MainActor.run { Self.json(web) }
+                }
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("updates.web.apply") { _ in
                 let reloaded = web.applyPending()
@@ -69,7 +72,7 @@ extension WebUpdates {
         case .some(nil): .string("bundled")
         case .some(.some(let tree)): .string(tree.lastPathComponent)
         }
-        let pieces: JSONValue = web.pieces?.json ?? .null
+        let pieces: JSONValue = web.piecesJSON ?? .null
         return .object([
             "available": .bool(true),
             "channel": .string(updater.channel.rawValue),
