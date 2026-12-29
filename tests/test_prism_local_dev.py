@@ -1440,10 +1440,29 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 )
                 os.chmod(fake_bench, 0o755)
                 with mock.patch.object(wt_mod, "_prism_apfs_tree_cache_enabled", return_value=True):
+                    # P1 regression: a markerless partial directory (e.g. interrupted gc) must be
+                    # replaced by the freshly materialized tree, never trusted with a new marker.
+                    partial_dir = store / "apfs-trees" / tree_hex
+                    partial_dir.mkdir(parents=True, exist_ok=True)
+                    (partial_dir / "partial-stale.txt").write_text("incomplete\n", encoding="utf-8")
+
                     rep = wt_mod._prism_warm_commit(repo, "HEAD", store, str(fake_bench), run_gc=False)
                     self.assertTrue(rep["ok"], rep)
                     self.assertEqual(rep["apfs_tree"], "warmed")
-                    self.assertTrue((store / "apfs-trees" / f"{tree_hex}.complete").is_file())
+                    marker = store / "apfs-trees" / f"{tree_hex}.complete"
+                    self.assertTrue(marker.is_file())
+                    self.assertTrue((partial_dir / "f.txt").is_file())
+                    self.assertFalse((partial_dir / "partial-stale.txt").exists())
+
+                    # P2 regression: a cached warm hit must refresh the marker mtime so LRU
+                    # keeps the re-warmed tree ahead of an older sibling.
+                    stale_ts = 1_700_000_000
+                    os.utime(marker, (stale_ts, stale_ts))
+                    rep2 = wt_mod._prism_warm_commit(repo, "HEAD", store, str(fake_bench), run_gc=False)
+                    self.assertTrue(rep2["ok"], rep2)
+                    self.assertTrue(rep2["cached"])
+                    self.assertEqual(rep2["apfs_tree"], "cached")
+                    self.assertGreater(marker.stat().st_mtime, stale_ts)
 
 
 if __name__ == "__main__":
