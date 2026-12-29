@@ -975,3 +975,7 @@ mod socket_tests;
 #[cfg(all(test, unix))]
 #[path = "terminal_snapshot_screen_digest_tests.rs"]
 mod screen_digest_tests;
+
+#[cfg(test)]
+#[path = "wave86_bench.rs"]
+mod wave86_bench;
