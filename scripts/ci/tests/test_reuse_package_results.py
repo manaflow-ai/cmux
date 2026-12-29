@@ -320,6 +320,81 @@ class ReusePackageResultsPrismTests(unittest.TestCase):
             self.assertEqual(prism_set, set())
             self.assertEqual(selected_file.read_text(encoding="utf-8"), "PkgA\n")
 
+    def test_ci_stable_overlay_enables_prismd_ac_and_binds_overlay_digest(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rpr-ovl-") as td:
+            base = Path(td)
+            repo = _init_clean_repo(base / "repo")
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "scripts" / "ci" / "helper.sh").write_text("echo v1\n", encoding="utf-8")
+            (repo / "tests" / "old.py").write_text("pass\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "add ci"],
+                check=True,
+            )
+
+            sock_path = base / "prismd.sock"
+            srv = _FakePrismd(sock_path)
+            self.addCleanup(srv.close)
+
+            keys = {"CmuxRemote": "a" * 64}
+            keys_file = base / "keys.json"
+            keys_file.write_text(json.dumps(keys), encoding="utf-8")
+
+            # Simulate RFD 0284 ci-stable overlay: modified scripts/ci/, untracked tests/, deleted tests/old.py.
+            (repo / "scripts" / "ci" / "helper.sh").write_text("echo v2\n", encoding="utf-8")
+            (repo / "tests" / "new_overlay.py").write_text("pass\n", encoding="utf-8")
+            (repo / "tests" / "old.py").unlink()
+
+            d1 = rpr._prism_repo_overlay_digest(repo)
+            self.assertTrue(d1 and len(d1) == 64)
+
+            # Record & warm hit under overlay digest.
+            self.assertEqual(rpr.prism_record_passes(str(sock_path), keys, ["CmuxRemote"], repo=repo), 1)
+            selected_file = base / "selected.txt"
+            selected_file.write_text("CmuxRemote\n", encoding="utf-8")
+            reused, prism_set = rpr.apply_with_prism(
+                selected_file,
+                keys_file,
+                lambda: set(),
+                repo=repo,
+                env={"PRISM_DAEMON_SOCKET": str(sock_path)},
+            )
+            self.assertEqual(reused, ["CmuxRemote"])
+            self.assertEqual(prism_set, {"CmuxRemote"})
+
+            # Updating an overlaid file changes overlay_digest -> cache miss (no stale reuse!).
+            (repo / "scripts" / "ci" / "helper.sh").write_text("echo v3\n", encoding="utf-8")
+            d2 = rpr._prism_repo_overlay_digest(repo)
+            self.assertTrue(d2 and d2 != d1)
+            selected_file.write_text("CmuxRemote\n", encoding="utf-8")
+            reused2, prism_set2 = rpr.apply_with_prism(
+                selected_file,
+                keys_file,
+                lambda: set(),
+                repo=repo,
+                env={"PRISM_DAEMON_SOCKET": str(sock_path)},
+            )
+            self.assertEqual(reused2, [])
+            self.assertEqual(prism_set2, set())
+
+            # Symlink under scripts/ci/ fails closed (digest is None, writes & reads blocked).
+            os.symlink(str(repo / "Package.swift"), str(repo / "scripts" / "ci" / "link.swift"))
+            self.assertIsNone(rpr._prism_repo_overlay_digest(repo))
+            self.assertEqual(rpr.prism_record_passes(str(sock_path), keys, ["CmuxRemote"], repo=repo), 0)
+            selected_file.write_text("CmuxRemote\n", encoding="utf-8")
+            reused3, prism_set3 = rpr.apply_with_prism(
+                selected_file,
+                keys_file,
+                lambda: set(),
+                repo=repo,
+                env={"PRISM_DAEMON_SOCKET": str(sock_path)},
+            )
+            self.assertEqual(reused3, [])
+            self.assertEqual(prism_set3, set())
+            self.assertEqual(selected_file.read_text(encoding="utf-8"), "CmuxRemote\n")
+
     def test_dead_socket_fails_open(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rpr-dead-") as td:
             base = Path(td)

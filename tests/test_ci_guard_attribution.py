@@ -850,5 +850,102 @@ class PrismActionCache(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_ci_stable_overlay_enables_prismd_ac_and_binds_overlay_digest(self) -> None:
+        run_guards_py = Path(run_ci_guards.__file__).resolve()
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+
+            run_count = root / "g1.count"
+            (repo / "scripts" / "ci" / "g1.py").write_text(
+                f"with open({str(run_count)!r}, 'a') as f: f.write('v1\\n')\nprint('g1 v1')\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "t1.py").write_text("print('t1 v1')\n", encoding="utf-8")
+            wf_yaml = (
+                "name: CI Guards\n"
+                "jobs:\n"
+                "  workflow-guard-tests:\n"
+                "    strategy:\n"
+                "      matrix:\n"
+                "        group: [ci]\n"
+                "    steps:\n"
+                "      - name: Guard Overlay\n"
+                "        run: python3 scripts/ci/g1.py\n"
+            )
+            (repo / ".github/workflows/ci-guards.yml").write_text(wf_yaml, encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            # Simulate RFD 0284 ci-stable overlay: modified scripts/ci/ + untracked tests/
+            (repo / "scripts" / "ci" / "g1.py").write_text(
+                f"with open({str(run_count)!r}, 'a') as f: f.write('v2\\n')\nprint('g1 v2')\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "new_overlay_test.py").write_text("print('overlay')\n", encoding="utf-8")
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismdGuardsServer(sock)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_NOW_EPOCH": "1767225600",
+                }
+                # Cold overlay run executes once and populates prismd under overlay_digest.
+                p1 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+                self.assertEqual(len(run_count.read_text().splitlines()), 1)
+                self.assertEqual(len(srv.ac_store), 1)
+
+                # Warm overlay run hits prismd L1 without re-running g1.py.
+                p2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+                self.assertIn("1 cached (prismd)", p2.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 1)
+
+                # Mutating overlaid scripts/ci/g1.py changes overlay_digest -> cache miss!
+                (repo / "scripts" / "ci" / "g1.py").write_text(
+                    f"with open({str(run_count)!r}, 'a') as f: f.write('v3\\n')\nprint('g1 v3')\n",
+                    encoding="utf-8",
+                )
+                p3 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p3.returncode, 0, p3.stdout + p3.stderr)
+                self.assertNotIn("cached (prismd)", p3.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 2)
+                self.assertEqual(len(srv.ac_store), 2)
+
+                # Symlink inside scripts/ci/ fails closed (no cache hit/write).
+                os.symlink(str(repo / "tests" / "t1.py"), str(repo / "scripts" / "ci" / "link.py"))
+                p_sym = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_sym.returncode, 0, p_sym.stdout + p_sym.stderr)
+                self.assertNotIn("cached (prismd)", p_sym.stdout)
+                self.assertEqual(len(run_count.read_text().splitlines()), 3)
+                self.assertEqual(len(srv.ac_store), 2)
+            finally:
+                srv.close()
+
 if __name__ == "__main__":
     unittest.main()

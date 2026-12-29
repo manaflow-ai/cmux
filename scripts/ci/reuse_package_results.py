@@ -51,6 +51,7 @@ _PRISM_IO_TIMEOUT_S = 2.0
 _PRISM_HAS_BATCH_SIZE = 256
 _PRISM_MAX_BODY_BYTES = 8192
 _PRISM_DEFAULT_SOCKET = "/run/cmux-prismd/prismd.sock"
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
 
 Passes = set[tuple[str, str]]
 
@@ -140,20 +141,105 @@ def _prism_resolve_socket(env: Mapping[str, str] | None = None) -> str:
     return ""
 
 
-def _prism_repo_is_clean(repo: Path) -> bool:
+def _prism_is_overlay_rel(rel: str) -> bool:
+    norm = rel.rstrip("/")
+    for root in _PRISM_OVERLAY_ROOTS:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _prism_repo_overlay_digest(repo: Path) -> str | None:
+    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
+    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
     if not (repo / ".git").exists():
-        return False
+        return None
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=normal"],
+        proc = run_bounded(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
             capture_output=True,
-            text=True,
             timeout=10,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
-    return proc.returncode == 0 and proc.stdout.strip() == ""
+        return None
+    if proc.returncode != 0:
+        return None
+    if not proc.stdout:
+        return ""
+    records: dict[str, str] = {}
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        records[rel] = code
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            records.setdefault(orig, code)
+    if not records:
+        return ""
+    try:
+        repo_real = os.path.realpath(str(repo))
+    except OSError:
+        return None
+    verified_parents: set[str] = set()
+    h = hashlib.sha256()
+    for rel in sorted(records):
+        code = records[rel]
+        parent_rel = os.path.dirname(rel)
+        if parent_rel not in verified_parents:
+            parent_path = os.path.join(str(repo), parent_rel) if parent_rel else str(repo)
+            expected_parent = os.path.join(repo_real, parent_rel) if parent_rel else repo_real
+            try:
+                if os.path.realpath(parent_path) != expected_parent:
+                    return None
+            except OSError:
+                return None
+            verified_parents.add(parent_rel)
+        full = repo / rel
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        h.update(
+            rel.encode("utf-8")
+            + b"\0"
+            + code.encode("ascii")
+            + b"\0"
+            + mode_str.encode("ascii")
+            + b"\0"
+            + file_dig.encode("ascii")
+            + b"\n"
+        )
+    return h.hexdigest()
+
+
+def _prism_repo_is_clean(repo: Path) -> bool:
+    return _prism_repo_overlay_digest(repo) is not None
 
 
 def _prism_write_allowed(env: Mapping[str, str] | None = None) -> bool:
@@ -175,12 +261,11 @@ def _prism_write_allowed(env: Mapping[str, str] | None = None) -> bool:
     return True
 
 
-def _prism_package_digest(package: str, input_key: str) -> str:
-    payload = json.dumps(
-        {"schema": _PRISM_PKG_AC_SCHEMA, "package": package, "input_key": input_key},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+def _prism_package_digest(package: str, input_key: str, *, overlay_digest: str = "") -> str:
+    doc = {"schema": _PRISM_PKG_AC_SCHEMA, "package": package, "input_key": input_key}
+    if overlay_digest:
+        doc["overlay_digest"] = overlay_digest
+    payload = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -222,7 +307,14 @@ def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
     return present
 
 
-def _prism_ac_get(sock_path: str, digest_hex: str, expected_package: str, expected_key: str) -> bool:
+def _prism_ac_get(
+    sock_path: str,
+    digest_hex: str,
+    expected_package: str,
+    expected_key: str,
+    *,
+    expected_overlay_digest: str = "",
+) -> bool:
     conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
     try:
         conn.request("GET", f"/v1/ac/{_PRISM_PKG_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
@@ -237,6 +329,7 @@ def _prism_ac_get(sock_path: str, digest_hex: str, expected_package: str, expect
             and data.get("ok") is True
             and data.get("package") == expected_package
             and data.get("input_key") == expected_key
+            and (data.get("overlay_digest") or "") == expected_overlay_digest
         )
     except Exception:  # noqa: BLE001 - fail-open local cache
         return False
@@ -247,17 +340,23 @@ def _prism_ac_get(sock_path: str, digest_hex: str, expected_package: str, expect
             pass
 
 
-def _prism_ac_put(sock_path: str, digest_hex: str, package: str, input_key: str) -> bool:
-    body = json.dumps(
-        {
-            "schema": _PRISM_PKG_AC_SCHEMA,
-            "ok": True,
-            "package": package,
-            "input_key": input_key,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+def _prism_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    package: str,
+    input_key: str,
+    *,
+    overlay_digest: str = "",
+) -> bool:
+    doc = {
+        "schema": _PRISM_PKG_AC_SCHEMA,
+        "ok": True,
+        "package": package,
+        "input_key": input_key,
+    }
+    if overlay_digest:
+        doc["overlay_digest"] = overlay_digest
+    body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(body) > _PRISM_MAX_BODY_BYTES:
         return False
     conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
@@ -285,7 +384,13 @@ def _prism_ac_put(sock_path: str, digest_hex: str, package: str, input_key: str)
             pass
 
 
-def prism_lookup_passes(sock_path: str, selected: list[str], keys: Mapping[str, str]) -> Passes:
+def prism_lookup_passes(
+    sock_path: str,
+    selected: list[str],
+    keys: Mapping[str, str],
+    *,
+    overlay_digest: str = "",
+) -> Passes:
     """Batch-probe local prismd L1 AC via 1-RTT POST /v1/ac/has for selected Swift package keys."""
     if not sock_path or not selected or not keys:
         return set()
@@ -293,7 +398,7 @@ def prism_lookup_passes(sock_path: str, selected: list[str], keys: Mapping[str, 
     for pkg in selected:
         key = keys.get(pkg)
         if isinstance(pkg, str) and isinstance(key, str) and key:
-            candidates.append((pkg, key, _prism_package_digest(pkg, key)))
+            candidates.append((pkg, key, _prism_package_digest(pkg, key, overlay_digest=overlay_digest)))
     if not candidates:
         return set()
     present = _prism_ac_has(sock_path, [d for _p, _k, d in candidates])
@@ -301,7 +406,9 @@ def prism_lookup_passes(sock_path: str, selected: list[str], keys: Mapping[str, 
         return set()
     found: Passes = set()
     for pkg, key, digest_hex in candidates:
-        if digest_hex in present and _prism_ac_get(sock_path, digest_hex, pkg, key):
+        if digest_hex in present and _prism_ac_get(
+            sock_path, digest_hex, pkg, key, expected_overlay_digest=overlay_digest
+        ):
             found.add((pkg, key))
     return found
 
@@ -313,12 +420,20 @@ def prism_record_passes(
     *,
     repo: Path | None = None,
     env: Mapping[str, str] | None = None,
+    overlay_digest: str | None = None,
 ) -> int:
     """Record verified Swift package passes in local prismd L1 AC (fail-closed on dirty trees/forks)."""
     if not sock_path or not keys or not _prism_write_allowed(env):
         return 0
-    if repo is not None and not _prism_repo_is_clean(repo):
-        return 0
+    if repo is not None:
+        od = _prism_repo_overlay_digest(repo)
+        if od is None:
+            return 0
+        if overlay_digest is not None and od != overlay_digest:
+            return 0
+        effective_overlay = od
+    else:
+        effective_overlay = overlay_digest or ""
     written = 0
     seen: set[str] = set()
     for pkg in passed_packages:
@@ -328,7 +443,13 @@ def prism_record_passes(
         key = keys.get(pkg)
         if not isinstance(key, str) or not key:
             continue
-        if _prism_ac_put(sock_path, _prism_package_digest(pkg, key), pkg, key):
+        if _prism_ac_put(
+            sock_path,
+            _prism_package_digest(pkg, key, overlay_digest=effective_overlay),
+            pkg,
+            key,
+            overlay_digest=effective_overlay,
+        ):
             written += 1
     return written
 
@@ -422,11 +543,13 @@ def apply_with_prism(
         return [], set()
 
     prism_sock = "" if no_prism_cache else _prism_resolve_socket(env)
-    repo_clean = bool(prism_sock) and (repo is None or _prism_repo_is_clean(repo))
+    overlay_digest: str | None = None
+    if prism_sock:
+        overlay_digest = "" if repo is None else _prism_repo_overlay_digest(repo)
     prism_passes: Passes = set()
-    if prism_sock and repo_clean:
+    if prism_sock and overlay_digest is not None:
         try:
-            prism_passes = prism_lookup_passes(prism_sock, selected, keys)
+            prism_passes = prism_lookup_passes(prism_sock, selected, keys, overlay_digest=overlay_digest)
         except Exception:  # noqa: BLE001 - fail-open local cache
             prism_passes = set()
 
@@ -440,11 +563,13 @@ def apply_with_prism(
         except Exception as error:  # noqa: BLE001 - reuse is optional; run remaining packages
             print(f"Package result lookup failed, testing remaining selected packages: {error}", file=sys.stderr)
             gh_passes = set()
-        if gh_passes and prism_sock and repo_clean:
+        if gh_passes and prism_sock and overlay_digest is not None:
             _rem, gh_reused = split(remaining_after_prism, keys, gh_passes)
             if gh_reused:
                 try:
-                    prism_record_passes(prism_sock, keys, gh_reused, repo=None, env=env)
+                    prism_record_passes(
+                        prism_sock, keys, gh_reused, repo=None, env=env, overlay_digest=overlay_digest
+                    )
                 except Exception:  # noqa: BLE001 - fail-open backfill
                     pass
 

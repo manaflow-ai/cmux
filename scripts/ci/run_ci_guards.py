@@ -45,6 +45,7 @@ import pwd
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -473,6 +474,7 @@ _PRISM_GUARDS_IO_TIMEOUT_S = 2.0
 _PRISM_GUARDS_MAX_OUTPUT_BYTES = 56000
 _PRISM_GUARDS_MAX_BODY_BYTES = 60000
 _PRISM_GUARDS_HAS_BATCH_SIZE = 256
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
 _PRISM_UNCACHEABLE_JOBS = frozenset({
     "workflow-guard-history",
     "workflow-guard-submodule-forward-only",
@@ -657,6 +659,102 @@ def _git_optional(*args: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
+def _prism_is_overlay_rel(rel: str) -> bool:
+    norm = rel.rstrip("/")
+    for root in _PRISM_OVERLAY_ROOTS:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _prism_repo_overlay_digest(repo: Path) -> str | None:
+    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
+    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            timeout=10,
+            start_new_session=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    if not proc.stdout:
+        return ""
+    records: dict[str, str] = {}
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        records[rel] = code
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            records.setdefault(orig, code)
+    if not records:
+        return ""
+    try:
+        repo_real = os.path.realpath(str(repo))
+    except OSError:
+        return None
+    verified_parents: set[str] = set()
+    h = hashlib.sha256()
+    for rel in sorted(records):
+        code = records[rel]
+        parent_rel = os.path.dirname(rel)
+        if parent_rel not in verified_parents:
+            parent_path = os.path.join(str(repo), parent_rel) if parent_rel else str(repo)
+            expected_parent = os.path.join(repo_real, parent_rel) if parent_rel else repo_real
+            try:
+                if os.path.realpath(parent_path) != expected_parent:
+                    return None
+            except OSError:
+                return None
+            verified_parents.add(parent_rel)
+        full = repo / rel
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        h.update(
+            rel.encode("utf-8")
+            + b"\0"
+            + code.encode("ascii")
+            + b"\0"
+            + mode_str.encode("ascii")
+            + b"\0"
+            + file_dig.encode("ascii")
+            + b"\n"
+        )
+    return h.hexdigest()
+
+
 def _prism_step_reads_diff_or_history(unit: Unit, step: Step, effective_run: str, base_sha: str, head_sha: str) -> bool:
     if unit.job in _PRISM_UNCACHEABLE_JOBS:
         return True
@@ -687,6 +785,7 @@ def _prism_guard_step_cache_key(
     base_tree: str,
     parent_tree: str,
     today_key: dict[str, str],
+    overlay_digest: str = "",
 ) -> str | None:
     if not head_tree or skipped_here(step) or hands_state(step):
         return None
@@ -712,6 +811,8 @@ def _prism_guard_step_cache_key(
         "base_tree": base_tree,
         "parent_tree": parent_tree,
     }
+    if overlay_digest:
+        key_doc["overlay_digest"] = overlay_digest
     encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -1295,7 +1396,10 @@ def main(argv: list[str]) -> int:
         deadline.daemon = True
         deadline.start()
     prism_ctx: dict | None = None
-    if clean_at_start and not args.no_prism_cache:
+    prism_overlay_start: str | None = None
+    if not args.no_prism_cache:
+        prism_overlay_start = "" if clean_at_start else _prism_repo_overlay_digest(ROOT)
+    if prism_overlay_start is not None and not args.no_prism_cache:
         prism_sock = _prism_resolve_socket(env)
         if prism_sock:
             head_tree = _git_optional("rev-parse", "HEAD^{tree}")
@@ -1319,6 +1423,7 @@ def main(argv: list[str]) -> int:
                     base_tree=base_tree,
                     parent_tree=parent_tree,
                     today_key=today_key,
+                    overlay_digest=prism_overlay_start,
                 )
                 if ck:
                     prism_keys[(unit.label, step.name)] = ck
@@ -1397,7 +1502,8 @@ def main(argv: list[str]) -> int:
         prism_ctx is not None
         and prism_ctx["pending_writes"]
         and not STOPPING.is_set()
-        and tree_is_clean()
+        and prism_overlay_start is not None
+        and _prism_repo_overlay_digest(ROOT) == prism_overlay_start
         and _git_optional("rev-parse", "HEAD") == head_sha
     ):
         for cache_key, out_text, step_checks in prism_ctx["pending_writes"]:
