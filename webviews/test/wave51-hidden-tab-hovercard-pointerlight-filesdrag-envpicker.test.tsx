@@ -94,6 +94,11 @@ describe("Wave 51: hidden-tab lifecycle guards in PointerLight, useHoverCard, an
     env.setHidden(true);
     expect(light.value[2]).toBe(0);
     expect(light.step()).toBe(false);
+    expect(wakeCalls).toBe(1);
+
+    // Returning to visible triggers one redraw so the cleared highlight repaints cleanly.
+    env.setHidden(false);
+    expect(wakeCalls).toBe(2);
   });
 
   test("useHoverCard skips hidden trigger starts and dismisses an open card immediately on page hide", async () => {
@@ -150,6 +155,18 @@ describe("Wave 51: hidden-tab lifecycle guards in PointerLight, useHoverCard, an
     expect(cardRef!.open).toBe(true);
     expect(rectReads).toBeGreaterThan(0);
 
+    await act(async () => {
+      env.setHidden(true);
+    });
+    expect(cardRef!.open).toBe(false);
+
+    // Even when a menu holds the card open, page hide overrides the menu hold and closes both.
+    env.setHidden(false);
+    await act(async () => {
+      cardRef!.startFocus(btn);
+      cardRef!.menuChanged(true);
+    });
+    expect(cardRef!.open).toBe(true);
     await act(async () => {
       env.setHidden(true);
     });

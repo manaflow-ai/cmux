@@ -49,7 +49,7 @@ function watchPointerBridge(listener: PointerBridgeListener): () => void {
 /// leaves the page (onto the window's native sidebar or tab row) or a window that loses focus sends
 /// no leave at all (Lucas, 2026-11-11: an image's card stayed on screen with the pointer no longer on
 /// it). A scroll puts it away through `onWheel` (ui/scrollHover.ts).
-function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => void {
+function watchCardEnd(card: () => HTMLElement | null, end: () => void, onHide: () => void = end): () => void {
   if (typeof document === "undefined") return () => {};
   const view = document.defaultView;
   // A card the keyboard is in stays when the pointer leaves: its focused control is still the
@@ -61,7 +61,7 @@ function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => vo
   const stopVisibility =
     typeof document.addEventListener === "function"
       ? onPageVisibilityChange((hidden) => {
-          if (hidden) end();
+          if (hidden) onHide();
         }, document)
       : undefined;
   document.addEventListener("pointerout", onOut, true);
@@ -128,7 +128,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     const stopVis =
       typeof document !== "undefined" && typeof document.addEventListener === "function"
         ? onPageVisibilityChange((hidden) => {
-            if (hidden && !menuOpen.current) dismissNow();
+            if (hidden) dismissNow();
           }, document)
         : undefined;
     unwatch.current = () => {
@@ -159,6 +159,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
   };
   /// Closes the card now, however it opened; the next hover or focus opens it again.
   function dismissNow() {
+    menuOpen.current = false;
     onTrigger.current = false;
     parked.current = null;
     stopWatching();
@@ -178,9 +179,13 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
           watchWheel();
           // A card whose Open in menu is open stays, as it does for the pointer.
           if (!unwatchEnd.current) {
-            unwatchEnd.current = watchCardEnd(cardElement, () => {
-              if (!menuOpen.current) dismissNow();
-            });
+            unwatchEnd.current = watchCardEnd(
+              cardElement,
+              () => {
+                if (!menuOpen.current) dismissNow();
+              },
+              dismissNow,
+            );
           }
         },
         close: () => {
