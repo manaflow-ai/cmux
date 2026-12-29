@@ -140,7 +140,7 @@ pub fn popup_standing(
         all.push(Pick { value: current.into(), title: current_title.unwrap_or(current).into() });
     }
     let at = |value: &str| all.iter().position(|pick| pick.value == value);
-    let selected = current.and_then(at).map_or(0, |index| index + 1);
+    let selected = current.and_then(at).map_or(0, |index| index.saturating_add(1));
     let selected_item = current.or(standing).and_then(at).unwrap_or(0);
     let items = all
         .into_iter()
@@ -161,7 +161,7 @@ pub fn model_menu_selected(entries: &[Entry], current: Option<&str>, strings: &S
             Entry::Header { title } => recent = *title == strings.recent_section,
             Entry::Model(item) => {
                 if !recent && Some(item.value.as_str()) == current {
-                    return index + 1;
+                    return index.saturating_add(1);
                 }
             }
         }

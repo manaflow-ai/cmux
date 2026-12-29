@@ -65,14 +65,14 @@ pub fn assert_every_wait_recovers<M: BoundedMachine>(
                 path.join(" -> ")
             );
             let before = driver.state().clone();
-            driver.expire_due_at(now);
+            let overran = driver.expire_due_at(now);
             assert!(
                 *driver.state() != before,
                 "{}: the recovery edge of {:?} returned to the same state: it waits forever",
                 M::NAME,
                 before
             );
-            path.push(M::label(driver.state()));
+            path.push(overran.map_or_else(|| M::label(driver.state()), |o| o.to));
         }
         walks.push(Recovery { path, took: now.saturating_duration_since(t0) });
     }

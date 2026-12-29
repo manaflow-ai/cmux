@@ -18,28 +18,46 @@ pub const SYSTEM_DIRS: &[&str] = &[
 /// `bwrap` around one program, the pod's whole view of its host: the `SYSTEM_DIRS`, the
 /// host's `binds` and the program read-only, its own pid and IPC namespaces, a private `/tmp`,
 /// and its own root.
-pub fn bwrap_argv(
+pub(crate) fn bwrap_argv_len(binds: &[String], program: &str, args: &[String]) -> usize {
+    4 + SYSTEM_DIRS.len() * 3
+        + binds.len() * 3
+        + usize::from(program.starts_with('/')) * 3
+        + 18
+        + args.len()
+}
+
+pub(crate) fn push_bwrap_argv(
+    out: &mut Vec<String>,
     pods_dir: &str,
     root: &str,
     cwd: &str,
     binds: &[String],
     program: &str,
     args: &[String],
-) -> Vec<String> {
-    let mut out = argv(&["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc"]);
-    for dir in SYSTEM_DIRS {
-        out.extend(argv(&["--ro-bind-try", dir, dir]));
+) {
+    out.reserve(bwrap_argv_len(binds, program, args));
+    for s in ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc"] {
+        out.push(s.to_owned());
+    }
+    for &dir in SYSTEM_DIRS {
+        out.push("--ro-bind-try".to_owned());
+        out.push(dir.to_owned());
+        out.push(dir.to_owned());
     }
     // What the host names for every pod, at its own path: a harness installed under a home
     // (a native `claude` in `~/.local`), which the system dirs leave out.
     for path in binds {
-        out.extend(argv(&["--ro-bind-try", path, path]));
+        out.push("--ro-bind-try".to_owned());
+        out.push(path.clone());
+        out.push(path.clone());
     }
     // An init under a home (a lane's own build of `acpmux`) is visible at its own path.
     if program.starts_with('/') {
-        out.extend(argv(&["--ro-bind-try", program, program]));
+        out.push("--ro-bind-try".to_owned());
+        out.push(program.to_owned());
+        out.push(program.to_owned());
     }
-    out.extend(argv(&[
+    for s in [
         "--dev",
         "/dev",
         "--proc",
@@ -62,8 +80,22 @@ pub fn bwrap_argv(
         cwd,
         "--",
         program,
-    ]));
+    ] {
+        out.push(s.to_owned());
+    }
     out.extend(args.iter().cloned());
+}
+
+pub fn bwrap_argv(
+    pods_dir: &str,
+    root: &str,
+    cwd: &str,
+    binds: &[String],
+    program: &str,
+    args: &[String],
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(bwrap_argv_len(binds, program, args));
+    push_bwrap_argv(&mut out, pods_dir, root, cwd, binds, program, args);
     out
 }
 
@@ -76,7 +108,7 @@ mod runtime_impl {
     use async_trait::async_trait;
     use cmux_tui_machine_protocol::{ExecOutput, ExecRequest};
 
-    use super::{argv, bwrap_argv};
+    use super::{argv, bwrap_argv_len, push_bwrap_argv};
     use crate::{PodPath, PodRuntime, PodSpec};
 
     /// Runs one argv on a host, with stdin, and returns its output.
@@ -136,60 +168,86 @@ mod runtime_impl {
             format!("{}/{}", self.pods_dir, pod.id)
         }
 
+        fn push_token(out: &mut String, id: &str) {
+            for b in id.bytes() {
+                out.push(if b == b'-' { '_' } else { char::from(b) });
+            }
+        }
+
+        fn prefixed_slice(prefix: &str, id: &str) -> String {
+            let mut out = String::with_capacity(prefix.len() + 9 + id.len() + 6);
+            out.push_str(prefix);
+            out.push_str("cmux_pod_");
+            Self::push_token(&mut out, id);
+            out.push_str(".slice");
+            out
+        }
+
         /// `-` nests slices in systemd, so the unit token uses `_`.
         pub fn slice(pod: &PodSpec) -> String {
-            format!("cmux_pod_{}.slice", pod.id.replace('-', "_"))
+            Self::prefixed_slice("", &pod.id)
         }
 
         pub fn start_argv(&self, pod: &PodSpec) -> Vec<Vec<String>> {
-            let token = pod.id.replace('-', "_");
+            let slice = Self::slice(pod);
+            let mut unit_arg = String::with_capacity(7 + 9 + pod.id.len() + 5);
+            unit_arg.push_str("--unit=cmux_pod_");
+            Self::push_token(&mut unit_arg, &pod.id);
+            unit_arg.push_str("_hold");
+            let mut slice_arg = String::with_capacity(8 + slice.len());
+            slice_arg.push_str("--slice=");
+            slice_arg.push_str(&slice);
             vec![
-                argv(&["mkdir", "-p", "--", &self.root(pod)]),
+                vec!["mkdir".to_owned(), "-p".to_owned(), "--".to_owned(), self.root(pod)],
                 // A holder keeps the slice alive between execs, so freeze has a target.
-                argv(&[
-                    "systemd-run",
-                    "--user",
-                    "--quiet",
-                    "--collect",
-                    &format!("--unit=cmux_pod_{token}_hold"),
-                    &format!("--slice={}", Self::slice(pod)),
-                    "--",
-                    "sleep",
-                    "infinity",
-                ]),
+                vec![
+                    "systemd-run".to_owned(),
+                    "--user".to_owned(),
+                    "--quiet".to_owned(),
+                    "--collect".to_owned(),
+                    unit_arg,
+                    slice_arg,
+                    "--".to_owned(),
+                    "sleep".to_owned(),
+                    "infinity".to_owned(),
+                ],
                 // The pod's size, on the slice so every exec shares it.
-                argv(&[
-                    "systemctl",
-                    "--user",
-                    "set-property",
-                    "--runtime",
-                    &Self::slice(pod),
-                    &format!("CPUQuota={}%", u64::from(pod.size.vcpus) * 100),
-                    &format!("MemoryMax={}M", pod.size.memory_mib),
-                ]),
+                vec![
+                    "systemctl".to_owned(),
+                    "--user".to_owned(),
+                    "set-property".to_owned(),
+                    "--runtime".to_owned(),
+                    slice,
+                    format!("CPUQuota={}%", u64::from(pod.size.vcpus) * 100),
+                    format!("MemoryMax={}M", pod.size.memory_mib),
+                ],
             ]
         }
 
         pub fn freeze_argv(pod: &PodSpec) -> Vec<String> {
-            argv(&["systemctl", "--user", "freeze", &Self::slice(pod)])
+            vec!["systemctl".to_owned(), "--user".to_owned(), "freeze".to_owned(), Self::slice(pod)]
         }
 
         pub fn thaw_argv(pod: &PodSpec) -> Vec<String> {
-            argv(&["systemctl", "--user", "thaw", &Self::slice(pod)])
+            vec!["systemctl".to_owned(), "--user".to_owned(), "thaw".to_owned(), Self::slice(pod)]
         }
 
         pub fn stop_argv(&self, pod: &PodSpec) -> Vec<Vec<String>> {
+            let slice = Self::slice(pod);
             vec![
                 // Thaw first: a frozen cgroup's processes cannot take the stop signal.
-                argv(&["systemctl", "--user", "thaw", &Self::slice(pod)]),
-                argv(&["systemctl", "--user", "stop", &Self::slice(pod)]),
-                argv(&["rm", "-rf", "--", &self.root(pod)]),
+                vec!["systemctl".to_owned(), "--user".to_owned(), "thaw".to_owned(), slice.clone()],
+                vec!["systemctl".to_owned(), "--user".to_owned(), "stop".to_owned(), slice],
+                vec!["rm".to_owned(), "-rf".to_owned(), "--".to_owned(), self.root(pod)],
             ]
         }
 
         pub fn exec_argv(&self, pod: &PodSpec, request: &ExecRequest) -> Vec<String> {
             let root = self.root(pod);
-            let mut out = argv(&[
+            let mut out = Vec::with_capacity(
+                9 + request.env.len() + bwrap_argv_len(&[], &request.program, &request.args),
+            );
+            for s in [
                 "systemd-run",
                 "--user",
                 "--quiet",
@@ -199,29 +257,33 @@ mod runtime_impl {
                 // systemd-run expands `$VAR` in the command by default, which would
                 // rewrite the caller's argv (`$$` arrives as `$`). systemd 254+.
                 "--expand-environment=no",
-                &format!("--slice={}", Self::slice(pod)),
-            ]);
+            ] {
+                out.push(s.to_owned());
+            }
+            out.push(Self::prefixed_slice("--slice=", &pod.id));
             for (key, value) in &request.env {
                 out.push(format!("--setenv={key}={value}"));
             }
             out.push("--".to_owned());
-            out.extend(bwrap_argv(
+            push_bwrap_argv(
+                &mut out,
                 &self.pods_dir,
                 &root,
                 request.cwd.as_deref().unwrap_or(&root),
                 &[],
                 &request.program,
                 &request.args,
-            ));
+            );
             out
         }
 
         pub fn read_argv(&self, pod: &PodSpec, path: &PodPath) -> Vec<String> {
-            argv(&["cat", "--", &format!("{}/{}", self.root(pod), path.as_str())])
+            let full = format!("{}/{}/{}", self.pods_dir, pod.id, path.as_str());
+            vec!["cat".to_owned(), "--".to_owned(), full]
         }
 
         pub fn write_argv(&self, pod: &PodSpec, path: &PodPath) -> Vec<String> {
-            let full = format!("{}/{}", self.root(pod), path.as_str());
+            let full = format!("{}/{}/{}", self.pods_dir, pod.id, path.as_str());
             argv(&["sh", "-c", "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\"", "sh", &full])
         }
 

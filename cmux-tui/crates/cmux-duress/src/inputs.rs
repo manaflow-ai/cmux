@@ -2,6 +2,8 @@
 //! and an acpmux chat (`EventRecord` lines), found in the repository by default, each read once
 //! with its SHA-256 so `duress.json` names exactly what the load came from.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -50,9 +52,10 @@ pub struct Inputs {
 }
 
 #[derive(Deserialize)]
-struct PtyLine {
+struct PtyLine<'a> {
     t_ms: Option<u64>,
-    b64: Option<String>,
+    #[serde(borrow)]
+    b64: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
@@ -98,16 +101,17 @@ fn read(path: &Path) -> Result<(Source, String), String> {
 
 /// The recording's writes; lines without bytes (a resize) are skipped, times rebased to 0.
 pub fn parse_pty(text: &str) -> Result<Vec<PtyChunk>, String> {
-    let mut chunks = Vec::new();
+    let mut chunks = Vec::with_capacity(text.len() / 128);
     let mut first = None;
     for (number, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
-        let parsed: PtyLine =
+        let parsed: PtyLine<'_> =
             serde_json::from_str(line).map_err(|error| format!("line {}: {error}", number + 1))?;
         let (Some(t_ms), Some(b64)) = (parsed.t_ms, parsed.b64) else {
             continue;
         };
-        let bytes =
-            STANDARD.decode(b64).map_err(|error| format!("line {}: {error}", number + 1))?;
+        let bytes = STANDARD
+            .decode(b64.as_bytes())
+            .map_err(|error| format!("line {}: {error}", number + 1))?;
         let first = *first.get_or_insert(t_ms);
         chunks.push(PtyChunk { t_ms: t_ms.saturating_sub(first), bytes });
     }
@@ -119,7 +123,7 @@ pub fn parse_pty(text: &str) -> Result<Vec<PtyChunk>, String> {
 
 /// The recording's records, in order.
 pub fn parse_chat(text: &str) -> Result<Vec<ChatRecord>, String> {
-    let mut records = Vec::new();
+    let mut records = Vec::with_capacity(text.len() / 256);
     for (number, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
         let parsed: ChatLine<'_> =
             serde_json::from_str(line).map_err(|error| format!("line {}: {error}", number + 1))?;
@@ -137,13 +141,143 @@ pub fn parse_chat(text: &str) -> Result<Vec<ChatRecord>, String> {
     Ok(records)
 }
 
-/// The recording's printable text with the escape sequences taken out (a cursor move that stands
-/// for a space becomes one), split into words: the vocabulary synthesized rows are written from.
-pub fn printable_words(chunks: &[PtyChunk]) -> Vec<String> {
-    let mut text = String::new();
-    for chunk in chunks {
-        let decoded = String::from_utf8_lossy(&chunk.bytes);
-        let mut iter = decoded.chars().peekable();
+/// Accumulates one printable word at a time while stripping terminal escapes, avoiding a full
+/// intermediate decoded transcript buffer and per-word rescans.
+struct WordCollector {
+    seen: HashSet<String>,
+    words: Vec<String>,
+    buf: String,
+    chars: usize,
+    has_alpha: bool,
+    has_replacement: bool,
+}
+
+impl WordCollector {
+    fn new() -> Self {
+        Self {
+            seen: HashSet::new(),
+            words: Vec::new(),
+            buf: String::with_capacity(32),
+            chars: 0,
+            has_alpha: false,
+            has_replacement: false,
+        }
+    }
+
+    #[inline]
+    fn flush(&mut self) {
+        if self.chars == 0 {
+            return;
+        }
+        if (2..=24).contains(&self.chars)
+            && self.has_alpha
+            && !self.has_replacement
+            && !self.seen.contains(self.buf.as_str())
+        {
+            let owned = self.buf.clone();
+            self.seen.insert(owned.clone());
+            self.words.push(owned);
+        }
+        self.buf.clear();
+        self.chars = 0;
+        self.has_alpha = false;
+        self.has_replacement = false;
+    }
+
+    #[inline]
+    fn push_ascii(&mut self, byte: u8) {
+        if byte <= 0x20 || byte == 0x7f {
+            self.flush();
+            return;
+        }
+        self.chars += 1;
+        if self.chars <= 24 {
+            if byte.is_ascii_alphabetic() {
+                self.has_alpha = true;
+            }
+            self.buf.push(char::from(byte));
+        }
+    }
+
+    #[inline]
+    fn push_char(&mut self, c: char) {
+        if c.is_control() || c.is_whitespace() {
+            self.flush();
+            return;
+        }
+        self.chars += 1;
+        if c == '\u{fffd}' {
+            self.has_replacement = true;
+        } else if self.chars <= 24 {
+            if c.is_alphabetic() {
+                self.has_alpha = true;
+            }
+            self.buf.push(c);
+        }
+    }
+
+    fn feed_valid_str(&mut self, s: &str) {
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        while let Some(&b) = bytes.get(i) {
+            if b == 0x1b {
+                i += 1;
+                match bytes.get(i).copied() {
+                    Some(b'[') => {
+                        // CSI: parameters, then a final byte in @..~.
+                        i += 1;
+                        let mut last = b' ';
+                        while let Some(&cb) = bytes.get(i) {
+                            i += 1;
+                            last = cb;
+                            if (b'@'..=b'~').contains(&cb) {
+                                break;
+                            }
+                        }
+                        if matches!(last, b'G' | b'C' | b'D' | b'A' | b'B' | b'H') {
+                            self.flush();
+                        }
+                    }
+                    Some(b']') => {
+                        // OSC: up to BEL or ST.
+                        i += 1;
+                        while let Some(&ob) = bytes.get(i) {
+                            i += 1;
+                            if ob == 0x07 {
+                                break;
+                            }
+                            if ob == 0x1b && bytes.get(i) == Some(&b'\\') {
+                                i += 1;
+                                break;
+                            }
+                        }
+                    }
+                    Some(nb) if nb < 0x80 => {
+                        i += 1;
+                    }
+                    Some(_) => {
+                        if let Some(ch) = s.get(i..).and_then(|tail| tail.chars().next()) {
+                            i += ch.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            } else if b < 0x80 {
+                self.push_ascii(b);
+                i += 1;
+            } else if let Some(ch) = s.get(i..).and_then(|tail| tail.chars().next()) {
+                self.push_char(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn feed_lossy_chars(&mut self, s: &str) {
+        let mut iter = s.chars().peekable();
         while let Some(c) = iter.next() {
             match c {
                 '\u{1b}' => match iter.next() {
@@ -157,7 +291,7 @@ pub fn printable_words(chunks: &[PtyChunk]) -> Vec<String> {
                             }
                         }
                         if matches!(last, 'G' | 'C' | 'D' | 'A' | 'B' | 'H') {
-                            text.push(' ');
+                            self.flush();
                         }
                     }
                     Some(']') => {
@@ -170,21 +304,26 @@ pub fn printable_words(chunks: &[PtyChunk]) -> Vec<String> {
                     }
                     _ => {}
                 },
-                c if c.is_control() => text.push(' '),
-                c => text.push(c),
+                c if c.is_control() => self.flush(),
+                c => self.push_char(c),
             }
         }
-        text.push(' ');
     }
-    let mut seen = std::collections::BTreeSet::new();
-    let mut words = Vec::new();
-    for word in text.split_whitespace() {
-        let useful = (2..=24).contains(&word.chars().count())
-            && word.chars().any(char::is_alphabetic)
-            && !word.contains('\u{fffd}');
-        if useful && seen.insert(word) {
-            words.push(word.to_owned());
+}
+
+/// The recording's printable text with the escape sequences taken out (a cursor move that stands
+/// for a space becomes one), split into words: the vocabulary synthesized rows are written from.
+pub fn printable_words(chunks: &[PtyChunk]) -> Vec<String> {
+    let mut collector = WordCollector::new();
+    for chunk in chunks {
+        match std::str::from_utf8(&chunk.bytes) {
+            Ok(s) => collector.feed_valid_str(s),
+            Err(_) => {
+                let decoded = String::from_utf8_lossy(&chunk.bytes);
+                collector.feed_lossy_chars(&decoded);
+            }
         }
+        collector.flush();
     }
-    words
+    collector.words
 }

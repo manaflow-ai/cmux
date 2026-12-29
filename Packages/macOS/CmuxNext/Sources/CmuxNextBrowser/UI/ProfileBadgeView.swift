@@ -59,9 +59,12 @@ extension BrowserProfileBadge {
 
     /// theme-scoped: called inside `scope.perform` when rendering ``avatarImage(side:scope:)``.
     @MainActor private func drawAvatar(in rect: NSRect) {
+        let ctx = NSGraphicsContext.current?.cgContext
         if isIncognito {
-            Palette.textPrimary.setFill()
-            NSBezierPath(ovalIn: rect).fill()
+            if let ctx {
+                ctx.setFillColor(Palette.textPrimary.cgColor)
+                ctx.fillEllipse(in: rect)
+            }
             let glyphSize = max(9, (rect.height * 0.64).rounded())
             // chrome-icons: allow the incognito disc wears the window's own incognito mark (IncognitoBadgeView); Chromium's pin has none
             let glyph = NSImage.icon(.browserIncognito, size: glyphSize)
@@ -74,8 +77,10 @@ extension BrowserProfileBadge {
         if case .emoji(let emoji) = IconValue(wire: monogram) {
             if let color {
                 let fill = color.chipFill
-                fill.setFill()
-                NSBezierPath(ovalIn: rect).fill()
+                if let ctx {
+                    ctx.setFillColor(fill.cgColor)
+                    ctx.fillEllipse(in: rect)
+                }
                 drawRim(in: rect, alpha: 0.14)
                 let font = NSFont.systemFont(ofSize: max(8, (rect.height * 0.62).rounded()))
                 let text = NSAttributedString(string: emoji, attributes: [.font: font])
@@ -99,8 +104,10 @@ extension BrowserProfileBadge {
             fill = Palette.textPrimary.withAlphaComponent(0.12)
             ink = Palette.textPrimary
         }
-        fill.setFill()
-        NSBezierPath(ovalIn: rect).fill()
+        if let ctx {
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillEllipse(in: rect)
+        }
         drawRim(in: rect, alpha: color == nil ? 0.16 : 0.14)
 
         if let symbol = ProfileBadgeView.symbolImage(monogram) {
@@ -131,11 +138,11 @@ extension BrowserProfileBadge {
 
     /// theme-scoped: called inside `scope.perform` when rendering ``drawAvatar(in:)``.
     @MainActor private func drawRim(in rect: NSRect, alpha: CGFloat) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let width: CGFloat = 0.5
-        let rim = NSBezierPath(ovalIn: rect.insetBy(dx: width / 2, dy: width / 2))
-        rim.lineWidth = width
-        Palette.textPrimary.withAlphaComponent(alpha).setStroke()
-        rim.stroke()
+        ctx.setStrokeColor(Palette.textPrimary.withAlphaComponent(alpha).cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: rect.insetBy(dx: width / 2, dy: width / 2))
     }
 
     /// Template `image` filled with `ink` (the pack's icons are templates, which a drawing handler does not tint).

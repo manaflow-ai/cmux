@@ -147,3 +147,79 @@ fn app_server_serves_stdio_unless_told_to_listen() {
         assert!(matches!(serving(&v(&["--listen", url]), true), Serving::Refused(_)), "{url}");
     }
 }
+
+#[test]
+fn shape_pick_and_edit_differential_parity() {
+    fn ref_shape_pick(rng: &mut Rng, prompt: &str) -> Shape {
+        let p = prompt.to_lowercase();
+        let forced = |w: &str| p.contains(&format!("mock:{w}")) || p.contains("mock:all");
+        if p.contains("mock:quick") {
+            return Shape { reasoning: true, ..Shape::default() };
+        }
+        let any_forced = p.contains("mock:");
+        let roll = |rng: &mut Rng, pct: u64| !any_forced && rng.chance(pct);
+        let mut shape = Shape {
+            reasoning: forced("reasoning") || roll(rng, 85),
+            execs: if forced("exec") {
+                2
+            } else if any_forced {
+                0
+            } else {
+                rng.range(0, 3) as usize
+            },
+            failing_exec: forced("error") || roll(rng, 12),
+            edits: if forced("edit") || forced("approval") {
+                1
+            } else if any_forced {
+                0
+            } else {
+                rng.range(0, 2) as usize
+            },
+            web: forced("web") || roll(rng, 25),
+            plan: forced("plan") || roll(rng, 20),
+            approval: None,
+            error: forced("error") || roll(rng, 6),
+            long_sections: if forced("long") {
+                6
+            } else if roll(rng, 10) {
+                3
+            } else {
+                0
+            },
+        };
+        if forced("approval") {
+            shape.approval = Some(Approval::Command);
+            shape.execs = shape.execs.max(1);
+        } else if roll(rng, 12) {
+            shape.approval = Some(if shape.edits > 0 && rng.chance(50) {
+                Approval::FileChange
+            } else {
+                Approval::Command
+            });
+            shape.execs = shape.execs.max(1);
+        }
+        shape
+    }
+
+    let prompts = [
+        "Fix the flaky test",
+        "mock:quick",
+        "MoCk:QuIcK with extra",
+        "MOCK:ALL",
+        "mock:exec mock:edit mock:plan",
+        "please mock:approval and mock:web",
+        "mock:error mock:long mock:reasoning",
+        "mock:unknown_tag only",
+        "non-ascii 日本語 moc\u{212a}:quick",
+        "prefix mock:mock:exec suffix",
+    ];
+    for prompt in prompts {
+        for seed in 0..25 {
+            assert_eq!(
+                Shape::pick(&mut Rng::new(seed), prompt),
+                ref_shape_pick(&mut Rng::new(seed), prompt),
+                "prompt={prompt:?} seed={seed}"
+            );
+        }
+    }
+}

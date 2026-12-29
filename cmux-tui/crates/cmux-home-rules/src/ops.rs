@@ -155,6 +155,102 @@ fn ops_call(name: &str) -> Result<Value, OpError> {
     }
 }
 
+fn ops_call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
+    use std::sync::OnceLock;
+    if !is_json_object_bytes(bytes)
+        || serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_err()
+    {
+        return None;
+    }
+    match name {
+        "list" => {
+            static LIST_JSON: OnceLock<Vec<u8>> = OnceLock::new();
+            let cached =
+                LIST_JSON.get_or_init(|| serde_json::to_vec(&op_names()).unwrap_or_default());
+            Some(Ok(cached.clone()))
+        }
+        "classes" => {
+            static CLASSES_JSON: OnceLock<Vec<u8>> = OnceLock::new();
+            let cached = CLASSES_JSON.get_or_init(|| {
+                let map: std::collections::BTreeMap<String, &'static str> =
+                    op_classes().into_iter().map(|(n, c)| (n, c.name())).collect();
+                serde_json::to_vec(&map).unwrap_or_default()
+            });
+            Some(Ok(cached.clone()))
+        }
+        _ => None,
+    }
+}
+
+#[inline]
+pub(crate) fn is_json_object_bytes(bytes: &[u8]) -> bool {
+    bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+}
+
+#[inline]
+pub(crate) fn to_json_vec_with_cap<T: serde::Serialize>(
+    reply: &T,
+    cap: usize,
+) -> Result<Vec<u8>, OpError> {
+    let mut out = Vec::with_capacity(cap);
+    serde_json::to_writer(&mut out, reply).map_err(|err| OpError::Invalid(err.to_string()))?;
+    Ok(out)
+}
+
+/// Exact saturating IEEE-754 `f64` -> `i64` conversion without `cast_possible_truncation`.
+#[inline]
+pub(crate) fn f64_to_i64_saturating(x: f64) -> i64 {
+    if x.is_nan() {
+        return 0;
+    }
+    let bits = x.to_bits();
+    let neg = (bits >> 63) != 0;
+    let biased_exp = (bits >> 52) & 0x7FF;
+    let Some(exp) = biased_exp.checked_sub(1023) else {
+        return 0;
+    };
+    if exp >= 63 {
+        return if neg { i64::MIN } else { i64::MAX };
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000;
+    let mag = if exp <= 52 {
+        let shift = u32::try_from(52_u64.saturating_sub(exp)).unwrap_or(64);
+        mantissa.checked_shr(shift).unwrap_or(0)
+    } else {
+        let shift = u32::try_from(exp.saturating_sub(52)).unwrap_or(64);
+        mantissa.checked_shl(shift).unwrap_or(u64::MAX)
+    };
+    let signed = i64::try_from(mag).unwrap_or(i64::MAX);
+    if neg { signed.saturating_neg() } else { signed }
+}
+
+/// Exact saturating IEEE-754 `f64` -> `u64` conversion without `cast_possible_truncation`.
+#[inline]
+pub(crate) fn f64_to_u64_saturating(x: f64) -> u64 {
+    if x.is_nan() {
+        return 0;
+    }
+    let bits = x.to_bits();
+    if (bits >> 63) != 0 {
+        return 0;
+    }
+    let biased_exp = (bits >> 52) & 0x7FF;
+    let Some(exp) = biased_exp.checked_sub(1023) else {
+        return 0;
+    };
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000;
+    if exp <= 52 {
+        let shift = u32::try_from(52_u64.saturating_sub(exp)).unwrap_or(64);
+        mantissa.checked_shr(shift).unwrap_or(0)
+    } else {
+        let shift = u32::try_from(exp.saturating_sub(52)).unwrap_or(64);
+        mantissa.checked_shl(shift).unwrap_or(u64::MAX)
+    }
+}
+
 /// Reads `request` as `T` (an area's request type).
 pub fn parse<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
     T::deserialize(request).map_err(|err| OpError::Invalid(err.to_string()))
@@ -166,10 +262,18 @@ pub fn parse<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
 /// [`call`]. Either way the reply is the same JSON (key order aside), and a request that is not a
 /// JSON object is [`OpError::Invalid`].
 pub fn call_json(op: &str, bytes: &[u8]) -> Result<Vec<u8>, OpError> {
-    if let Some(("mapping", name)) = op.split_once('.')
-        && let Some(reply) = crate::mapping::call_bytes(name, bytes)
-    {
-        return reply;
+    if let Some((area, name)) = op.split_once('.') {
+        let fast = match area {
+            "ops" => ops_call_bytes(name, bytes),
+            "mapping" => crate::mapping::call_bytes(name, bytes),
+            "inbox" => crate::inbox::call_bytes(name, bytes),
+            "compose" => crate::compose::call_bytes(name, bytes),
+            "dock" => crate::dock::call_bytes(name, bytes),
+            _ => None,
+        };
+        if let Some(reply) = fast {
+            return reply;
+        }
     }
     let request = match serde_json::from_slice::<Value>(bytes) {
         Ok(value @ Value::Object(_)) => value,
@@ -187,13 +291,42 @@ pub fn typed_bytes<Req: DeserializeOwned, Rep: serde::Serialize>(
     bytes: &[u8],
     op: impl FnOnce(Req) -> Result<Rep, OpError>,
 ) -> Option<Result<Vec<u8>, OpError>> {
-    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+    typed_bytes_sized(bytes, 256, op)
+}
+
+/// Like [`typed_bytes`], with an output buffer capacity hint for large replies.
+pub(crate) fn typed_bytes_sized<Req: DeserializeOwned, Rep: serde::Serialize>(
+    bytes: &[u8],
+    cap: usize,
+    op: impl FnOnce(Req) -> Result<Rep, OpError>,
+) -> Option<Result<Vec<u8>, OpError>> {
+    if !is_json_object_bytes(bytes) {
         return None;
     }
     let request: Req = serde_json::from_slice(bytes).ok()?;
-    Some(op(request).and_then(|reply| {
-        serde_json::to_vec(&reply).map_err(|err| OpError::Invalid(err.to_string()))
-    }))
+    Some(op(request).and_then(|reply| to_json_vec_with_cap(&reply, cap)))
+}
+
+/// Infallible variant of [`typed_bytes`].
+pub(crate) fn typed_bytes_ok<Req: DeserializeOwned, Rep: serde::Serialize>(
+    bytes: &[u8],
+    op: impl FnOnce(Req) -> Rep,
+) -> Option<Result<Vec<u8>, OpError>> {
+    typed_bytes_ok_sized(bytes, 256, op)
+}
+
+/// Infallible variant of [`typed_bytes_sized`].
+pub(crate) fn typed_bytes_ok_sized<Req: DeserializeOwned, Rep: serde::Serialize>(
+    bytes: &[u8],
+    cap: usize,
+    op: impl FnOnce(Req) -> Rep,
+) -> Option<Result<Vec<u8>, OpError>> {
+    if !is_json_object_bytes(bytes) {
+        return None;
+    }
+    let request: Req = serde_json::from_slice(bytes).ok()?;
+    let reply = op(request);
+    Some(to_json_vec_with_cap(&reply, cap))
 }
 
 /// Writes `reply` as JSON.
