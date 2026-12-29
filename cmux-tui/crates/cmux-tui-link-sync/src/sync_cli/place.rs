@@ -861,8 +861,8 @@ impl Transaction {
         }
         let mut hasher = Sha256::new();
         io::copy(&mut file, &mut hasher)?;
-        let sha256: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        Ok(sha256 == expected.sha256)
+        let digest: [u8; 32] = hasher.finalize().into();
+        Ok(expected.sha256.as_bytes() == crate::seed::hex_lower_32(&digest).as_slice())
     }
 
     fn move_aside(&mut self, dir: &Dir, name: &str) -> anyhow::Result<Aside> {

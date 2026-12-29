@@ -714,8 +714,10 @@ fn record_path(
         hash.update(part.as_bytes());
         hash.update([0]);
     }
-    let name: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(state.join("link-relay").join(format!("{name}.json")))
+    let digest: [u8; 32] = hash.finalize().into();
+    let name = crate::seed::hex_json_name(&digest);
+    let file = std::str::from_utf8(&name).ok()?;
+    Some(state.join("link-relay").join(file))
 }
 
 fn load(path: &Path) -> Option<Record> {
