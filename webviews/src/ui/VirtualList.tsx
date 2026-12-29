@@ -16,6 +16,7 @@ import {
   type KeyboardEventHandler,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "./virtualRange";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
 
@@ -198,10 +199,7 @@ export function VirtualList(props: VirtualListProps) {
     overscan,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (activeIndex !== undefined && activeIndex >= 0 && activeIndex < count && !indexes.includes(activeIndex)) {
-        indexes.push(activeIndex);
-        indexes.sort((a, b) => a - b);
-      }
+      if (activeIndex !== undefined) insertSortedUnique(indexes, activeIndex, count - 1);
       return indexes;
     },
   });
