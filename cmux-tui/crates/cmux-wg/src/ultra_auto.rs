@@ -137,10 +137,13 @@ impl UltraChoice {
     /// `auto`, `always`, or any [`UltraMode::parse`] mode (`off` is Off);
     /// `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::AUTO),
-            "always" | "on" => Some(Self::ALWAYS),
-            other => UltraMode::parse(other).map(Self::from),
+        let trimmed = text.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            Some(Self::AUTO)
+        } else if trimmed.eq_ignore_ascii_case("always") || trimmed.eq_ignore_ascii_case("on") {
+            Some(Self::ALWAYS)
+        } else {
+            UltraMode::parse(trimmed).map(Self::from)
         }
     }
 
@@ -233,7 +236,7 @@ impl LossMeter {
 
     /// An authenticated datagram arrived; `rebuilt` when parity rebuilt it.
     pub(crate) fn observe(&mut self, index: [u8; 4], counter: u64, rebuilt: bool) {
-        self.sample.received += 1;
+        self.sample.received = self.sample.received.saturating_add(1);
         if self.previous == Some(index) {
             return;
         }
@@ -245,25 +248,28 @@ impl LossMeter {
             return;
         };
         if counter > newest {
-            let gap = counter - newest - 1;
+            let gap = counter.saturating_sub(newest).saturating_sub(1);
             if gap >= MAX_GAP {
                 self.current = Some((current, counter));
                 self.missing = 0;
                 self.forget_passed();
                 return;
             }
-            let shift = gap + 1;
+            let shift = gap.saturating_add(1);
             // Gaps shifted out of the window never arrived: lost.
-            let leaving =
-                if shift >= WINDOW { self.missing } else { self.missing >> (WINDOW - shift) };
-            self.sample.lost += u64::from(leaving.count_ones());
+            let leaving = if shift >= WINDOW {
+                self.missing
+            } else {
+                self.missing >> WINDOW.saturating_sub(shift)
+            };
+            self.sample.lost = self.sample.lost.saturating_add(u64::from(leaving.count_ones()));
             let kept = if shift >= WINDOW { 0 } else { self.missing << shift };
-            let mut fresh = if gap >= WINDOW { u64::MAX } else { (1u64 << gap) - 1 };
-            let mut skipped = 0;
+            let mut fresh = if gap >= WINDOW { u64::MAX } else { (1u64 << gap).saturating_sub(1) };
+            let mut skipped = 0u64;
             for &(_, sent) in self.off_path.iter().filter(|(at, _)| *at == current) {
                 if sent > newest && sent < counter {
-                    skipped += 1;
-                    let behind = counter - 1 - sent;
+                    skipped = skipped.saturating_add(1);
+                    let behind = counter.saturating_sub(1).saturating_sub(sent);
                     if behind < WINDOW {
                         fresh &= !(1u64 << behind);
                     }
@@ -275,13 +281,17 @@ impl LossMeter {
             // skipped further back can be neither filled late nor found lost
             // here, so counting it left a jump past the window (a datagram
             // that overtook a long queue) open for good, and Auto on with it.
-            self.sample.gaps +=
-                if self.reorders { u64::from(fresh.count_ones()) } else { gap - skipped.min(gap) };
+            self.sample.gaps = self.sample.gaps.saturating_add(if self.reorders {
+                u64::from(fresh.count_ones())
+            } else {
+                gap.saturating_sub(skipped.min(gap))
+            });
             self.current = Some((current, counter));
             self.forget_passed();
             return;
         }
-        let Some(behind) = (newest - counter).checked_sub(1).filter(|behind| *behind < WINDOW)
+        let Some(behind) =
+            newest.saturating_sub(counter).checked_sub(1).filter(|behind| *behind < WINDOW)
         else {
             return;
         };
@@ -291,9 +301,9 @@ impl LossMeter {
         }
         self.missing &= !bit;
         if rebuilt {
-            self.sample.lost += 1;
+            self.sample.lost = self.sample.lost.saturating_add(1);
         } else {
-            self.sample.late += 1;
+            self.sample.late = self.sample.late.saturating_add(1);
         }
     }
 
@@ -308,10 +318,10 @@ impl LossMeter {
                 && current == index
                 && counter < newest
             {
-                let behind = newest - 1 - counter;
+                let behind = newest.saturating_sub(1).saturating_sub(counter);
                 if behind < WINDOW && self.missing & (1u64 << behind) != 0 {
                     self.missing &= !(1u64 << behind);
-                    self.sample.late += 1;
+                    self.sample.late = self.sample.late.saturating_add(1);
                 }
                 continue;
             }
@@ -348,10 +358,11 @@ pub(crate) fn off_path_packets(
     counters
         .chunks(OFF_PATH_MAX)
         .map(|chunk| {
-            let mut payload = Vec::with_capacity(6 + 8 * chunk.len());
+            let mut payload =
+                Vec::with_capacity(6usize.saturating_add(8usize.saturating_mul(chunk.len())));
             payload.extend_from_slice(&OFF_PATH_MAGIC);
             payload.push(OFF_PATH_VERSION);
-            payload.push(chunk.len() as u8);
+            payload.push(u8::try_from(chunk.len()).unwrap_or(u8::MAX));
             for counter in chunk {
                 payload.extend_from_slice(&counter.to_le_bytes());
             }
@@ -494,14 +505,17 @@ impl AutoUltra {
                 self.confirmed = false;
                 (self.resends, self.other_loss, self.resend_onset) = (0, false, false);
             }
-            self.resends += resent;
+            self.resends = self.resends.saturating_add(resent);
             self.other_loss |= (sample.gaps > 0 && !reorders) || sample.lost > 0;
             self.resend_onset |= onset;
         } else {
             self.clean = self.clean.saturating_add(sample.received);
         }
         if self.on {
-            self.suspect = (self.suspect + sample.gaps).saturating_sub(sample.late + sample.lost);
+            self.suspect = self
+                .suspect
+                .saturating_add(sample.gaps)
+                .saturating_sub(sample.late.saturating_add(sample.lost));
             self.confirmed |= sample.lost > 0 || resent > 0;
             let reordered = !self.confirmed && self.suspect == 0;
             let quiet = self.last_loss.is_none_or(|at| now.duration_since(at) >= HOLD)

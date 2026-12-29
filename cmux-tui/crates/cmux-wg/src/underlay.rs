@@ -324,7 +324,7 @@ impl DatagramSocket for UdpSocket {
                     libc::SOL_SOCKET,
                     option,
                     (&raw const size).cast(),
-                    size_of_val(&size) as libc::socklen_t,
+                    libc::socklen_t::try_from(size_of_val(&size)).unwrap_or(0),
                 )
             }
         };
@@ -488,7 +488,7 @@ impl<S: DatagramSocket> SocketPath<S> {
 
     fn refused(&mut self) {
         self.waiting = true;
-        self.unbatched_until = Some(Instant::now() + UNBATCHED_AFTER_REFUSAL);
+        self.unbatched_until = Instant::now().checked_add(UNBATCHED_AFTER_REFUSAL);
     }
 
     /// Send what is queued, in as few calls as the socket allows, until it
@@ -581,14 +581,15 @@ impl<S: DatagramSocket> Underlay for SocketPath<S> {
                         Some(Refusal::SocketFull) => self.refused(),
                         Some(Refusal::InterfaceFull) => {
                             self.refused();
-                            self.refusals += 1;
+                            self.refusals = self.refusals.saturating_add(1);
                             if self.refusals >= INTERFACE_RETRY_LIMIT {
                                 eprintln!("wireguard UDP send to {peer} dropped: {error} for 3 s");
                                 self.queue.consume(1);
                                 self.refusals = 0;
                             }
                             self.retry = Some(Box::pin(tokio::time::sleep(self.retry_after)));
-                            self.retry_after = (self.retry_after * 2).min(INTERFACE_RETRY_MAX);
+                            self.retry_after =
+                                self.retry_after.saturating_mul(2).min(INTERFACE_RETRY_MAX);
                         }
                         None => {
                             eprintln!("wireguard UDP send to {peer} failed: {error}");
@@ -622,7 +623,8 @@ impl<S: DatagramSocket> Underlay for SocketPath<S> {
             // data on another). A new address after the peer went silent is:
             // whatever was sent to the old one in that silence is lost.
             let now = Instant::now();
-            let quiet = self.heard.is_none_or(|heard| now - heard >= ROAM_QUIET);
+            let quiet =
+                self.heard.is_none_or(|heard| now.saturating_duration_since(heard) >= ROAM_QUIET);
             self.roamed |= quiet && self.peer.is_some_and(|peer| peer != addr);
             self.peer = Some(addr);
             self.heard = Some(now);

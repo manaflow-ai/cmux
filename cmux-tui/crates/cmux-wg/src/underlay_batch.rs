@@ -92,7 +92,7 @@ impl SendBatch {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len() - self.head
+        self.entries.len().saturating_sub(self.head)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -101,21 +101,24 @@ impl SendBatch {
 
     /// The `index`th datagram still waiting and where it goes.
     pub fn get(&self, index: usize) -> Option<(&[u8], SocketAddr)> {
-        let (start, len, target, _) = *self.entries.get(self.head + index)?;
-        Some((self.data.get(start..start + len)?, target))
+        let (start, len, target, _) = *self.entries.get(self.head.checked_add(index)?)?;
+        Some((self.data.get(start..start.checked_add(len)?)?, target))
     }
 
     /// The `index`th waiting datagram's [`Mark`] (`Plain` past the end).
     pub fn mark(&self, index: usize) -> Mark {
-        self.entries.get(self.head + index).map_or(Mark::Plain, |entry| entry.3)
+        self.head
+            .checked_add(index)
+            .and_then(|i| self.entries.get(i))
+            .map_or(Mark::Plain, |entry| entry.3)
     }
 
     /// The oldest `count` datagrams left (or were dropped).
     pub(crate) fn consume(&mut self, count: usize) {
-        self.head = (self.head + count).min(self.entries.len());
+        self.head = self.head.saturating_add(count).min(self.entries.len());
         if self.head == self.entries.len() {
             self.clear();
-        } else if self.head >= STAGE_LIMIT && self.head * 2 >= self.entries.len() {
+        } else if self.head >= STAGE_LIMIT && self.head.saturating_mul(2) >= self.entries.len() {
             // A queue that never empties (a socket that stays full) keeps
             // only what still waits.
             let offset = self.entries.get(self.head).map_or(0, |entry| entry.0);
@@ -123,7 +126,7 @@ impl SendBatch {
             self.head = 0;
             self.data.drain(..offset);
             for entry in &mut self.entries {
-                entry.0 -= offset;
+                entry.0 = entry.0.saturating_sub(offset);
             }
         }
     }
@@ -160,7 +163,7 @@ impl ReceiveBatch {
     /// dropped (as `recv_from` truncates; WireGuard then refuses it).
     pub fn pop_into(&mut self, buffer: &mut [u8]) -> Option<(usize, SocketAddr)> {
         let (start, len, from) = self.entries.pop_front()?;
-        let datagram = self.data.get(start..start + len)?;
+        let datagram = self.data.get(start..start.checked_add(len)?)?;
         let slot = buffer.get_mut(..len)?;
         slot.copy_from_slice(datagram);
         Some((len, from))
@@ -232,7 +235,7 @@ pub(crate) mod linux {
                 libc::SOL_UDP,
                 libc::UDP_GRO,
                 (&raw const on).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
+                libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0),
             );
         }
     }
@@ -242,20 +245,20 @@ pub(crate) mod linux {
             SocketAddr::V4(v4) => {
                 // SAFETY: sockaddr_storage is larger than and aligned for sockaddr_in.
                 let sin = unsafe { &mut *(&raw mut *storage).cast::<libc::sockaddr_in>() };
-                sin.sin_family = libc::AF_INET as libc::sa_family_t;
+                sin.sin_family = libc::sa_family_t::try_from(libc::AF_INET).unwrap_or(0);
                 sin.sin_port = v4.port().to_be();
                 sin.sin_addr = libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) };
-                size_of::<libc::sockaddr_in>() as libc::socklen_t
+                libc::socklen_t::try_from(size_of::<libc::sockaddr_in>()).unwrap_or(0)
             }
             SocketAddr::V6(v6) => {
                 // SAFETY: as above, for sockaddr_in6.
                 let sin6 = unsafe { &mut *(&raw mut *storage).cast::<libc::sockaddr_in6>() };
-                sin6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                sin6.sin6_family = libc::sa_family_t::try_from(libc::AF_INET6).unwrap_or(0);
                 sin6.sin6_port = v6.port().to_be();
                 sin6.sin6_flowinfo = v6.flowinfo();
                 sin6.sin6_addr = libc::in6_addr { s6_addr: v6.ip().octets() };
                 sin6.sin6_scope_id = v6.scope_id();
-                size_of::<libc::sockaddr_in6>() as libc::socklen_t
+                libc::socklen_t::try_from(size_of::<libc::sockaddr_in6>()).unwrap_or(0)
             }
         }
     }
@@ -317,16 +320,17 @@ pub(crate) mod linux {
             let mut count = 1;
             let mut bytes = segment;
             while gso && segment <= segment_max && count < GSO_SEGMENTS {
-                let Some((next, next_target)) = batch.get(index + count) else { break };
+                let next_idx = index.saturating_add(count);
+                let Some((next, next_target)) = batch.get(next_idx) else { break };
                 if next_target != target
-                    || mark_of(index + count) != mark
+                    || mark_of(next_idx) != mark
                     || next.len() > segment
-                    || bytes + next.len() > GSO_BYTES
+                    || bytes.saturating_add(next.len()) > GSO_BYTES
                 {
                     break;
                 }
-                count += 1;
-                bytes += next.len();
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(next.len());
                 if next.len() < segment {
                     break; // A shorter segment ends the message.
                 }
@@ -335,7 +339,7 @@ pub(crate) mod linux {
                 *slot = Message { first: index, count, segment, mark };
                 len = len.saturating_add(1);
             }
-            index += count;
+            index = index.saturating_add(count);
         }
         len
     }
@@ -461,7 +465,7 @@ pub(crate) mod linux {
                 return Err(io::ErrorKind::InvalidInput.into());
             };
             let bytes: usize = (0..message.count)
-                .filter_map(|i| batch.get(message.first + i))
+                .filter_map(|i| batch.get(message.first.saturating_add(i)))
                 .map(|(datagram, _)| datagram.len())
                 .sum();
             scratch.name_lens.push(encode(target, name));
@@ -492,13 +496,11 @@ pub(crate) mod linux {
                 continue;
             }
             // SAFETY: CMSG_SPACE only computes a size.
+            let u16_sz = u32::try_from(size_of::<u16>()).unwrap_or(2);
+            let cint_sz = u32::try_from(size_of::<libc::c_int>()).unwrap_or(4);
             let space = unsafe {
-                (if gso { libc::CMSG_SPACE(size_of::<u16>() as u32) } else { 0 })
-                    + (if class.is_some() {
-                        libc::CMSG_SPACE(size_of::<libc::c_int>() as u32)
-                    } else {
-                        0
-                    })
+                (if gso { libc::CMSG_SPACE(u16_sz) } else { 0 })
+                    .saturating_add(if class.is_some() { libc::CMSG_SPACE(cint_sz) } else { 0 })
             };
             hdr.msg_control = control.as_mut_ptr().cast();
             hdr.msg_controllen = space as _;
@@ -511,7 +513,9 @@ pub(crate) mod linux {
                 if gso {
                     (*cmsg).cmsg_level = libc::SOL_UDP;
                     (*cmsg).cmsg_type = libc::UDP_SEGMENT;
-                    (*cmsg).cmsg_len = libc::CMSG_LEN(size_of::<u16>() as u32) as _;
+                    (*cmsg).cmsg_len = libc::CMSG_LEN(u32::try_from(size_of::<u16>()).unwrap_or(2))
+                        .try_into()
+                        .unwrap_or(0);
                     let segment = u16::try_from(message.segment).unwrap_or(u16::MAX);
                     std::ptr::write_unaligned(libc::CMSG_DATA(cmsg).cast::<u16>(), segment);
                     cmsg = libc::CMSG_NXTHDR(hdr, cmsg);
@@ -521,7 +525,10 @@ pub(crate) mod linux {
                 {
                     (*cmsg).cmsg_level = level;
                     (*cmsg).cmsg_type = kind;
-                    (*cmsg).cmsg_len = libc::CMSG_LEN(size_of::<libc::c_int>() as u32) as _;
+                    (*cmsg).cmsg_len =
+                        libc::CMSG_LEN(u32::try_from(size_of::<libc::c_int>()).unwrap_or(4))
+                            .try_into()
+                            .unwrap_or(0);
                     std::ptr::write_unaligned(libc::CMSG_DATA(cmsg).cast::<libc::c_int>(), EF_TOS);
                 }
             }
@@ -529,8 +536,14 @@ pub(crate) mod linux {
         // SAFETY: every header points at a name, an iovec and a control
         // buffer that live until the call returns, and the iovecs at the
         // batch's bytes, borrowed for the call.
-        let sent =
-            unsafe { libc::sendmmsg(fd, scratch.headers.as_mut_ptr(), count as libc::c_uint, 0) };
+        let sent = unsafe {
+            libc::sendmmsg(
+                fd,
+                scratch.headers.as_mut_ptr(),
+                libc::c_uint::try_from(count).unwrap_or(0),
+                0,
+            )
+        };
         if sent < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -563,7 +576,8 @@ pub(crate) mod linux {
         {
             let hdr = &mut header.msg_hdr;
             hdr.msg_name = (&raw mut *name).cast();
-            hdr.msg_namelen = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+            hdr.msg_namelen =
+                libc::socklen_t::try_from(size_of::<libc::sockaddr_storage>()).unwrap_or(0);
             hdr.msg_iov = iovec;
             hdr.msg_iovlen = 1;
             hdr.msg_control = control.as_mut_ptr().cast();
@@ -575,7 +589,7 @@ pub(crate) mod linux {
             libc::recvmmsg(
                 fd,
                 headers.as_mut_ptr(),
-                RECEIVE_SLOTS as libc::c_uint,
+                libc::c_uint::try_from(RECEIVE_SLOTS).unwrap_or(0),
                 // glibc types the flags c_int, musl c_uint.
                 libc::MSG_DONTWAIT as _,
                 std::ptr::null_mut(),
@@ -592,12 +606,12 @@ pub(crate) mod linux {
             }
             let Some(from) = decode(name) else { continue };
             let segment = gro_segment(&header.msg_hdr).filter(|s| *s > 0).unwrap_or(len.max(1));
-            let start = slot * SLOT_BYTES;
-            let mut offset = 0;
+            let start = slot.saturating_mul(SLOT_BYTES);
+            let mut offset = 0usize;
             while offset < len {
-                let take = segment.min(len - offset);
-                batch.entries.push_back((start + offset, take, from));
-                offset += take;
+                let take = segment.min(len.saturating_sub(offset));
+                batch.entries.push_back((start.saturating_add(offset), take, from));
+                offset = offset.saturating_add(take);
             }
         }
         Ok(())
@@ -713,7 +727,7 @@ pub(crate) mod linux {
                     level,
                     option,
                     (&raw const on).cast(),
-                    size_of::<libc::c_int>() as libc::socklen_t,
+                    libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0),
                 )
             };
             assert_eq!(set, 0);
@@ -875,21 +889,21 @@ pub(crate) mod apple {
                 // SAFETY: sockaddr_storage is larger than and aligned for sockaddr_in.
                 let sin = unsafe { &mut *(&raw mut *storage).cast::<libc::sockaddr_in>() };
                 sin.sin_len = size_of::<libc::sockaddr_in>() as u8;
-                sin.sin_family = libc::AF_INET as libc::sa_family_t;
+                sin.sin_family = libc::sa_family_t::try_from(libc::AF_INET).unwrap_or(0);
                 sin.sin_port = v4.port().to_be();
                 sin.sin_addr = libc::in_addr { s_addr: u32::from_ne_bytes(v4.ip().octets()) };
-                size_of::<libc::sockaddr_in>() as libc::socklen_t
+                libc::socklen_t::try_from(size_of::<libc::sockaddr_in>()).unwrap_or(0)
             }
             SocketAddr::V6(v6) => {
                 // SAFETY: as above, for sockaddr_in6.
                 let sin6 = unsafe { &mut *(&raw mut *storage).cast::<libc::sockaddr_in6>() };
                 sin6.sin6_len = size_of::<libc::sockaddr_in6>() as u8;
-                sin6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                sin6.sin6_family = libc::sa_family_t::try_from(libc::AF_INET6).unwrap_or(0);
                 sin6.sin6_port = v6.port().to_be();
                 sin6.sin6_flowinfo = v6.flowinfo();
                 sin6.sin6_addr = libc::in6_addr { s6_addr: v6.ip().octets() };
                 sin6.sin6_scope_id = v6.scope_id();
-                size_of::<libc::sockaddr_in6>() as libc::socklen_t
+                libc::socklen_t::try_from(size_of::<libc::sockaddr_in6>()).unwrap_or(0)
             }
         }
     }
@@ -919,7 +933,9 @@ pub(crate) mod apple {
             let cmsg = libc::CMSG_FIRSTHDR(&raw const hdr);
             (*cmsg).cmsg_level = libc::SOL_SOCKET;
             (*cmsg).cmsg_type = SO_NET_SERVICE_TYPE;
-            (*cmsg).cmsg_len = libc::CMSG_LEN(size_of::<libc::c_int>() as u32) as _;
+            (*cmsg).cmsg_len = libc::CMSG_LEN(u32::try_from(size_of::<libc::c_int>()).unwrap_or(4))
+                .try_into()
+                .unwrap_or(0);
             std::ptr::write_unaligned(
                 libc::CMSG_DATA(cmsg).cast::<libc::c_int>(),
                 NET_SERVICE_TYPE_VO,

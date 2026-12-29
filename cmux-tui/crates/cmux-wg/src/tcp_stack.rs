@@ -116,7 +116,7 @@ pub(crate) const TCP_UNKNOWN_PATH_RTO: Duration = Duration::from_secs(1);
 /// margin `crate::handshake_retry` gives a handshake, or 1 s with none. An
 /// RTO of one RTT would fire about half the time on a jittery path.
 pub(crate) fn rto_for_path(path_rtt: Option<Duration>) -> Duration {
-    path_rtt.map_or(TCP_UNKNOWN_PATH_RTO, |rtt| (rtt * 2).max(TCP_INITIAL_RTO))
+    path_rtt.map_or(TCP_UNKNOWN_PATH_RTO, |rtt| rtt.saturating_mul(2).max(TCP_INITIAL_RTO))
 }
 /// How long a peer may hold an ACK, in the tail-loss probe timeout
 /// (`2 * SRTT` plus this). smoltcp peers delay ACKs 10 ms; the margin covers
@@ -166,8 +166,8 @@ fn stream_window_from_env() -> usize {
 pub(crate) fn parse_window(value: &str) -> Option<usize> {
     let value = value.trim();
     let (digits, unit) = match value.as_bytes().last()? {
-        b'k' | b'K' => (&value[..value.len() - 1], 1 << 10),
-        b'm' | b'M' => (&value[..value.len() - 1], 1 << 20),
+        b'k' | b'K' => (value.get(..value.len().saturating_sub(1))?, 1 << 10),
+        b'm' | b'M' => (value.get(..value.len().saturating_sub(1))?, 1 << 20),
         _ => (value, 1),
     };
     let bytes = digits.trim().parse::<usize>().ok()?.checked_mul(unit)?;
@@ -190,7 +190,8 @@ fn random_ephemeral_port() -> u16 {
     let mut seed = [0u8; 2];
     // A failure here only weakens port randomization, never correctness.
     let _ = getrandom::fill(&mut seed);
-    FIRST_EPHEMERAL_PORT + (u16::from_le_bytes(seed) % EPHEMERAL_PORT_COUNT)
+    FIRST_EPHEMERAL_PORT
+        .saturating_add(u16::from_le_bytes(seed).checked_rem(EPHEMERAL_PORT_COUNT).unwrap_or(0))
 }
 
 /// How a newly established socket reaches its owner.
@@ -342,7 +343,7 @@ impl TcpStack {
         self.hold = hold;
         self.release_at = match hold {
             Some(_) => None,
-            None => held.map(|_| Instant::now() + HOLD_RELEASE_GRACE),
+            None => held.and_then(|_| Instant::now().checked_add(HOLD_RELEASE_GRACE)),
         };
         for conn in &self.conns {
             let socket = self.sockets.get_mut::<tcp::Socket>(conn.handle);
@@ -473,8 +474,10 @@ impl TcpStack {
         )];
         for conn in &self.conns {
             let socket = self.sockets.get::<tcp::Socket>(conn.handle);
-            let inbound =
-                conn.inbound.as_ref().map(|sender| STREAM_CHANNEL_DEPTH - sender.capacity());
+            let inbound = conn
+                .inbound
+                .as_ref()
+                .map(|sender| STREAM_CHANNEL_DEPTH.saturating_sub(sender.capacity()));
             lines.push(format!(
                 "conn remote={} local={:?} state={:?} inbound_fill={:?} outbound_len={} pending_write={:?} outbound_closed={} remote_fin={} drained={} send_queue={} recv_queue={} unsent={} srtt={:?} send_window_cap={:?} sack_recovery={} timeout={:?}",
                 conn.remote,
@@ -521,7 +524,7 @@ impl TcpStack {
         for conn in &mut self.conns {
             let socket = self.sockets.get_mut::<tcp::Socket>(conn.handle);
             let srtt = socket.smoothed_rtt().map(|srtt| Duration::from_micros(srtt.total_micros()));
-            let unsent = socket.unsent_queue() + conn.pacer_held;
+            let unsent = socket.unsent_queue().saturating_add(conn.pacer_held);
             conn.send.update(now, socket.send_queue(), unsent, srtt);
             // The buffer is the most a stream may use; the path decides how
             // much it does (`SendPacer::send_window`).
@@ -578,7 +581,7 @@ impl TcpStack {
             self.next_port = if self.next_port >= u16::MAX - 1 {
                 FIRST_EPHEMERAL_PORT
             } else {
-                self.next_port + 1
+                self.next_port.saturating_add(1)
             };
             let in_use = self.conns.iter().any(|conn| {
                 self.sockets

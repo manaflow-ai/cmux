@@ -26,7 +26,7 @@ fn parity_header(
 ) -> [u8; PARITY_HEADER] {
     let [l0, l1] = len_bytes;
     let [i0, i1, i2, i3] = group.index;
-    let [f0, f1, f2, f3] = (group.first as u32).to_le_bytes();
+    let [f0, f1, f2, f3, _, _, _, _] = group.first.to_le_bytes();
     [TAG, version, j, m_and_parities, members, k, l0, l1, i0, i1, i2, i3, f0, f1, f2, f3]
 }
 
@@ -49,9 +49,9 @@ pub(super) fn parity_datagrams(group: &Group, k: u8, m: u8) -> Vec<Vec<u8>> {
             let header = parity_header(
                 group,
                 VERSION,
-                j as u8,
-                (m << 4) | parities as u8,
-                members as u8,
+                u8::try_from(j).unwrap_or(u8::MAX),
+                (m << 4) | u8::try_from(parities).unwrap_or(u8::MAX),
+                u8::try_from(members).unwrap_or(u8::MAX),
                 k,
                 lengths.to_be_bytes(),
             );
@@ -109,10 +109,12 @@ pub(super) fn rs_parity_datagrams(
 /// `cap`: repair bytes at most `cap - 1` times the group's data bytes (whole
 /// datagrams, header and all), and at least one parity.
 pub(super) fn rs_parity_budget(ciphertexts: &[Vec<u8>], cap: u32) -> usize {
-    let data: usize = ciphertexts.iter().map(|ciphertext| WG_DATA_HEADER + ciphertext.len()).sum();
-    let parity = PARITY_HEADER + ciphertexts.iter().map(Vec::len).max().unwrap_or(0);
-    let repair = data * (cap.max(2) as usize - 1);
-    (repair / parity.max(1)).max(1)
+    let data: usize =
+        ciphertexts.iter().map(|ciphertext| WG_DATA_HEADER.saturating_add(ciphertext.len())).sum();
+    let parity = PARITY_HEADER.saturating_add(ciphertexts.iter().map(Vec::len).max().unwrap_or(0));
+    let factor = usize::try_from(cap.max(2)).unwrap_or(2).saturating_sub(1);
+    let repair = data.saturating_mul(factor);
+    repair.checked_div(parity.max(1)).unwrap_or(1).max(1)
 }
 
 /// Which code a parity carries.

@@ -103,66 +103,7 @@ const TCP: u8 = 6;
 /// Local address and port, remote address and port.
 type Flow = (IpAddr, u16, IpAddr, u16);
 
-/// The parts of a TCP segment the pacer reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Segment {
-    pub source: (IpAddr, u16),
-    pub destination: (IpAddr, u16),
-    pub seq: u32,
-    pub ack: Option<u32>,
-    /// Sequence space the segment occupies (payload, SYN and FIN).
-    pub len: u32,
-    pub reset: bool,
-    pub syn: bool,
-    /// The window field as sent (unscaled).
-    pub window: u16,
-}
-
-/// Parse the TCP segment in an IPv4 or IPv6 packet.
-pub(crate) fn segment(packet: &[u8]) -> Option<Segment> {
-    let (source, destination, protocol, header_len, total): (IpAddr, IpAddr, u8, usize, usize) =
-        match packet.first()? >> 4 {
-            4 if packet.len() >= 20 => {
-                let source: [u8; 4] = packet.get(12..16)?.try_into().ok()?;
-                let destination: [u8; 4] = packet.get(16..20)?.try_into().ok()?;
-                let total = usize::from(be16(packet, 2)?);
-                let header_len = usize::from(packet.first()? & 0x0F) * 4;
-                (source.into(), destination.into(), *packet.get(9)?, header_len, total)
-            }
-            6 if packet.len() >= 40 => {
-                let source: [u8; 16] = packet.get(8..24)?.try_into().ok()?;
-                let destination: [u8; 16] = packet.get(24..40)?.try_into().ok()?;
-                let total = 40 + usize::from(be16(packet, 4)?);
-                (source.into(), destination.into(), *packet.get(6)?, 40, total)
-            }
-            _ => return None,
-        };
-    let tcp = packet.get(header_len..total.min(packet.len()))?;
-    if protocol != TCP {
-        return None;
-    }
-    let (header, _) = tcp.split_first_chunk::<20>()?;
-    let [s0, s1, d0, d1, q0, q1, q2, q3, a0, a1, a2, a3, offset, flags, w0, w1, ..] = *header;
-    let data_offset = usize::from(offset >> 4) * 4;
-    let payload = tcp.len().checked_sub(data_offset)?;
-    let syn_fin = u32::from(flags & 0x02 != 0) + u32::from(flags & 0x01 != 0);
-    Some(Segment {
-        source: (source, u16::from_be_bytes([s0, s1])),
-        destination: (destination, u16::from_be_bytes([d0, d1])),
-        seq: u32::from_be_bytes([q0, q1, q2, q3]),
-        ack: (flags & 0x10 != 0).then(|| u32::from_be_bytes([a0, a1, a2, a3])),
-        len: u32::try_from(payload).ok()? + syn_fin,
-        reset: flags & 0x04 != 0,
-        syn: flags & 0x02 != 0,
-        window: u16::from_be_bytes([w0, w1]),
-    })
-}
-
-/// The big-endian `u16` at `at` in `bytes`, if both bytes are there.
-fn be16(bytes: &[u8], at: usize) -> Option<u16> {
-    let pair = bytes.get(at..at.checked_add(2)?)?;
-    Some(u16::from_be_bytes(pair.try_into().ok()?))
-}
+pub(crate) use wire::{Segment, segment};
 
 /// A bare SYN (no ACK: a SYN-ACK answers a SYN this flow already restarted
 /// for) that is not a retransmission of the one `seen_end` came from: a new
@@ -334,7 +275,8 @@ impl Connection {
         }
         if let Some(rate) = self.rate() {
             let start = self.next_free.max(now.checked_sub(MAX_CREDIT).unwrap_or(now));
-            self.next_free = start + Duration::from_secs_f64(len as f64 / rate);
+            self.next_free =
+                start.checked_add(Duration::from_secs_f64(len as f64 / rate)).unwrap_or(start);
         }
     }
 
@@ -390,7 +332,7 @@ impl Connection {
         !self.queue.is_empty()
             && self.ack_left.is_none_or(|left| after(ack, left))
             && (!self.window_open()
-                || self.next_free > now + MAX_ACK_HOLD
+                || now.checked_add(MAX_ACK_HOLD).is_some_and(|lim| self.next_free > lim)
                 || self.outranked(holders, now))
     }
 
@@ -432,14 +374,14 @@ impl Connection {
         };
         let ack = ack.unwrap_or(0);
         let old_ack = segment.ack.unwrap_or(0);
-        let old = [
-            (segment.seq >> 16) as u16,
-            segment.seq as u16,
-            (old_ack >> 16) as u16,
-            old_ack as u16,
-            segment.window,
-        ];
-        let new = [(seq >> 16) as u16, seq as u16, (ack >> 16) as u16, ack as u16, window];
+        let u32_halves = |v: u32| {
+            let [a, b, c, d] = v.to_be_bytes();
+            (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))
+        };
+        let ((sq_h, sq_l), (oa_h, oa_l), (nq_h, nq_l), (na_h, na_l)) =
+            (u32_halves(segment.seq), u32_halves(old_ack), u32_halves(seq), u32_halves(ack));
+        let old = [sq_h, sq_l, oa_h, oa_l, segment.window];
+        let new = [nq_h, nq_l, na_h, na_l, window];
         let [_, _, _, _, q0, q1, q2, q3, a0, a1, a2, a3, _, _, w0, w1, c0, c1, _, _] = header;
         let checksum = checksum_replace(u16::from_be_bytes([*c0, *c1]), &old, &new);
         [*q0, *q1, *q2, *q3] = seq.to_be_bytes();
@@ -478,7 +420,9 @@ impl Connection {
         {
             let sample = now.saturating_duration_since(sent);
             self.srtt = Some(match self.srtt {
-                Some(srtt) => (srtt * 7 + sample) / 8,
+                Some(srtt) => {
+                    srtt.saturating_mul(7).saturating_add(sample).checked_div(8).unwrap_or(sample)
+                }
                 None => sample,
             });
             self.timed = None;
@@ -742,7 +686,7 @@ impl Pacer {
     /// (new sequence space, or not TCP), which keeps the session's timers
     /// running; a pure ACK, retransmission or keepalive is not.
     pub(crate) fn push(&mut self, packet: Vec<u8>, now: Instant) -> bool {
-        self.queued += 1;
+        self.queued = self.queued.saturating_add(1);
         let Some(segment) = segment(&packet) else {
             self.other.push_back(packet);
             return true;
@@ -848,9 +792,9 @@ impl Pacer {
     /// route keeps it.
     pub(crate) fn path_changed(&mut self, route: bool, now: Instant) {
         self.forced = true;
-        let mut open = 0;
+        let mut open = 0u32;
         for connection in self.connections.values_mut() {
-            open += u32::from(connection.mark_recovery());
+            open = open.saturating_add(u32::from(connection.mark_recovery()));
             if route {
                 connection.delay.path_changed();
             }
@@ -939,8 +883,10 @@ impl Pacer {
             return false;
         }
         let Some(tcp) = tcp_offset(packet) else { return false };
-        let old = [(ack >> 16) as u16, ack as u16, segment.window];
-        let new = [(una >> 16) as u16, una as u16, window];
+        let [a0, a1, a2, a3] = ack.to_be_bytes();
+        let [u0, u1, u2, u3] = una.to_be_bytes();
+        let old = [u16::from_be_bytes([a0, a1]), u16::from_be_bytes([a2, a3]), segment.window];
+        let new = [u16::from_be_bytes([u0, u1]), u16::from_be_bytes([u2, u3]), window];
         // The header bytes rewritten below: ack (8..12), window (14..16)
         // and checksum (16..18).
         let Some(header) = packet.get_mut(tcp..).and_then(|tcp| tcp.first_chunk_mut::<20>()) else {
@@ -1024,7 +970,12 @@ impl Pacer {
             // the better one's backlog to leave, which is a pop).
             .map(|connection| {
                 if !full && connection.outranked(holders, now) {
-                    connection.next_free.max(connection.data_left + STARVE_AFTER)
+                    connection.next_free.max(
+                        connection
+                            .data_left
+                            .checked_add(STARVE_AFTER)
+                            .unwrap_or(connection.data_left),
+                    )
                 } else {
                     connection.next_free
                 }
@@ -1046,7 +997,8 @@ impl Pacer {
             let rate = GAIN * f64::from(MIN_FLIGHT) / srtt.as_secs_f64().max(1e-6);
             let start =
                 bulk_free.map_or(now, |free| free.max(now.checked_sub(MAX_CREDIT).unwrap_or(now)));
-            self.bulk_next_free = Some(start + Duration::from_secs_f64(packet.len() as f64 / rate));
+            self.bulk_next_free =
+                start.checked_add(Duration::from_secs_f64(packet.len() as f64 / rate));
         }
         Some(packet)
     }
@@ -1058,7 +1010,7 @@ impl Pacer {
 
     /// A bulk datagram of `bytes` left.
     fn charge_bulk_datagram(&mut self, bytes: usize) {
-        self.shift_bulk_lead(-i64::try_from(bytes).unwrap_or(MAX_BULK_LEAD));
+        self.shift_bulk_lead(i64::try_from(bytes).unwrap_or(MAX_BULK_LEAD).saturating_neg());
     }
 
     /// Move the bulk lead by `delta` while both sides have something queued;
@@ -1069,7 +1021,7 @@ impl Pacer {
             .values()
             .any(|connection| !connection.queue.is_empty() && !connection.interactive());
         self.bulk_lead = if connections_queued && !self.bulk.is_empty() {
-            (self.bulk_lead + delta).clamp(-MAX_BULK_LEAD, MAX_BULK_LEAD)
+            self.bulk_lead.saturating_add(delta).clamp(-MAX_BULK_LEAD, MAX_BULK_LEAD)
         } else {
             0
         };
@@ -1130,18 +1082,25 @@ impl Pacer {
                 holders.strict_waits.then_some(self.guard_share),
                 holders.weighted_waits.then_some(self.transfer_share),
             );
-            self.guard = if holders.strict_waits { (self.guard + guard).min(GUARD_MAX) } else { 0 };
+            self.guard = if holders.strict_waits {
+                self.guard.saturating_add(guard).min(GUARD_MAX)
+            } else {
+                0
+            };
             self.transfers = if holders.weighted_waits {
-                (self.transfers + transfers).min(GUARD_MAX)
+                self.transfers.saturating_add(transfers).min(GUARD_MAX)
             } else {
                 0
             };
         }
         if ranked && !interactive && connection.rank > STRICT_RANKS {
             self.vclock = connection.vtime;
-            connection.vtime = connection
-                .vtime
-                .saturating_add(packet.len() as u64 * VTIME_SCALE / weight_of(connection.rank));
+            connection.vtime = connection.vtime.saturating_add(
+                (packet.len() as u64)
+                    .saturating_mul(VTIME_SCALE)
+                    .checked_div(weight_of(connection.rank))
+                    .unwrap_or(0),
+            );
         }
         // Only packets `segment` parsed are queued on a connection.
         if let Some(segment) = segment(&packet) {

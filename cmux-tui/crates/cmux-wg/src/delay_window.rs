@@ -236,7 +236,7 @@ impl DelayWindow {
             // queue and cuts the window for it. A shorter sample lowers it again as always.
             if self.lone == Some(end) {
                 let sample = now.saturating_duration_since(departed);
-                let limit = self.target() * OVERSHOOT;
+                let limit = self.target().saturating_mul(OVERSHOOT);
                 if self.base().is_some_and(|base| sample.saturating_sub(base) > limit)
                     && let Some(&(at, _)) = self.base.back()
                 {
@@ -308,7 +308,8 @@ impl DelayWindow {
         }
         self.recent.push_back(sample);
         let Some(base) = self.base() else { return false };
-        let limit = if self.slow_start { self.target() } else { self.target() * OVERSHOOT };
+        let limit =
+            if self.slow_start { self.target() } else { self.target().saturating_mul(OVERSHOOT) };
         self.recent.len() == RECENT_SAMPLES
             && self.recent.iter().all(|sample| sample.saturating_sub(base) > limit)
     }
@@ -320,9 +321,12 @@ impl DelayWindow {
         self.slow_start = false;
         if let (Some(base), Some(&rtt)) = (self.base(), self.recent.iter().min()) {
             let window = f64::from(self.window);
-            let scaled =
-                window * (base + self.target()).as_secs_f64() / rtt.as_secs_f64().max(1e-6);
-            self.window = (scaled.clamp(window / 4.0, window) as u32).max(MIN_WINDOW);
+            let scaled = window * base.saturating_add(self.target()).as_secs_f64()
+                / rtt.as_secs_f64().max(1e-6);
+            self.window =
+                u32::try_from(crate::udp::f64_trunc_u64(scaled.clamp(window / 4.0, window)))
+                    .unwrap_or(u32::MAX)
+                    .max(MIN_WINDOW);
             self.stuck(rtt);
         }
         self.recent.clear();
@@ -342,8 +346,8 @@ impl DelayWindow {
     fn stuck(&mut self, rtt: Duration) {
         let (rounds, least) = self.stuck;
         let least = least.map_or(rtt, |least| least.min(rtt));
-        if rounds + 1 < REBASE_ROUNDS {
-            self.stuck = (rounds + 1, Some(least));
+        if rounds.saturating_add(1) < REBASE_ROUNDS {
+            self.stuck = (rounds.saturating_add(1), Some(least));
             return;
         }
         self.stuck = (0, None);
@@ -407,27 +411,34 @@ impl DelayWindow {
             return;
         }
         let window = f64::from(self.window);
-        let next = if self.slow_start && queueing < self.target() / 2 {
+        let next = if self.slow_start
+            && queueing < self.target().checked_div(2).unwrap_or(Duration::ZERO)
+        {
             // The window the path holds at the rate the round's ACKs came
             // back at (none measured: no cap).
             let holds = if self.round_rate > 0.0 {
-                self.round_rate * (base + self.target()).as_secs_f64()
+                self.round_rate * base.saturating_add(self.target()).as_secs_f64()
             } else {
                 f64::INFINITY
             };
             (window * 2.0).min(holds.max(window * SLOW_START_MIN_GROWTH))
         } else {
             self.slow_start = false;
-            let scaled =
-                window * (base + self.target()).as_secs_f64() / rtt.as_secs_f64().max(1e-6);
+            let scaled = window * base.saturating_add(self.target()).as_secs_f64()
+                / rtt.as_secs_f64().max(1e-6);
             scaled.clamp(window / 2.0, window * 2.0)
         };
-        self.window = (next as u32).max(MIN_WINDOW);
+        self.window =
+            u32::try_from(crate::udp::f64_trunc_u64(next)).unwrap_or(u32::MAX).max(MIN_WINDOW);
         // At the floor the window cannot shrink for a queue any further, and a round's first
         // segment meets no queue of this connection's four: half the target says as much
         // there. (An excess of exactly the floor's target, half the base, would otherwise
         // hover at the limit and never count six rounds in a row.)
-        let limit = if self.window == MIN_WINDOW { self.target() / 2 } else { self.target() };
+        let limit = if self.window == MIN_WINDOW {
+            self.target().checked_div(2).unwrap_or(Duration::ZERO)
+        } else {
+            self.target()
+        };
         if queueing > limit {
             self.stuck(rtt);
         } else {

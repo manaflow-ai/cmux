@@ -471,7 +471,7 @@ const HANDSHAKE_SAMPLE_MAX: Duration = Duration::from_secs(5);
 /// The session index at bytes 4..8 of a WireGuard message: the sender's
 /// own in a response, the receiver's in a data message.
 fn wg_index(message: &[u8]) -> Option<u32> {
-    message.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    message.get(4..8).and_then(|b| <[u8; 4]>::try_from(b).ok()).map(u32::from_le_bytes)
 }
 
 /// The peer's first data on a session this side answered: the handshake's
@@ -825,7 +825,7 @@ impl Driver {
                     let cookie = kind == DatagramClass::WireGuardCookieReply;
                     if kind == DatagramClass::WireGuardResponse {
                         self.wait_for_handshake_until
-                            .get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+                            .get_or_insert_with(|| crate::udp::after_now(Duration::from_secs(5)));
                     }
                     if !cookie {
                         self.underlay.authenticated(origin);

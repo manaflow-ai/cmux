@@ -70,7 +70,7 @@ impl LocalView {
     /// Read the interfaces again once [`LOCAL_REFRESH`] has passed. True
     /// when the table changed, so held paths' media must be read again.
     fn refresh(&mut self, now: Instant) -> bool {
-        if now < self.read_at + LOCAL_REFRESH {
+        if self.read_at.checked_add(LOCAL_REFRESH).is_some_and(|until| now < until) {
             return false;
         }
         let before = std::mem::take(&mut self.networks);
@@ -258,7 +258,7 @@ impl MeshDriver {
                 command = self.commands.recv() => Event::Command(command),
                 () = wake.notified() => Event::Wake,
                 () = sleep_until(next_tick) => Event::Wake,
-                () = sleep_until(stack_deadline.map(|delay| Instant::now() + delay)) => Event::Wake,
+                () = sleep_until(stack_deadline.and_then(|delay| Instant::now().checked_add(delay))) => Event::Wake,
                 () = sleep_until(self.closing) => Event::Wake,
             };
             if let Some(trace) = &mut self.trace {

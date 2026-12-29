@@ -87,7 +87,7 @@ impl TcpStack {
         while index < self.conns.len() {
             let Some(conn) = self.conns.get(index) else { break };
             if !doomed(conn) {
-                index += 1;
+                index = index.saturating_add(1);
                 continue;
             }
             let conn = self.conns.swap_remove(index);
@@ -116,8 +116,8 @@ impl TcpStack {
             let accept = listener.accept.clone();
             let handles = std::mem::take(&mut listener.handles);
             let mut still_listening = Vec::with_capacity(handles.len());
-            let mut listen_count = 0;
-            let mut half_open = 0;
+            let mut listen_count = 0usize;
+            let mut half_open = 0usize;
             for handle in handles {
                 let (state, flow, early) = {
                     let socket = self.sockets.get::<tcp::Socket>(handle);
@@ -140,15 +140,15 @@ impl TcpStack {
                     tcp::State::SynReceived if early => {
                         // Still half-open until the last ACK: no spare
                         // Listen socket beside it (see the refill below).
-                        half_open += 1;
+                        half_open = half_open.saturating_add(1);
                         self.accept_now(handle, flow, &accept);
                     }
                     tcp::State::Listen => {
-                        listen_count += 1;
+                        listen_count = listen_count.saturating_add(1);
                         still_listening.push(handle);
                     }
                     tcp::State::SynReceived => {
-                        half_open += 1;
+                        half_open = half_open.saturating_add(1);
                         still_listening.push(handle);
                     }
                     // The handshake fell apart (peer reset, timeout): drop it.
@@ -161,15 +161,16 @@ impl TcpStack {
                 }
             }
             // A half-open handed over early, for this port, still counts.
-            half_open += self
-                .conns
-                .iter()
-                .filter(|conn| {
-                    let socket = self.sockets.get::<tcp::Socket>(conn.handle);
-                    socket.state() == tcp::State::SynReceived
-                        && socket.local_endpoint().is_some_and(|local| local.port == port)
-                })
-                .count();
+            half_open = half_open.saturating_add(
+                self.conns
+                    .iter()
+                    .filter(|conn| {
+                        let socket = self.sockets.get::<tcp::Socket>(conn.handle);
+                        socket.state() == tcp::State::SynReceived
+                            && socket.local_endpoint().is_some_and(|local| local.port == port)
+                    })
+                    .count(),
+            );
             // Refill only while no handshake is in flight. A new Listen socket
             // added beside a live half-open can be assigned a lower socket slot
             // (freed by a closed connection), and smoltcp would then route a
@@ -180,7 +181,7 @@ impl TcpStack {
                     match self.listening_socket(port) {
                         Ok(handle) => {
                             still_listening.push(handle);
-                            listen_count += 1;
+                            listen_count = listen_count.saturating_add(1);
                         }
                         Err(_) => break,
                     }
@@ -189,7 +190,7 @@ impl TcpStack {
             if let Some(listener) = self.listeners.get_mut(index) {
                 listener.handles = still_listening;
             }
-            index += 1;
+            index = index.saturating_add(1);
         }
     }
 
@@ -278,7 +279,7 @@ impl TcpStack {
                     // and no EOF to detect (`may_recv` is false before
                     // Established).
                     conn.pending_stream = Some((handoff, stream));
-                    index += 1;
+                    index = index.saturating_add(1);
                     continue;
                 }
             }
@@ -414,7 +415,7 @@ impl TcpStack {
             // A closed connection stays until its owner has taken every
             // byte it received (a slow reader and a full stream channel).
             if conn.inbound.is_some() && !conn.drained.is_empty() {
-                index += 1;
+                index = index.saturating_add(1);
                 continue;
             }
             if !socket.is_open() && conn.pending_stream.is_none() {
@@ -423,7 +424,7 @@ impl TcpStack {
                 self.conns.swap_remove(index);
                 continue;
             }
-            index += 1;
+            index = index.saturating_add(1);
         }
         progressed
     }

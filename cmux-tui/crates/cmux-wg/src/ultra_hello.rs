@@ -125,9 +125,7 @@ impl Hello {
         let (kind, a, b) = self.mode.wire();
         if self.legacy {
             let flags = if self.echo.is_some() { HEARD } else { 0 };
-            let mut bytes = MAGIC.to_vec();
-            bytes.extend_from_slice(&[VERSION_1, flags, kind, a, b]);
-            return bytes;
+            return vec![MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3], VERSION_1, flags, kind, a, b];
         }
         let mut bytes = [0u8; LEN];
         bytes[..4].copy_from_slice(&MAGIC);
@@ -215,7 +213,8 @@ fn fresh_number() -> u64 {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
-        bytes = (nanos as u64).to_be_bytes();
+        let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = nanos.to_le_bytes();
+        bytes = [b7, b6, b5, b4, b3, b2, b1, b0];
     }
     u64::from_be_bytes(bytes)
 }
@@ -443,8 +442,8 @@ impl Negotiation {
         if self.acknowledged || self.sent >= TRIES {
             return;
         }
-        self.next = BACKOFF.get(self.sent).map(|wait| now + *wait);
-        self.sent += 1;
+        self.next = BACKOFF.get(self.sent).and_then(|wait| now.checked_add(*wait));
+        self.sent = self.sent.saturating_add(1);
     }
 
     /// When the driver must wake for the next hello.

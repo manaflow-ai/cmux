@@ -202,220 +202,12 @@ pub fn is_parity(datagram: &[u8]) -> bool {
 }
 
 /// The congestion control [`CC_ENV`] asks for; BBR when unset or unknown.
-pub(crate) fn congestion_from_env() -> smoltcp::socket::tcp::CongestionControl {
-    if crate::testing::CUBIC_PINNED.get() {
-        return smoltcp::socket::tcp::CongestionControl::Cubic;
-    }
-    congestion_from(std::env::var(CC_ENV).ok().as_deref())
-}
-
-pub(crate) fn congestion_from(value: Option<&str>) -> smoltcp::socket::tcp::CongestionControl {
-    use smoltcp::socket::tcp::CongestionControl;
-    match value.map(|value| value.trim().to_ascii_lowercase()).as_deref() {
-        Some("none") => CongestionControl::None,
-        Some("cubic") => CongestionControl::Cubic,
-        _ => CongestionControl::Bbr,
-    }
-}
-
-/// How much repair data a tunnel sends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UltraMode {
-    #[default]
-    Off,
-    /// Every datagram `copies` times.
-    Duplicate { copies: u8 },
-    /// Up to `parity` XOR parities per group of up to `group` data datagrams.
-    Fec { group: u8, parity: u8 },
-    /// Up to `parity` Reed-Solomon parities per group of up to `group` data
-    /// datagrams: any `parity` losses in a full group are rebuilt.
-    Rs { group: u8, parity: u8 },
-}
-
-impl UltraMode {
-    /// `off`, `dup`, `dupN`, `fec`, `fec:K:M`, `rs` or `rs:K:M`; `None` for
-    /// anything else.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim().to_ascii_lowercase();
-        match text.as_str() {
-            "" | "off" | "0" | "false" => return Some(Self::Off),
-            "dup" => return Some(Self::Duplicate { copies: 2 }),
-            "fec" => return Some(Self::Fec { group: 8, parity: 2 }),
-            "rs" => return Some(Self::Rs { group: 4, parity: 4 }),
-            _ => {}
-        }
-        if let Some(copies) = text.strip_prefix("dup") {
-            let copies: u8 = copies.trim_start_matches(':').parse().ok()?;
-            return (2..=MAX_COPIES).contains(&copies).then_some(Self::Duplicate { copies });
-        }
-        let (rs, rest) = match text.strip_prefix("rs:") {
-            Some(rest) => (true, rest),
-            None => (false, text.strip_prefix("fec:")?),
-        };
-        let (group, parity) = rest.split_once(':')?;
-        let (group, parity): (u8, u8) = (group.parse().ok()?, parity.parse().ok()?);
-        if rs { Self::rs(group, parity) } else { Self::fec(group, parity) }
-    }
-
-    /// This mode within the limits [`UltraMode::parse`] accepts: a value
-    /// built in code with out-of-range fields becomes the nearest valid mode,
-    /// or off.
-    fn normalized(self) -> Self {
-        match self {
-            Self::Off => Self::Off,
-            Self::Duplicate { copies } if copies < 2 => Self::Off,
-            Self::Duplicate { copies } => Self::Duplicate { copies: copies.min(MAX_COPIES) },
-            Self::Fec { group, parity } => Self::fec(group, parity).unwrap_or(Self::Off),
-            Self::Rs { group, parity } => Self::rs(group, parity).unwrap_or(Self::Off),
-        }
-    }
-
-    /// Reed-Solomon parity may outnumber a group's members (a lone datagram
-    /// with two parities survives any two of the three being lost).
-    fn rs(group: u8, parity: u8) -> Option<Self> {
-        ((1..=MAX_GROUP).contains(&group) && (1..=MAX_PARITY).contains(&parity))
-            .then_some(Self::Rs { group, parity })
-    }
-
-    fn fec(group: u8, parity: u8) -> Option<Self> {
-        ((1..=MAX_GROUP).contains(&group) && (1..=MAX_PARITY.min(group)).contains(&parity))
-            .then_some(Self::Fec { group, parity })
-    }
-
-    /// The mode an app's "ultra mode" setting turns on: Reed-Solomon `rs:4:4`,
-    /// which holds the lossless latency up to 10 % random loss on the desktop
-    /// bench at about 2.4-2.9x the bytes (#38861).
-    pub const SETTING: Self = Self::Rs { group: 4, parity: 4 };
-
-    /// The mode a tunnel starts with: [`ENV`] when it is set and not empty
-    /// (so `CMUX_WG_ULTRA=off` turns a setting's mode off for one run), else
-    /// the app's `setting`, else off. An unreadable [`ENV`] is reported and
-    /// the setting applies.
-    pub fn resolve(setting: Option<Self>) -> Self {
-        Self::resolve_with(std::env::var(ENV).ok().as_deref(), setting)
-    }
-
-    /// [`UltraMode::resolve`] with [`ENV`]'s value given.
-    fn resolve_with(env: Option<&str>, setting: Option<Self>) -> Self {
-        let fallback = setting.unwrap_or(Self::Off);
-        match env.map(str::trim).filter(|text| !text.is_empty()) {
-            None => fallback,
-            Some(text) => Self::parse(text).unwrap_or_else(|| {
-                eprintln!(
-                    "{ENV}={text:?} is not off, dup, dupN, fec, fec:K:M, rs or rs:K:M; using {fallback:?}"
-                );
-                fallback
-            }),
-        }
-    }
-
-    /// The mode in [`ENV`], or off when it is unset or unreadable.
-    pub fn from_env() -> Self {
-        match std::env::var(ENV) {
-            Ok(text) => Self::parse(&text).unwrap_or_else(|| {
-                eprintln!(
-                    "{ENV}={text:?} is not off, dup, dupN, fec, fec:K:M, rs or rs:K:M; ultra mode is off"
-                );
-                Self::Off
-            }),
-            Err(_) => Self::Off,
-        }
-    }
-
-    /// Datagrams sent per data datagram: for FEC with full groups (bytes can
-    /// run higher, at most 2x), and in every case for duplication.
-    pub fn overhead_under_load(self) -> f64 {
-        match self {
-            Self::Off => 1.0,
-            Self::Duplicate { copies } => f64::from(copies),
-            Self::Fec { group, parity } | Self::Rs { group, parity } => {
-                f64::from(group + parity) / f64::from(group)
-            }
-        }
-    }
-
-    /// The mode a side started with `own` sends in once the peer says it
-    /// started with `peer`: the one that sends more repair data (ties go to
-    /// the stronger code: Reed-Solomon, then XOR, then copies), so both sides
-    /// land on the same mode. A peer's mode costing more than
-    /// [`MAX_AGREED_OVERHEAD`] times the datagrams is not taken up (this
-    /// side keeps `own`). Reed-Solomon parity is as long as a group's longest
-    /// datagram, so the datagram count alone would let bytes run higher when
-    /// sizes differ; a side sending in a mode it took up from the peer also
-    /// caps each group's repair bytes, so an authenticated peer can ask this
-    /// side for up to 4x the bytes, no more.
-    pub fn agree(own: Self, peer: Self) -> Self {
-        let (own, peer) = (own.normalized(), peer.normalized());
-        let costly = peer.overhead_under_load() > f64::from(MAX_AGREED_OVERHEAD);
-        if costly || own.strength_cmp(peer).is_ge() { own } else { peer }
-    }
-
-    /// A total order on modes: bytes sent, then the code, then its numbers.
-    fn strength_cmp(self, other: Self) -> std::cmp::Ordering {
-        let key = |mode: Self| {
-            let (kind, a, b) = mode.wire();
-            let rank = match mode {
-                Self::Off => 0,
-                Self::Duplicate { .. } => 1,
-                Self::Fec { .. } => 2,
-                Self::Rs { .. } => 3,
-            };
-            (mode.overhead_under_load(), rank, kind, b, a)
-        };
-        let ((left, l1, l2, l3, l4), (right, r1, r2, r3, r4)) = (key(self), key(other));
-        left.total_cmp(&right).then((l1, l2, l3, l4).cmp(&(r1, r2, r3, r4)))
-    }
-
-    /// The mode as the hello carries it: a kind byte and two numbers.
-    pub(crate) fn wire(self) -> (u8, u8, u8) {
-        match self {
-            Self::Off => (0, 0, 0),
-            Self::Duplicate { copies } => (1, copies, 0),
-            Self::Fec { group, parity } => (2, group, parity),
-            Self::Rs { group, parity } => (3, group, parity),
-        }
-    }
-
-    /// The mode a hello carries, within limits; off for a kind this side does
-    /// not know.
-    pub(crate) fn from_wire(kind: u8, a: u8, b: u8) -> Self {
-        let mode = match kind {
-            1 => Self::Duplicate { copies: a },
-            2 => Self::Fec { group: a, parity: b },
-            3 => Self::Rs { group: a, parity: b },
-            _ => Self::Off,
-        };
-        mode.normalized()
-    }
-
-    /// The mode a bulk group closes in: the same code and group, at most
-    /// [`bulk_parity`] parities. Copies are not cut: duplicating bulk is a
-    /// mode someone chose by hand.
-    fn for_bulk(self) -> Self {
-        let cut = |parity: u8| parity.min(bulk_parity());
-        match self {
-            Self::Fec { group, parity } => Self::Fec { group, parity: cut(parity) },
-            Self::Rs { group, parity } => Self::Rs { group, parity: cut(parity) },
-            other => other,
-        }
-    }
-
-    /// Parities for a group of `members`: in proportion to `parity / group`,
-    /// at least one, so a small group pays no more than a full one would.
-    fn parities_for(group: u8, parity: u8, members: usize) -> usize {
-        let wanted = (members * usize::from(parity)).div_ceil(usize::from(group).max(1));
-        wanted.clamp(1, usize::from(parity).min(members.max(1)))
-    }
-
-    /// Reed-Solomon parities for a group of `members`: in proportion like
-    /// [`Self::parities_for`], not capped at the member count, and at least
-    /// two (when `parity` allows), so a pass's lone datagram survives any two
-    /// of its three datagrams being lost.
-    fn rs_parities_for(group: u8, parity: u8, members: usize) -> usize {
-        let wanted = (members * usize::from(parity)).div_ceil(usize::from(group).max(1));
-        wanted.clamp(usize::from(parity).clamp(1, 2), usize::from(parity).max(1))
-    }
-}
+#[path = "ultra_mode.rs"]
+mod mode;
+pub use mode::UltraMode;
+#[cfg(test)]
+use mode::congestion_from;
+pub(crate) use mode::congestion_from_env;
 
 /// What ultra mode did, for benches and diagnostics.
 #[derive(Debug, Default)]
@@ -633,10 +425,10 @@ impl UltraUnderlay {
     fn fold_loss(&mut self) {
         let sample = self.meter.take();
         self.window.add(sample);
-        self.unread.gaps += sample.gaps;
-        self.unread.late += sample.late;
-        self.unread.lost += sample.lost;
-        self.unread.received += sample.received;
+        self.unread.gaps = self.unread.gaps.saturating_add(sample.gaps);
+        self.unread.late = self.unread.late.saturating_add(sample.late);
+        self.unread.lost = self.unread.lost.saturating_add(sample.lost);
+        self.unread.received = self.unread.received.saturating_add(sample.received);
     }
 
     /// Whether a datagram of this class gets copies or parity: input at any
@@ -703,9 +495,12 @@ impl UltraUnderlay {
                 for _ in 1..copies {
                     self.forward(datagram, priority);
                 }
-                let extra = u64::from(copies - 1);
+                let extra = u64::from(copies.saturating_sub(1));
                 UltraCounters::add(&self.counters.copies_sent, extra);
-                UltraCounters::add(&self.counters.overhead_bytes, extra * datagram.len() as u64);
+                UltraCounters::add(
+                    &self.counters.overhead_bytes,
+                    extra.saturating_mul(datagram.len() as u64),
+                );
             }
             UltraMode::Fec { group, .. } | UltraMode::Rs { group, .. } => match data_id(datagram) {
                 Some((index, counter)) => {
@@ -776,13 +571,26 @@ impl UltraUnderlay {
     /// A group that closes at the end of a pass with nothing held by the pacer is not one of
     /// those and is not charged ([`Self::close_group_at`]).
     fn bulk_parities(&mut self, group: &Group, k: u8, m: u8) -> usize {
-        let parity = (PARITY_HEADER + group.ciphertexts.iter().map(Vec::len).max().unwrap_or(0))
-            .max(1) as i64;
+        let parity = i64::try_from(
+            PARITY_HEADER
+                .saturating_add(group.ciphertexts.iter().map(Vec::len).max().unwrap_or(0))
+                .max(1),
+        )
+        .unwrap_or(i64::MAX);
         let earned: usize =
-            group.ciphertexts.iter().map(|member| PARITY_HEADER + member.len()).sum();
-        self.bulk_credit += (earned * usize::from(m) / usize::from(k).max(1)) as i64;
-        let most = usize::try_from(self.bulk_credit / parity).unwrap_or(0).min(usize::from(m));
-        self.bulk_credit = (self.bulk_credit - most as i64 * parity).min(2 * parity);
+            group.ciphertexts.iter().map(|member| PARITY_HEADER.saturating_add(member.len())).sum();
+        let add = i64::try_from(
+            earned.saturating_mul(usize::from(m)).checked_div(usize::from(k).max(1)).unwrap_or(0),
+        )
+        .unwrap_or(i64::MAX);
+        self.bulk_credit = self.bulk_credit.saturating_add(add);
+        let most = usize::try_from(self.bulk_credit.checked_div(parity).unwrap_or(0))
+            .unwrap_or(0)
+            .min(usize::from(m));
+        self.bulk_credit = self
+            .bulk_credit
+            .saturating_sub(i64::try_from(most).unwrap_or(0).saturating_mul(parity))
+            .min(parity.saturating_mul(2));
         most
     }
 
@@ -941,7 +749,7 @@ impl UltraUnderlay {
         }
         let outcome = {
             let mut parsed: Vec<Parity<'_>> =
-                Vec::with_capacity(siblings.len() + usize::from(new.is_some()));
+                Vec::with_capacity(siblings.len().saturating_add(usize::from(new.is_some())));
             for (datagram, _) in &siblings {
                 if let Some(parity) = parse_parity(datagram) {
                     parsed.push(parity);
@@ -1014,7 +822,10 @@ impl UltraUnderlay {
                     || self.received.first(&parity).is_some_and(|first| {
                         let offset = counter.wrapping_sub(first);
                         offset < parity.members as u64
-                            && offset as usize % parity.parities == parity.j
+                            && usize::try_from(offset)
+                                .ok()
+                                .and_then(|o| o.checked_rem(parity.parities))
+                                == Some(parity.j)
                     }));
             if !covers {
                 return true;
@@ -1093,7 +904,7 @@ impl Underlay for UltraUnderlay {
         // Whatever the tunnel received last was authenticated by now, or not.
         self.staged = None;
         self.staged_rebuilt = false;
-        let mut parities = 0;
+        let mut parities = 0usize;
         loop {
             if let Some((datagram, origin)) = self.rebuilt.pop_front() {
                 if let Some(slot) = buffer.get_mut(..datagram.len()) {
@@ -1117,7 +928,7 @@ impl Underlay for UltraUnderlay {
                 if crate::testing::tapping() {
                     self.tapped_parity.push(received.len);
                 }
-                parities += 1;
+                parities = parities.saturating_add(1);
                 if parities >= PARITY_PER_POLL {
                     cx.waker().wake_by_ref();
                     return Poll::Pending;
@@ -1142,7 +953,8 @@ impl Underlay for UltraUnderlay {
         // its group (often of one) must already be kept to be rebuilt. Bulk
         // datagrams are not copied until parity shows the peer sends it.
         if let Some((index, counter)) = staged
-            && (self.decoding || WG_DATA_HEADER + self.staged_bytes.len() <= FLOOR_MAX_DATAGRAM)
+            && (self.decoding
+                || WG_DATA_HEADER.saturating_add(self.staged_bytes.len()) <= FLOOR_MAX_DATAGRAM)
         {
             let ciphertext = std::mem::take(&mut self.staged_bytes);
             self.on_data(index, counter, &ciphertext);
