@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52607588470",
+  "recorded_at": "2026-12-29T20:43:34Z",
+  "reason": "cmux-tui 02003678d5d4 changes the image's cmux-tui (pinned 9d21895dcf84)",
+  "dry_run": false,
+  "cmux_tui": "02003678d5d402d40939d9f195c0a7a9d99fa112",
+  "fixes": [
+    {
+      "sha": "02003678d5d402d40939d9f195c0a7a9d99fa112",
+      "mergedAt": "2026-12-29T09:51:28-08:00",
+      "subject": "perf(cmux-relay): zero-copy mux & binary forwarding, stack ticket decode, and panic-ratchet to 0 (#91319)"
+    },
+    {
+      "sha": "747753c7610523d8dcfdc25809daec5ac67028a4",
+      "mergedAt": "2026-12-29T17:29:15Z",
+      "subject": "perf(rust): optimize hot paths in chatmux-relay, cmux-bookmarks-ops, and cmux-error-journal (Wave 57A) (#91310)"
+    },
+    {
+      "sha": "e87f84b41dd62fa118e204943c4e89e17c4645dd",
+      "mergedAt": "2026-12-29T17:25:09Z",
+      "subject": "perf(cmux-hub-host): 8-byte XOR WebSocket framing, LUT base64/hex, zero-alloc HTTP headers, reusable helper buffers, and 33->0 panic-ratchet (PR #1x) (#91307)"
+    },
+    {
+      "sha": "daddeb7167c6e09b6a75856d9bed1873e1db3d72",
+      "mergedAt": "2026-12-29T17:18:28Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc LFS/gitlink scans, 1-call snapshot rev-parse, streaming LFS stage, and stack hex LUTs (Wave 151) (#91290)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T20:43:34Z",
+    "snapshot_id": "sh-b6a1124aff714b7cb29bb3d991d50d26",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52607588470): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cf8325f930d6c1cd1a1d28743121b10235fe37e9",
+    "image": "cloud-native-auto-02003678-52607588470-1",
+    "revision": "ci-52607588470-1",
+    "at": "2026-12-29T20:43:34Z"
+  },
+  "rolled_back": false
+}
