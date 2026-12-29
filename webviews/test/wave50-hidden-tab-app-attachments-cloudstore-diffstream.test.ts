@@ -92,7 +92,7 @@ function setupDom(initialHidden = false) {
   };
 }
 
-function makeFileDragEvent(win: Window, type: string): DragEvent {
+function makeFileDragEvent(win: Window & typeof globalThis, type: string): DragEvent {
   const event = new win.Event(type, { bubbles: true, cancelable: true }) as DragEvent;
   Object.defineProperty(event, "dataTransfer", {
     value: { types: ["Files"], files: [] },
@@ -126,13 +126,13 @@ describe("Wave 50: hidden-tab guards in attachments, cloud/store, and diff-strea
     cleanups.push(uninstall);
 
     // Dragenter while hidden must not activate the overlay or start a stale-drag interval.
-    env.doc.dispatchEvent(makeFileDragEvent(env.win as unknown as Window, "dragenter"));
+    env.doc.dispatchEvent(makeFileDragEvent(env.win as unknown as Window & typeof globalThis, "dragenter"));
     expect(states).toEqual([]);
     expect(intervalCount).toBe(0);
 
     // Dragenter while visible starts the interval; hiding resets immediately via visibilitychange.
     env.setHidden(false);
-    env.doc.dispatchEvent(makeFileDragEvent(env.win as unknown as Window, "dragenter"));
+    env.doc.dispatchEvent(makeFileDragEvent(env.win as unknown as Window & typeof globalThis, "dragenter"));
     expect(states).toEqual([true]);
     expect(intervalCount).toBe(1);
     expect(clearedCount).toBe(0);
