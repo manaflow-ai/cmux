@@ -51,8 +51,12 @@ export function artifactVersionsForSession(
   // Paged or reconnecting transcripts may temporarily contain only some of the original
   // revisions. Keep the pinned snapshot until every captured revision has reappeared.
   if (snapshot) {
-    const liveCodes = new Set(liveVersions?.map((version) => version.code) ?? []);
-    if (snapshot.some((version) => !liveCodes.has(version.code))) return snapshot;
+    if (!liveVersions || liveVersions.length === 0) return snapshot;
+    const liveCodes = new Set<string>();
+    for (let i = 0; i < liveVersions.length; i += 1) liveCodes.add(liveVersions[i]!.code);
+    for (let i = 0; i < snapshot.length; i += 1) {
+      if (!liveCodes.has(snapshot[i]!.code)) return snapshot;
+    }
   }
   return liveVersions ?? snapshot;
 }

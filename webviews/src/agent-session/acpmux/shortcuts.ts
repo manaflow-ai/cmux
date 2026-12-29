@@ -34,9 +34,13 @@ export type ShortcutLabels = Readonly<Record<string, string>>;
 /// The host's payload as labels, keeping only non-empty string keycaps.
 export function readShortcuts(value: unknown): ShortcutLabels {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""),
-  );
+  const record = value as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(record)) {
+    const label = record[key];
+    if (typeof label === "string" && label !== "") out[key] = label;
+  }
+  return out;
 }
 
 /// A tooltip naming its shortcut, "New chat (⇧⌘I)", or the plain label without one.

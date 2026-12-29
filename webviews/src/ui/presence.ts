@@ -9,6 +9,7 @@
 // reverses from where it is, as the transitions are interruptible. Motion off removes it at once;
 // Reduce Motion keeps a fade with no travel.
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The edge a surface enters from and leaves toward. */
 export type EnterEdge = "right" | "left" | "top" | "bottom";
@@ -115,16 +116,61 @@ export function usePresence(
       setPhase("hidden");
       return;
     }
-    const done = () => setPhase((current) => (current === "leaving" ? "hidden" : current));
+    const doc = node.ownerDocument;
+    const start = Date.now();
+    const waitMs = ms + 50;
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      unsubscribe();
+      setPhase((current) => (current === "leaving" ? "hidden" : current));
+    };
     const ended = (event: TransitionEvent) => {
       if (event.target === node) done();
     };
+    const arm = (now = Date.now()) => {
+      if (finished || timer !== undefined || isPageHidden(doc)) return;
+      const remaining = Math.max(0, waitMs - Math.max(0, now - start));
+      if (remaining === 0) {
+        done();
+        return;
+      }
+      // timeout: unmount leaving element if transitionend never arrives (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!finished && !isPageHidden(doc)) done();
+      }, remaining);
+    };
     node.addEventListener("transitionend", ended);
     // A transition that never ends (the element's style changed under it) still unmounts.
-    const timer = setTimeout(done, ms + 50);
+    arm(start);
+    if (!finished) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      }, doc);
+    }
     return () => {
+      finished = true;
+      unsubscribe();
       node.removeEventListener("transitionend", ended);
-      clearTimeout(timer);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     };
   }, [phase]);
 

@@ -4,9 +4,14 @@ import type { Subagent } from "./subagentFold";
 /// when that one is in the section too, with how deep it then sits. An agent whose parent is in
 /// another section, or unknown, stays at the top level.
 export function nestAgents(agents: readonly Subagent[]): { agent: Subagent; depth: number }[] {
-  const ids = new Set(agents.map((agent) => agent.id));
+  const len = agents.length;
+  if (len === 0) return [];
+  if (len === 1) return [{ agent: agents[0]!, depth: 0 }];
+  const ids = new Set<string>();
+  for (let i = 0; i < len; i += 1) ids.add(agents[i]!.id);
   const under = new Map<string | null, Subagent[]>();
-  for (const agent of agents) {
+  for (let i = 0; i < len; i += 1) {
+    const agent = agents[i]!;
     const parent = agent.parent !== null && ids.has(agent.parent) ? agent.parent : null;
     const siblings = under.get(parent);
     if (siblings) siblings.push(agent);
@@ -15,7 +20,10 @@ export function nestAgents(agents: readonly Subagent[]): { agent: Subagent; dept
   const rows: { agent: Subagent; depth: number }[] = [];
   const placed = new Set<string>();
   const visit = (parent: string | null, depth: number) => {
-    for (const agent of under.get(parent) ?? []) {
+    const children = under.get(parent);
+    if (!children) return;
+    for (let i = 0; i < children.length; i += 1) {
+      const agent = children[i]!;
       if (placed.has(agent.id)) continue;
       placed.add(agent.id);
       rows.push({ agent, depth });
@@ -24,6 +32,11 @@ export function nestAgents(agents: readonly Subagent[]): { agent: Subagent; dept
   };
   visit(null, 0);
   // A parent loop never reaches the top level: list those agents flat rather than drop them.
-  for (const agent of agents) if (!placed.has(agent.id)) rows.push({ agent, depth: 0 });
+  if (placed.size < len) {
+    for (let i = 0; i < len; i += 1) {
+      const agent = agents[i]!;
+      if (!placed.has(agent.id)) rows.push({ agent, depth: 0 });
+    }
+  }
   return rows;
 }
