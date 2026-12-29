@@ -3,12 +3,12 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Testing
 
-/// Verifies ``SidebarAvatarView`` draws initial and picture avatars via CoreGraphics ellipse primitives,
+/// Verifies ``SidebarAvatarView`` draws initial and account avatars via CoreGraphics ellipse primitives,
 /// and ``WorkspaceStatusView`` renders plain text lines via its single-allocation fast path.
 @MainActor @Suite struct SidebarAvatarAndStatusFastPathTests {
-    @Test func sidebarAvatarDrawsInitialAndColoredDiscsCleanly() throws {
+    @Test func sidebarAvatarDrawsInitialAndAccountDiscsCleanly() throws {
         let view = SidebarAvatarView(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
-        view.avatar = SidebarAvatar(initial: "L", color: .blue, imageData: nil)
+        view.avatar = SidebarAvatar(name: "Leo")
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         #expect(rep.pixelsWide > 0 && rep.pixelsHigh > 0)
@@ -20,9 +20,9 @@ import Testing
 
     @Test func workspaceStatusViewRendersPlainAndIconLinesWithoutRelayoutChurn() {
         let view = WorkspaceStatusView(frame: NSRect(x: 0, y: 0, width: 220, height: 60))
-        view.configure(SidebarWorkspaceStatus(lines: [
-            .progressLabel("Building 42%"),
-            .more(3),
+        view.configure(SidebarWorkspaceStatus(entries: [
+            .init(key: "plain", text: "Building 42%", icon: nil),
+            .init(key: "more", text: "Ready", icon: nil),
         ]), reservesBar: false)
         view.updateLayer()
         view.layout()
