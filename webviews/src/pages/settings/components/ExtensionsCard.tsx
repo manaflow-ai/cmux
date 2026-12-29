@@ -50,10 +50,15 @@ export function ExtensionsCard() {
   }, [store]);
   // A DEV-only setting (`x-cmux-devOnly`, a prototype's switch) shows only in DEV builds.
   const devBuild = useDevBuild();
-  const shown = apps?.flatMap((app) => {
-    const settings = devBuild ? app.settings : app.settings.filter((setting) => !setting.devOnly);
-    return settings.length === 0 ? [] : [{ ...app, settings }];
-  });
+  let shown: typeof apps | undefined;
+  if (apps) {
+    shown = [];
+    for (let i = 0; i < apps.length; i += 1) {
+      const app = apps[i]!;
+      const settings = devBuild ? app.settings : app.settings.filter((setting) => !setting.devOnly);
+      if (settings.length > 0) shown.push(settings === app.settings ? app : { ...app, settings });
+    }
+  }
 
   if (apps === null && !unavailable && !error) return null;
   if (unavailable || error || !shown || shown.length === 0) {

@@ -235,11 +235,13 @@ final class MacScreenButton: NSButton, MacScreenInked {
 @MainActor
 final class MacScreenMenuButton: NSButton, MacScreenInked {
     var ink: KeyPath<MacScreenColors, NSColor> {
-        didSet { refresh() }
+        didSet { if ink != oldValue { refresh() } }
     }
     var makeMenu: () -> NSMenu = { NSMenu() }
     private var label: String?
     private var colors = MacScreenColors()
+    private(set) var cachedSymbolPointSize: CGFloat?
+    private(set) var cachedTitleKey: (label: String?, font: NSFont, color: NSColor)?
 
     init(symbol: String, title: String? = nil, accessibilityTitle: String?, ink: KeyPath<MacScreenColors, NSColor> = \.secondary, id: String) {
         self.ink = ink
@@ -289,14 +291,25 @@ final class MacScreenMenuButton: NSButton, MacScreenInked {
 
     private func refresh() {
         let color = colors[keyPath: ink]
-        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: MacScreenType.body.pointSize, weight: .regular)
-        contentTintColor = color
-        if let label {
-            attributedTitle = NSAttributedString(string: label, attributes: [.foregroundColor: color, .font: MacScreenType.body])
-        } else {
-            title = ""
+        let bodyFont = MacScreenType.body
+        let pointSize = bodyFont.pointSize
+        let symbolChanged = cachedSymbolPointSize != pointSize
+        if symbolChanged {
+            cachedSymbolPointSize = pointSize
+            symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
         }
-        invalidateIntrinsicContentSize()
+        if contentTintColor != color { contentTintColor = color }
+        let titleChanged = cachedTitleKey?.label != label || cachedTitleKey?.font != bodyFont || cachedTitleKey?.color != color
+        let sizeChanged = symbolChanged || cachedTitleKey?.label != label || cachedTitleKey?.font != bodyFont
+        if titleChanged {
+            cachedTitleKey = (label, bodyFont, color)
+            if let label {
+                attributedTitle = NSAttributedString(string: label, attributes: [.foregroundColor: color, .font: bodyFont])
+            } else if !title.isEmpty {
+                title = ""
+            }
+        }
+        if sizeChanged { invalidateIntrinsicContentSize() }
     }
 
     @objc private func open() {

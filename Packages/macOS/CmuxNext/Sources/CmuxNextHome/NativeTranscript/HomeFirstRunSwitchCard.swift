@@ -18,6 +18,8 @@ final class HomeFirstRunSwitchCard: NSView {
     private var scale: CGFloat = 1
     private var primary = NSColor.labelColor
     private var tertiary = NSColor.tertiaryLabelColor
+    private(set) var cachedHideTitleKey: (title: String, font: NSFont, color: NSColor)?
+    private(set) var cachedSettingsTitleKey: (title: String, font: NSFont, color: NSColor)?
     /// Hide: the host records it so the card never shows again.
     var onHide: () -> Void = {}
     /// The note's button: the host opens Keyboard Shortcuts settings.
@@ -117,11 +119,19 @@ final class HomeFirstRunSwitchCard: NSView {
             line.label.textColor = primary
             line.keys.textColor = tertiary
         }
-        for button in [hide, openSettings] {
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                .foregroundColor: button === hide ? tertiary : primary, .font: NSFont.systemFont(ofSize: TypeScale.Base.caption * scale),
-            ])
+        let buttonFont = NSFont.systemFont(ofSize: TypeScale.Base.caption * scale)
+        applyStyledTitle(hide, color: tertiary, font: buttonFont, cache: &cachedHideTitleKey)
+        applyStyledTitle(openSettings, color: primary, font: buttonFont, cache: &cachedSettingsTitleKey)
+    }
+
+    private func applyStyledTitle(_ button: NSButton, color: NSColor, font: NSFont,
+                                  cache: inout (title: String, font: NSFont, color: NSColor)?) {
+        let text = button.title
+        if cache?.title == text, cache?.font == font, cache?.color == color, button.attributedTitle.string == text {
+            return
         }
+        cache = (text, font, color)
+        button.attributedTitle = NSAttributedString(string: text, attributes: [.foregroundColor: color, .font: font])
     }
 
     /// The card's height at `width`.

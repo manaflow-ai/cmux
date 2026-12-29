@@ -1,6 +1,6 @@
 import CryptoKit
 import CmuxNextCompat
-import Foundation
+public import Foundation
 
 /// One `cmux.protocol/2` operation named at runtime, for relays that forward a caller's typed
 /// op unchanged (the React pages' bridge: `cmux.history.entries.list` -> `history.entries.list`;
@@ -21,6 +21,25 @@ public struct ResourceRelayClient: Sendable {
         try await connection.resourceRequest({ id in
             ResourceRequestEnvelope(id: id, operation: operation, params: params, idempotencyKey: idempotencyKey, origin: origin)
         }, as: JSONValue.self)
+    }
+
+    /// Sends `operation` with UTF-8 JSON `paramsData` and returns the raw JSON `result` bytes,
+    /// mapping `DaemonError.command` owner codes (`details.extra.code`) through `mapOwnerError`.
+    public static func sendJSON(connection: DaemonConnection?, operation: String, paramsData: Data, idempotencyKey: String?,
+                                mapOwnerError: @Sendable (_ code: String, _ message: String) -> (any Error)? = { _, _ in nil }) async throws -> Data {
+        guard let connection else { throw DaemonError.notConnected }
+        let params = try JSONCoders.decode([String: JSONValue].self, from: paramsData)
+        do {
+            let result = try await ResourceRelayClient(connection: connection).send(operation: operation, params: params, idempotencyKey: idempotencyKey)
+            return try JSONCoders.encode(result)
+        } catch let error as DaemonError {
+            if case .command(_, let message, _, let details, _) = error,
+               let code = details?["extra"]?["code"]?.stringValue,
+               let mapped = mapOwnerError(code, message) {
+                throw mapped
+            }
+            throw error
+        }
     }
 
     /// The daemon capability that accepts the `origin` envelope field and

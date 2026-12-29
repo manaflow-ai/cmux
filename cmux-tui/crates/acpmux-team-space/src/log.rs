@@ -9,7 +9,7 @@
 use crate::record::PersonRecord;
 use crate::store::StoreError;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -38,7 +38,7 @@ enum Line {
 #[derive(Default)]
 struct State {
     records: Vec<PersonRecord>,
-    cursors: BTreeMap<(String, String), u64>,
+    cursors: HashMap<String, HashMap<String, u64>>,
 }
 
 impl State {
@@ -46,10 +46,14 @@ impl State {
         match line {
             Line::Record { record } => self.records.push(record),
             Line::Cursor { person, space, seq, .. } => {
-                let slot = self.cursors.entry((person, space)).or_default();
+                let slot = self.cursors.entry(person).or_default().entry(space).or_default();
                 *slot = (*slot).max(seq);
             }
         }
+    }
+
+    fn cursor(&self, person: &str, space: &str) -> u64 {
+        self.cursors.get(person).and_then(|spaces| spaces.get(space)).copied().unwrap_or(0)
     }
 
     fn records(&self, person: &str, since: u64) -> Vec<PersonRecord> {
@@ -148,12 +152,12 @@ impl RecordLog for JsonlLog {
 
 impl CursorLog for JsonlLog {
     fn cursor(&self, person: &str, space: &str) -> u64 {
-        self.lock().cursors.get(&(person.to_owned(), space.to_owned())).copied().unwrap_or(0)
+        self.lock().cursor(person, space)
     }
 
     fn set_cursor(&self, person: &str, space: &str, seq: u64, at: u64) -> Result<(), StoreError> {
         let mut state = self.lock();
-        if seq <= state.cursors.get(&(person.to_owned(), space.to_owned())).copied().unwrap_or(0) {
+        if seq <= state.cursor(person, space) {
             return Ok(());
         }
         let line = Line::Cursor { person: person.to_owned(), space: space.to_owned(), seq, at };
@@ -192,7 +196,7 @@ impl RecordLog for MemoryLog {
 
 impl CursorLog for MemoryLog {
     fn cursor(&self, person: &str, space: &str) -> u64 {
-        self.lock().cursors.get(&(person.to_owned(), space.to_owned())).copied().unwrap_or(0)
+        self.lock().cursor(person, space)
     }
 
     fn set_cursor(&self, person: &str, space: &str, seq: u64, at: u64) -> Result<(), StoreError> {

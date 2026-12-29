@@ -2,11 +2,11 @@
 //! --transfer-mode=file` does) shows on a viewer that cannot open the path:
 //! the daemon reads the file where the program runs and streams the image
 //! in-band, so the attach stream carries direct data, never the path.
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
-mod support;
+use crate::support;
 use base64::Engine;
 use cmux_tui_core::{AttachFrame, Mux, SurfaceOptions};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use support::DaemonMuxOps;
 
 const PNG_1X1_RED: &str = concat!(
