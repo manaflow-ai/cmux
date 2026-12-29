@@ -93,9 +93,27 @@ protocol MacScreenInked: NSView {
 /// interface size when the surface builds its content.
 @MainActor
 class MacScreenThemedView: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct ResolveKey: Equatable {
+        let tokens: ThemeTokens
+        let drawsLines: Bool
+        let panesPaintBackground: Bool
+        let opaqueOverlayLift: Double
+        let pageOverride: ColorKey?
+    }
+
     private(set) var colors = MacScreenColors()
     /// The colors were painted at least once (a first resolve paints even when they match the defaults).
     private var painted = false
+    private var lastResolveKey: ResolveKey?
+    var onResolveColors: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -115,9 +133,22 @@ class MacScreenThemedView: NSView {
     }
 
     func resolveColors() {
+        let tokens = themeTokens
+        let drawsLines = Borders.drawsLines
+        let pageOverride: ColorKey? = performWithTheme { Palette.surfaceOverride(.internalPage).map(ColorKey.init) }
+        let key = ResolveKey(
+            tokens: tokens,
+            drawsLines: drawsLines,
+            panesPaintBackground: WindowBackdrop.current(tokens).panesPaintBackground,
+            opaqueOverlayLift: ChromeTunables.opaqueOverlayLift.value,
+            pageOverride: pageOverride
+        )
+        if painted, lastResolveKey == key { return }
+        lastResolveKey = key
         let colors = MacScreenColors.resolved(in: self)
         let look = NSAppearance(named: colors.isDark ? .darkAqua : .aqua)
         if appearance?.name != look?.name { appearance = look }
+        onResolveColors?()
         guard colors != self.colors || !painted else { return }
         self.colors = colors
         painted = true

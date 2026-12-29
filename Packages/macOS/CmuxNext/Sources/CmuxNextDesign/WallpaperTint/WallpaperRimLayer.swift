@@ -19,8 +19,22 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
     /// Nil only in a presentation copy of a layer that had none.
     private let light: WallpaperLight?
     private let stroke = CAShapeLayer()
+    private struct AppliedRimKey: Equatable {
+        let frame: CGRect
+        let width: CGFloat
+        let radius: CGFloat
+        let startPoint: CGPoint
+        let endPoint: CGPoint
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+    }
+
     private var shape: (rect: CGRect, radius: CGFloat, width: CGFloat)?
     @MainActor private(set) var cachedStrokePathKey: (size: CGSize, inset: CGFloat, radius: CGFloat)?
+    @MainActor private var appliedRimKey: AppliedRimKey?
+    @MainActor var onApplyLayerUpdate: (@MainActor () -> Void)?
 
     /// A rim drawn in `host`'s coordinates (its layer's sublayer), lit by `light` (the app's by default).
     @MainActor
@@ -66,36 +80,57 @@ nonisolated public final class WallpaperRimLayer: CAGradientLayer {
 
     @MainActor
     private func apply() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         guard !suppressed, let host, let window = host.window, let shape, shape.rect.width > 0, shape.rect.height > 0,
               let light, let lit = light.field(for: window)
         else {
+            guard !isHidden || appliedRimKey != nil else { return }
+            appliedRimKey = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             isHidden = true
+            CATransaction.commit()
+            onApplyLayerUpdate?()
             return
         }
         let onScreen = window.convertToScreen(host.convert(shape.rect, to: nil))
         guard let rim = lit.field.rim(rect: onScreen, container: lit.screen ?? window.frame), rim.alpha > 0.02 else {
+            guard !isHidden || appliedRimKey != nil else { return }
+            appliedRimKey = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             isHidden = true
+            CATransaction.commit()
+            onApplyLayerUpdate?()
             return
         }
-        frame = shape.rect
         let inset = shape.width / 2
-        let radius = max(0, min(shape.radius - inset, min(bounds.width, bounds.height) / 2 - inset))
+        let radius = max(0, min(shape.radius - inset, min(shape.rect.width, shape.rect.height) / 2 - inset))
+        let color = lit.field.rim
+        // The field's unit space grows down from the top left; an unflipped host's layer grows up.
+        let y = { (v: CGFloat) in host.isFlipped ? v : 1 - v }
+        let start = CGPoint(x: rim.center.x, y: y(rim.center.y))
+        let end = CGPoint(x: rim.center.x + rim.radius.width, y: y(rim.center.y) + (host.isFlipped ? 1 : -1) * rim.radius.height)
+        let key = AppliedRimKey(
+            frame: shape.rect, width: shape.width, radius: radius, startPoint: start, endPoint: end,
+            red: color.red, green: color.green, blue: color.blue, alpha: rim.alpha
+        )
+        guard isHidden || appliedRimKey != key else { return }
+        appliedRimKey = key
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        frame = shape.rect
         stroke.frame = bounds
         stroke.lineWidth = shape.width
         if cachedStrokePathKey?.size != bounds.size || cachedStrokePathKey?.inset != inset || cachedStrokePathKey?.radius != radius || stroke.path == nil {
             cachedStrokePathKey = (bounds.size, inset, radius)
             stroke.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
-        let color = lit.field.rim
         colors = [NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: rim.alpha).cgColor, // colour-allow: the wallpaper's key light, read per picture
                   NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 0).cgColor] // colour-allow: the same light, faded out
-        // The field's unit space grows down from the top left; an unflipped host's layer grows up.
-        let y = { (v: CGFloat) in host.isFlipped ? v : 1 - v }
-        startPoint = CGPoint(x: rim.center.x, y: y(rim.center.y))
-        endPoint = CGPoint(x: rim.center.x + rim.radius.width, y: y(rim.center.y) + (host.isFlipped ? 1 : -1) * rim.radius.height)
+        startPoint = start
+        endPoint = end
         isHidden = false
+        onApplyLayerUpdate?()
     }
 }
