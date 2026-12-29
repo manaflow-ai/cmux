@@ -184,9 +184,38 @@ impl Drop for Scope {
 
 const MAX_RECYCLED_DATA: usize = 8;
 
+struct RecycledPool {
+    slots: [Option<Box<Data>>; MAX_RECYCLED_DATA],
+    len: usize,
+}
+
+impl RecycledPool {
+    const fn new() -> Self {
+        Self { slots: [const { None }; MAX_RECYCLED_DATA], len: 0 }
+    }
+
+    #[inline]
+    fn push(&mut self, data: Box<Data>) {
+        if let Some(slot) = self.slots.get_mut(self.len) {
+            *slot = Some(data);
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Box<Data>> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        self.slots.get_mut(self.len).and_then(Option::take)
+    }
+}
+
 /// Process-wide pool so writer threads (`mux-line-out`, `mux-ws-out`) that finish a
 /// request return its `Box<Data>` for the reader thread's next `begin`.
-static RECYCLED_DATA: parking_lot::Mutex<Vec<Box<Data>>> = parking_lot::Mutex::new(Vec::new());
+static RECYCLED_DATA: parking_lot::Mutex<RecycledPool> =
+    parking_lot::Mutex::new(RecycledPool::new());
 
 thread_local! {
     static CURRENT: RefCell<Option<Scope>> = const { RefCell::new(None) };
@@ -195,9 +224,7 @@ thread_local! {
 #[inline]
 fn recycle_data(mut data: Box<Data>) {
     data.connection = None;
-    if let Some(mut pool) = RECYCLED_DATA.try_lock()
-        && pool.len() < MAX_RECYCLED_DATA
-    {
+    if let Some(mut pool) = RECYCLED_DATA.try_lock() {
         pool.push(data);
     }
 }
