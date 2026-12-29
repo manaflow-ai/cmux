@@ -19,7 +19,8 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = git_fixture_env.init_repo(temp.name)
         self.env = dict(os.environ, CMUX_MAC_ROOT=temp.name, RUNNER_TEMP=temp.name,
-                        PATH=temp.name + os.pathsep + os.environ["PATH"], TYPECHECK_TARGETS="")
+                        PATH=temp.name + os.pathsep + os.environ["PATH"], TYPECHECK_TARGETS="",
+                        CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR="")
         for key in ("CMUX_CI_CPU_BUDGET", "CMUX_SWIFT_TEST_DEBUG_INFO", "CMUX_SWIFT_TEST_INDEX_STORE",
                     "CMUX_SWIFT_SANITIZE"):
             self.env.pop(key, None)
@@ -606,6 +607,88 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         # 4. Explicit disable via PRISM_DAEMON_SOCKET="" bypasses cache cleanly.
         calls_file.unlink()
         self.env["PRISM_DAEMON_SOCKET"] = ""
+        r4 = self.check_targets("HEAD~2")
+        self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+        self.assertEqual(len(calls_file.read_text().splitlines()), 2)
+
+
+    def test_local_disk_l1_fallback_without_prismd(self):
+        import shutil
+        work_dir = Path(tempfile.mkdtemp(prefix="swift-tc-local-"))
+        self.addCleanup(shutil.rmtree, work_dir, True)
+        cache_dir = work_dir / "ac"
+
+        helper_src = Path(__file__).resolve().parents[1] / "scripts/cmux-next/swift_typecheck_prism_cache.py"
+        helper_dst = self.root / "scripts/cmux-next/swift_typecheck_prism_cache.py"
+        helper_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(helper_src, helper_dst)
+
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("Alpha", "Beta"):
+            f = pkg / "Sources" / tgt / "File.swift"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"public let {tgt}Val = 1\n")
+        (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n")
+        (pkg / "ci-target-graph.json").write_text(json.dumps({
+            "targets": {
+                "Alpha": {"kind": "regular", "targets": []},
+                "Beta": {"kind": "regular", "targets": []},
+            }
+        }))
+        subprocess.run(["git", "add", "Packages", "scripts"], cwd=self.root, check=True)
+        self.commit()
+        (self.root / "swift").unlink()
+
+        calls_file = work_dir / "calls"
+        fake_swift = work_dir / "swift"
+        fake_swift.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "--version" ]; then echo "Apple Swift version 6.4.2"; exit 0; fi\n'
+            "cat >/dev/null\n"
+            f'printf "%s\\n" "$*" >> {calls_file}\n'
+        )
+        fake_swift.chmod(0o755)
+
+        self.env["PATH"] = f"{work_dir}:{os.environ['PATH']}"
+        for k in ("GITHUB_ACTIONS", "PRISM_DAEMON_SOCKET", "CMUX_PRISMD_SOCKET",
+                  "CMUX_PRISMD_DISABLE", "CMUX_PRISM_DAEMON",
+                  "CMUX_SWIFT_TYPECHECK_NO_PRISM_CACHE", "CMUX_SWIFT_TYPECHECK_NO_LOCAL_CACHE",
+                  "CMUX_SWIFT_TYPECHECK_PRISM_WRITE"):
+            self.env.pop(k, None)
+        self.env["HOME"] = str(work_dir)
+        self.env["RUNNER_TEMP"] = str(work_dir)
+        # Point PRISM_DAEMON_SOCKET at a nonexistent socket so hosts running prismd
+        # (like the Linux test pool) still deterministically exercise the local L1 fallback.
+        self.env["PRISM_DAEMON_SOCKET"] = str(work_dir / "absent-prismd.sock")
+        self.env["CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR"] = str(cache_dir)
+
+        # 1. Cold miss (no prismd running): builds Alpha & Beta and populates local disk L1.
+        r1 = self.check_targets("HEAD^")
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertEqual(len(calls_file.read_text().splitlines()), 2)
+        cached_files = list(cache_dir.glob("*/*.json"))
+        self.assertEqual(len(cached_files), 2)
+
+        # 2. Repeat on identical tree: 100% local L1 hit, ZERO swift builds!
+        calls_file.unlink()
+        r2 = self.check_targets("HEAD^")
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertFalse(calls_file.exists(), "expected zero swift builds on 100% local L1 hit")
+        self.assertIn("2 cached via prismd", r2.stdout)
+
+        # 3. Edit ONLY Beta: Alpha hits local L1, ONLY Beta builds!
+        (pkg / "Sources/Beta/File.swift").write_text("public let BetaVal = 2\n")
+        subprocess.run(["git", "add", "Packages/macOS/CmuxNext/Sources/Beta/File.swift"], cwd=self.root, check=True)
+        self.commit()
+        r3 = self.check_targets("HEAD~2")
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+        self.assertEqual(calls_file.read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target Beta -debug-info-format none --disable-index-store",
+        ])
+
+        # 4. Explicit disable via CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR="" bypasses local L1.
+        calls_file.unlink()
+        self.env["CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR"] = ""
         r4 = self.check_targets("HEAD~2")
         self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
         self.assertEqual(len(calls_file.read_text().splitlines()), 2)

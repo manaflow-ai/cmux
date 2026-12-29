@@ -18,6 +18,8 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 try:
     import pwd
@@ -119,6 +121,154 @@ def _prism_resolve_socket(env: Mapping[str, str] | None = None) -> str:
         if _prism_probe_socket(cand):
             return cand
     return ""
+
+
+_LOCAL_CACHE_MAX_ENTRIES = 2048
+
+
+def _local_cache_is_disabled(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return True
+    if (e.get("CMUX_SWIFT_TYPECHECK_NO_LOCAL_CACHE") or "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    # Preserve Rule #0 explicit disable when PRISM_DAEMON_SOCKET is explicitly set to "".
+    if "PRISM_DAEMON_SOCKET" in e and not (e.get("PRISM_DAEMON_SOCKET") or "").strip():
+        return True
+    return False
+
+
+def _local_cache_resolve_dir(env: Mapping[str, str] | None = None) -> str:
+    e = os.environ if env is None else env
+    if _local_cache_is_disabled(e):
+        return ""
+    if "CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR" in e:
+        explicit = (e.get("CMUX_SWIFT_TYPECHECK_LOCAL_CACHE_DIR") or "").strip()
+        return explicit
+    fleet_cache = "/Users/Shared/cmux-build-fleet/cache"
+    if os.path.isdir(fleet_cache) and os.access(fleet_cache, os.W_OK | os.X_OK):
+        return os.path.join(fleet_cache, "swift-typecheck-ac")
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    base_home = real_home or (e.get("HOME") or "").strip()
+    if platform.system() == "Darwin":
+        if base_home:
+            return os.path.join(base_home, "Library", "Caches", "cmux", "swift-typecheck-ac")
+        return ""
+    xdg = (e.get("XDG_CACHE_HOME") or "").strip()
+    if xdg:
+        return os.path.join(xdg, "cmux", "swift-typecheck-ac")
+    if base_home:
+        return os.path.join(base_home, ".cache", "cmux", "swift-typecheck-ac")
+    return ""
+
+
+def _local_cache_entry_path(cache_dir: str, digest_hex: str) -> Path:
+    return Path(cache_dir) / digest_hex[:2] / f"{digest_hex}.json"
+
+
+def _local_ac_get(
+    cache_dir: str,
+    digest_hex: str,
+    expected_pair: str,
+    expected_input_key: str,
+    expected_overlay_digest: str = "",
+    now: float | None = None,
+) -> bool:
+    if not cache_dir or not digest_hex:
+        return False
+    entry_path = _local_cache_entry_path(cache_dir, digest_hex)
+    try:
+        st = entry_path.stat()
+        if st.st_size <= 0 or st.st_size > _PRISM_MAX_BODY_BYTES:
+            return False
+        doc = json.loads(entry_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("schema") != _PRISM_SCHEMA:
+        return False
+    if doc.get("pair") != expected_pair or doc.get("input_key") != expected_input_key:
+        return False
+    if str(doc.get("overlay_digest") or "") != str(expected_overlay_digest or ""):
+        return False
+    expires_at = doc.get("expires_at")
+    cur_now = time.time() if now is None else now
+    if not isinstance(expires_at, (int, float)) or expires_at <= cur_now:
+        try:
+            entry_path.unlink()
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _local_ac_prune(cache_root: Path, max_entries: int = _LOCAL_CACHE_MAX_ENTRIES) -> None:
+    try:
+        entries: list[tuple[float, Path]] = []
+        for path in cache_root.glob("*/*.json"):
+            try:
+                entries.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        if len(entries) <= max_entries:
+            return
+        entries.sort(key=lambda item: item[0])
+        for _, victim in entries[: len(entries) - max_entries]:
+            try:
+                victim.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _local_ac_put(
+    cache_dir: str,
+    digest_hex: str,
+    pair: str,
+    input_key: str,
+    overlay_digest: str = "",
+    now: float | None = None,
+) -> None:
+    if not cache_dir or not digest_hex:
+        return
+    entry_path = _local_cache_entry_path(cache_dir, digest_hex)
+    cur_now = time.time() if now is None else now
+    doc: dict[str, object] = {
+        "schema": _PRISM_SCHEMA,
+        "pair": pair,
+        "input_key": input_key,
+        "expires_at": cur_now + _PRISM_TTL_S,
+    }
+    if overlay_digest:
+        doc["overlay_digest"] = overlay_digest
+    payload = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    tmp_path = ""
+    try:
+        entry_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=str(entry_path.parent))
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, entry_path)
+        tmp_path = ""
+    except OSError:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return
+    # Opportunistic bounded prune (~1/32 writes) to avoid scanning on every write.
+    if int(digest_hex[:2], 16) < 8:
+        _local_ac_prune(Path(cache_dir))
 
 
 def _prism_is_overlay_rel(rel: str) -> bool:
@@ -596,8 +746,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     state_out.write_text("", encoding="utf-8")
 
     sock = _prism_resolve_socket()
-    if not sock:
+    cache_dir = "" if sock else _local_cache_resolve_dir()
+    if not sock and not cache_dir:
         return 0
+    backend = "prismd" if sock else "local"
     repo = Path(args.repo)
     overlay_digest = _prism_repo_overlay_digest(repo)
     if overlay_digest is None:
@@ -617,25 +769,45 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not entries:
         return 0
 
-    state_doc = {"socket": sock, "overlay_digest": overlay_digest, "entries": entries}
+    state_doc = {
+        "backend": backend,
+        "socket": sock,
+        "cache_dir": cache_dir,
+        "overlay_digest": overlay_digest,
+        "entries": entries,
+    }
     state_out.write_text(json.dumps(state_doc, separators=(",", ":")), encoding="utf-8")
 
-    present = _prism_ac_has(sock, [v["digest"] for v in entries.values()])
-    if not present:
-        return 0
     hits: list[str] = []
-    for pair in pairs:
-        meta = entries.get(pair)
-        if not meta:
-            continue
-        if meta["digest"] in present and _prism_ac_get(
-            sock,
-            meta["digest"],
-            pair,
-            meta["input_key"],
-            expected_overlay_digest=overlay_digest,
-        ):
-            hits.append(pair)
+    if backend == "prismd":
+        present = _prism_ac_has(sock, [v["digest"] for v in entries.values()])
+        if not present:
+            return 0
+        for pair in pairs:
+            meta = entries.get(pair)
+            if not meta:
+                continue
+            if meta["digest"] in present and _prism_ac_get(
+                sock,
+                meta["digest"],
+                pair,
+                meta["input_key"],
+                expected_overlay_digest=overlay_digest,
+            ):
+                hits.append(pair)
+    else:
+        for pair in pairs:
+            meta = entries.get(pair)
+            if not meta:
+                continue
+            if _local_ac_get(
+                cache_dir,
+                meta["digest"],
+                pair,
+                meta["input_key"],
+                expected_overlay_digest=overlay_digest,
+            ):
+                hits.append(pair)
     if hits:
         hits_out.write_text("\n".join(hits) + "\n", encoding="utf-8")
     return 0
@@ -651,10 +823,20 @@ def cmd_record(args: argparse.Namespace) -> int:
         state = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return 0
-    sock = state.get("socket") if isinstance(state, dict) else ""
-    overlay_digest = state.get("overlay_digest") if isinstance(state, dict) else ""
-    entries = state.get("entries") if isinstance(state, dict) else None
-    if not isinstance(sock, str) or not sock or not isinstance(entries, dict):
+    if not isinstance(state, dict):
+        return 0
+    backend = state.get("backend") or ("prismd" if state.get("socket") else "")
+    sock = state.get("socket") or ""
+    cache_dir = state.get("cache_dir") or ""
+    overlay_digest = state.get("overlay_digest") or ""
+    entries = state.get("entries")
+    if not isinstance(entries, dict):
+        return 0
+    if backend == "prismd" and (not isinstance(sock, str) or not sock):
+        return 0
+    if backend == "local" and (not isinstance(cache_dir, str) or not cache_dir):
+        return 0
+    if backend not in ("prismd", "local"):
         return 0
     for pair in args.pairs:
         meta = entries.get(pair)
@@ -663,7 +845,10 @@ def cmd_record(args: argparse.Namespace) -> int:
         digest = meta.get("digest")
         input_key = meta.get("input_key")
         if isinstance(digest, str) and isinstance(input_key, str) and digest and input_key:
-            _prism_ac_put(sock, digest, pair, input_key, overlay_digest=str(overlay_digest or ""))
+            if backend == "prismd":
+                _prism_ac_put(sock, digest, pair, input_key, overlay_digest=str(overlay_digest or ""))
+            else:
+                _local_ac_put(cache_dir, digest, pair, input_key, overlay_digest=str(overlay_digest or ""))
     return 0
 
 
