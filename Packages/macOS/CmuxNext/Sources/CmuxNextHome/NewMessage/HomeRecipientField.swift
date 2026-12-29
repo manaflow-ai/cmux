@@ -292,14 +292,13 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         superview?.needsLayout = true
     }
 
-    private struct ArrangeKey: Equatable {
+    struct ArrangeKey: Equatable {
         let width: CGFloat
         let labelWidth: CGFloat
         let chipWidths: [CGFloat]
         let textHeight: CGFloat
     }
-    private var cachedArrange: (key: ArrangeKey, result: (chips: [NSRect], text: NSRect, height: CGFloat))?
-    private(set) var arrangeRuleEvalCount = 0
+    private(set) var cachedArrange: (key: ArrangeKey, result: (chips: [NSRect], text: NSRect, height: CGFloat))?
 
     /// The frames of the chips and the text field for `width`, and the height they need: the app
     /// measures the label, chips and text; Rust's `compose.field.arrange` places them.
@@ -308,7 +307,6 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         let chipWidths = chips.map(\.preferredWidth)
         let key = ArrangeKey(width: width, labelWidth: labelW, chipWidths: chipWidths, textHeight: textH)
         if let cached = cachedArrange, cached.key == key { return cached.result }
-        arrangeRuleEvalCount += 1
         let request = ArrangeRequest(width: Double(width), labelWidth: Double(labelW),
                                      chipWidths: chipWidths.map(Double.init), textHeight: Double(textH))
         let empty = Arranged(chips: [], text: Arranged.Rect(x: 0, y: 0, width: 0, height: 0), height: Double(Self.lineHeight))
