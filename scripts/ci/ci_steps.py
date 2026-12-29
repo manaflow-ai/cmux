@@ -409,6 +409,42 @@ _built_inputs: dict[tuple[str, str], tuple[str, ...]] = {}
 # (path existence/counts affect derived globs) plus blob SHAs and working-tree bytes only for files the builder reads,
 # so unrelated source edits hit the cache while any relevant edit or tracked path change misses.
 BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-ci-built-inputs"
+BUILT_INPUTS_PRISM_SCOPE = "built-inputs"
+BUILT_INPUTS_PRISM_TTL_S = 86400
+BUILT_INPUTS_PRISM_MAX_BYTES = 4 << 20
+DEFAULT_PRISMD_SOCKET = "/run/cmux-prismd/prismd.sock"
+
+
+def _built_inputs_shared_enabled() -> bool:
+    return os.environ.get("CMUX_BUILT_INPUTS_SHARED_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _built_inputs_prismd_socket() -> str | None:
+    if not _built_inputs_shared_enabled():
+        return None
+    explicit = (os.environ.get("PRISM_DAEMON_SOCKET") or os.environ.get("CMUX_PRISMD_SOCKET") or "").strip()
+    if explicit:
+        return explicit if os.path.exists(explicit) else None
+    return DEFAULT_PRISMD_SOCKET if os.path.exists(DEFAULT_PRISMD_SOCKET) else None
+
+
+def _built_inputs_shared_file(tree: str) -> Path | None:
+    if not _built_inputs_shared_enabled():
+        return None
+    shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+    if not shared:
+        return None
+    return Path(shared) / "built-inputs" / f"{tree}.txt"
+
+
+def _atomic_write_text(dest: Path, text: str) -> None:
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        partial = dest.with_suffix(f".{os.getpid()}.tmp")
+        partial.write_text(text, encoding="utf-8")
+        partial.replace(dest)
+    except OSError:
+        pass
 
 
 def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
@@ -513,12 +549,43 @@ def built_inputs(name: str, root: Path = ROOT,
         else:
             tree = _tree_key(root, name)
         cached = BUILT_INPUTS_CACHE / f"{tree}.txt" if tree else None
+        shared_cached = _built_inputs_shared_file(tree) if tree else None
+        prism_sock = _built_inputs_prismd_socket() if tree else None
         try:
             if cached and cached.is_file():
                 _built_inputs[key] = tuple(cached.read_text(encoding="utf-8").splitlines())
                 return _built_inputs[key]
         except OSError:
             pass
+        try:
+            if shared_cached and shared_cached.is_file():
+                raw_text = shared_cached.read_text(encoding="utf-8")
+                _built_inputs[key] = tuple(raw_text.splitlines())
+                if cached:
+                    _atomic_write_text(cached, raw_text)
+                return _built_inputs[key]
+        except OSError:
+            pass
+        if tree and prism_sock and PRISM_AC_HEX64_RE.match(tree):
+            resp = _prismd_uds_request(
+                prism_sock,
+                "GET",
+                f"/v1/ac/{BUILT_INPUTS_PRISM_SCOPE}/{tree}",
+                timeout=0.25,
+                max_bytes=BUILT_INPUTS_PRISM_MAX_BYTES,
+            )
+            if resp is not None and resp[0] == 200:
+                try:
+                    raw_text = resp[1].decode("utf-8")
+                except UnicodeDecodeError:
+                    raw_text = None
+                if raw_text is not None:
+                    _built_inputs[key] = tuple(raw_text.splitlines())
+                    if cached:
+                        _atomic_write_text(cached, raw_text)
+                    if shared_cached:
+                        _atomic_write_text(shared_cached, raw_text)
+                    return _built_inputs[key]
         import importlib.util
 
         module = BUILT_INPUTS[name]
@@ -535,14 +602,26 @@ def built_inputs(name: str, root: Path = ROOT,
             raise TableError(f"`inputs_from` {name}: {source.relative_to(root)} could not build it: {e}") from e
         finally:
             sys.path.remove(str(source.parent))
+        serialized = "".join(f"{g}\n" for g in _built_inputs[key])
         if cached:
-            try:
-                cached.parent.mkdir(parents=True, exist_ok=True)
-                partial = cached.with_suffix(f".{os.getpid()}.tmp")
-                partial.write_text("".join(f"{g}\n" for g in _built_inputs[key]), encoding="utf-8")
-                partial.replace(cached)
-            except OSError:
-                pass
+            _atomic_write_text(cached, serialized)
+        if shared_cached:
+            _atomic_write_text(shared_cached, serialized)
+        if tree and prism_sock and PRISM_AC_HEX64_RE.match(tree):
+            payload = serialized.encode("utf-8")
+            if len(payload) <= BUILT_INPUTS_PRISM_MAX_BYTES:
+                _prismd_uds_request(
+                    prism_sock,
+                    "PUT",
+                    f"/v1/ac/{BUILT_INPUTS_PRISM_SCOPE}/{tree}",
+                    body=payload,
+                    headers={
+                        "Content-Type": "text/plain; charset=utf-8",
+                        "X-Prism-TTL-Seconds": str(BUILT_INPUTS_PRISM_TTL_S),
+                    },
+                    timeout=0.25,
+                    max_bytes=4096,
+                )
     return _built_inputs[key]
 
 
