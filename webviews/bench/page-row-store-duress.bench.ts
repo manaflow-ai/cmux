@@ -103,7 +103,7 @@ host.store.applyBatch([
   },
 ]);
 
-const pageBefore = host.pageBefore;
+const pageBefore = (host as unknown as { pageBefore?: (sid: string) => Promise<void> }).pageBefore;
 const started = performance.now();
 if (pageBefore) {
   // The caller owns the loop. Each promise resolves after one page publishes, so the next call
