@@ -381,10 +381,13 @@ pub fn neighbor(
     let Some(index) = current.and_then(|c| order.iter().position(|id| id == c)) else {
         return order.first().cloned();
     };
-    let next = index as i64 + offset;
+    let next = i64::try_from(index).unwrap_or(i64::MAX).saturating_add(offset);
     let count = order.len() as i64;
     if wrapping {
-        return order.get(next.rem_euclid(count) as usize).cloned();
+        return usize::try_from(next.rem_euclid(count))
+            .ok()
+            .and_then(|idx| order.get(idx))
+            .cloned();
     }
     usize::try_from(next).ok().and_then(|at| order.get(at).cloned())
 }
@@ -392,6 +395,10 @@ pub fn neighbor(
 /// `HomeSidebarModel.conversation(number:)`: ⌘1–⌘8 by place, ⌘9 the last.
 pub fn conversation_number(order: &[String], number: i64) -> Option<String> {
     let last = order.len().checked_sub(1)?;
-    let at = if number >= 9 { last } else { ((number.max(1) - 1) as usize).min(last) };
+    let at = if number >= 9 {
+        last
+    } else {
+        usize::try_from(number.max(1).saturating_sub(1)).unwrap_or(0).min(last)
+    };
     order.get(at).cloned()
 }
