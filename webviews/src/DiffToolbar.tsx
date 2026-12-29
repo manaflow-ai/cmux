@@ -100,11 +100,17 @@ function onMenuKeyDown(event: React.KeyboardEvent<HTMLElement>, onEscape: () => 
     return;
   }
   const menu = event.currentTarget;
-  const items = Array.from(menu.querySelectorAll<HTMLElement>("[role^='menuitem']")).filter(
-    (item) => item.closest("[role='menu']") === menu,
-  );
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next = rovingIndex(event.key, current < 0 ? -1 : current, items.length, "vertical");
+  const nodes = menu.querySelectorAll<HTMLElement>("[role^='menuitem']");
+  const active = document.activeElement;
+  const items: HTMLElement[] = [];
+  let current = -1;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const item = nodes[i]!;
+    if (item.closest("[role='menu']") !== menu) continue;
+    if (item === active) current = items.length;
+    items.push(item);
+  }
+  const next = rovingIndex(event.key, current, items.length, "vertical");
   if (next != null) {
     event.preventDefault();
     items[next]?.focus();

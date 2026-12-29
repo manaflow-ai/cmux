@@ -175,14 +175,23 @@ public nonisolated struct CmuxDialogButtonLook: Equatable, Sendable {
 
     /// `fill` moved toward black in small steps until `ink` reads on it at ``minimumContrast`` (a few steps at most).
     static func deepened(_ fill: ThemeRGB, under ink: ThemeRGB) -> ThemeRGB {
+        let inkLum = ink.relativeLuminance
+        let target = minimumContrast + 0.05
         var deep = fill
-        for _ in 0..<30 where ink.contrast(with: deep) < minimumContrast + 0.05 { deep = deep.mixed(toward: black, 0.04) }
+        for _ in 0..<30 {
+            if contrastRatio(inkLum, deep.relativeLuminance) >= target { break }
+            deep = deep.mixed(toward: black, 0.04)
+        }
         return deep
     }
 
     /// Whether `ink` reads at `minimum` on every surface.
     static func fits(_ ink: ThemeRGB, over surfaces: [ThemeRGB], minimum: Double = minimumContrast) -> Bool {
-        surfaces.allSatisfy { ink.contrast(with: $0) >= minimum }
+        let inkLum = ink.relativeLuminance
+        for surface in surfaces {
+            if contrastRatio(inkLum, surface.relativeLuminance) < minimum { return false }
+        }
+        return true
     }
 
     /// `ink` moved toward its pole until it reads at ``minimumContrast`` on every surface. A move for
@@ -195,15 +204,48 @@ public nonisolated struct CmuxDialogButtonLook: Equatable, Sendable {
     /// surfaces, and of those the one whose worst contrast is highest.
     static func readable(_ ink: ThemeRGB, over surfaces: [ThemeRGB], minimum: Double = minimumContrast) -> ThemeRGB {
         let target = minimum + 0.05
-        var fitted = ink
-        for _ in 0..<4 where !surfaces.allSatisfy({ fitted.contrast(with: $0) >= target }) {
-            fitted = surfaces.reduce(fitted) { ThemeTokens.readable($0, over: $1, minimum: target) }
+        let count = surfaces.count
+        if count == 0 { return ink }
+        return withUnsafeTemporaryAllocation(of: Double.self, capacity: count) { lums in
+            for i in 0..<count {
+                lums[i] = surfaces[i].relativeLuminance
+            }
+            @inline(__always)
+            func allRead(_ candidateLum: Double) -> Bool {
+                for i in 0..<count {
+                    if contrastRatio(candidateLum, lums[i]) < target { return false }
+                }
+                return true
+            }
+            var fitted = ink
+            var fittedLum = fitted.relativeLuminance
+            for _ in 0..<4 {
+                if allRead(fittedLum) { return fitted }
+                for surface in surfaces {
+                    fitted = ThemeTokens.readable(fitted, over: surface, minimum: target)
+                }
+                fittedLum = fitted.relativeLuminance
+            }
+            if allRead(fittedLum) { return fitted }
+
+            @inline(__always)
+            func score(_ candidateLum: Double) -> (reads: Int, worst: Double) {
+                var reads = 0
+                var worst = Double.infinity
+                for i in 0..<count {
+                    let c = contrastRatio(candidateLum, lums[i])
+                    if c >= target { reads &+= 1 }
+                    if c < worst { worst = c }
+                }
+                return (reads, worst)
+            }
+            var best = fitted
+            var bestScore = score(fittedLum)
+            let whiteScore = score(1.0)
+            if bestScore < whiteScore { best = white; bestScore = whiteScore }
+            let blackScore = score(0.0)
+            if bestScore < blackScore { best = black }
+            return best
         }
-        guard !surfaces.allSatisfy({ fitted.contrast(with: $0) >= target }) else { return fitted }
-        func score(_ candidate: ThemeRGB) -> (reads: Int, worst: Double) {
-            (surfaces.filter { candidate.contrast(with: $0) >= target }.count,
-             surfaces.map { candidate.contrast(with: $0) }.min() ?? 0)
-        }
-        return [fitted, white, black].max { score($0) < score($1) } ?? fitted
     }
 }

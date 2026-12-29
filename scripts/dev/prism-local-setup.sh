@@ -6,6 +6,7 @@
 set -euo pipefail
 
 LABEL="com.cmuxterm.hq.prismd"
+WARM_LABEL="com.cmuxterm.hq.prism-warm"
 PRISM_REPO="manaflow-ai/prism"
 
 REAL_HOME="$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || printf '%s' "$HOME")"
@@ -21,6 +22,15 @@ AC_CACHE_DIR="$CACHE_DIR/ac"
 LOG_DIR="$REAL_HOME/Library/Logs/cmux-prismd"
 ENV_DROPIN="$REAL_HOME/.config/cmux-prismd/env.sh"
 PLIST_PATH="$REAL_HOME/Library/LaunchAgents/$LABEL.plist"
+WARM_PLIST_PATH="$REAL_HOME/Library/LaunchAgents/$WARM_LABEL.plist"
+WARM_INTERVAL_S="600"
+WARM_TIMEOUT_S="300"
+WARM_MAX_BYTES="17179869184"
+WARM_MIN_FREE_BYTES="10737418240"
+WARM_REPOS=()
+WARM_REFS=()
+WARM_NO_GC="0"
+WARM_JSON="0"
 AC_MAX_BYTES="2147483648"
 AC_MIN_FREE_BYTES="10737418240"
 GC_INTERVAL_S="300"
@@ -48,6 +58,12 @@ Commands (default: install):
   status                    Print live prismd /health and /v1/stats JSON over AF_UNIX
   bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
+  ac-run                    Run a local check with prismd L1 Action Cache (--scope S [--input-path P]... [--repo R] -- CMD...)
+  install-hooks             Install opt-in non-blocking post-merge & post-checkout Prism warm hooks into .git/hooks
+  uninstall-hooks           Remove managed Prism warm blocks from .git/hooks (preserves other hook content)
+  install-warm-agent        Install bounded periodic prism-warm LaunchAgent (safe with custom core.hooksPath)
+  uninstall-warm-agent      Unload and remove periodic prism-warm LaunchAgent
+  warm-all                  Warm one or more local Git repos sequentially (used by periodic LaunchAgent)
   env                       Print Rule #0 Yield-If-Set shell export snippet
   uninstall                 Unload LaunchAgent and remove plist + env dropin (preserves CAS store)
 
@@ -73,13 +89,34 @@ Options:
   --no-launchd              Write plist and env dropin without calling launchctl
   --no-probe-upstream       Skip live read-only POST /ac/has upstream probe during doctor
   --dry-run                 Validate and print rendered plist + env dropin without modifying files
+  --repo DIR                Git repository path (repeatable for install-warm-agent / warm-all; default: current dir)
+  --ref REF                 Git ref to pre-warm (repeatable for install-warm-agent / warm-all)
+  --interval-s N            Periodic warm LaunchAgent interval in seconds (default: 600, bounds [60, 86400])
+  --timeout-s N             Per-commit ingest timeout in seconds for warm-all / warm agent (default: 300, bounds [10, 3600])
+  --max-bytes N             CAS store GC cap in bytes for warm agent (default: 17179869184 = 16 GiB)
+  --min-free-bytes N        CAS store free-space floor in bytes for warm agent (default: 10737418240 = 10 GiB)
+  --warm-plist PATH         Periodic warm LaunchAgent plist path (default: ~/Library/LaunchAgents/com.cmuxterm.hq.prism-warm.plist)
+  --no-gc                   Skip bounded GC during warm-all
+  --json                    Emit JSON output (for warm-all)
   -h, --help                Show this help
 USAGE
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+HOOK_REPO=""
+
+if [[ $# -gt 0 && "$1" == "ac-run" ]]; then
+  shift
+  # shellcheck source=scripts/lib/prism-local-env.sh
+  source "$REPO_ROOT_DEFAULT/scripts/lib/prism-local-env.sh"
+  cmux_prism_ac_run "$@"
+  exit $?
+fi
+
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    install|doctor|probe-upstream|status|bench|gc|env|uninstall)
+    install|doctor|probe-upstream|status|bench|gc|install-hooks|uninstall-hooks|install-warm-agent|uninstall-warm-agent|warm-all|env|uninstall)
       ACTION="$1"
       shift
       ;;
@@ -108,6 +145,15 @@ while [[ $# -gt 0 ]]; do
     --skip-download) SKIP_DOWNLOAD="1"; shift ;;
     --no-launchd) NO_LAUNCHD="1"; shift ;;
     --no-probe-upstream) NO_PROBE_UPSTREAM="1"; shift ;;
+    --repo) HOOK_REPO="${2:?missing value for --repo}"; WARM_REPOS+=("$HOOK_REPO"); shift 2 ;;
+    --ref) WARM_REFS+=("${2:?missing value for --ref}"); shift 2 ;;
+    --interval-s) WARM_INTERVAL_S="${2:?missing value for --interval-s}"; shift 2 ;;
+    --timeout-s) WARM_TIMEOUT_S="${2:?missing value for --timeout-s}"; shift 2 ;;
+    --max-bytes) WARM_MAX_BYTES="${2:?missing value for --max-bytes}"; shift 2 ;;
+    --min-free-bytes) WARM_MIN_FREE_BYTES="${2:?missing value for --min-free-bytes}"; shift 2 ;;
+    --warm-plist) WARM_PLIST_PATH="${2:?missing value for --warm-plist}"; shift 2 ;;
+    --no-gc) WARM_NO_GC="1"; shift ;;
+    --json) WARM_JSON="1"; shift ;;
     --dry-run) DRY_RUN="1"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -621,7 +667,7 @@ elif cmd == "bench":
     cached_commits = sum(1 for p in tbc.iterdir() if p.is_file()) if tbc.is_dir() else 0
     apfs_trees = sum(1 for p in apfs_dir.iterdir() if p.name.endswith(".complete") and p.is_file()) if apfs_dir.is_dir() else 0
     live = probe(sock)
-    health_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
+    health_ms = ac_l1_put_ms = ac_l1_hit_ms = ac_has_1_ms = ac_has_10_ms = stats = err = None
     if live:
         try:
             t0 = time.monotonic()
@@ -632,6 +678,32 @@ elif cmd == "bench":
         except Exception as exc:
             err = str(exc)
         if err is None:
+            probe_digest = hashlib.sha256(b"prism-local-bench-l1-probe-v1").hexdigest()
+            probe_path = f"/v1/ac/prism-bench-probe/{probe_digest}"
+            probe_body = b'{"ok":true,"probe":"l1"}'
+            try:
+                t0 = time.monotonic()
+                c_put = UnixHTTP(sock, timeout=3.0)
+                try:
+                    c_put.request("PUT", probe_path, body=probe_body, headers={"Content-Type": "application/json", "Content-Length": str(len(probe_body))})
+                    r_put = c_put.getresponse()
+                    r_put.read(4096)
+                finally:
+                    c_put.close()
+                if r_put.status in (200, 201, 204):
+                    ac_l1_put_ms = round((time.monotonic() - t0) * 1000.0, 2)
+                    t1 = time.monotonic()
+                    c_get = UnixHTTP(sock, timeout=3.0)
+                    try:
+                        c_get.request("GET", probe_path)
+                        r_get = c_get.getresponse()
+                        got = r_get.read(4096)
+                    finally:
+                        c_get.close()
+                    if r_get.status == 200 and got == probe_body:
+                        ac_l1_hit_ms = round((time.monotonic() - t1) * 1000.0, 2)
+            except Exception:
+                pass
             for count in (1, 10):
                 keys = [f"prism-bench-probe/{i:064x}" for i in range(count)]
                 t0 = time.monotonic()
@@ -649,11 +721,67 @@ elif cmd == "bench":
         "ok": ok,
         "binaries": bins,
         "store": {"path": str(store), "exists": store.is_dir(), "cached_commits": cached_commits, "apfs_tree_cache_entries": apfs_trees},
-        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
+        "daemon": {"socket": sock, "live": live, "health_ms": health_ms, "ac_l1_put_ms": ac_l1_put_ms, "ac_l1_hit_ms": ac_l1_hit_ms, "ac_has_1_ms": ac_has_1_ms, "ac_has_10_ms": ac_has_10_ms, "stats": stats, "error": err},
     }, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
 elif cmd == "gc":
-    print(json.dumps(unix_json(sys.argv[2], "POST", "/v1/gc"), indent=2, sort_keys=True))
+    sock = sys.argv[2]
+    store = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+    rep = unix_json(sock, "POST", "/v1/gc")
+    if store is not None:
+        apfs_dir = store / "apfs-trees"
+        apfs_gc = {"kept": [], "evicted": [], "tmp_reaped": 0}
+        if apfs_dir.is_dir():
+            now = time.time()
+            try:
+                max_keep = max(1, min(int(os.environ.get("PRISM_APFS_TREE_CACHE_MAX", "2").strip()), 8))
+            except ValueError:
+                max_keep = 2
+            complete = []
+            complete_set = set()
+            for p in list(apfs_dir.iterdir()):
+                if p.name.startswith(".tmp-"):
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+                elif p.name.endswith(".complete") and p.is_file():
+                    h = p.name[: -len(".complete")]
+                    if len(h) == 64 and (apfs_dir / h).is_dir():
+                        complete_set.add(h)
+                        try:
+                            complete.append((p.stat().st_mtime_ns, p.stat().st_mtime, h))
+                        except OSError:
+                            pass
+                    else:
+                        p.unlink(missing_ok=True)
+            for p in list(apfs_dir.iterdir()):
+                if not p.name.startswith(".") and not p.name.endswith(".complete") and p.is_dir() and p.name not in complete_set:
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+            fresh = []
+            for m_ns, m_s, h in complete:
+                if now - m_s > 7 * 24 * 3600:
+                    (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                    shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                    apfs_gc["evicted"].append(h)
+                else:
+                    fresh.append((m_ns, h))
+            fresh.sort(reverse=True)
+            apfs_gc["kept"] = sorted(h for _, h in fresh[:max_keep])
+            for _, h in fresh[max_keep:]:
+                (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                apfs_gc["evicted"].append(h)
+            apfs_gc["evicted"].sort()
+        rep["apfs_tree_gc"] = apfs_gc
+    print(json.dumps(rep, indent=2, sort_keys=True))
 elif cmd == "doctor":
     bin_dir, store, sock, dropin, plist = (
         Path(sys.argv[2]),
@@ -691,10 +819,241 @@ elif cmd == "doctor":
         "daemon": {"socket": sock, "live": live, "health": health, "stats": stats, "error": err},
         "upstream_ac": upstream_ac,
         "launch_agent": {"path": str(plist), "installed": plist.is_file()},
+        "warm_agent": {
+            "label": "com.cmuxterm.hq.prism-warm",
+            "path": str(plist.parent / "com.cmuxterm.hq.prism-warm.plist"),
+            "installed": (plist.parent / "com.cmuxterm.hq.prism-warm.plist").is_file(),
+        },
         "env_dropin": {"path": str(dropin), "installed": dropin.is_file()},
     }
     print(json.dumps(report, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
+elif cmd in ("install-hooks", "uninstall-hooks"):
+    repo_dir = Path(sys.argv[2]).resolve()
+    worktree_py = Path(sys.argv[3]).resolve()
+    store_dir = sys.argv[4]
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise SystemExit(f"not a git repository: {repo_dir}")
+    hooks_dir = Path(proc.stdout.strip()) / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    begin = "# >>> cmux-prism-local-auto-warm >>>"
+    end = "# <<< cmux-prism-local-auto-warm <<<"
+    results = {}
+    for hook_name in ("post-merge", "post-checkout"):
+        hp = hooks_dir / hook_name
+        existing = hp.read_text(encoding="utf-8") if hp.is_file() else ""
+        # Strip any prior managed block cleanly.
+        lines = existing.splitlines(True)
+        kept = []
+        inside = False
+        for ln in lines:
+            if ln.strip() == begin:
+                inside = True
+                continue
+            if inside:
+                if ln.strip() == end:
+                    inside = False
+                continue
+            kept.append(ln)
+        cleaned = "".join(kept)
+        if cmd == "uninstall-hooks":
+            if hp.is_file():
+                stripped_body = [l for l in cleaned.splitlines() if l.strip() and not l.startswith("#!")]
+                if not stripped_body:
+                    hp.unlink(missing_ok=True)
+                    results[hook_name] = "removed"
+                else:
+                    hp.write_text(cleaned.rstrip() + "\n", encoding="utf-8")
+                    results[hook_name] = "cleaned"
+            else:
+                results[hook_name] = "absent"
+            continue
+        cond = '[ "${3:-1}" = "1" ] && ' if hook_name == "post-checkout" else ""
+        block = (
+            f"{begin}\n"
+            'if [ "${CMUX_PRISM_AUTO_WARM:-1}" != "0" ] && [ "${CMUX_PRISMD_DISABLE:-0}" != "1" ]; then\n'
+            f'  {cond}command -v prism-bench >/dev/null 2>&1 && [ -f "{worktree_py}" ] && (\n'
+            f'    nohup python3 -I "{worktree_py}" prism-warm HEAD --store "{store_dir}" >/dev/null 2>&1 &\n'
+            "  )\n"
+            "fi\n"
+            f"{end}\n"
+        )
+        if not cleaned.strip():
+            new_text = "#!/usr/bin/env bash\n" + block
+        else:
+            new_text = cleaned.rstrip() + "\n\n" + block
+        hp.write_text(new_text, encoding="utf-8")
+        os.chmod(hp, 0o755)
+        results[hook_name] = str(hp)
+    hp_cfg = subprocess.run(
+        ["git", "-C", str(repo_dir), "config", "--get", "core.hooksPath"],
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    custom_hp = hp_cfg.stdout.strip() if hp_cfg.returncode == 0 and hp_cfg.stdout.strip() else None
+    if cmd == "install-hooks" and custom_hp:
+        print(
+            f"note: repo uses custom core.hooksPath ({custom_hp}); Git ignores .git/hooks — consider install-warm-agent instead.",
+            file=sys.stderr,
+        )
+    out_obj = {"ok": True, "action": cmd, "hooks": results}
+    if custom_hp:
+        out_obj["custom_hooks_path"] = custom_hp
+    print(json.dumps(out_obj, indent=2, sort_keys=True))
+elif cmd == "render-warm-plist":
+    # argv: label setup_sh store_path log_dir bin_dir interval_s timeout_s max_bytes min_free_bytes repos_json refs_json
+    w_label = sys.argv[2]
+    w_setup = Path(sys.argv[3]).expanduser().resolve()
+    w_store = sys.argv[4]
+    w_log = sys.argv[5]
+    w_bin = sys.argv[6]
+    w_interval = int(sys.argv[7])
+    w_timeout = int(sys.argv[8])
+    w_max_bytes = int(sys.argv[9])
+    w_min_free = int(sys.argv[10])
+    w_repos = json.loads(sys.argv[11])
+    w_refs = json.loads(sys.argv[12])
+    if not re.match(r"^[A-Za-z0-9._-]+$", w_label):
+        raise SystemExit(f"unsafe LaunchAgent label: {w_label!r}")
+    if w_interval < 60 or w_interval > 86400:
+        raise SystemExit(f"interval-s must be within [60, 86400], got {w_interval}")
+    if w_timeout < 10 or w_timeout > 3600:
+        raise SystemExit(f"timeout-s must be within [10, 3600], got {w_timeout}")
+    if w_max_bytes <= 0 or w_max_bytes > 256 * 1024 * 1024 * 1024:
+        raise SystemExit(f"max-bytes out of bounds: {w_max_bytes}")
+    if w_min_free < 0 or w_min_free > 1024 * 1024 * 1024 * 1024:
+        raise SystemExit(f"min-free-bytes out of bounds: {w_min_free}")
+    if not w_repos:
+        raise SystemExit("at least one --repo is required for install-warm-agent")
+    for pval, pname in ((str(w_setup), "setup_sh"), (w_store, "store"), (w_log, "log_dir"), (w_bin, "bin_dir")):
+        validate_path(pval, pname)
+    clean_repos = []
+    seen_r = set()
+    for r in w_repos:
+        rs = str(Path(r).expanduser().resolve())
+        validate_path(rs, "repo")
+        if rs not in seen_r:
+            seen_r.add(rs)
+            clean_repos.append(rs)
+    eff_refs = w_refs or ["refs/remotes/origin/feat-cmux-next", "refs/remotes/origin/main", "HEAD"]
+    prog_args = [
+        "/usr/bin/env",
+        "bash",
+        str(w_setup),
+        "warm-all",
+        "--store",
+        w_store,
+        "--max-bytes",
+        str(w_max_bytes),
+        "--min-free-bytes",
+        str(w_min_free),
+        "--timeout-s",
+        str(w_timeout),
+    ]
+    for rs in clean_repos:
+        prog_args.extend(["--repo", rs])
+    for rf in eff_refs:
+        if FORBIDDEN_RE.search(rf):
+            raise SystemExit(f"unsafe ref in warm agent: {rf!r}")
+        prog_args.extend(["--ref", rf])
+    w_plist = {
+        "Label": w_label,
+        "ProgramArguments": prog_args,
+        "RunAtLoad": True,
+        "StartInterval": w_interval,
+        "ProcessType": "Background",
+        "LowPriorityIO": True,
+        "Nice": 10,
+        "EnvironmentVariables": {
+            "PATH": f"{w_bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            "PRISM_STORE": w_store,
+        },
+        "StandardOutPath": str(Path(w_log) / "warm-agent.out.log"),
+        "StandardErrorPath": str(Path(w_log) / "warm-agent.err.log"),
+    }
+    print(plistlib.dumps(w_plist, fmt=plistlib.FMT_XML, sort_keys=True).decode("utf-8"), end="")
+elif cmd == "warm-all":
+    # argv: worktree_py store_path max_bytes min_free_bytes timeout_s no_gc emit_json repos_json refs_json
+    wt_py = Path(sys.argv[2]).expanduser().resolve()
+    w_store = sys.argv[3]
+    w_max_bytes = int(sys.argv[4])
+    w_min_free = int(sys.argv[5])
+    w_timeout = max(1, min(int(sys.argv[6]), 3600))
+    no_gc = sys.argv[7] == "1"
+    emit_json = sys.argv[8] == "1"
+    w_repos = json.loads(sys.argv[9])
+    w_refs = json.loads(sys.argv[10]) or ["refs/remotes/origin/feat-cmux-next", "refs/remotes/origin/main", "HEAD"]
+    disabled = (
+        os.environ.get("CMUX_PRISMD_DISABLE", "").strip() == "1"
+        or os.environ.get("CMUX_PRISM_WARM", "1").strip().lower() in ("0", "off", "false", "no")
+        or os.environ.get("CMUX_PRISM_AUTO_WARM", "1").strip().lower() in ("0", "off", "false", "no")
+    )
+    if disabled:
+        rep = {"ok": True, "skipped": True, "reason": "disabled_by_env", "repos": []}
+        print(json.dumps(rep, indent=2, sort_keys=True) if emit_json else "prism-local warm-all: skipped (disabled)")
+        sys.exit(0)
+    results = []
+    any_err = False
+    for r_idx, r in enumerate(w_repos):
+        rp = Path(r).expanduser()
+        if not rp.is_dir():
+            results.append({"repo": str(rp), "ok": True, "skipped_missing_repo": True})
+            continue
+        ref_reports = []
+        seen_shas = set()
+        resolved = []
+        for rf in w_refs:
+            rev = subprocess.run(
+                ["git", "-C", str(rp), "rev-parse", "--verify", f"{rf}^{{commit}}"],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            if rev.returncode != 0 or not rev.stdout.strip():
+                continue
+            sha = rev.stdout.strip()
+            if sha in seen_shas:
+                continue
+            seen_shas.add(sha)
+            resolved.append((rf, sha))
+        for rf_idx, (rf, sha) in enumerate(resolved):
+            is_last = (r_idx == len(w_repos) - 1) and (rf_idx == len(resolved) - 1)
+            wcmd = [
+                sys.executable, "-I", str(wt_py), "prism-warm", sha,
+                "--store", w_store,
+                "--max-bytes", str(w_max_bytes),
+                "--min-free-bytes", str(w_min_free),
+                "--json",
+            ]
+            if no_gc or not is_last:
+                wcmd.append("--no-gc")
+            try:
+                proc = subprocess.run(wcmd, cwd=str(rp), capture_output=True, text=True, timeout=w_timeout, check=False)
+            except subprocess.TimeoutExpired:
+                any_err = True
+                ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": f"prism-warm {sha[:12]} timed out after {w_timeout}s"})
+                continue
+            except OSError as exc:
+                any_err = True
+                ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": f"prism-warm {sha[:12]} exec error: {exc}"})
+                continue
+            if proc.returncode != 0:
+                any_err = True
+                ref_reports.append({"ref": rf, "commit": sha, "ok": False, "error": (proc.stderr or proc.stdout).strip()[:200]})
+            else:
+                try:
+                    parsed = json.loads(proc.stdout.strip() or "{}")
+                except ValueError:
+                    parsed = {"ok": True}
+                ref_reports.append({"ref": rf, "commit": sha, "ok": bool(parsed.get("ok", True)), "report": parsed})
+        results.append({"repo": str(rp), "ok": all(x["ok"] for x in ref_reports), "refs": ref_reports})
+    rep = {"ok": not any_err, "skipped": False, "repos": results}
+    if emit_json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        print(f"prism-local warm-all: repos={len(results)} ok={rep['ok']}")
+    sys.exit(0 if rep["ok"] else 1)
 else:
     raise SystemExit(f"unknown internal cmd: {cmd}")
 PY
@@ -714,8 +1073,58 @@ case "$ACTION" in
     exit $?
     ;;
   gc)
-    run_py_helper gc "$SOCKET_PATH"
+    run_py_helper gc "$SOCKET_PATH" "$STORE_PATH"
     exit 0
+    ;;
+  install-hooks|uninstall-hooks)
+    run_py_helper "$ACTION" "${HOOK_REPO:-$PWD}" "$REPO_ROOT_DEFAULT/scripts/cmux_worktree.py" "$STORE_PATH"
+    exit $?
+    ;;
+  install-warm-agent)
+    _REPOS_JSON="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${WARM_REPOS[@]:-$PWD}")"
+    if [[ ${#WARM_REFS[@]} -gt 0 ]]; then
+      _REFS_JSON="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${WARM_REFS[@]}")"
+    else
+      _REFS_JSON="[]"
+    fi
+    WARM_PLIST_CONTENT="$(run_py_helper render-warm-plist "$WARM_LABEL" "$SCRIPT_DIR/prism-local-setup.sh" "$STORE_PATH" "$LOG_DIR" "$BIN_DIR" "$WARM_INTERVAL_S" "$WARM_TIMEOUT_S" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$_REPOS_JSON" "$_REFS_JSON")"
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "=== [dry-run] $WARM_PLIST_PATH (0644) ==="
+      printf '%s\n' "$WARM_PLIST_CONTENT"
+      exit 0
+    fi
+    mkdir -p "$STORE_PATH" "$LOG_DIR" "$(dirname "$WARM_PLIST_PATH")"
+    _tmp_wp="$(mktemp "$(dirname "$WARM_PLIST_PATH")/.tmp.cmux-prism-warm.XXXXXX")"
+    printf '%s\n' "$WARM_PLIST_CONTENT" > "$_tmp_wp"
+    chmod 0644 "$_tmp_wp"
+    mv -f "$_tmp_wp" "$WARM_PLIST_PATH"
+    if command -v plutil >/dev/null 2>&1; then
+      plutil -lint "$WARM_PLIST_PATH" >/dev/null
+    fi
+    if [[ "$NO_LAUNCHD" != "1" ]] && command -v launchctl >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/$WARM_LABEL" >/dev/null 2>&1 || true
+      launchctl bootstrap "gui/$(id -u)" "$WARM_PLIST_PATH"
+    fi
+    echo "Installed $WARM_LABEL (plist: $WARM_PLIST_PATH, interval: ${WARM_INTERVAL_S}s)"
+    exit 0
+    ;;
+  uninstall-warm-agent)
+    if [[ "$NO_LAUNCHD" != "1" ]] && command -v launchctl >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/$WARM_LABEL" >/dev/null 2>&1 || true
+    fi
+    rm -f "$WARM_PLIST_PATH"
+    echo "Uninstalled $WARM_LABEL (CAS store preserved at $STORE_PATH)"
+    exit 0
+    ;;
+  warm-all)
+    _REPOS_JSON="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${WARM_REPOS[@]:-$PWD}")"
+    if [[ ${#WARM_REFS[@]} -gt 0 ]]; then
+      _REFS_JSON="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${WARM_REFS[@]}")"
+    else
+      _REFS_JSON="[]"
+    fi
+    run_py_helper warm-all "$REPO_ROOT_DEFAULT/scripts/cmux_worktree.py" "$STORE_PATH" "$WARM_MAX_BYTES" "$WARM_MIN_FREE_BYTES" "$WARM_TIMEOUT_S" "$WARM_NO_GC" "$WARM_JSON" "$_REPOS_JSON" "$_REFS_JSON"
+    exit $?
     ;;
   doctor)
     PROBE_FLAG="1"

@@ -226,7 +226,14 @@ export class EnvironmentStore {
       return false;
     }
     const patch = environmentPatch(original, draft);
-    if (!Object.keys(patch).length) {
+    let hasPatchKey = false;
+    for (const key in patch) {
+      if (Object.hasOwn(patch, key)) {
+        hasPatchKey = true;
+        break;
+      }
+    }
+    if (!hasPatchKey) {
       if (!stayOpen) this.close();
       return false;
     }

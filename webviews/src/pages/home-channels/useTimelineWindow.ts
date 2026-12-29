@@ -20,6 +20,7 @@ import {
   type RefObject,
 } from "react";
 import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;
@@ -37,7 +38,11 @@ interface Metrics {
 class TimelineMetrics {
   private snapshot: Metrics = { heights: new Map(), scrollTop: 0, viewport: 1200 };
   private readonly listeners = new Set<() => void>();
+  private readonly observed = new Set<HTMLElement>();
   private observer?: SharedResizeObserverHandle;
+  private doc: Document | null = null;
+  private stopVisibility?: () => void;
+  private pendingSync = false;
 
   getSnapshot = (): Metrics => this.snapshot;
 
@@ -71,25 +76,67 @@ class TimelineMetrics {
   /** A row's ref: its height is measured now and whenever it changes. */
   observe = (element: HTMLElement | null): (() => void) | undefined => {
     if (!element) return undefined;
+    const ownerDoc = element.ownerDocument;
+    if (ownerDoc && this.doc !== ownerDoc) {
+      this.stopVisibility?.();
+      this.doc = ownerDoc;
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && this.pendingSync) this.flushVisible();
+      }, ownerDoc);
+    }
     this.observer ??= createSharedResizeBatchObserver((entries) => {
-      const heights = new Map(this.snapshot.heights);
-      let changed = false;
-      for (const entry of entries) {
+      if (isPageHidden(this.doc)) {
+        this.pendingSync = true;
+        return;
+      }
+      this.pendingSync = false;
+      let heights: Map<string, number> | undefined;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
         const key = (entry.target as HTMLElement).dataset.key;
-        const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-        if (key && heights.get(key) !== height) {
+        if (!key) continue;
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
+        if (current !== height) {
+          heights ??= new Map(this.snapshot.heights);
           heights.set(key, height);
-          changed = true;
         }
       }
-      if (changed) this.publish({ ...this.snapshot, heights });
+      if (heights) this.publish({ ...this.snapshot, heights });
     });
+    this.observed.add(element);
     this.observer.observe(element);
     const observer = this.observer;
-    return () => observer.unobserve(element);
+    return () => {
+      this.observed.delete(element);
+      observer.unobserve(element);
+    };
   };
 
+  private flushVisible(): void {
+    this.pendingSync = false;
+    let heights: Map<string, number> | undefined;
+    for (const element of this.observed) {
+      if (!element.isConnected) continue;
+      const key = element.dataset.key;
+      if (!key) continue;
+      const height = element.getBoundingClientRect().height;
+      if (!(height > 0)) continue;
+      const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
+      if (current !== height) {
+        heights ??= new Map(this.snapshot.heights);
+        heights.set(key, height);
+      }
+    }
+    if (heights) this.publish({ ...this.snapshot, heights });
+  }
+
   dispose(): void {
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.doc = null;
+    this.pendingSync = false;
+    this.observed.clear();
     this.observer?.disconnect();
     this.observer = undefined;
   }

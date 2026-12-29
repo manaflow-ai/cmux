@@ -88,6 +88,42 @@ printf '%s\n' "$chrome_out"
 shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
 [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
 
+# >>> shared-pane-prebuild (scripts/measure/tests/interaction-latency-shared-builds.test.sh runs these)
+# nightly_interaction_latency.py invokes `web-ui-suite.ts --only <bench>` once per interaction, so web-ui-suite's
+# own multi-bench sharedBuilds() never runs and every pane bench (chat_open, chat_switch, thread_rail_jump,
+# tool_call_burst, transcript_replay) rebuilt the production Vite pane (~24 s each). Prebuild it once here when
+# two or more pane-using interactions are planned; web-ui-suite inherits process.env into each child bench.
+count_pane_interactions() {
+  local list="$1" key count=0 old_ifs="$IFS"
+  IFS=,
+  for key in $list; do
+    case "$key" in
+      chat_open|chat_switch|thread_rail_jump|tool_call_burst|transcript_replay) count=$((count + 1)) ;;
+    esac
+  done
+  IFS="$old_ifs"
+  printf '%s\n' "$count"
+}
+
+prebuild_shared_pane() {
+  local list="$1" repo_root="$2" work_dir="$3" pane_count pane_dir
+  [[ -z "${CMUX_BENCH_PANE_DIR:-}" ]] || return 0
+  pane_count="$(count_pane_interactions "$list")"
+  (( pane_count >= 2 )) || return 0
+  [[ -f "$repo_root/webviews/bench/support/prebuild.ts" ]] || return 0
+  pane_dir="$work_dir/shared-pane"
+  mkdir -p "$pane_dir"
+  if (cd "$repo_root/webviews" && bun bench/support/prebuild.ts pane "$pane_dir") \
+    && [[ -f "$pane_dir/.shared-build-done" ]]; then
+    export CMUX_BENCH_PANE_DIR="$pane_dir"
+    echo "interaction-latency-linux.sh: reusing shared pane build across $pane_count interactions"
+  else
+    rm -rf "$pane_dir"
+    echo "interaction-latency-linux.sh: shared pane prebuild failed; each bench will build its own" >&2
+  fi
+}
+# <<< shared-pane-prebuild
+
 # The plan the runner job made, rebuilt from its interaction keys in its order.
 python3 -I - "$interactions" "$bench_head" "$work/plan.json" <<'PY' || exit 1
 import json, sys
@@ -100,6 +136,25 @@ if unknown:
 json.dump({"schema": nil.SCHEMA, "head": head, "run": [{"key": k, "bench": nil.INTERACTIONS[k][0]} for k in keys]},
           open(dest, "w"))
 PY
+# nightly_interaction_latency.py invokes web-ui-suite.ts --only <bench> once per planned interaction, which
+# bypasses web-ui-suite's multi-bench sharedBuilds(). When 2+ planned benches consume the shared agent pane
+# (CMUX_BENCH_PANE_DIR), prebuild it once here so each pane bench skips a ~24s Vite rebuild.
+if [ -z "${CMUX_BENCH_PANE_DIR:-}" ] && [ -f webviews/bench/support/prebuild.ts ] && python3 -I - "$work/plan.json" <<'PANE_PY'
+import json, sys
+PANE_BENCHES = {"chat-open", "chat-switch", "thread-rail-jump", "tool-call-burst", "transcript-replay"}
+plan = json.load(open(sys.argv[1]))
+n = sum(1 for item in plan.get("run") or [] if item.get("bench") in PANE_BENCHES)
+sys.exit(0 if n >= 2 else 1)
+PANE_PY
+then
+  mkdir -p "$work/shared-pane"
+  if (cd webviews && bun bench/support/prebuild.ts pane "$work/shared-pane"); then
+    export CMUX_BENCH_PANE_DIR="$work/shared-pane"
+  else
+    echo "interaction-latency-linux.sh: shared pane prebuild failed; benches will build their own" >&2
+  fi
+fi
+prebuild_shared_pane "$interactions" "$bench_root" "$work"
 python3 -I scripts/ci/nightly_interaction_latency.py run --plan "$work/plan.json" --webviews webviews --out "$out"
 [ -f "$out/results.json" ] || { echo "interaction-latency-linux.sh: no results.json" >&2; exit 1; }
 echo "interaction-latency-linux.sh: wrote artifacts/interaction-latency/results.json"

@@ -22,6 +22,7 @@ final class AppFailureNSView: NSView {
     private let copyText: @MainActor (String) -> Void
     private var shown: AppFailureCopy?
     private var detailsOpen = false
+    private(set) var cachedButtonTitles: [ObjectIdentifier: (text: String, font: NSFont, color: NSColor)] = [:]
 
     init(copyText: @escaping @MainActor (String) -> Void = AppFailureNSView.copyToPasteboard) {
         self.copyText = copyText
@@ -156,12 +157,13 @@ final class AppFailureNSView: NSView {
     }
 
     private func applyTheme() {
-        performWithTheme {
+        let accent = performWithTheme { () -> NSColor in
             title.textColor = Palette.textSecondary
             location.textColor = Palette.textTertiary
             raw.textColor = Palette.textTertiary
+            return Palette.accent
         }
-        for button in [reloadButton, copyButton, detailsButton] { setTitle(button, button.title) }
+        for button in [reloadButton, copyButton, detailsButton] { setTitle(button, button.title, color: accent) }
     }
 
     /// Copy Error's default: the raw reason on the general pasteboard, as plain text.
@@ -180,10 +182,22 @@ final class AppFailureNSView: NSView {
         return button
     }
 
-    private func setTitle(_ button: NSButton, _ text: String) {
-        let color = performWithTheme { Palette.accent }
-        button.title = text
-        button.attributedTitle = NSAttributedString(string: text, attributes: [.font: Typography.caption, .foregroundColor: color])
-        button.setAccessibilityLabel(text)
+    private func setTitle(_ button: NSButton, _ text: String, color: NSColor? = nil) {
+        let accent = color ?? performWithTheme { Palette.accent }
+        let font = Typography.caption
+        let id = ObjectIdentifier(button)
+        if let cached = cachedButtonTitles[id],
+           cached.text == text,
+           cached.font == font,
+           cached.color == accent,
+           button.attributedTitle.string == text {
+            return
+        }
+        cachedButtonTitles[id] = (text, font, accent)
+        if button.title != text {
+            button.title = text
+            button.setAccessibilityLabel(text)
+        }
+        button.attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: accent])
     }
 }

@@ -80,15 +80,22 @@ export class StartingSends {
 
   /** The prompts waiting or going, oldest first. */
   get rows(): readonly StartingSend[] {
-    return this.items.map(({ id, text, attachments, at, sentIn, asSent, steer }) => ({
-      id,
-      text,
-      attachments,
-      at,
-      sentIn,
-      ...(asSent ? { asSent } : {}),
-      ...(steer ? { steer } : {}),
-    }));
+    const items = this.items;
+    const out: StartingSend[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      const row: StartingSend = {
+        id: item.id,
+        text: item.text,
+        attachments: item.attachments,
+        at: item.at,
+        sentIn: item.sentIn,
+      };
+      if (item.asSent) row.asSent = item.asSent;
+      if (item.steer) row.steer = item.steer;
+      out.push(row);
+    }
+    return out;
   }
   /** Some prompt has not been taken yet: a prompt sent now waits behind it. */
   get busy(): boolean {
@@ -244,67 +251,11 @@ function startingRow(send: StartingSend): AcpmuxRow {
  * discontinuity"). Prompts sent after it wait in the queue, as they do behind any running turn.
  * Once the chat's client draws that prompt's row (the same id) it is the client's.
  */
-function hasRowId(rows: readonly AcpmuxRow[], targetId: string): boolean {
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (rows[i]!.id === targetId) return true;
+function hasRowId(rows: readonly AcpmuxRow[], id: string): boolean {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i]!.id === id) return true;
   }
   return false;
-}
-
-function hasUserRow(rows: readonly AcpmuxRow[]): boolean {
-  for (let i = 0; i < rows.length; i += 1) {
-    if (rows[i]!.kind === "user") return true;
-  }
-  return false;
-}
-
-/** Finds which `local-<id>` entries from `sends` are already drawn in `rows`, scanning backwards
- * from the tail (where newly sent prompts sit) without allocating an O(rows.length) Set. */
-function drawnLocalIds(rows: readonly AcpmuxRow[], sends: readonly StartingSend[]): Set<string> | null {
-  if (rows.length === 0 || sends.length === 0) return null;
-  const wanted = new Set<string>();
-  for (let i = 0; i < sends.length; i += 1) wanted.add(`local-${sends[i]!.id}`);
-  let found: Set<string> | null = null;
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const id = rows[i]!.id;
-    if (wanted.has(id)) {
-      found ??= new Set();
-      found.add(id);
-      if (found.size === wanted.size) break;
-    }
-  }
-  return found;
-}
-
-export function withStartingPrompt(raw: AcpmuxSnapshot, starting: readonly StartingSend[]): AcpmuxSnapshot {
-  const first = starting[0];
-  if (!first) return raw;
-  // A prompt sent to an idle chat that waits for acpmux to connect (`asSent`) is its sent row from
-  // the send, as is each sent the same way right behind it, until the client draws each. A row
-  // steered from the queue (`steer`) is its sent row from that press wherever it is in line: it
-  // waits only for acpmux to take the prompts before it, never as a queued row (Leo, 2026-11-30).
-  // A new chat's first prompt is its first row too, while the chat has none of the person's yet.
-  const opens = !first.asSent && !hasUserRow(raw.rows);
-  let leading = true;
-  const candidates: StartingSend[] = [];
-  for (let i = 0; i < starting.length; i += 1) {
-    const send = starting[i]!;
-    leading &&= send.asSent === true;
-    if (leading || send.steer === true || (opens && i === 0)) candidates.push(send);
-  }
-  if (candidates.length === 0) return raw;
-  if (candidates.length === 1) {
-    const only = candidates[0]!;
-    if (hasRowId(raw.rows, `local-${only.id}`)) return raw;
-    return { ...raw, rows: [...raw.rows, startingRow(only)] };
-  }
-  const drawn = drawnLocalIds(raw.rows, candidates);
-  const sent: AcpmuxRow[] = [];
-  for (let i = 0; i < candidates.length; i += 1) {
-    const send = candidates[i]!;
-    if (!drawn?.has(`local-${send.id}`)) sent.push(startingRow(send));
-  }
-  return sent.length ? { ...raw, rows: [...raw.rows, ...sent] } : raw;
 }
 
 function wakingRow(send: StartingSend): AcpmuxRow {
@@ -321,6 +272,58 @@ function wakingRow(send: StartingSend): AcpmuxRow {
   };
 }
 
+export function withStartingPrompt(raw: AcpmuxSnapshot, starting: readonly StartingSend[]): AcpmuxSnapshot {
+  const first = starting[0];
+  if (!first) return raw;
+  // A prompt sent to an idle chat that waits for acpmux to connect (`asSent`) is its sent row from
+  // the send, as is each sent the same way right behind it, until the client draws each. A row
+  // steered from the queue (`steer`) is its sent row from that press wherever it is in line: it
+  // waits only for acpmux to take the prompts before it, never as a queued row (Leo, 2026-11-30).
+  // A new chat's first prompt is its first row too, while the chat has none of the person's yet.
+  const rows = raw.rows;
+  let opens = false;
+  if (!first.asSent) {
+    opens = true;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i]!.kind === "user") {
+        opens = false;
+        break;
+      }
+    }
+  }
+  if (starting.length === 1) {
+    if (!(first.asSent === true || first.steer === true || opens)) return raw;
+    if (hasRowId(rows, `local-${first.id}`)) return raw;
+    return { ...raw, rows: [...rows, startingRow(first)] };
+  }
+  let leading = true;
+  const candidates: StartingSend[] = [];
+  const candidateIds: string[] = [];
+  for (let i = 0; i < starting.length; i++) {
+    const send = starting[i]!;
+    leading &&= send.asSent === true;
+    if (leading || send.steer === true || (opens && send === first)) {
+      candidates.push(send);
+      candidateIds.push(`local-${send.id}`);
+    }
+  }
+  if (candidates.length === 0) return raw;
+  if (candidates.length === 1) {
+    if (hasRowId(rows, candidateIds[0]!)) return raw;
+    return { ...raw, rows: [...rows, startingRow(candidates[0]!)] };
+  }
+  const needed = new Set<string>(candidateIds);
+  for (let i = rows.length - 1; i >= 0 && needed.size > 0; i--) {
+    needed.delete(rows[i]!.id);
+  }
+  if (needed.size === 0) return raw;
+  const sent: AcpmuxRow[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (needed.has(candidateIds[i]!)) sent.push(startingRow(candidates[i]!));
+  }
+  return sent.length ? { ...raw, rows: [...rows, ...sent] } : raw;
+}
+
 /**
  * Prompts sent while the chat's Cloud machine wakes (cloudWake.ts, held by trustHeld.ts `waking`) are
  * the transcript's rows from the send, pending, as a sent prompt is: never a box stacked on the
@@ -329,19 +332,30 @@ function wakingRow(send: StartingSend): AcpmuxRow {
  * and once the client draws that row it is the client's.
  */
 export function withWakingPrompts(raw: AcpmuxSnapshot, waking: readonly StartingSend[]): AcpmuxSnapshot {
-  if (waking.length === 0) return raw;
-  if (waking.length === 1) {
-    const only = waking[0]!;
-    if (hasRowId(raw.rows, `local-${only.id}`)) return raw;
-    return { ...raw, rows: [...raw.rows, wakingRow(only)] };
+  const len = waking.length;
+  if (len === 0) return raw;
+  const rows = raw.rows;
+  if (len === 1) {
+    const send = waking[0]!;
+    if (hasRowId(rows, `local-${send.id}`)) return raw;
+    return { ...raw, rows: [...rows, wakingRow(send)] };
   }
-  const drawn = drawnLocalIds(raw.rows, waking);
+  const ids: string[] = [];
+  const needed = new Set<string>();
+  for (let i = 0; i < len; i++) {
+    const id = `local-${waking[i]!.id}`;
+    ids.push(id);
+    needed.add(id);
+  }
+  for (let i = rows.length - 1; i >= 0 && needed.size > 0; i--) {
+    needed.delete(rows[i]!.id);
+  }
+  if (needed.size === 0) return raw;
   const added: AcpmuxRow[] = [];
-  for (let i = 0; i < waking.length; i += 1) {
-    const send = waking[i]!;
-    if (!drawn?.has(`local-${send.id}`)) added.push(wakingRow(send));
+  for (let i = 0; i < len; i++) {
+    if (needed.has(ids[i]!)) added.push(wakingRow(waking[i]!));
   }
-  return added.length ? { ...raw, rows: [...raw.rows, ...added] } : raw;
+  return added.length ? { ...raw, rows: [...rows, ...added] } : raw;
 }
 
 /**
@@ -355,19 +369,24 @@ export function startingIn(
   here: StartingPlace,
   started: { sessionId: string; visit: number } | undefined,
 ): readonly StartingSend[] {
-  if (starting.length === 0) return starting;
-  const shown: StartingSend[] = [];
-  for (let i = 0; i < starting.length; i += 1) {
+  const len = starting.length;
+  if (len === 0) return starting;
+  let shown: StartingSend[] | undefined;
+  for (let i = 0; i < len; i++) {
     const send = starting[i]!;
     const { sentIn } = send;
-    const match = sentIn.chat
+    const keep = sentIn.chat
       ? sentIn.chat === here.chat
       : here.chat
         ? started?.sessionId === here.chat && started.visit === sentIn.visit
         : sentIn.visit === here.visit;
-    if (match) shown.push(send);
+    if (!keep) {
+      if (shown === undefined) shown = starting.slice(0, i);
+    } else if (shown !== undefined) {
+      shown.push(send);
+    }
   }
-  return shown.length === starting.length ? starting : shown;
+  return shown ?? starting;
 }
 
 /// The starting prompts the composer's queue still draws: not one the transcript draws.
@@ -375,16 +394,25 @@ export function queuedStartingSends(
   starting: readonly StartingSend[],
   rows: readonly AcpmuxRow[],
 ): readonly StartingSend[] {
-  if (starting.length === 0 || rows.length === 0) return starting;
-  if (starting.length === 1) {
-    return hasRowId(rows, `local-${starting[0]!.id}`) ? [] : starting;
+  const len = starting.length;
+  if (len === 0 || rows.length === 0) return starting;
+  if (len === 1) return hasRowId(rows, `local-${starting[0]!.id}`) ? [] : starting;
+  const ids: string[] = [];
+  const wanted = new Set<string>();
+  for (let i = 0; i < len; i++) {
+    const id = `local-${starting[i]!.id}`;
+    ids.push(id);
+    wanted.add(id);
   }
-  const drawn = drawnLocalIds(rows, starting);
-  if (!drawn) return starting;
-  const queued: StartingSend[] = [];
-  for (let i = 0; i < starting.length; i += 1) {
-    const send = starting[i]!;
-    if (!drawn.has(`local-${send.id}`)) queued.push(send);
+  let matched = 0;
+  for (let i = rows.length - 1; i >= 0 && wanted.size > 0; i--) {
+    if (wanted.delete(rows[i]!.id)) matched += 1;
   }
-  return queued;
+  if (matched === 0) return starting;
+  if (wanted.size === 0) return [];
+  const out: StartingSend[] = [];
+  for (let i = 0; i < len; i++) {
+    if (wanted.has(ids[i]!)) out.push(starting[i]!);
+  }
+  return out;
 }

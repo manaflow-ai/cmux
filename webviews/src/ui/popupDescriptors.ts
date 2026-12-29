@@ -14,25 +14,9 @@ function optionIds(
   reserved: readonly string[] = [],
 ): Map<string, string> {
   const result = new Map<string, string>();
-  if (values.length === 0) return result;
   const used = new Set(reserved);
-  const unique: string[] = [];
-  if (values.length === 1) {
-    unique.push(values[0]!);
-  } else {
-    const seen = new Set<string>();
-    for (let i = 0; i < values.length; i += 1) {
-      const value = values[i]!;
-      if (!seen.has(value)) {
-        seen.add(value);
-        unique.push(value);
-      }
-    }
-    // Sorting makes collision suffixes independent of the caller's display order.
-    if (unique.length > 1) unique.sort();
-  }
-  for (let u = 0; u < unique.length; u += 1) {
-    const value = unique[u]!;
+  // Sorting makes collision suffixes independent of the caller's display order.
+  for (const value of [...new Set(values)].sort()) {
     let first = 0x811c9dc5;
     let second = 0x9e3779b9;
     for (let index = 0; index < value.length; index++) {
@@ -52,20 +36,13 @@ function optionIds(
 /** A Combobox always needs a query field, even when its caller supplies action rows only. */
 export function popupSearchId(model: PopupDescription): string {
   const reserved: string[] = [];
-  const visit = (rows: readonly PopupRow[] | undefined) => {
-    if (!rows) return;
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i]!;
-      reserved.push(row.id);
-      if (row.actions) {
-        for (let j = 0; j < row.actions.length; j += 1) reserved.push(row.actions[j]!.id);
-      }
+  const visit = (rows: readonly PopupRow[]) => {
+    for (const row of rows) {
+      reserved.push(row.id, ...(row.actions?.map((action) => action.id) ?? []));
       if (row.children) visit(row.children);
     }
   };
-  visit(model.rail);
-  visit(model.rows);
-  visit(model.footer);
+  visit([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
   return optionIds(["query"], "search", reserved).get("query")!;
 }
 
@@ -85,26 +62,18 @@ function findPopupAction(
   matches: (action: ResolvedAction) => boolean,
   includeAuxiliary = true,
 ): ResolvedAction | undefined {
-  function find(rows: readonly PopupRow[] | undefined): ResolvedAction | undefined {
-    if (!rows) return undefined;
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i]!;
+  function find(rows: readonly PopupRow[]): ResolvedAction | undefined {
+    for (const row of rows) {
       if (row.disabled) continue;
       if (row.kind === "action" && matches(row)) return row;
-      if (includeAuxiliary && row.actions) {
-        for (let j = 0; j < row.actions.length; j += 1) {
-          const candidate = row.actions[j]!;
-          if (!candidate.disabled && matches(candidate)) return candidate;
-        }
-      }
-      if (row.children) {
-        const child = find(row.children);
-        if (child) return child;
-      }
+      const action = includeAuxiliary && row.actions?.find((candidate) => !candidate.disabled && matches(candidate));
+      if (action) return action;
+      const child = row.children && find(row.children);
+      if (child) return child;
     }
     return undefined;
   }
-  return find(model.rail) ?? find(model.rows) ?? find(model.footer);
+  return find([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
 }
 
 export interface PopupActionInput {
@@ -147,13 +116,17 @@ export interface SelectDescriptorInput {
   width?: number;
 }
 export function selectDescription(input: SelectDescriptorInput): PopupDescription {
-  const values: string[] = [];
-  for (let i = 0; i < input.options.length; i += 1) values.push(input.options[i]!.value);
-  const ids = optionIds(values, "option");
-  const rows: PopupRow[] = [];
-  for (let i = 0; i < input.options.length; i += 1) {
-    const option = input.options[i]!;
-    rows.push(
+  const ids = optionIds(
+    input.options.map((option) => option.value),
+    "option",
+  );
+  return {
+    side: "bottom",
+    align: "start",
+    width: input.width ?? 220,
+    ...(input.label ? { title: input.label } : {}),
+    highlighted: ids.get(input.value),
+    rows: input.options.map((option) =>
       choiceRow({
         id: ids.get(option.value)!,
         value: option.value,
@@ -163,15 +136,7 @@ export function selectDescription(input: SelectDescriptorInput): PopupDescriptio
         disabledReason: option.disabledReason,
         checked: option.value === input.value,
       }),
-    );
-  }
-  return {
-    side: "bottom",
-    align: "start",
-    width: input.width ?? 220,
-    ...(input.label ? { title: input.label } : {}),
-    highlighted: ids.get(input.value),
-    rows,
+    ),
   };
 }
 export interface ComboboxDescriptorInput {
@@ -186,25 +151,18 @@ export interface ComboboxDescriptorInput {
 }
 export function comboboxDescription(input: ComboboxDescriptorInput): PopupDescription {
   const ids = optionIds(input.suggestions, "suggestion");
-  let ordered: readonly string[];
-  if (!input.pinnedSuggestions || input.pinnedSuggestions.length === 0) {
-    ordered = input.suggestions;
-  } else {
-    const pinned = new Set(input.pinnedSuggestions);
-    const regular: string[] = [];
-    const trailing: string[] = [];
-    for (let i = 0; i < input.suggestions.length; i += 1) {
-      const value = input.suggestions[i]!;
-      if (pinned.has(value)) trailing.push(value);
-      else regular.push(value);
-    }
-    for (let i = 0; i < trailing.length; i += 1) regular.push(trailing[i]!);
-    ordered = regular;
-  }
-  const rows: PopupRow[] = [];
-  for (let i = 0; i < ordered.length; i += 1) {
-    const value = ordered[i]!;
-    rows.push(
+  const pinned = new Set(input.pinnedSuggestions ?? []);
+  const ordered = [
+    ...input.suggestions.filter((value) => !pinned.has(value)),
+    ...input.suggestions.filter((value) => pinned.has(value)),
+  ];
+  return {
+    side: "bottom",
+    align: "start",
+    width: input.width ?? 280,
+    ...(input.label ? { title: input.label } : {}),
+    search: { id: "query", value: input.query ?? "", placeholder: input.placeholder ?? input.label ?? "Search" },
+    rows: ordered.map((value) =>
       choiceRow({
         // Keep search identity stable across filtering, in a separate ID namespace.
         id: ids.get(value)!,
@@ -213,15 +171,7 @@ export function comboboxDescription(input: ComboboxDescriptorInput): PopupDescri
         checked: input.current?.(value) ?? false,
         disabled: input.disabled?.(value) ?? false,
       }),
-    );
-  }
-  return {
-    side: "bottom",
-    align: "start",
-    width: input.width ?? 280,
-    ...(input.label ? { title: input.label } : {}),
-    search: { id: "query", value: input.query ?? "", placeholder: input.placeholder ?? input.label ?? "Search" },
-    rows,
+    ),
   };
 }
 export interface ContextDescriptorInput {
@@ -238,18 +188,17 @@ export function contextDescription(
   items: readonly ContextDescriptorInput[],
   options: { width?: number; title?: string } = {},
 ): PopupDescription {
-  const separatorTargets: string[] = [];
-  const reserved: string[] = [];
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i]!;
-    reserved.push(item.id);
-    if (item.separatorBefore) separatorTargets.push(item.id);
-  }
-  const separators = separatorTargets.length > 0 ? optionIds(separatorTargets, "separator", reserved) : undefined;
   const rows: PopupRow[] = [];
+  const separatorIds: string[] = [];
+  const allIds: string[] = [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!;
-    if (item.separatorBefore && separators) rows.push(separatorRow(separators.get(item.id)!));
+    allIds.push(item.id);
+    if (item.separatorBefore) separatorIds.push(item.id);
+  }
+  const separators = optionIds(separatorIds, "separator", allIds);
+  for (const item of items) {
+    if (item.separatorBefore) rows.push(separatorRow(separators.get(item.id)!));
     const { separatorBefore: _separatorBefore, ...row } = item;
     rows.push(actionRow(row));
   }

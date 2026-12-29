@@ -220,9 +220,54 @@ impl Capsule {
 
     /// Sets `id` from the rest of the manifest.
     pub fn seal(&mut self) {
+        struct Sha256Writer {
+            hasher: Sha256,
+            buf: [u8; 1024],
+            len: usize,
+        }
+
+        impl Sha256Writer {
+            fn flush_buf(&mut self) {
+                if self.len > 0 {
+                    if let Some(filled) = self.buf.get(..self.len) {
+                        self.hasher.update(filled);
+                    }
+                    self.len = 0;
+                }
+            }
+        }
+
+        impl std::io::Write for Sha256Writer {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if data.len() >= self.buf.len() {
+                    self.flush_buf();
+                    self.hasher.update(data);
+                    return Ok(data.len());
+                }
+                let end = self.len.saturating_add(data.len());
+                if end > self.buf.len() {
+                    self.flush_buf();
+                }
+                let next_end = self.len.saturating_add(data.len());
+                if let Some(dst) = self.buf.get_mut(self.len..next_end) {
+                    dst.copy_from_slice(data);
+                    self.len = next_end;
+                }
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.flush_buf();
+                Ok(())
+            }
+        }
+
         self.id.clear();
-        let digest = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
-        self.id = hex(&digest).chars().take(16).collect();
+        let mut writer = Sha256Writer { hasher: Sha256::new(), buf: [0u8; 1024], len: 0 };
+        let _ = serde_json::to_writer(&mut writer, self);
+        writer.flush_buf();
+        let digest = writer.hasher.finalize();
+        self.id = hex(digest.as_slice().get(..8).unwrap_or(digest.as_slice()));
     }
 
     /// Masks every free-text field with `mask` and replaces each of `secrets` (exact values) with
@@ -260,18 +305,34 @@ impl Capsule {
     /// The secrets (by their position in `secrets`) still present anywhere in the serialized
     /// capsule, including JSON-escaped forms. Empty means the canary check passed.
     pub fn leaks(&self, secrets: &[String]) -> Vec<usize> {
-        let bytes = serde_json::to_string(self).unwrap_or_default();
-        secrets
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.len() >= 6)
-            .filter(|(_, s)| {
-                let escaped = serde_json::to_string(s).unwrap_or_default();
-                let escaped = escaped.trim_matches('"');
-                bytes.contains(s.as_str()) || bytes.contains(escaped)
-            })
-            .map(|(i, _)| i)
-            .collect()
+        if !secrets.iter().any(|s| s.len() >= 6) {
+            return Vec::new();
+        }
+        let cap =
+            self.diff.len().saturating_add(self.observed.output_tail.len()).saturating_add(1024);
+        let mut raw = Vec::with_capacity(cap);
+        let _ = serde_json::to_writer(&mut raw, self);
+        let bytes = String::from_utf8(raw).unwrap_or_default();
+        let mut found = Vec::new();
+        for (i, s) in secrets.iter().enumerate() {
+            if s.len() < 6 {
+                continue;
+            }
+            if bytes.contains(s.as_str()) {
+                found.push(i);
+                continue;
+            }
+            // JSON compact serialization only escapes `"`, `\`, and ASCII control bytes < 0x20.
+            if s.bytes().any(|b| b == b'"' || b == b'\\' || b < 0x20)
+                && serde_json::to_string(s).ok().is_some_and(|esc| {
+                    let trimmed = esc.trim_matches('"');
+                    !trimmed.is_empty() && bytes.contains(trimmed)
+                })
+            {
+                found.push(i);
+            }
+        }
+        found
     }
 
     /// Takes one entry out before sharing: `diff` (all of it), `diff:PATH`, `output`, `env:NAME`,
@@ -364,80 +425,173 @@ pub fn judge(capsule: &Capsule, output: &str) -> (Option<i32>, Verdict, Vec<Stri
 /// durations, addresses or thread ids, the checkout's absolute path (`root`) written `<ROOT>`, and
 /// whitespace collapsed.
 pub fn normalize(text: &str, root: Option<&str>) -> String {
-    let text = strip_ansi(text);
-    let text = match root.map(|r| r.trim_end_matches('/')).filter(|r| r.len() > 1) {
-        Some(root) => text.replace(root, "<ROOT>"),
-        None => text,
+    let stripped = strip_ansi_cow(text);
+    let replaced = match root.map(|r| r.trim_end_matches('/')).filter(|r| r.len() > 1) {
+        Some(root) => replace_cow(stripped, root, "<ROOT>"),
+        None => stripped,
+    };
+    let mut out = String::with_capacity(replaced.len());
+    for line in replaced.lines() {
+        normalize_line_into(line, &mut out);
+    }
+    out
+}
+
+fn replace_cow<'a>(
+    text: std::borrow::Cow<'a, str>,
+    needle: &str,
+    replacement: &str,
+) -> std::borrow::Cow<'a, str> {
+    let Some(first) = text.find(needle) else {
+        return text;
     };
     let mut out = String::with_capacity(text.len());
-    for line in text.lines() {
-        let line = normalize_line(line);
-        if !line.is_empty() {
-            out.push_str(&line);
-            out.push('\n');
-        }
+    if let Some(prefix) = text.get(..first) {
+        out.push_str(prefix);
     }
-    out
+    out.push_str(replacement);
+    let mut rest = text.get(first.saturating_add(needle.len())..).unwrap_or("");
+    while let Some(pos) = rest.find(needle) {
+        if let Some(before) = rest.get(..pos) {
+            out.push_str(before);
+        }
+        out.push_str(replacement);
+        rest = rest.get(pos.saturating_add(needle.len())..).unwrap_or("");
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
-fn normalize_line(line: &str) -> String {
-    let words: Vec<String> = line.split_whitespace().map(normalize_word).collect();
-    words.join(" ")
+#[inline]
+fn normalize_line_into(line: &str, out: &mut String) {
+    let mut wrote_any = false;
+    for word in line.split_whitespace() {
+        if wrote_any {
+            out.push(' ');
+        }
+        normalize_word_into(word, out);
+        wrote_any = true;
+    }
+    if wrote_any {
+        out.push('\n');
+    }
 }
 
-fn normalize_word(word: &str) -> String {
-    let trimmed = word.trim_matches(|c: char| "()[],;".contains(c));
-    let is_hex = trimmed.len() > 4
+#[inline]
+fn is_word_punct(byte: u8) -> bool {
+    matches!(byte, b'(' | b')' | b'[' | b']' | b',' | b';')
+}
+
+#[inline]
+fn normalize_word_into(word: &str, out: &mut String) {
+    let bytes = word.as_bytes();
+    let mut start = 0usize;
+    while start < bytes.len() && bytes.get(start).is_some_and(|&b| is_word_punct(b)) {
+        start = start.saturating_add(1);
+    }
+    let mut end = bytes.len();
+    while end > start && bytes.get(end.saturating_sub(1)).is_some_and(|&b| is_word_punct(b)) {
+        end = end.saturating_sub(1);
+    }
+    let trimmed = word.get(start..end).unwrap_or("");
+    let replacement = if trimmed.len() > 4
         && trimmed.starts_with("0x")
-        && trimmed.get(2..).is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
-    if is_hex {
-        return word.replace(trimmed, "<HEX>");
-    }
-    if is_duration(trimmed) {
-        return word.replace(trimmed, "<T>");
-    }
-    if let Some(id) = trimmed.strip_prefix("ThreadId(")
-        && id.trim_end_matches(')').chars().all(|c| c.is_ascii_digit())
+        && trimmed.as_bytes().get(2..).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
     {
-        return word.replace(trimmed, "ThreadId(<N>");
+        Some("<HEX>")
+    } else if is_duration(trimmed) {
+        Some("<T>")
+    } else if let Some(id) = trimmed.strip_prefix("ThreadId(")
+        && id.trim_end_matches(')').bytes().all(|b| b.is_ascii_digit())
+    {
+        Some("ThreadId(<N>")
+    } else {
+        None
+    };
+
+    if let Some(repl) = replacement {
+        if let Some(prefix) = word.get(..start) {
+            out.push_str(prefix);
+        }
+        out.push_str(repl);
+        if let Some(suffix) = word.get(end..) {
+            out.push_str(suffix);
+        }
+    } else {
+        out.push_str(word);
     }
-    word.to_owned()
 }
 
+#[inline]
 fn is_duration(word: &str) -> bool {
-    for unit in ["ms", "µs", "us", "ns", "s", "m"] {
-        if let Some(number) = word.strip_suffix(unit)
-            && !number.is_empty()
-            && number.chars().all(|c| c.is_ascii_digit() || c == '.')
-            && number.chars().next().is_some_and(|c| c.is_ascii_digit())
-            && (unit != "m" && unit != "s" || number.contains('.'))
-        {
-            return true;
+    let bytes = word.as_bytes();
+    let (Some(&first), Some(&last)) = (bytes.first(), bytes.last()) else {
+        return false;
+    };
+    if !first.is_ascii_digit() || !matches!(last, b's' | b'm') {
+        return false;
+    }
+    let (number, needs_dot) = if let Some(n) = word
+        .strip_suffix("ms")
+        .or_else(|| word.strip_suffix("µs"))
+        .or_else(|| word.strip_suffix("us"))
+        .or_else(|| word.strip_suffix("ns"))
+    {
+        (n, false)
+    } else if let Some(n) = word.strip_suffix('s').or_else(|| word.strip_suffix('m')) {
+        (n, true)
+    } else {
+        return false;
+    };
+    if number.is_empty() {
+        return false;
+    }
+    let mut has_dot = false;
+    for &b in number.as_bytes() {
+        if b == b'.' {
+            has_dot = true;
+        } else if !b.is_ascii_digit() {
+            return false;
         }
     }
-    false
+    !needs_dot || has_dot
 }
 
-fn strip_ansi(text: &str) -> String {
+fn strip_ansi_cow(text: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let Some(first) = bytes.iter().position(|&b| b == 0x1b || b == b'\r') else {
+        return std::borrow::Cow::Borrowed(text);
+    };
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for d in chars.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
-                    }
+    let mut pos = 0usize;
+    let mut hit = first;
+    loop {
+        if let Some(chunk) = text.get(pos..hit) {
+            out.push_str(chunk);
+        }
+        let b = bytes.get(hit).copied();
+        let mut next = hit.saturating_add(1);
+        if b == Some(0x1b) && bytes.get(next) == Some(&b'[') {
+            next = next.saturating_add(1);
+            if let Some(tail) = bytes.get(next..) {
+                match tail.iter().position(u8::is_ascii_alphabetic) {
+                    Some(end) => next = next.saturating_add(end).saturating_add(1),
+                    None => next = bytes.len(),
                 }
             }
-            continue;
         }
-        if c != '\r' {
-            out.push(c);
+        pos = next;
+        match bytes.get(pos..).and_then(|rest| rest.iter().position(|&c| c == 0x1b || c == b'\r')) {
+            Some(rel) => hit = pos.saturating_add(rel),
+            None => {
+                if let Some(tail) = text.get(pos..) {
+                    out.push_str(tail);
+                }
+                break;
+            }
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// The failure lines of `output`, normalized: Rust panics and test failures, compiler errors,
@@ -466,10 +620,10 @@ pub fn derive_signature(output: &str, root: Option<&str>) -> Vec<String> {
         if MARKS.iter().any(|m| line.contains(m)) && !lines.iter().any(|l| l == line) {
             // A panic line names the test thread; the message after it is the signature.
             let line = match line.find("panicked at ") {
-                Some(at) => line.get(at..).unwrap_or(line).to_owned(),
-                None => line.to_owned(),
+                Some(at) => line.get(at..).unwrap_or(line),
+                None => line,
             };
-            lines.push(line.chars().take(240).collect());
+            lines.push(take_chars(line, 240));
             if lines.len() == SIGNATURE_LINES {
                 break;
             }
@@ -478,30 +632,47 @@ pub fn derive_signature(output: &str, root: Option<&str>) -> Vec<String> {
     if lines.is_empty()
         && let Some(last) = normalized.lines().rev().find(|l| !l.starts_with("CAPSULE-"))
     {
-        lines.push(last.chars().take(240).collect());
+        lines.push(take_chars(last, 240));
     }
     lines
 }
 
+#[inline]
+fn take_chars(line: &str, max_chars: usize) -> String {
+    match line.char_indices().nth(max_chars) {
+        Some((end, _)) => line.get(..end).unwrap_or(line).to_owned(),
+        None => line.to_owned(),
+    }
+}
+
+#[inline]
+fn contains_ascii_icase(haystack: &[u8], needle_upper: &[u8]) -> bool {
+    haystack.windows(needle_upper.len()).any(|window| {
+        window.iter().zip(needle_upper.iter()).all(|(&h, &n)| h.to_ascii_uppercase() == n)
+    })
+}
+
 /// Environment variable names that look like they hold a credential.
 pub fn secret_shaped_name(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    [
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "API_KEY",
-        "APIKEY",
-        "PRIVATE",
-        "CREDENTIAL",
-        "COOKIE",
-        "SESSION",
-        "AUTH",
-        "_KEY",
-    ]
-    .iter()
-    .any(|m| upper.contains(m))
+    let bytes = name.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    const NEEDLES: &[&[u8]] = &[
+        b"TOKEN",
+        b"SECRET",
+        b"PASSWORD",
+        b"PASSWD",
+        b"API_KEY",
+        b"APIKEY",
+        b"PRIVATE",
+        b"CREDENTIAL",
+        b"COOKIE",
+        b"SESSION",
+        b"AUTH",
+        b"_KEY",
+    ];
+    NEEDLES.iter().any(|needle| contains_ascii_icase(bytes, needle))
 }
 
 /// The secret values to scrub and check for: every secret-shaped environment variable plus the
@@ -513,11 +684,11 @@ pub fn secret_values<I: IntoIterator<Item = (String, String)>>(
     let mut values: Vec<String> = env
         .into_iter()
         .filter(|(name, value)| {
-            (secret_shaped_name(name) || deny.iter().any(|d| d == name)) && value.len() >= 6
+            value.len() >= 6 && (secret_shaped_name(name) || deny.iter().any(|d| d == name))
         })
         .map(|(_, value)| value)
         .collect();
-    values.sort();
+    values.sort_unstable();
     values.dedup();
     // Longest first, so a secret that contains another is replaced whole.
     values.sort_by_key(|v| std::cmp::Reverse(v.len()));
@@ -548,14 +719,30 @@ pub fn strip_url_credentials(url: &str) -> String {
 pub fn drop_patch_file(patch: &str, path: &str) -> String {
     let mut out = String::with_capacity(patch.len());
     let mut skipping = false;
+    let mut keep_start: Option<usize> = Some(0);
+    let mut offset = 0usize;
     for line in patch.split_inclusive('\n') {
         if let Some(header) = line.strip_prefix("diff --git ") {
-            let target = format!(" b/{path}");
-            skipping = header.trim_end().ends_with(&target);
+            let should_skip =
+                header.trim_end().strip_suffix(path).is_some_and(|prefix| prefix.ends_with(" b/"));
+            if should_skip && !skipping {
+                if let Some(start) = keep_start.take()
+                    && let Some(chunk) = patch.get(start..offset)
+                {
+                    out.push_str(chunk);
+                }
+                skipping = true;
+            } else if !should_skip && skipping {
+                keep_start = Some(offset);
+                skipping = false;
+            }
         }
-        if !skipping {
-            out.push_str(line);
-        }
+        offset = offset.saturating_add(line.len());
+    }
+    if let Some(start) = keep_start
+        && let Some(chunk) = patch.get(start..)
+    {
+        out.push_str(chunk);
     }
     out
 }
@@ -569,12 +756,23 @@ pub fn patch_files(patch: &str) -> Vec<String> {
         .collect()
 }
 
+#[inline]
+const fn hex_nibble(nibble: u8) -> u8 {
+    let n = nibble & 0x0f;
+    if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) }
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        out.push(hex_nibble(b >> 4));
+        out.push(hex_nibble(b));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// The last `max` bytes of `text`, cut at a character boundary.
@@ -582,9 +780,9 @@ pub fn tail_bytes(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
-    let mut start = text.len() - max;
+    let mut start = text.len().saturating_sub(max);
     while !text.is_char_boundary(start) {
-        start += 1;
+        start = start.saturating_add(1);
     }
     text.get(start..).unwrap_or_default().to_owned()
 }
@@ -601,23 +799,49 @@ pub fn now_rfc3339() -> String {
     rfc3339(secs)
 }
 
+#[inline]
+fn two_digits(value: u64) -> [u8; 2] {
+    let tens = u8::try_from((value / 10) % 10).unwrap_or(0);
+    let ones = u8::try_from(value % 10).unwrap_or(0);
+    [b'0'.wrapping_add(tens), b'0'.wrapping_add(ones)]
+}
+
 /// Unix seconds as RFC 3339 UTC (Howard Hinnant's civil-from-days).
 pub fn rfc3339(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
+    // `secs / 86_400` is at most ~2.13e14 for `u64::MAX`, well within `i64::MAX` (~9.22e18).
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let rem = secs % 86_400;
-    let z = days + 719_468;
+    let z = days.wrapping_add(719_468);
     let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
+    let doe = z.wrapping_sub(era.wrapping_mul(146_097));
+    let yoe =
+        doe.wrapping_sub(doe / 1460).wrapping_add(doe / 36_524).wrapping_sub(doe / 146_096) / 365;
+    let doy = doe.wrapping_sub(yoe.wrapping_mul(365).wrapping_add(yoe / 4).wrapping_sub(yoe / 100));
+    let mp = doy.wrapping_mul(5).wrapping_add(2) / 153;
+    let day = doy.wrapping_sub(mp.wrapping_mul(153).wrapping_add(2) / 5).wrapping_add(1);
+    let month = if mp < 10 { mp.wrapping_add(3) } else { mp.wrapping_sub(9) };
+    let year = yoe.wrapping_add(era.wrapping_mul(400)).wrapping_add(i64::from(month <= 2));
+
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+
+    if (0..=9999).contains(&year) {
+        let y = u64::try_from(year).unwrap_or(0);
+        let m = u64::try_from(month).unwrap_or(0);
+        let d = u64::try_from(day).unwrap_or(0);
+        let [y0, y1] = two_digits(y / 100);
+        let [y2, y3] = two_digits(y % 100);
+        let [m0, m1] = two_digits(m);
+        let [d0, d1] = two_digits(d);
+        let [h0, h1] = two_digits(hour);
+        let [mi0, mi1] = two_digits(minute);
+        let [s0, s1] = two_digits(second);
+        let buf = [
+            y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1, b'T', h0, h1, b':', mi0, mi1, b':', s0, s1,
+            b'Z',
+        ];
+        return std::str::from_utf8(&buf).unwrap_or_default().to_owned();
+    }
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }

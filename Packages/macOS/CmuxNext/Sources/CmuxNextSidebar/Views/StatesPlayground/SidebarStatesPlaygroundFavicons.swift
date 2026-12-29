@@ -37,8 +37,10 @@ struct SidebarStatesPlaygroundFavicons {
         }
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     private func draw(_ body: (CGContext, CGRect) -> Void) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = Self.srgbSpace,
               let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         body(ctx, CGRect(x: 0, y: 0, width: side, height: side))
