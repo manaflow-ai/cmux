@@ -196,10 +196,18 @@ final class CmuxDialogQRView: NSImageView {
 /// and none once the card is gone.
 @MainActor
 final class CmuxDialogCountdownView: NSView {
+    private struct AppliedTickKey: Equatable {
+        let text: String
+        let isUrgent: Bool
+    }
+
     private let line: ThemedLabel
     private let until: Date
     private let format: String
     private let timer = DemandTimer(owner: "dialog.pairingCode.countdown")
+    private var appliedTickKey: AppliedTickKey?
+    var onApplyTick: (@MainActor () -> Void)?
+    var onApplyUrgency: (@MainActor () -> Void)?
     var now: () -> Date = Date.init
 
     init(_ line: ThemedLabel, until: Date, format: String) {
@@ -227,10 +235,19 @@ final class CmuxDialogCountdownView: NSView {
     }
 
     /// The words for now: the first frame shows them before any deadline fires.
-    private func draw() {
+    func draw() {
         let at = now()
-        line.stringValue = String(format: format, CmuxDialogPairingCode.clock(until: until, now: at))
-        line.themeColor = until.timeIntervalSince(at) < 60 ? { CmuxDialogView.dangerInk() } : { Palette.sheetText(.secondary) }
+        let text = String(format: format, CmuxDialogPairingCode.clock(until: until, now: at))
+        let isUrgent = until.timeIntervalSince(at) < 60
+        let key = AppliedTickKey(text: text, isUrgent: isUrgent)
+        if appliedTickKey == key { return }
+        if appliedTickKey?.text != text { line.stringValue = text }
+        if appliedTickKey?.isUrgent != isUrgent {
+            line.themeColor = isUrgent ? { CmuxDialogView.dangerInk() } : { Palette.sheetText(.secondary) }
+            onApplyUrgency?()
+        }
+        appliedTickKey = key
+        onApplyTick?()
     }
 
     private func tick() {
@@ -251,6 +268,30 @@ final class CmuxDialogCountdownView: NSView {
 /// Increase Contrast its edge reads as a line.
 @MainActor
 final class CmuxDialogCodeWell: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedPaintKey: Equatable {
+        let contrast: Bool
+        let hairline: CGFloat
+        let ink: ColorKey
+    }
+
+    private var appliedPaintKey: AppliedPaintKey?
+    var onPaint: (@MainActor () -> Void)?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -270,15 +311,25 @@ final class CmuxDialogCodeWell: NSView {
         paint()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        paint()
+    }
+
     private func paint() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let hairline = CmuxDialogMetrics.hairline(in: window)
         performWithTheme {
             let ink = Palette.sheetText(.primary)
+            let key = ColorKey(ink).map { AppliedPaintKey(contrast: contrast, hairline: hairline, ink: $0) }
+            if let key, appliedPaintKey == key, layer?.backgroundColor != nil { return }
             layer?.cornerRadius = CmuxDialogMetrics.buttonCornerRadius
             layer?.cornerCurve = .continuous
             layer?.backgroundColor = ink.withAlphaComponent(CmuxDialogMetrics.codeWellFill).cgColor
-            layer?.borderWidth = contrast ? 1 : CmuxDialogMetrics.hairline(in: window)
+            layer?.borderWidth = contrast ? 1 : hairline
             layer?.borderColor = ink.withAlphaComponent(contrast ? 0.5 : CmuxDialogMetrics.codeWellEdge).cgColor
+            appliedPaintKey = key
+            onPaint?()
         }
     }
 }
