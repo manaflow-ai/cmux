@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Machines that clean up after their agents: an inventory of every linked git worktree, a verdict per worktree (in use, recent, finished, idle), an archive of its unpushed work inside git, its removal, and its restore."
+autotests = false
 
 [lints]
 workspace = true
@@ -28,3 +29,7 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

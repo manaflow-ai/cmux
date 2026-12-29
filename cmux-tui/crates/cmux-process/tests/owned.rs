@@ -6,8 +6,6 @@
 //! prints both pids, and blocks. The test SIGKILLs the helper and watches
 //! the two pids.
 
-#![cfg(unix)]
-
 /// One module name for every test here, so a fleet step can select them
 /// (`--arg test --arg owned_child::`).
 mod owned_child {
@@ -56,7 +54,12 @@ mod owned_child {
     /// Run `parent_helper` in `mode`; its pid, the child's and the grandchild's.
     fn start_parent(mode: &str) -> (std::process::Child, i32, i32) {
         let mut parent = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "owned_child::parent_helper", "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                "owned::owned_child::parent_helper",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(MODE, mode)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
