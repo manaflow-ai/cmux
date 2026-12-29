@@ -743,8 +743,12 @@ async fn cold_archive_skips_rehydration_for_metadata_time_breakdown_and_auth() {
     let cwd = session.read_meta(|m| m.cwd.clone());
     let harness = session.read_meta(|m| m.harness.clone());
     let _ = hub.session_auth(Some(&session), None, false).await;
-    let target =
-        crate::protocol::SessionAuthTarget { harness, cwd: Some(cwd), host: None, route_id: None };
+    let target = crate::protocol::auth::SessionAuthTarget {
+        harness,
+        cwd: Some(cwd),
+        host: None,
+        route_id: None,
+    };
     let _ = hub.session_auth(None, Some(&target), false).await;
     assert!(
         hub.store.is_cold("cold-chat") && session.meta().cold.is_some(),

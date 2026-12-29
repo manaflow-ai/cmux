@@ -582,19 +582,19 @@ async fn info_and_queue_reads_do_not_rehydrate_cold_archived_chat() {
     let id = "cold-info-chat";
     {
         let store = crate::store::open(&cfg.store, &dir.0).unwrap();
-        let meta = crate::store::SessionMeta {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            harness: "claude".to_owned(),
-            cwd: std::path::PathBuf::from("/tmp"),
-            status: crate::store::SessionStatus::Idle,
-            created_at: 1_000,
-            updated_at: 1_000,
-            last_seq: 2,
-            event_count: 2,
-            ..Default::default()
-        };
-        store.save(&meta).unwrap();
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": "/tmp",
+            "status": "idle",
+            "createdAt": 1_000,
+            "updatedAt": 1_000,
+            "lastSeq": 2,
+            "eventCount": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
         for (seq, kind, msg) in [
             (1, "user_message", json!({"text": "hello"})),
             (2, "turn_result", json!({"status": "completed"})),
