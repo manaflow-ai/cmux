@@ -297,3 +297,66 @@ fn rfc3339_formats_utc() {
     assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
     assert_eq!(rfc3339(1_795_581_000), "2026-11-25T04:30:00Z");
 }
+
+#[test]
+fn perf_parity_normalize_secret_names_leaks_and_script_runner() {
+    // Escaped ANSI + CR + hex + durations (including µs) + ThreadId + root replacement.
+    let raw = "\x1b[1;31mFAIL\x1b[0m\r\n  /tmp/myroot/src/a.rs (0xdeadbeef) [ThreadId(42)] 12ms 3.5µs 4us 9ns 1.2s 2.5m 5s 3m\r\n";
+    let norm = normalize(raw, Some("/tmp/myroot/"));
+    assert_eq!(
+        norm,
+        "FAIL\n<ROOT>/src/a.rs (<HEX>) [ThreadId(<N>)] <T> <T> <T> <T> <T> <T> 5s 3m\n"
+    );
+
+    // Case-insensitive secret_shaped_name without allocation.
+    for name in [
+        "github_token",
+        "My_Secret",
+        "passwd_file",
+        "apiKey",
+        "ssh_private",
+        "auth_header",
+        "aws_key",
+    ] {
+        assert!(secret_shaped_name(name), "expected secret: {name}");
+    }
+    for benign in ["", "a", "PATH", "HOME", "CARGO_HOME", "RUSTFLAGS"] {
+        assert!(!secret_shaped_name(benign), "expected benign: {benign}");
+    }
+
+    // Streaming seal matches sha256_hex of serialized JSON with empty id.
+    let mut c = capsule_with(vec!["boom".into()], Some(1));
+    c.title = "line1\nline2 with 'quote'".into();
+    c.setup = "echo 'hi'".into();
+    c.prerequisites.push(Prerequisite { name: "g'it".into(), check: "command -v git".into() });
+    c.fingerprint.files.insert("a'b.lock".into(), "deadbeef".into());
+    c.fingerprint.tools.insert("cargo".into(), "cargo 1.95.0".into());
+    c.command.env.insert("FOO_1".into(), "val'ue".into());
+    c.command.env.insert("1BAD".into(), "skip".into());
+    c.seal();
+    let sealed_id = c.id.clone();
+    c.id.clear();
+    let expected_id: String =
+        sha256_hex(&serde_json::to_vec(&c).unwrap()).chars().take(16).collect();
+    assert_eq!(sealed_id, expected_id);
+    c.id = sealed_id;
+
+    // Leaks detects raw and JSON-escaped secrets (and skips <6-byte values).
+    c.observed.output_tail = "leaked \"quoted\"\\secret here".into();
+    let secrets =
+        vec!["short".to_owned(), "absent_secret_value".to_owned(), "\"quoted\"\\secret".to_owned()];
+    assert_eq!(c.leaks(&secrets), vec![2]);
+
+    // Script runner preserves shell quoting and marker format.
+    let run_sh = script::runner(&c, true);
+    assert!(run_sh.contains("# cmux repro capsule "));
+    assert!(run_sh.contains("(line1 line2 with 'quote')"));
+    assert!(run_sh.contains("export FOO_1='val'\\''ue'\n"));
+    assert!(!run_sh.contains("1BAD"));
+    assert!(run_sh.contains("candidate.patch"));
+
+    // RFC 3339 leap day, year 9999, and >9999 fallback.
+    assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(rfc3339(253_402_300_799), "9999-12-31T23:59:59Z");
+    assert_eq!(rfc3339(253_402_300_800), "10000-01-01T00:00:00Z");
+}
