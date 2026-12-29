@@ -82,12 +82,11 @@ export function retryModelSections(
   // valid checked choice for this turn. Treat just that row as available for grouping; App.tsx
   // filters unavailable alternatives before constructing this list.
   let clonedCurrent = false;
+  let currentIdCount = 0;
   for (let i = 0; i < unique.length; i += 1) {
     const model = unique[i]!;
-    if (isCurrent(model) && model.unavailable) {
-      clonedCurrent = true;
-      break;
-    }
+    if (model.id === current) currentIdCount += 1;
+    if (isCurrent(model) && model.unavailable) clonedCurrent = true;
   }
   const candidates = clonedCurrent
     ? unique.map((model) => (isCurrent(model) && model.unavailable ? { ...model, unavailable: undefined } : model))
@@ -128,7 +127,7 @@ export function retryModelSections(
     }
   }
   const { shown, more } = relevantModelSections(candidates, mappedTop, current);
-  if (!clonedCurrent) return { latest: shown, more };
+  if (!clonedCurrent && currentIdCount <= 1) return { latest: shown, more };
   const original = new Map<string, RetryModel>();
   for (let i = 0; i < unique.length; i += 1) {
     const model = unique[i]!;
