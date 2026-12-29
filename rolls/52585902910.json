@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52585902910",
+  "recorded_at": "2026-12-29T18:53:27Z",
+  "reason": "cmux-tui 26a269ae0da8 changes the image's cmux-tui (pinned c210a416b169)",
+  "dry_run": false,
+  "cmux_tui": "26a269ae0da859f6faf8004316d89cbb6b8ef5e4",
+  "fixes": [
+    {
+      "sha": "26a269ae0da859f6faf8004316d89cbb6b8ef5e4",
+      "mergedAt": "2026-12-29T16:32:19Z",
+      "subject": "perf(rust-sidebar,daemon-client): zero-clone 120Hz sidebar render & direct JSON input, zero-alloc spaces & subscribe fast path, and 15->0 panic-ratchet (PR #1w) (#91266)"
+    },
+    {
+      "sha": "fa644808405fecc2863aa347f21eaf55d160d9a1",
+      "mergedAt": "2026-12-29T16:07:07Z",
+      "subject": "build(rust): extract acpmux-store (53.0k LOC) from acpmux for parallel builds (Wave 39B) (#91080)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T18:53:27Z",
+    "snapshot_id": "sh-abccf07fdf1040bd82839d98877b042f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52585902910): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d7bc1687ae5a6f58e05d53c0dee24ddbfb88ab75",
+    "image": "cloud-native-auto-26a269ae-52585902910-1",
+    "revision": "ci-52585902910-1",
+    "at": "2026-12-29T18:53:27Z"
+  },
+  "rolled_back": false
+}
