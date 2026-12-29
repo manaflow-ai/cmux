@@ -89,3 +89,19 @@ fn the_thread_starts_wakes_and_stops() {
     assert!(s.p50_ms >= 0.0 && s.p50_ms < 1_000.0);
     drop(monitor);
 }
+
+#[test]
+fn percentile_and_integer_quantiles_match_float_ceil_reference() {
+    for len in 1usize..=256 {
+        let sorted: Vec<f64> = (0..len).map(|i| i as f64).collect();
+        for q in [0.0, 0.01, 0.25, 0.50, 0.95, 0.99, 1.0] {
+            let ref_rank = (q * len as f64).ceil() as usize;
+            let expected = sorted[ref_rank.saturating_sub(1).min(len - 1)];
+            assert_eq!(percentile(&sorted, q), Some(expected), "len={len} q={q}");
+        }
+        let idx95 = len.saturating_mul(19).div_ceil(20).saturating_sub(1).min(len - 1);
+        let idx50 = len.div_ceil(2).saturating_sub(1).min(len - 1);
+        assert_eq!(Some(sorted[idx95]), percentile(&sorted, 0.95), "p95 len={len}");
+        assert_eq!(Some(sorted[idx50]), percentile(&sorted, 0.50), "p50 len={len}");
+    }
+}
