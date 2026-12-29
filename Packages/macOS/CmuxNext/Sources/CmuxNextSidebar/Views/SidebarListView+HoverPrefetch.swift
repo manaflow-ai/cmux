@@ -110,7 +110,7 @@ extension SidebarListView {
         guard let active = model.activeWorkspaceID, let at = order.firstIndex(of: active) else { return }
         let next = at + delta
         let ahead = order.indices.contains(next) ? order[next] : nil
-        if let ahead { onHoverWorkspace?(ahead) } // the row it heads for warms as a resting pointer's does (workspace-prewarm-DESIGN.md)
+        onHoverWorkspace?(ahead) // the row it heads for warms as a resting pointer's does (workspace-prewarm-DESIGN.md); nil clears at list end
         onHoverTab?(ahead.flatMap { workspaces[$0]?.focusedTab })
     }
 }
