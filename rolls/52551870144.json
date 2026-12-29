@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52551870144",
+  "recorded_at": "2026-12-29T15:38:06Z",
+  "reason": "cmux-tui e19dce13e53c changes the image's cmux-tui (pinned 9aec32403e03)",
+  "dry_run": false,
+  "cmux_tui": "e19dce13e53c5da5357c5d844963a412cb4f5009",
+  "fixes": [
+    {
+      "sha": "150644e35ba4d3eb1849b9065029741097e4c623",
+      "mergedAt": "2026-12-29T14:20:56Z",
+      "subject": "perf(cmux-home-rules): zero-DOM bytes dispatch across ops/mapping/inbox/compose/dock, streaming Tool & order-independent Part visitors, O(N) compose draft, owned mappers, and 232->0 panic-ratchet (Wave 92) (#91180)"
+    },
+    {
+      "sha": "d725dd84c5f8b972b694f73b83d18f50ce60b46b",
+      "mergedAt": "2026-12-29T14:18:37Z",
+      "subject": "perf(sdk-ffi,voice): zero-DOM SDK FFI reply encoding & 1->0 panic-ratchet, and single-buffer voice first-chunk reuse (PR #1s) (#91167)"
+    },
+    {
+      "sha": "a1b88237b92eb901509d665b161b549008444c58",
+      "mergedAt": "2026-12-29T14:11:11Z",
+      "subject": "perf(cmux-app-ffi): zero-DOM files-lister & calendar FFI, streaming appcast parse/compare, zero-alloc tree digest hex, and 54->0 panic-ratchet (PR #1t) (#91192)"
+    },
+    {
+      "sha": "34f265edcf0f44e58d94c1beedb444155c92a48f",
+      "mergedAt": "2026-12-29T14:11:05Z",
+      "subject": "perf(cmux-transport-rewrite): single-pass host-first cacheable, direct-buffer rewrite, in-place read_base, and exact-cap fetch_order (#91187)"
+    },
+    {
+      "sha": "4d4fa263cda387ce198d0deb7fe874859a5d08cf",
+      "mergedAt": "2026-12-29T06:09:46-08:00",
+      "subject": "perf(rust): optimize hot paths in cmux-device-kind, cmux-launch-preread, and cmux-fault (Wave 52B) (#91190)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T15:38:06Z",
+    "snapshot_id": "sh-7a5f48a404c54a788a98bc4b8e2230cb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52551870144): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ec9fda2e12d088aaccafc8dbf4bc85266fcbdb83",
+    "image": "cloud-native-auto-e19dce13-52551870144-1",
+    "revision": "ci-52551870144-1",
+    "at": "2026-12-29T15:38:06Z"
+  },
+  "rolled_back": false
+}
