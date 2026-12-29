@@ -1,4 +1,4 @@
-import CmuxNextProcessEnvironment
+import CmuxNextCompat
 public import Foundation
 
 // Apart from SettingsAgentIntegrations.swift: CmuxNextDaemon and CmuxNextSettings both name a

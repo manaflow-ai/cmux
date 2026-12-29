@@ -65,7 +65,10 @@ export function WebUpdatesCard() {
         </ActionRow>
         <ActionRow
           title={t("settingsWindow.webUpdates.status")}
-          help={[statusText(state), pending].filter(Boolean).join(" ")}
+          help={(() => {
+            const status = statusText(state);
+            return status ? (pending ? `${status} ${pending}` : status) : (pending ?? "");
+          })()}
         >
           <Button
             type="button"

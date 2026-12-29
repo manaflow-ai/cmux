@@ -61,14 +61,36 @@ fn name_segment(s: &str) -> bool {
 /// A commit SHA or a branch or tag name in one segment (its slashes as
 /// `%2F`).
 fn ref_segment(s: &str) -> bool {
-    // Every part between the `%2F`s is a plain name part; any other `%`
-    // escape is left in a part and refused there.
-    s.replace("%2f", "%2F").split("%2F").all(|part| {
-        !part.is_empty()
-            && part != "."
-            && part != ".."
-            && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    })
+    // Every part between the `%2F`s (case-insensitive `F`/`f`) is a plain name
+    // part; any other `%` escape is left in a part and refused there.
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        let is_sep = bytes.get(i..i + 3).is_some_and(|w| matches!(w, [b'%', b'2', b'F' | b'f']));
+        if i == bytes.len() || is_sep {
+            let Some(part) = bytes.get(start..i) else {
+                return false;
+            };
+            if part.is_empty()
+                || part == b"."
+                || part == b".."
+                || !part
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            {
+                return false;
+            }
+            if is_sep {
+                i += 3;
+                start = i;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn number_segment(s: &str) -> bool {
@@ -370,3 +392,20 @@ impl GitHubGateway {
 #[cfg(test)]
 #[path = "github_gateway_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod ref_segment_tests {
+    use super::ref_segment;
+
+    #[test]
+    fn ref_segment_accepts_mixed_case_encoded_slashes_and_rejects_traversal() {
+        assert!(ref_segment("main"));
+        assert!(ref_segment("feat%2Fperf%2fwave-165"));
+        assert!(!ref_segment(""));
+        assert!(!ref_segment("%2Fmain"));
+        assert!(!ref_segment("main%2f"));
+        assert!(!ref_segment("a%2F..%2Fb"));
+        assert!(!ref_segment("a%2f.%2Fb"));
+        assert!(!ref_segment("a%20b"));
+    }
+}

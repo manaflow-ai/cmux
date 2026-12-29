@@ -429,7 +429,8 @@ impl Superseded {
         let (subagent_id, has_meta_entry) =
             match rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array) {
                 Some(arr) if arr.len() == 1 => {
-                    let Some(id) = arr[0].get("id").and_then(Value::as_str) else {
+                    let Some(id) = arr.first().and_then(|v| v.get("id")).and_then(Value::as_str)
+                    else {
                         return SupersededVerdict::Keep;
                     };
                     (id.to_owned(), true)
