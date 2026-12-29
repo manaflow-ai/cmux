@@ -64,3 +64,41 @@ fn every_skip_is_counted_and_the_first_ones_are_named() {
     assert_eq!(counts["special"], LISTED as u64 + 5);
     assert_eq!(counts["secret"], 1);
 }
+
+#[test]
+fn zero_alloc_credential_secret_and_names_match_case_and_hfs_edge_cases() {
+    use super::super::names::{
+        carries_repository_or_hook, folded_path, folded_within, is_dotgit, is_repository_part,
+    };
+
+    assert_eq!(credential("packages/web/src/components/editor/toolbar.tsx", false), None);
+    assert_eq!(credential("home/.SSH/id_ed25519", false), Some(Why::CredentialFolder));
+    assert_eq!(credential("a/b/.Config/GH/hosts.yml", false), Some(Why::CredentialFolder));
+    assert_eq!(credential("users/me/Library/Keychains", true), Some(Why::CredentialFolder));
+    assert_eq!(credential("app/.config/hub", false), Some(Why::CredentialFile));
+    assert_eq!(credential("dir/.NETRC", false), Some(Why::CredentialFile));
+    assert_eq!(credential_folder_of("/Users/me/backup/.AWS/creds"), Some(".aws"));
+    assert_eq!(credential_folder_of("/Users/me/projects/app"), None);
+
+    assert_eq!(secret(".env.local"), Some(Why::EnvFile));
+    assert_eq!(secret("Server.PEM"), Some(Why::KeyFile));
+    assert_eq!(secret("ID_RSA_prod"), Some(Why::KeyFile));
+    assert_eq!(secret("toolbar.tsx"), None);
+
+    assert!(within("/Users/Me/.SSH/config", "/users/me/.ssh"));
+    assert!(within("/Users/Me/.SSH", "/users/me/.ssh/"));
+    assert!(!within("/Users/Me/.ssh2/config", "/users/me/.ssh"));
+    assert!(within("/Users/Caf\u{00e9}/sub", "/users/caf\u{00e9}"));
+
+    assert!(is_dotgit(".GIT"));
+    assert!(is_dotgit(".g\u{200c}it"));
+    assert!(is_dotgit("GIT~1"));
+    assert!(is_dotgit(".git.:$DATA"));
+    assert!(!is_dotgit("components"));
+    assert_eq!(folded_path("Packages/Web/App.TSX"), "packages/web/app.tsx");
+    assert_eq!(folded_path("sub/Caf\u{00e9}/f.txt"), folded_path("sub/Cafe\u{0301}/f.txt"));
+    assert!(folded_within("Sub/.G\u{200c}it/config", "sub/.git"));
+    assert!(carries_repository_or_hook("a/b/He\u{200c}Ad", &[]));
+    assert!(is_repository_part("PACKED-REFS"));
+    assert!(!is_repository_part("README.md"));
+}
