@@ -1,3 +1,4 @@
+import CmuxNextCompat
 package import CmuxNextCodeRouter
 package import Foundation
 
@@ -88,13 +89,8 @@ package struct PaidPlanUpgrade {
         { plan, scheme in
             let body = try BillingCheckoutRequest(plan: plan, team: nil, scheme: scheme).body
             let data = try await client.request("POST", "/api/billing/checkout", body: body)
-            return try await Self.parseCheckoutURL(data)
+            guard let object = await JSONCoders.decodeObjectOffMain(data), let raw = object["url"] as? String, let url = URL(string: raw) else { throw URLError(.badServerResponse) }
+            return url
         }
-    }
-
-    @concurrent nonisolated private static func parseCheckoutURL(_ data: Data) async throws -> URL {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = object["url"] as? String, let url = URL(string: raw) else { throw URLError(.badServerResponse) }
-        return url
     }
 }

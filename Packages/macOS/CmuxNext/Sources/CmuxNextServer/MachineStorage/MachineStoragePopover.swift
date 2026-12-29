@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextActions
 import CmuxNextDesign
 public import Foundation
@@ -81,7 +82,7 @@ public final class MachineStoragePopover {
         }
         readVolume(source.volume)
         state.phase = .measuring
-        work = run(source.report, refusal: source.refusal, decode: { try await Self.decodeReply(WorktreeCareReportReply.self, from: $0) }) { state, reply in
+        work = run(source.report, refusal: source.refusal, decode: { try await JSONCoders.decodeOffMain(WorktreeCareReportReply.self, from: $0) }) { state, reply in
             state.measured(reply)
         }
     }
@@ -102,21 +103,14 @@ public final class MachineStoragePopover {
         state.phase = .cleaning
         state.freed = nil
         draw()
-        work = run(source.clean, refusal: source.refusal, decode: { try await Self.decodeReply(WorktreeCareReport.self, from: $0) }) { state, report in
+        work = run(source.clean, refusal: source.refusal, decode: { try await JSONCoders.decodeOffMain(WorktreeCareReport.self, from: $0) }) { state, report in
             state.cleaned(report)
         }
     }
 
-    @concurrent nonisolated private static func decodeReply<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
-        try JSONDecoder().decode(type, from: data)
-    }
-
-    /// Runs one pass and applies its answer, else its refusal in the daemon's words; a cleanup
-    /// measures again after it.
-    private func run<Value: Sendable>(_ call: @escaping @MainActor () async throws -> Data,
-                                      refusal: @escaping @MainActor (any Error) -> String?,
-                                      decode: @escaping @Sendable (Data) async throws -> Value,
-                                      apply: @escaping @MainActor (inout MachineStorageState, Value) -> Void) -> Task<Void, Never> {
+    /// Runs one pass and applies its answer, else its refusal in the daemon's words; a cleanup measures again after it.
+    private func run<Value: Sendable>(_ call: @escaping @MainActor () async throws -> Data, refusal: @escaping @MainActor (any Error) -> String?,
+                                      decode: @escaping @Sendable (Data) async throws -> Value, apply: @escaping @MainActor (inout MachineStorageState, Value) -> Void) -> Task<Void, Never> {
         // task-owner: one pass; the card keeps it until it answers (the daemon cannot cancel a pass).
         Task { [weak self] in
             do {

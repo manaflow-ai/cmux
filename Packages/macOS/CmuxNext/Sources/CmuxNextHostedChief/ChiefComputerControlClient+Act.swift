@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextActions
 import CmuxNextHomeEngine
 import Foundation
@@ -21,11 +22,11 @@ extension ChiefComputerControlClient {
         guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
             return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule))
         }
-        let rawArgs = invocation["args"]?.stringValue
+        let rawArgs = invocation["args"]?.stringValue.map { Data($0.utf8) }
         return .applied(result: {
             do {
-                let body = await Self.buildActBody(rawArgs: rawArgs, op: op)
-                let value = try await act(agent: key, body)
+                let args = if let rawArgs { await JSONCoders.decodeObjectOffMain(rawArgs) ?? [:] } else { [:] }
+                let value = try await act(agent: key, args.merging(["op": op]) { _, new in new })
                 return .success(value.compactMapValues(Self.resultValue))
             } catch let failure as Failure {
                 return .failure(ActionWorkFailure(code: failure.code ?? "computer.unreachable", reason: failure.errorDescription ?? ""))
@@ -48,8 +49,4 @@ extension ChiefComputerControlClient {
         }
     }
 
-    @concurrent nonisolated private static func buildActBody(rawArgs: String?, op: String) async -> sending [String: Any] {
-        let args = rawArgs.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        return args.merging(["op": op]) { _, new in new }
-    }
 }

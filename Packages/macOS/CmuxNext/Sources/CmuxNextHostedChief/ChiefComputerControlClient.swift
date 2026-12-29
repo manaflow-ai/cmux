@@ -124,12 +124,9 @@ public struct ChiefComputerControlClient: Sendable {
     @MainActor
     private func request(_ method: String, _ agent: String, _ route: String, body: [String: Any]?) async throws -> [String: Any] {
         guard let base = HomeChiefComputerRoute.base(of: agent) else { throw Failure(status: 0, code: "not_found", message: nil) }
-        let data: Data? = try body.map {
-            guard let encoded = JSONCoders.jsonData(foundation: $0) else { throw CocoaError(.propertyListWriteInvalid) }
-            return encoded
-        }
+        let data: Data? = try body.map { guard let encoded = JSONCoders.jsonData(foundation: $0) else { throw CocoaError(.propertyListWriteInvalid) }; return encoded }
         let reply = try await send(method, "\(base)/\(route)", data)
-        let root = await Self.root(reply.body)
+        let root = await JSONCoders.decodeObjectOffMain(reply.body) ?? [:]
         guard (200..<300).contains(reply.status), root["ok"] as? Bool == true else {
             let error = root["error"] as? [String: Any]
             throw Failure(status: reply.status, code: error?["code"] as? String, message: error?["message"] as? String)
@@ -138,11 +135,6 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     // MARK: JSON
-
-    /// A route's reply body (an act's answer can carry a screenshot), parsed off the main actor.
-    @concurrent nonisolated private static func root(_ body: Data) async -> sending [String: Any] {
-        (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-    }
 
     /// The status route's reply body as a snapshot; nil for anything but `{ok: true, value}`.
     public nonisolated static func statusSnapshot(_ body: Data) -> Snapshot? {

@@ -19,15 +19,11 @@ extension SessionConsentResponder {
         guard launch.bundleID == SessionConsentClient.nightlyBundleID, isProductionAuth else { return nil }
         return SessionConsentResponder(
             nightly: nightly,
-            consent: { ask in
-                await dialog(ask.title, Self.messageLines(ask.message), ask.allow, ask.deny)
-            },
+            consent: { ask in await dialog(ask.title, Self.messageLines(ask.message), ask.allow, ask.deny) },
             mint: mint)
     }
 
-    nonisolated private static func messageLines(_ message: String) -> [String] {
-        message.split(separator: "\n").map(String.init)
-    }
+    nonisolated private static func messageLines(_ message: String) -> [String] { message.split(separator: "\n").map(String.init) }
 }
 
 extension SessionConsentClient {

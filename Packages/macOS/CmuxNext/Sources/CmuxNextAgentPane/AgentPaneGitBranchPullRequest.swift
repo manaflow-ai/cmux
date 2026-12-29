@@ -105,9 +105,7 @@ extension AgentPaneGitPullRequest {
     }
 
     /// Opens `link` off the main thread; whether it opened.
-    @concurrent nonisolated private static func parseRemotes(_ text: String) async -> [String] {
-        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
+    @concurrent nonisolated private static func parseRemotes(_ text: String) async -> [String] { text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
 
     @MainActor private static func openInBrowser(_ link: URL) async -> Bool {
         await withCheckedContinuation { done in NSWorkspace.shared.openInBackground(link) { done.resume(returning: $0) } }

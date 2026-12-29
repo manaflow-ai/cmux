@@ -196,8 +196,6 @@ public nonisolated struct JSONCoders {
     }
 
     /// Decodes a UTF-8 JSON object off the caller's actor, preserving exact Foundation types (`sending`).
-    @concurrent
-    public static func decodeObjectOffMain(_ data: Data) async -> sending [String: Any]? {
-        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    }
+    @concurrent public static func decodeObjectOffMain(_ data: Data) async -> sending [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+    @concurrent public static func decodeOffMain<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T { try defaultDecoder.decode(type, from: data) }
 }
