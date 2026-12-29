@@ -11,24 +11,27 @@ import type { SlashCommand } from "../slashCommands";
 import { sameJson } from "../../../sameJson";
 
 const EMPTY: readonly SlashCommand[] = [];
+const EMPTY_PARAMS: Record<string, unknown> = {};
 
 /// The commands in an `apps.composer.list` reply; an entry with no name or no text is dropped.
 export function extensionCommandsFrom(reply: unknown): SlashCommand[] {
   const commands = (reply as { commands?: unknown } | null)?.commands;
-  if (!Array.isArray(commands)) return [];
+  if (!Array.isArray(commands) || commands.length === 0) return [];
   const out: SlashCommand[] = [];
-  for (const entry of commands) {
+  for (let i = 0; i < commands.length; i += 1) {
+    const entry = commands[i];
     if (!entry || typeof entry !== "object") continue;
     const { name, insert, description, hint, extension } = entry as Record<string, unknown>;
     if (typeof name !== "string" || !name || typeof insert !== "string" || !insert) continue;
-    out.push({
+    const cmd: SlashCommand = {
       name,
       insert,
       description: typeof description === "string" ? description : "",
-      ...(typeof hint === "string" && hint && { hint }),
-      ...(typeof extension === "string" && extension && { extension }),
       source: "extension",
-    });
+    };
+    if (typeof hint === "string" && hint) cmd.hint = hint;
+    if (typeof extension === "string" && extension) cmd.extension = extension;
+    out.push(cmd);
   }
   return out;
 }
@@ -64,6 +67,7 @@ export function withToolCommands(commands: readonly SlashCommand[], tools: reado
 export class ComposerContributions {
   private reply: unknown = null;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private reading = 0;
   private watch = 0;
   private active = false;
@@ -75,9 +79,10 @@ export class ComposerContributions {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     this.start();
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
       if (!this.listeners.size) this.stop();
     };
   };
@@ -110,10 +115,13 @@ export class ComposerContributions {
   async refresh(): Promise<void> {
     if (!this.active || !this.client) return;
     const reading = ++this.reading;
-    const next = await this.client.call("cmux.apps.panels.composer", {}).catch(() => null);
+    const next = await this.client.call("cmux.apps.panels.composer", EMPTY_PARAMS).catch(() => null);
     if (!this.active || reading !== this.reading || sameJson(next, this.reply)) return;
     this.reply = next;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }
 

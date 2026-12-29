@@ -11,6 +11,14 @@ export const DEVICE_KINDS = Object.keys(kinds) as DeviceKind[];
 /// The SF Symbol each kind draws, the same name the native views draw.
 export const DEVICE_SYMBOLS: Readonly<Record<DeviceKind, string>> = kinds;
 
+const SYMBOL_TO_KIND = new Map<string, DeviceKind>();
+for (let i = 0; i < DEVICE_KINDS.length; i += 1) {
+  const kind = DEVICE_KINDS[i]!;
+  const sym = DEVICE_SYMBOLS[kind];
+  if (!SYMBOL_TO_KIND.has(sym)) SYMBOL_TO_KIND.set(sym, kind);
+}
+const WS_URL_RE = /^wss?:\/\//;
+
 /// A wire name as a kind; anything else (absent, a newer daemon's kind) is undefined.
 export function deviceKindOf(name: unknown): DeviceKind | undefined {
   return typeof name === "string" && Object.hasOwn(kinds, name) ? (name as DeviceKind) : undefined;
@@ -19,7 +27,7 @@ export function deviceKindOf(name: unknown): DeviceKind | undefined {
 /// The kind whose glyph is the SF Symbol `symbol` (each kind has its own; the native records name the
 /// symbol); undefined for anything else.
 export function deviceKindOfSymbol(symbol: unknown): DeviceKind | undefined {
-  return DEVICE_KINDS.find((kind) => DEVICE_SYMBOLS[kind] === symbol);
+  return typeof symbol === "string" ? SYMBOL_TO_KIND.get(symbol) : undefined;
 }
 
 /// What the daemon said of each machine: this one (`_acpmux/status` `device`) and each peer
@@ -28,20 +36,27 @@ export function deviceKindOfSymbol(symbol: unknown): DeviceKind | undefined {
 type Known = { local?: DeviceKind; peers: Readonly<Record<string, DeviceKind>> };
 let known: Known = { peers: {} };
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The kinds in an `_acpmux/status` reply.
 export function deviceKindsFromStatus(status: unknown): Known {
   const reply = (status ?? {}) as { device?: unknown; peers?: unknown };
   const peers: Record<string, DeviceKind> = {};
   if (Array.isArray(reply.peers)) {
-    for (const peer of reply.peers) {
+    for (let i = 0; i < reply.peers.length; i += 1) {
+      const peer = reply.peers[i];
       const row = (peer ?? {}) as { name?: unknown; transport?: unknown; url?: unknown; health?: { device?: unknown } };
       // A `ws://`/`wss://` peer is a Cloud machine by its source (as `cmux device list` and the
       // native sidebar decide): it stays the cloud, whatever its VM reports.
       const cloud =
-        row.transport === "ws" ||
-        row.transport === "wss" ||
-        (typeof row.url === "string" && /^wss?:\/\//.test(row.url));
+        row.transport === "ws" || row.transport === "wss" || (typeof row.url === "string" && WS_URL_RE.test(row.url));
       const kind = cloud ? "cloud" : deviceKindOf(row.health?.device);
       if (typeof row.name === "string" && row.name && kind) peers[row.name] = kind;
     }
@@ -54,29 +69,29 @@ export function deviceKindsFromStatus(status: unknown): Known {
 /// whose health is not read yet stays the device it was.
 export function noteDeviceKinds(status: unknown): void {
   const next = deviceKindsFromStatus(status);
-  const merged: Known = { local: next.local ?? known.local, peers: { ...known.peers, ...next.peers } };
-  if (merged.local === known.local && sameKinds(merged.peers, known.peers)) return;
-  known = merged;
-  for (const listener of listeners) listener();
-}
-
-function sameKinds(a: Readonly<Record<string, DeviceKind>>, b: Readonly<Record<string, DeviceKind>>): boolean {
-  let countA = 0;
-  for (const key in a) {
-    if (!Object.hasOwn(a, key)) continue;
-    countA += 1;
-    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+  const nextLocal = next.local ?? known.local;
+  let peersChanged = false;
+  for (const key in next.peers) {
+    if (!Object.hasOwn(next.peers, key)) continue;
+    if (!Object.hasOwn(known.peers, key) || known.peers[key] !== next.peers[key]) {
+      peersChanged = true;
+      break;
+    }
   }
-  let countB = 0;
-  for (const key in b) {
-    if (Object.hasOwn(b, key)) countB += 1;
-  }
-  return countA === countB;
+  if (nextLocal === known.local && !peersChanged) return;
+  known = {
+    local: nextLocal,
+    peers: peersChanged ? { ...known.peers, ...next.peers } : known.peers,
+  };
+  notifyListeners();
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// The kind of this machine (`machine` absent) or of the peer `machine` names, once the daemon said.
@@ -96,5 +111,5 @@ export function useDeviceKind(machine?: string): DeviceKind | undefined {
 /// Tests and gallery states: forget every kind.
 export function resetDeviceKinds(next: Known = { peers: {} }): void {
   known = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
