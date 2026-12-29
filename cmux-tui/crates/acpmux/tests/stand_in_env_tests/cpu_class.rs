@@ -13,22 +13,7 @@
 //! The stand-in agent (`fake_agent.py`) logs its own priority as it answers `session/new`
 //! (`FAKE_CLASS_LOG`), and a "class-probe" prompt starts a tool and reports its pid.
 
-#![cfg(target_os = "macos")]
-
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/). The reference test's
-// variable is set as the process starts, never while tests run. `ACPMUX_QOS=background` puts the
-// agent hosts this process starts in background class (`qos.rs`), so a hosted harness would
-// inherit it: the hosted test checks that its harness clears it at its exec. The in-process hubs
-// start their harnesses directly and read no `ACPMUX_QOS`.
-// The hermetic environment keeps stand-ins at normal class (`daemon_env::vars`); these tests
-// check the product's background class, so this process and its daemons ask for it.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().with_env(&[
-    ("ACPMUX_TEST_CPU_CLASS_REF", "normal"),
-    ("ACPMUX_QOS", "background"),
-    ("ACPMUX_SESSION_CPU_CLASS", "background"),
-]);
+use crate::daemon_env;
 
 use acpmux::agent::{Attached, ChildAgent};
 use acpmux::agent_host::link::{self, HostLauncher};
@@ -229,6 +214,7 @@ fn class_log(dir: &Path) -> Vec<(i32, u32)> {
 
 #[tokio::test]
 async fn cpu_class_a_session_starts_at_normal_class_and_runs_at_background_once_started() {
+    let _env = enter().await;
     let dir = scratch("s");
     let (_hub, mut c) = daemon(logged(&dir, &[])).await;
     let id = c.new_session(&dir, "bg").await.unwrap();
@@ -245,6 +231,7 @@ async fn cpu_class_a_session_starts_at_normal_class_and_runs_at_background_once_
 
 #[tokio::test]
 async fn cpu_class_a_profile_can_keep_its_harness_at_normal_class() {
+    let _env = enter().await;
     let dir = scratch("n");
     let (_hub, mut c) = daemon(logged(&dir, &[("ACPMUX_SESSION_CPU_CLASS", "normal")])).await;
     let id = c.new_session(&dir, "normal").await.unwrap();
@@ -259,6 +246,7 @@ async fn cpu_class_a_profile_can_keep_its_harness_at_normal_class() {
 
 #[tokio::test]
 async fn cpu_class_a_profile_reference_that_resolves_to_normal_keeps_normal_class() {
+    let _env = enter().await;
     let dir = scratch("r");
     // ACPMUX_TEST_CPU_CLASS_REF=normal: set for this process by HERMETIC.
     let class = ("ACPMUX_SESSION_CPU_CLASS", "${env:ACPMUX_TEST_CPU_CLASS_REF}");
@@ -275,6 +263,7 @@ async fn cpu_class_a_profile_reference_that_resolves_to_normal_keeps_normal_clas
 /// normal class is not run again.
 #[tokio::test]
 async fn cpu_class_a_start_that_misses_its_deadline_says_what_its_harness_was_doing() {
+    let _env = enter().await;
     let dir = scratch("t");
     let gate = dir.join("gate");
     std::fs::write(&gate, b"").unwrap();
@@ -307,6 +296,7 @@ async fn cpu_class_a_start_that_misses_its_deadline_says_what_its_harness_was_do
 /// more; the retry is logged with that harness's state, and the session starts.
 #[tokio::test]
 async fn cpu_class_a_start_that_fails_at_background_class_runs_once_more() {
+    let _env = enter().await;
     let dir = scratch("b");
     let once = dir.join("bg-once");
     let (hub, mut c) = daemon(logged(&dir, &[("FAKE_BG_ONCE", once.to_str().unwrap())])).await;
@@ -332,6 +322,7 @@ async fn cpu_class_a_start_that_fails_at_background_class_runs_once_more() {
 /// starts inherits that.
 #[tokio::test]
 async fn cpu_class_a_hosted_harness_starts_at_normal_under_a_background_host_then_runs_below() {
+    let _env = enter().await;
     let dir = scratch("h");
     let fifo = dir.join("pids");
     let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
@@ -509,6 +500,7 @@ impl Drop for RealDaemon {
 /// its turn starts inherits that.
 #[test]
 fn cpu_class_a_daemon_runs_a_hosted_harness_at_background_once_its_start_is_over() {
+    let _env = enter_blocking();
     let dir = scratch("dh");
     let daemon = RealDaemon::start("dd", &logged(&dir, &[]));
     let out = dir.join("tool.json");
@@ -560,6 +552,7 @@ fn default_class_of_claude_harness_named(tag: &str, name: &str) -> u32 {
 /// Mac the stream fell minutes behind, and tool calls were refused when their hook timed out.
 #[test]
 fn cpu_class_a_claude_launcher_stays_above_background_by_default() {
+    let _env = enter_blocking();
     let priority = default_class_of_claude_harness_named("sr2", "sr2");
     assert!(priority > BACKGROUND_PRI, "the launcher runs at background class (pri {priority})");
 }
@@ -568,6 +561,7 @@ fn cpu_class_a_claude_launcher_stays_above_background_by_default() {
 /// background class they waited on the disk whenever the Mac was busy (`cpu_class.rs`).
 #[test]
 fn cpu_class_claude_itself_runs_above_background_by_default() {
+    let _env = enter_blocking();
     let priority = default_class_of_claude_harness_named("cl", "claude");
     assert!(priority > BACKGROUND_PRI, "Claude Code runs at background class (pri {priority})");
 }
@@ -577,6 +571,7 @@ fn cpu_class_claude_itself_runs_above_background_by_default() {
 /// does, at its starter's CPU priority and the default disk tier, once its start is over too.
 #[test]
 fn cpu_class_a_hosted_harness_and_its_tools_run_as_in_a_terminal_by_default() {
+    let _env = enter_blocking();
     let own = nice(std::process::id() as i32);
     let dir = scratch("dt");
     let harness = json!({"argv": ["python3", FAKE], "env": logged(&dir, &[])});
@@ -614,6 +609,7 @@ const EIGHTY: Sample = Sample { busy: 0.8, late_ms: 1.0 };
 /// its normal class back after clear samples, including the 80% case Lucas reported.
 #[tokio::test]
 async fn cpu_class_a_demoted_session_is_promoted_when_pressure_clears_with_its_existing_tools() {
+    let _env = enter().await;
     let dir = scratch("dy");
     let (hub, mut c) = daemon(logged(&dir, &[("ACPMUX_SESSION_CPU_CLASS", "dynamic")])).await;
     let id = c.new_session(&dir, "dyn").await.unwrap();
@@ -648,6 +644,7 @@ async fn cpu_class_a_demoted_session_is_promoted_when_pressure_clears_with_its_e
 /// the measured dynamic policy.
 #[tokio::test]
 async fn cpu_class_a_waited_on_turn_is_never_demoted_before_its_first_token() {
+    let _env = enter().await;
     let dir = scratch("dw");
     let (hub, mut c) = daemon(logged(&dir, &[("ACPMUX_SESSION_CPU_CLASS", "dynamic")])).await;
     let id = c.new_session(&dir, "waited").await.unwrap();
@@ -699,6 +696,7 @@ async fn cpu_class_a_waited_on_turn_is_never_demoted_before_its_first_token() {
 /// all). Only an opt-in `dynamic` session reads contention, so with none the sampler sleeps.
 #[tokio::test]
 async fn cpu_class_the_pressure_sampler_sleeps_while_no_session_is_dynamic() {
+    let _env = enter().await;
     let dir = scratch("ps");
     let (hub, mut c) = daemon(logged(&dir, &[])).await;
     assert!(!hub.cpu_pressure_wants_samples(), "a daemon with no session samples");
@@ -712,4 +710,22 @@ async fn cpu_class_the_pressure_sampler_sleeps_while_no_session_is_dynamic() {
     assert!(dyn_hub.cpu_pressure_wants_samples(), "a dynamic session needs the samples");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dyn_dir);
+}
+
+fn apply_cpu_class_env() {
+    crate::env_guard::set("ACPMUX_TEST_CPU_CLASS_REF", "normal");
+    crate::env_guard::set("ACPMUX_QOS", "background");
+    crate::env_guard::set("ACPMUX_SESSION_CPU_CLASS", "background");
+}
+
+async fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock().await;
+    apply_cpu_class_env();
+    guard
+}
+
+fn enter_blocking() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock_blocking();
+    apply_cpu_class_env();
+    guard
 }

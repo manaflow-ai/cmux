@@ -1,14 +1,5 @@
 //! A live link can answer pings while its request handler hangs. Creation and brief listing
 //! must return on their own budgets, without dropping the peer or leaking pending replies.
-#![cfg(unix)]
-
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// A short forwarded-start deadline, so a hung peer's `session/new` times out in seconds. A
-// forwarded start waits the larger of the start and the generic request budget (#35215), so
-// both are short here.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .with_env(&[("ACPMUX_PEER_START_SECS", "3"), ("ACPMUX_PEER_REQUEST_SECS", "3")]);
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
@@ -111,6 +102,7 @@ fn run(f: impl std::future::Future<Output = ()>) {
 /// there answers instead of being dropped and left running as an orphan.
 #[test]
 fn forwarded_start_outlasts_the_peers_own_start_budget() {
+    let _env = enter();
     let default = acpmux::peer_link::START_DEFAULT;
     assert!(default > Duration::from_secs(90 + 90 + 90 + 15), "{default:?}");
     assert_eq!(acpmux::peer_link::LinkTimings::default().start, default);
@@ -119,6 +111,7 @@ fn forwarded_start_outlasts_the_peers_own_start_budget() {
 
 #[test]
 fn hung_peer_session_new_returns_readable_error_within_deadline() {
+    let _env = enter();
     run(async {
         let hub = hub();
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -146,6 +139,7 @@ fn hung_peer_session_new_returns_readable_error_within_deadline() {
 
 #[test]
 fn briefs_asks_all_peers_in_parallel_and_keeps_healthy_rows_within_total_budget() {
+    let _env = enter();
     run(async {
         let hub = hub();
         let local = call(
@@ -189,4 +183,11 @@ fn briefs_asks_all_peers_in_parallel_and_keeps_healthy_rows_within_total_budget(
             task.abort();
         }
     });
+}
+
+fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock_blocking();
+    crate::env_guard::set("ACPMUX_PEER_START_SECS", "3");
+    crate::env_guard::set("ACPMUX_PEER_REQUEST_SECS", "3");
+    guard
 }
