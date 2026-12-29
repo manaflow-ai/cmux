@@ -142,7 +142,9 @@ export function installFocusModality(doc: Document = document): () => void {
   const onPointerMove = (event: PointerEvent) => {
     // The first move after the ring is earned measures from where it started (its own movement),
     // so one long move takes the ring away too.
-    anchor ??= { x: event.clientX - (event.movementX || 0), y: event.clientY - (event.movementY || 0) };
+    if (anchor === null) {
+      anchor = { x: event.clientX - (event.movementX || 0), y: event.clientY - (event.movementY || 0) };
+    }
     if (Math.abs(event.clientX - anchor.x) + Math.abs(event.clientY - anchor.y) > POINTER_SLOP_PX) clear();
   };
   const set = (next: FocusModality) => {

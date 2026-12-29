@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Waits until `condition` holds (an Observation of a store) or `limit`
 /// passes on a `DemandTimer`, whichever comes first; resumes once. Single-shot:

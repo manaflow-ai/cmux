@@ -40,27 +40,40 @@ const originalMediaTexts = new WeakMap<CSSMediaRule, string>();
 let activeScheme: Scheme = "dark";
 let matchMediaInstalled = false;
 
+const DARK_MEDIA_OVERRIDES = {
+  "prefers-color-scheme": "dark",
+  "prefers-reduced-motion": "no-preference",
+  "prefers-contrast": "no-preference",
+} as const;
+
+const LIGHT_MEDIA_OVERRIDES = {
+  "prefers-color-scheme": "light",
+  "prefers-reduced-motion": "no-preference",
+  "prefers-contrast": "no-preference",
+} as const;
+
+function mediaOverridesFor(scheme: Scheme) {
+  return scheme === "dark" ? DARK_MEDIA_OVERRIDES : LIGHT_MEDIA_OVERRIDES;
+}
+
 function rewriteRuleForScheme(rule: CSSRule, scheme: Scheme): void {
-  const overrides = {
-    "prefers-color-scheme": scheme,
-    "prefers-reduced-motion": "no-preference" as const,
-    "prefers-contrast": "no-preference" as const,
-  };
   if (rule instanceof CSSMediaRule) {
     const raw = originalMediaTexts.get(rule) ?? rule.media.mediaText;
     if (!originalMediaTexts.has(rule)) originalMediaTexts.set(rule, raw);
-    const next = rewriteMediaQuery(raw, overrides);
+    const next = rewriteMediaQuery(raw, mediaOverridesFor(scheme));
     if (rule.media.mediaText !== next) rule.media.mediaText = next;
   }
   if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) {
-    for (const child of Array.from((rule as CSSGroupingRule).cssRules)) rewriteRuleForScheme(child, scheme);
+    const children = (rule as CSSGroupingRule).cssRules;
+    for (let i = 0; i < children.length; i += 1) rewriteRuleForScheme(children[i]!, scheme);
   }
   if (rule instanceof CSSImportRule && rule.styleSheet) rewriteSheetForScheme(rule.styleSheet, scheme);
 }
 
 function rewriteSheetForScheme(sheet: CSSStyleSheet, scheme: Scheme): void {
   try {
-    for (const rule of Array.from(sheet.cssRules)) rewriteRuleForScheme(rule, scheme);
+    const rules = sheet.cssRules;
+    for (let i = 0; i < rules.length; i += 1) rewriteRuleForScheme(rules[i]!, scheme);
   } catch {
     // Ignore unreadable cross-origin stylesheets (none in self-contained cards).
   }
@@ -69,16 +82,13 @@ function rewriteSheetForScheme(sheet: CSSStyleSheet, scheme: Scheme): void {
 /** Reversible prefers-color-scheme emulation so toggling Dark/Light updates @media rules live. */
 function applyCardMediaScheme(scheme: Scheme): void {
   activeScheme = scheme;
-  for (const sheet of Array.from(document.styleSheets)) rewriteSheetForScheme(sheet, scheme);
+  const sheets = document.styleSheets;
+  for (let i = 0; i < sheets.length; i += 1) rewriteSheetForScheme(sheets[i]!, scheme);
   if (!matchMediaInstalled) {
     matchMediaInstalled = true;
     const realMatchMedia = window.matchMedia.bind(window);
     window.matchMedia = (query: string) => {
-      const next = rewriteMediaQuery(query, {
-        "prefers-color-scheme": activeScheme,
-        "prefers-reduced-motion": "no-preference",
-        "prefers-contrast": "no-preference",
-      });
+      const next = rewriteMediaQuery(query, mediaOverridesFor(activeScheme));
       if (next === query) return realMatchMedia(query);
       const list = realMatchMedia(next);
       return new Proxy(list, {
@@ -109,8 +119,21 @@ function resolveWidthStyle(width: string | undefined): string | undefined {
   return width;
 }
 
+let cachedThemesByName: Map<string, GhosttyTheme> | undefined;
+
+function getThemesByName(): Map<string, GhosttyTheme> {
+  if (!cachedThemesByName) {
+    cachedThemesByName = new Map();
+    for (let i = 0; i < themes.length; i += 1) {
+      const item = themes[i]!;
+      cachedThemesByName.set(item.name, item);
+    }
+  }
+  return cachedThemesByName;
+}
+
 function findTheme(name: string, fallback: string): GhosttyTheme {
-  const byName = new Map(themes.map((item) => [item.name, item]));
+  const byName = getThemesByName();
   return byName.get(name) ?? byName.get(fallback) ?? themes[0]!;
 }
 
@@ -282,10 +305,15 @@ export async function bootGalleryCard(
       applyCardMediaScheme(currentScheme);
 
       const reactRoot: Root = createRoot(stageRoot);
-      const componentAcceptsTheme = Object.values(componentEntry.variants).some((item) => {
-        const props = (item as ComponentVariant<Record<string, unknown>>).props;
-        return props?.theme === "dark" || props?.theme === "light";
-      });
+      let componentAcceptsTheme = false;
+      for (const key in componentEntry.variants) {
+        if (!Object.hasOwn(componentEntry.variants, key)) continue;
+        const props = (componentEntry.variants[key] as ComponentVariant<Record<string, unknown>>).props;
+        if (props?.theme === "dark" || props?.theme === "light") {
+          componentAcceptsTheme = true;
+          break;
+        }
+      }
       const renderComponentVariant = () => {
         const variant = componentEntry.variants[currentVariant] as ComponentVariant<Record<string, unknown>>;
         installChipHost(variant.chipHost);

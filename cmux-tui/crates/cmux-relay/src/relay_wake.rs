@@ -49,6 +49,34 @@ impl HttpWaker {
     }
 }
 
+#[derive(serde::Serialize)]
+struct WakeBody<'a> {
+    issuer: &'a str,
+    slot: &'a str,
+    ticket: &'a str,
+}
+
+const fn hex_nibble(nibble: u8) -> char {
+    match nibble & 0x0f {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        9 => '9',
+        10 => 'a',
+        11 => 'b',
+        12 => 'c',
+        13 => 'd',
+        14 => 'e',
+        _ => 'f',
+    }
+}
+
 /// The wake request body and its signature header value.
 pub(super) fn signed_body(
     secret: &[u8],
@@ -56,18 +84,17 @@ pub(super) fn signed_body(
     ticket: &str,
     issuer: &str,
 ) -> (Vec<u8>, String) {
-    let body = serde_json::to_vec(&serde_json::json!({
-        "slot": slot,
-        "ticket": ticket,
-        "issuer": issuer,
-    }))
-    .unwrap_or_default();
+    let body = serde_json::to_vec(&WakeBody { issuer, slot, ticket }).unwrap_or_default();
     let Ok(mut mac) = <Hmac<Sha256> as Mac>::new_from_slice(secret) else {
         return (body, String::new());
     };
     mac.update(&body);
-    let signature =
-        mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let digest = mac.finalize().into_bytes();
+    let mut signature = String::with_capacity(digest.len().saturating_mul(2));
+    for byte in digest {
+        signature.push(hex_nibble(byte >> 4));
+        signature.push(hex_nibble(byte));
+    }
     (body, signature)
 }
 
@@ -148,4 +175,35 @@ pub(super) enum WakeDecision {
     /// Another Connect already asked; wait with it.
     Waiting,
     Send,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_body_matches_json_dom_bytes_and_lowercase_hex_hmac() {
+        let (body, signature) = signed_body(
+            b"0123456789abcdef0123456789abcdef",
+            "slot/\"a\"",
+            "v2.payload.sig",
+            "cmux-relay",
+        );
+        let expected_body = serde_json::to_vec(&serde_json::json!({
+            "slot": "slot/\"a\"",
+            "ticket": "v2.payload.sig",
+            "issuer": "cmux-relay",
+        }))
+        .unwrap();
+        assert_eq!(body, expected_body);
+        assert_eq!(signature.len(), 64);
+        assert!(signature.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+
+        let mut mac =
+            <Hmac<Sha256> as Mac>::new_from_slice(b"0123456789abcdef0123456789abcdef").unwrap();
+        mac.update(&expected_body);
+        let expected_sig: String =
+            mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(signature, expected_sig);
+    }
 }

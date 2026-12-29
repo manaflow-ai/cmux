@@ -13,6 +13,31 @@ import CmuxNextDesign
 /// out of it, so a resize or a grid change moves two small paths and redraws nothing per frame.
 /// Takes no clicks.
 final class TerminalSizeHatchView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let line: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct GeometryKey: Equatable {
+        let grid: CGRect
+        let bounds: CGRect
+    }
+
     /// The lines' horizontal spacing (classic's 8 pt).
     static let spacing: CGFloat = 8
     /// The lines' width (classic's 0.5 pt).
@@ -26,6 +51,10 @@ final class TerminalSizeHatchView: NSView {
     private let hole = CAShapeLayer()
     private let border = CAShapeLayer()
     private var linesSize: CGSize = .zero
+    private var appliedThemeKey: AppliedThemeKey?
+    private var cachedGeometryPaths: (key: GeometryKey, hole: CGPath, border: CGPath)?
+    var onApplyThemeColors: (@MainActor () -> Void)?
+    var onBuildGeometryPaths: (@MainActor () -> Void)?
     /// The grid's rect in this view (y up), nil while hidden.
     private(set) var gridRect: CGRect?
     /// The terminal background under the hatch; the host sets it whenever it paints its background.
@@ -76,38 +105,53 @@ final class TerminalSizeHatchView: NSView {
         gridRect = grid
         guard let grid else {
             lastLaidOut = nil
-            isHidden = true
+            if !isHidden { isHidden = true }
             return
         }
         let bounds = self.bounds
         if !isHidden, let last = lastLaidOut, last.grid == grid, last.bounds == bounds {
             return
         }
-        isHidden = false
+        if isHidden { isHidden = false }
         let needed = CGSize(width: Self.quantized(bounds.width), height: Self.quantized(bounds.height))
         if needed.width > linesSize.width || needed.height > linesSize.height {
             linesSize = CGSize(width: max(needed.width, linesSize.width), height: max(needed.height, linesSize.height))
             lines.path = Self.linesPath(size: linesSize)
         }
-        lines.frame = CGRect(origin: .zero, size: linesSize)
-        hole.frame = lines.bounds
-        let mask = CGMutablePath()
-        mask.addRect(bounds)
-        mask.addRect(grid)
-        hole.path = mask
-        border.frame = bounds
-        border.path = Self.borderPath(grid: grid, in: bounds)
+        let linesFrame = CGRect(origin: .zero, size: linesSize)
+        if lines.frame != linesFrame { lines.frame = linesFrame }
+        if hole.frame != lines.bounds { hole.frame = lines.bounds }
+        if border.frame != bounds { border.frame = bounds }
+        let key = GeometryKey(grid: grid, bounds: bounds)
+        if let cached = cachedGeometryPaths, cached.key == key {
+            if hole.path !== cached.hole { hole.path = cached.hole }
+            if border.path !== cached.border { border.path = cached.border }
+        } else {
+            let mask = CGMutablePath()
+            mask.addRect(bounds)
+            mask.addRect(grid)
+            let borderPath = Self.borderPath(grid: grid, in: bounds)
+            hole.path = mask
+            border.path = borderPath
+            cachedGeometryPaths = (key, mask, borderPath)
+            onBuildGeometryPaths?()
+        }
         lastLaidOut = (grid, bounds)
     }
 
-    private func applyThemeColors() {
+    func applyThemeColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let divider = Palette.surfaceOverride(.splitDivider)
                 ?? ground.flatMap(NSColor.init(cgColor:)).map(Self.divider(over:))
                 ?? Palette.separator
             let line = divider.usingColorSpace(.sRGB) ?? divider
+            let key = ColorKey(line).map { AppliedThemeKey(line: $0, scale: scale) }
+            if let key, appliedThemeKey == key { return }
             lines.strokeColor = line.withAlphaComponent(line.alphaComponent * Self.hatchOpacity).cgColor
             border.strokeColor = line.cgColor
+            appliedThemeKey = key
+            onApplyThemeColors?()
         }
     }
 

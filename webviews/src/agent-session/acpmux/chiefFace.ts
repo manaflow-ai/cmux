@@ -23,13 +23,6 @@ let listenersSnapshot: (() => void)[] | null = null;
 /// How many mounted components currently draw each Chief: protects displayed Chiefs from LRU eviction.
 const drawn = new Map<string, number>();
 
-function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
-}
-
 /// Tests replace the host; replacing it forgets every answer.
 export function setChiefFaceHost(next: Call | undefined): void {
   call = next ?? postNative;
@@ -60,6 +53,24 @@ export function drawChiefFace(chief: string): () => void {
   };
 }
 
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   listenersSnapshot = null;
@@ -68,24 +79,19 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function nonEmptyTrimmed(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function face(reply: unknown): ChiefFace | undefined {
-  if (!reply || typeof reply !== "object") return undefined;
+function face(reply: unknown): ChiefFace {
+  if (!reply || typeof reply !== "object") return {};
   const value = reply as Record<string, unknown>;
-  const name = nonEmptyTrimmed(value.name);
-  const srcRaw = nonEmptyTrimmed(value.src);
-  const src = srcRaw?.startsWith("data:image/") ? srcRaw : undefined;
-  const text = nonEmptyTrimmed(value.text);
-  if (name === undefined && src === undefined && text === undefined) return undefined;
+  const rawName = value.name;
+  const name = typeof rawName === "string" ? rawName.trim() : "";
+  const rawSrc = value.src;
+  const src = typeof rawSrc === "string" ? rawSrc.trim() : "";
+  const rawText = value.text;
+  const text = typeof rawText === "string" ? rawText.trim() : "";
   const out: ChiefFace = {};
-  if (name !== undefined) out.name = name;
-  if (src !== undefined) out.src = src;
-  if (text !== undefined) out.text = text;
+  if (name) out.name = name;
+  if (src && src.startsWith("data:image/")) out.src = src;
+  if (text) out.text = text;
   return out;
 }
 
@@ -100,7 +106,7 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
         const value = face(reply);
         // An empty answer (Home not read yet, a Chief this Mac does not know) is not kept: the next
         // line that draws the Chief asks again.
-        if (!value) return undefined;
+        if (!value.name && !value.src && !value.text) return undefined;
         faces.delete(chief);
         faces.set(chief, value);
         trimFaces(chief);

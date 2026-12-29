@@ -15,14 +15,16 @@ let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureNoticeLook(value: unknown): void {
-  const next: NoticeLook = value === "tag" || value === "tint" ? value : "mark";
+  const next: NoticeLook = value === "mark" || value === "tag" || value === "tint" ? value : "mark";
   if (next === current) return;
   current = next;
   notifyListeners();
@@ -32,7 +34,8 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    if (listeners.delete(listener)) listenersSnapshot = null;
+    listeners.delete(listener);
+    listenersSnapshot = null;
   };
 };
 const snapshot = () => current;
@@ -50,7 +53,7 @@ let body: NoticeBodyLook = "body";
 
 /// The theme carried a body look: the transcript follows at once. Anything else keeps the default.
 export function configureNoticeBodyLook(value: unknown): void {
-  const next: NoticeBodyLook = value === "title-body" || value === "wrap" ? value : "body";
+  const next: NoticeBodyLook = value === "body" || value === "title-body" || value === "wrap" ? value : "body";
   if (next === body) return;
   body = next;
   notifyListeners();

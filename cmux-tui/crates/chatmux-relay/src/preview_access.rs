@@ -19,6 +19,13 @@
 
 use std::sync::Arc;
 
+#[path = "preview_access_host.rs"]
+mod host;
+use host::{
+    capability_query_item, ends_with_ascii_domain, fast_ascii_host_allowed,
+    referer_without_capability,
+};
+
 use crate::preview_proxy::{PeerRole, ProxyBody, full_body};
 use crate::workspace::Refusal;
 
@@ -58,15 +65,21 @@ pub(crate) fn normalize_public_host_suffixes(
 /// proxy's: cookies are not port-scoped, so a loopback browser sends
 /// sibling previews' too. Raw bytes, so non-ASCII app cookies survive.
 pub(crate) fn copy_credential_free(from: &hyper::HeaderMap, to: &mut hyper::HeaderMap) {
-    let kept = from
-        .get_all(hyper::header::COOKIE)
-        .iter()
-        .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
-        .map(<[u8]>::trim_ascii)
-        .filter(|item| !item.is_empty() && !item.starts_with(CAPABILITY_COOKIE_PREFIX.as_bytes()))
-        .collect::<Vec<_>>();
-    if !kept.is_empty()
-        && let Ok(cookie) = hyper::header::HeaderValue::from_bytes(&kept.join(&b"; "[..]))
+    let mut merged: Vec<u8> = Vec::new();
+    for value in from.get_all(hyper::header::COOKIE) {
+        for item in value.as_bytes().split(|byte| *byte == b';') {
+            let item = item.trim_ascii();
+            if item.is_empty() || item.starts_with(CAPABILITY_COOKIE_PREFIX.as_bytes()) {
+                continue;
+            }
+            if !merged.is_empty() {
+                merged.extend_from_slice(b"; ");
+            }
+            merged.extend_from_slice(item);
+        }
+    }
+    if !merged.is_empty()
+        && let Ok(cookie) = hyper::header::HeaderValue::from_bytes(&merged)
     {
         to.insert(hyper::header::COOKIE, cookie);
     }
@@ -78,11 +91,17 @@ pub(crate) fn copy_credential_free(from: &hyper::HeaderMap, to: &mut hyper::Head
 }
 
 pub(crate) fn mint_preview_capability() -> Result<String, Refusal> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|error| {
         Refusal::failed(format!("could not allocate preview capability: {error}"))
     })?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    let mut out = String::with_capacity(64);
+    for byte in bytes {
+        out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+    }
+    Ok(out)
 }
 
 pub(crate) fn wants_websocket(request: &hyper::Request<hyper::body::Incoming>) -> bool {
@@ -112,17 +131,16 @@ pub(crate) fn request_host_allowed(headers: &hyper::HeaderMap, public_suffixes: 
     {
         return false;
     }
+    if let Some(allowed) = fast_ascii_host_allowed(value, public_suffixes) {
+        return allowed;
+    }
     let Ok(url) = url::Url::parse(&format!("http://{value}/")) else { return false };
     match url.host() {
         Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => true,
         Some(url::Host::Domain(name)) => {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            name == "localhost"
-                || name.ends_with(".localhost")
-                || public_suffixes.iter().any(|suffix| {
-                    name.strip_suffix(suffix.as_str())
-                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-                })
+            let name = name.trim_end_matches('.');
+            ends_with_ascii_domain(name, "localhost")
+                || public_suffixes.iter().any(|suffix| ends_with_ascii_domain(name, suffix))
         }
         None => false,
     }
@@ -141,31 +159,6 @@ fn capability_matches(presented: &[u8], expected: &str) -> bool {
     !expected.is_empty() && bool::from(presented.ct_eq(expected.as_bytes()))
 }
 
-/// The decoded value when one raw query item names the capability
-/// parameter. Names are percent-decoded first, so `%5F_chatmux_capability`
-/// is caught too.
-fn capability_query_item(item: &str) -> Option<String> {
-    let (name, value) = url::form_urlencoded::parse(item.as_bytes()).next()?;
-    (name == CAPABILITY_QUERY).then(|| value.into_owned())
-}
-
-/// `(name, value)` byte pairs of every `Cookie` header. Raw bytes: a
-/// non-ASCII cookie of the app must neither break the check nor be dropped
-/// when the proxy strips its own cookies.
-fn cookie_pairs(headers: &hyper::HeaderMap) -> Vec<(&[u8], &[u8])> {
-    headers
-        .get_all(hyper::header::COOKIE)
-        .iter()
-        .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
-        .map(<[u8]>::trim_ascii)
-        .filter(|item| !item.is_empty())
-        .map(|item| match item.iter().position(|byte| *byte == b'=') {
-            Some(at) => (item[..at].trim_ascii(), item[at + 1..].trim_ascii()),
-            None => (item, &item[item.len()..]),
-        })
-        .collect()
-}
-
 pub(crate) fn proxied_access(
     expected: &str,
     cookie_name: &str,
@@ -176,12 +169,14 @@ pub(crate) fn proxied_access(
     // right one always takes the bootstrap, so it leaves the URL (and
     // with it every later Referer) even when a cookie is already set.
     let mut query_presented = false;
-    for item in request.uri().query().unwrap_or_default().split('&') {
-        if let Some(value) = capability_query_item(item) {
-            if !capability_matches(value.as_bytes(), expected) {
-                return ProxiedAccess::Denied;
+    if let Some(query) = request.uri().query() {
+        for item in query.split('&') {
+            if let Some(value) = capability_query_item(item) {
+                if !capability_matches(value.as_bytes(), expected) {
+                    return ProxiedAccess::Denied;
+                }
+                query_presented = true;
             }
-            query_presented = true;
         }
     }
     if query_presented {
@@ -192,10 +187,28 @@ pub(crate) fn proxied_access(
         .get_all(CAPABILITY_HEADER)
         .iter()
         .any(|value| capability_matches(value.as_bytes().trim_ascii(), expected));
-    let cookie_ok = cookie_pairs(request.headers())
-        .into_iter()
-        .any(|(name, value)| name == cookie_name.as_bytes() && capability_matches(value, expected));
-    if header_ok || cookie_ok { ProxiedAccess::Granted } else { ProxiedAccess::Denied }
+    if header_ok {
+        return ProxiedAccess::Granted;
+    }
+    let cookie_name = cookie_name.as_bytes();
+    let cookie_ok = request
+        .headers()
+        .get_all(hyper::header::COOKIE)
+        .iter()
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
+        .map(<[u8]>::trim_ascii)
+        .filter(|item| !item.is_empty())
+        .any(|item| {
+            let (name, value) = match item.iter().position(|byte| *byte == b'=') {
+                Some(at) => (
+                    item.get(..at).unwrap_or_default().trim_ascii(),
+                    item.get(at.saturating_add(1)..).unwrap_or_default().trim_ascii(),
+                ),
+                None => (item, &[][..]),
+            };
+            name == cookie_name && capability_matches(value, expected)
+        });
+    if cookie_ok { ProxiedAccess::Granted } else { ProxiedAccess::Denied }
 }
 
 /// Browsers send the capability cookie on same-site requests, and a sibling
@@ -227,22 +240,37 @@ pub(crate) fn cross_origin_write(request: &hyper::Request<hyper::body::Incoming>
     else {
         return true;
     };
-    let normalize = |name: &str| name.trim_end_matches('.').to_ascii_lowercase();
-    origin.host_str().map(normalize) != host.host_str().map(normalize)
-        || origin.port_or_known_default() != host.port_or_known_default()
+    let same_host = match (origin.host_str(), host.host_str()) {
+        (Some(a), Some(b)) => a.trim_end_matches('.').eq_ignore_ascii_case(b.trim_end_matches('.')),
+        (None, None) => true,
+        _ => false,
+    };
+    !same_host || origin.port_or_known_default() != host.port_or_known_default()
 }
 
 /// The request's path and query without the capability parameter. A
 /// leading run of slashes collapses to one, so the bootstrap `Location`
 /// can never be a protocol-relative URL to another host.
 pub(crate) fn path_without_capability(uri: &hyper::Uri) -> String {
-    let path = format!("/{}", uri.path().trim_start_matches(['/', '\\']));
-    let Some(query) = uri.query() else { return path };
-    let kept = query
-        .split('&')
-        .filter(|item| !item.is_empty() && capability_query_item(item).is_none())
-        .collect::<Vec<_>>();
-    if kept.is_empty() { path } else { format!("{path}?{}", kept.join("&")) }
+    let trimmed_path = uri.path().trim_start_matches(['/', '\\']);
+    let query = uri.query();
+    let cap = 1usize
+        .saturating_add(trimmed_path.len())
+        .saturating_add(query.map_or(0, |q| q.len().saturating_add(1)));
+    let mut out = String::with_capacity(cap);
+    out.push('/');
+    out.push_str(trimmed_path);
+    if let Some(query) = query {
+        let mut sep = '?';
+        for item in query.split('&') {
+            if !item.is_empty() && capability_query_item(item).is_none() {
+                out.push(sep);
+                out.push_str(item);
+                sep = '&';
+            }
+        }
+    }
+    out
 }
 
 /// 302 to the same URL without the capability, setting the HttpOnly
@@ -259,8 +287,7 @@ pub(crate) fn bootstrap_response(
         .and_then(|value| url::Url::parse(&format!("http://{value}/")).ok())
         .is_some_and(|url| match url.host() {
             Some(url::Host::Domain(name)) => {
-                let name = name.trim_end_matches('.').to_ascii_lowercase();
-                name != "localhost" && !name.ends_with(".localhost")
+                !ends_with_ascii_domain(name.trim_end_matches('.'), "localhost")
             }
             _ => false,
         });
@@ -339,11 +366,7 @@ pub(crate) fn control_origin_allowed(headers: &hyper::HeaderMap, role: PeerRole)
 
 fn is_loopback_host(host: &url::Host<&str>) -> bool {
     match host {
-        url::Host::Domain(name) => {
-            let name = name.trim_end_matches('.');
-            name.eq_ignore_ascii_case("localhost")
-                || name.to_ascii_lowercase().ends_with(".localhost")
-        }
+        url::Host::Domain(name) => ends_with_ascii_domain(name.trim_end_matches('.'), "localhost"),
         url::Host::Ipv4(address) => address.is_loopback(),
         url::Host::Ipv6(address) => address.is_loopback(),
     }
@@ -364,28 +387,4 @@ pub(crate) fn request_capability_allowed(
             name == "capability" && bool::from(value.as_bytes().ct_eq(expected.as_bytes()))
         })
     })
-}
-
-/// The Referer without the capability parameter. An unparsable Referer
-/// that still names the parameter is dropped.
-fn referer_without_capability(
-    referer: &hyper::header::HeaderValue,
-) -> Option<hyper::header::HeaderValue> {
-    let names_capability =
-        |query: &str| query.split('&').any(|item| capability_query_item(item).is_some());
-    let Ok(text) = referer.to_str() else { return Some(referer.clone()) };
-    let Ok(mut url) = url::Url::parse(text) else {
-        return (!names_capability(text.split_once('?').map_or("", |(_, query)| query)))
-            .then(|| referer.clone());
-    };
-    let Some(query) = url.query().map(str::to_owned) else { return Some(referer.clone()) };
-    if !names_capability(&query) {
-        return Some(referer.clone());
-    }
-    let kept = query
-        .split('&')
-        .filter(|item| !item.is_empty() && capability_query_item(item).is_none())
-        .collect::<Vec<_>>();
-    url.set_query((!kept.is_empty()).then(|| kept.join("&")).as_deref());
-    hyper::header::HeaderValue::from_str(url.as_str()).ok()
 }
