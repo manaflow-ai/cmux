@@ -163,6 +163,87 @@ fn a_move_reorders_a_nested_group_member() {
     mux.shutdown();
 }
 
+/// A legacy group row has a top-level slot, but the sidebar document is
+/// authoritative for a subgroup's parent and sibling order.
+#[test]
+fn legacy_group_writes_keep_subgroups_nested() {
+    let session = Session::new("legacy-writes-keep-subgroups");
+    let mux = session.open();
+    let parent = mutate(&mux, "workspace_group.create", json!({"name": "Parent"}), "parent")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut subgroups = Vec::new();
+    for name in ["One", "Two"] {
+        let workspace = empty_workspace(&mux, name);
+        mutate(
+            &mux,
+            "workspace.place",
+            json!({"workspace": workspace, "group": parent}),
+            &format!("place-{name}"),
+        );
+        let (member, section, outer) = item_of(&mux, &workspace);
+        send(
+            &mux,
+            "sidebar.group.create",
+            json!({"name": name, "items": [member],
+                   "to": {"section": section, "parent": outer.unwrap()}}),
+            Some(&format!("subgroup-{name}")),
+        )
+        .unwrap();
+        subgroups.push(item_of(&mux, &workspace).2.unwrap());
+    }
+    let placement = || {
+        mux.read_registry_state(|connection| {
+            super::sidebar_doc_store::with_doc(connection, |doc| {
+                Ok(subgroups
+                    .iter()
+                    .map(|id| {
+                        let item = doc.item(id).unwrap();
+                        (item.parent.clone(), item.order.clone(), item.section.clone())
+                    })
+                    .collect::<Vec<_>>())
+            })
+        })
+        .unwrap()
+    };
+    let before = placement();
+    assert!(before.iter().all(|(group, _, _)| group.is_some()));
+    let first = super::sidebar_doc_sync::legacy_group_id(&subgroups[0]);
+    mutate(
+        &mux,
+        "workspace_group.update",
+        json!({"workspace_group": first, "color": "#6B6B6B"}),
+        "color",
+    );
+    assert_eq!(placement(), before, "color update moved a subgroup");
+    mux.read_registry_state(|connection| {
+        super::sidebar_doc_store::with_doc(connection, |doc| {
+            let item = doc.item(&subgroups[0]).unwrap();
+            let cmux_layout_reducer::sidebar_doc::Body::Group { color, .. } = &item.body else {
+                panic!("subgroup disappeared");
+            };
+            assert_eq!(color.as_deref(), Some("#6B6B6B"));
+            Ok(())
+        })
+    })
+    .unwrap();
+
+    let other = mutate(
+        &mux,
+        "workspace_group.create",
+        json!({"name": "Unrelated", "index": 0}),
+        "other",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(placement(), before, "unrelated group creation moved a subgroup");
+    mutate(&mux, "workspace_group.delete", json!({"workspace_group": other}), "delete-other");
+    assert_eq!(placement(), before, "unrelated group deletion moved a subgroup");
+    mux.shutdown();
+}
+
 #[test]
 fn a_create_with_placement_top_shows_first_under_a_bottom_setting() {
     let session = Session::new("create-placement-top");
