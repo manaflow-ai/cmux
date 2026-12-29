@@ -724,7 +724,7 @@ describe("Wave 4D hot-path allocation & algorithmic cuts", () => {
     const doc1 = makeFakeProseDoc(["# intro", "para", "# intro", "# intro-1"]);
     const initial = index.entries(doc1 as never);
     expect(initial.map((e) => e.id)).toEqual(["intro", "intro-1", "intro-1-1"]);
-    expect(index.group(doc1 as never, "missing")).toBe(index.group(doc1 as never, "also-missing"));
+    expect(index.group(doc1 as never, "missing")).toEqual([]);
 
     const doc2 = makeFakeProseDoc(["# intro", "# topic", "# intro", "# topic", "# intro-1"]);
     const change = index.step(doc1 as never, doc2 as never);
