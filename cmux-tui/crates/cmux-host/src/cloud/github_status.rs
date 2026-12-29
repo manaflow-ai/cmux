@@ -43,14 +43,63 @@ pub fn valid_login(login: &str) -> bool {
         && login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+#[inline]
+fn starts_with_ascii_lower(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    haystack.len() >= needle_lower.len()
+        && haystack.iter().zip(needle_lower).all(|(&h, &n)| h.to_ascii_lowercase() == n)
+}
+
 /// Whether `text` looks like it carries a GitHub or bearer credential.
 pub fn looks_secret(text: &str) -> bool {
-    const PREFIXES: [&str; 7] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "v1."];
-    let lower = text.to_ascii_lowercase();
-    PREFIXES.iter().any(|p| lower.contains(p))
-        || lower.contains("bearer ")
-        || lower.contains("token")
-        || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.len() >= 32)
+    let bytes = text.as_bytes();
+    let mut alnum_run = 0usize;
+    let mut idx = 0usize;
+    while let Some(&b) = bytes.get(idx) {
+        if b.is_ascii_alphanumeric() {
+            alnum_run += 1;
+            if alnum_run >= 32 {
+                return true;
+            }
+        } else {
+            alnum_run = 0;
+        }
+        // Only ASCII letters match after `| 0x20`; prefilter on the second byte before calling
+        // the general prefix comparison so common words (`https`, `github`, `at`, `with`) skip
+        // in one branch.
+        let low = b | 0x20;
+        let next = bytes.get(idx + 1).copied();
+        let matched = match low {
+            b'g' => match next.map(|n| n | 0x20) {
+                Some(b'h') => matches!(
+                    (bytes.get(idx + 2).map(|n| n | 0x20), bytes.get(idx + 3)),
+                    (Some(b'p' | b'o' | b'u' | b's' | b'r'), Some(&b'_'))
+                ),
+                Some(b'i') => bytes
+                    .get(idx + 2..)
+                    .is_some_and(|rest| starts_with_ascii_lower(rest, b"thub_pat_")),
+                _ => false,
+            },
+            b'v' => next == Some(b'1') && bytes.get(idx + 2) == Some(&b'.'),
+            b'b' => {
+                next.map(|n| n | 0x20) == Some(b'e')
+                    && bytes
+                        .get(idx + 2..)
+                        .is_some_and(|rest| starts_with_ascii_lower(rest, b"arer "))
+            }
+            b't' => {
+                next.map(|n| n | 0x20) == Some(b'o')
+                    && bytes
+                        .get(idx + 2..)
+                        .is_some_and(|rest| starts_with_ascii_lower(rest, b"ken"))
+            }
+            _ => false,
+        };
+        if matched {
+            return true;
+        }
+        idx += 1;
+    }
+    false
 }
 
 /// A display string: bounded, no control characters, nothing that looks
