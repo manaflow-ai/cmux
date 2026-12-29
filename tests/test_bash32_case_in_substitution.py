@@ -9,6 +9,7 @@ same line. This runs the check on a bad and a good script, and, on a Mac, runs b
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,13 +31,16 @@ x=$(echo 1); case "$x" in 1) echo one ;; esac
 
 
 def check(scripts: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    tmp = tempfile.mkdtemp()
-    for name, body in scripts.items():
-        (Path(tmp) / name).write_text(body)
-    subprocess.run(["git", "init", "-q", tmp], check=True)
-    subprocess.run(["git", "-C", tmp, "add", "."], check=True)
-    return subprocess.run(["bash", str(CHECK), "--every", "--no-parse"], cwd=tmp, capture_output=True, text=True,
-                          env={"CMUX_PARSE_ROOT": tmp, "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}, stdin=subprocess.DEVNULL, timeout=300)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in scripts.items():
+            (Path(tmp) / name).write_text(body)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", tmp], check=True, env=git_env)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", tmp, "add", "."], check=True, env=git_env)
+        return subprocess.run(["bash", str(CHECK), "--every", "--no-parse"], cwd=tmp, capture_output=True, text=True,
+                              env={"CMUX_PARSE_ROOT": tmp, "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+                                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+                              stdin=subprocess.DEVNULL, timeout=300)
 
 
 class CaseInSubstitution(unittest.TestCase):

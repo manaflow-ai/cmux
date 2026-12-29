@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("check_tailnet_names", ROOT / "scripts/ci/check_tailnet_names.py")
@@ -29,15 +30,20 @@ def repo(files: dict[str, str], case: unittest.TestCase | None = None) -> Path:
     if case is not None:
         case.addCleanup(shutil.rmtree, root, True)
     env = _git_iso_env()
-    subprocess.run(["git", "init", "-q", str(root)], check=True, env=env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True, env=env)
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "add", "-A"], check=True, env=env)
     return root
 
 
 class TailnetNames(unittest.TestCase):
+    def setUp(self):
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_real_names_and_addresses_count_and_placeholders_pass(self):
         root = repo({
             "a/real.ts": 'const H = "box.tail9f8e7d.ts.net"; const IP = "100.101.7.9";\n',
@@ -64,7 +70,7 @@ class TailnetNames(unittest.TestCase):
 
     def test_changed_reads_the_commit_against_its_parent(self):
         root = repo({"a/old.ts": "x\n"}, self)
-        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com"]
         subprocess.run([*git, "commit", "-qm", "one"], check=True, env=_git_iso_env())
         self.assertIsNone(check.changed(root))
         (root / "a/new.ts").write_text('const H = "box.tail9f8e7d.ts.net";\n')
@@ -89,7 +95,6 @@ class TailnetNames(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = check.main([])
         self.assertEqual(code, 0, out.getvalue())
-
 
 
 def _run_pool_case(item):

@@ -1,5 +1,6 @@
 """scripts/ci/fleet_config.py: the controller default and host names comes from private config, never from source."""
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ import fleet_config as fc  # noqa: E402
 class Default(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.home.mkdir()
         patcher = mock.patch.object(fc, "WORKER_ENV", self.tmp / "worker.env")

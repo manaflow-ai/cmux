@@ -1679,7 +1679,7 @@ run_suite() {
     rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$filter")" "$result" "$((SECONDS - started))")")
   done
   if [ "${#prism_passed_filters[@]}" -gt 0 ] && [ -n "$suite_prism_state" ] && [ -s "$suite_prism_state" ] && [ -f scripts/ci/reuse_package_results.py ]; then
-    python3 -I scripts/ci/reuse_package_results.py --suite-record --repo . --state "$suite_prism_state" "${prism_passed_filters[@]}" >/dev/null 2>&1 || true
+    python3 -I scripts/ci/reuse_package_results.py --repo . --state "$suite_prism_state" --suite-record "${prism_passed_filters[@]}" >/dev/null 2>&1 || true
   fi
   rm -f ${suite_prism_state:+"$suite_prism_state"} ${suite_prism_hits:+"$suite_prism_hits"}
   rows+=(${absent_rows[@]+"${absent_rows[@]}"})

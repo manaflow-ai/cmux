@@ -127,29 +127,36 @@ class StepKeyIgnoreTest(unittest.TestCase):
 
 
 class BuiltInputsTreeKeyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     @staticmethod
     def _init_repo(files: dict[str, str]) -> Path:
         import subprocess
         import tempfile
 
         root = Path(tempfile.mkdtemp())
-        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True, env=git_env)
         for rel, content in files.items():
             p = root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
-        subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+        subprocess.run([*git, "add", "-A"], check=True, env=git_env)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True, env=git_env)
         return root
 
     @staticmethod
     def _commit_all(root: Path, msg: str = "edit") -> None:
         import subprocess
 
-        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
-        subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-q", "-m", msg], check=True)
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "-A"], check=True, env=git_env)
+        subprocess.run([*git, "commit", "-q", "-m", msg], check=True, env=git_env)
 
     def test_unrelated_source_edits_keep_tree_key_stable(self) -> None:
         import shutil

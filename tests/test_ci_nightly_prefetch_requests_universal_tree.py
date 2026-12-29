@@ -30,29 +30,30 @@ def write_exec(path: Path, text: str) -> None:
 
 class PrefetchRequestsUniversalTreeTest(unittest.TestCase):
     def start(self, **extra: str) -> tuple[subprocess.CompletedProcess[str], str]:
-        tmp = Path(tempfile.mkdtemp(prefix="prefetch-rc-"))
-        work = tmp / "work"
-        write_exec(work / "scripts/ci/background_build.py", "import sys\nsys.exit(0)\n")
-        write_exec(
-            work / "scripts/cmux-next/request-tree-publish.sh",
-            '#!/usr/bin/env bash\necho "request $* token=${GH_TOKEN:-} spares=${GH_TOKEN_SPARES:-}" >> "$CALLS"\n',
-        )
-        (tmp / "runner").mkdir()
-        env = {
-            **{k: v for k, v in os.environ.items() if not k.startswith(("CMUX_TUI_", "GH_TOKEN"))},
-            "CALLS": str(tmp / "calls"),
-            "RUNNER_TEMP": str(tmp / "runner"),
-            "PREFETCH_GH_TOKEN": "job",
-            "GH_TOKEN_SPARES": "pool1 pool2",
-            "CMUX_TUI_CLIENT_KEY": KEY,
-            "TREE_CANDIDATES": f"{OLD} {TIP}",
-            "CMUX_TUI_CLIENT_CACHE": str(tmp / "cache"),
-            "NIGHTLY_COMPILE_ARCHS": "arm64 x86_64",
-            **extra,
-        }
-        proc = subprocess.run(["bash", str(STEP), "start"], cwd=work, env=env, text=True, capture_output=True, timeout=60)
-        calls = (tmp / "calls").read_text() if (tmp / "calls").exists() else ""
-        return proc, calls
+        with tempfile.TemporaryDirectory(prefix="prefetch-rc-") as _td:
+            tmp = Path(_td)
+            work = tmp / "work"
+            write_exec(work / "scripts/ci/background_build.py", "import sys\nsys.exit(0)\n")
+            write_exec(
+                work / "scripts/cmux-next/request-tree-publish.sh",
+                '#!/usr/bin/env bash\necho "request $* token=${GH_TOKEN:-} spares=${GH_TOKEN_SPARES:-}" >> "$CALLS"\n',
+            )
+            (tmp / "runner").mkdir()
+            env = {
+                **{k: v for k, v in os.environ.items() if not k.startswith(("CMUX_TUI_", "GH_TOKEN"))},
+                "CALLS": str(tmp / "calls"),
+                "RUNNER_TEMP": str(tmp / "runner"),
+                "PREFETCH_GH_TOKEN": "job",
+                "GH_TOKEN_SPARES": "pool1 pool2",
+                "CMUX_TUI_CLIENT_KEY": KEY,
+                "TREE_CANDIDATES": f"{OLD} {TIP}",
+                "CMUX_TUI_CLIENT_CACHE": str(tmp / "cache"),
+                "NIGHTLY_COMPILE_ARCHS": "arm64 x86_64",
+                **extra,
+            }
+            proc = subprocess.run(["bash", str(STEP), "start"], cwd=work, env=env, text=True, capture_output=True, timeout=60)
+            calls = (tmp / "calls").read_text() if (tmp / "calls").exists() else ""
+            return proc, calls
 
     def test_rc_build_requests_the_tip_tree_at_start(self) -> None:
         proc, calls = self.start(TRACK="rc")

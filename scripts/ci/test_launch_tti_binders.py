@@ -2,6 +2,7 @@
 import datetime
 import json
 import plistlib
+import shutil
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ def iso(t: float) -> str:
 class LaunchRowBinders(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.app = self.root / "cmux NIGHTLY.app"
         (self.app / "Contents").mkdir(parents=True)
         with open(self.app / "Contents" / "Info.plist", "wb") as f:

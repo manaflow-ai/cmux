@@ -105,11 +105,14 @@ class _FakePrismd:
 def _init_clean_repo(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / "Package.swift").write_text("// swift\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(path), "add", "-A"], check=True)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(path), "init", "-q"], check=True, env=git_env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(path), "add", "-A"], check=True, env=git_env)
     subprocess.run(
         [
             "git",
+            "-c",
+            "core.hooksPath=/dev/null",
             "-C",
             str(path),
             "-c",
@@ -121,11 +124,17 @@ def _init_clean_repo(path: Path) -> Path:
             "init",
         ],
         check=True,
+        env=git_env,
     )
     return path
 
 
 class ReusePackageResultsPrismTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_record_warm_hit_skips_github_and_key_change_misses(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rpr-") as td:
             base = Path(td)

@@ -50,14 +50,20 @@ class Fixture:
         for rel, text in files.items():
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.root / rel).write_text(text)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(self.root)], check=True, env=git_env)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(self.root), "add", "-A"], check=True, env=git_env)
 
     def close(self) -> None:
         self.tmp.cleanup()
 
 
 class RouteEdgesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def selector(self, files: dict[str, str], pins: dict[str, str] | None = None) -> wa.Selector:
         fx = Fixture(files)
         self.addCleanup(fx.close)

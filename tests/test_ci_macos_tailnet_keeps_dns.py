@@ -16,6 +16,7 @@ Run with workflow files as arguments to check only those files.
 from __future__ import annotations
 
 import sys
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -75,6 +76,7 @@ class MacosTailnetKeepsDns(unittest.TestCase):
 
     def write(self, text: str) -> Path:
         folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         path = folder / "w.yml"
         path.write_text(text)
         return path

@@ -225,6 +225,7 @@ fi
 # matches it in any test target), so a fleet step can run one suite of a package
 # (cmux-ci run --env CMUX_SWIFT_TEST_SUITES=SidebarScrollCostTests). Every name
 # must be a suite the package lists: a typo fails, never a green run of nothing.
+caller_tui_tree_path="${CMUX_NEXT_TUI_TREE_PATH:-}"
 only_suites=()
 if [ -n "${CMUX_SWIFT_TEST_SUITES:-}" ]; then
   if ! [[ "$CMUX_SWIFT_TEST_SUITES" =~ ^[A-Za-z_][A-Za-z0-9_.]*(,[A-Za-z_][A-Za-z0-9_.]*)*$ ]]; then
@@ -295,6 +296,75 @@ phase_table() {
   echo "Fixed-cost phases (seconds, total ${SECONDS}s):"
   printf '  %s\n' ${phase_rows[@]+"${phase_rows[@]}"}
 }
+pkg_rel=""
+if [ -n "${repo_root:-}" ]; then
+  abs_repo="$(cd "$repo_root" 2>/dev/null && pwd -P || true)"
+  abs_pkg="$(cd "$package_path" 2>/dev/null && pwd -P || true)"
+  if [ -n "$abs_repo" ] && [ -n "$abs_pkg" ] && [[ "$abs_pkg" == "$abs_repo"/* ]]; then
+    pkg_rel="${abs_pkg#"$abs_repo"/}"
+  fi
+fi
+prism_suite_check() {
+  local state_path="$1" hits_path="$2"
+  shift 2
+  [ "$#" -gt 0 ] || return 0
+  if [ -f "$script_dir/run_with_timeout.py" ]; then
+    CMUX_NEXT_TUI_TREE_PATH="$caller_tui_tree_path" \
+      python3 "$script_dir/run_with_timeout.py" --timeout-seconds 15 -- \
+      python3 -I "$script_dir/reuse_package_results.py" --suite-check \
+      --repo "$repo_root" --package "$pkg_rel" \
+      --state "$state_path" --hits-out "$hits_path" \
+      --suite-config debug \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
+      --suite-sanitize "" \
+      "$@" || : > "$hits_path"
+  else
+    CMUX_NEXT_TUI_TREE_PATH="$caller_tui_tree_path" \
+      python3 -I "$script_dir/reuse_package_results.py" --suite-check \
+      --repo "$repo_root" --package "$pkg_rel" \
+      --state "$state_path" --hits-out "$hits_path" \
+      --suite-config debug \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
+      --suite-sanitize "" \
+      "$@" || : > "$hits_path"
+  fi
+}
+prism_prechecked=0
+prism_hit_suites=()
+prism_state_file="$evidence_dir/prism-suite-state.json"
+prism_hits_file="$evidence_dir/prism-suite-hits.txt"
+if [ "$admission" -eq 0 ] && [ "${#only_suites[@]}" -gt 0 ] && [ "$shard_count" -eq 1 ] \
+  && [ -n "$pkg_rel" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
+  prism_filter_args=()
+  for name in "${only_suites[@]}"; do
+    prism_filter_args+=(--filter "$name")
+  done
+  prism_suite_check "$prism_state_file" "$prism_hits_file" "${prism_filter_args[@]}"
+  prism_prechecked=1
+  if [ -s "$prism_hits_file" ]; then
+    prism_remaining=()
+    for name in "${only_suites[@]}"; do
+      if grep -qxF -- "$name" "$prism_hits_file"; then
+        prism_hit_suites+=("$name")
+      else
+        prism_remaining+=("$name")
+      fi
+    done
+    if [ "${#prism_remaining[@]}" -eq 0 ] && [ "${#prism_hit_suites[@]}" -gt 0 ]; then
+      phase_table
+      echo "Swift test suites: ${#prism_hit_suites[@]} passed, 0 failed (${#prism_hit_suites[@]} cached via prismd)"
+      for name in "${prism_hit_suites[@]}"; do
+        echo "  PASS $name (prismd)"
+      done
+      exit 0
+    fi
+    if [ "${#prism_hit_suites[@]}" -gt 0 ]; then
+      only_suites=("${prism_remaining[@]}")
+    fi
+  fi
+fi
 # The cmux-next web bundles are build output (cx-vn5) that the package reads at
 # test time: without them AgentPaneView.init returns nil and the pane suites crash.
 # Overlap web-bundles (6-44 s) with swiftpm_binary_module_guard (prefetch + resolve)
@@ -722,6 +792,32 @@ suite_count=${#suites[@]}
 if [ -n "${CMUX_SWIFT_TEST_SHARD:-}" ]; then
   echo "Swift test shard $shard_index/$shard_count: $suite_count of $position suites"
 fi
+if [ "$admission" -eq 0 ] && [ "$prism_prechecked" -eq 0 ] && [ "$suite_count" -gt 0 ] \
+  && [ -n "$pkg_rel" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
+  prism_filter_args=()
+  for suite in "${suites[@]}"; do
+    plain="${suite#^}"
+    plain="${plain%/}"
+    plain="${plain//\\/}"
+    prism_filter_args+=(--filter "$plain")
+  done
+  prism_suite_check "$prism_state_file" "$prism_hits_file" "${prism_filter_args[@]}"
+  if [ -s "$prism_hits_file" ]; then
+    prism_remaining_suites=()
+    for suite in "${suites[@]}"; do
+      plain="${suite#^}"
+      plain="${plain%/}"
+      plain="${plain//\\/}"
+      if grep -qxF -- "$plain" "$prism_hits_file"; then
+        prism_hit_suites+=("$suite")
+      else
+        prism_remaining_suites+=("$suite")
+      fi
+    done
+    suites=(${prism_remaining_suites[@]+"${prism_remaining_suites[@]}"})
+    suite_count=${#suites[@]}
+  fi
+fi
 
 # attempt_suite SUITE EXECUTION_LOG SINK...: one watchdog-guarded swift test of
 # SUITE. The output replaces EXECUTION_LOG (the --log check reads the last
@@ -798,7 +894,8 @@ run_suite() {
       attempt_suite "$suite" "$execution" "$@" || suite_status=$?
     fi
     if [ "$suite_status" -eq 0 ]; then
-      python3 "$script_dir/require_swift_test_execution.py" --log "$execution" 2>&1 | "$@" \
+      rm -f "$evidence_dir/suite-$index.skips"
+      python3 "$script_dir/require_swift_test_execution.py" --log "$execution" --skip-report "$evidence_dir/suite-$index.skips" 2>&1 | "$@" \
         || suite_status=$?
     fi
     if [ "$admission" -eq 1 ]; then
@@ -814,7 +911,9 @@ run_suite() {
   echo "$suite_status" > "$evidence_dir/suite-$index.status"
 }
 
-if [ "$suite_jobs" -eq 1 ]; then
+if [ "$suite_count" -eq 0 ]; then
+  :
+elif [ "$suite_jobs" -eq 1 ]; then
   # One at a time: stream each suite's output as it runs.
   for ((index = 0; index < suite_count; index++)); do
     echo "swift test $package_path --skip-build --filter ${suites[$index]}"
@@ -853,11 +952,25 @@ fi
 
 first_failure=0
 results=()
+for cached_suite in ${prism_hit_suites[@]+"${prism_hit_suites[@]}"}; do
+  results+=("PASS $cached_suite (prismd)")
+done
+prism_clean_passed=()
 for ((index = 0; index < suite_count; index++)); do
   suite="${suites[$index]}"
   suite_status="$(cat "$evidence_dir/suite-$index.status" 2>/dev/null || echo 1)"
   if [ "$suite_status" -eq 0 ]; then
     results+=("PASS $suite")
+    ran=0 skipped=0
+    if [ -s "$evidence_dir/suite-$index.skips" ]; then
+      read -r ran skipped < "$evidence_dir/suite-$index.skips" || { ran=0; skipped=0; }
+    fi
+    if [ "$ran" -gt 0 ] && [ "$skipped" -eq 0 ]; then
+      plain="${suite#^}"
+      plain="${plain%/}"
+      plain="${plain//\\/}"
+      prism_clean_passed+=("$plain")
+    fi
   else
     [ "$first_failure" -ne 0 ] || first_failure="$suite_status"
     if [ "$suite_status" -eq 124 ]; then
@@ -867,13 +980,54 @@ for ((index = 0; index < suite_count; index++)); do
     fi
   fi
 done
+if [ "$admission" -eq 0 ] && [ -s "$prism_state_file" ] && [ -n "$pkg_rel" ] \
+  && [ -f "$script_dir/reuse_package_results.py" ] && [ "${#prism_clean_passed[@]}" -gt 0 ]; then
+  prism_record_names=()
+  if [ "$prism_prechecked" -eq 1 ]; then
+    for name in "${only_suites[@]}"; do
+      matched_total=0
+      matched_clean=0
+      for ((index = 0; index < suite_count; index++)); do
+        suite="${suites[$index]}"
+        plain="${suite#^}"
+        plain="${plain%/}"
+        plain="${plain//\\/}"
+        if [ "$plain" = "$name" ] || [ "${plain#*.}" = "$name" ]; then
+          matched_total=$((matched_total + 1))
+          suite_status="$(cat "$evidence_dir/suite-$index.status" 2>/dev/null || echo 1)"
+          ran=0 skipped=0
+          if [ "$suite_status" -eq 0 ] && [ -s "$evidence_dir/suite-$index.skips" ]; then
+            read -r ran skipped < "$evidence_dir/suite-$index.skips" || { ran=0; skipped=0; }
+          fi
+          if [ "$suite_status" -eq 0 ] && [ "$ran" -gt 0 ] && [ "$skipped" -eq 0 ]; then
+            matched_clean=$((matched_clean + 1))
+          fi
+        fi
+      done
+      if [ "$matched_total" -gt 0 ] && [ "$matched_total" -eq "$matched_clean" ]; then
+        prism_record_names+=("$name")
+      fi
+    done
+  else
+    prism_record_names=("${prism_clean_passed[@]}")
+  fi
+  if [ "${#prism_record_names[@]}" -gt 0 ]; then
+    CMUX_NEXT_TUI_TREE_PATH="$caller_tui_tree_path" \
+      python3 -I "$script_dir/reuse_package_results.py" \
+      --repo "$repo_root" --state "$prism_state_file" --suite-record "${prism_record_names[@]}" >/dev/null 2>&1 || true
+  fi
+fi
 
 failed=0
 for result in ${results[@]+"${results[@]}"}; do
   [[ "$result" == PASS* ]] || failed=$((failed + 1))
 done
 phase_table
-echo "Swift test suites: $(( ${#results[@]} - failed )) passed, $failed failed"
+if [ "${#prism_hit_suites[@]}" -gt 0 ]; then
+  echo "Swift test suites: $(( ${#results[@]} - failed )) passed, $failed failed (${#prism_hit_suites[@]} cached via prismd)"
+else
+  echo "Swift test suites: $(( ${#results[@]} - failed )) passed, $failed failed"
+fi
 for result in ${results[@]+"${results[@]}"}; do
   echo "  $result"
 done

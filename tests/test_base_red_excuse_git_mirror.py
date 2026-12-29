@@ -2,8 +2,11 @@
 mirror the caller names (BASE_RED_EXCUSE_GIT_MIRRORS), not GitHub's GraphQL (forge-land-no-github-read, 2026-12-10:
 1,431 GraphQL calls from base_red_excuse.py in 2 h of land-judge runs on one land host). What the mirror cannot answer
 reads GitHub as before, with GH_QUOTA_MIRROR_MISS naming why on that call."""
+from __future__ import annotations
+
 import json
 import os
+import shutil
 import subprocess
 import sys
 import shutil
@@ -21,7 +24,7 @@ REPO = "octo/demo"
 def git(where: Path, *args: str) -> str:
     env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-    return subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True, text=True,
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(where), *args], check=True, capture_output=True, text=True,
                           env=env).stdout.strip()
 
 
@@ -61,11 +64,12 @@ class GitMirror(unittest.TestCase):
         git(work, "add", "-A")
         git(work, "commit", "-q", "-m", "base moves")
         self.mirror = self.tmp / "demo.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(self.mirror)], check=True)
+        git(self.tmp, "clone", "-q", "--bare", str(work), str(self.mirror))
         git(self.mirror, "update-ref", "refs/remotes/origin/main", git(self.mirror, "rev-parse", "refs/heads/main"))
         git(self.mirror, "update-ref", "-d", "refs/heads/main")  # a mirror keeps GitHub's branches under origin/
         self.env = mock.patch.dict(os.environ, {bre.GIT_MIRRORS_ENV: f"other/repo=/nowhere{os.pathsep}"
-                                                                      f"{REPO}={self.mirror}"})
+                                                                      f"{REPO}={self.mirror}",
+                                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         self.env.start()
         os.environ.pop(bre.MIRROR_MISS_ENV, None)
         bre._MIRROR_MISSES.clear()

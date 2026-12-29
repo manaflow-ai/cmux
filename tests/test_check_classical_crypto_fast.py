@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/ci/check_classical_crypto.py"
@@ -27,12 +28,18 @@ def _git_repo(test: unittest.TestCase, files: dict[str, bytes]) -> Path:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=30)
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, timeout=30)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True, timeout=30, env=git_env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "add", "-A"], check=True, timeout=30, env=git_env)
     return root
 
 
 class ClassicalCryptoFastTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_every_pattern_branch_is_covered_by_fast_tokens(self) -> None:
         samples = [
             "Curve25519.Signing", "ring::signature::ED25519", "ED25519", "ed25519_dalek",
@@ -87,7 +94,7 @@ class ClassicalCryptoFastTest(unittest.TestCase):
         ext_dir.mkdir()
         (ext_dir / "nested.rs").write_text("use ring::signature::ED25519;\n", encoding="utf-8")
         os.symlink(ext_dir, root / "dirlink.rs")
-        subprocess.run(["git", "-C", str(root), "add", "link.rs", "dirlink.rs"], check=True, timeout=30)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "add", "link.rs", "dirlink.rs"], check=True, timeout=30)
         (root / "gone.rs").unlink()
 
         par = ccc.counts(root)

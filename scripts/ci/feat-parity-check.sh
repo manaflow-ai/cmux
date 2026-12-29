@@ -882,6 +882,17 @@ if [[ "$mode" == clippy-changed ]]; then
     step_rows+=("clippy-changed inputs"$'\t'"pass (none changed)"$'\t'"0")
     finish
   fi
+  clippy_prism_state="$(mktemp -t clippy-prism-state.XXXXXX)"
+  clippy_prism_verdict="$(mktemp -t clippy-prism-verdict.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode clippy-changed --base "$base" \
+        --state "$clippy_prism_state" --verdict-out "$clippy_prism_verdict"; then
+    [[ ! -s "$clippy_prism_verdict" ]] || cat "$clippy_prism_verdict"
+    step_rows+=("clippy-changed"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$clippy_prism_state" "$clippy_prism_verdict"
+    finish
+  fi
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline
   # No incremental compile, as cmux-tui-rust-check.sh's channel roll (#56014). sccache 0.17 refuses every
   # incremental unit, so each workspace crate was checked from nothing in both clippy runs: on 2026-11-26 the step
@@ -964,6 +975,14 @@ if [[ "$mode" == clippy-changed ]]; then
   if [[ -s "$tools/changed-lines-verdict" ]]; then
     cat "$tools/changed-lines-verdict"
   fi
+  if [[ "$first_rc" -eq 0 && -s "$clippy_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    if [[ -s "$tools/changed-lines-verdict" ]]; then
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$clippy_prism_state" --verdict-file "$tools/changed-lines-verdict" >/dev/null 2>&1 || true
+    else
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$clippy_prism_state" >/dev/null 2>&1 || true
+    fi
+  fi
+  rm -f "$clippy_prism_state" "$clippy_prism_verdict"
   finish
 fi
 if [[ "$mode" == head-check ]]; then
@@ -1275,6 +1294,15 @@ if [[ "$mode" == compile-rust ]]; then
     step_rows+=("compile-rust inputs"$'\t'"pass (none changed)"$'\t'"0")
     finish
   fi
+  compile_prism_state="$(mktemp -t compile-rust-prism-state.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode compile-rust --base "$base" \
+        --state "$compile_prism_state"; then
+    step_rows+=("compile (changed cmux-tui crates)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$compile_prism_state"
+    finish
+  fi
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
@@ -1294,6 +1322,10 @@ if [[ "$mode" == compile-rust ]]; then
   clippy_stay_serial=0
   step "compile (changed cmux-tui crates)" clippy_changed_run --repo "$root" --base "$base" --lints-on-changed-lines
   unset CMUX_CLIPPY_BASE_VERDICT
+  if [[ "$first_rc" -eq 0 && -s "$compile_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$compile_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$compile_prism_state"
   finish
 fi
 if [[ "$mode" == react-doctor ]]; then

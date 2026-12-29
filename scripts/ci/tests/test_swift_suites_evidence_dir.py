@@ -14,8 +14,10 @@ root (TMPDIR, /tmp, macOS's DARWIN_USER_TEMP_DIR). The run must still pass.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pathlib
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -501,6 +503,227 @@ class TargetedSuiteBuildTests(unittest.TestCase):
         self.assertLess(start_discovery, guard_call)
         self.assertLess(guard_call, wait_discovery)
         self.assertIn('swiftpm_cached_bin_path "$package_path"', src)
+
+
+class _FakeSwiftSuitesPrismd:
+    def __init__(self, sock_path: pathlib.Path) -> None:
+        self.store: dict[str, bytes] = {}
+        self.requests: list[tuple[str, str]] = []
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(sock_path))
+        self._sock.listen(16)
+        self._sock.settimeout(0.05)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _handle(self, conn: socket.socket) -> None:
+        try:
+            conn.settimeout(1.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode("latin1").split("\r\n")
+            method, path, _ = lines[0].split(" ", 2)
+            hdrs = {}
+            for ln in lines[1:]:
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    hdrs[k.strip().lower()] = v.strip()
+            clen = int(hdrs.get("content-length", "0"))
+            while len(rest) < clen:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                rest += chunk
+            body = rest[:clen]
+            with self._lock:
+                self.requests.append((method, path))
+                if method == "POST" and path == "/v1/ac/has":
+                    keys = json.loads(body.decode("utf-8")).get("keys", [])
+                    present = [k for k in keys if f"/v1/ac/{k}" in self.store]
+                    out = json.dumps({"present": present}).encode("utf-8")
+                    resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(out)}\r\nConnection: close\r\n\r\n".encode() + out
+                elif method == "GET":
+                    val = self.store.get(path)
+                    if val is not None:
+                        resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(val)}\r\nConnection: close\r\n\r\n".encode() + val
+                    else:
+                        resp = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                elif method == "PUT":
+                    self.store[path] = body
+                    resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                else:
+                    resp = b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            conn.sendall(resp)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+
+
+class PrismSuiteCacheTests(unittest.TestCase):
+    """run-swift-testing-suites.sh reuses verified passes via prismd L1 AC before building."""
+
+    def test_prebuild_hit_skips_swift_and_guards_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="rs-prism-") as temp_dir:
+            root = pathlib.Path(temp_dir)
+            repo = root / "repo"
+            pkg = repo / "Packages" / "macOS" / "CmuxPhonePush"
+            (pkg / "Tests" / "CmuxPhonePushTests").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / ".gitignore").write_text("tmp-*/\n.build/\n", encoding="utf-8")
+            (pkg / "Package.swift").write_text(
+                '// swift-tools-version: 6.0\n'
+                'import PackageDescription\n'
+                'let package = Package(name: "CmuxPhonePush", targets: [.testTarget(name: "CmuxPhonePushTests")])\n',
+                encoding="utf-8",
+            )
+            (pkg / "Tests" / "CmuxPhonePushTests" / "PushTests.swift").write_text(
+                "import Testing\n@Suite struct PushSuite { @Test func ok() {} }\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts" / "ci" / "overlay-helper.sh").write_text("echo v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "init",
+                ],
+                check=True,
+            )
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            swift_calls = root / "swift.calls"
+            (bin_dir / "swift").write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if args[:1] == ['--version']:\n"
+                "    print('Swift version 6.2 (prism fake)')\n"
+                "    raise SystemExit(0)\n"
+                "with open(os.environ['SWIFT_CALLS'], 'a') as fh:\n"
+                "    fh.write(' '.join(args) + '\\n')\n"
+                "if args[:2] == ['package', 'resolve']:\n"
+                "    raise SystemExit(0)\n"
+                "if 'test' in args and 'list' in args:\n"
+                "    print('CmuxPhonePushTests.PushSuite/ok()')\n"
+                "    raise SystemExit(0)\n"
+                "print('✔ Test run with 1 test in 1 suite passed after 0.001 seconds.')\n",
+                encoding="utf-8",
+            )
+            (bin_dir / "swift").chmod(0o755)
+            for name, body in (
+                ("xcodebuild", "#!/bin/sh\necho 'Xcode 27.2'\n"),
+                ("xcrun", "#!/bin/sh\necho '24A100'\n"),
+                ("sw_vers", "#!/bin/sh\necho '15.5'\n"),
+            ):
+                p = bin_dir / name
+                p.write_text(body, encoding="utf-8")
+                p.chmod(0o755)
+
+            sock_path = root / "p.sock"
+            srv = _FakeSwiftSuitesPrismd(sock_path)
+            self.addCleanup(srv.close)
+
+            base_env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX_", "CI_"))}
+            base_env.update(
+                PATH=f"{bin_dir}:{base_env.get('PATH', '/usr/bin:/bin')}",
+                PRISM_DAEMON_SOCKET=str(sock_path),
+                SWIFT_CALLS=str(swift_calls),
+                CMUX_SWIFT_TEST_DIRECT="0",
+                CMUX_SWIFT_SUITE_TARGETED_BUILD="0",
+                CMUX_SWIFT_TEST_SUITES="PushSuite",
+            )
+
+            # 1. Cold run: builds & runs suite, records clean pass into prismd (scope=ci-swift-suite).
+            r1 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=repo, env=base_env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stdout)
+            self.assertTrue(swift_calls.exists() and swift_calls.read_text().strip())
+            self.assertEqual(len(srv.store), 1)
+            self.assertTrue(all(k.startswith("/v1/ac/ci-swift-suite/") for k in srv.store))
+
+            # 2. Warm run: pre-build prismd L1 hit exits 0 with ZERO swift build/test calls!
+            swift_calls.unlink()
+            r2 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=repo, env=base_env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout)
+            self.assertIn("PASS PushSuite (prismd)", r2.stdout)
+            self.assertIn("1 cached via prismd", r2.stdout)
+            self.assertFalse(swift_calls.exists(), "warm prismd hit must skip swift build/test completely")
+
+            # 3. Admission (--repeat 2), GUI, retry, and Rule #0 opt-out all fail closed and run swift.
+            for extra_args, env_ovr in (
+                (["--repeat", "2"], {}),
+                ([], {"CMUX_SUITE_NO_PRISM_CACHE": "1"}),
+                ([], {"CMUX_SWIFT_RETRY_FAILED": "1"}),
+                ([], {"CMUX_TEST_REQUIRE_GUI": "1"}),
+                ([], {"PRISM_DAEMON_SOCKET": ""}),
+            ):
+                if swift_calls.exists():
+                    swift_calls.unlink()
+                rx = subprocess.run(
+                    [str(RUNNER), str(pkg), *extra_args], cwd=repo, env={**base_env, **env_ovr}, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+                )
+                self.assertEqual(rx.returncode, 0, rx.stdout)
+                self.assertNotIn("cached via prismd", rx.stdout)
+                self.assertTrue(swift_calls.exists(), f"expected swift to run for {extra_args} {env_ovr}")
+
+            # 4. RFD 0284 ci-stable overlay under scripts/ci/ misses clean key, records overlay key, then hits!
+            (repo / "scripts" / "ci" / "overlay-helper.sh").write_text("echo v2\n", encoding="utf-8")
+            if swift_calls.exists():
+                swift_calls.unlink()
+            r_ovl1 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=repo, env=base_env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(r_ovl1.returncode, 0, r_ovl1.stdout)
+            self.assertNotIn("cached via prismd", r_ovl1.stdout)
+            self.assertEqual(len(srv.store), 2)
+
+            swift_calls.unlink()
+            r_ovl2 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=repo, env=base_env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(r_ovl2.returncode, 0, r_ovl2.stdout)
+            self.assertIn("1 cached via prismd", r_ovl2.stdout)
+            self.assertFalse(swift_calls.exists())
 
 
 

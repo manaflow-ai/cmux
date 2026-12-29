@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Unit tests for fail-open cross-commit prismd L1 AC in cargo_test_verdict.py (Wave 28)."""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+CI = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CI))
+import cargo_test_verdict as ctv  # noqa: E402
+
+
+class _FakePrismd:
+    def __init__(self, sock_path: Path) -> None:
+        self.store: dict[str, bytes] = {}
+        self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(sock_path))
+        self._sock.listen(16)
+        self._sock.settimeout(0.05)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _handle(self, conn: socket.socket) -> None:
+        try:
+            conn.settimeout(1.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode("latin1").split("\r\n")
+            method, path, _ = lines[0].split(" ", 2)
+            hdrs: dict[str, str] = {}
+            for ln in lines[1:]:
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    hdrs[k.strip().lower()] = v.strip()
+            clen = int(hdrs.get("content-length", "0"))
+            while len(rest) < clen:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                rest += chunk
+            body = rest[:clen]
+            with self._lock:
+                self.requests.append((method, path, hdrs))
+                if method == "POST" and path == "/v1/ac/has":
+                    req_keys = json.loads(body.decode("utf-8")).get("keys", [])
+                    present = [k for k in req_keys if f"/v1/ac/{k}" in self.store]
+                    out = json.dumps({"present": present}).encode("utf-8")
+                    resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(out)}\r\nConnection: close\r\n\r\n".encode() + out
+                elif method == "GET":
+                    val = self.store.get(path)
+                    if val is not None:
+                        resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(val)}\r\nConnection: close\r\n\r\n".encode() + val
+                    else:
+                        resp = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                elif method == "PUT":
+                    self.store[path] = body
+                    resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                else:
+                    resp = b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            conn.sendall(resp)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _commit(repo: Path, msg: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class RustParityPrismCacheTests(unittest.TestCase):
+    def _init_repo(self, path: Path) -> tuple[Path, str, str]:
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "cmux-tui" / "src").mkdir(parents=True)
+        (path / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 1 }\n", encoding="utf-8")
+        (path / "scripts" / "ci").mkdir(parents=True)
+        (path / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+        (path / "docs").mkdir(parents=True)
+        (path / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
+        _git(path, "init", "-q")
+        base1 = _commit(path, "base1")
+        (path / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 2 }\n", encoding="utf-8")
+        head1 = _commit(path, "head1")
+        return path, base1, head1
+
+    def test_cross_commit_hit_verdict_replay_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-prism-") as td:
+            root = Path(td)
+            repo, base1, _head1 = self._init_repo(root / "repo")
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+            verdict_in = root / "verdict-in.txt"
+            verdict_out = root / "verdict-out.txt"
+            verdict_line = "cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), 4 elsewhere)"
+            verdict_in.write_text(verdict_line + "\n", encoding="utf-8")
+
+            # Cold miss -> record clippy-changed pass with verdict_line.
+            self.assertFalse(ctv.prism_parity_check(repo, "clippy-changed", base1, state, verdict_out=verdict_out, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, verdict_file=verdict_in, env=env))
+            self.assertEqual(len(srv.store), 1)
+            self.assertTrue(all(k.startswith("/v1/ac/ci-rust-parity/") for k in srv.store))
+            self.assertTrue(
+                all(h.get("x-prism-ttl-seconds") == str(ctv._PRISM_RUST_PARITY_TTL_S) for m, _, h in srv.requests if m == "PUT")
+            )
+
+            # Adding an UNRELATED docs/ commit on HEAD still hits prismd L1 and replays verdict_line!
+            (repo / "docs" / "note.md").write_text("v2\n", encoding="utf-8")
+            _commit(repo, "unrelated docs")
+            srv.requests.clear()
+            self.assertTrue(ctv.prism_parity_check(repo, "clippy-changed", base1, state, verdict_out=verdict_out, env=env))
+            self.assertEqual(verdict_out.read_text(encoding="utf-8").strip(), verdict_line)
+            self.assertEqual([m for m, _, _ in srv.requests], ["POST", "GET"])
+
+            # Mode isolation: compile-rust misses clippy-changed's entry.
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            self.assertTrue(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+            # Modifying cmux-tui/ invalidates BOTH modes!
+            (repo / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 3 }\n", encoding="utf-8")
+            _commit(repo, "touch rust")
+            self.assertFalse(ctv.prism_parity_check(repo, "clippy-changed", base1, state, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+    def test_ci_stable_overlay_and_fail_closed_guards(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-ovl-") as td:
+            root = Path(td)
+            repo, base1, _head1 = self._init_repo(root / "repo")
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            # RFD 0284 ci-stable overlay under scripts/ci/: records & hits under overlay_digest.
+            (repo / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n# overlay v2\n", encoding="utf-8")
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            self.assertTrue(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+            # Rule #0 & opt-outs disable cache even on warm entry.
+            for bad_env in (
+                {"PRISM_DAEMON_SOCKET": "", "CMUX_PRISMD_SOCKET": str(sock)},
+                {**env, "CMUX_PRISMD_DISABLE": "1"},
+                {**env, "CMUX_RUST_PARITY_NO_PRISM_CACHE": "1"},
+                {**env, "CMUX_FEAT_PARITY_NO_PRISM_CACHE": "1"},
+            ):
+                self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=bad_env))
+
+            # Mutating overlaid scripts/ci/ file invalidates key and blocks record with stale state.
+            (repo / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n# overlay v3\n", encoding="utf-8")
+            self.assertFalse(ctv.prism_parity_record(repo, state, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+            # Symlink under scripts/ci/ fails closed.
+            os.symlink(str(repo / "docs" / "note.md"), str(repo / "scripts" / "ci" / "link.md"))
+            self.assertIsNone(ctv._prism_repo_overlay_digest(repo))
+            (repo / "scripts" / "ci" / "link.md").unlink()
+
+            # Non-overlay dirty Rust file fails closed.
+            (repo / "cmux-tui" / "src" / "lib.rs").write_text("// dirty\n", encoding="utf-8")
+            self.assertIsNone(ctv._prism_repo_overlay_digest(repo))
+            self.assertFalse(ctv.prism_parity_check(repo, "compile-rust", base1, state, env=env))
+
+            # Fork PR refuses write.
+            event_path = root / "event.json"
+            event_path.write_text(
+                json.dumps({"pull_request": {"head": {"repo": {"full_name": "fork/cmux"}}}}),
+                encoding="utf-8",
+            )
+            self.assertFalse(
+                ctv._prism_write_allowed({
+                    "GITHUB_ACTIONS": "true",
+                    "GITHUB_EVENT_NAME": "pull_request",
+                    "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                    "GITHUB_EVENT_PATH": str(event_path),
+                })
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

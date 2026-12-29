@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 import multiprocessing
 import os
 import threading
@@ -21,6 +22,11 @@ ROOT_BUDGET = 8192
 
 
 class CheckAgentInstructions(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def repo(self, files: dict[str, str], baseline: dict[str, int] | None = None) -> Path:
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -30,8 +36,8 @@ class CheckAgentInstructions(unittest.TestCase):
         if baseline is not None:
             (tmp / BASELINE).parent.mkdir(parents=True, exist_ok=True)
             (tmp / BASELINE).write_text(json.dumps(baseline))
-        subprocess.run(["git", "init", "-q", str(tmp)], check=True)
-        subprocess.run(["git", "-C", str(tmp), "add", "-A"], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(tmp)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(tmp), "add", "-A"], check=True)
         return tmp
 
     def run_check(self, tmp: Path, *args: str) -> subprocess.CompletedProcess:

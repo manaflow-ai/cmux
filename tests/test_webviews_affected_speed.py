@@ -20,11 +20,17 @@ def _make_git_repo(root: Path, files: dict[str, str]) -> None:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q"], cwd=root, check=True, env=git_env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "add", "."], cwd=root, check=True, env=git_env)
 
 
 class WebviewsAffectedSpeedAndParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_fast_untracked_matches_regex_reference_across_edge_cases(self) -> None:
         cases = [
             # Clean static imports & comments

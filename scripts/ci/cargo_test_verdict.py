@@ -30,21 +30,33 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
+import http.client
 import importlib.util
+import json
 import os
+import platform
 import posixpath
 import re
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Mapping
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 
 # By name, never by path: one module object (and one Unreadable class) for a caller that also imports it, such as
 # tests/test_base_red_excuse.py, which hands crate_inputs a GitTree of its own, and the tests that load test_reds.py
 # (cmux tests/test_script_module_loads.py: a path load here made a second test_reds object).
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_process_tree import run_bounded  # noqa: E402
 import git_tree  # noqa: E402
 import test_reds  # noqa: E402
 
@@ -949,6 +961,490 @@ def judge(head: str | None, retry: str | None, base: str | None, job: str, recen
                            for name in verdict.shared]
 
 
+_PRISM_RUST_PARITY_SCOPE = "ci-rust-parity"
+_PRISM_RUST_PARITY_SCHEMA = "cmux-rust-parity-pass/v1"
+_PRISM_RUST_PARITY_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_BODY_BYTES = 16384
+_PRISM_MAX_VERDICT_BYTES = 4096
+_PRISM_DEFAULT_SOCKET = "/run/cmux-prismd/prismd.sock"
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
+_PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
+    "clippy-changed": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/cmux-next/rust_panic_ratchet.py",
+        "scripts/cmux-next/rust-panic-baseline.json",
+        "plans/cmux-next/rust-panic-free.md",
+        ".github/scripts/cmux-tui-clippy-changed.py",
+        ".github/scripts/cmux-tui-fmt-changed.py",
+        ".github/scripts/test_cmux_tui_clippy_changed.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "compile-rust": (
+        "cmux-tui",
+        "workers/cmux-vm",
+        "ghostty-next",
+        ".cargo/config.toml",
+        ".github/scripts/cmux-tui-clippy-changed.py",
+        ".github/scripts/cmux-tui-fmt-changed.py",
+        ".github/scripts/test_cmux_tui_clippy_changed.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+}
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._sock_path)
+        self.sock = sock
+
+
+def _prism_is_disabled(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if (e.get("CMUX_PRISMD_DISABLE") or "").strip() == "1":
+        return True
+    if (e.get("CMUX_PRISM_DAEMON") or "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if (e.get("CMUX_RUST_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if (e.get("CMUX_FEAT_PARITY_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout_s)
+    try:
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: Mapping[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "" as explicit disable.
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = (e.get("PRISM_DAEMON_SOCKET") or "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    cmux_sock = (e.get("CMUX_PRISMD_SOCKET") or "").strip()
+    if cmux_sock:
+        candidates.append(cmux_sock)
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = (e.get("HOME") or "").strip()
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append(_PRISM_DEFAULT_SOCKET)
+    xdg_runtime = (e.get("XDG_RUNTIME_DIR") or "").strip()
+    if xdg_runtime:
+        candidates.append(os.path.join(xdg_runtime, "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for cand in candidates:
+        if not cand or cand in seen:
+            continue
+        seen.add(cand)
+        if _prism_probe_socket(cand):
+            return cand
+    return ""
+
+
+def _prism_is_overlay_rel(rel: str) -> bool:
+    norm = rel.rstrip("/")
+    for root in _PRISM_OVERLAY_ROOTS:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _prism_repo_overlay_digest(repo: Path) -> str | None:
+    """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
+    are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
+    if not (repo / ".git").exists():
+        return None
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    if not proc.stdout:
+        return ""
+    records: dict[str, str] = {}
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        records[rel] = code
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            records.setdefault(orig, code)
+    if not records:
+        return ""
+    try:
+        repo_real = os.path.realpath(str(repo))
+    except OSError:
+        return None
+    verified_parents: set[str] = set()
+    h = hashlib.sha256()
+    for rel in sorted(records):
+        code = records[rel]
+        parent_rel = os.path.dirname(rel)
+        if parent_rel not in verified_parents:
+            parent_path = os.path.join(str(repo), parent_rel) if parent_rel else str(repo)
+            expected_parent = os.path.join(repo_real, parent_rel) if parent_rel else repo_real
+            try:
+                if os.path.realpath(parent_path) != expected_parent:
+                    return None
+            except OSError:
+                return None
+            verified_parents.add(parent_rel)
+        full = repo / rel
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            h.update(rel.encode("utf-8") + b"\0" + code.encode("ascii") + b"\0deleted\n")
+            continue
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            file_dig = hashlib.sha256(full.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        mode_str = f"{stat.S_IMODE(st.st_mode):04o}"
+        h.update(
+            rel.encode("utf-8")
+            + b"\0"
+            + code.encode("ascii")
+            + b"\0"
+            + mode_str.encode("ascii")
+            + b"\0"
+            + file_dig.encode("ascii")
+            + b"\n"
+        )
+    return h.hexdigest()
+
+
+def _prism_write_allowed(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if (e.get("CMUX_RUST_PARITY_PRISM_WRITE") or "1").strip().lower() in ("0", "false", "off", "no"):
+        return False
+    if e.get("GITHUB_ACTIONS") == "true" and (e.get("GITHUB_EVENT_NAME") or "").startswith("pull_request"):
+        event_path = (e.get("GITHUB_EVENT_PATH") or "").strip()
+        repo = (e.get("GITHUB_REPOSITORY") or "").strip()
+        if not event_path or not repo:
+            return False
+        try:
+            event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+            head_repo = event["pull_request"]["head"]["repo"]["full_name"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        if head_repo != repo:
+            return False
+    return True
+
+
+def _prism_resolve_git_specs(repo: Path, specs: list[str]) -> list[str] | None:
+    """Resolve git object specs via one `git cat-file --batch-check` call."""
+    if not specs:
+        return []
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+            input="\n".join(specs) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(specs):
+        return None
+    out: list[str] = []
+    for line in lines:
+        if line.endswith(" missing"):
+            out.append("missing")
+        else:
+            parts = line.split()
+            if len(parts) < 2:
+                return None
+            out.append(f"{parts[0]}:{parts[1]}")
+    return out
+
+
+def _prism_parity_key(
+    repo: Path,
+    mode: str,
+    base_sha: str,
+    overlay_digest: str,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    inputs = _PRISM_PARITY_INPUTS.get(mode)
+    if not inputs or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        return None
+    specs = ["HEAD^{commit}", f"{base_sha}^{{commit}}"]
+    specs.extend(f"HEAD:{p}" for p in inputs)
+    specs.extend(f"{base_sha}:{p}" for p in inputs)
+    resolved = _prism_resolve_git_specs(repo, specs)
+    if resolved is None:
+        return None
+    if not resolved[0].startswith("commit:") or not resolved[1].startswith("commit:"):
+        return None
+    n = len(inputs)
+    head_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 : 2 + n])]
+    base_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 + n : 2 + 2 * n])]
+    e = os.environ if env is None else env
+    doc = {
+        "schema": _PRISM_RUST_PARITY_SCHEMA,
+        "mode": mode,
+        "head_inputs": head_oids,
+        "base_inputs": base_oids,
+        "overlay_digest": overlay_digest,
+        "platform": [platform.system(), platform.machine()],
+        "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _prism_ac_has_one(sock_path: str, digest_hex: str) -> bool:
+    key = f"{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}"
+    body = json.dumps({"keys": [key]}, separators=(",", ":")).encode("utf-8")
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "POST",
+            "/v1/ac/has",
+            body=body,
+            headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+        )
+        resp = conn.getresponse()
+        raw = resp.read(65536)
+        if resp.status != 200:
+            return False
+        data = json.loads(raw.decode("utf-8"))
+        present = data.get("present") if isinstance(data, dict) else None
+        return isinstance(present, list) and (key in present or digest_hex in present)
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str, expected_mode: str, expected_overlay: str) -> dict | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 4096)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if (
+            isinstance(data, dict)
+            and data.get("schema") == _PRISM_RUST_PARITY_SCHEMA
+            and data.get("ok") is True
+            and data.get("mode") == expected_mode
+            and (data.get("overlay_digest") or "") == expected_overlay
+        ):
+            return data
+        return None
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, mode: str, overlay_digest: str, verdict_line: str) -> bool:
+    doc = {
+        "schema": _PRISM_RUST_PARITY_SCHEMA,
+        "ok": True,
+        "mode": mode,
+        "overlay_digest": overlay_digest,
+        "verdict_line": verdict_line,
+    }
+    body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_RUST_PARITY_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_RUST_PARITY_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def prism_parity_check(
+    repo: Path,
+    mode: str,
+    base_sha: str,
+    state_file: Path,
+    *,
+    verdict_out: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Probe local prismd L1 AC for `feat-parity-check.sh` clippy-changed / compile-rust pass."""
+    sock_path = _prism_resolve_socket(env)
+    if not sock_path:
+        return False
+    overlay_digest = _prism_repo_overlay_digest(repo)
+    if overlay_digest is None:
+        return False
+    key = _prism_parity_key(repo, mode, base_sha, overlay_digest, env=env)
+    if not key:
+        return False
+    try:
+        state_file.write_text(
+            json.dumps(
+                {
+                    "schema": _PRISM_RUST_PARITY_SCHEMA,
+                    "mode": mode,
+                    "key": key,
+                    "overlay_digest": overlay_digest,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    if not _prism_ac_has_one(sock_path, key):
+        return False
+    hit = _prism_ac_get(sock_path, key, mode, overlay_digest)
+    if hit is None:
+        return False
+    verdict_line = hit.get("verdict_line")
+    if verdict_out is not None and isinstance(verdict_line, str) and verdict_line:
+        try:
+            verdict_out.write_text(verdict_line.rstrip("\n") + "\n", encoding="utf-8")
+        except OSError:
+            pass
+    print(f"feat-parity-check ({mode}): prismd L1 AC hit (scope={_PRISM_RUST_PARITY_SCOPE}, key={key[:12]})")
+    return True
+
+
+def prism_parity_record(
+    repo: Path,
+    state_file: Path,
+    *,
+    verdict_file: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Record a verified green `feat-parity-check.sh` clippy-changed / compile-rust run in prismd L1 AC."""
+    if not _prism_write_allowed(env):
+        return False
+    sock_path = _prism_resolve_socket(env)
+    if not sock_path:
+        return False
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(state, dict) or state.get("schema") != _PRISM_RUST_PARITY_SCHEMA:
+        return False
+    mode = state.get("mode")
+    key = state.get("key")
+    expected_overlay = state.get("overlay_digest")
+    if not isinstance(mode, str) or not isinstance(key, str) or not isinstance(expected_overlay, str):
+        return False
+    current_overlay = _prism_repo_overlay_digest(repo)
+    if current_overlay is None or current_overlay != expected_overlay:
+        return False
+    verdict_line = ""
+    if verdict_file is not None and verdict_file.is_file():
+        try:
+            raw = verdict_file.read_text(encoding="utf-8", errors="replace").strip()
+            if len(raw.encode("utf-8")) <= _PRISM_MAX_VERDICT_BYTES:
+                verdict_line = raw
+        except OSError:
+            verdict_line = ""
+    return _prism_ac_put(sock_path, key, mode, expected_overlay, verdict_line)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -964,7 +1460,22 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--job", default="cargo test")
     one.add_argument("--recent-base", type=Path, help="the base branch's own last whole log of the job")
     one.add_argument("--recent-base-label", default="the base branch's last run")
+    pchk = sub.add_parser("prism-check", help="probe local prismd L1 AC for clippy-changed / compile-rust pass")
+    pchk.add_argument("--repo", type=Path, default=Path("."))
+    pchk.add_argument("--mode", required=True, choices=tuple(_PRISM_PARITY_INPUTS))
+    pchk.add_argument("--base", required=True)
+    pchk.add_argument("--state", required=True, type=Path)
+    pchk.add_argument("--verdict-out", type=Path)
+    prec = sub.add_parser("prism-record", help="record a verified green clippy-changed / compile-rust pass")
+    prec.add_argument("--repo", type=Path, default=Path("."))
+    prec.add_argument("--state", required=True, type=Path)
+    prec.add_argument("--verdict-file", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "prism-check":
+        return 0 if prism_parity_check(args.repo, args.mode, args.base, args.state, verdict_out=args.verdict_out) else 1
+    if args.command == "prism-record":
+        prism_parity_record(args.repo, args.state, verdict_file=args.verdict_file)
+        return 0
     if args.command == "touches":
         hits = touches(args.repo, args.crate, [line.strip() for line in sys.stdin if line.strip()])
         for path in hits[:20]:
