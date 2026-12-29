@@ -290,6 +290,19 @@ class RustParityPrismCacheTests(unittest.TestCase):
                 ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/acpmux||cmux_next_", env=env)
             )
 
+            # daemon-tests: no base SHA required; cross-commit hit on docs/, invalidates on cmux-tui/ & shard env.
+            self.assertFalse(ctv.prism_parity_check(repo, "daemon-tests", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("v5\n", encoding="utf-8")
+            _commit(repo, "unrelated docs 4")
+            self.assertTrue(ctv.prism_parity_check(repo, "daemon-tests", "", state, env=env))
+            self.assertFalse(
+                ctv.prism_parity_check(repo, "daemon-tests", "", state, env={**env, "ACPMUX_TEST_SHARD": "other"})
+            )
+            (repo / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 5 }\n", encoding="utf-8")
+            _commit(repo, "touch cmux-tui 2")
+            self.assertFalse(ctv.prism_parity_check(repo, "daemon-tests", "", state, env=env))
+
 
 if __name__ == "__main__":
     unittest.main()

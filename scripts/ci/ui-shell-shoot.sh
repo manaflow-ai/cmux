@@ -261,6 +261,39 @@ resolve_bin_dir() {
   swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} --show-bin-path
 }
 
+ui_prism_state=""
+ui_prism_filter=""
+if [ "$mode" = build ] && [ "$gallery" = 0 ] && [ -f "$script_dir/reuse_package_results.py" ]; then
+  # Pure `--build-all` (no `--gallery`, no shot artifacts) is a compile-verdict gate on
+  # Prototypes/UiLayerHost. Probe local prismd L1 AC before binary artifact prefetch and swift build.
+  ui_prism_filter="$(python3 - "${products[*]}" "${swift_build_args[*]-}" <<'PY' 2>/dev/null || true
+import hashlib, sys
+sig = hashlib.sha256((sys.argv[1] + "\0" + sys.argv[2]).encode("utf-8")).hexdigest()[:16]
+print(f"ui-shell-build-all:{sig}")
+PY
+)"
+  if [ -n "$ui_prism_filter" ]; then
+    ui_prism_state="$(mktemp -t ui-shell-prism-state.XXXXXX)"
+    ui_prism_hits="$(mktemp -t ui-shell-prism-hits.XXXXXX)"
+    python3 -I "$script_dir/reuse_package_results.py" \
+      --repo "$repo" --package Prototypes/UiLayerHost \
+      --state "$ui_prism_state" --hits-out "$ui_prism_hits" \
+      --filter "$ui_prism_filter" \
+      --suite-config debug \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-none}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" \
+      --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      --suite-check >/dev/null 2>&1 || true
+    if [ -s "$ui_prism_hits" ] && grep -qxF "$ui_prism_filter" "$ui_prism_hits"; then
+      echo "ui-shell-shoot: prismd L1 AC hit (Prototypes/UiLayerHost, $ui_prism_filter)" >&2
+      echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": 0.0, \"prismd_hit\": true}"
+      rm -f "$ui_prism_state" "$ui_prism_hits"
+      exit 0
+    fi
+    rm -f "$ui_prism_hits"
+  fi
+fi
+
 if [ "$warm_guard_ready" -eq 1 ] && declare -F swiftpm_binary_module_guard >/dev/null 2>&1; then
   swiftpm_binary_module_guard "$package" "$package/.build" || exit $?
 fi
@@ -296,9 +329,15 @@ build_s=$(since "$t")
 link_package_frameworks "$bin_dir"
 
 if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
+  if [ -n "$ui_prism_state" ] && [ -s "$ui_prism_state" ] && [ -n "$ui_prism_filter" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
+    python3 -I "$script_dir/reuse_package_results.py" \
+      --repo "$repo" --state "$ui_prism_state" --suite-record "$ui_prism_filter" >/dev/null 2>&1 || true
+  fi
+  [ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"
   echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": $build_s}"
   exit 0
 fi
+[ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"
 
 if [ "$gallery" = 1 ]; then
   # Every state of every scene from the one gallery build, both looks unless --appearance says otherwise.

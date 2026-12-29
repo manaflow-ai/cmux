@@ -108,7 +108,23 @@ EOF
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # cmux-next-daemon-tests' env, word for word: the saved target's fingerprints hold it.
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
+# Only move TMPDIR off /tmp when stray /tmp/.git exists on a polluted host; always set GIT_CEILING_DIRECTORIES
+# (not in rustc fingerprints) so git discovery inside tests never climbs into /tmp/.git.
+member_tmp_base="${CMUX_MEMBER_TESTS_TMP_BASE:-/tmp}"
+member_tmp_fallback="${CMUX_MEMBER_TESTS_TMP_FALLBACK:-/var/tmp}"
+member_tmpdir="$member_tmp_base"
+if [[ -e "$member_tmp_base/.git" ]]; then
+  echo "::warning::cmux_next_ tests of $member: stray $member_tmp_base/.git found on host; using clean temp parent when available" >&2
+  if [[ -d "$member_tmp_fallback" && -w "$member_tmp_fallback" && ! -e "$member_tmp_fallback/.git" ]]; then
+    member_tmpdir="$member_tmp_fallback"
+  fi
+fi
+member_git_ceiling="/tmp:/var/tmp"
+if [[ "$member_tmp_base" != "/tmp" && "$member_tmp_base" != "/var/tmp" ]]; then
+  member_git_ceiling="${member_tmp_base%/}:$member_git_ceiling"
+fi
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR="$member_tmpdir" CMUX_GHOSTTY_SRC=""
+export GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES:+${GIT_CEILING_DIRECTORIES}:}$member_git_ceiling"
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
 if [[ -f "$repo/scripts/ci/lib/rust-cache-env.sh" ]]; then
   # shellcheck source=scripts/ci/lib/rust-cache-env.sh
@@ -144,6 +160,17 @@ fit="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh 2>/dev/null 
 if [[ "$fit" =~ ^[0-9]+$ ]] && ((fit < CARGO_BUILD_JOBS)); then
   echo "cmux_next_ tests: this slot's memory holds CARGO_BUILD_JOBS=$fit"
   export CARGO_BUILD_JOBS=$fit
+fi
+if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
+  member_test_threads="${CMUX_MEMBER_TEST_THREADS:-${CARGO_BUILD_JOBS:-8}}"
+  if ! [[ "$member_test_threads" =~ ^[0-9]+$ ]]; then
+    member_test_threads=8
+  elif (( member_test_threads < 2 )); then
+    member_test_threads=2
+  elif (( member_test_threads > 8 )); then
+    member_test_threads=8
+  fi
+  export RUST_TEST_THREADS="$member_test_threads"
 fi
 unset CMUX_ZIG ZIG
 ../scripts/ci/cmux-tui-test-target.sh restore

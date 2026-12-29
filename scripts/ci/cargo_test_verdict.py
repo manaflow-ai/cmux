@@ -1017,6 +1017,18 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/cmux-next/tests/run-v2-gates.test.sh",
         "scripts/cmux-next/v2-gates.d",
     ),
+    "daemon-tests": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/ci/cmux-next-daemon-tests.sh",
+        "scripts/ci/cmux-next-daemon-test-packages.sh",
+        "scripts/ci/acpmux-test-shards.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/cmux-next/run-v2-gates.sh",
+        "scripts/cmux-next/tests/run-v2-gates.test.sh",
+        "scripts/cmux-next/v2-gates.d",
+    ),
 }
 
 
@@ -1301,7 +1313,7 @@ def _prism_parity_key(
     inputs = _PRISM_PARITY_INPUTS.get(mode)
     if not inputs:
         return None
-    needs_base = mode != "member-tests"
+    needs_base = mode not in ("member-tests", "daemon-tests")
     if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
         return None
     specs = ["HEAD^{commit}"]

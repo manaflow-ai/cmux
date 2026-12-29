@@ -150,12 +150,49 @@ if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
   ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ || true)"
 fi
 if [[ -n "$ACPMUX_TEST_SHARD" ]]; then export ACPMUX_TEST_SHARD; echo "acpmux lib test shards: $ACPMUX_TEST_SHARD"; else unset ACPMUX_TEST_SHARD; fi
+# Fail-open cross-commit prismd L1 AC check BEFORE compiling or running cmux_next_ daemon tests.
+daemon_prism_state="$(mktemp -t daemon-tests-prism-state.XXXXXX)"
+if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+    && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+      --repo "$root" --mode daemon-tests --state "$daemon_prism_state"; then
+  echo "cmux_next_ daemon tests: reused verified pass from prismd L1 AC"
+  rm -f "$daemon_prism_state"
+  exit 0
+fi
+# Isolate against stray /tmp/.git on long-lived hosts and cap libtest's RUST_TEST_THREADS to [2, 8]
+# unless the caller explicitly set it (prevents 32-64 concurrent daemons starving 8s startup/idle tests).
+daemon_tmp_base="${CMUX_DAEMON_TESTS_TMP_BASE:-/tmp}"
+daemon_tmp_fallback="${CMUX_DAEMON_TESTS_TMP_FALLBACK:-/var/tmp}"
+if [[ -e "$daemon_tmp_base/.git" ]]; then
+  echo "::warning::cmux_next_ daemon tests: stray $daemon_tmp_base/.git found on host; switching TMPDIR to clean parent when available" >&2
+  if [[ -d "$daemon_tmp_fallback" && -w "$daemon_tmp_fallback" && ! -e "$daemon_tmp_fallback/.git" ]]; then
+    if [[ -z "${TMPDIR:-}" || "$TMPDIR" == "$daemon_tmp_base" || "$TMPDIR" == "$daemon_tmp_base/"* ]]; then
+      export TMPDIR="$daemon_tmp_fallback"
+    fi
+  fi
+fi
+daemon_git_ceiling="/tmp:/var/tmp"
+if [[ "$daemon_tmp_base" != "/tmp" && "$daemon_tmp_base" != "/var/tmp" ]]; then
+  daemon_git_ceiling="${daemon_tmp_base%/}:$daemon_git_ceiling"
+fi
+export GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES:+${GIT_CEILING_DIRECTORIES}:}$daemon_git_ceiling"
 # One job per 6 GiB of a memory-capped runner (scripts/ci/cargo-mem-jobs.sh; -j4 in 14 GiB was still SIGKILLed): a `cmux-linux` pool slot shows 8
 # threads under memory.max 14 GiB, and the test compile at -j8 had the kernel SIGKILL the cmux-tui-core, acpmux
 # and cmux-tui rustc on all three attempts (job 140997699588, run 46151055767, 2026-11-28), so no tree got its
 # daemon-tests marker and the feat-cmux-next channel stayed at 02b3b98c from 03:41Z. A caller's CARGO_BUILD_JOBS wins.
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(bash ../scripts/ci/cargo-mem-jobs.sh || true)}"
 if [[ -n "$CARGO_BUILD_JOBS" ]]; then export CARGO_BUILD_JOBS; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; else unset CARGO_BUILD_JOBS; fi
+if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
+  daemon_test_threads="${CMUX_DAEMON_TEST_THREADS:-${CARGO_BUILD_JOBS:-8}}"
+  if ! [[ "$daemon_test_threads" =~ ^[0-9]+$ ]]; then
+    daemon_test_threads=8
+  elif (( daemon_test_threads < 2 )); then
+    daemon_test_threads=2
+  elif (( daemon_test_threads > 8 )); then
+    daemon_test_threads=8
+  fi
+  export RUST_TEST_THREADS="$daemon_test_threads"
+fi
 # What held the memory when the kernel SIGKILLed a rustc: this cgroup's peak, its anon, file and shmem split, and
 # its OOM kills. Run 46173475162 (2026-11-28) had the acpmux lib test rustc SIGKILLed at CARGO_BUILD_JOBS=1 under
 # memory.max 14 GiB, where cargo-mem-jobs.sh measures a lone acpmux rustc past 4 GiB: one rustc, or something
@@ -227,6 +264,11 @@ for attempt in 1 2 3; do
   fi
 done
 if [[ "$status" -ne 0 ]]; then
+  rm -f "$daemon_prism_state"
   echo "::error::cmux_next_ daemon tests failed after 3 attempts" >&2
   exit "$status"
 fi
+if [[ -s "$daemon_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+  python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$daemon_prism_state" >/dev/null 2>&1 || true
+fi
+rm -f "$daemon_prism_state"

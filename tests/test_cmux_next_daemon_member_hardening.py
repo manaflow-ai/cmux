@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Unit tests for /tmp/.git isolation, GIT_CEILING_DIRECTORIES, and RUST_TEST_THREADS capping
+in cmux-next-daemon-tests.sh and cmux-next-member-tests.sh (Wave 33)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+CI = Path(__file__).resolve().parents[1] / "scripts" / "ci"
+DAEMON_SCRIPT = CI / "cmux-next-daemon-tests.sh"
+MEMBER_SCRIPT = CI / "cmux-next-member-tests.sh"
+
+
+class DaemonAndMemberHardeningTests(unittest.TestCase):
+    def _make_fake_repo(self, root: Path, cap: Path) -> tuple[Path, Path]:
+        (root / "scripts" / "ci").mkdir(parents=True)
+        (root / "cmux-tui" / "crates" / "acpmux").mkdir(parents=True)
+        (root / "bin").mkdir(parents=True)
+        (root / "cmux-tui" / "rust-toolchain.toml").write_text('channel = "1.95.0"\n', encoding="utf-8")
+        (root / "cmux-tui" / "Cargo.toml").write_text("[profile.fast-test]\nopt-level = 0\n", encoding="utf-8")
+        (root / "cmux-tui" / "crates" / "acpmux" / "Cargo.toml").write_text('[package]\nname = "acpmux"\n', encoding="utf-8")
+
+        # Copy target scripts into the synthetic repo.
+        for name in ("cmux-next-daemon-tests.sh", "cmux-next-member-tests.sh"):
+            dst = root / "scripts" / "ci" / name
+            dst.write_text((CI / name).read_text(encoding="utf-8"), encoding="utf-8")
+            dst.chmod(0o755)
+
+        # Lightweight helper stubs.
+        pkg_stub = root / "scripts" / "ci" / "cmux-next-daemon-test-packages.sh"
+        pkg_stub.write_text("#!/usr/bin/env bash\necho '-p acpmux --test it'\n", encoding="utf-8")
+        pkg_stub.chmod(0o755)
+
+        mem_stub = root / "scripts" / "ci" / "cargo-mem-jobs.sh"
+        mem_stub.write_text("#!/usr/bin/env bash\necho 16\n", encoding="utf-8")
+        mem_stub.chmod(0o755)
+
+        shard_stub = root / "scripts" / "ci" / "acpmux-test-shards.py"
+        shard_stub.write_text('print("rest")\n', encoding="utf-8")
+
+        tgt_stub = root / "scripts" / "ci" / "cmux-tui-test-target.sh"
+        tgt_stub.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        tgt_stub.chmod(0o755)
+
+        fake_rustup = root / "bin" / "rustup"
+        fake_rustup.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        fake_rustup.chmod(0o755)
+
+        fake_cargo = root / "bin" / "cargo"
+        fake_cargo.write_text(
+            f"""#!/usr/bin/env python3
+import json, os, sys
+with open({str(cap)!r}, "w", encoding="utf-8") as fh:
+    json.dump({{
+        "argv": sys.argv[1:],
+        "TMPDIR": os.environ.get("TMPDIR", ""),
+        "GIT_CEILING_DIRECTORIES": os.environ.get("GIT_CEILING_DIRECTORIES", ""),
+        "RUST_TEST_THREADS": os.environ.get("RUST_TEST_THREADS", ""),
+    }}, fh)
+print("test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+""",
+            encoding="utf-8",
+        )
+        fake_cargo.chmod(0o755)
+
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        return root, root / "bin"
+
+    def test_daemon_tests_isolates_polluted_tmp_git_and_caps_threads(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cap = root / "daemon-cap.json"
+            repo, bin_dir = self._make_fake_repo(root / "repo", cap)
+            polluted = root / "polluted-tmp"
+            (polluted / ".git").mkdir(parents=True)
+            fallback = root / "clean-var-tmp"
+            fallback.mkdir()
+
+            base_env = {k: v for k, v in os.environ.items() if k not in (
+                "RUST_TEST_THREADS", "CMUX_DAEMON_TEST_THREADS", "CARGO_BUILD_JOBS",
+                "GIT_CEILING_DIRECTORIES", "PRISM_DAEMON_SOCKET", "TMPDIR",
+            )}
+            base_env["PATH"] = f"{bin_dir}{os.pathsep}{base_env.get('PATH', '')}"
+            base_env["PRISM_DAEMON_SOCKET"] = ""
+            base_env["CMUX_NEXT_TESTS_MIN_FREE_GIB"] = "0"
+            base_env["CMUX_DAEMON_TESTS_TMP_BASE"] = str(polluted)
+            base_env["CMUX_DAEMON_TESTS_TMP_FALLBACK"] = str(fallback)
+            base_env["TMPDIR"] = str(polluted)
+
+            res = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "cmux-next-daemon-tests.sh")],
+                cwd=str(repo),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("stray", res.stderr)
+            got = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(got["TMPDIR"], str(fallback))
+            self.assertIn("/tmp:/var/tmp", got["GIT_CEILING_DIRECTORIES"])
+            self.assertEqual(got["RUST_TEST_THREADS"], "8")
+
+            # Explicit RUST_TEST_THREADS wins.
+            res2 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "cmux-next-daemon-tests.sh")],
+                cwd=str(repo),
+                env={**base_env, "RUST_TEST_THREADS": "11"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertEqual(json.loads(cap.read_text(encoding="utf-8"))["RUST_TEST_THREADS"], "11")
+
+    def test_member_tests_isolates_polluted_tmp_git_and_caps_threads(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cap = root / "member-cap.json"
+            repo, bin_dir = self._make_fake_repo(root / "repo", cap)
+            polluted = root / "polluted-tmp"
+            (polluted / ".git").mkdir(parents=True)
+            fallback = root / "clean-var-tmp"
+            fallback.mkdir()
+
+            base_env = {k: v for k, v in os.environ.items() if k not in (
+                "RUST_TEST_THREADS", "CMUX_MEMBER_TEST_THREADS", "CARGO_BUILD_JOBS",
+                "GIT_CEILING_DIRECTORIES", "PRISM_DAEMON_SOCKET", "TMPDIR",
+            )}
+            base_env["PATH"] = f"{bin_dir}{os.pathsep}{base_env.get('PATH', '')}"
+            base_env["PRISM_DAEMON_SOCKET"] = ""
+            base_env["CARGO_GROUPS_NO_GIANT_LOCK"] = "1"
+            base_env["CMUX_MEMBER_TESTS_TMP_BASE"] = str(polluted)
+            base_env["CMUX_MEMBER_TESTS_TMP_FALLBACK"] = str(fallback)
+
+            res = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "cmux-next-member-tests.sh"), "crates/acpmux"],
+                cwd=str(repo),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("stray", res.stderr)
+            got = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(got["TMPDIR"], str(fallback))
+            self.assertIn("/tmp:/var/tmp", got["GIT_CEILING_DIRECTORIES"])
+            self.assertEqual(got["RUST_TEST_THREADS"], "8")
+
+            # Clean tmp_base preserves TMPDIR=tmp_base for target fingerprint alignment.
+            res2 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "cmux-next-member-tests.sh"), "crates/acpmux"],
+                cwd=str(repo),
+                env={**base_env, "CMUX_MEMBER_TESTS_TMP_BASE": str(fallback), "RUST_TEST_THREADS": "5"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            got2 = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(got2["TMPDIR"], str(fallback))
+            self.assertEqual(got2["RUST_TEST_THREADS"], "5")
+
+
+if __name__ == "__main__":
+    unittest.main()

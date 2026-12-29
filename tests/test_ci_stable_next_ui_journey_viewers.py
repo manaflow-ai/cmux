@@ -312,13 +312,14 @@ class FileFixtureTests(unittest.TestCase):
 class FixtureTests(unittest.TestCase):
     def test_fixtures_hold_the_content_the_bounds_assume(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "TMPDIR": tmp, "HOME": tmp}
+            env = {**os.environ, "TMPDIR": tmp, "HOME": tmp,
+                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
             doc, repo = FakeJourney([], {}, env=env).viewer_fixtures()
             items = [line for line in doc.read_text(encoding="utf-8").splitlines() if line.startswith("- item ")]
             self.assertEqual(len(items), ui.MARKDOWN_ITEMS)
             self.assertGreaterEqual(ui.MARKDOWN_MIN_NODES, ui.MARKDOWN_ITEMS)
-            diff = subprocess.run(["git", "-C", str(repo), "diff", "--numstat"], capture_output=True, text=True,
-                                  timeout=30, check=True).stdout.split()
+            diff = subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "diff", "--numstat"],
+                                  capture_output=True, text=True, env=env, timeout=30, check=True).stdout.split()
             self.assertEqual(diff[:3], [str(ui.DIFF_LINES), str(ui.DIFF_LINES), "a.txt"])
 
 

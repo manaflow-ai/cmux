@@ -22,6 +22,8 @@ import http.client
 import io
 import json
 import platform
+import posixpath
+import re
 import socket
 import stat
 import subprocess
@@ -494,6 +496,124 @@ def _suite_package_name(package_dir: str) -> str | None:
     return parts[2]
 
 
+_SWIFTPM_PKG_PATH_RE = re.compile(r'\.package\s*\([^)]*?\bpath\s*:\s*"([^"]+)"', re.DOTALL)
+_SWIFTPM_REL_PATH_RE = re.compile(r'\bpath\s*:\s*"(\.\./[^"]+)"')
+_LOCAL_CLOSURE_SCRIPTS = (
+    "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/package-test-lane.sh",
+    "scripts/ci/swift-test-debug-info.sh",
+    "scripts/ci/reuse_package_results.py",
+)
+
+
+def _local_swiftpm_closure_key(repo: Path, package_dir: str) -> str | None:
+    """Compute a sound git-tree closure digest for any standalone SwiftPM package (e.g.
+    `Prototypes/UiLayerHost` or `cmux-next-ios/CmuxMobileKit`) by recursively walking
+    local `.package(path: ...)` and external `../` path references from `HEAD`."""
+    norm = package_dir.strip().strip("/")
+    if not norm or norm.startswith("/"):
+        return None
+    segs = norm.split("/")
+    if any(not s or s in (".", "..") for s in segs):
+        return None
+
+    queue = [norm]
+    visited_dirs: set[str] = set()
+    extra_paths: set[str] = set()
+    while queue:
+        cur = queue.pop(0)
+        if cur in visited_dirs:
+            continue
+        try:
+            proc = run_bounded(
+                ["git", "-C", str(repo), "show", f"HEAD:{cur}/Package.swift"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        visited_dirs.add(cur)
+        manifest = proc.stdout
+        for match in _SWIFTPM_PKG_PATH_RE.finditer(manifest):
+            dep = posixpath.normpath(posixpath.join(cur, match.group(1)))
+            if dep in ("", ".", "..") or dep.startswith("../") or dep.startswith("/"):
+                return None
+            if dep not in visited_dirs:
+                queue.append(dep)
+        for match in _SWIFTPM_REL_PATH_RE.finditer(manifest):
+            ext = posixpath.normpath(posixpath.join(cur, match.group(1)))
+            if ext in ("", ".", "..") or ext.startswith("../") or ext.startswith("/"):
+                return None
+            extra_paths.add(ext)
+
+    if any(d in _PRISM_WEBVIEWS_PACKAGES for d in visited_dirs):
+        extra_paths.add("webviews")
+    if any(d in _PRISM_CMUX_TUI_PACKAGES for d in visited_dirs):
+        extra_paths.add("cmux-tui")
+
+    sorted_dirs = sorted(visited_dirs)
+    sorted_extra = sorted(p for p in extra_paths if p not in visited_dirs)
+    specs = [f"HEAD:{d}" for d in sorted_dirs]
+    specs.extend(f"HEAD:{p}" for p in sorted_extra)
+    specs.extend(f"HEAD:{s}" for s in _LOCAL_CLOSURE_SCRIPTS)
+    try:
+        batch = run_bounded(
+            ["git", "-C", str(repo), "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+            input="\n".join(specs) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if batch.returncode != 0:
+        return None
+    lines = batch.stdout.splitlines()
+    if len(lines) != len(specs):
+        return None
+
+    n_dirs = len(sorted_dirs)
+    n_extra = len(sorted_extra)
+    tree_sigs: list[list[str]] = []
+    for d, line in zip(sorted_dirs, lines[:n_dirs]):
+        if line.endswith(" missing") or not line.startswith("tree "):
+            return None
+        tree_sigs.append([d, line.split()[1]])
+
+    extra_sigs: list[list[str]] = []
+    for p, line in zip(sorted_extra, lines[n_dirs : n_dirs + n_extra]):
+        if line.endswith(" missing"):
+            return None
+        parts = line.split()
+        if len(parts) < 2:
+            return None
+        extra_sigs.append([p, f"{parts[0]}:{parts[1]}"])
+
+    script_sigs: list[list[str]] = []
+    for s, line in zip(_LOCAL_CLOSURE_SCRIPTS, lines[n_dirs + n_extra :]):
+        if line.endswith(" missing"):
+            script_sigs.append([s, "missing"])
+        else:
+            parts = line.split()
+            if len(parts) < 2:
+                return None
+            script_sigs.append([s, f"{parts[0]}:{parts[1]}"])
+
+    doc = {
+        "schema": "swiftpm-local-closure/v1",
+        "root": norm,
+        "trees": tree_sigs,
+        "extra": extra_sigs,
+        "scripts": script_sigs,
+    }
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _suite_git_rev_parse(repo: Path, rev: str) -> str | None:
     try:
         proc = run_bounded(
@@ -652,8 +772,6 @@ def prism_suite_check(
     if no_prism_cache or _prism_suite_disabled(e):
         return []
     pkg_name = _suite_package_name(package_dir)
-    if not pkg_name:
-        return []
     concrete = [f for f in filters if f and not f.startswith("each:")]
     if not concrete:
         return []
@@ -679,14 +797,16 @@ def prism_suite_check(
     if not toolchain:
         return []
     if package_key_fn is not None:
-        pkg_key = package_key_fn(repo, pkg_name)
-    else:
+        pkg_key = package_key_fn(repo, pkg_name or package_dir)
+    elif pkg_name is not None:
         try:
             import package_input_key  # noqa: PLC0415
 
             pkg_key = package_input_key.package_keys(repo, [pkg_name], [], revision="HEAD").get(pkg_name)
         except Exception:  # noqa: BLE001 - fail-open
             pkg_key = None
+    else:
+        pkg_key = _local_swiftpm_closure_key(repo, package_dir)
     if not pkg_key:
         return []
 
