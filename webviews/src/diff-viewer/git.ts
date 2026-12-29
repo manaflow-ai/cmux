@@ -85,8 +85,13 @@ export function useDiffStageAction(
 /// The paths a `git.diff` read names.
 function changedPaths(value: unknown): ReadonlySet<string> {
   const files = (value as { files?: unknown } | null)?.files;
-  if (!Array.isArray(files)) return new Set();
-  return new Set(files.flatMap((file) => (typeof file?.path === "string" ? [file.path] : [])));
+  const paths = new Set<string>();
+  if (!Array.isArray(files)) return paths;
+  for (let i = 0; i < files.length; i += 1) {
+    const path = (files[i] as { path?: unknown } | null)?.path;
+    if (typeof path === "string") paths.add(path);
+  }
+  return paths;
 }
 
 /// The reused components read the agent pane's string tables; the viewer's table carries their

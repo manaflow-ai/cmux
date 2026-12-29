@@ -79,15 +79,28 @@ export function filteredFileTreeSource(
   if (source == null || !isDiffFileFilterActive(filter)) {
     return source;
   }
-  const visibleIds = new Set(visibleItems.map((item) => item.id));
-  const paths = source.paths.filter((path) => {
+  const visibleIds = new Set<string>();
+  for (let i = 0; i < visibleItems.length; i += 1) {
+    visibleIds.add(visibleItems[i]!.id);
+  }
+  const paths: string[] = [];
+  const pathSet = new Set<string>();
+  for (let i = 0; i < source.paths.length; i += 1) {
+    const path = source.paths[i]!;
     const itemId = source.pathToItemId.get(path);
-    return itemId != null && visibleIds.has(itemId);
-  });
-  const pathSet = new Set(paths);
+    if (itemId != null && visibleIds.has(itemId)) {
+      paths.push(path);
+      pathSet.add(path);
+    }
+  }
+  const gitStatus: typeof source.gitStatus = [];
+  for (let i = 0; i < source.gitStatus.length; i += 1) {
+    const entry = source.gitStatus[i]!;
+    if (pathSet.has(entry.path)) gitStatus.push(entry);
+  }
   return {
     ...source,
-    gitStatus: source.gitStatus.filter((entry) => pathSet.has(entry.path)),
+    gitStatus,
     gitStatusPatch: undefined,
     pathCount: paths.length,
     paths,

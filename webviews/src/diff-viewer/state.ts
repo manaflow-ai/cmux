@@ -21,7 +21,9 @@ import { readLocalViewerPrefs, sanitizeViewerPrefs, type ViewerPrefs } from "../
 import type { DiffViewerStatus } from "../status";
 import type { DiffViewerConfig, DiffViewerPayload } from "../types";
 import { canApplyDeferredHydration } from "./deferredHydration";
-import { diffItemPreloadLanguages, mergeLanguages, relanguagedItems, resolveDiffItemLanguage } from "./item-languages";
+import { mergeItemLanguages, relanguagedItems, resolveDiffItemLanguage } from "./item-languages";
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 export type AppState = {
   activeItemId: string;
@@ -270,29 +272,51 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case "begin-viewed-load": {
       const session = beginViewedLoad(action.scopeKey);
       const scoped = { ...state, viewedScopeKey: session.scopeKey };
+      let items = state.items;
+      if (scoped.collapsedFiles.length > 0 && state.items.length > 0) {
+        let nextItems: DiffItem[] | undefined;
+        for (let i = 0; i < state.items.length; i += 1) {
+          const item = state.items[i]!;
+          if (!item.collapsed && isUserCollapsed(item, scoped)) {
+            if (!nextItems) nextItems = state.items.slice(0, i);
+            nextItems.push({ ...item, collapsed: true, version: (item.version ?? 0) + 1 });
+          } else if (nextItems) {
+            nextItems.push(item);
+          }
+        }
+        if (nextItems) items = nextItems;
+      }
       return {
         ...scoped,
         // The repository is known now, so caret-collapsed files already
         // streamed for it collapse.
-        items: state.items.map((item) =>
-          !item.collapsed && isUserCollapsed(item, scoped)
-            ? { ...item, collapsed: true, version: (item.version ?? 0) + 1 }
-            : item,
-        ),
+        items,
         viewedByPath: session.viewedByPath,
         viewedLocalEdits: session.localEdits,
       };
     }
-    case "set-item-collapsed":
+    case "set-item-collapsed": {
+      let items = state.items;
+      for (let i = 0; i < state.items.length; i += 1) {
+        const item = state.items[i]!;
+        if (item.id === action.itemId && Boolean(item.collapsed) !== action.collapsed) {
+          items = state.items.slice();
+          items[i] = { ...item, collapsed: action.collapsed, version: (item.version ?? 0) + 1 };
+          for (let j = i + 1; j < state.items.length; j += 1) {
+            const other = state.items[j]!;
+            if (other.id === action.itemId && Boolean(other.collapsed) !== action.collapsed) {
+              items[j] = { ...other, collapsed: action.collapsed, version: (other.version ?? 0) + 1 };
+            }
+          }
+          break;
+        }
+      }
       return {
         ...state,
         collapsedFiles: action.collapsedFiles,
-        items: state.items.map((item) =>
-          item.id === action.itemId && Boolean(item.collapsed) !== action.collapsed
-            ? { ...item, collapsed: action.collapsed, version: (item.version ?? 0) + 1 }
-            : item,
-        ),
+        items,
       };
+    }
     case "hydrate-item":
       if (
         action.expectedFileDiff !== undefined &&
@@ -410,13 +434,15 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "append-items": {
-      const generatedPaths = new Set(state.generatedPaths);
-      const nextItems = action.items.map((item) => {
+      const generatedPaths = state.generatedPaths.length > 0 ? new Set(state.generatedPaths) : EMPTY_STRING_SET;
+      const nextItems: DiffItem[] = [];
+      for (let i = 0; i < action.items.length; i += 1) {
+        const item = action.items[i]!;
         resolveDiffItemLanguage(item);
         const annotated = withCommentAnnotations(item, state.comments, state.draft);
-        return prepareAppendedItem(annotated, state, generatedPaths);
-      });
-      const languages = mergeLanguages(state.languages, nextItems.flatMap(diffItemPreloadLanguages));
+        nextItems.push(prepareAppendedItem(annotated, state, generatedPaths));
+      }
+      const languages = mergeItemLanguages(state.languages, nextItems);
       return {
         ...state,
         activeItemId: state.activeItemId || nextItems[0]?.id || "",
@@ -427,9 +453,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
     }
     case "relanguage-items": {
       const items = relanguagedItems(state.items);
-      return items.every((item, index) => item === state.items[index])
-        ? state
-        : { ...state, items, languages: mergeLanguages(state.languages, items.flatMap(diffItemPreloadLanguages)) };
+      return items === state.items ? state : { ...state, items, languages: mergeItemLanguages(state.languages, items) };
     }
     case "reset-diff":
       return {
@@ -458,6 +482,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "remove-comments": {
+      if (action.ids.length === 0) return state;
       // Sent comments leave the page together, in one frame; a draft being written stays.
       const sent = new Set(action.ids);
       const comments = state.comments.filter((comment) => !sent.has(comment.id));
