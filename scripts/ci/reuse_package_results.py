@@ -503,6 +503,7 @@ _LOCAL_CLOSURE_SCRIPTS = (
     "scripts/ci/package-test-lane.sh",
     "scripts/ci/swift-test-debug-info.sh",
     "scripts/ci/reuse_package_results.py",
+    "scripts/ci/cmux-next-ios-sim.sh",
 )
 
 
@@ -554,6 +555,29 @@ def _local_swiftpm_closure_key(repo: Path, package_dir: str) -> str | None:
         extra_paths.add("webviews")
     if any(d in _PRISM_CMUX_TUI_PACKAGES for d in visited_dirs):
         extra_paths.add("cmux-tui")
+    if norm == "cmux-next-ios/CmuxMobileKit":
+        # CmuxMobileKit tests read repository fixture files named in scripts/ci/ios-sim-repo-fixtures.txt.
+        fixtures_rel = "scripts/ci/ios-sim-repo-fixtures.txt"
+        try:
+            fx_proc = run_bounded(
+                ["git", "-C", str(repo), "show", f"HEAD:{fixtures_rel}"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            fx_proc = None
+        if fx_proc is not None and fx_proc.returncode == 0:
+            extra_paths.add(fixtures_rel)
+            for raw_line in fx_proc.stdout.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                fx = posixpath.normpath(line.strip("/"))
+                if fx in ("", ".", "..") or fx.startswith("../") or fx.startswith("/"):
+                    return None
+                extra_paths.add(fx)
 
     sorted_dirs = sorted(visited_dirs)
     sorted_extra = sorted(p for p in extra_paths if p not in visited_dirs)

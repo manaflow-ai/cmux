@@ -3829,7 +3829,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             results.append(setup)
             ready = setup.ok
         needed = sorted({t for step in steps for t in step.needs})
-        if ready and needed:
+        overlap_tools = bool(ready and needed and not tools_only and any(not s.needs for s in steps))
+        tool_pool: ThreadPoolExecutor | None = None
+        tool_futures: dict[str, object] = {}
+        if ready and needed and not overlap_tools:
             # Each tool is a download: all at once, and the steps wait for the slowest.
             with ThreadPoolExecutor(max_workers=len(needed)) as pool:
                 def make_tool(tool: str) -> Result:
@@ -3864,7 +3867,49 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     stop_name.append(result.step.name)
                     stop_remote.set()
 
+            if overlap_tools:
+                # Start tool downloads concurrently with independent steps (step.needs == ()), so
+                # a 28s `tool (rust)` download never blocks 18 pure Python/shell steps from starting.
+                # Steps that declare `needs` wait only for their own tools before running.
+                tool_stop = red if (fail_fast and not alone_on_red) else None
+
+                def make_tool_async(tool: str) -> Result:
+                    if tool_stop is not None and tool_stop.is_set():
+                        return Result(
+                            Step(name=f"tool ({tool})", job=job, run=table.tools[tool],
+                                 timeout=TOOL_TIMEOUT, title=f"{tool} for {job}"),
+                            0, 0.0, "", skipped=True,
+                        )
+                    result = run_step(
+                        Step(name=f"tool ({tool})", job=job, run=table.tools[tool],
+                             timeout=TOOL_TIMEOUT, title=f"{tool} for {job}"),
+                        env, tool_stop,
+                    )
+                    if tool_stop is not None and result.code is None and tool_stop.is_set():
+                        print(f"::notice title=Step table::tool ({tool}) stopped: blocking step "
+                              f"{red_name[0] if red_name else '?'} failed (fail-fast)", file=out)
+                        result = Result(result.step, 0, result.seconds, result.output, skipped=True)
+                    print_log(result, out)
+                    return result
+
+                tool_pool = ThreadPoolExecutor(max_workers=len(needed))
+                tool_futures = {t: tool_pool.submit(make_tool_async, t) for t in needed}
+
+            def _wait_step_tools(step: Step) -> str | None:
+                if not step.needs or not tool_futures:
+                    return None
+                for t in step.needs:
+                    tool_res = tool_futures[t].result()  # type: ignore[attr-defined]
+                    if not tool_res.ok or tool_res.skipped:
+                        return t
+                return None
+
             def run_remote(step: Step) -> Result:
+                failed_tool = _wait_step_tools(step)
+                if failed_tool is not None:
+                    print(f"::notice title=Step table::step {step.name} skipped: tool ({failed_tool}) did not complete",
+                          file=out)
+                    return Result(step, 0, 0.0, "", skipped=True)
                 result = run_step(step, env, stop_remote)
                 if result.code is None and stop_remote.is_set():
                     print(f"::notice title=Step table::step {step.name} stopped: blocking step "
@@ -3957,6 +4002,15 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
+                    failed_tool = _wait_step_tools(step)
+                    if failed_tool is not None:
+                        print(f"::notice title=Step table::step {step.name} skipped: tool ({failed_tool}) did not complete",
+                              file=out)
+                        return Result(step, 0, 0.0, "", skipped=True)
+                    if fail_fast and red.is_set() and not alone_on_red:
+                        print(f"::notice title=Step table::step {step.name} skipped: blocking step "
+                              f"{red_name[0]} failed (fail-fast)", file=out)
+                        return Result(step, 0, 0.0, "", skipped=True)
                     deferred_hit = check_deferred_reuse(step)
                     if deferred_hit is not None:
                         print_log(deferred_hit, out)
@@ -3981,7 +4035,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
                 parallel = [s for s in local if not s.alone]
                 contended = limit > 1 and len(parallel) > 1
-                if fail_fast:
+                if overlap_tools:
+                    # Dispatch tool-free steps first so worker slots stay busy while tools download.
+                    parallel.sort(key=lambda s: (1 if s.needs else 0, s.timeout if fail_fast else 0))
+                elif fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
@@ -4040,6 +4097,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             if remote_pool is not None:
                 results += [f.result() for f in remote_runs]
                 remote_pool.shutdown()
+            if tool_pool is not None:
+                results += [tool_futures[t].result() for t in needed]  # type: ignore[attr-defined]
+                tool_pool.shutdown()
         if base_cache is not None and base_cache.is_dir():
             _remove_base_worktrees(root, base_cache)
     if store is not None:

@@ -2382,6 +2382,45 @@ for root in json.load(open(sys.argv[1])).get("testNodes", []):
 # --- Tests ------------------------------------------------------------------
 if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   t0=$SECONDS
+  kit_prism_state=""
+  kit_prism_filter=""
+  kit_prism_hit=0
+  if [[ "$mode" == test && $reduce_motion -eq 0 && "${CMUX_IOS_SIM_KIT_PRISM_CACHE:-1}" != 0 \
+        && -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 \
+        && -n "${ffi_key:-}" && -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    # Fail-open cross-commit prismd L1 AC check for CmuxMobileKit iOS simulator tests BEFORE
+    # creating test_udid (45-60s), building dd-test (184-307s), and running tests (40-621s).
+    kit_prism_filter="$(python3 - "$ffi_key" "$device_type" "$runtime" "${CMUX_CI_SIM_SLIM:-0}" "${CMUX_CI_SIM_FEATURES:-none}" "${kit_only[*]-}" <<'PY' 2>/dev/null || true
+import hashlib, json, sys
+sig = hashlib.sha256(json.dumps(sys.argv[1:], separators=(",", ":")).encode("utf-8")).hexdigest()[:24]
+print(f"ios-sim-kit:{sig}")
+PY
+)"
+    if [[ -n "$kit_prism_filter" ]]; then
+      kit_prism_state="$(mktemp -t ios-sim-kit-prism-state.XXXXXX)"
+      kit_prism_hits="$(mktemp -t ios-sim-kit-prism-hits.XXXXXX)"
+      python3 -I "$root/scripts/ci/reuse_package_results.py" \
+        --repo "$root" --package cmux-next-ios/CmuxMobileKit \
+        --state "$kit_prism_state" --hits-out "$kit_prism_hits" \
+        --filter "$kit_prism_filter" \
+        --suite-config debug --suite-check >/dev/null 2>&1 || true
+      if [[ -s "$kit_prism_hits" ]] && grep -qxF "$kit_prism_filter" "$kit_prism_hits"; then
+        kit_prism_hit=1
+      fi
+      rm -f "$kit_prism_hits"
+    fi
+  fi
+  if [[ "$kit_prism_hit" -eq 1 ]]; then
+    test_status=0
+    printf 'CmuxMobileKit tests reused from prismd L1 AC (%s)\n' "$kit_prism_filter" >"$out/kit-test.log"
+    printf 'reused from prismd L1 AC\n' >"$out/kit-tests-counts.txt"
+    [[ ${#kit_only[@]} -eq 0 ]] || note "- kit filter: ${kit_only[*]}"
+    note "- CmuxMobileKit tests (iOS simulator): exit 0, reused from prismd L1 AC ($kit_prism_filter), $((SECONDS - t0)) s"
+    rm -f "$kit_prism_state"
+    if [[ -z "${ui_boot_pid:-}" && -z "${ui_udid:-}" && $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
+      sim_preboot_ui_start "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime" "$work"
+    fi
+  else
   # xcodebuild sees only the default device set: the tests get their own new
   # iPhone there, deleted by its UDID afterwards (never another step's device).
   # CMUX_CI_SIM_WARM_OK=1: xcodebuild test-without-building runs directly on an already-booted
@@ -2469,28 +2508,15 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   if [[ -z "${ui_boot_pid:-}" && -z "${ui_udid:-}" && $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
     sim_preboot_ui_start "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime" "$work"
   fi
-  counts="$(xcrun xcresulttool get test-results summary --path "$work/kit.xcresult" --compact 2>/dev/null | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-print("passed %s, failed %s, skipped %s" % (d.get("passedTests"), d.get("failedTests"), d.get("skippedTests")))
-' || echo "no result bundle")"
-  # The failed test cases and their messages, from the result bundle.
-  xcrun xcresulttool get test-results tests --path "$work/kit.xcresult" --compact 2>/dev/null | python3 -c '
-import json, sys
-def walk(node, path):
-    if node.get("nodeType") == "Test Case" and node.get("result") == "Failed":
-        print("FAILED:", " / ".join(path))
-        for child in node.get("children", []):
-            if child.get("nodeType") == "Failure Message":
-                print("   ", child.get("name"))
-    for child in node.get("children", []):
-        walk(child, path + [child.get("name", "")])
-for root in json.load(sys.stdin).get("testNodes", []):
-    walk(root, [root.get("name", "")])
-' > "$out/test-failures.txt" 2>/dev/null || true
-  cat "$out/test-failures.txt"
   keep_test_logs "$work/test.log" "$work/kit.xcresult" kit
   [[ ! -d "$work/kit-measured.xcresult" ]] || keep_test_logs "$work/test-measured.log" "$work/kit-measured.xcresult" kit-measured
+  counts="$(cat "$out/kit-tests-counts.txt" 2>/dev/null || echo "no result bundle")"
+  if [[ -f "$out/kit-tests-failures.txt" ]]; then
+    cp "$out/kit-tests-failures.txt" "$out/test-failures.txt" 2>/dev/null || true
+    cat "$out/test-failures.txt"
+  else
+    : > "$out/test-failures.txt"
+  fi
   # -only-testing that names no test (a suite in another target, a typo) runs nothing and exits 0:
   # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py). A measured test runs in
   # its own pass (skipped in the main one), so that pass's tree counts too.
@@ -2504,6 +2530,12 @@ for root in json.load(sys.stdin).get("testNodes", []):
   sed -n 's/^test filter: skipped: /- kit filter: skipped, not missing: /p' "$out/kit-filter.txt" 2>/dev/null | tee -a "$summary" || true
   [[ ${#kit_only[@]} -eq 0 ]] || note "- kit filter: ${kit_only[*]}"
   note "- CmuxMobileKit tests (iOS simulator): exit $test_status, $counts, $((SECONDS - t0)) s"
+  if [[ "$test_status" -eq 0 && -n "$kit_prism_state" && -s "$kit_prism_state" && -n "$kit_prism_filter" && -f "$root/scripts/ci/reuse_package_results.py" ]]; then
+    python3 -I "$root/scripts/ci/reuse_package_results.py" \
+      --repo "$root" --state "$kit_prism_state" --suite-record "$kit_prism_filter" >/dev/null 2>&1 || true
+  fi
+  [[ -z "$kit_prism_state" ]] || rm -f "$kit_prism_state"
+  fi
 fi
 
 # --- UI test profile (test ui=... profile) ----------------------------------
