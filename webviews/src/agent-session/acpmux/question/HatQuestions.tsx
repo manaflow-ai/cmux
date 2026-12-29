@@ -204,11 +204,37 @@ function HatQuestionsView({
   // so a chat switch (which mounts it again) renders nothing more for it before its first paint.
   const settled = useRef(false);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      settled.current = true;
-      outer.current?.setAttribute("data-settled", "");
-    });
-    return () => cancelAnimationFrame(frame);
+    const doc = outer.current?.ownerDocument ?? document;
+    let frame = 0;
+    let done = false;
+    let stopVis = () => {};
+    const schedule = () => {
+      if (done || frame || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (done) return;
+        done = true;
+        stopVis();
+        settled.current = true;
+        outer.current?.setAttribute("data-settled", "");
+      });
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else {
+        schedule();
+      }
+    }, doc);
+    schedule();
+    return () => {
+      done = true;
+      stopVis();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, []);
   // A band drawn after that frame (its questions arrived later) is settled from its first commit.
   const outerRef = useCallback((node: HTMLDivElement | null) => {
@@ -267,8 +293,36 @@ function HatQuestionsView({
       setArrived(false);
       return;
     }
-    const frame = requestAnimationFrame(() => setArrived(true));
-    return () => cancelAnimationFrame(frame);
+    const doc = outer.current?.ownerDocument ?? document;
+    let frame = 0;
+    let done = false;
+    let stopVis = () => {};
+    const schedule = () => {
+      if (done || frame || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (done) return;
+        done = true;
+        stopVis();
+        setArrived(true);
+      });
+    };
+    stopVis = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else {
+        schedule();
+      }
+    }, doc);
+    schedule();
+    return () => {
+      done = true;
+      stopVis();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [present]);
   // Leaving: the last question stays until the height reaches zero, then goes in the same frame.
   useLayoutEffect(() => {

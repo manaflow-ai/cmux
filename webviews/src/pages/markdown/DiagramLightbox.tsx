@@ -45,8 +45,13 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
   const { t } = strings;
   const uid = useId().replace(NON_ID_RE, "");
   const [view, setView] = useState<DiagramView>(DIAGRAM_FIT);
+  const [prevDiagram, setPrevDiagram] = useState(diagram);
+  if (prevDiagram !== diagram) {
+    setPrevDiagram(diagram);
+    setView(DIAGRAM_FIT);
+  }
   const viewRef = useRef(view);
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current = view;
   }, [view]);
   const stage = useRef<HTMLDivElement | null>(null);
@@ -80,10 +85,6 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
     };
   }, []);
   const scrim = useScrimClose(onClose, view.scale === DIAGRAM_MIN_SCALE);
-
-  useEffect(() => {
-    setView(DIAGRAM_FIT);
-  }, [diagram]);
 
   useLayoutEffect(() => {
     const host = canvasElement;
