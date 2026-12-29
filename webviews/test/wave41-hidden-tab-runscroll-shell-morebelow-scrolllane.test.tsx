@@ -227,6 +227,81 @@ describe("Wave 41: hidden-tab resize & scroll-follow guards", () => {
     expect(scroller.scrollTop).toBe(540);
   });
 
+  test("RunScroll still scrolls to the end on visibility restore if a running tool finished while hidden", async () => {
+    const doc = dom!.window.document;
+    const container = doc.getElementById("root")!;
+    let metrics = { scrollHeight: 400, clientHeight: 200 };
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <RunScroll running={true}>
+          <div>line 1</div>
+        </RunScroll>,
+      );
+    });
+
+    const box = container.querySelector<HTMLElement>(".cv-run-scroll")!;
+    const inner = box.firstElementChild as HTMLElement;
+    defineBoxMetrics(box, () => metrics);
+    box.scrollTop = 0;
+
+    setDocumentHidden(doc, true);
+    metrics = { scrollHeight: 740, clientHeight: 200 };
+    await act(async () => {
+      triggerResize(inner);
+    });
+    // Run completes before the tab becomes visible again.
+    await act(async () => {
+      root!.render(
+        <RunScroll running={false}>
+          <div>line 1</div>
+          <div>line 2</div>
+        </RunScroll>,
+      );
+    });
+    expect(box.scrollTop).toBe(0);
+
+    await act(async () => {
+      setDocumentHidden(doc, false);
+    });
+    expect(box.scrollTop).toBe(740);
+    expect(box.hasAttribute("data-fade-top")).toBe(true);
+    expect(box.hasAttribute("data-fade-bottom")).toBe(false);
+  });
+
+  test("ShellBlock useFollowEnd still scrolls to final output on visibility restore if command finished while hidden", async () => {
+    const doc = dom!.window.document;
+    const container = doc.getElementById("root")!;
+    const lines = (n: number) => Array.from({ length: n }, (_, at) => `line ${at + 1}`).join("\n");
+    let metrics = { scrollHeight: 320, clientHeight: 160 };
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<ShellBlock command="echo hi" output={lines(20)} live />);
+    });
+
+    const scroller = container.querySelector<HTMLElement>(".cv-shell__body")!;
+    defineBoxMetrics(scroller, () => metrics);
+    scroller.scrollTop = 0;
+
+    setDocumentHidden(doc, true);
+    metrics = { scrollHeight: 680, clientHeight: 160 };
+    await act(async () => {
+      root!.render(<ShellBlock command="echo hi" output={lines(30)} live />);
+    });
+    // Command finishes (`live` becomes false) while the tab is still hidden.
+    await act(async () => {
+      root!.render(<ShellBlock command="echo hi" output={lines(30)} />);
+    });
+    expect(scroller.scrollTop).toBe(0);
+
+    await act(async () => {
+      setDocumentHidden(doc, false);
+    });
+    expect(scroller.scrollTop).toBe(680);
+  });
+
   test("moreBelow defers hidden-tab resize and content-change measurements and flushes once when visible", async () => {
     const doc = dom!.window.document;
     const container = doc.getElementById("root")!;

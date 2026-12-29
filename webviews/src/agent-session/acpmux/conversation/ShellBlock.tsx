@@ -365,10 +365,26 @@ function useFollowEnd(
   } | null>(null);
   useLayoutEffect(() => {
     const box = ref.current;
+    if (!box) return;
+    const doc = box.ownerDocument;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingFollow.current) {
+        pendingFollow.current = false;
+        if (!away.current && box.isConnected) box.scrollTop = box.scrollHeight;
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      pendingFollow.current = false;
+    };
+  }, [ref]);
+  useLayoutEffect(() => {
+    const box = ref.current;
     if (!box || !following) return;
     const doc = box.ownerDocument;
     const onScroll = () => {
       away.current = moreBelow(box);
+      if (away.current) pendingFollow.current = false;
     };
     box.addEventListener("scroll", onScroll, { passive: true });
     const view = doc.defaultView;
@@ -392,15 +408,7 @@ function useFollowEnd(
         stopOutput: null,
       };
     }
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pendingFollow.current) {
-        pendingFollow.current = false;
-        if (!away.current && box.isConnected) box.scrollTop = box.scrollHeight;
-      }
-    }, doc);
     return () => {
-      stopVisibility();
-      pendingFollow.current = false;
       box.removeEventListener("scroll", onScroll);
       watch.current?.stopOutput?.();
       watch.current?.stopBox();
