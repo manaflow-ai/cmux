@@ -105,6 +105,9 @@ public final class JoinConsentAskView: CmuxDialogHostView {
     weak var model: JoinConsentModel?
     /// The Allow button now shown (``JoinConsentAskPanel/dispatch(_:_:)`` reads the person's click on it).
     var allow: NSControl? { card?.buttonView("allow") }
+    private var appliedButtonsEnabled: Bool?
+    private(set) var drawCount = 0
+    private(set) var enabledWriteCount = 0
 
     public init(model: JoinConsentModel) {
         self.model = model
@@ -124,6 +127,15 @@ public final class JoinConsentAskView: CmuxDialogHostView {
                 CmuxDialogButton(id: "allow", title: JoinConsentStrings.allow, role: .default, personOnly: true),
             ],
             identifier: "cmux.joinConsentAsk.card", error: model.askError)
+        let enabled = model.writing != true
+        if let existing = card, existing.spec == spec {
+            if appliedButtonsEnabled != enabled {
+                existing.setButtonsEnabled(enabled)
+                appliedButtonsEnabled = enabled
+                enabledWriteCount += 1
+            }
+            return
+        }
         let card = draw(spec) { [weak self] id in
             // SECURITY: Allow's action answers nothing (the panel reads the person's click); outside a click the
             // sheet says why (``JoinConsentAskPanel/allowActionPressed()``). Deny takes any press.
@@ -132,13 +144,16 @@ public final class JoinConsentAskView: CmuxDialogHostView {
             if id == "settings" { self?.model?.showSettings() }
             if id == "allow" { (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
         }
+        drawCount += 1
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.joinConsentAsk.allow")
         // An Accessibility press never activates Allow (CmuxDialogButtonView refuses it, #77010): the sheet still says why.
         card.buttonView("allow")?.onRefusedPress = { [weak self] in (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.joinConsentAsk.deny")
         card.buttonView("settings")?.setAccessibilityIdentifier("cmux.joinConsentAsk.settings")
         // Both stay disabled while a write is in flight: no press lands over a grant still landing.
-        card.setButtonsEnabled(model.writing != true)
+        card.setButtonsEnabled(enabled)
+        appliedButtonsEnabled = enabled
+        enabledWriteCount += 1
     }
 
     // task-owner: one answer per press; the sheet hides at once and the write ends on its own

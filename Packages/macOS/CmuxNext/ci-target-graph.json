@@ -1051,6 +1051,7 @@
         "CmuxNextAgentPane",
         "CmuxNextBridge",
         "CmuxNextBrowser",
+        "CmuxNextCompat",
         "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextDesignTestSupport",

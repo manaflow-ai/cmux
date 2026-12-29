@@ -25,6 +25,8 @@ public final class HomeTeamInviteSheet: HomeSheetController, NSTextFieldDelegate
     let impactLabel = ThemedLabel(wrappingLabelWithString: HomeConversationStrings.teamInviteChecking)
     /// The cost line once read; nil while it is read.
     private(set) var impact: HomeTeamSeatImpact?
+    private var appliedImpactText: String?
+    private(set) var impactApplyCount = 0
     private let team: String
     private let requestedByAgent: Bool
     // task-owner: the one read of the team's plan; cancelled when the sheet closes
@@ -77,8 +79,14 @@ public final class HomeTeamInviteSheet: HomeSheetController, NSTextFieldDelegate
 
     /// Shows the cost line and lets Send go (unless the team refuses this person's invites).
     func show(impact: HomeTeamSeatImpact) {
+        if self.impact == impact, let appliedImpactText, impactLabel.stringValue == appliedImpactText {
+            return
+        }
         self.impact = impact
-        impactLabel.stringValue = HomeConversationStrings.seatImpact(impact)
+        let text = HomeConversationStrings.seatImpact(impact)
+        if impactLabel.stringValue != text { impactLabel.stringValue = text }
+        appliedImpactText = text
+        impactApplyCount += 1
         refreshPrimary()
     }
 

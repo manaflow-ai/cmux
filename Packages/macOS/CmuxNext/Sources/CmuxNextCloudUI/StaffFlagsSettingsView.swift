@@ -1,8 +1,19 @@
 public import AppKit
 /// Native AppKit Staff Flags section shown ONLY when `/v1/me/flags` returns `staff_eligible == true`.
 @MainActor public final class StaffFlagsSettingsView: NSView {
+    private struct ReloadKey: Equatable {
+        let isVisible: Bool
+        let isLoading: Bool
+        let isSaving: Bool
+        let overrideCount: Int
+        let errorMessage: String?
+        let snapshot: StaffFlagsSnapshot?
+    }
+
     private let service: StaffFlagsService, stack = NSStackView()
     private var rowMap: [ObjectIdentifier: (key: String, choices: [StaffFlagValue?])] = [:], actionTask: Task<Void, Never>?
+    private var appliedReloadKey: ReloadKey?
+    private(set) var rebuildCount = 0
     public var onVisibilityLost: (@MainActor () -> Void)?
     public override var isFlipped: Bool { true }
     public init(service: StaffFlagsService) {
@@ -14,6 +25,12 @@ public import AppKit
     @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("unsupported") }
     public override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); if newWindow == nil { cancelTasks() } }; public func cancelTasks() { actionTask?.cancel(); actionTask = nil }
     public func reload() {
+        let key = ReloadKey(isVisible: service.isVisible, isLoading: service.isLoading, isSaving: service.isSaving,
+                            overrideCount: service.overrideCount, errorMessage: service.errorMessage, snapshot: service.snapshot)
+        let aligned = appliedReloadKey == key && isHidden == !service.isVisible && (!service.isVisible || !stack.arrangedSubviews.isEmpty)
+        if aligned { return }
+        appliedReloadKey = key
+        rebuildCount += 1
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }; rowMap.removeAll()
         isHidden = !service.isVisible; guard service.isVisible else { if !service.isLoading { onVisibilityLost?() }; return }
         let header = NSStackView(); header.spacing = 8; header.alignment = .centerY

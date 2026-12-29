@@ -16,6 +16,9 @@ public final class HomeChiefVaultSection: NSStackView {
 
     var onResize: () -> Void = {}
     private(set) var shown: [String]?? = .none
+    private var appliedText: String?
+    private var appliedHidden: Bool?
+    private(set) var formatCount = 0
     private var isOpen = false
     private var read: Task<Void, Never>?
     let summary = ThemedLabel(wrappingLabelWithString: "")
@@ -64,16 +67,25 @@ public final class HomeChiefVaultSection: NSStackView {
     }
 
     func show(_ names: [String]?) {
+        if case let .some(previous) = shown, previous == names,
+           let appliedText, summary.stringValue == appliedText,
+           let appliedHidden, isHidden == appliedHidden {
+            return
+        }
         let before = summary.stringValue
         shown = .some(names)
-        summary.stringValue = switch names {
+        formatCount += 1
+        let nextText = switch names {
         case nil: HomeEngineStrings.vaultUnreadable
         case let names? where names.isEmpty: HomeEngineStrings.vaultEmpty
         case let names?: Self.listing(of: Self.shownNames(names))
         }
+        if summary.stringValue != nextText { summary.stringValue = nextText }
         let hidden = names?.isEmpty ?? true
-        let resized = summary.stringValue != before || isHidden != hidden
-        isHidden = hidden
+        let resized = nextText != before || isHidden != hidden
+        if isHidden != hidden { isHidden = hidden }
+        appliedText = nextText
+        appliedHidden = hidden
         if resized { onResize() }
     }
 
