@@ -6,17 +6,8 @@
 //! the notify supervisor and the proxy. Other platforms refuse remote Claude.
 //! A local session's Claude spawns as before.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().keep(&["ACPMUX_REQUIRE_BWRAP"]).with_env(&[
-        ("ANTHROPIC_AUTH_TOKEN", "synthetic-daemon-token"),
-        ("CMUX_REMOTE_TEST_SECRET", "synthetic-cmux-secret"),
-        ("LC_API_TOKEN", "synthetic-locale-shaped-secret"),
-        ("SSH_AUTH_SOCK", "/synthetic/ssh-agent.sock"),
-        ("UNRELATED_TOKEN", "synthetic-unrelated-token"),
-    ]);
+#[cfg(target_os = "linux")]
+use crate::daemon_env;
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
@@ -171,6 +162,7 @@ impl Client {
 
 #[tokio::test]
 async fn every_remote_harness_inherits_only_its_explicit_environment() {
+    let _env = enter().await;
     let d = dir("acp-environment");
     let hub = hub(&d);
     let prompt = "envs: CMUX_REMOTE_TEST_SECRET,LC_API_TOKEN,SSH_AUTH_SOCK,UNRELATED_TOKEN,REMOTE_PROFILE_VALUE,HOME,PATH";
@@ -194,6 +186,7 @@ async fn every_remote_harness_inherits_only_its_explicit_environment() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_claude_gets_only_the_selected_login_credential() {
+    let _env = enter().await;
     let d = dir("login-credential");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fakeclaude": {
@@ -225,6 +218,7 @@ async fn a_remote_claude_gets_only_the_selected_login_credential() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_chain_inherits_only_profile_and_safe_base_environment() {
+    let _env = enter().await;
     let d = dir("environment");
     let hub = hub(&d);
     let names = [
@@ -263,6 +257,7 @@ async fn a_remote_chain_inherits_only_profile_and_safe_base_environment() {
 
 #[tokio::test]
 async fn a_local_session_spawns_claude_without_the_remote_settings() {
+    let _env = enter().await;
     let d = dir("local");
     let hub = hub(&d);
     let mut local = Client::new(&hub, Origin::Local);
@@ -280,6 +275,7 @@ async fn a_local_session_spawns_claude_without_the_remote_settings() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_guest_written_owner_marker_or_vm_host_never_skips_the_linux_sandbox() {
+    let _env = enter().await;
     for (tag, kind, vm_host) in [
         ("owner-marker", Some("owner"), None),
         ("config-vm-host", None, Some(true)),
@@ -330,6 +326,7 @@ fn vm_boundary_new(d: &Path, vm_boundary: Option<Value>, policy: Option<&str>) -
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn only_the_callers_vm_boundary_over_its_peer_link_skips_the_linux_sandbox() {
+    let _env = enter().await;
     for (tag, origin, sandbox, vm_host, runs) in [
         ("vmb-peer", Origin::Peer, Some(json!(true)), None, true),
         ("vmb-peer-vmhost-true", Origin::Peer, Some(json!(true)), Some(true), true),
@@ -425,6 +422,7 @@ fn env_reply(events: &Value) -> Value {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_paired_machine_or_web_client_only_reads_a_session_at_the_vm_boundary() {
+    let _env = enter().await;
     let d = dir("vmb-device");
     let hub = hub_with(&d, None);
     hub.set_linux_bwrap_probe_for_tests(d.join("missing-bwrap"));
@@ -492,6 +490,7 @@ async fn a_paired_machine_or_web_client_only_reads_a_session_at_the_vm_boundary(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_non_owner_request_keeps_its_session_and_never_stops_the_boundary() {
+    let _env = enter().await;
     use acpmux::hub::Control;
     let d = dir("vmb-pin");
     let hub = hub_with(&d, None);
@@ -548,6 +547,7 @@ async fn a_non_owner_request_keeps_its_session_and_never_stops_the_boundary() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_all() {
+    let _env = enter().await;
     for (tag, sandbox, vm_host, policy, want) in [
         ("vmb-approve", Some(json!(true)), None, None, "approve-all"),
         ("vmb-asked", Some(json!(true)), None, Some("ask"), "ask"),
@@ -583,6 +583,7 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
 /// client of the caller starts there (`via: web`).
 #[tokio::test]
 async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary() {
+    let _env = enter().await;
     for (tag, vm_boundary) in [("lease-vmb", true), ("lease-plain", false)] {
         let d = dir(tag);
         let vm = hub(&d);
@@ -632,6 +633,7 @@ async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary()
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[tokio::test]
 async fn unsupported_platform_never_runs_remote_claude_code() {
+    let _env = enter().await;
     let d = dir("nomac");
     let hub = hub(&d);
     let mut web = Client::new(&hub, Origin::Web);
@@ -644,6 +646,7 @@ async fn unsupported_platform_never_runs_remote_claude_code() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_chain_runs_claude_with_settings_that_ask_before_it_acts() {
+    let _env = enter().await;
     let d = dir("settings");
     let hub = hub(&d);
     let mut web = Client::new(&hub, Origin::Web);
@@ -663,6 +666,7 @@ async fn a_remote_chain_runs_claude_with_settings_that_ask_before_it_acts() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_chain_cannot_write_outside_its_folders_or_reach_a_loopback_port() {
+    let _env = enter().await;
     let d = dir("probe");
     let hub = hub(&d);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -698,6 +702,7 @@ fn dirs_home() -> PathBuf {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_chain_cannot_query_the_keychain() {
+    let _env = enter().await;
     let d = dir("keychain");
     let keychain = d.join("work/test.keychain-db");
     let created = std::process::Command::new("/usr/bin/security")
@@ -744,6 +749,7 @@ async fn a_remote_chain_cannot_query_the_keychain() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_remote_chain_reaches_its_own_loopback_model_proxy_and_nothing_else() {
+    let _env = enter().await;
     let d = dir("proxy");
     let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     proxy.set_nonblocking(true).unwrap();
@@ -797,6 +803,7 @@ async fn a_remote_chain_reaches_its_own_loopback_model_proxy_and_nothing_else() 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn linux_unavailable_bwrap_refuses_the_spawn_with_its_reason() {
+    let _env = enter().await;
     let d = dir("missing-bwrap");
     let hub = hub_with(&d, Some(false));
     hub.set_linux_bwrap_probe_for_tests(d.join("missing-bwrap"));
@@ -809,7 +816,7 @@ async fn linux_unavailable_bwrap_refuses_the_spawn_with_its_reason() {
 }
 
 #[cfg(target_os = "linux")]
-#[path = "support/remote_sandbox_linux_stack.rs"]
+#[path = "../support/remote_sandbox_linux_stack.rs"]
 mod linux_stack;
 
 /// An owner peer's explicit approve-all start is the same trusted full-access
@@ -819,6 +826,7 @@ mod linux_stack;
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn owner_peer_approve_all_without_a_boundary_marker_uses_the_host_profile() {
+    let _env = enter().await;
     let d = dir("peer-approve-all-host-profile");
     let hub = hub_with(&d, None);
     hub.set_linux_bwrap_probe_for_tests(d.join("missing-bwrap"));
@@ -853,6 +861,7 @@ async fn owner_peer_approve_all_without_a_boundary_marker_uses_the_host_profile(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn owner_peer_approve_all_retains_repository_home_and_socket_capabilities() {
+    let _env = enter().await;
     use tokio::net::{TcpListener, UnixListener};
 
     let d = dir("peer-approve-all-capabilities");
@@ -921,6 +930,7 @@ async fn owner_peer_approve_all_retains_repository_home_and_socket_capabilities(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn owner_peer_host_profile_can_send_to_the_fixture_starter() {
+    let _env = enter().await;
     let d = dir("peer-approve-all-cli-send");
     std::fs::create_dir_all(d.join("home")).unwrap();
     std::fs::write(d.join("home/config.json"), "{}").unwrap();
@@ -1002,4 +1012,14 @@ async fn owner_peer_host_profile_can_send_to_the_fixture_starter() {
     server.abort();
     let _ = server.await;
     let _ = std::fs::remove_dir_all(&d);
+}
+
+pub(super) async fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock().await;
+    crate::env_guard::set("ANTHROPIC_AUTH_TOKEN", "synthetic-daemon-token");
+    crate::env_guard::set("CMUX_REMOTE_TEST_SECRET", "synthetic-cmux-secret");
+    crate::env_guard::set("LC_API_TOKEN", "synthetic-locale-shaped-secret");
+    crate::env_guard::set("SSH_AUTH_SOCK", "/synthetic/ssh-agent.sock");
+    crate::env_guard::set("UNRELATED_TOKEN", "synthetic-unrelated-token");
+    guard
 }

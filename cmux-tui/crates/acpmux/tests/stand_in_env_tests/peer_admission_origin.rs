@@ -5,14 +5,7 @@
 //! the registry is read from this process's environment.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
-#![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/), and its hub reads the
-// registry the test writes.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().with_env(&[("FLEET_REGISTRY", REGISTRY)]);
 const REGISTRY: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/peer-admission-origin-registry.json");
 
 use acpmux::config::{Config, StoreMode};
@@ -100,6 +93,8 @@ async fn fake_peer() -> u16 {
 
 #[tokio::test]
 async fn a_peer_connections_lane_cap_warning_names_none_of_this_hosts_peers() {
+    let _env = crate::env_guard::lock().await;
+    crate::env_guard::set("FLEET_REGISTRY", REGISTRY);
     let port = fake_peer().await;
     let a = hub();
     a.add_peer("far", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)

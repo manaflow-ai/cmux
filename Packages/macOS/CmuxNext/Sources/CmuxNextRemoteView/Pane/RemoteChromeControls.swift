@@ -61,8 +61,13 @@ final class RemoteChromeButton: NSButton {
     var onPress: (() -> Void)?
     private var hoverFill = NSColor.clear
     private var restingFill = NSColor.clear
+    private(set) var cachedTitleKey: (title: String, font: NSFont, text: NSColor)?
     private var isHovering = false {
         didSet { guard isHovering != oldValue else { return }; needsDisplay = true }
+    }
+
+    override var title: String {
+        didSet { cachedTitleKey = nil }
     }
 
     init(title: String, symbol: String? = nil, height: CGFloat = 26) {
@@ -96,13 +101,19 @@ final class RemoteChromeButton: NSButton {
 
     /// `fill` is the resting background (a selected segment); hover draws over it.
     func apply(text: NSColor, hover: NSColor, fill: NSColor = .clear) {
-        contentTintColor = text
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: text, .font: font ?? .systemFont(ofSize: 12, weight: .medium),
-        ])
+        if contentTintColor != text { contentTintColor = text }
+        let titleFont = font ?? Typography.system(size: TypeScale.detail, weight: .medium)
+        let currentTitle = title
+        if cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != titleFont || cachedTitleKey?.text != text {
+            cachedTitleKey = (currentTitle, titleFont, text)
+            attributedTitle = NSAttributedString(string: currentTitle, attributes: [
+                .foregroundColor: text, .font: titleFont,
+            ])
+        }
+        let fillChanged = hoverFill != hover || restingFill != fill
         hoverFill = hover
         restingFill = fill
-        updateLayer()
+        if fillChanged || layer?.backgroundColor == nil { updateLayer() }
     }
 
     nonisolated override var wantsUpdateLayer: Bool { true }

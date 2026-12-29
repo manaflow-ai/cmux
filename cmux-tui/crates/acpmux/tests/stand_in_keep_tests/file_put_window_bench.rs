@@ -9,20 +9,10 @@
 //! Env: `FPW_BYTES` (2097152,104857600), `FPW_PROFILES` (lte,lossy-3), `FPW_LOADS` (idle),
 //! `FPW_WINDOWS` (1,8), `FPW_RUNS` (3).
 //! `cargo test --release -p acpmux --test file_put_window_bench -- --ignored --nocapture`
-#![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
-    "FPW_BYTES",
-    "FPW_PROFILES",
-    "FPW_LOADS",
-    "FPW_WINDOWS",
-    "FPW_RUNS",
-    "FPW_DURESS_TURNS",
-]);
+use crate::daemon_env;
 
-#[path = "support/app_ws.rs"]
+#[path = "../support/app_ws.rs"]
 mod app_ws;
 
 use acpmux::config::{Config, StoreMode};
@@ -244,7 +234,7 @@ async fn upload(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "the upload bench: run with --ignored --nocapture"]
 async fn file_put_window_bench() {
-    let _ = HERMETIC;
+    let _ = crate::HERMETIC;
     let file = ProfileFile::builtin();
     let sizes: Vec<usize> = env_list("FPW_BYTES", &["2097152", "104857600"])
         .iter()

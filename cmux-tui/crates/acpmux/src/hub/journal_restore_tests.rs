@@ -1581,7 +1581,7 @@ async fn tab_recovery_restore_requires_a_successful_result() {
         ]);
         hub.journal_restore(&restore_params(&session, records)).await.unwrap();
         let meta = session.meta();
-        let turn = meta.last_turn.as_ref().unwrap();
+        let turn = meta.last_turn.as_ref().unwrap().to_value();
         assert_eq!(turn.get("status"), Some(&json!("failed")), "{result}");
         assert_eq!(turn.get("recoveredAt"), recovered.then_some(&json!(200)), "{result}");
     }
