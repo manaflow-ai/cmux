@@ -1,7 +1,9 @@
 //! The one icon value every daemon-owned entity stores (plans/cmux-next/icons.md 1):
 //! an SF Symbol name, one emoji, or a content-addressed asset reference.
 
-use super::svg_icon::{sanitize_svg_icon, svg_icon_wire};
+use sha2::{Digest, Sha256};
+
+use super::svg_icon::sanitize_svg_icon;
 
 /// Wire prefix of a sanitized SVG asset reference (`svg:sha256-<64 hex>`).
 const SVG_ICON_PREFIX: &str = "svg:";
@@ -104,10 +106,19 @@ pub fn validate_presentation_icon_asset(wire: &str, bytes: &[u8]) -> anyhow::Res
         sanitized.as_bytes() == bytes,
         "bad request: svg icon asset is not in sanitized form"
     );
-    anyhow::ensure!(
-        svg_icon_wire(&sanitized) == wire,
-        "bad request: svg icon asset digest does not match its bytes"
-    );
+    let computed = Sha256::digest(sanitized.as_bytes());
+    let matches_digest = digest.is_some_and(|expected| {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        expected.as_bytes().chunks_exact(2).zip(computed.iter()).all(|(pair, &byte)| {
+            matches!(
+                pair,
+                [hi, lo]
+                    if HEX.get(usize::from(byte >> 4)) == Some(hi)
+                        && HEX.get(usize::from(byte & 0x0f)) == Some(lo)
+            )
+        })
+    });
+    anyhow::ensure!(matches_digest, "bad request: svg icon asset digest does not match its bytes");
     Ok(())
 }
 
@@ -134,38 +145,75 @@ fn is_single_emoji(value: &str) -> bool {
     if value.is_empty() || value.len() > MAX_EMOJI_ICON_BYTES {
         return false;
     }
-    let chars = value.chars().collect::<Vec<_>>();
-    if chars.iter().any(|ch| ch.is_control() || ch.is_whitespace()) {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first.is_control() || first.is_whitespace() {
         return false;
     }
-    if chars.len() == 2 && chars.iter().all(|ch| is_regional_indicator(*ch)) {
-        return true;
+    if is_regional_indicator(first) {
+        return match (chars.next(), chars.next()) {
+            (Some(second), None) => is_regional_indicator(second),
+            _ => false,
+        };
     }
-    if chars.len() >= 2
-        && (chars[0].is_ascii_digit() || matches!(chars[0], '#' | '*'))
-        && chars[1..].iter().all(|ch| matches!(u32::from(*ch), 0xFE0F | 0x20E3))
-        && chars.last() == Some(&'\u{20E3}')
-    {
-        return true;
+    if first.is_ascii_digit() || matches!(first, '#' | '*') {
+        let mut last = None;
+        for ch in chars {
+            if !matches!(u32::from(ch), 0xFE0F | 0x20E3) {
+                return false;
+            }
+            last = Some(ch);
+        }
+        return last == Some('\u{20E3}');
     }
-    if !is_emoji_base(chars[0]) || is_regional_indicator(chars[0]) {
+    if !is_emoji_base(first) {
         return false;
     }
     let mut expect_base = false;
-    for ch in &chars[1..] {
-        let code = u32::from(*ch);
+    for ch in chars {
         if expect_base {
-            if !is_emoji_base(*ch) || is_regional_indicator(*ch) {
+            if !is_emoji_base(ch) || is_regional_indicator(ch) {
                 return false;
             }
             expect_base = false;
             continue;
         }
-        match code {
+        match u32::from(ch) {
             0x200D => expect_base = true,
             0xFE0E | 0xFE0F | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F => {}
             _ => return false,
         }
     }
     !expect_base
+}
+
+#[cfg(test)]
+mod single_emoji_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_single_emojis_and_rejects_invalid_sequences() {
+        for ok in ["🚀", "👨\u{200d}💻", "🇺🇸", "1\u{fe0f}\u{20e3}", "#\u{20e3}", "🔥\u{fe0f}", "👍🏽"]
+        {
+            assert!(is_single_emoji(ok), "expected single emoji for {ok:?}");
+        }
+        for bad in [
+            "",
+            "a",
+            "🇺🇸🇺🇸",
+            "🇺",
+            "1",
+            "1\u{fe0f}",
+            "🚀 ",
+            "🚀\n",
+            "👨\u{200d}",
+            "👨\u{200d}a",
+            "🚀🚀",
+            "not-an-emoji",
+        ] {
+            assert!(!is_single_emoji(bad), "expected rejection for {bad:?}");
+        }
+    }
 }

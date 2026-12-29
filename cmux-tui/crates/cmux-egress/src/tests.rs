@@ -389,3 +389,120 @@ fn http_and_ws_deps_are_gated_behind_features() {
         );
     }
 }
+
+#[test]
+fn label_matches_matches_recursive_reference_exhaustively() {
+    fn ref_glob(pattern: &[u8], label: &[u8]) -> bool {
+        match pattern.split_first() {
+            None => label.is_empty(),
+            Some((b'*', rest)) => {
+                (1..=label.len()).any(|at| label.get(at..).is_some_and(|tail| ref_glob(rest, tail)))
+            }
+            Some((c, rest)) => {
+                label.split_first().is_some_and(|(first, tail)| first == c && ref_glob(rest, tail))
+            }
+        }
+    }
+
+    let patterns = [
+        "", "a", "abc", "*", "**", "***", "a*", "*a", "a*b", "*a*b", "*a*b*", "a*b*c", "*ab*c",
+        "a**b",
+    ];
+    let alphabet = [b'a', b'b', b'c', b'x'];
+    let mut labels = vec![String::new()];
+    let mut cur = vec![String::new()];
+    for _ in 0..5 {
+        let mut next = Vec::with_capacity(cur.len() * alphabet.len());
+        for s in &cur {
+            for &ch in &alphabet {
+                let mut t = s.clone();
+                t.push(char::from(ch));
+                next.push(t);
+            }
+        }
+        labels.extend(next.iter().cloned());
+        cur = next;
+    }
+
+    for pat in patterns {
+        for label in &labels {
+            assert_eq!(
+                label_matches(pat, label),
+                ref_glob(pat.as_bytes(), label.as_bytes()),
+                "mismatch for pattern={pat:?} label={label:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn host_of_cow_is_local_mode_parse_and_audit_line_edge_cases() {
+    // Borrowed fast path on lowercase hosts; owned only when uppercase is present.
+    assert!(matches!(
+        host_of_cow("https://api.github.com:443/repos/manaflow-ai/cmux?x=1#top"),
+        Cow::Borrowed("api.github.com")
+    ));
+    assert!(matches!(
+        host_of_cow("https://user@API.GitHub.COM:443/x"),
+        Cow::Owned(ref s) if s == "api.github.com"
+    ));
+    assert!(matches!(host_of_cow("http://[::1]:8080/health"), Cow::Borrowed("::1")));
+    assert!(matches!(host_of_cow("api.github.com..."), Cow::Borrowed("api.github.com")));
+
+    // is_local boundaries: digit-prefixed non-IPs and partial suffixes must not match.
+    assert!(is_local("127.0.0.1"));
+    assert!(is_local("::1"));
+    assert!(is_local("localhost"));
+    assert!(is_local("devbox"));
+    assert!(is_local("box.tail123.ts.net"));
+    assert!(is_local("router.home.arpa"));
+    assert!(is_local("example.com"));
+    assert!(is_local("sub.example.com"));
+    assert!(!is_local(""));
+    assert!(!is_local("123.example.org"));
+    assert!(!is_local("ts.net"));
+    assert!(!is_local("home.arpa"));
+    assert!(!is_local("notexample.com"));
+    assert!(!is_local("api.github.com"));
+
+    // Mode::parse case-insensitivity and whitespace handling.
+    assert_eq!(Mode::parse("  EnFoRcE \n"), Some(Mode::Enforce));
+    assert_eq!(Mode::parse("ON"), Some(Mode::Enforce));
+    assert_eq!(Mode::parse(" 1 "), Some(Mode::Enforce));
+    assert_eq!(Mode::parse("LoG"), Some(Mode::Log));
+    assert_eq!(Mode::parse("OfF"), Some(Mode::Off));
+    assert_eq!(Mode::parse("0"), Some(Mode::Off));
+    assert_eq!(Mode::parse("strict"), None);
+
+    // audit_line escapes quotes, backslashes, and all control bytes 0x00..0x20.
+    let mut host = String::from("a\"b\\c");
+    for b in 0u8..0x20 {
+        host.push(char::from(b));
+    }
+    host.push('é');
+    let entry = AuditEntry { host, site: "site\"\\1\n", verdict: Verdict::Unlisted, refused: true };
+    let line = audit_line(&entry, Mode::Enforce, 42);
+    assert!(line.ends_with('\n'));
+    assert!(line.contains("\\\""));
+    assert!(line.contains("\\\\"));
+    assert!(line.contains("\\u0000"));
+    assert!(line.contains("\\u000a"));
+    assert!(line.contains("\\u001f"));
+    assert!(line.contains("é"));
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn no_proxy_covers_respects_dot_boundaries_and_case() {
+    let env: Env = Arc::new(|key| match key {
+        "NO_PROXY" => Some(" .Example.COM , CORP.LOCAL:8080 , internal.net ".to_owned()),
+        _ => None,
+    });
+    assert!(http::no_proxy_covers("example.com", &env));
+    assert!(http::no_proxy_covers("api.example.com", &env));
+    assert!(!http::no_proxy_covers("notexample.com", &env));
+    assert!(http::no_proxy_covers("corp.local", &env));
+    assert!(http::no_proxy_covers("sub.corp.local", &env));
+    assert!(http::no_proxy_covers("a.b.internal.net", &env));
+    assert!(!http::no_proxy_covers("other.net", &env));
+}

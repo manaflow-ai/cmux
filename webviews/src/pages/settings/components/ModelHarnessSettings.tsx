@@ -12,6 +12,8 @@ import { sectionHref } from "../router";
 import { providerById } from "../providerCatalog";
 import { stackById } from "./modelStacks";
 
+const loadBundledModelCatalog = () => import("../../../agent-session/acpmux/bundledModelCatalog");
+
 export type HarnessSettings = {
   id: string;
   name: string;
@@ -50,7 +52,7 @@ export function useModelHarnesses(enabled: boolean) {
       queryFn: async () => {
         const [reply, { BUNDLED_MODEL_CATALOG }] = await Promise.all([
           store.chiefCalls.call<{ harnesses: unknown; models: unknown }>("cmux.chief.backend.list", {}),
-          import("../../../agent-session/acpmux/bundledModelCatalog"),
+          loadBundledModelCatalog(),
         ]);
         const acpmux = mergeModelCatalog(reply.harnesses, reply.models);
         const rawHarnesses = buildPickerCatalog({
@@ -143,13 +145,24 @@ export function pickerAgents(harnesses: HarnessSettings[] | undefined, stacks: {
 export function installedRoute(harness: HarnessSettings, state: HarnessesState | null): string | undefined {
   const rows = state?.harnesses;
   if (!rows?.length) return undefined;
-  for (let i = 0; i < harness.routes.length; i += 1) {
-    const route = harness.routes[i]!;
-    const id = route.acpmuxHarness ?? route.id;
+  const routes = harness.routes;
+  if (routes.length === 1) {
+    const id = routes[0]!.acpmuxHarness ?? routes[0]!.id;
     for (let j = 0; j < rows.length; j += 1) {
       const row = rows[j]!;
       if (row.id === id && isPickerHarness(row)) return id;
     }
+    return undefined;
+  }
+  const pickerIds = new Set<string>();
+  for (let j = 0; j < rows.length; j += 1) {
+    const row = rows[j]!;
+    if (isPickerHarness(row)) pickerIds.add(row.id);
+  }
+  for (let i = 0; i < routes.length; i += 1) {
+    const route = routes[i]!;
+    const id = route.acpmuxHarness ?? route.id;
+    if (pickerIds.has(id)) return id;
   }
   return undefined;
 }

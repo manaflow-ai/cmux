@@ -673,7 +673,13 @@ for kind in ${inputs//,/ }; do
     --out "$work/run-$kind.jsonl" 2>&1 | tee -a "$work/run.log"
   leg=${PIPESTATUS[0]}
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
-  [[ "$leg" == 0 ]] || rc=$leg
+  if [[ "$leg" != 0 ]]; then
+    rc=$leg
+    if grep -q '"localnet": "denied"' "$work/run-$kind.jsonl" 2>/dev/null; then
+      echo "SSVP stopping remaining legs after $kind: macOS Local Network privacy denied" | tee -a "$work/run.log"
+      break
+    fi
+  fi
 done
 viewer_done  # the viewer half ends now, not at its hold (through the relay, so before the rig quits)
 rig_quit

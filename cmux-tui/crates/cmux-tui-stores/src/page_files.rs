@@ -9,6 +9,7 @@
 //! is served: path segments are plain names (no `..`, no dot files, no
 //! percent escapes), and the resolved file must stay under the bundle root.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
@@ -38,9 +39,19 @@ impl RequestHead {
             .collect()
     }
 
+    /// First value of header `name` (case-insensitive), without allocating.
+    fn first_value(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
     /// Whether the request asks for a WebSocket upgrade.
     pub fn is_websocket_upgrade(&self) -> bool {
-        self.values("upgrade").iter().any(|value| value.trim().eq_ignore_ascii_case("websocket"))
+        self.headers.iter().any(|(key, value)| {
+            key.eq_ignore_ascii_case("upgrade") && value.trim().eq_ignore_ascii_case("websocket")
+        })
     }
 }
 
@@ -50,10 +61,14 @@ impl RequestHead {
 pub fn read_request_head(stream: &mut TcpStream) -> Option<(Vec<u8>, RequestHead)> {
     let mut bytes = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
+    let mut scan_from = 0usize;
     let end = loop {
-        if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-            break end;
+        if let Some(slice) = bytes.get(scan_from..)
+            && let Some(pos) = slice.windows(4).position(|window| window == b"\r\n\r\n")
+        {
+            break scan_from + pos;
         }
+        scan_from = bytes.len().saturating_sub(3);
         if bytes.len() >= REQUEST_HEAD_MAX_BYTES {
             let _ = stream.write_all(&plain(431, "Request Header Fields Too Large"));
             return None;
@@ -105,22 +120,25 @@ fn respond(
         return plain(404, "Not Found");
     };
     let content_type = content_type(&file);
-    let mut response = format!(
+    let is_html = content_type.starts_with("text/html");
+    let include_body = head.method == "GET";
+    let header_cap = if is_html { 700 } else { 320 };
+    let mut bytes = Vec::with_capacity(header_cap + if include_body { body.len() } else { 0 });
+    let _ = write!(
+        bytes,
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
          Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
          X-Frame-Options: DENY\r\nConnection: close\r\n",
         body.len()
     );
-    if content_type.starts_with("text/html") {
-        response.push_str(&format!(
-            "Content-Security-Policy: {}\r\n",
-            page_policy(head.values("host").first().copied())
-        ));
+    if is_html {
+        bytes.extend_from_slice(b"Content-Security-Policy: ");
+        write_page_policy(&mut bytes, head.first_value("host"));
+        bytes.extend_from_slice(b"\r\n");
     }
-    response.push_str("\r\n");
-    let mut bytes = response.into_bytes();
-    if head.method == "GET" {
+    bytes.extend_from_slice(b"\r\n");
+    if include_body {
         bytes.extend_from_slice(&body);
     }
     bytes
@@ -131,20 +149,21 @@ fn respond(
 /// plugins, nothing else than the bundle and its own files. Inline script
 /// stays allowed: each page is one self-contained index.html
 /// (build-pages-web.sh).
-fn page_policy(host: Option<&str>) -> String {
-    let websocket = host
-        .filter(|host| {
-            !host.is_empty()
-                && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".:-[]".contains(&byte))
-        })
-        .map_or_else(String::new, |host| format!(" ws://{host}"));
-    format!(
-        "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
-         style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; \
-         connect-src 'self'{websocket}; \
-         base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    )
+fn write_page_policy(out: &mut Vec<u8>, host: Option<&str>) {
+    out.extend_from_slice(
+        b"default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
+style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; \
+connect-src 'self'",
+    );
+    if let Some(host) = host.filter(|host| {
+        !host.is_empty()
+            && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".:-[]".contains(&byte))
+    }) {
+        out.extend_from_slice(b" ws://");
+        out.extend_from_slice(host.as_bytes());
+    }
+    out.extend_from_slice(b"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 }
 
 /// Suffix of a page file the pages builder stores raw-deflated (CMUX-570,
@@ -182,18 +201,29 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     if let Some(file) = resolve(root, target) {
         return read_file(&file).ok().map(|body| (file, body));
     }
-    let file_path = if path.ends_with('/') { format!("{path}index.html") } else { path.to_owned() };
-    if let Some(packed) = resolve(root, &format!("{file_path}{PACKED_SUFFIX}")) {
+    let file_path: Cow<'_, str> = if path.ends_with('/') {
+        Cow::Owned(format!("{path}index.html"))
+    } else {
+        Cow::Borrowed(path)
+    };
+    let mut probe = String::with_capacity(file_path.len() + PACKED_SUFFIX.len());
+    probe.push_str(&file_path);
+    probe.push_str(PACKED_SUFFIX);
+    if let Some(packed) = resolve(root, &probe) {
         let body = inflate(&read_file(&packed).ok()?)?;
         let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
         return Some((packed.with_file_name(name), body));
     }
     #[cfg(target_os = "macos")]
-    if let Some(packed) = resolve(root, &format!("{file_path}{PACKED_XZ_SUFFIX}")) {
-        let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
-        let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
-        let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
-        return Some((packed.with_file_name(name), body));
+    {
+        probe.truncate(file_path.len());
+        probe.push_str(PACKED_XZ_SUFFIX);
+        if let Some(packed) = resolve(root, &probe) {
+            let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+            let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
+            let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
+            return Some((packed.with_file_name(name), body));
+        }
     }
     read_packed_archive_entry(root, &file_path)
 }
@@ -202,12 +232,23 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
 /// O(log N) binary search without reading the full archive into memory.
 fn read_packed_archive_entry(root: &Path, path: &str) -> Option<(PathBuf, Vec<u8>)> {
     let rest = path.strip_prefix("/pages/")?;
-    let segments: Vec<&str> = rest.split('/').collect();
-    if segments.len() < 2 || segments.len() > 4 || !segments.iter().all(|s| is_plain_segment(s)) {
+    let (parent, entry_name) = rest.rsplit_once('/')?;
+    let mut seg_count = 1usize;
+    if !is_plain_segment(entry_name) {
         return None;
     }
-    let (&entry_name, parent_segments) = segments.split_last()?;
-    let archive_target = format!("/pages/{}/{PACKED_ARCHIVE}", parent_segments.join("/"));
+    for segment in parent.split('/') {
+        seg_count += 1;
+        if seg_count > 4 || !is_plain_segment(segment) {
+            return None;
+        }
+    }
+    let mut archive_target =
+        String::with_capacity("/pages/".len() + parent.len() + 1 + PACKED_ARCHIVE.len());
+    archive_target.push_str("/pages/");
+    archive_target.push_str(parent);
+    archive_target.push('/');
+    archive_target.push_str(PACKED_ARCHIVE);
     let archive_path = resolve(root, &archive_target)?;
     let body = read_archive_file(&archive_path, entry_name.as_bytes())?;
     Some((archive_path.with_file_name(entry_name), body))
@@ -544,7 +585,7 @@ fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
         if out.len().checked_add(written)? > max_bytes {
             return None;
         }
-        out.extend_from_slice(&chunk[..written]);
+        out.extend_from_slice(chunk.get(..written)?);
         match status {
             COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
             COMPRESSION_STATUS_OK => {
@@ -561,29 +602,41 @@ fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
 fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
     let path = target.split(['?', '#']).next()?;
     let rest = path.strip_prefix("/pages/")?;
-    let mut segments: Vec<&str> = rest.split('/').collect();
-    if segments.last() == Some(&"") {
-        segments.pop();
-        segments.push("index.html");
+    let mut segments = [""; 4];
+    let mut len = 0usize;
+    for segment in rest.split('/') {
+        let slot = segments.get_mut(len)?;
+        *slot = segment;
+        len += 1;
     }
-    if segments.len() < 2 || segments.len() > 4 {
+    if len < 2 {
         return None;
     }
-    if !segments.iter().all(|segment| is_plain_segment(segment)) {
+    if let Some(last) = segments.get_mut(len - 1)
+        && last.is_empty()
+    {
+        *last = "index.html";
+    }
+    let used = segments.get(..len)?;
+    if !used.iter().all(|segment| is_plain_segment(segment)) {
         return None;
     }
     let root = root.canonicalize().ok()?;
-    let file = segments.iter().fold(root.clone(), |path, segment| path.join(segment));
+    let mut file = root.clone();
+    for segment in used {
+        file.push(segment);
+    }
     let file = file.canonicalize().ok()?;
     (file.starts_with(&root) && file.is_file()).then_some(file)
 }
 
 fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
-    if file.metadata()?.len() > PAGE_FILE_MAX_BYTES {
+    let len = file.metadata()?.len();
+    if len > PAGE_FILE_MAX_BYTES {
         return Err(std::io::Error::other("page file too large"));
     }
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
     file.take(PAGE_FILE_MAX_BYTES).read_to_end(&mut body)?;
     Ok(body)
 }

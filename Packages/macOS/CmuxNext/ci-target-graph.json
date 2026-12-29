@@ -188,8 +188,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentIntegrations",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextPageContract",
-        "CmuxNextProcessEnvironment"
+        "CmuxNextPageContract"
       ],
       "packages": []
     },
@@ -1049,6 +1048,7 @@
         "CmuxNextAgentPane",
         "CmuxNextBridge",
         "CmuxNextBrowser",
+        "CmuxNextCompat",
         "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextDesignTestSupport",
@@ -1258,7 +1258,8 @@
         "CmuxNextDaemon",
         "CmuxNextSettings",
         "CmuxNextSignposts",
-        "CmuxNextWakeups"
+        "CmuxNextWakeups",
+        "CmuxNextWebUpdates"
       ],
       "packages": [
         "CMUXAuthCore"
@@ -2322,6 +2323,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -3219,7 +3221,8 @@
         "CmuxNextIcons",
         "CmuxNextPageContract",
         "CmuxNextSettings",
-        "CmuxNextWakeups"
+        "CmuxNextWakeups",
+        "CmuxNextWebUpdates"
       ],
       "packages": [
         "CmuxEgress",
@@ -3236,7 +3239,8 @@
         "CmuxNextTestSupport",
         "CmuxNextUpdater",
         "CmuxNextWakeups",
-        "CmuxNextWakeupsTestSupport"
+        "CmuxNextWakeupsTestSupport",
+        "CmuxNextWebUpdates"
       ],
       "packages": [
         "CmuxUpdater"
@@ -3292,13 +3296,15 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates",
       "targets": [
+        "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextControl",
         "CmuxNextPageContract",
-        "CmuxNextUpdater",
         "CmuxNextWakeups"
       ],
-      "packages": []
+      "packages": [
+        "CmuxEgress",
+        "CmuxUpdater"
+      ]
     },
     "CmuxNextWebUpdatesTests": {
       "kind": "test",

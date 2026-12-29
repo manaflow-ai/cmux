@@ -46,7 +46,7 @@ fn statvfs(path: &Path) -> Option<(u64, u64)> {
         return None;
     }
     let block = st.f_frsize as u64;
-    Some((st.f_bavail as u64 * block, st.f_blocks as u64 * block))
+    Some(((st.f_bavail as u64).saturating_mul(block), (st.f_blocks as u64).saturating_mul(block)))
 }
 
 #[cfg(not(unix))]
