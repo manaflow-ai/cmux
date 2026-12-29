@@ -61,8 +61,10 @@ export function subscribeLocale(listener: () => void): () => void {
   const doc = globalThis.document;
   const view = doc?.defaultView ?? globalThis.window;
   if (!view) return () => {};
+  let seenLocale = currentLocale;
   const follow = () => {
     setLocale(appLocale());
+    seenLocale = currentLocale;
     listener();
   };
   let attached = false;
@@ -79,10 +81,11 @@ export function subscribeLocale(listener: () => void): () => void {
   if (!isPageHidden(doc)) attach();
   const stopVisibility = onPageVisibilityChange((hidden) => {
     if (hidden) {
+      seenLocale = currentLocale;
       detach();
     } else {
       attach();
-      if (appLocale() !== currentLocale) follow();
+      if (appLocale() !== seenLocale) follow();
     }
   }, doc);
   return () => {

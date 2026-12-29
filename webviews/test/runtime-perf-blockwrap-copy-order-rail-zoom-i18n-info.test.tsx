@@ -330,6 +330,10 @@ describe("Wave 5D parked-tab hibernation & hot-path allocation cuts", () => {
       const stopSettings = settingsStrings.subscribeLocale(() => {
         settingsCalls += 1;
       });
+      let settingsCalls2 = 0;
+      const stopSettings2 = settingsStrings.subscribeLocale(() => {
+        settingsCalls2 += 1;
+      });
 
       (globalThis as Record<string, unknown>).__cmuxPaneStrings = {
         en: { "rail.context": "Context", "context.percent": "{percent}% used" },
@@ -347,6 +351,7 @@ describe("Wave 5D parked-tab hibernation & hot-path allocation cuts", () => {
       navLangs = ["de"];
       env.win.dispatchEvent(new env.win.Event("languagechange"));
       expect(settingsCalls).toBe(0);
+      expect(settingsCalls2).toBe(0);
       expect(paneCalls).toBe(0);
       expect(settingsStrings.locale()).toBe("en");
       expect(acpmuxI18n.currentLanguage()).toBe("en");
@@ -354,6 +359,7 @@ describe("Wave 5D parked-tab hibernation & hot-path allocation cuts", () => {
       setHidden(env.doc, false);
       await new Promise<void>((r) => queueMicrotask(r));
       expect(settingsCalls).toBe(1);
+      expect(settingsCalls2).toBe(1);
       expect(paneCalls).toBe(1);
       expect(settingsStrings.locale()).toBe("de");
       expect(settingsStrings.t("greet", "A", "B")).toBe("Hallo B A");
@@ -362,6 +368,7 @@ describe("Wave 5D parked-tab hibernation & hot-path allocation cuts", () => {
       expect(acpmuxI18n.translate("context.percent", { percent: 42 })).toBe("42% genutzt");
 
       stopSettings();
+      stopSettings2();
       stopPane();
     } finally {
       await teardownDom(env.saved, { window: env.dom.window });
