@@ -240,7 +240,7 @@ jobs:
         env:
           REF: ${{ github.event.pull_request.head.sha || github.sha }}
           # Keep the packed slot wait short when the light queue is saturated (push base shots refresh over 7 d).
-          QUEUE_WAIT_S: ${{ github.event_name == 'push' && '600' || '600' }}
+          QUEUE_WAIT_S: ${{ github.event_name == 'push' && '180' || '300' }}
         run: |
           set -uo pipefail
           if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
