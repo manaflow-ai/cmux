@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { railOwnsWheel } from "../threadMinimap/railWheel";
 
 /// Automatic transcript motion yields for one second after the last manual input.
@@ -27,7 +28,7 @@ type Input = "scroll" | "press" | "same";
 type Listener = (event?: Event) => void;
 const states = new WeakMap<HTMLElement, ReturnType<typeof createIntent>>();
 
-function createIntent() {
+function createIntent(doc?: Document) {
   let at = -Infinity;
   let generation = 0;
   let pressed = false;
@@ -38,28 +39,59 @@ function createIntent() {
   const listeners = new Set<Listener>();
   const quietListeners = new Set<() => void>();
   let quietTimer: ReturnType<typeof setTimeout> | undefined;
-  const scheduleQuiet = () => {
+  let stopVisibility: (() => void) | undefined;
+  const clearQuietTimer = () => {
+    if (quietTimer !== undefined) {
+      clearTimeout(quietTimer);
+      quietTimer = undefined;
+    }
+  };
+  const stopQuietWatch = () => {
+    clearQuietTimer();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const scheduleQuiet = (flushSync = false) => {
     if (pressed || quietListeners.size === 0 || at === -Infinity) {
-      if (quietTimer !== undefined) {
-        clearTimeout(quietTimer);
-        quietTimer = undefined;
+      stopQuietWatch();
+      return;
+    }
+    stopVisibility ??= onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        clearQuietTimer();
+      } else {
+        scheduleQuiet(true);
       }
+    }, doc);
+    if (isPageHidden(doc)) {
+      clearQuietTimer();
       return;
     }
     // Trailing deadline: `at` only advances on input, so an already-armed timer wakes early,
     // observes `performance.now() - at < USER_SCROLL_INTENT_MS`, and reschedules once for the remainder.
     if (quietTimer !== undefined) return;
+    const remaining = USER_SCROLL_INTENT_MS - (performance.now() - at);
+    if (flushSync && remaining <= 0) {
+      stopQuietWatch();
+      for (const listener of quietListeners) listener();
+      return;
+    }
     quietTimer = setTimeout(
       () => {
         quietTimer = undefined;
-        if (pressed || quietListeners.size === 0 || at === -Infinity) return;
+        if (pressed || quietListeners.size === 0 || at === -Infinity) {
+          stopQuietWatch();
+          return;
+        }
+        if (isPageHidden(doc)) return;
         if (performance.now() - at < USER_SCROLL_INTENT_MS) {
           scheduleQuiet();
           return;
         }
+        stopQuietWatch();
         for (const listener of quietListeners) listener();
       },
-      Math.max(1, Math.ceil(USER_SCROLL_INTENT_MS - (performance.now() - at))),
+      Math.max(1, Math.ceil(remaining)),
     );
   };
   return {
@@ -110,10 +142,7 @@ function createIntent() {
       scheduleQuiet();
       return () => {
         quietListeners.delete(listener);
-        if (quietListeners.size === 0) {
-          clearTimeout(quietTimer);
-          quietTimer = undefined;
-        }
+        if (quietListeners.size === 0) stopQuietWatch();
       };
     },
     reset() {
@@ -121,8 +150,7 @@ function createIntent() {
       at = -Infinity;
       pressed = false;
       scrollbar = false;
-      clearTimeout(quietTimer);
-      quietTimer = undefined;
+      stopQuietWatch();
     },
   };
 }
@@ -131,7 +159,7 @@ function createIntent() {
 export function userScrollIntent(node: HTMLElement) {
   let state = states.get(node);
   if (!state) {
-    state = createIntent();
+    state = createIntent(node.ownerDocument);
     states.set(node, state);
   }
   return state;
