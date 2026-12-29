@@ -906,8 +906,27 @@ pub use selector::{
 };
 pub use tab_identity::TabResourceIdentity;
 
+#[macro_use]
 mod public_id;
-pub use public_id::*;
+pub use public_id::ContentPublicId;
+
+public_id!(MachinePublicId, "machine");
+public_id!(SessionPublicId, "session");
+public_id!(WorkspacePublicId, "ws");
+public_id!(ScreenPublicId, "screen");
+public_id!(PanePublicId, "pane");
+public_id!(TabPublicId, "tab");
+public_id!(TerminalPublicId, "term");
+public_id!(BrowserPublicId, "browser");
+public_id!(ClientPublicId, "client");
+public_id!(SplitPublicId, "split");
+public_id!(StreamPublicId, "stream");
+public_id!(NotificationPublicId, "notification");
+public_id!(AgentPublicId, "agent");
+public_id!(FrontendProjectionPublicId, "projection");
+public_id!(PairingRequestPublicId, "pairing");
+public_id!(SidebarViewPublicId, "sidebar_view");
+public_id!(SidebarPluginPublicId, "sidebar_plugin");
 
 #[cfg(test)]
 mod tests;
