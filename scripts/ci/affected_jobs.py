@@ -44,6 +44,7 @@ tests/test_ci_affected_jobs.py.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import hashlib
 import json
@@ -199,6 +200,8 @@ class Graph:
         self._submodule_prefixes: tuple[str, ...] = ()
         self._named_by_rust: set[str] | None = None
         self._all_inputs: set[str] | None = None
+        self._packages_matcher = None
+        self._all_inputs_matcher = None
 
     def inputs(self, job: Job) -> list[str]:
         key = (job.workflow, job.id)
@@ -253,9 +256,13 @@ class Graph:
     def unknown(self, path: str) -> bool:
         if not under(path, WORKSPACE) or path.endswith(DOC_SUFFIXES):
             return False
-        if any(under(path, d) for d in self.packages() if d != WORKSPACE):
+        if self._packages_matcher is None:
+            self._packages_matcher = _make_under_matcher(d for d in self.packages() if d != WORKSPACE)
+        if self._packages_matcher(path):
             return False
-        return not any(under(path, entry) for entry in self._iter_all_inputs())
+        if self._all_inputs_matcher is None:
+            self._all_inputs_matcher = _make_under_matcher(self._iter_all_inputs())
+        return not self._all_inputs_matcher(path)
 
 
 def unplaced(path: str, packages, entries) -> bool:
@@ -270,7 +277,7 @@ def unplaced(path: str, packages, entries) -> bool:
 def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: str = "pull_request",
           labels: list[str] | None = None, map_text: str | None = None, workflow: str | None = None,
           base_tree: git_tree.GitTree | None = None, base_ref: str = SKIP_BASE,
-          full_ci_follows_graph: bool = False) -> Route:
+          full_ci_follows_graph: bool = False, graph: Graph | None = None) -> Route:
     """The jobs to run for CHANGED (None: git could not list the change), with the graph read from TREE (the head);
     BASE_TREE, when given, places the files of packages the change deletes. FULL_CI_FOLLOWS_GRAPH: the full-ci label
     still lifts pull_request_skip, but a job runs only when the change touches its inputs (or the graph cannot say):
@@ -307,7 +314,7 @@ def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: st
     if own:
         result.router_changed = True
         return everything(f"the router changed ({own[0]})")
-    graph = Graph(tree, workspace_inputs, jobs, base_tree)
+    graph = graph if graph is not None else Graph(tree, workspace_inputs, jobs, base_tree)
     # The graph at the base too: a fixture a test reads at run time ("../" literal) counts only while it exists, so
     # a change that deletes it is no input of the head's graph, yet breaks the test that still names it.
     base_graph = Graph(base_tree, workspace_inputs, jobs) if base_tree is not None else None
@@ -346,13 +353,16 @@ def result_key(graph: Graph, job: Job) -> str:
     return digest.hexdigest()
 
 
-def result_keys(tree: git_tree.GitTree, workflow: str | None = None, map_text: str | None = None
-                ) -> dict[tuple[str, str], str]:
+def result_keys(tree: git_tree.GitTree, workflow: str | None = None, map_text: str | None = None,
+                *, graph: Graph | None = None) -> dict[tuple[str, str], str]:
     """result_key of each job (of WORKFLOW, when given) at TREE; {} when the graph cannot be read: no key, no reuse."""
-    if map_text is None:
-        map_text = (ROOT / MAP).read_text(encoding="utf-8")
-    workspace_inputs, jobs = load_map(map_text)
-    graph = Graph(tree, workspace_inputs, jobs)
+    if graph is not None:
+        jobs = graph.jobs
+    else:
+        if map_text is None:
+            map_text = (ROOT / MAP).read_text(encoding="utf-8")
+        workspace_inputs, jobs = load_map(map_text)
+        graph = Graph(tree, workspace_inputs, jobs)
     try:
         return {(job.workflow, job.id): result_key(graph, job) for job in jobs
                 if workflow is None or job.workflow == workflow}
@@ -1267,16 +1277,46 @@ def main(argv: list[str] | None = None) -> int:
         labels = json.loads(args.labels or "[]")
     except json.JSONDecodeError:
         labels, args.full_ci_follows_graph = [FULL_LABEL], False  # unreadable labels: as if full-ci, never fewer jobs
-    changed = changed_paths(root, args.base, args.head) if args.event == "pull_request" else None
+    map_text = (ROOT / MAP).read_text(encoding="utf-8")
+    workspace_inputs, jobs = load_map(map_text)
     try:
         tree = git_tree.GitTree(root, args.head)
     except git_tree.Unreadable:
         tree = None
-    base_tree = git_tree.GitTree(root, args.base) if changed is not None else None
+    can_preload_base = (
+        args.event == "pull_request"
+        and bool(SHA.fullmatch(args.base or ""))
+        and set(args.base) != {"0"}
+    )
+    base_tree = git_tree.GitTree(root, args.base) if can_preload_base else None
     try:
-        result = route(tree, changed, event=args.event, labels=labels, workflow=args.workflow, base_tree=base_tree,
-                       base_ref=args.base_ref, full_ci_follows_graph=args.full_ci_follows_graph)
-        keys = result_keys(tree, args.workflow) if tree is not None else {}
+        # Overlap git diff + head/base ls-tree reads concurrently, then share one Graph between route() and result_keys().
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_changed = (
+                pool.submit(changed_paths, root, args.base, args.head)
+                if args.event == "pull_request" else None
+            )
+            f_head_entries = pool.submit(tree.entries) if tree is not None else None
+            f_base_entries = pool.submit(base_tree.entries) if base_tree is not None else None
+            changed = f_changed.result() if f_changed is not None else None
+            if f_head_entries is not None:
+                try:
+                    f_head_entries.result()
+                except git_tree.Unreadable:
+                    pass
+            if f_base_entries is not None:
+                try:
+                    f_base_entries.result()
+                except git_tree.Unreadable:
+                    pass
+        if changed is None and base_tree is not None:
+            base_tree.close()
+            base_tree = None
+        shared_graph = Graph(tree, workspace_inputs, jobs, base_tree) if tree is not None else None
+        result = route(tree, changed, event=args.event, labels=labels, map_text=map_text, workflow=args.workflow,
+                       base_tree=base_tree, base_ref=args.base_ref,
+                       full_ci_follows_graph=args.full_ci_follows_graph, graph=shared_graph)
+        keys = result_keys(tree, args.workflow, map_text=map_text, graph=shared_graph) if tree is not None else {}
     finally:
         for opened in (tree, base_tree):
             if opened is not None:

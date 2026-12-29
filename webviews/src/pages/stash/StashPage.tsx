@@ -11,6 +11,7 @@
 import {
   memo,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
   type MouseEvent,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { PageMenu, pageMenuKey, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
@@ -154,11 +156,29 @@ export function StashPage({ store, strings }: { store: StashStore; strings: Stri
   const measure = useCallback(
     (node: HTMLElement | null) => {
       const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && !sizes.current.has(kind) && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
+      if (node && kind && !sizes.current.has(kind) && !isPageHidden(node.ownerDocument) && node.offsetHeight > 0) {
+        sizes.current.set(kind, node.offsetHeight);
+      }
       virtualizer.measureElement(node);
     },
     [virtualizer],
   );
+  useLayoutEffect(() => {
+    if (!scroller) return;
+    const doc = scroller.ownerDocument;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      let updated = false;
+      for (const node of scroller.querySelectorAll<HTMLElement>("[data-size]")) {
+        const kind = node.dataset.size as SizeKind | undefined;
+        if (kind && !sizes.current.has(kind) && node.offsetHeight > 0) {
+          sizes.current.set(kind, node.offsetHeight);
+          updated = true;
+        }
+      }
+      if (updated) virtualizer.measure();
+    }, doc);
+  }, [scroller, virtualizer]);
 
   const showMenu = (key: string, x: number, y: number, returnFocus: HTMLElement | null, items: PageMenuItem[]) =>
     setMenu({ session: ++menuSession.current, x, y, items, returnFocus, key });

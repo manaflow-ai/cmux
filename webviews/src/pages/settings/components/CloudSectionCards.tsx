@@ -525,8 +525,16 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
 
   const machines = liveMachines ?? machinesQuery.data ?? EMPTY_LIST;
   const snapshots = snapshotsQuery.data ?? EMPTY_LIST;
-  const archives = useMemo(() => snapshots.filter((snap) => Boolean(snap.archive_of)), [snapshots]);
-  const machineSnapshots = useMemo(() => snapshots.filter((snap) => !snap.archive_of), [snapshots]);
+  const { archives, machineSnapshots } = useMemo(() => {
+    const nextArchives: CloudSnapshot[] = [];
+    const nextMachineSnapshots: CloudSnapshot[] = [];
+    for (let i = 0; i < snapshots.length; i += 1) {
+      const snap = snapshots[i]!;
+      if (snap.archive_of) nextArchives.push(snap);
+      else nextMachineSnapshots.push(snap);
+    }
+    return { archives: nextArchives, machineSnapshots: nextMachineSnapshots };
+  }, [snapshots]);
   const refreshAll = useCallback(() => {
     void machinesQuery.refetch();
     void snapshotsQuery.refetch();
@@ -589,7 +597,7 @@ function CloudBillingUsageCard({
       : null;
   const card = summary ? cardSummary(summary) : null;
   const planSub = hasPlan
-    ? [ends, card].filter(Boolean).join(" · ") || (billingPending ? null : "Active Cloud subscription")
+    ? (ends ? (card ? `${ends} · ${card}` : ends) : card) || (billingPending ? null : "Active Cloud subscription")
     : "No active Cloud plan · Choose a plan to run models and machines remotely";
 
   const pool = poolOf(plan ?? undefined);
@@ -736,6 +744,21 @@ function CloudMachinesCard({
     }
     return { all: machines.length, running, paused, issues };
   }, [machines]);
+
+  const snapsByMachine = useMemo(() => {
+    const map = new Map<string, CloudSnapshot[]>();
+    for (let i = 0; i < snapshots.length; i += 1) {
+      const snap = snapshots[i]!;
+      if (!snap.machine) continue;
+      let list = map.get(snap.machine);
+      if (!list) {
+        list = [];
+        map.set(snap.machine, list);
+      }
+      list.push(snap);
+    }
+    return map;
+  }, [snapshots]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -996,7 +1019,7 @@ function CloudMachinesCard({
                 const rate = finiteNumber(machine.hourly_rate_usd);
                 const rateText = meta.active && rate !== null && rate > 0 ? `${formatMoney(rate)}/hr` : null;
                 const sizeText = machineSizeLabel(machine);
-                const snapsForMachine = snapshots.filter((s) => s.machine === machine.id);
+                const snapsForMachine = snapsByMachine.get(machine.id) ?? EMPTY_LIST;
                 return (
                   <div
                     key={machine.id}
@@ -1018,7 +1041,9 @@ function CloudMachinesCard({
                     >
                       <div className="row-label">
                         <div className="row-title cloud-m-title">{machineTitle(machine)}</div>
-                        <div className="row-help">{[meta.label, sizeText].filter(Boolean).join(" · ")}</div>
+                        <div className="row-help">
+                          {meta.label ? (sizeText ? `${meta.label} · ${sizeText}` : meta.label) : sizeText}
+                        </div>
                       </div>
                       <div className="row-control">
                         {rateText && <span className="cloud-m-rate">{rateText}</span>}
@@ -1155,7 +1180,9 @@ function MachineDrawer({
       ? "Paused automatically when monthly spend reached your limit. Adjust on cmux.com/dashboard."
       : null);
 
-  const footerMeta = [machineUptime(machine), machine.origin?.label].filter(Boolean).join(" · ");
+  const uptimeText = machineUptime(machine);
+  const originLabel = machine.origin?.label;
+  const footerMeta = uptimeText ? (originLabel ? `${uptimeText} · ${originLabel}` : uptimeText) : (originLabel ?? "");
 
   return (
     <div className="cloud-m-drawer">

@@ -70,14 +70,19 @@ pub fn scan_zed(layout: &Layout) -> Option<SourceScan> {
             }
         }
     }
-    let entries =
-        order.into_iter().map(|path| Observation { last_used_ms: newest[&path], path }).collect();
+    let entries = order
+        .into_iter()
+        .filter_map(|path| {
+            let last_used_ms = newest.remove(&path)?;
+            Some(Observation { last_used_ms, path })
+        })
+        .collect();
     Some(SourceScan { source: "zed", entries })
 }
 
 fn is_file_name(root: &str) -> bool {
     let name = root.rsplit(['/', '\\']).next().unwrap_or(root);
     name.rsplit_once('.').is_some_and(|(stem, extension)| {
-        !stem.is_empty() && FILE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        !stem.is_empty() && FILE_EXTENSIONS.iter().any(|ext| extension.eq_ignore_ascii_case(ext))
     })
 }

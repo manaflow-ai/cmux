@@ -8,6 +8,7 @@ import { prepareAnnotationAttachments } from "./annotationAttachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type {
   AnnotationLabels,
   AnnotationOverlayStore,
@@ -120,17 +121,44 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
         live = false;
       };
     }
+    let bound = false;
+    let triggered = false;
+    let stopVisibility: (() => void) | undefined;
+    const unbindSelection = () => {
+      if (!bound) return;
+      doc.removeEventListener("selectionchange", onSelectionChange);
+      bound = false;
+    };
     const onSelectionChange = () => {
+      if (triggered || !live) return;
       const sel = doc.getSelection?.();
       if (sel && !sel.isCollapsed) {
-        doc.removeEventListener("selectionchange", onSelectionChange);
+        triggered = true;
+        unbindSelection();
+        stopVisibility?.();
+        stopVisibility = undefined;
         loadNow();
       }
     };
-    doc.addEventListener("selectionchange", onSelectionChange);
+    const syncVisibility = () => {
+      if (triggered || !live) return;
+      if (isPageHidden(doc)) {
+        unbindSelection();
+        return;
+      }
+      if (!bound) {
+        doc.addEventListener("selectionchange", onSelectionChange);
+        bound = true;
+      }
+      onSelectionChange();
+    };
+    stopVisibility = onPageVisibilityChange(syncVisibility, doc);
+    syncVisibility();
     return () => {
       live = false;
-      doc.removeEventListener("selectionchange", onSelectionChange);
+      stopVisibility?.();
+      stopVisibility = undefined;
+      unbindSelection();
     };
   }, [overlayMod, sessionId, needsOverlay, doc]);
   if (!overlayMod) return null;
@@ -158,6 +186,14 @@ async function sendAnnotation(session: string, annotation: ResponseAnnotation, c
   annotationComposer(session)?.send([one], () => removeAnnotation(session, latest.id));
 }
 
+const ATTACHMENT_REFUSAL_WHY: Record<AttachmentRefusal, StringKey> = {
+  limit: "annotation.fileLimit",
+  duplicate: "annotation.fileDuplicate",
+  gone: "annotation.fileGone",
+  size: ATTACHMENT_LABELS.tooLarge,
+  unsupported: ATTACHMENT_LABELS.unsupported,
+};
+
 // Outside the component: the React Compiler skips a component holding a try with no catch.
 async function readAnnotationFiles(
   session: string,
@@ -184,18 +220,17 @@ async function readAnnotationFiles(
     const { added, refused, reasons, saved } = addAnnotationAttachments(session, id, attachments);
     // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
     // file was read, a file too large for the draft's cap, a kind a comment does not keep.
-    const why: Record<AttachmentRefusal, StringKey> = {
-      limit: "annotation.fileLimit",
-      duplicate: "annotation.fileDuplicate",
-      gone: "annotation.fileGone",
-      size: ATTACHMENT_LABELS.tooLarge,
-      unsupported: ATTACHMENT_LABELS.unsupported,
-    };
-    const notes = [
-      ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
-      ...intakeNotes,
-      ...refused.map((name, index) => t(why[reasons[index] ?? "size"], { name, count: MAX_ANNOTATION_ATTACHMENTS })),
-    ];
+    const notes: string[] = [];
+    for (let i = 0; i < errors.length; i += 1) {
+      const error = errors[i]!;
+      notes.push(t(ATTACHMENT_LABELS[error.reason], { name: error.name }));
+    }
+    for (let i = 0; i < intakeNotes.length; i += 1) notes.push(intakeNotes[i]!);
+    for (let i = 0; i < refused.length; i += 1) {
+      notes.push(
+        t(ATTACHMENT_REFUSAL_WHY[reasons[i] ?? "size"], { name: refused[i]!, count: MAX_ANNOTATION_ATTACHMENTS }),
+      );
+    }
     // Past what storage holds the files stay for this page only: said as they are added, not after a reload.
     if (added && !saved) notes.push(t("annotation.fileNotSaved"));
     return notes.length ? notes.join(" · ") : undefined;

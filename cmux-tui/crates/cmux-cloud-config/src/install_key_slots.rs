@@ -68,7 +68,7 @@ pub fn slots(account: &str, accounts: &[String]) -> Slots {
     Slots {
         slots: generations.iter().map(|g| name(account, *g)).collect(),
         current: newest.map(|g| name(account, g)),
-        next: name(account, newest.unwrap_or(0) + 1),
+        next: name(account, newest.unwrap_or(0).saturating_add(1)),
     }
 }
 
@@ -81,7 +81,7 @@ pub fn replacement(account: &str, deletes: &[Delete]) -> Option<String> {
         .filter(|delete| delete.status != STATUS_SUCCESS && delete.status != STATUS_NOT_FOUND)
         .filter_map(|delete| generation(account, &delete.account))
         .max()
-        .map(|top| name(account, top + 1))
+        .map(|top| name(account, top.saturating_add(1)))
 }
 
 #[cfg(test)]
