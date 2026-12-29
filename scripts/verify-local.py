@@ -218,6 +218,39 @@ _PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
 _PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
 _PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
+_PRISM_VERIFY_AC_SCOPED_SCHEMA = "cmux-verify-local/v4-scoped"
+
+# Verified self-contained static checks whose execution reads ONLY the listed
+# checkout-relative files (never git history or external state). Keying these
+# on their exact scoped inputs instead of the full repo root tree lets edits,
+# commits, and rebases touching unrelated files hit prismd L1 AC in ~1ms.
+_PRISM_SCOPED_EXPLICIT_INPUTS = {
+    "project-tests": (
+        "tests/test_normalize_pbxproj.py",
+        "scripts/normalize-pbxproj.py",
+        "scripts/check-pbxproj-group-membership.py",
+    ),
+    "project": (
+        "scripts/check-pbxproj.sh",
+        "scripts/normalize-pbxproj.py",
+        "scripts/check-pbxproj-group-membership.py",
+        "cmux.xcodeproj/project.pbxproj",
+        ".xcode-version",
+    ),
+    "launch-policy": (
+        "scripts/generate-claude-launch-environment-policy.py",
+        "scripts/claude-launch-environment-policy.json",
+        "agent-chat/adapters/claude-environment-policy.generated.ts",
+    ),
+    "test-wiring": (
+        "tests/test_ci_pbxproj_test_wiring.sh",
+        "scripts/lint-pbxproj-test-wiring.sh",
+    ),
+    "cloud-handlers-tests": (
+        "tests/test_check_cloud_action_handlers.py",
+        "scripts/cmux-next/check-cloud-action-handlers.py",
+    ),
+}
 _PRISM_VERIFY_AC_TTL_S = 604800
 _PRISM_VERIFY_AC_CONNECT_TIMEOUT_S = 0.5
 _PRISM_VERIFY_AC_TIMEOUT_S = 2.0
@@ -582,6 +615,113 @@ def _prism_https_ac_put(https_cfg, digest_hex, payload, *, timeout_s=None):
         return False
 
 
+def _prism_disk_state(repo, rel):
+    p = repo / rel
+    if p.is_symlink():
+        try:
+            return f"symlink:{os.readlink(p)}"
+        except OSError:
+            return None
+    if p.is_file():
+        try:
+            return f"file:{receipt.digest(p.read_bytes())}"
+        except OSError:
+            return None
+    if not p.exists():
+        return "deleted"
+    return None
+
+
+def _prism_scoped_input_digest(repo, name, script_rel, dirty_paths):
+    """Return a deterministic SHA-256 over a verified check's exact scoped inputs, or None to fall back to repo tree."""
+    explicit = _PRISM_SCOPED_EXPLICIT_INPUTS.get(name)
+    if explicit is not None:
+        records = []
+        for rel in sorted(set(explicit) | ({script_rel} if script_rel else set())):
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            records.append([rel, st])
+        return hashlib.sha256(
+            json.dumps({"kind": "explicit", "files": records}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    if name == "package-groups":
+        files = []
+        for rel in sorted({script_rel, "cmux.xcworkspace/contents.xcworkspacedata"}):
+            if not rel:
+                continue
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            files.append([rel, st])
+        groups = {}
+        packages_dir = repo / "Packages"
+        for grp in ("Shared", "iOS", "macOS"):
+            grp_dir = packages_dir / grp
+            if not grp_dir.is_dir():
+                groups[grp] = []
+                continue
+            try:
+                pkgs = sorted(
+                    (
+                        entry.name
+                        for entry in os.scandir(grp_dir)
+                        if (grp_dir / entry.name / "Package.swift").exists()
+                    ),
+                    key=str.lower,
+                )
+            except OSError:
+                return None
+            groups[grp] = pkgs
+        return hashlib.sha256(
+            json.dumps({"kind": "package-groups", "files": files, "groups": groups}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    if name == "xcstrings":
+        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
+        if script_st is None:
+            return None
+        try:
+            raw = subprocess.run(
+                ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", "*.xcstrings"],
+                capture_output=True,
+                timeout=10,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        tracked = []
+        for rec in raw.split(b"\0"):
+            if not rec:
+                continue
+            tab = rec.find(b"\t")
+            if tab <= 0:
+                return None
+            meta = rec[:tab].decode("utf-8", errors="replace").split()
+            if len(meta) < 3:
+                return None
+            rel = os.fsdecode(rec[tab + 1:])
+            tracked.append([rel, meta[0], meta[1]])
+        tracked.sort()
+        dirty_catalogs = []
+        for rel in dirty_paths:
+            if fnmatch.fnmatch(rel, "*.xcstrings"):
+                st = _prism_disk_state(repo, rel)
+                if st is None:
+                    return None
+                dirty_catalogs.append([rel, st])
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "xcstrings", "script": [script_rel, script_st], "tracked": tracked, "dirty": dirty_catalogs},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    return None
+
+
 def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=None):
     """Compute a deterministic content-addressed SHA-256 key for a static verify-local check."""
     _ = root_commit
@@ -598,6 +738,18 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
         script_sha = receipt.digest(script_path.read_bytes())
     except OSError:
         return None
+
+    scoped_digest = _prism_scoped_input_digest(repo, name, script_rel, dirty_paths)
+    if scoped_digest is not None:
+        key_doc = {
+            "schema": _PRISM_VERIFY_AC_SCOPED_SCHEMA,
+            "id": name,
+            "argv": list(argv),
+            "script_sha256": script_sha,
+            "scoped_inputs_sha256": scoped_digest,
+        }
+        encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     relevant_dirty = []
     for rel in dirty_paths:
@@ -1214,7 +1366,14 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         and "affected_input_drift_observed" not in qualifications
     )
     if can_cache_verdicts and prism_active and prism_pending_writes:
+        after_dirty = _prism_dirty_paths(repo)
+        items_by_id = {it[0]: it for it in items}
         for cache_key, ex in prism_pending_writes:
+            it_check = items_by_id.get(ex["id"])
+            if it_check is not None:
+                after_key = _prism_verify_cache_key(repo, it_check, result["source"]["after"], dirty_paths=after_dirty)
+                if after_key != cache_key:
+                    continue
             verdict_payload = {
                 "schema": _PRISM_VERIFY_AC_SCHEMA,
                 "id": ex["id"],

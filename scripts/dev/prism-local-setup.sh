@@ -48,7 +48,7 @@ Commands (default: install):
   status                    Print live prismd /health and /v1/stats JSON over AF_UNIX
   bench                     Run fast non-destructive local Prism telemetry & latency check
   gc                        Trigger immediate bounded POST /v1/gc over prismd AF_UNIX socket
-  ac-run                    Run a clean-tree local check with prismd L1 Action Cache (--scope S [--repo R] -- CMD...)
+  ac-run                    Run a local check with prismd L1 Action Cache (--scope S [--input-path P]... [--repo R] -- CMD...)
   install-hooks             Install opt-in non-blocking post-merge & post-checkout Prism warm hooks into .git/hooks
   uninstall-hooks           Remove managed Prism warm blocks from .git/hooks (preserves other hook content)
   env                       Print Rule #0 Yield-If-Set shell export snippet
