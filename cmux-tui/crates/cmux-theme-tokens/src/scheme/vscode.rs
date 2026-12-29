@@ -45,9 +45,12 @@
 //! one is composited over the background (the editor draws it so). An
 //! `include` of another theme file is not followed.
 
-use super::{Scheme, SchemeError, error, hex6, json_string, line_of, line_of_key, quantized};
+use std::borrow::Cow;
+
+use super::{Scheme, SchemeError, error, line_of, line_of_key, push_json_string, quantized};
 use crate::Rgb;
 use crate::image_palette::{chroma, hsl, hue_distance};
+use crate::rgb::{parse_hex_u32, push_hex6_lower};
 use crate::spec::json;
 
 /// VS Code's `colors` keys for ANSI 0...15.
@@ -99,41 +102,58 @@ const EDITOR_HUED_KEYS: [&str; 7] = [
 
 /// `text` with JSONC's comments and trailing commas blanked to spaces, so
 /// plain JSON reads it and every byte offset (and line) stays where it was.
-pub(super) fn strip_jsonc(text: &str) -> String {
+/// Borrows `text` with zero allocation when no comments or trailing commas exist.
+pub(super) fn strip_jsonc(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
-    let mut out = bytes.to_vec();
-    let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
-        for byte in out.iter_mut().take(to).skip(from) {
-            if *byte != b'\n' && *byte != b'\r' {
-                *byte = b' ';
+    let mut out: Option<Vec<u8>> = None;
+    let blank = |out: &mut Option<Vec<u8>>, from: usize, to: usize| {
+        let buf = out.get_or_insert_with(|| bytes.to_vec());
+        if let Some(slice) = buf.get_mut(from..to) {
+            for byte in slice {
+                if *byte != b'\n' && *byte != b'\r' {
+                    *byte = b' ';
+                }
             }
         }
     };
-    let mut i = 0;
+    let mut i = 0usize;
     let mut in_string = false;
     // The last `,` outside a string with only blanks and comments since.
     let mut pending_comma: Option<usize> = None;
     while let Some(&b) = bytes.get(i) {
         if in_string {
-            match b {
-                b'\\' => i += 1,
-                b'"' => in_string = false,
-                _ => {}
+            let rest = bytes.get(i..).unwrap_or_default();
+            match rest.iter().position(|&c| c == b'"' || c == b'\\') {
+                Some(rel) => {
+                    let hit = i.saturating_add(rel);
+                    if rest.get(rel) == Some(&b'\\') {
+                        i = hit.saturating_add(2);
+                    } else {
+                        in_string = false;
+                        i = hit.saturating_add(1);
+                    }
+                }
+                None => break,
             }
-            i += 1;
             continue;
         }
-        match (b, bytes.get(i + 1).copied()) {
+        match (b, bytes.get(i.saturating_add(1)).copied()) {
             (b'/', Some(b'/')) => {
                 let rest = bytes.get(i..).unwrap_or_default();
-                let end = rest.iter().position(|&c| c == b'\n').map_or(bytes.len(), |n| i + n);
+                let end = rest
+                    .iter()
+                    .position(|&c| c == b'\n')
+                    .map_or(bytes.len(), |n| i.saturating_add(n));
                 blank(&mut out, i, end);
                 i = end;
                 continue;
             }
             (b'/', Some(b'*')) => {
-                let rest = text.get(i + 2..).unwrap_or_default();
-                let end = rest.find("*/").map_or(bytes.len(), |n| i + 2 + n + 2);
+                let after_open = i.saturating_add(2);
+                let rest = text.get(after_open..).unwrap_or_default();
+                let end = rest
+                    .find("*/")
+                    .map_or(bytes.len(), |n| after_open.saturating_add(n).saturating_add(2));
                 blank(&mut out, i, end);
                 i = end;
                 continue;
@@ -144,17 +164,35 @@ pub(super) fn strip_jsonc(text: &str) -> String {
             }
             (b',', _) => pending_comma = Some(i),
             (b'}' | b']', _) => {
-                if let Some(byte) = pending_comma.take().and_then(|at| out.get_mut(at)) {
-                    *byte = b' ';
+                if let Some(at) = pending_comma.take() {
+                    let buf = out.get_or_insert_with(|| bytes.to_vec());
+                    if let Some(byte) = buf.get_mut(at) {
+                        *byte = b' ';
+                    }
                 }
             }
             (c, _) if c.is_ascii_whitespace() => {}
             _ => pending_comma = None,
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
-    // Only ASCII bytes were replaced, each by an ASCII space: still UTF-8.
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+    match out {
+        None => Cow::Borrowed(text),
+        // Only ASCII bytes were replaced, each by an ASCII space: still UTF-8.
+        Some(buf) => Cow::Owned(String::from_utf8(buf).unwrap_or_else(|_| text.to_owned())),
+    }
+}
+
+pub(super) fn doc_looks_like_vscode(doc: &json::Value) -> bool {
+    // VS Code's color keys are all `area.name` (`editor.background`);
+    // a cmux theme file's `colors` object has plain keys.
+    matches!(doc.get("colors"), Some(json::Value::Object(entries))
+        if entries.iter().any(|(key, _)| key.contains('.')))
+        || doc.get("tokenColors").is_some()
+        || doc
+            .get("$schema")
+            .and_then(json::Value::as_str)
+            .is_some_and(|s| s.contains("vscode://schemas/color-theme"))
 }
 
 /// Whether `text` (JSON or JSONC) is a VS Code color theme: a top-level
@@ -162,17 +200,7 @@ pub(super) fn strip_jsonc(text: &str) -> String {
 /// theme `$schema`.
 pub(super) fn looks_like_vscode(text: &str) -> bool {
     match json::parse(&strip_jsonc(text)) {
-        Ok(doc) => {
-            // VS Code's color keys are all `area.name` (`editor.background`);
-            // a cmux theme file's `colors` object has plain keys.
-            matches!(doc.get("colors"), Some(json::Value::Object(entries))
-                if entries.iter().any(|(key, _)| key.contains('.')))
-                || doc.get("tokenColors").is_some()
-                || doc
-                    .get("$schema")
-                    .and_then(json::Value::as_str)
-                    .is_some_and(|s| s.contains("vscode://schemas/color-theme"))
-        }
+        Ok(doc) => doc_looks_like_vscode(&doc),
         // A file that does not parse: name it VS Code when it says so, so
         // the error comes from the reader the file was meant for.
         Err(_) => text.contains("\"tokenColors\"") || text.contains("\"editor.background\""),
@@ -182,13 +210,14 @@ pub(super) fn looks_like_vscode(text: &str) -> bool {
 /// A VS Code color, composited over `base` when translucent.
 fn vscode_color(value: &str, base: Rgb) -> Option<Rgb> {
     let hex = value.trim().strip_prefix('#')?;
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let n = u32::from_str_radix(hex, 16).ok()?;
-    let nibble = |shift: u32| f64::from(((n >> shift) & 0xf) * 17) / 255.0;
+    let bytes = hex.as_bytes();
+    let n = parse_hex_u32(bytes)?;
+    let nibble = |shift: u32| {
+        let d = (n >> shift) & 0xf;
+        f64::from((d << 4) | d) / 255.0
+    };
     let byte = |shift: u32| f64::from((n >> shift) & 0xff) / 255.0;
-    let color = match hex.len() {
+    let color = match bytes.len() {
         3 => Rgb::new(nibble(8), nibble(4), nibble(0), 1.0),
         4 => Rgb::new(nibble(12), nibble(8), nibble(4), nibble(0)),
         6 => Rgb::new(byte(16), byte(8), byte(0), 1.0),
@@ -198,25 +227,93 @@ fn vscode_color(value: &str, base: Rgb) -> Option<Rgb> {
     Some(quantized(color.composited(base)))
 }
 
+#[inline]
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+#[inline]
+fn starts_with_ascii_icase(haystack: &str, prefix: &[u8]) -> bool {
+    haystack.as_bytes().get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
 /// Whether the theme is light: its `type` (`light`, `hcLight`, `hc-light`,
 /// `vs`), else its background's luminance, else dark.
 fn is_light(doc: &json::Value, background: Option<Rgb>) -> bool {
-    match doc.get("type").and_then(json::Value::as_str).map(str::to_ascii_lowercase) {
-        Some(kind) if kind.contains("light") || kind == "vs" => true,
-        Some(kind) if kind.contains("dark") || kind.starts_with("hc") || kind == "vs-dark" => false,
+    match doc.get("type").and_then(json::Value::as_str) {
+        Some(kind) if contains_ascii_icase(kind, b"light") || kind.eq_ignore_ascii_case("vs") => {
+            true
+        }
+        Some(kind)
+            if contains_ascii_icase(kind, b"dark")
+                || starts_with_ascii_icase(kind, b"hc")
+                || kind.eq_ignore_ascii_case("vs-dark") =>
+        {
+            false
+        }
         _ => background.is_some_and(|bg| bg.relative_luminance() > 0.4),
     }
 }
 
-/// The scopes of one `tokenColors` entry.
-fn scopes(entry: &json::Value) -> Vec<String> {
+/// Zero-alloc check for whether a `tokenColors` entry covers the `comment` scope.
+fn has_comment_scope(entry: &json::Value) -> bool {
+    let is_comment = |s: &str| {
+        let t = s.trim();
+        t == "comment" || t.starts_with("comment.")
+    };
     match entry.get("scope") {
-        Some(json::Value::String(s)) => s.split(',').map(|s| s.trim().to_owned()).collect(),
+        Some(json::Value::String(s)) => s.split(',').any(is_comment),
         Some(json::Value::Array(items)) => {
-            items.iter().filter_map(json::Value::as_str).map(|s| s.trim().to_owned()).collect()
+            items.iter().filter_map(json::Value::as_str).any(is_comment)
         }
-        _ => Vec::new(),
+        _ => false,
     }
+}
+
+#[inline]
+fn known_color_index(key: &str) -> Option<usize> {
+    Some(match key {
+        "terminal.background" => 0,
+        "editor.background" => 1,
+        "terminal.foreground" => 2,
+        "editor.foreground" => 3,
+        "foreground" => 4,
+        "terminalCursor.foreground" => 5,
+        "editorCursor.foreground" => 6,
+        "terminalCursor.background" => 7,
+        "editorCursor.background" => 8,
+        "terminal.selectionBackground" => 9,
+        "editor.selectionBackground" => 10,
+        "terminal.selectionForeground" => 11,
+        "editor.selectionForeground" => 12,
+        "focusBorder" => 13,
+        "activityBarBadge.background" => 14,
+        "button.background" => 15,
+        "terminal.ansiBlack" => 16,
+        "terminal.ansiRed" => 17,
+        "terminal.ansiGreen" => 18,
+        "terminal.ansiYellow" => 19,
+        "terminal.ansiBlue" => 20,
+        "terminal.ansiMagenta" => 21,
+        "terminal.ansiCyan" => 22,
+        "terminal.ansiWhite" => 23,
+        "terminal.ansiBrightBlack" => 24,
+        "terminal.ansiBrightRed" => 25,
+        "terminal.ansiBrightGreen" => 26,
+        "terminal.ansiBrightYellow" => 27,
+        "terminal.ansiBrightBlue" => 28,
+        "terminal.ansiBrightMagenta" => 29,
+        "terminal.ansiBrightCyan" => 30,
+        "terminal.ansiBrightWhite" => 31,
+        "editorError.foreground" => 32,
+        "editorWarning.foreground" => 33,
+        "editorInfo.foreground" => 34,
+        "gitDecoration.addedResourceForeground" => 35,
+        "gitDecoration.modifiedResourceForeground" => 36,
+        "gitDecoration.deletedResourceForeground" => 37,
+        "textLink.foreground" => 38,
+        _ => return None,
+    })
 }
 
 pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError> {
@@ -228,19 +325,38 @@ pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError
             .unwrap_or(0);
         error(file, line_of(text, at), message)
     })?;
+    parse_vscode_doc(&doc, text, file)
+}
+
+pub(super) fn parse_vscode_doc(
+    doc: &json::Value,
+    text: &str,
+    file: &str,
+) -> Result<Scheme, SchemeError> {
     if !matches!(doc, json::Value::Object(_)) {
         return Err(error(file, 1, "not a JSON object"));
     }
-    let colors = match doc.get("colors") {
-        None | Some(json::Value::Null) => None,
-        Some(object @ json::Value::Object(_)) => Some(object),
+    let mut color_slots: [Option<&json::Value>; 39] = [None; 39];
+    let has_colors = match doc.get("colors") {
+        None | Some(json::Value::Null) => false,
+        Some(json::Value::Object(entries)) => {
+            for (k, v) in entries {
+                if let Some(idx) = known_color_index(k.as_str())
+                    && let Some(slot) = color_slots.get_mut(idx)
+                    && slot.is_none()
+                {
+                    *slot = Some(v);
+                }
+            }
+            true
+        }
         Some(_) => return Err(error(file, line_of_key(text, "colors"), "colors is not an object")),
     };
     let token_colors: &[json::Value] = match doc.get("tokenColors") {
         Some(json::Value::Array(items)) => items,
         _ => &[],
     };
-    if colors.is_none() && token_colors.is_empty() {
+    if !has_colors && token_colors.is_empty() {
         return Err(error(file, 1, "no colors object or tokenColors array"));
     }
     // The global (scope-less) tokenColors entry, as TextMate themes carry
@@ -254,7 +370,8 @@ pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError
     // `colors[key]`, composited over `base`; a value that is not a color
     // is an error naming its line, an empty or null one is absent.
     let color = |key: &str, base: Rgb| -> Result<Option<Rgb>, SchemeError> {
-        match colors.and_then(|c| c.get(key)) {
+        let raw = known_color_index(key).and_then(|idx| color_slots.get(idx).copied().flatten());
+        match raw {
             None | Some(json::Value::Null) => Ok(None),
             Some(json::Value::String(s)) if s.trim().is_empty() => Ok(None),
             Some(json::Value::String(s)) => vscode_color(s, base).map(Some).ok_or_else(|| {
@@ -276,7 +393,7 @@ pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError
     // The background first (everything translucent composites over it).
     let declared_bg =
         first(&["terminal.background", "editor.background"], Some("background"), Rgb::BLACK)?;
-    let light = is_light(&doc, declared_bg);
+    let light = is_light(doc, declared_bg);
     let defaults = if light { DEFAULT_LIGHT } else { DEFAULT_DARK };
     let background = declared_bg.unwrap_or(if light { Rgb::WHITE } else { Rgb::hex(0x1e1e1e) });
     let foreground = first(
@@ -305,38 +422,66 @@ pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError
         background,
     )?;
 
-    let mut declared: [Option<Rgb>; 16] = [None; 16];
-    for (slot, key) in declared.iter_mut().zip(ANSI_KEYS) {
+    let mut palette: [Option<Rgb>; 16] = [None; 16];
+    for (slot, key) in palette.iter_mut().zip(ANSI_KEYS) {
         *slot = color(key, background)?;
     }
 
-    // The theme's own hued colors: syntax first, then the editor's.
-    let mut hued: Vec<Rgb> = token_colors
-        .iter()
-        .filter_map(|entry| entry.get("settings")?.get("foreground")?.as_str())
-        .filter_map(|s| vscode_color(s, background))
-        .collect();
-    for key in EDITOR_HUED_KEYS {
-        if let Ok(Some(c)) = color(key, background) {
-            hued.push(c);
+    // Lazily precompute hued (Rgb, hue, chroma) only if any ANSI 1..=6 normal slot needs derivation.
+    let needs_hue_derivation = HUES.iter().any(|&(slot, _)| {
+        palette.get(slot).copied().flatten().is_none()
+            && palette.get(slot.saturating_add(8)).copied().flatten().is_none()
+    });
+    let hued: Vec<(Rgb, f64, f64)> = if needs_hue_derivation {
+        let mut out = Vec::with_capacity(token_colors.len().saturating_add(EDITOR_HUED_KEYS.len()));
+        for entry in token_colors {
+            if let Some(fg_str) = entry
+                .get("settings")
+                .and_then(|s| s.get("foreground"))
+                .and_then(json::Value::as_str)
+                && let Some(c) = vscode_color(fg_str, background)
+            {
+                let ch = chroma(c);
+                if ch >= 0.15 {
+                    out.push((c, hsl(c).0, ch));
+                }
+            }
         }
-    }
-    let nearest = |target: f64| -> Option<Rgb> {
-        hued.iter()
-            .copied()
-            .filter(|c| chroma(*c) >= 0.15 && hue_distance(hsl(*c).0, target) <= 30.0)
-            .min_by(|a, b| {
-                let score = |c: Rgb| hue_distance(hsl(c).0, target) - 40.0 * chroma(c);
-                score(*a).total_cmp(&score(*b))
-            })
+        for key in EDITOR_HUED_KEYS {
+            if let Ok(Some(c)) = color(key, background) {
+                let ch = chroma(c);
+                if ch >= 0.15 {
+                    out.push((c, hsl(c).0, ch));
+                }
+            }
+        }
+        out
+    } else {
+        Vec::new()
     };
-    let comment = token_colors
-        .iter()
-        .find(|entry| scopes(entry).iter().any(|s| s == "comment" || s.starts_with("comment.")))
-        .and_then(|entry| entry.get("settings")?.get("foreground")?.as_str())
-        .and_then(|s| vscode_color(s, background));
+    let nearest = |target: f64| -> Option<Rgb> {
+        let mut best: Option<(f64, Rgb)> = None;
+        for &(c, h, ch) in &hued {
+            let hd = hue_distance(h, target);
+            if hd <= 30.0 {
+                let score = hd - 40.0 * ch;
+                if best.is_none_or(|(best_score, _)| score < best_score) {
+                    best = Some((score, c));
+                }
+            }
+        }
+        best.map(|(_, c)| c)
+    };
+    let comment = if palette.get(8).copied().flatten().is_none() {
+        token_colors
+            .iter()
+            .find(|entry| has_comment_scope(entry))
+            .and_then(|entry| entry.get("settings")?.get("foreground")?.as_str())
+            .and_then(|s| vscode_color(s, background))
+    } else {
+        None
+    };
 
-    let mut palette = declared;
     {
         // ANSI 0...7 and their brights 8...15: slot `n`'s bright is `brights[n]`.
         let (normals, brights) = palette.split_at_mut(8);
@@ -359,10 +504,18 @@ pub(super) fn parse_vscode(text: &str, file: &str) -> Result<Scheme, SchemeError
     } else {
         (mix(background, foreground, 0.15), foreground, mix(foreground, Rgb::WHITE, 0.5))
     };
-    palette[0] = palette[0].or(Some(black));
-    palette[7] = palette[7].or(Some(white));
-    palette[15] = palette[15].or(Some(bright_white));
-    palette[8] = palette[8].or(comment).or_else(|| Some(mix(background, foreground, 0.45)));
+    if let Some(slot) = palette.get_mut(0) {
+        *slot = slot.or(Some(black));
+    }
+    if let Some(slot) = palette.get_mut(7) {
+        *slot = slot.or(Some(white));
+    }
+    if let Some(slot) = palette.get_mut(15) {
+        *slot = slot.or(Some(bright_white));
+    }
+    if let Some(slot) = palette.get_mut(8) {
+        *slot = slot.or(comment).or_else(|| Some(mix(background, foreground, 0.45)));
+    }
 
     let palette = palette.map(|c| c.unwrap_or(Rgb::BLACK));
     let text_field = |key: &str| {
@@ -392,11 +545,24 @@ impl Scheme {
     /// no syntax rules (`tokenColors` empty).
     pub(super) fn to_vscode(&self) -> String {
         let light = self.background.relative_luminance() > self.foreground.relative_luminance();
-        let mut fields: Vec<(String, Rgb)> = Vec::new();
+        let mut out = String::with_capacity(1024);
+        out.push_str("{\n    \"$schema\": \"vscode://schemas/color-theme\",\n    \"name\": ");
+        push_json_string(&mut out, self.name.as_deref().unwrap_or("Untitled"));
+        out.push_str(",\n    \"type\": \"");
+        out.push_str(if light { "light" } else { "dark" });
+        out.push_str("\",\n    \"colors\": {\n");
+        let mut first = true;
         let mut put = |key: &str, color: Option<Rgb>| {
-            if let Some(color) = color {
-                fields.push((key.to_owned(), color));
+            let Some(color) = color else { return };
+            if !first {
+                out.push_str(",\n");
             }
+            first = false;
+            out.push_str("        \"");
+            out.push_str(key);
+            out.push_str("\": \"#");
+            push_hex6_lower(&mut out, color.to_hex());
+            out.push('"');
         };
         put("editor.background", Some(self.background));
         put("editor.foreground", Some(self.foreground));
@@ -407,18 +573,10 @@ impl Scheme {
         put("terminal.selectionBackground", self.selection_background);
         put("terminal.selectionForeground", self.selection_foreground);
         put("focusBorder", self.accent);
-        for (key, color) in ANSI_KEYS.iter().zip(self.palette) {
+        for (&key, &color) in ANSI_KEYS.iter().zip(&self.palette) {
             put(key, Some(color));
         }
-        let body: Vec<String> = fields
-            .iter()
-            .map(|(key, color)| format!("        \"{key}\": \"#{}\"", hex6(*color)))
-            .collect();
-        format!(
-            "{{\n    \"$schema\": \"vscode://schemas/color-theme\",\n    \"name\": {},\n    \"type\": \"{}\",\n    \"colors\": {{\n{}\n    }},\n    \"tokenColors\": []\n}}\n",
-            json_string(self.name.as_deref().unwrap_or("Untitled")),
-            if light { "light" } else { "dark" },
-            body.join(",\n"),
-        )
+        out.push_str("\n    },\n    \"tokenColors\": []\n}\n");
+        out
     }
 }

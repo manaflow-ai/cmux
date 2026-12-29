@@ -12,15 +12,23 @@ import { Marked } from "marked";
 import { copyTextResult } from "./conversation/clipboard";
 import { safeHref } from "./replyHref";
 
-const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ESCAPES[c]!);
+const HTML_ESCAPES = new Map<string, string>([
+  ["&", "&amp;"],
+  ["<", "&lt;"],
+  [">", "&gt;"],
+  ['"', "&quot;"],
+]);
+const ESCAPE_HTML_RE = /[&<>"]/g;
+const MAILTO_RE = /^mailto:[^\s]+$/i;
+const escapeHtml = (text: string) => text.replace(ESCAPE_HTML_RE, (c) => HTML_ESCAPES.get(c)!);
 
 /// A link target the copy may carry into another app: a web link (`safeHref`) or a mail address.
 /// Anything else (`javascript:`, `file:`, `data:`, a relative path) copies as the link's words.
 export function copyHref(href: string): string | undefined {
   const web = safeHref(href);
   if (web) return web;
-  return /^mailto:[^\s]+$/i.test(href.trim()) ? href.trim() : undefined;
+  const trimmed = href.trim();
+  return MAILTO_RE.test(trimmed) ? trimmed : undefined;
 }
 
 // A reply's raw HTML is shown as text in the transcript, so it copies as text too, never as markup
@@ -77,6 +85,10 @@ const LINE_START_RE = /^/gm;
 const EMPTY_QUOTE_LINE_RE = /^> $/gm;
 const ALL_NL_RE = /\n/g;
 const PIPE_RE = /\|/g;
+const TRIM_WRAP_RE = /^(\s*)([\s\S]*?)(\s*)$/;
+const PRE_WRAP_STYLE_RE = /^white-space:\s*pre-wrap;?$/;
+const FONT_WEIGHT_RE = /font-weight\s*:\s*(\w+)/i;
+const FONT_ITALIC_RE = /font-style\s*:\s*italic/i;
 
 const escapeText = (text: string) => text.replace(ESCAPE_MD_RE, "\\$&");
 
@@ -98,23 +110,27 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
     const tag = element.tagName;
     if (SKIP.test(tag)) return "";
     if (tag === "BR") return "\n";
-    const inner = () => [...element.childNodes].map(inline).join("");
+    const inner = () => {
+      let out = "";
+      for (let child = element.firstChild; child !== null; child = child.nextSibling) out += inline(child);
+      return out;
+    };
     const wrap = (mark: string) => {
       const body = inner();
       // Markdown marks hug their words: `** a **` is not bold.
-      const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(body)!;
+      const match = TRIM_WRAP_RE.exec(body)!;
       return match[2] ? `${match[1]}${mark}${match[2]}${mark}${match[3]}` : body;
     };
     const style = element.getAttribute("style") ?? "";
-    if (tag === "SPAN" && !element.firstElementChild && /^white-space:\s*pre-wrap;?$/.test(style))
+    if (style && tag === "SPAN" && !element.firstElementChild && PRE_WRAP_STYLE_RE.test(style))
       return text(element.textContent ?? "");
     // Google Docs wraps a whole copy in <b style="font-weight:normal"> and marks bold and italics
     // on spans' styles.
-    const weight = /font-weight\s*:\s*(\w+)/i.exec(style)?.[1];
+    const weight = style ? FONT_WEIGHT_RE.exec(style)?.[1] : undefined;
     const heavy = weight === "bold" || (weight !== undefined && Number(weight) >= 600);
     if ((tag === "B" || tag === "STRONG") && weight === "normal") return inner();
     if (tag === "B" || tag === "STRONG" || (tag === "SPAN" && heavy)) return wrap("**");
-    if (tag === "I" || tag === "EM" || (tag === "SPAN" && /font-style\s*:\s*italic/i.test(style))) return wrap("*");
+    if (tag === "I" || tag === "EM" || (style && tag === "SPAN" && FONT_ITALIC_RE.test(style))) return wrap("*");
     if (tag === "S" || tag === "DEL" || tag === "STRIKE") return wrap("~~");
     if (tag === "CODE") {
       const code = element.textContent ?? "";
@@ -214,8 +230,20 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
       rows.push(cells);
     }
     if (!rows.length) return "";
-    const line = (cells: string[]) => `| ${Array.from({ length: count }, (_, i) => cells[i] ?? "").join(" | ")} |`;
-    return [line(rows[0]!), line(Array(count).fill("---")), ...rows.slice(1).map(line)].join("\n");
+    const formatRow = (cells: readonly string[]) => {
+      let row = "| ";
+      for (let i = 0; i < count; i += 1) {
+        if (i > 0) row += " | ";
+        row += cells[i] ?? "";
+      }
+      return `${row} |`;
+    };
+    let separator = "| ";
+    for (let i = 0; i < count; i += 1) separator += i > 0 ? " | ---" : "---";
+    separator += " |";
+    const lines: string[] = [formatRow(rows[0]!), separator];
+    for (let r = 1; r < rows.length; r += 1) lines.push(formatRow(rows[r]!));
+    return lines.join("\n");
   };
 
   return blocks(template.content).join("\n\n");

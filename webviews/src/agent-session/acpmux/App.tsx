@@ -610,7 +610,7 @@ import {
   withCloudStartClock,
   type CloudStartClock,
 } from "./cloudStartOpened";
-import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
+import { folderRunLocation, newChatRunLocation, defaultFolderFor, runLocationPeer } from "./runLocationDefault";
 import {
   lastNewChatPlace,
   pickedRunLocation,
@@ -9403,37 +9403,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     composerSnapshot.summary?.cwd ?? newTab?.cwd,
   );
   if (defaultFolderNow !== defaultFolder) setDefaultFolder(defaultFolderNow);
+  const folderHistory = useMemo(
+    () =>
+      !onOtherMachine ? folderRunLocation(defaultFolderNow?.folder, snapshot.sessions, snapshot.peerKinds) : undefined,
+    [onOtherMachine, defaultFolderNow?.folder, snapshot.sessions, snapshot.peerKinds],
+  );
   const folderRunDefault = useMemo(
     () =>
       sandboxOffered && !onOtherMachine
-        ? newChatRunLocation(
-            newChatsIn,
-            folderRunLocation(defaultFolderNow?.folder, snapshot.sessions, snapshot.peerKinds),
-            pickedRunLocation(lastPlace),
-          )
+        ? newChatRunLocation(newChatsIn, folderHistory, pickedRunLocation(lastPlace))
         : undefined,
-    [
-      lastPlace,
-      sandboxOffered,
-      onOtherMachine,
-      newChatsIn,
-      defaultFolderNow?.folder,
-      snapshot.sessions,
-      snapshot.peerKinds,
-    ],
+    [lastPlace, sandboxOffered, onOtherMachine, newChatsIn, folderHistory],
   );
-  /// New Tab's machine by the last pick (cmux#46019), while acpmux lists it. Settings' Start New
-  /// Chats In = Cloud is read on its own: the folder default waits for the host's check. Never on
-  /// another machine's page.
+  /// New Tab's machine by the last pick (cmux#46019) or folder peer history, while acpmux lists it.
+  /// Settings' Start New Chats In = Cloud is read on its own: the folder default waits for the host's
+  /// check. Never on another machine's page.
   const newTabStartMachine = onOtherMachine
     ? undefined
     : pickedStartMachine(
         lastPlace,
-        newChatsIn === "cloud" ? "cloud" : folderRunDefault,
+        newChatsIn === "cloud"
+          ? "cloud"
+          : (folderRunDefault ?? (runLocationPeer(folderHistory) ? folderHistory : undefined)),
         snapshot.peers,
         snapshot.peerConnected,
         snapshot.defaultMachine,
       );
+  const newTabStartMachineFolder =
+    !onOtherMachine && !lastPlace && newTabStartMachine && runLocationPeer(folderHistory) === newTabStartMachine
+      ? defaultFolderNow?.folder
+      : undefined;
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -13419,6 +13418,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     importError,
     sandbox,
     newTabStartMachine,
+    newTabStartMachineFolder,
     leaveNewTabDraft,
     takeNewTabDraft,
     initialNewProject: emptyProjectPage !== undefined && emptyProjectPage === newTab,
