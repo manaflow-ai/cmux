@@ -18,6 +18,8 @@
 /// How long the pointer must rest on a row before its chat is read. Long enough that a sweep down
 /// the sidebar (a row every 20-40 ms) reads nothing; short enough that the read is in before a
 /// click that follows a deliberate move, which takes a person 200 ms and more.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 export const HOVER_DWELL_MS = 100;
 /// A chat read for a hover is not read again for this long (the read-ahead's own refresh,
 /// direct.ts READ_AHEAD_REFRESH_MS, decides past that whether it changed enough to read again).
@@ -39,6 +41,7 @@ export type HoverClock = {
 
 const realClock: HoverClock = {
   now: () => Date.now(),
+  // timeout: pointer dwell delay before prefetching hovered sidebar chat
   setTimeout: (run, ms) => setTimeout(run, ms),
   clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
@@ -46,6 +49,7 @@ const realClock: HoverClock = {
 export class HoverPrefetch {
   private timer: unknown;
   private pending: string | undefined;
+  private unsubscribeVisibility: (() => void) | undefined;
   /// Chats read for a hover, by when, least recent first.
   private fired = new Map<string, number>();
   private stopped = false;
@@ -56,27 +60,47 @@ export class HoverPrefetch {
     private readonly dwellMs = HOVER_DWELL_MS,
   ) {}
 
+  private stopVisibility(): void {
+    this.unsubscribeVisibility?.();
+    this.unsubscribeVisibility = undefined;
+  }
+
   /// The pointer is on `sessionId`'s row now (undefined: on no chat's row). Replaces any hover
   /// still waiting out its dwell.
   hover(sessionId: string | undefined, options: HoverOptions = {}): void {
     if (this.stopped) return;
-    // Low Power Mode first: it cancels a dwell on this same row too (the host sends it on again
-    // when the Mac turns Low Power Mode on, AgentPaneView+HoverPrefetch.swift).
-    if (options.lowPower || !sessionId) return this.cancel();
+    // Low Power Mode or parked tab: never arm speculative hover prefetch timers.
+    if (options.lowPower || !sessionId || isPageHidden()) return this.cancel();
     if (sessionId === this.pending) return;
     this.cancel();
+    const startNow = this.clock.now();
     const firedAt = this.fired.get(sessionId);
-    if (firedAt !== undefined && this.clock.now() - firedAt < HOVER_REFIRE_MS) return;
+    if (firedAt !== undefined && startNow - firedAt < HOVER_REFIRE_MS) return;
+    const dueAt = startNow + this.dwellMs;
     this.pending = sessionId;
-    this.timer = this.clock.setTimeout(() => {
-      this.timer = undefined;
-      this.pending = undefined;
-      if (this.stopped) return;
-      this.fired.delete(sessionId);
-      this.fired.set(sessionId, this.clock.now());
-      while (this.fired.size > HOVER_RECENT) this.fired.delete(this.fired.keys().next().value!);
-      this.read(sessionId);
-    }, this.dwellMs);
+    this.unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.cancel();
+    });
+    const arm = (now: number) => {
+      if (this.stopped || this.pending !== sessionId || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - now);
+      this.timer = this.clock.setTimeout(() => {
+        this.timer = undefined;
+        if (this.stopped || this.pending !== sessionId) return;
+        const nowAt = this.clock.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        this.pending = undefined;
+        this.stopVisibility();
+        this.fired.delete(sessionId);
+        this.fired.set(sessionId, nowAt);
+        while (this.fired.size > HOVER_RECENT) this.fired.delete(this.fired.keys().next().value!);
+        this.read(sessionId);
+      }, remaining);
+    };
+    arm(startNow);
   }
 
   /// A hover still waiting out its dwell reads nothing.
@@ -84,6 +108,7 @@ export class HoverPrefetch {
     if (this.timer !== undefined) this.clock.clearTimeout(this.timer);
     this.timer = undefined;
     this.pending = undefined;
+    this.stopVisibility();
   }
 
   /// The client is going away: no timer outlives it, and nothing is remembered.

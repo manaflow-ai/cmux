@@ -251,7 +251,9 @@ pub(super) fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
 /// again for a short while.
 #[cfg(target_os = "linux")]
 pub(super) fn whole_again(at: &Path) -> Result<(), Refusal> {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(2))
+        .unwrap_or_else(std::time::Instant::now);
     loop {
         match BarrierSync::begin(at) {
             Ok(sync) => {
@@ -375,7 +377,9 @@ pub(super) fn watch_head_alone(name: String, projected: Arc<Projected>) {
     }
     let _ = std::thread::Builder::new().name("projection-head-alone".into()).spawn(move || {
         let grace = head_alone_grace(&name);
-        let step = (grace / 20)
+        let step = grace
+            .checked_div(20)
+            .unwrap_or(grace)
             .clamp(std::time::Duration::from_millis(10), std::time::Duration::from_secs(1));
         let mut quiet_since = std::time::Instant::now();
         loop {
@@ -631,7 +635,7 @@ pub(super) fn mount(
                 let (named, folder, mine) = (name.to_owned(), at.to_path_buf(), projected.clone());
                 let _ = std::thread::Builder::new().name("projection-barrier-reopen".into()).spawn(
                     move || {
-                        let until = std::time::Instant::now() + REOPEN_WAIT;
+                        let until = std::time::Instant::now().checked_add(REOPEN_WAIT).unwrap_or_else(std::time::Instant::now);
                         while std::time::Instant::now() < until {
                             std::thread::sleep(std::time::Duration::from_secs(1));
                             let live = projections()

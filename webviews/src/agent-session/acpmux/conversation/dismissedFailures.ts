@@ -3,6 +3,7 @@
 // only unique within its chat) in the page's storage, so a closed card stays closed when the chat is
 // opened again; the newest DISMISSED_LIMIT ids are kept.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const KEY = "cmux.agent.dismissedFailures";
 export const DISMISSED_LIMIT = 500;
@@ -78,12 +79,51 @@ const changed = (event: StorageEvent) => {
   for (const listener of listeners) listener();
 };
 
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", changed);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", changed);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const raw = readRaw();
+    if (raw !== cachedRaw) {
+      cachedRaw = raw;
+      ids = parseIds(raw);
+      for (const listener of listeners) listener();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
+}
+
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", changed);
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", changed);
+    if (listeners.size === 0) stopStorageWatch();
   };
 }
 

@@ -30,6 +30,7 @@ final class OverlayClipView: NSView {
     }
 
     private var appliedClipKey: ClipKey?
+    var clipMaskUpdateCount = 0
     var onApplyClip: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
@@ -45,7 +46,7 @@ final class OverlayClipView: NSView {
     /// when no occluder touches the clip (no mask).
     func setVisibleRects(_ rects: [NSRect], whole: Bool) {
         guard let layer else { return }
-        let key = ClipKey(whole: whole, rects: whole ? [] : rects, bounds: bounds)
+        let key = ClipKey(whole: whole, rects: whole ? [] : rects, bounds: whole ? .zero : bounds)
         if appliedClipKey == key, whole ? (layer.mask == nil) : (layer.mask is CAShapeLayer) {
             return
         }
@@ -53,6 +54,7 @@ final class OverlayClipView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         appliedClipKey = key
+        clipMaskUpdateCount += 1
         guard !whole else {
             if layer.mask != nil { layer.mask = nil }
             onApplyClip?()
@@ -77,6 +79,7 @@ final class OverlayScrimView: NSView {
     }
 
     private var appliedScrimKey: AppliedScrimKey?
+    var scrimPaintCount = 0
     var onUpdateLayer: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
@@ -95,6 +98,7 @@ final class OverlayScrimView: NSView {
         if appliedScrimKey == key { return }
         layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha).cgColor
         appliedScrimKey = key
+        scrimPaintCount += 1
         onUpdateLayer?()
     }
 

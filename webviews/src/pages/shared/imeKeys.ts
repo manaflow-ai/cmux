@@ -20,6 +20,8 @@ export function isImeKeyEvent(event: Pick<KeyboardEvent, "isComposing" | "keyCod
   return event.isComposing || event.keyCode === 229;
 }
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 const INSTALLED = "data-cmux-ime-keys";
 
 /**
@@ -41,8 +43,24 @@ export function installImeKeyLayer(doc: Document = document): void {
     if (event.target instanceof Element && event.target.closest(OWN_COMPOSITION)) return;
     event.stopImmediatePropagation();
   };
-  // ui-allow: the IME key layer for every page, not a widget key handler
-  view.addEventListener("keydown", stop, { capture: true });
-  // ui-allow: the IME key layer for every page, not a widget key handler
-  view.addEventListener("keyup", stop, { capture: true });
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    // ui-allow: the IME key layer for every page, not a widget key handler
+    view.addEventListener("keydown", stop, { capture: true });
+    // ui-allow: the IME key layer for every page, not a widget key handler
+    view.addEventListener("keyup", stop, { capture: true });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    view.removeEventListener("keydown", stop, { capture: true });
+    view.removeEventListener("keyup", stop, { capture: true });
+  };
+  if (!isPageHidden(doc)) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
 }

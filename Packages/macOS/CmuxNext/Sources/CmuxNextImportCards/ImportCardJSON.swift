@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextImportSuggestions
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextCompat
 
 /// A card list as the web surfaces read it (Settings' host lists `import_suggestions`,

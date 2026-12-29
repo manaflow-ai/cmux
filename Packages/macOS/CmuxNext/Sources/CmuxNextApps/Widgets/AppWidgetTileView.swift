@@ -113,22 +113,30 @@ final class AppWidgetTileView: NSView {
     /// The tile's corner radius: Apple's widget corners, nested in the sidebar's surfaces.
     static var cornerRadius: CGFloat { Metrics.surfaceCornerRadius }
 
+    private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        card.frame = bounds
-        card.cornerRadius = Self.cornerRadius
-        scene.layer?.cornerRadius = Self.cornerRadius
-        CATransaction.commit()
-        scene.frame = bounds
-        let hint = staleHint.naturalSize
-        let inset = Metrics.space2
-        staleHint.frame = CGRect(x: bounds.maxX - inset - hint.width, y: bounds.maxY - inset - hint.height,
-                                 width: hint.width, height: hint.height)
-        let side = AppWidgetBadgeView.side
-        // Inside the corner, so the whole badge takes the click.
-        removeBadge.frame = CGRect(x: Metrics.space1, y: Metrics.space1, width: side, height: side)
+        let radius = Self.cornerRadius
+        if card.frame != bounds || card.cornerRadius != radius || scene.layer?.cornerRadius != radius {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if card.frame != bounds { card.frame = bounds }
+            if card.cornerRadius != radius { card.cornerRadius = radius }
+            if scene.layer?.cornerRadius != radius { scene.layer?.cornerRadius = radius }
+            CATransaction.commit()
+        }
+        place(scene, bounds)
+        if !staleHint.isHidden {
+            let hint = staleHint.naturalSize, inset = Metrics.space2
+            place(staleHint, CGRect(x: bounds.maxX - inset - hint.width, y: bounds.maxY - inset - hint.height,
+                                    width: hint.width, height: hint.height))
+        }
+        if !removeBadge.isHidden {
+            let side = AppWidgetBadgeView.side
+            // Inside the corner, so the whole badge takes the click.
+            place(removeBadge, CGRect(x: Metrics.space1, y: Metrics.space1, width: side, height: side))
+        }
     }
 
     override func updateLayer() {

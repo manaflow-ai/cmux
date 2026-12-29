@@ -2,7 +2,7 @@
 """Run a build in the background of a CI job, and join it in a later step.
 
   background_build.py start --state DIR NAME -- COMMAND...
-  background_build.py join  --state DIR NAME [--timeout SECONDS] [--cancel-on-failure]
+  background_build.py join  --state DIR NAME [--timeout SECONDS] [--cancel-on-failure] [--if-started]
   background_build.py stop  --state DIR
 
 build-nightly-app starts the OptChat Chief and iPhone host builds with `start`
@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -78,7 +79,16 @@ def supervise(state: Path, name: str, lock_fd: int, command: list[str]) -> int:
     try:
         # close_fds (the default) keeps the lock from COMMAND and anything it
         # leaves running, so the lock ends with this process.
-        status = subprocess.call(command, stdin=subprocess.DEVNULL)
+        status = 0
+        # Tagged releases run the generator from the immutable checkout. Resolve
+        # its Rust pin once before parallel cargo tree calls race rustup on a
+        # cold Mac. Keep this inside the supervisor so other builds can overlap.
+        if (name == "notices" and command[0] == "./scripts/cmux-next/generate-third-party-notices.sh"
+                and command[1:3] == ["--tui-source", "tree"] and "--write-cargo-trees" in command
+                and Path("cmux-tui/rust-toolchain.toml").is_file()):
+            status = subprocess.call(["cargo", "--version"], cwd="cmux-tui", stdin=subprocess.DEVNULL)
+        if status == 0:
+            status = subprocess.call(command, stdin=subprocess.DEVNULL)
     except OSError as error:
         print(f"error: {name} could not start: {error}", flush=True)
         status = 127
@@ -96,6 +106,52 @@ class Timeout(Exception):
     pass
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_SHUTIL_WHICH = shutil.which
+
+
+def _group_has_live_members_proc(group: int) -> bool | None:
+    if (
+        not sys.platform.startswith("linux")
+        or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+        or shutil.which is not _DEFAULT_SHUTIL_WHICH
+        or shutil.which("ps") not in ("/bin/ps", "/usr/bin/ps")
+    ):
+        return None
+    ci_tree = sys.modules.get("ci_process_tree")
+    if ci_tree is not None:
+        rb = getattr(ci_tree, "run_bounded", None)
+        if getattr(rb, "__module__", "") != "ci_process_tree" or getattr(rb, "__name__", "") != "run_bounded":
+            return None
+        if getattr(getattr(ci_tree, "subprocess", None), "run", _DEFAULT_SUBPROCESS_RUN) is not _DEFAULT_SUBPROCESS_RUN:
+            return None
+    group_bytes = str(group).encode("ascii")
+
+    def _is_live_in_group(stat_path: str) -> bool:
+        try:
+            with open(stat_path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            return False
+        rparen = raw.rfind(b")")
+        if rparen < 0:
+            return False
+        fields = raw[rparen + 2 :].split(None, 3)
+        return len(fields) >= 3 and fields[2] == group_bytes and not fields[0].startswith(b"Z")
+
+    # Fast O(1) probe: the process group leader's PID equals the PGID.
+    if _is_live_in_group(f"/proc/{group}/stat"):
+        return True
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if entry.name.isdigit() and _is_live_in_group(f"{entry.path}/stat"):
+                    return True
+    except OSError:
+        return None
+    return False
+
+
 def group_has_live_members(group: int) -> bool:
     try:
         os.killpg(group, 0)
@@ -106,6 +162,9 @@ def group_has_live_members(group: int) -> bool:
         pass
     # An unreaped zombie can keep the group visible to killpg but cannot
     # write output. Inspect only process groups and status, never arguments.
+    fast = _group_has_live_members_proc(group)
+    if fast is not None:
+        return fast
     # Older build steps copy just this script and never request cancellation.
     from ci_process_tree import run_bounded
 
@@ -142,14 +201,25 @@ def stop_process_group(files: dict[str, Path], name: str) -> bool:
                 time.sleep(0.05)
         raise Timeout("process group is still active")
     except (ImportError, OSError, ValueError, subprocess.SubprocessError, Timeout) as error:
-        print(f"::error::could not confirm {name} stopped: {error}")
+        safe_print(f"::error::could not confirm {name} stopped: {error}")
         return False
 
 
-def join(state: Path, name: str, timeout: int, cancel_on_failure: bool = False) -> int:
+def join(
+    state: Path,
+    name: str,
+    timeout: int,
+    cancel_on_failure: bool = False,
+    if_started: bool = False,
+) -> int:
     files = paths(state, name)
     if not files["pid"].exists():
-        print(f"::error::{name} was never started in {state}")
+        if if_started:
+            print(f"{name} was never started in {state}; skipping join")
+            return 0
+        # Return 1 so required joins still fail, without emitting a workflow ::error::
+        # annotation that leaks out of best-effort `join ... || stop ...` early-abort steps.
+        print(f"{name} was never started in {state}")
         return 1
     lock = os.open(files["lock"], os.O_RDONLY)
 
@@ -229,6 +299,13 @@ def main(argv: list[str]) -> int:
         if command == "join":
             sub.add_argument("--timeout", type=int, default=1800)
             sub.add_argument("--cancel-on-failure", action="store_true")
+            sub.add_argument(
+                "--if-started",
+                "--allow-missing",
+                dest="if_started",
+                action="store_true",
+                help="exit 0 without error when NAME was never started",
+            )
         if command == "_supervise":
             sub.add_argument("--lock-fd", required=True, type=int)
         if command in ("start", "_supervise"):
@@ -242,7 +319,7 @@ def main(argv: list[str]) -> int:
             return start(args.state, args.name, build)
         return supervise(args.state, args.name, args.lock_fd, build)
     if args.command == "join":
-        return join(args.state, args.name, args.timeout, args.cancel_on_failure)
+        return join(args.state, args.name, args.timeout, args.cancel_on_failure, args.if_started)
     return stop(args.state, args.name)
 
 

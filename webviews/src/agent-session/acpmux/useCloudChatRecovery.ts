@@ -114,80 +114,101 @@ export function useCloudChatRecovery({
   useEffect(() => {
     setSlow(false);
     if (!resuming) return;
-    const deadline = Date.now() + RESUME_SLOW_MS;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = Date.now();
+    const dueAt = start + RESUME_SLOW_MS;
     let done = false;
-    const clearSlowTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    const arm = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
       if (done) return;
-      if (isPageHidden()) {
-        clearSlowTimer();
-        return;
-      }
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        done = true;
-        clearSlowTimer();
-        setSlow(true);
-        return;
-      }
-      clearSlowTimer();
-      timer = setTimeout(() => {
-        timer = undefined;
-        done = true;
-        setSlow(true);
-      }, remaining);
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      setSlow(true);
     };
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) clearSlowTimer();
-      else arm();
-    });
-    arm();
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - now);
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: mark cloud resume slow after RESUME_SLOW_MS (hibernates while hidden)
+      timer = setTimeout(finish, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
     return () => {
       done = true;
-      clearSlowTimer();
-      stopVisibility();
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [resuming, resumeRound]);
   useEffect(() => {
     let disposed = false;
-    let paused = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let nextRetryAt: number | undefined;
+    let unsubscribe = () => {};
     const left = new AbortController();
     if (!resuming) setState(undefined);
-    const clearRetryTimer = () => {
+    const stopPolling = () => {
+      nextRetryAt = undefined;
+      unsubscribe();
+      unsubscribe = () => {};
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
       }
     };
     const finishResume = (failed = false) => {
+      stopPolling();
       // Late attach failures no longer own the card after recovery stops.
       resumeAttempt.current += 1;
       resumeInFlight.current = false;
       setResuming(false);
       if (failed) setError(true);
     };
+    const armRetry = (now = Date.now()) => {
+      if (disposed || !resuming || timer !== undefined || nextRetryAt === undefined || isPageHidden()) return;
+      const remaining = Math.max(0, nextRetryAt - now);
+      // timeout: poll cloud machine state during active resume (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        nextRetryAt = undefined;
+        void read();
+      }, remaining);
+    };
+    if (resuming) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        armRetry();
+      });
+    }
     // A failed or superseded inventory read says nothing about the accepted wake.
     // Keep the paused card while the machine reconnects.
     const retry = () => {
       if (disposed || !resuming) return;
-      if (isPageHidden()) {
-        clearRetryTimer();
-        paused = true;
-        return;
-      }
-      paused = false;
-      clearRetryTimer();
-      timer = setTimeout(() => {
-        timer = undefined;
-        void read();
-      }, 1_000);
+      const now = Date.now();
+      // timeout: 1s retry spacing between cloud recovery reads (hibernates while hidden)
+      nextRetryAt = now + 1_000;
+      armRetry(now);
     };
     // One deadline per read, shared by its list and its recheck. A read past it is let go and the
     // next one starts (`retry`): a slow machine is never a terminal resume failure, and a call that
@@ -244,27 +265,11 @@ export function useCloudChatRecovery({
         },
       );
     };
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (disposed) return;
-      if (hidden) {
-        if (timer !== undefined) {
-          clearRetryTimer();
-          paused = true;
-        }
-        return;
-      }
-      if (paused && resuming) {
-        paused = false;
-        void read();
-      }
-    });
     void read();
     return () => {
       disposed = true;
-      paused = false;
+      stopPolling();
       left.abort();
-      clearRetryTimer();
-      stopVisibility();
     };
   }, [identity, session, active, resuming, recheck, readRevision, readMs]);
 

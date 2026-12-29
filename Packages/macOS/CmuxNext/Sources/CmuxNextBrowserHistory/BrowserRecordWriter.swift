@@ -1,6 +1,5 @@
 public import CmuxNextBrowserCore
-import CmuxNextCompat
-public import CmuxNextDaemon
+public import CmuxNextCompat
 public import Foundation
 import Observation
 
@@ -27,7 +26,7 @@ public struct BrowserRecord: Equatable, Sendable {
         self.forward = forward
     }
 
-    public init(tab: TabModel) {
+    public init(tab: any BrowserRecordTabSource) {
         self.init(url: tab.url, title: tab.titleText.isEmpty ? nil : tab.titleText, faviconURL: tab.faviconURL, zoom: tab.zoom,
                   back: tab.backURLs, forward: tab.forwardURLs)
     }

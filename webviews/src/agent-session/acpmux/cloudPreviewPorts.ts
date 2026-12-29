@@ -24,7 +24,9 @@ type ViewPorts = {
   knownByContext: Map<string, Set<number>>;
   unscopedKnown: Set<number>;
   context: CloudPreviewContext | undefined;
-  pending: readonly unknown[];
+  ctxKey: string;
+  sessionKey: string;
+  pending: unknown[];
 };
 
 const byView = new Map<string | null, ViewPorts>();
@@ -40,6 +42,8 @@ function portsOf(view: string | null): ViewPorts {
       knownByContext: new Map(),
       unscopedKnown: new Set(),
       context: undefined,
+      ctxKey: "",
+      sessionKey: "",
       pending: [],
     };
     byView.set(view, state);
@@ -56,10 +60,21 @@ function validPort(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
 }
 
-function field(item: Record<string, unknown>, ...names: string[]): string | undefined {
-  for (const name of names) {
-    const value = item[name];
-    if (typeof value === "string" && value.trim()) return value.trim();
+function field3(item: Record<string, unknown>, a: string, b: string, c: string): string | undefined {
+  let value = item[a];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed) return trimmed;
+  }
+  value = item[b];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed) return trimmed;
+  }
+  value = item[c];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed) return trimmed;
   }
   return undefined;
 }
@@ -69,36 +84,39 @@ function parseEvent(value: unknown): PortEvent | undefined {
   const item = value as Record<string, unknown>;
   const data = item.data && typeof item.data === "object" ? (item.data as Record<string, unknown>) : item;
   if (!validPort(data.port)) return undefined;
-  const process = typeof data.process === "string" ? data.process.trim() : "";
-  const known =
+  const event: PortEvent = { port: data.port };
+  if (typeof data.process === "string") {
+    const process = data.process.trim();
+    if (process) event.process = process;
+  }
+  const machineID = field3(data, "machineID", "machineId", "machine");
+  if (machineID) event.machineID = machineID;
+  const sessionId = field3(data, "sessionId", "sessionID", "session");
+  if (sessionId) event.sessionId = sessionId;
+  const turnId = field3(data, "turnId", "turnID", "turn");
+  if (turnId) event.turnId = turnId;
+  if (typeof data.state === "string") event.state = data.state;
+  if (
     item.known === true ||
     item.snapshot === true ||
     item.replayed === true ||
     data.known === true ||
     data.snapshot === true ||
-    data.replayed === true;
-  const machineID = field(data, "machineID", "machineId", "machine");
-  const sessionId = field(data, "sessionId", "sessionID", "session");
-  const turnId = field(data, "turnId", "turnID", "turn");
-  return {
-    port: data.port,
-    ...(process ? { process } : {}),
-    ...(machineID ? { machineID } : {}),
-    ...(sessionId ? { sessionId } : {}),
-    ...(turnId ? { turnId } : {}),
-    ...(typeof data.state === "string" ? { state: data.state } : {}),
-    ...(known ? { known: true } : {}),
-  };
+    data.replayed === true
+  ) {
+    event.known = true;
+  }
+  return event;
 }
 
 function contextKey(value: CloudPreviewContext | undefined): string {
   if (!value) return "";
-  return [value.machineID ?? "", value.sessionId ?? "", value.turnId ?? ""].join("\u0000");
+  return `${value.machineID ?? ""}\u0000${value.sessionId ?? ""}\u0000${value.turnId ?? ""}`;
 }
 
 function machineSessionKey(value: CloudPreviewContext | undefined): string {
   if (!value) return "";
-  return [value.machineID ?? "", value.sessionId ?? ""].join("\u0000");
+  return `${value.machineID ?? ""}\u0000${value.sessionId ?? ""}`;
 }
 
 function matches(event: PortEvent, target: CloudPreviewContext): boolean {
@@ -108,29 +126,50 @@ function matches(event: PortEvent, target: CloudPreviewContext): boolean {
   return true;
 }
 
+function remember(state: ViewPorts): void {
+  state.knownByContext.set(state.ctxKey, state.knownPorts);
+  state.knownByContext.set(state.sessionKey, state.knownPorts);
+}
+
 function apply(state: ViewPorts, event: PortEvent, target: CloudPreviewContext): boolean {
   if (!matches(event, target)) return false;
-  const remember = () => {
-    state.knownByContext.set(contextKey(target), state.knownPorts);
-    state.knownByContext.set(machineSessionKey(target), state.knownPorts);
-  };
   if (event.state === "down" || event.state === "closed") {
     state.knownPorts.delete(event.port);
     state.unscopedKnown.delete(event.port);
     // A new turn copies the session baseline, so a close must also leave the session's set, or
     // the next turn restores the closed port as known and a reopen shows no card.
-    remember();
-    state.current = state.current.filter((item) => item.port !== event.port);
+    remember(state);
+    const cur = state.current;
+    if (cur.length > 0) {
+      let next: CloudPreviewPort[] | undefined;
+      for (let i = 0; i < cur.length; i += 1) {
+        const item = cur[i]!;
+        if (item.port === event.port) {
+          if (!next) next = cur.slice(0, i);
+        } else if (next) {
+          next.push(item);
+        }
+      }
+      if (next) state.current = next.length > 0 ? next : NONE;
+    }
     return false;
   }
   if (event.known === true || !target.active || state.knownPorts.has(event.port)) {
     state.knownPorts.add(event.port);
-    remember();
+    remember(state);
     return false;
   }
   state.knownPorts.add(event.port);
-  remember();
-  state.current = [...state.current, { port: event.port, ...(event.process ? { process: event.process } : {}) }];
+  remember(state);
+  const card: CloudPreviewPort = event.process ? { port: event.port, process: event.process } : { port: event.port };
+  const cur = state.current;
+  if (cur.length === 0) {
+    state.current = [card];
+  } else {
+    const next = cur.slice();
+    next.push(card);
+    state.current = next;
+  }
   return true;
 }
 
@@ -138,26 +177,33 @@ function apply(state: ViewPorts, event: PortEvent, target: CloudPreviewContext):
 export function setCloudPreviewContext(next: CloudPreviewContext, view: string | null = null): void {
   const state = portsOf(view);
   const key = contextKey(next);
-  const changed = contextKey(state.context) !== key;
+  const changed = state.ctxKey !== key;
   state.context = next;
   if (changed) {
+    const sessKey = machineSessionKey(next);
+    state.ctxKey = key;
+    state.sessionKey = sessKey;
     state.current = NONE;
-    state.knownPorts = new Set<number>([
-      ...(state.knownByContext.get(key) ?? []),
-      ...(state.knownByContext.get(machineSessionKey(next)) ?? []),
-      ...state.unscopedKnown,
-    ]);
+    const known = new Set<number>();
+    const byCtx = state.knownByContext.get(key);
+    if (byCtx) for (const port of byCtx) known.add(port);
+    const bySession = state.knownByContext.get(sessKey);
+    if (bySession) for (const port of bySession) known.add(port);
+    if (state.unscopedKnown.size > 0) for (const port of state.unscopedKnown) known.add(port);
+    state.knownPorts = known;
     // Only a turn that knows a port is kept: an empty set says what a missing key does, and every
     // turn of a long chat would otherwise keep one (a 7,000-turn chat held 1,942 empty sets, 0.3 MB,
     // growing with the transcript). A port event or seed stores this set when it gains one.
-    if (state.knownPorts.size > 0) state.knownByContext.set(key, state.knownPorts);
+    if (known.size > 0) state.knownByContext.set(key, known);
   }
-  const queued = state.pending;
-  state.pending = [];
   const before = state.current;
-  for (const value of queued) {
-    const event = parseEvent(value);
-    if (event) apply(state, event, next);
+  if (state.pending.length > 0) {
+    const queued = state.pending;
+    state.pending = [];
+    for (let i = 0; i < queued.length; i += 1) {
+      const event = parseEvent(queued[i]);
+      if (event) apply(state, event, next);
+    }
   }
   if (changed || before !== state.current) wake(view);
 }
@@ -168,7 +214,7 @@ export function addCloudPreviewPort(value: unknown, view: string | null = null):
   if (!event) return false;
   const state = portsOf(view);
   if (!state.context) {
-    state.pending = [...state.pending, value];
+    state.pending.push(value);
     return false;
   }
   const before = state.current;
@@ -180,17 +226,14 @@ export function addCloudPreviewPort(value: unknown, view: string | null = null):
 /// Ports `view`'s chat already had open: known, so none becomes a card.
 export function seedCloudPreviewPorts(values: readonly unknown[], view: string | null = null): void {
   const state = portsOf(view);
-  for (const value of values) {
-    const event = parseEvent(value);
+  for (let i = 0; i < values.length; i += 1) {
+    const event = parseEvent(values[i]);
     if (event) {
       state.knownPorts.add(event.port);
       if (!state.context) state.unscopedKnown.add(event.port);
     }
   }
-  if (state.context) {
-    state.knownByContext.set(contextKey(state.context), state.knownPorts);
-    state.knownByContext.set(machineSessionKey(state.context), state.knownPorts);
-  }
+  if (state.context) remember(state);
 }
 
 export function cloudPreviewPorts(view: string | null = null): readonly CloudPreviewPort[] {
