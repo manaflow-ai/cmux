@@ -442,7 +442,6 @@ function CloudDefaultsCard() {
 
 function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
   const store = useStore();
-  const [liveMachines, setLiveMachines] = useState<CloudMachine[] | null>(null);
   const cached = useMemo(() => readCloudCache(accountKey), [accountKey]);
 
   const billingQuery = useQuery(
@@ -477,6 +476,14 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
     store.queryClient,
   );
 
+  // Seed liveMachines from initial query/placeholder data so watch events never apply against an empty list.
+  const [liveMachines, setLiveMachines] = useState<CloudMachine[] | null>(() => machinesQuery.data ?? null);
+  const [prevMachinesData, setPrevMachinesData] = useState(machinesQuery.data);
+  if (prevMachinesData !== machinesQuery.data) {
+    setPrevMachinesData(machinesQuery.data);
+    if (machinesQuery.data) setLiveMachines(machinesQuery.data);
+  }
+
   // Persist the latest settled Cloud snapshot so future opens paint "cmux Pro" and fleet state on frame 0.
   useEffect(() => {
     const billing = billingQuery.data ?? cached?.billing ?? null;
@@ -486,12 +493,6 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
     if (!billing && !plan && !machines) return;
     writeCloudCache({ account: accountKey, billing, plan, machines, snapshots });
   }, [accountKey, billingQuery.data, planQuery.data, liveMachines, machinesQuery.data, snapshotsQuery.data, cached]);
-
-  const [prevMachinesData, setPrevMachinesData] = useState(machinesQuery.data);
-  if (prevMachinesData !== machinesQuery.data) {
-    setPrevMachinesData(machinesQuery.data);
-    if (machinesQuery.data) setLiveMachines(machinesQuery.data);
-  }
 
   // Subscribe to live Cloud machine watch events without polling.
   useEffect(() => {
