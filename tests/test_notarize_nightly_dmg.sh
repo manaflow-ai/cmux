@@ -604,7 +604,7 @@ tmpdirs="$(grep '^create-dmg-tmpdir ' "$LOG" | cut -d' ' -f2-)"
 if [ "$(printf '%s\n' "$tmpdirs" | grep -c .)" -lt 3 ] \
   || [ "$(printf '%s\n' "$tmpdirs" | sort -u | grep -c .)" != "$(printf '%s\n' "$tmpdirs" | grep -c .)" ] \
   || grep -q '^create-dmg-tmpdir-dirty ' "$LOG" \
-  || printf '%s\n' "$tmpdirs" | grep -qv '/create-dmg-tmp\.' \
+  || printf '%s\n' "$tmpdirs" | grep -v '/create-dmg-tmp\.' >/dev/null \
   || ! grep -q 'Directory not empty' "$TMP_DIR/create-dmg-retry.err" \
   || ! grep -q 'attached images:' "$TMP_DIR/create-dmg-retry.err"; then
   echo "FAIL: every create-dmg run needs its own new, empty TMPDIR, and a failure must print that dir and the attached images" >&2
@@ -655,7 +655,7 @@ if grep -q '^xcrun stapler staple '"$DMG"'$' "$LOG"; then
   echo "FAIL: the first DMG (without the stapled app) must not be stapled" >&2
   exit 1
 fi
-if ! grep -Fxq 'keychain create cert=set' "$LOG" || grep -v '^create-dmg-umask 0022$' "$LOG" | grep -q '^create-dmg-umask '; then
+if ! grep -Fxq 'keychain create cert=set' "$LOG" || grep -v '^create-dmg-umask 0022$' "$LOG" | grep '^create-dmg-umask ' >/dev/null; then
   echo "FAIL: the stapled-app DMG keychain needs the certificate, and create-dmg must copy the app with umask 022 (the notary sidecars set 077)" >&2
   grep -E '^(keychain|create-dmg-umask) ' "$LOG" >&2
   exit 1
@@ -1719,7 +1719,7 @@ if ! stage staged --require-stapled-app >/dev/null 2>"$P/err" \
   || [ "$(cat "$P/staged/cmux-nightly-macos-arm64.dmg")" != second ] \
   || [ "$(cat "$P/staged/cmux-nightly-macos-arm64.dmg.first.dmg")" != first ] \
   || ! grep -Fxq 'stapled_app=true' "$P/staged/cmux-nightly-macos-arm64.dmg.notarization.state" \
-  || ! tar -tzf "$P/staged/cmux-nightly-notarization-recovery-app.tar.gz" | grep -q '^cmux NIGHTLY.app/' \
+  || ! tar -tzf "$P/staged/cmux-nightly-notarization-recovery-app.tar.gz" | grep '^cmux NIGHTLY\.app/' >/dev/null \
   || ! python3 "$ROOT_DIR/scripts/ci/resolve-notarization-recovery.py" "$P/staged/cmux-nightly-notarization-recovery.json" \
     123 "$HEAD_SHA" nightly arm64 --run-attempt 1 --strict --extract-app >/dev/null; then
   echo "FAIL: a stapled-app hand-off must carry the state, the DMG, the first DMG and the current app, and resolve strictly" >&2

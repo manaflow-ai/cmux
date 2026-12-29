@@ -101,6 +101,7 @@ copies the file into the job's record in glaeda-cmux-jobs.jsonl as
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -198,11 +199,15 @@ def bonsplit_commit(workspace: Path) -> str:
 
 def toolchain_parts(workspace: Path) -> tuple[str, str, str]:
     """The Xcode and Swift versions (DEVELOPER_DIR's) and the vendored bonsplit commit."""
-    versions = []
-    for command in (["xcodebuild", "-version"], ["swift", "-version"]):
+    def _probe(command: list[str]) -> str:
         result = run_bounded(command, capture_output=True, text=True, timeout=60, check=True)
-        versions.append(result.stdout + result.stderr)
-    return versions[0], versions[1], bonsplit_commit(workspace)
+        return result.stdout + result.stderr
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        xcode_fut = pool.submit(_probe, ["xcodebuild", "-version"])
+        swift_fut = pool.submit(_probe, ["swift", "-version"])
+        bonsplit_fut = pool.submit(bonsplit_commit, workspace)
+        return xcode_fut.result(), swift_fut.result(), bonsplit_fut.result()
 
 
 def fingerprint(parts: tuple[str, str, str], place: str) -> str:
@@ -384,6 +389,21 @@ def scratch_cap(scratch: Path, total: int, room: int = 0) -> int:
     return max(0, total + free_bytes(scratch) - disk_reserve_bytes() - room)
 
 
+def _collect_tree_stats(targets: list[Path]) -> dict[Path, tuple[int, float]]:
+    if len(targets) <= 1:
+        return {entry: tree_stats(entry) for entry in targets}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        return dict(zip(targets, pool.map(tree_stats, targets)))
+
+
+def _seed_builds_bytes(seed_workspace: Path) -> int:
+    paths = [seed_workspace / build for build in SEED_BUILDS]
+    if len(paths) <= 1:
+        return sum(tree_bytes(path) for path in paths)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(paths)) as pool:
+        return sum(pool.map(tree_bytes, paths))
+
+
 def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | None = None,
           room: int = 0, measure: Path | None = None) -> list[str]:
     """Drop the least recently used directories no job holds until the mini's scratch fits MAX_BYTES
@@ -397,7 +417,7 @@ def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | N
         if sizes is not None and measure is not None:
             sizes[measure.name] = tree_stats(measure)[0]
         return []
-    stats = {entry: tree_stats(entry) for entry in entries(scratch)}
+    stats = _collect_tree_stats(entries(scratch))
     if sizes is not None:
         sizes.update({entry.name: size for entry, (size, _) in stats.items()})
     total = sum(size for size, _ in stats.values())
@@ -862,6 +882,25 @@ def raise_error(error: OSError) -> None:
     raise error
 
 
+_MIRROR_PARALLEL_MIN_FILES = 32
+
+
+def _sync_regular_file(task: tuple[Path, Path, int, int]) -> bool:
+    origin, target, size, mode = task
+    try:
+        target_st = os.lstat(target)
+    except OSError:
+        target_st = None
+    if target_st is not None and same_file(origin, target, size, target_st=target_st):
+        if stat.S_IMODE(target_st.st_mode) != mode:
+            os.chmod(target, mode)
+        return True
+    if target_st is not None and stat.S_ISDIR(target_st.st_mode):
+        shutil.rmtree(target)
+    copy_into(origin, target, mode)
+    return False
+
+
 def mirror(workspace: Path, source: Path) -> dict[str, int]:
     """Make SOURCE hold exactly WORKSPACE's files (source_files). A file whose content SOURCE already has
     keeps its time there, so SwiftPM rebuilds only what changed; every other file is written now, so it
@@ -870,6 +909,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
     copied = removed = kept = 0
     wanted: set[str] = set()
     gitlinks: set[str] = set()
+    reg_tasks: list[tuple[Path, Path, int, int]] = []
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISDIR(source.lstat().st_mode):
             source.unlink()  # a link or a file where the root's source belongs is never followed
@@ -906,19 +946,22 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             target.symlink_to(link_to)
             copied += 1
             continue
-        try:
-            target_st = os.lstat(target)
-        except OSError:
-            target_st = None
-        if target_st is not None and same_file(origin, target, info.st_size, target_st=target_st):
-            if stat.S_IMODE(target_st.st_mode) != stat.S_IMODE(info.st_mode):
-                os.chmod(target, stat.S_IMODE(info.st_mode))
-            kept += 1
-            continue
-        if target_st is not None and stat.S_ISDIR(target_st.st_mode):
-            shutil.rmtree(target)
-        copy_into(origin, target, stat.S_IMODE(info.st_mode))
-        copied += 1
+        reg_tasks.append((origin, target, info.st_size, stat.S_IMODE(info.st_mode)))
+    if len(reg_tasks) >= _MIRROR_PARALLEL_MIN_FILES:
+        _get_clonefile()
+        workers = min(8, max(2, os.cpu_count() or 4))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for was_kept in pool.map(_sync_regular_file, reg_tasks):
+                if was_kept:
+                    kept += 1
+                else:
+                    copied += 1
+    else:
+        for task in reg_tasks:
+            if _sync_regular_file(task):
+                kept += 1
+            else:
+                copied += 1
     parents = {str(Path(name).parent) for name in wanted} | gitlinks
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
@@ -1092,7 +1135,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             if estimate is None:
                 # The largest root measured, and never less than a whole build: a store with no root yet, or
                 # only partly built ones, must not admit roots for zero bytes.
-                estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
+                known_stats = _collect_tree_stats(known)
+                estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in known_stats.values())])
                 # scratch_cap already reserves a job's growth. Charge only the excess
                 # unless a pending peer may still need the full growth allowance.
                 pending_root = any(entry != target and unbuilt_and_held(entry) for entry in entries(scratch))
@@ -1297,7 +1341,7 @@ def make_seed_room(parent: Path, scratch: Path, kept: int, floor_gib: float, gro
     short = free_needed(fits or seed_fits, kept, floor_gib, growth_gib, footprint) - free_bytes(parent)
     if short <= 0:
         return []
-    stats = {entry: tree_stats(entry) for entry in entries(scratch)}
+    stats = _collect_tree_stats(entries(scratch))
     if sum(size for entry, (size, _) in stats.items() if not in_use(entry)) < short:
         return []  # dropping all of it would still leave the seed no room: keep the scratch warm
     sizes: dict[str, int] = {}
@@ -1331,7 +1375,7 @@ def seed_lease(workspace: Path, seed_workspace: Path, runner: str,
         os.close(fd)
         return None
     try:
-        kept = sum(tree_bytes(seed_workspace / build) for build in SEED_BUILDS)
+        kept = _seed_builds_bytes(seed_workspace)
         floor_gib, growth_gib = disk_limits_gib()
         footprint = max(SEED_BYTES_ESTIMATE, kept)
         if not fits(free_bytes(parent), kept, floor_gib, growth_gib, footprint):
@@ -1522,7 +1566,7 @@ def main(argv: list[str]) -> int:
             write_output("kept", "0")
             print("owned SwiftPM scratch: the seed root keeps no build of this prefix; restoring the seed")
             return 0
-        kept_bytes = sum(tree_bytes(root / build) for build in SEED_BUILDS)
+        kept_bytes = _seed_builds_bytes(root)
         write_output("kept", "1")
         write_output("key", key)
         write_warm_start("warm", kept_bytes, "kept seed")

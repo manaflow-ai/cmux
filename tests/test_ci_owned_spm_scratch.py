@@ -174,6 +174,68 @@ class Scratch(unittest.TestCase):
             bonsplit["commit"] = "b" * 40
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/a")))
 
+    def test_toolchain_parts_and_prune_and_mirror_parallel_paths(self):
+        # 1. toolchain_parts probes xcodebuild, swift, and bonsplit concurrently.
+        tc_barrier = threading.Barrier(3, timeout=5)
+
+        def fake_run(command, **kwargs):
+            tc_barrier.wait()
+            if command[0] == "xcodebuild":
+                return unittest.mock.Mock(stdout="Xcode 27.2\n", stderr="")
+            if command[0] == "swift":
+                return unittest.mock.Mock(stdout="swift 6.2\n", stderr="")
+            return unittest.mock.Mock(stdout="a" * 40 + "\n", stderr="")
+
+        with unittest.mock.patch.object(scratch, "run_bounded", side_effect=fake_run):
+            self.assertEqual(scratch.toolchain_parts(Path("/a")), ("Xcode 27.2\n", "swift 6.2\n", "a" * 40))
+
+        # 2. prune measures multiple scratch directories concurrently.
+        make_entry(self.scratch, "dir-a", 100, 1)
+        make_entry(self.scratch, "dir-b", 100, 2)
+        prune_barrier = threading.Barrier(2, timeout=5)
+        orig_stats = scratch.tree_stats
+
+        def barrier_stats(entry):
+            prune_barrier.wait()
+            return orig_stats(entry)
+
+        with unittest.mock.patch.object(scratch, "tree_stats", side_effect=barrier_stats):
+            self.assertEqual(scratch.prune(self.scratch, max_bytes=150), ["dir-a"])
+
+        # 3. mirror syncs >= _MIRROR_PARALLEL_MIN_FILES regular files concurrently and keeps unchanged mtimes.
+        ws = Path(self.tmp.name) / "ws-par"
+        src = Path(self.tmp.name) / "src-par"
+        ws.mkdir()
+        git(ws, "-c", "core.hooksPath=/dev/null", "init", "-q")
+        for idx in range(scratch._MIRROR_PARALLEL_MIN_FILES + 4):
+            f = ws / f"sub/file_{idx:03d}.txt"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"payload-{idx}\n", encoding="utf-8")
+        git(ws, "add", "-A")
+        first = scratch.mirror(ws, src)
+        self.assertGreaterEqual(first["copied"], scratch._MIRROR_PARALLEL_MIN_FILES + 4)
+        self.assertEqual(first["kept"], 0)
+        # Re-mirror unchanged tree: all files kept in parallel without copying.
+        mirror_barrier = threading.Barrier(2, timeout=5)
+        hit_count = {"n": 0}
+        lock = threading.Lock()
+        orig_same = scratch.same_file
+
+        def barrier_same(origin, target, size, target_st=None):
+            wait = False
+            with lock:
+                if hit_count["n"] < 2:
+                    hit_count["n"] += 1
+                    wait = True
+            if wait:
+                mirror_barrier.wait()
+            return orig_same(origin, target, size, target_st=target_st)
+
+        with unittest.mock.patch.object(scratch, "same_file", side_effect=barrier_same):
+            second = scratch.mirror(ws, src)
+        self.assertEqual(second["copied"], 0)
+        self.assertGreaterEqual(second["kept"], scratch._MIRROR_PARALLEL_MIN_FILES + 4)
+
     def test_only_owned_runners_and_an_existing_store(self):
         self.assertEqual(scratch.link(self.workspace, self.store, "blacksmith-6vcpu-1", fingerprint="x"), [])
         self.assertEqual(scratch.link(self.workspace, self.store / "missing", RUNNER, fingerprint="x"), [])
