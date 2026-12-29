@@ -2,6 +2,7 @@
 // viewport, so a long transcript loads and draws only what is near the reader. Where there is no
 // IntersectionObserver it is true at once.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useState } from "react";
 
 /// Where an element is from the viewport: `near` once it came within a screen of it (and from then
@@ -15,19 +16,42 @@ export function useViewportReach(element: Element | null): ViewportReach {
   const near = reach === "near";
   useEffect(() => {
     if (near || !element) return;
-    if (!hasIntersectionObserver(element)) return setReach("near");
-    return observeElementIntersection(
+    const doc = element.ownerDocument;
+    let pendingNear = false;
+    const commitNear = () => {
+      if (isPageHidden(doc)) {
+        pendingNear = true;
+        return;
+      }
+      pendingNear = false;
+      setReach("near");
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingNear) {
+        pendingNear = false;
+        setReach("near");
+      }
+    }, doc);
+    if (!hasIntersectionObserver(element)) {
+      commitNear();
+      return stopVisibility;
+    }
+    const stopIntersection = observeElementIntersection(
       element,
       (entry, stop) => {
         if (entry.isIntersecting) {
           stop();
-          setReach("near");
+          commitNear();
         } else {
           setReach("far");
         }
       },
       { rootMargin: "100% 0px" },
     );
+    return () => {
+      stopVisibility();
+      stopIntersection();
+    };
   }, [element, near]);
   return reach;
 }

@@ -3,7 +3,7 @@
 //!
 //! Routes: cmux-platform `SealedVaultRoute.ts`, under `/v1/cloud/vault` on the Cloud API origin.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -242,9 +242,10 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
         let answer = self.call("GET", &format!("{BASE}?{}", self.vault.query()), device, None)?;
         let bad = || Failure::new("vault.bad_answer", "the vault's answer was not readable");
         let epoch = field(&answer, "epoch").and_then(Value::as_u64).unwrap_or(0);
-        let mut devices = Vec::new();
-        for raw in field(&answer, "devices").and_then(Value::as_array).cloned().unwrap_or_default()
-        {
+        let raw_devices =
+            field(&answer, "devices").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let mut devices = Vec::with_capacity(raw_devices.len());
+        for raw in raw_devices {
             let public_key = raw
                 .get("publicKey")
                 .and_then(Value::as_str)
@@ -261,21 +262,22 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
                 public_key,
             });
         }
-        let mut items = Vec::new();
-        for raw in field(&answer, "items").and_then(Value::as_array).cloned().unwrap_or_default() {
-            let text =
-                |k: &str| raw.get(k).and_then(Value::as_str).map(str::to_owned).ok_or_else(bad);
+        let raw_items =
+            field(&answer, "items").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let mut items = Vec::with_capacity(raw_items.len());
+        for raw in raw_items {
+            let text_ref = |k: &str| raw.get(k).and_then(Value::as_str).ok_or_else(bad);
             let nonce: [u8; 24] =
-                b64::decode(&text("nonce")?).and_then(|n| n.try_into().ok()).ok_or_else(bad)?;
+                b64::decode(text_ref("nonce")?).and_then(|n| n.try_into().ok()).ok_or_else(bad)?;
             items.push(RawItem {
-                id: text("id")?,
-                name: text("name")?,
-                scope: text("scope")?,
+                id: text_ref("id")?.to_owned(),
+                name: text_ref("name")?.to_owned(),
+                scope: text_ref("scope")?.to_owned(),
                 revision: raw.get("revision").and_then(Value::as_u64).ok_or_else(bad)?,
                 epoch: raw.get("epoch").and_then(Value::as_u64).ok_or_else(bad)?,
                 sealed: SealedItem {
                     nonce,
-                    ciphertext: b64::decode(&text("ciphertext")?).ok_or_else(bad)?,
+                    ciphertext: b64::decode(text_ref("ciphertext")?).ok_or_else(bad)?,
                 },
                 updated_at: raw.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
             });
@@ -562,9 +564,12 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
                 })
             })
             .collect();
-        let mut rows = Vec::new();
-        for machine in answer.get("machines").and_then(Value::as_array).cloned().unwrap_or_default()
-        {
+        let items_by_id: HashMap<&str, &RawItem> =
+            snap.items.iter().map(|i| (i.id.as_str(), i)).collect();
+        let raw_machines =
+            answer.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let mut rows = Vec::with_capacity(raw_machines.len());
+        for machine in raw_machines {
             let Some(vm) = machine.get("id").and_then(Value::as_str).filter(|v| crate::is_vm(v))
             else {
                 continue;
@@ -606,7 +611,7 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
             let mut items = Vec::new();
             let mut failed = false;
             for meta in chosen.values() {
-                let Some(raw) = snap.items.iter().find(|i| i.id == meta.id) else { continue };
+                let Some(&raw) = items_by_id.get(meta.id.as_str()) else { continue };
                 let value = crypto::open_item(
                     &vk,
                     &place(&self.vault.0, raw, raw.revision, raw.epoch),
@@ -663,6 +668,8 @@ pub fn preview(
     scope: &Scope,
 ) -> Vec<PreviewRow> {
     let wire = scope.wire();
+    let kept_set: Option<HashSet<&str>> = (kept.len() > 8)
+        .then(|| kept.iter().filter(|k| k.scope == wire).map(|k| k.name.as_str()).collect());
     parsed
         .entries
         .iter()
@@ -670,7 +677,10 @@ pub fn preview(
             name: e.name.clone(),
             line: e.line,
             keepable: crate::valid_name(&e.name),
-            already_kept: kept.iter().any(|k| k.name == e.name && k.scope == wire),
+            already_kept: match &kept_set {
+                Some(set) => set.contains(e.name.as_str()),
+                None => kept.iter().any(|k| k.name == e.name && k.scope == wire),
+            },
             masked: crate::mask(&e.value),
         })
         .collect()

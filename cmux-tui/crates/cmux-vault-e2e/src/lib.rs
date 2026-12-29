@@ -32,28 +32,104 @@ pub fn mask(_value: &str) -> &'static str {
     "••••••••"
 }
 
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// The environment-name rule secrets follow (the machine config's, `cmux cloud secret`'s): `[A-Za-z_][A-Za-z0-9_]*`,
 /// at most 128 bytes, not a name the shell, libc or cmux owns.
 pub fn valid_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    let plain = name.len() <= 128
-        && bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    let upper = name.to_ascii_uppercase();
-    plain
-        && !RESERVED.contains(&upper.as_str())
-        && !RESERVED_PREFIXES.iter().any(|p| upper.starts_with(p))
-        && !REFUSED.contains(&upper.as_str())
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if bytes.len() > 128
+        || !(first.is_ascii_alphabetic() || first == b'_')
+        || !bytes
+            .get(1..)
+            .unwrap_or_default()
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return false;
+    }
+    // O(1) first-byte & length dispatch over RESERVED, RESERVED_PREFIXES, and REFUSED.
+    let len = bytes.len();
+    let blocked = match first.to_ascii_uppercase() {
+        b'A' => {
+            starts_with_ignore_ascii_case(name, "ACPMUX_")
+                || (len == 18 && name.eq_ignore_ascii_case("ANTHROPIC_BASE_URL"))
+        }
+        b'B' => {
+            starts_with_ignore_ascii_case(name, "BASH_FUNC_")
+                || (len == 8 && name.eq_ignore_ascii_case("BASH_ENV"))
+        }
+        b'C' => {
+            starts_with_ignore_ascii_case(name, "CMUX_")
+                || (len == 6 && name.eq_ignore_ascii_case("CDPATH"))
+                || (len == 23 && name.eq_ignore_ascii_case("CLAUDE_CODE_OAUTH_TOKEN"))
+        }
+        b'D' => starts_with_ignore_ascii_case(name, "DYLD_"),
+        b'E' => len == 3 && name.eq_ignore_ascii_case("ENV"),
+        b'H' => match len {
+            4 => name.eq_ignore_ascii_case("HOME"),
+            8 => name.eq_ignore_ascii_case("HOSTNAME"),
+            _ => false,
+        },
+        b'I' => len == 3 && name.eq_ignore_ascii_case("IFS"),
+        b'L' => {
+            starts_with_ignore_ascii_case(name, "LD_")
+                || match len {
+                    4 => name.eq_ignore_ascii_case("LANG"),
+                    7 => name.eq_ignore_ascii_case("LOGNAME"),
+                    _ => false,
+                }
+        }
+        b'O' => match len {
+            6 => name.eq_ignore_ascii_case("OLDPWD"),
+            15 => name.eq_ignore_ascii_case("OPENAI_BASE_URL"),
+            _ => false,
+        },
+        b'P' => match len {
+            3 => {
+                name.eq_ignore_ascii_case("PWD")
+                    || name.eq_ignore_ascii_case("PS1")
+                    || name.eq_ignore_ascii_case("PS2")
+                    || name.eq_ignore_ascii_case("PS4")
+            }
+            4 => name.eq_ignore_ascii_case("PATH"),
+            14 => name.eq_ignore_ascii_case("PROMPT_COMMAND"),
+            _ => false,
+        },
+        b'S' => {
+            len == 5 && (name.eq_ignore_ascii_case("SHELL") || name.eq_ignore_ascii_case("SHLVL"))
+        }
+        b'T' => match len {
+            4 => name.eq_ignore_ascii_case("TERM"),
+            6 => name.eq_ignore_ascii_case("TMPDIR"),
+            _ => false,
+        },
+        b'U' => len == 4 && name.eq_ignore_ascii_case("USER"),
+        _ => false,
+    };
+    !blocked
 }
 
 /// Names the shell, the loader or cmux own (the machine config applier's list, short form).
+#[allow(dead_code)]
 #[rustfmt::skip]
 const RESERVED: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "IFS", "ENV", "BASH_ENV", "PROMPT_COMMAND", "PWD", "OLDPWD", "TERM",
     "HOSTNAME", "SHLVL", "TMPDIR", "LANG", "PS1", "PS2", "PS4", "CDPATH",
 ];
+#[allow(dead_code)]
 const RESERVED_PREFIXES: &[&str] = &["CMUX_", "ACPMUX_", "LD_", "DYLD_", "BASH_FUNC_"];
 /// Never in the vault: a Claude subscription login is signed in per machine; base URLs reroute every agent.
+#[allow(dead_code)]
 const REFUSED: &[&str] = &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"];
 
 /// Where a value goes.
@@ -67,22 +143,26 @@ pub enum Scope {
     Machine(String),
 }
 
+#[inline]
+fn valid_repo_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= 100
+        && part != "."
+        && part != ".."
+        && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 impl Scope {
     pub fn parse(text: &str) -> Option<Scope> {
         if text == "*" {
             return Some(Scope::All);
         }
         if let Some(repo) = text.strip_prefix("repo:") {
-            let parts: Vec<&str> = repo.split('/').collect();
-            let plain = |p: &&str| {
-                !p.is_empty()
-                    && p.len() <= 100
-                    && *p != "."
-                    && *p != ".."
-                    && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            };
-            return (parts.len() == 2 && parts.iter().all(plain))
-                .then(|| Scope::Repo(repo.to_ascii_lowercase()));
+            let (owner, name) = repo.split_once('/')?;
+            if name.contains('/') || !valid_repo_part(owner) || !valid_repo_part(name) {
+                return None;
+            }
+            return Some(Scope::Repo(repo.to_ascii_lowercase()));
         }
         if let Some(vm) = text.strip_prefix("machine:") {
             return is_vm(vm).then(|| Scope::Machine(vm.to_owned()));
@@ -133,10 +213,22 @@ pub mod b64 {
     }
 
     pub fn decode(text: &str) -> Option<Vec<u8>> {
-        URL_SAFE_NO_PAD
-            .decode(text)
-            .or_else(|_| URL_SAFE.decode(text))
-            .or_else(|_| STANDARD.decode(text))
-            .ok()
+        let bytes = text.as_bytes();
+        let mut has_std = false;
+        let mut has_pad = false;
+        for &b in bytes {
+            if b == b'+' || b == b'/' {
+                has_std = true;
+            } else if b == b'=' {
+                has_pad = true;
+            }
+        }
+        if has_std {
+            STANDARD.decode(bytes).ok()
+        } else if has_pad {
+            URL_SAFE.decode(bytes).ok()
+        } else {
+            URL_SAFE_NO_PAD.decode(bytes).ok()
+        }
     }
 }
