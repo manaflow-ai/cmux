@@ -3,6 +3,8 @@
 # cmux-tui-core or ghostty-vt/Zig.
 [step.cmux-next-tui-apps]
 job = "linux"
+# reads_diff = false: pure-tree cargo test --locked -p cmux-tui-apps --lib; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 alone = true

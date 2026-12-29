@@ -2,6 +2,8 @@
 # cmux_next_ filter cannot run dependency-crate unit tests.
 [step.cmux-next-tui-extracted-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo test --locked over cmux-tui-git, cmux-tui-hosts, and cmux-tui-stores; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 alone = true
