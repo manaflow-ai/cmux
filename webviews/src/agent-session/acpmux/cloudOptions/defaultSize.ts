@@ -10,6 +10,14 @@ const AUTO_SIZE: CloudSize = "sm";
 
 let hostDefault: CloudSize = AUTO_SIZE;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The app's default size as a `cloudMachine.list` reply names it; undefined when it names none (an older app).
 export function cloudDefaultSizeFromReply(reply: unknown): CloudSize | undefined {
@@ -23,7 +31,7 @@ export function publishHostDefaultSize(size: CloudSize | undefined): void {
   const next = size ?? AUTO_SIZE;
   if (next === hostDefault) return;
   hostDefault = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The default size a new Cloud chat starts with when it picks none.
@@ -33,7 +41,10 @@ export function defaultCloudSize(): CloudSize {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// ``defaultCloudSize`` as a hook: drawn again when Settings' default changes.
