@@ -1335,7 +1335,8 @@ run_suite() {
           targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
         fi
         if [ -x "$targeted_xctest_tool" ] && [ -x "$targeted_xctest_helper" ] && [ -x "$targeted_testing_helper" ] \
-          && [ -d "$targeted_platform_path" ]; then
+          && [ -d "$targeted_platform_path" ] \
+          && grep -q -- '"--list"' scripts/ci/run_swift_test_bundle.py 2>/dev/null; then
           targeted_build=1
         fi
       fi
@@ -1489,7 +1490,8 @@ run_suite() {
   # Discover and run filters directly against it via run_swift_test_bundle.py --linux-binary to skip
   # SwiftPM `[0/1] Planning build` on `swift test list` and every `swift test --skip-build --filter`.
   local linux_direct_xctest=0 linux_xctest_bin=""
-  if [ "$lane_os" = Linux ] && [ "$targeted_build" != 1 ] && [ "${CMUX_SWIFT_LINUX_DIRECT_XCTEST:-1}" != 0 ]; then
+  if [ "$lane_os" = Linux ] && [ "$targeted_build" != 1 ] && [ "${CMUX_SWIFT_LINUX_DIRECT_XCTEST:-1}" != 0 ] \
+      && grep -q -- '--linux-binary' scripts/ci/run_swift_test_bundle.py 2>/dev/null; then
     local linux_cfg="${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" linux_bins=() cand_bin=""
     for cand_bin in "$scratch"/x86_64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest \
                     "$scratch"/aarch64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest; do
