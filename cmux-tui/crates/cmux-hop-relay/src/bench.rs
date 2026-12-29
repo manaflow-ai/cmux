@@ -190,11 +190,31 @@ impl Path {
 }
 
 pub fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
-    if sorted.is_empty() {
+    let len = sorted.len();
+    if len == 0 {
         return None;
     }
-    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    sorted.get(rank.clamp(1, sorted.len()) - 1).map(|v| (v * 10.0).round() / 10.0)
+    let scaled = ((p / 100.0) * len as f64).ceil();
+    let rank = if !scaled.is_finite() || scaled <= 1.0 {
+        1
+    } else {
+        let bits = scaled.to_bits();
+        let exp = (bits >> 52) & 0x7ff;
+        match exp.checked_sub(1023) {
+            None => 1,
+            Some(shift_exp) if shift_exp >= 63 => len,
+            Some(shift_exp) => {
+                let mantissa = (bits & 0x000f_ffff_ffff_ffff_u64) | (1u64 << 52);
+                let val = if shift_exp <= 52 {
+                    mantissa >> 52u64.saturating_sub(shift_exp)
+                } else {
+                    mantissa << shift_exp.saturating_sub(52)
+                };
+                usize::try_from(val).unwrap_or(len).clamp(1, len)
+            }
+        }
+    };
+    sorted.get(rank.saturating_sub(1)).map(|v| (v * 10.0).round() / 10.0)
 }
 
 fn summary(mut v: Vec<f64>) -> Value {
@@ -212,12 +232,14 @@ pub struct PhoneRun {
 
 /// Waits until the Mac's HELLO arrives through the relay.
 pub async fn phone_handshake(path: &mut Path, deadline: Duration) -> anyhow::Result<()> {
-    let end = Instant::now() + deadline;
-    let mut next_hello = Instant::now();
+    let now = Instant::now();
+    let end = now.checked_add(deadline).unwrap_or(now);
+    let mut next_hello = now;
     while Instant::now() < end {
-        if Instant::now() >= next_hello {
+        let tick_now = Instant::now();
+        if tick_now >= next_hello {
             path.send(Msg { kind: K_HELLO, id: 0, stamp: wall_ns(), extra: 0 }, 64);
-            next_hello = Instant::now() + Duration::from_millis(200);
+            next_hello = tick_now.checked_add(Duration::from_millis(200)).unwrap_or(tick_now);
         }
         path.flush().await;
         if path.recv(next_hello).await.iter().any(|m| m.kind == K_HELLO) {
@@ -228,7 +250,7 @@ pub async fn phone_handshake(path: &mut Path, deadline: Duration) -> anyhow::Res
 }
 
 pub async fn phone_run(path: &mut Path, run: &PhoneRun) -> Value {
-    let nonce = u32::try_from(wall_ns() % u64::from(u32::MAX)).unwrap_or(1);
+    let nonce = u32::try_from(wall_ns().checked_rem(u64::from(u32::MAX)).unwrap_or(1)).unwrap_or(1);
     let duration_ms = u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX);
     for _ in 0..3 {
         path.send(Msg { kind: K_START, id: run.test, stamp: duration_ms, extra: nonce }, 64);
@@ -251,8 +273,8 @@ async fn echo(path: &mut Path, run: &PhoneRun) -> Value {
         rtt: Option<f64>,
     }
     let start = Instant::now();
-    let stop_sending = start + run.duration;
-    let give_up = stop_sending + Duration::from_secs(5);
+    let stop_sending = start.checked_add(run.duration).unwrap_or(start);
+    let give_up = stop_sending.checked_add(Duration::from_secs(5)).unwrap_or(stop_sending);
     let mut pings: Vec<Ping> = Vec::new();
     let mut next_ping = start;
     let mut srtt: Option<f64> = None;
@@ -265,7 +287,7 @@ async fn echo(path: &mut Path, run: &PhoneRun) -> Value {
             let id = u32::try_from(pings.len()).unwrap_or(u32::MAX);
             path.send(Msg { kind: K_PING, id, stamp: wall_ns(), extra: 0 }, run.ping_bytes);
             pings.push(Ping { first: now, last: now, sends: 1, rtt: None });
-            next_ping += run.interval;
+            next_ping = next_ping.checked_add(run.interval).unwrap_or(next_ping);
         }
         let rto = Duration::from_secs_f64((2.0 * srtt.unwrap_or(200.0) / 1000.0).max(0.2));
         let mut next_rto = give_up;
@@ -273,7 +295,8 @@ async fn echo(path: &mut Path, run: &PhoneRun) -> Value {
             if p.rtt.is_some() {
                 continue;
             }
-            let due = p.last + rto * (1 << p.sends.saturating_sub(1).min(4));
+            let backoff = rto.saturating_mul(1u32 << p.sends.saturating_sub(1).min(4));
+            let due = p.last.checked_add(backoff).unwrap_or(p.last);
             if now >= due {
                 let id = u32::try_from(id).unwrap_or(u32::MAX);
                 path.send(
@@ -281,7 +304,7 @@ async fn echo(path: &mut Path, run: &PhoneRun) -> Value {
                     run.ping_bytes,
                 );
                 p.last = now;
-                p.sends += 1;
+                p.sends = p.sends.saturating_add(1);
             } else {
                 next_rto = next_rto.min(due);
             }
@@ -302,17 +325,18 @@ async fn echo(path: &mut Path, run: &PhoneRun) -> Value {
         }
     }
     let rtts: Vec<f64> = pings.iter().filter_map(|p| p.rtt).collect();
-    let lost = pings.len() - rtts.len();
-    let resends: u32 = pings.iter().map(|p| p.sends - 1).sum();
+    let lost = pings.len().saturating_sub(rtts.len());
+    let resends: u32 = pings.iter().map(|p| p.sends.saturating_sub(1)).sum();
     json!({"test": "echo", "sent": pings.len(), "lost": lost, "app_resends": resends,
            "rtt_ms": summary(rtts), "leg": path.leg_stats()})
 }
 
 async fn frames(path: &mut Path, run: &PhoneRun) -> Value {
     let start = Instant::now();
-    let end = start + run.duration + Duration::from_millis(500);
+    let stream_end = start.checked_add(run.duration).unwrap_or(start);
+    let end = stream_end.checked_add(Duration::from_millis(500)).unwrap_or(stream_end);
     let tick = Duration::from_micros(16_667);
-    let mut next_sample = start + Duration::from_millis(500);
+    let mut next_sample = start.checked_add(Duration::from_millis(500)).unwrap_or(start);
     let mut newest: Option<(u32, u64)> = None;
     let mut delays = Vec::new();
     let mut ages = Vec::new();
@@ -333,7 +357,7 @@ async fn frames(path: &mut Path, run: &PhoneRun) -> Value {
                 }
                 K_BULK => {
                     first_bulk.get_or_insert_with(Instant::now);
-                    bulk_bytes += u64::from(m.extra);
+                    bulk_bytes = bulk_bytes.saturating_add(u64::from(m.extra));
                 }
                 _ => {}
             }
@@ -342,11 +366,11 @@ async fn frames(path: &mut Path, run: &PhoneRun) -> Value {
         if now >= next_sample {
             // Sample only once frames flow, and not past the Mac's stream.
             if let Some((_, stamp)) = newest
-                && now < start + run.duration
+                && now < stream_end
             {
                 ages.push(wall_ns().saturating_sub(stamp) as f64 / 1e6);
             }
-            next_sample += tick;
+            next_sample = next_sample.checked_add(tick).unwrap_or(next_sample);
         }
     }
     let secs = first_bulk.map_or(0.0, |t| Instant::now().duration_since(t).as_secs_f64());
@@ -379,19 +403,19 @@ pub async fn mac_serve(path: &mut Path, cfg: &MacConfig) {
         let now = Instant::now();
         if now >= next_hello {
             path.send(Msg { kind: K_HELLO, id: 0, stamp: wall_ns(), extra: 0 }, 64);
-            next_hello = now + Duration::from_millis(200);
+            next_hello = now.checked_add(Duration::from_millis(200)).unwrap_or(now);
         }
         if let Some(until) = stream_until {
             if now >= until {
                 stream_until = None;
             } else {
                 while next_frame <= now {
-                    frame_id += 1;
+                    frame_id = frame_id.saturating_add(1);
                     path.send(
                         Msg { kind: K_FRAME, id: frame_id, stamp: wall_ns(), extra: 0 },
                         cfg.frame_bytes,
                     );
-                    next_frame += frame_every;
+                    next_frame = next_frame.checked_add(frame_every).unwrap_or(next_frame);
                 }
                 bulk_credit += now.duration_since(bulk_at).as_secs_f64() * bulk_per_sec;
                 bulk_at = now;
@@ -406,7 +430,10 @@ pub async fn mac_serve(path: &mut Path, cfg: &MacConfig) {
         path.flush().await;
         let mut until = next_hello;
         if stream_until.is_some() {
-            until = until.min(next_frame).min(Instant::now() + Duration::from_millis(2));
+            let poll_now = Instant::now();
+            until = until
+                .min(next_frame)
+                .min(poll_now.checked_add(Duration::from_millis(2)).unwrap_or(poll_now));
         }
         for m in path.recv(until).await {
             match m.kind {
@@ -417,7 +444,8 @@ pub async fn mac_serve(path: &mut Path, cfg: &MacConfig) {
                     last_nonce = Some(m.extra);
                     if m.id == TEST_FRAMES {
                         let now = Instant::now();
-                        stream_until = Some(now + Duration::from_millis(m.stamp));
+                        stream_until =
+                            Some(now.checked_add(Duration::from_millis(m.stamp)).unwrap_or(now));
                         next_frame = now;
                         bulk_at = now;
                         bulk_credit = 0.0;
@@ -432,7 +460,8 @@ pub async fn mac_serve(path: &mut Path, cfg: &MacConfig) {
 
 /// Reads the relayed address the phone end wrote, waiting for it.
 pub async fn read_addr_file(path: &PathBuf, wait: Duration) -> anyhow::Result<SocketAddr> {
-    let end = Instant::now() + wait;
+    let now = Instant::now();
+    let end = now.checked_add(wait).unwrap_or(now);
     loop {
         if let Ok(text) = std::fs::read_to_string(path)
             && let Ok(addr) = text.trim().parse()

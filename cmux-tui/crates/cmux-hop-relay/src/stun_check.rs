@@ -47,11 +47,31 @@ impl Report {
     /// The `q` quantile (nearest rank) of the answered round trips, in ms.
     pub fn rtt_ms_quantile(&self, q: f64) -> Option<f64> {
         let rtts = self.rtts_ms();
-        if rtts.is_empty() {
+        let len = rtts.len();
+        if len == 0 {
             return None;
         }
-        let rank = ((q * rtts.len() as f64).ceil() as usize).clamp(1, rtts.len());
-        rtts.get(rank - 1).copied()
+        let scaled = (q * len as f64).ceil();
+        let rank = if !scaled.is_finite() || scaled <= 1.0 {
+            1
+        } else {
+            let bits = scaled.to_bits();
+            let exp = (bits >> 52) & 0x7ff;
+            match exp.checked_sub(1023) {
+                None => 1,
+                Some(shift_exp) if shift_exp >= 63 => len,
+                Some(shift_exp) => {
+                    let mantissa = (bits & 0x000f_ffff_ffff_ffff_u64) | (1u64 << 52);
+                    let val = if shift_exp <= 52 {
+                        mantissa >> 52u64.saturating_sub(shift_exp)
+                    } else {
+                        mantissa << shift_exp.saturating_sub(52)
+                    };
+                    usize::try_from(val).unwrap_or(len).clamp(1, len)
+                }
+            }
+        };
+        rtts.get(rank.saturating_sub(1)).copied()
     }
 
     /// The reflexive address of the last answered try.
