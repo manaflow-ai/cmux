@@ -55,6 +55,6 @@ public final class AppSceneHostingView: NSView {
 
     public override func layout() {
         super.layout()
-        native.frame = bounds
+        if native.frame != bounds { native.frame = bounds }
     }
 }

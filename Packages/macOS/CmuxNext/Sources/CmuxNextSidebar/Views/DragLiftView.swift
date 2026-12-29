@@ -103,14 +103,16 @@ final class DragLiftView: NSView {
 
     override func layout() {
         super.layout()
-        card.frame = bounds
-        background.frame = card.bounds
-        content.frame = hasSurface ? background.contentView.bounds : card.bounds
+        if card.frame != bounds { card.frame = bounds }
+        if background.frame != card.bounds { background.frame = card.bounds }
+        let contentFrame = hasSurface ? background.contentView.bounds : card.bounds
+        if content.frame != contentFrame { content.frame = contentFrame }
         if let liftCap { liftCap.place(height: bounds.height, width: bounds.width, animated: false) }
         let radius = SidebarStyle.rowCornerRadius
         for (index, back) in stack.enumerated() {
             let depth = CGFloat(Int(back.identifier?.rawValue ?? "1") ?? 1)
-            back.frame = bounds.insetBy(dx: Metrics.space2 * depth, dy: 0).offsetBy(dx: 0, dy: Metrics.space2 * depth)
+            let backFrame = bounds.insetBy(dx: Metrics.space2 * depth, dy: 0).offsetBy(dx: 0, dy: Metrics.space2 * depth)
+            if back.frame != backFrame { back.frame = backFrame }
             let cardInBack = convert(bounds, to: back)
             let maskKey = PeekMaskKey(back: back.bounds, card: cardInBack, radius: radius)
             if stackMaskKeys[index] != maskKey || back.layer?.mask == nil {
@@ -134,9 +136,12 @@ final class DragLiftView: NSView {
             }
             let h = SidebarStyle.badgeHeight + Metrics.space1
             let w = max(h, size.width + Metrics.space4)
-            badgeBackground.frame = NSRect(x: bounds.maxX - w + Metrics.space3, y: -h / 2, width: w, height: h)
-            badgeBackground.layer?.cornerRadius = Metrics.chipCornerRadius(height: h)
-            countBadge.frame = NSRect(x: badgeBackground.frame.minX, y: badgeBackground.frame.midY - size.height / 2, width: w, height: size.height)
+            let badgeBgFrame = NSRect(x: bounds.maxX - w + Metrics.space3, y: -h / 2, width: w, height: h)
+            if badgeBackground.frame != badgeBgFrame { badgeBackground.frame = badgeBgFrame }
+            let badgeRadius = Metrics.chipCornerRadius(height: h)
+            if badgeBackground.layer?.cornerRadius != badgeRadius { badgeBackground.layer?.cornerRadius = badgeRadius }
+            let badgeLabelFrame = NSRect(x: badgeBgFrame.minX, y: badgeBgFrame.midY - size.height / 2, width: w, height: size.height)
+            if countBadge.frame != badgeLabelFrame { countBadge.frame = badgeLabelFrame }
         }
         guard let layer else { return }
         // The shadow keeps the card's shape: `morph` springs it with the size.

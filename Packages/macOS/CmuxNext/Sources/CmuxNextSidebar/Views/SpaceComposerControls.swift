@@ -22,8 +22,9 @@ final class SpaceComposerRow: NSView {
     static func cornerRadius(height: CGFloat) -> CGFloat { (height * 0.3).rounded() }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let oldRadius = Self.cornerRadius(height: bounds.height)
         super.setFrameSize(newSize)
-        needsDisplay = true
+        if Self.cornerRadius(height: bounds.height) != oldRadius { needsDisplay = true }
     }
 
     @available(*, unavailable)
@@ -36,9 +37,11 @@ final class SpaceComposerRow: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            layer?.cornerRadius = Self.cornerRadius(height: bounds.height)
+            let radius = Self.cornerRadius(height: bounds.height)
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
             let lit = onPress != nil && (isHovered || isPressed)
-            layer?.backgroundColor = (isPressed && onPress != nil ? Palette.pressedFill : lit ? Palette.selectionFill : restsClear ? .clear : Palette.hoverFill).cgColor
+            let bg = (isPressed && onPress != nil ? Palette.pressedFill : lit ? Palette.selectionFill : restsClear ? .clear : Palette.hoverFill).cgColor
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
         }
     }
 
@@ -52,8 +55,14 @@ final class SpaceComposerRow: NSView {
         keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false }
+    override func mouseEntered(with event: NSEvent) {
+        guard onPress != nil else { return }
+        isHovered = true
+    }
+    override func mouseExited(with event: NSEvent) {
+        if isHovered { isHovered = false }
+        if isPressed { isPressed = false }
+    }
     override func mouseDown(with event: NSEvent) {
         guard onPress != nil else { return super.mouseDown(with: event) }
         isPressed = true
