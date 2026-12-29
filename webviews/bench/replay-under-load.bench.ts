@@ -303,19 +303,30 @@ async function run(): Promise<Reading> {
     };
 
     // ---------- the pane, built as production React ----------
-    const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "replay-under-load-"));
-    releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
-    const { build } = await import("vite");
-    if (PAINTER !== "dom-floor")
-      await build({
-        configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-        build: {
-          outDir: out,
-          emptyOutDir: true,
-          ...(PROFILE || TRACE ? { minify: false } : {}),
-        },
-        logLevel: "error",
-      });
+    // Reuse a prebuilt production pane directory (CMUX_BENCH_PANE_DIR, built before stress-ng starts)
+    // when neither --profile nor --trace requests unminified output, avoiding running Vite under 4x CPU load.
+    const prebuiltPane =
+      PAINTER !== "dom-floor" && !PROFILE && !TRACE && process.env.CMUX_BENCH_PANE_DIR
+        ? process.env.CMUX_BENCH_PANE_DIR
+        : "";
+    const usePrebuilt = Boolean(prebuiltPane && fs.existsSync(path.join(prebuiltPane, "index.html")));
+    const out = usePrebuilt
+      ? prebuiltPane
+      : fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "replay-under-load-"));
+    if (!usePrebuilt) {
+      releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
+      const { build } = await import("vite");
+      if (PAINTER !== "dom-floor")
+        await build({
+          configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
+          build: {
+            outDir: out,
+            emptyOutDir: true,
+            ...(PROFILE || TRACE ? { minify: false } : {}),
+          },
+          logLevel: "error",
+        });
+    }
     const statics = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",

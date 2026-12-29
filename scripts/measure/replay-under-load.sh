@@ -142,6 +142,15 @@ if [ "$load_qos" != default ]; then
     load_wrap=(nice -n 10)
   fi
 fi
+# Prebuild the production pane BEFORE starting 4x-core stress-ng so Vite runs uncontended (~20s instead of ~180-230s
+# under 4x CPU saturation); --profile/--trace need unminified builds so they still build inside the bench.
+if [ "$profile" -eq 0 ] && [ -z "$trace" ] && [ -z "${CMUX_BENCH_PANE_DIR:-}" ] && [ -f bench/support/prebuild.ts ]; then
+  pane_dist="$work/pane-dist"
+  if bun bench/support/prebuild.ts pane "$pane_dist" >"$work/prebuild.log" 2>&1 && [ -f "$pane_dist/index.html" ]; then
+    export CMUX_BENCH_PANE_DIR="$pane_dist"
+  fi
+fi
+
 # The load first, by PID (this script started it; cleanup stops only it), and enough of it to be running before the
 # replay's warm-up ends.
 if [ "$load_tool" = stress-ng ]; then
