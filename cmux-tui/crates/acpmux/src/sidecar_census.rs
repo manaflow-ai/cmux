@@ -1237,11 +1237,10 @@ pub(crate) fn classify(
     path: Option<&str>,
     identity_of: impl Fn(u32) -> Option<crate::agent_host::tree::Identity>,
 ) -> Census {
-    match unknowns(found, leader, sidecars, path, identity_of).first() {
+    match unknowns(found, leader, sidecars, path, &identity_of).first() {
         Some(p) => {
-            let first = p.args.split_whitespace().next().unwrap_or_default();
-            let comm = Path::new(first).file_name().map_or(first.into(), |n| n.to_string_lossy());
-            Census::Busy { pid: p.pid, comm: comm.into_owned() }
+            let comm = accounting::display_comm(&p.args, identity_of(p.pid).as_ref());
+            Census::Busy { pid: p.pid, comm }
         }
         None => Census::Clear,
     }
