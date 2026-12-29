@@ -20,6 +20,8 @@ public final class GroupCustomSwatchView: NSView {
         let isChosen: Bool
     }
 
+    @MainActor private static let eyedropperImage: NSImage? = NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil)
+
     private let fill = CALayer()
     private let ring = CALayer()
     private let glyph = NSImageView()
@@ -37,7 +39,7 @@ public final class GroupCustomSwatchView: NSView {
             sublayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull(), "borderColor": NSNull()]
             layer?.addSublayer(sublayer)
         }
-        glyph.image = NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil)
+        glyph.image = Self.eyedropperImage
         glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: Metrics.smallIconSize - Metrics.space1, weight: .semibold)
         addSubview(glyph)
         setAccessibilityElement(true)

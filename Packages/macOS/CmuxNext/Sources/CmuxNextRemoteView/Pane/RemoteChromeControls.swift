@@ -58,16 +58,51 @@ enum RemoteChrome {
 /// A borderless chrome button: optional symbol, title, a hover fill drawn
 /// with the theme's hover color (no accent), and an action closure.
 final class RemoteChromeButton: NSButton {
+    struct ChannelKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init?(_ color: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    struct TitleRenderKey: Equatable {
+        let title: String
+        let font: NSFont
+        let text: ChannelKey
+    }
+
     var onPress: (() -> Void)?
     private var hoverFill = NSColor.clear
     private var restingFill = NSColor.clear
-    private(set) var cachedTitleKey: (title: String, font: NSFont, text: NSColor)?
+    private(set) var cachedTitleKey: TitleRenderKey?
+    private var appliedLayerFill: ChannelKey?
+    private var applyingTheme = false
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, text in
+        NSAttributedString(string: title, attributes: [.foregroundColor: text, .font: font])
+    }
+    var onUpdateLayerFill: (@MainActor () -> Void)?
     private var isHovering = false {
         didSet { guard isHovering != oldValue else { return }; needsDisplay = true }
     }
 
     override var title: String {
         didSet { cachedTitleKey = nil }
+    }
+
+    override var font: NSFont? {
+        didSet { if font != oldValue { cachedTitleKey = nil } }
+    }
+
+    override var contentTintColor: NSColor? {
+        didSet { if !applyingTheme { cachedTitleKey = nil } }
     }
 
     init(title: String, symbol: String? = nil, height: CGFloat = 26) {
@@ -101,25 +136,38 @@ final class RemoteChromeButton: NSButton {
 
     /// `fill` is the resting background (a selected segment); hover draws over it.
     func apply(text: NSColor, hover: NSColor, fill: NSColor = .clear) {
-        if contentTintColor != text { contentTintColor = text }
-        let titleFont = font ?? Typography.system(size: TypeScale.detail, weight: .medium)
+        let resolvedFont = font ?? Typography.system(size: TypeScale.detail, weight: .medium)
         let currentTitle = title
-        if cachedTitleKey?.title != currentTitle || cachedTitleKey?.font != titleFont || cachedTitleKey?.text != text {
-            cachedTitleKey = (currentTitle, titleFont, text)
-            attributedTitle = NSAttributedString(string: currentTitle, attributes: [
-                .foregroundColor: text, .font: titleFont,
-            ])
+        let key = ChannelKey(text, appearance: effectiveAppearance).map {
+            TitleRenderKey(title: currentTitle, font: resolvedFont, text: $0)
         }
-        let fillChanged = hoverFill != hover || restingFill != fill
+        if key == nil || cachedTitleKey != key || attributedTitle.string != currentTitle {
+            applyingTheme = true
+            contentTintColor = text
+            attributedTitle = makeAttributedTitle(currentTitle, resolvedFont, text)
+            applyingTheme = false
+            cachedTitleKey = key
+        }
         hoverFill = hover
         restingFill = fill
-        if fillChanged || layer?.backgroundColor == nil { updateLayer() }
+        updateLayer()
     }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = (isHovering ? hoverFill : restingFill).cgColor
+        guard let layer else {
+            appliedLayerFill = nil
+            return
+        }
+        let activeFill = isHovering ? hoverFill : restingFill
+        let fillKey = ChannelKey(activeFill, appearance: effectiveAppearance)
+        if let fillKey, appliedLayerFill == fillKey { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.backgroundColor = activeFill.cgColor
+        }
+        appliedLayerFill = fillKey
+        onUpdateLayerFill?()
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }
