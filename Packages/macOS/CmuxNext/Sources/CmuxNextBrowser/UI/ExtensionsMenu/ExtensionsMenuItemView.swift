@@ -135,10 +135,12 @@ final class ExtensionsMenuItemView: NSView {
         var trailing = bounds.width - (style.rowInset - (square - style.buttonIcon) / 2)
         for button in [moreButton, pinButton, sidePanelButton] where !button.isHidden {
             trailing -= square
-            button.frame = NSRect(x: trailing, y: y, width: square, height: square)
+            let nextFrame = NSRect(x: trailing, y: y, width: square, height: square)
+            if button.frame != nextFrame { button.frame = nextFrame }
             trailing -= style.buttonSpacing
         }
-        primary.frame = NSRect(x: 0, y: 0, width: max(0, trailing), height: bounds.height)
+        let primaryFrame = NSRect(x: 0, y: 0, width: max(0, trailing), height: bounds.height)
+        if primary.frame != primaryFrame { primary.frame = primaryFrame }
     }
 
     // MARK: Highlight

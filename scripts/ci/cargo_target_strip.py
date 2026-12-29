@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -49,13 +51,52 @@ def profile_dirs(target: Path) -> list[Path]:
     return sorted({p.parent for depth in range(5) for p in target.glob("*/" * depth + ".fingerprint")})
 
 
+def _dir_size_bytes(root: str) -> int:
+    total = 0
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                        elif entry.is_symlink() and entry.is_file(follow_symlinks=True):
+                            total += entry.stat(follow_symlinks=True).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
 def remove(path: Path) -> int:
+    path_str = os.fspath(path)
     try:
-        size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.is_dir() else path.stat().st_size
+        st = os.lstat(path_str)
     except OSError:
+        st = None
+    if st is None:
         size = 0
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path, ignore_errors=True)
+        is_real_dir = False
+    elif stat.S_ISLNK(st.st_mode):
+        is_real_dir = False
+        try:
+            target_st = os.stat(path_str)
+            size = _dir_size_bytes(path_str) if stat.S_ISDIR(target_st.st_mode) else target_st.st_size
+        except OSError:
+            size = 0
+    elif stat.S_ISDIR(st.st_mode):
+        is_real_dir = True
+        size = _dir_size_bytes(path_str)
+    else:
+        is_real_dir = False
+        size = st.st_size
+    if is_real_dir:
+        shutil.rmtree(path_str, ignore_errors=True)
     else:
         path.unlink(missing_ok=True)
     return size
@@ -85,22 +126,37 @@ def strip(target: Path, crates: set[str], binaries: set[str] | None = None, keep
     binaries = (binaries or set()) - crates - (keep or set())
     removed = freed = 0
     for profile in profile_dirs(target):
-        for child in list(profile.iterdir()):
-            if child.is_file() or child.is_symlink():
+        try:
+            with os.scandir(profile) as entries:
+                profile_entries = list(entries)
+        except OSError:
+            continue
+        for entry in profile_entries:
+            is_link = entry.is_symlink()
+            if is_link or entry.is_file(follow_symlinks=False):
                 # Top-level outputs (binaries, .d files, rlibs a later build relinks) are workspace products.
-                freed += remove(child)
+                freed += remove(Path(entry.path))
                 removed += 1
-            elif child.name in {"incremental", "examples"}:
-                freed += remove(child)
+            elif entry.name in {"incremental", "examples"}:
+                freed += remove(Path(entry.path))
                 removed += 1
         for sub in (".fingerprint", "build", "deps"):
             folder = profile / sub
-            if not folder.is_dir():
+            try:
+                with os.scandir(folder) as entries:
+                    folder_entries = list(entries)
+            except OSError:
                 continue
-            for entry in list(folder.iterdir()):
+            for entry in folder_entries:
                 name = stem(entry.name)
-                if name in crates or (sub == "deps" and name in binaries and is_executable(entry)):
-                    freed += remove(entry)
+                if name in crates or (
+                    sub == "deps"
+                    and name in binaries
+                    and "." not in entry.name
+                    and not entry.is_symlink()
+                    and entry.is_file(follow_symlinks=False)
+                ):
+                    freed += remove(Path(entry.path))
                     removed += 1
     return removed, freed
 

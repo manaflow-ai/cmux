@@ -1,5 +1,6 @@
 import { createContext, useEffect, useState } from "react";
-import { PROMPT_PENDING_AFTER_MS, type AcpmuxRow, type PromptDelivery } from "../model";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { PROMPT_PENDING_AFTER_MS, type PromptDelivery } from "../model";
 import { type StringKey } from "../i18n";
 import { sendRetriesItself, type FailedRun } from "../sendFailure";
 
@@ -31,8 +32,48 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
   const [late, setLate] = useState(() => Date.now() - sentAt >= PENDING_AFTER_MS);
   useEffect(() => {
     if (!sending || late) return;
-    const timer = setTimeout(() => setLate(true), Math.max(0, PENDING_AFTER_MS - (Date.now() - sentAt)));
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = sentAt + PENDING_AFTER_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const markLate = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      setLate(true);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        markLate();
+        return;
+      }
+      // timeout: pending prompt indicator delay; hibernates while hidden.
+      timer = setTimeout(markLate, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [sending, late, sentAt]);
   // Once it went again by itself, its next try keeps the row from its first frame: no footer
   // flashing between tries.

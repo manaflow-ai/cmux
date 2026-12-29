@@ -80,7 +80,7 @@ impl ConfigStore {
         if let Some((revision, effective)) = cached
             && effective != state.effective().root
         {
-            state = state.with_revision(revision + 1);
+            state = state.with_revision(revision.saturating_add(1));
         }
         let history = state_dir.as_deref().map(|dir| HistoryLog::new(dir, &config_path));
         // Revisions continue past the history's too (a lost cache must not

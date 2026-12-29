@@ -160,7 +160,8 @@ final class ExtensionsMenuHoverButton: NSView {
         super.layout()
         let size = imageView.frame.size
         let boxX = insets.left
-        imageView.frame.origin = NSPoint(x: boxX + (imageBox - size.width) / 2, y: (bounds.height - size.height) / 2)
+        let iconOrigin = NSPoint(x: boxX + (imageBox - size.width) / 2, y: (bounds.height - size.height) / 2)
+        if imageView.frame.origin != iconOrigin { imageView.frame.origin = iconOrigin }
         guard titleLabel.superview != nil else { return }
         // The text boxes span from `x` to the right inset; each frame adds its label's padding
         // around its text box (a frame the size of the text alone truncated the name).
@@ -168,14 +169,17 @@ final class ExtensionsMenuHoverButton: NSView {
         let width = max(0, bounds.width - x - insets.right)
         let height = ceil(resolvedTitleSize().height)
         guard detailLabel.superview != nil, !detailLabel.stringValue.isEmpty else {
-            titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
+            let tFrame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
+            if titleLabel.frame != tFrame { titleLabel.frame = tFrame }
             return
         }
         // Two lines centered together, the name over its access.
         let detailHeight = ceil(resolvedDetailSize().height)
         let top = (bounds.height - height - detailHeight) / 2
-        titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: top, width: width, height: height))
-        detailLabel.frame = detailLabel.frame(forAlignmentRect: NSRect(x: x, y: top + height, width: width, height: detailHeight))
+        let tFrame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: top, width: width, height: height))
+        let dFrame = detailLabel.frame(forAlignmentRect: NSRect(x: x, y: top + height, width: width, height: detailHeight))
+        if titleLabel.frame != tFrame { titleLabel.frame = tFrame }
+        if detailLabel.frame != dFrame { detailLabel.frame = dFrame }
     }
 
     // MARK: Drawing

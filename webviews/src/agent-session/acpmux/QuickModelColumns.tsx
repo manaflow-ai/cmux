@@ -947,38 +947,48 @@ function Columns({
   // Every row the effort column can show for every model of every tab (catalog levels, Ultracode where
   // the harness offers it, the running chat's levels, providers, Fast): the column takes the widest once,
   // so it never moves as the highlight changes model (effortColumnWidth).
-  const effortLabels = useMemo(() => {
+  const { effortLabels, effortKey } = useMemo(() => {
     const texts = new Set<string>();
     const providers = new Set<string>();
     for (const choice of effort?.levels ?? []) if (!isDefaultChoice(choice)) texts.add(choice.name);
     let anyFast = !!fast;
-    for (const family of list)
-      for (const model of [...family.models, ...family.more]) {
-        if (model.canFast) anyFast = true;
-        if (model.efforts?.length) {
-          const levels = reasoningChoices(
-            model.efforts.map((value) => ({ value })),
-            { efforts: model.efforts, ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}) },
-            t,
-          );
-          for (const choice of levels) texts.add(choice.name);
-          if (family.ultracode && model.efforts.includes("xhigh")) texts.add(t("effort.level.ultracode"));
-        }
-        if ((model.offers?.length ?? 0) > 1)
-          for (const offer of model.offers ?? []) providers.add(offer.provider ?? offer.name);
+    const visitModel = (family: QuickFamily, model: QuickFamily["models"][number]) => {
+      if (model.canFast) anyFast = true;
+      if (model.efforts?.length) {
+        const levels = reasoningChoices(
+          model.efforts.map((value) => ({ value })),
+          { efforts: model.efforts, ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}) },
+          t,
+        );
+        for (const choice of levels) texts.add(choice.name);
+        if (family.ultracode && model.efforts.includes("xhigh")) texts.add(t("effort.level.ultracode"));
       }
-    const labels: EffortLabel[] = [
-      ...[...texts].map((text) => ({ text, mark: "check" as const })),
-      ...[...providers].map((text) => ({ text, mark: "check" as const, provider: true })),
-      ...(anyFast ? [{ text: t("picker.chipFast"), mark: "switch" as const }] : []),
-    ];
-    return labels;
+      if ((model.offers?.length ?? 0) > 1)
+        for (const offer of model.offers ?? []) providers.add(offer.provider ?? offer.name);
+    };
+    for (const family of list) {
+      for (const model of family.models) visitModel(family, model);
+      for (const model of family.more) visitModel(family, model);
+    }
+    const labels: EffortLabel[] = [];
+    const labelTexts: string[] = [];
+    for (const text of texts) {
+      labels.push({ text, mark: "check" });
+      labelTexts.push(text);
+    }
+    for (const text of providers) {
+      labels.push({ text, mark: "check", provider: true });
+      labelTexts.push(text);
+    }
+    if (anyFast) {
+      const fastText = t("picker.chipFast");
+      labels.push({ text: fastText, mark: "switch" });
+      labelTexts.push(fastText);
+    }
+    // Sorted like the names: the rail's order is not the column's width.
+    labelTexts.sort();
+    return { effortLabels: labels, effortKey: labelTexts.join("\u0000") };
   }, [list, effort?.levels, fast, t]);
-  // Sorted like the names: the rail's order is not the column's width.
-  const effortKey = effortLabels
-    .map((label) => label.text)
-    .sort()
-    .join("\u0000");
   useLayoutEffect(() => {
     const doc = popupNode?.ownerDocument;
     let active = true;

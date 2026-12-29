@@ -184,9 +184,9 @@ impl KeyRing {
 
     /// How a handshake offering `public` (or a live link keyed to it) stands at `now_unix_ms`.
     pub fn standing(&self, public: &[u8; 32], now_unix_ms: u64) -> Standing {
-        if self.revoked.contains(public) {
-            return Standing::Rejected;
-        }
+        // `current` and `retiring` are strictly invariant-disjoint from `revoked` (enforced by
+        // `new`, `rotate`, `revoke_retiring` and `force_rekey`), so checking them directly avoids
+        // walking the `revoked` BTreeSet on every handshake and live-link check.
         if public == &self.current.public {
             return Standing::Current;
         }
@@ -333,5 +333,49 @@ mod tests {
 
         assert_eq!((dropped_before, rtt_before), (1000, 3));
         assert_eq!((dropped_after, rekeyed_in_grace, rtt_after), (0, 1000, 1));
+    }
+
+    #[test]
+    fn standing_matches_revoked_checked_reference_across_lifecycle() {
+        let mut ring = KeyRing::new([0_u8; 32], 100);
+        let mut ref_revoked = BTreeSet::new();
+        for i in 1_u8..=40 {
+            let next = [i; 32];
+            if i % 5 == 0 {
+                let prev = ring.current().public;
+                ring.force_rekey(next, u64::from(i) * 1000).unwrap();
+                ref_revoked.insert(prev);
+            } else {
+                ring.rotate(next, 500, u64::from(i) * 1000).unwrap();
+                if i % 3 == 0
+                    && let Some(rev) = ring.revoke_retiring()
+                {
+                    ref_revoked.insert(rev.public);
+                }
+            }
+            for probe_byte in 0_u8..=42 {
+                let probe = [probe_byte; 32];
+                for now in
+                    [u64::from(i) * 1000, u64::from(i) * 1000 + 499, u64::from(i) * 1000 + 500]
+                {
+                    let expected = if ref_revoked.contains(&probe) {
+                        Standing::Rejected
+                    } else if probe == ring.current().public {
+                        Standing::Current
+                    } else if let Some((old, until)) = ring.retiring(now) {
+                        if old.public == probe {
+                            Standing::Retiring { until_unix_ms: until }
+                        } else {
+                            Standing::Rejected
+                        }
+                    } else {
+                        Standing::Rejected
+                    };
+                    assert_eq!(ring.standing(&probe, now), expected);
+                    assert_eq!(ring.accepts(&probe, now), expected != Standing::Rejected);
+                    assert_eq!(ring.must_rekey(&probe, now), expected == Standing::Rejected);
+                }
+            }
+        }
     }
 }

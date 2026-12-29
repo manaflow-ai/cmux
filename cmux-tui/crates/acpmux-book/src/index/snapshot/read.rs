@@ -12,6 +12,12 @@ pub(super) enum Frame {
     End,
 }
 
+pub(super) enum FrameKey<'a> {
+    Row { last_activity: u64, origin: &'a str, chat_id: &'a str, len: usize },
+    Skipped(usize),
+    End,
+}
+
 struct Forward {
     rows: Vec<BufferedRow>,
     next_offset: u64,
@@ -318,9 +324,9 @@ impl DiskSnapshot {
         }
     }
 
-    pub(super) fn read_frame(&self, input: &mut &[u8]) -> io::Result<Frame> {
+    fn parse_frame_envelope<'a>(input: &mut &'a [u8]) -> io::Result<Option<(&'a [u8], usize)>> {
         if input.is_empty() {
-            return Ok(Frame::End);
+            return Ok(None);
         }
         let available = input.len();
         if available < 4 {
@@ -337,28 +343,49 @@ impl DiskSnapshot {
         if frame_len > available {
             return Err(super::fatal("short snapshot frame"));
         }
-        let (frame, rest) = input.split_at(frame_len);
+        let (frame, rest) = input
+            .split_at_checked(frame_len)
+            .ok_or_else(|| super::fatal("short snapshot frame"))?;
         *input = rest;
-        let body_len = frame_len - TRAILER_BYTES;
-        let trailer =
-            read_u32(frame.get(body_len..).ok_or_else(|| super::fatal("snapshot frame trailer"))?)?
-                as usize;
-        if trailer != body_len {
+        let record_len = frame_len.saturating_sub(TRAILER_BYTES);
+        let trailer = read_u32(
+            frame.get(record_len..).ok_or_else(|| super::fatal("snapshot frame trailer"))?,
+        )? as usize;
+        if trailer != record_len {
             return Err(super::fatal("snapshot frame extent"));
         }
-        let mut record =
-            frame.get(..body_len).ok_or_else(|| super::fatal("snapshot frame body"))?;
-        match codec::read(&mut record) {
-            Ok(Some((record_value, len)))
-                if len == body_len
-                    && record.is_empty()
-                    && record_value.seq == self.seq()
-                    && !record_value.gone =>
-            {
-                Ok(Frame::Row(Arc::new(record_value.summary), frame_len))
-            }
-            Ok(Some(_)) | Ok(None) | Err(_) => Ok(Frame::Skipped(frame_len)),
+        let record = frame.get(..record_len).ok_or_else(|| super::fatal("snapshot frame body"))?;
+        Ok(Some((record, frame_len)))
+    }
+
+    pub(super) fn read_frame(&self, input: &mut &[u8]) -> io::Result<Frame> {
+        let Some((record, frame_len)) = Self::parse_frame_envelope(input)? else {
+            return Ok(Frame::End);
+        };
+        match codec::decode_snapshot_summary_slice(record, self.seq()) {
+            Ok(Some(summary)) => Ok(Frame::Row(Arc::new(summary), frame_len)),
+            Ok(None) | Err(_) => Ok(Frame::Skipped(frame_len)),
         }
+    }
+
+    /// Validates one snapshot frame and returns its borrowed sort-key components with zero heap
+    /// allocations, for sparse-block seeking (`seek_position`).
+    pub(super) fn read_frame_key<'a>(&self, input: &mut &'a [u8]) -> io::Result<FrameKey<'a>> {
+        let Some((record, frame_len)) = Self::parse_frame_envelope(input)? else {
+            return Ok(FrameKey::End);
+        };
+        match codec::read_snapshot_sort_key_slice(record, self.seq()) {
+            Some((last_activity, origin, chat_id)) => {
+                Ok(FrameKey::Row { last_activity, origin, chat_id, len: frame_len })
+            }
+            None => Ok(FrameKey::Skipped(frame_len)),
+        }
+    }
+
+    /// Validates frame header/trailer structure and returns `frame_len` without CRC or JSON decode,
+    /// for ordinal skips (`position_at`) that treat valid and skipped frames identically.
+    pub(super) fn skip_frame(&self, input: &mut &[u8]) -> io::Result<Option<usize>> {
+        Ok(Self::parse_frame_envelope(input)?.map(|(_, frame_len)| frame_len))
     }
 
     fn forward(

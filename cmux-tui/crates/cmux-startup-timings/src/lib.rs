@@ -164,43 +164,136 @@ impl StartupTimings {
 
     /// One JSON line: the process, when, the total and each lap.
     pub fn to_line(&self, pid: u32, at_ms: u64) -> serde_json::Value {
-        let ms = |took: Duration| (took.as_secs_f64() * 10_000.0).round() / 10.0;
-        serde_json::json!({
-            "pid": pid,
-            "at_ms": at_ms,
-            "total_ms": ms(self.total()),
-            "steps": self
-                .steps
-                .iter()
-                .map(|step| match step.rows {
-                    Some(rows) => {
-                        serde_json::json!({"step": step.name, "ms": ms(step.took), "rows": rows})
+        let ms_value = |took: Duration| {
+            let rounded = (took.as_secs_f64() * 10_000.0).round() / 10.0;
+            serde_json::Number::from_f64(rounded)
+                .map_or(serde_json::Value::Null, serde_json::Value::Number)
+        };
+        let mut steps = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            let mut obj = serde_json::Map::with_capacity(if step.rows.is_some() { 3 } else { 2 });
+            obj.insert("step".to_owned(), serde_json::Value::String(step.name.as_ref().to_owned()));
+            obj.insert("ms".to_owned(), ms_value(step.took));
+            if let Some(rows) = step.rows {
+                obj.insert("rows".to_owned(), serde_json::Value::from(rows));
+            }
+            steps.push(serde_json::Value::Object(obj));
+        }
+        let mut root = serde_json::Map::with_capacity(4);
+        root.insert("pid".to_owned(), serde_json::Value::from(pid));
+        root.insert("at_ms".to_owned(), serde_json::Value::from(at_ms));
+        root.insert("total_ms".to_owned(), ms_value(self.total()));
+        root.insert("steps".to_owned(), serde_json::Value::Array(steps));
+        serde_json::Value::Object(root)
+    }
+
+    fn write_slowest_into(&self, count: usize, out: &mut String) {
+        if count == 0 || self.steps.is_empty() {
+            return;
+        }
+        let k = count.min(self.steps.len());
+        if k <= 8 {
+            // Stable top-k selection in a single O(N) pass with zero heap allocation.
+            let mut top: [(Duration, usize); 8] = [(Duration::ZERO, usize::MAX); 8];
+            let mut filled = 0usize;
+            for (idx, step) in self.steps.iter().enumerate() {
+                let candidate = (step.took, idx);
+                let mut pos = filled;
+                while pos > 0 {
+                    let prev = top.get(pos - 1).copied().unwrap_or((Duration::ZERO, usize::MAX));
+                    // Higher duration comes first; equal durations keep original order (lower idx).
+                    if candidate.0 > prev.0 || (candidate.0 == prev.0 && candidate.1 < prev.1) {
+                        if pos < k
+                            && let Some(dst) = top.get_mut(pos)
+                        {
+                            *dst = prev;
+                        }
+                        pos -= 1;
+                    } else {
+                        break;
                     }
-                    None => serde_json::json!({"step": step.name, "ms": ms(step.took)}),
-                })
-                .collect::<Vec<_>>(),
-        })
+                }
+                if pos < k {
+                    if let Some(dst) = top.get_mut(pos) {
+                        *dst = candidate;
+                    }
+                    if filled < k {
+                        filled += 1;
+                    }
+                }
+            }
+            for (i, (_, idx)) in top.into_iter().take(filled).enumerate() {
+                if let Some(step) = self.steps.get(idx) {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(step.name.as_ref());
+                    out.push(' ');
+                    push_u128(out, step.took.as_millis());
+                    out.push_str(" ms");
+                }
+            }
+            return;
+        }
+        let mut order: Vec<(Duration, usize)> =
+            self.steps.iter().enumerate().map(|(idx, step)| (step.took, idx)).collect();
+        let cmp = |a: &(Duration, usize), b: &(Duration, usize)| {
+            b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+        };
+        if k < order.len() {
+            order.select_nth_unstable_by(k - 1, cmp);
+            order.truncate(k);
+        }
+        order.sort_unstable_by(cmp);
+        for (i, (_, idx)) in order.into_iter().enumerate() {
+            if let Some(step) = self.steps.get(idx) {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(step.name.as_ref());
+                out.push(' ');
+                push_u128(out, step.took.as_millis());
+                out.push_str(" ms");
+            }
+        }
     }
 
     /// A one-line summary for the log: the total and the slowest laps.
     pub fn summary(&self) -> String {
-        format!(
-            "startup {} ms to the first answer; slowest: {}",
-            self.total().as_millis(),
-            self.slowest(3)
-        )
+        let mut out = String::with_capacity(128);
+        out.push_str("startup ");
+        push_u128(&mut out, self.total().as_millis());
+        out.push_str(" ms to the first answer; slowest: ");
+        self.write_slowest_into(3, &mut out);
+        out
     }
 
     /// The `count` slowest laps, slowest first: `step N ms, ...`.
     pub fn slowest(&self, count: usize) -> String {
-        let mut slowest = self.steps();
-        slowest.sort_by_key(|(_, took)| std::cmp::Reverse(*took));
-        slowest
-            .iter()
-            .take(count)
-            .map(|(step, took)| format!("{step} {} ms", took.as_millis()))
-            .collect::<Vec<_>>()
-            .join(", ")
+        if count == 0 || self.steps.is_empty() {
+            return String::new();
+        }
+        let mut out = String::with_capacity(count.min(self.steps.len()).saturating_mul(32));
+        self.write_slowest_into(count, &mut out);
+        out
+    }
+}
+
+fn push_u128(out: &mut String, mut n: u128) {
+    let mut buf = [0u8; 39];
+    let mut pos = buf.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for &b in buf.get(pos..).unwrap_or_default() {
+        out.push(b as char);
     }
 }
 
@@ -218,21 +311,210 @@ pub fn unix_now_ms() -> u64 {
 pub fn append_startup_timings(session_dir: &Path, line: &serde_json::Value) -> std::io::Result<()> {
     let path = session_dir.join(STARTUP_TIMINGS_FILE);
     let previous = fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<&str> = previous.lines().filter(|line| !line.trim().is_empty()).collect();
-    let new_line = line.to_string();
-    lines.push(&new_line);
-    let keep = lines.get(lines.len().saturating_sub(KEPT_STARTS)..).unwrap_or_default();
+    let keep_prev = KEPT_STARTS.saturating_sub(1);
+    let mut kept_rev: [&str; KEPT_STARTS] = [""; KEPT_STARTS];
+    let mut kept_count = 0usize;
+    let mut prev_bytes = 0usize;
+    for prev_line in previous.lines().rev().filter(|l| !l.trim().is_empty()).take(keep_prev) {
+        if let Some(slot) = kept_rev.get_mut(kept_count) {
+            *slot = prev_line;
+            kept_count += 1;
+            prev_bytes += prev_line.len() + 1;
+        }
+    }
+    let mut buf = Vec::with_capacity(prev_bytes + 256);
+    for prev_line in kept_rev.into_iter().take(kept_count).rev() {
+        buf.extend_from_slice(prev_line.as_bytes());
+        buf.push(b'\n');
+    }
+    if KEPT_STARTS > 0 {
+        let _ = serde_json::to_writer(&mut buf, line);
+        buf.push(b'\n');
+    }
     let staged = session_dir.join(format!(".{STARTUP_TIMINGS_FILE}.{}", std::process::id()));
     {
         let mut file = fs::File::create(&staged)?;
-        for line in keep {
-            file.write_all(line.as_bytes())?;
-            file.write_all(b"\n")?;
-        }
+        file.write_all(&buf)?;
     }
     fs::rename(&staged, &path).inspect_err(|_| {
         let _ = fs::remove_file(&staged);
     })
+}
+
+enum PrefilterResult {
+    NoMatch,
+    MaybeMatch,
+}
+
+#[inline]
+fn is_json_ws(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while let Some(&b) = bytes.get(i) {
+        if is_json_ws(b) {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// Skips a JSON string starting at the opening `"` and returns the index right after the closing `"`.
+fn skip_json_string(bytes: &[u8], mut i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    i += 1;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'\\' => {
+                i += 2;
+            }
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Skips any JSON value starting at `i` and returns the index immediately after it.
+fn skip_json_value(bytes: &[u8], mut i: usize) -> Option<usize> {
+    match bytes.get(i)? {
+        b'"' => skip_json_string(bytes, i),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            while let Some(&b) = bytes.get(i) {
+                match b {
+                    b'"' => i = skip_json_string(bytes, i)?,
+                    b'{' | b'[' => {
+                        depth += 1;
+                        i += 1;
+                    }
+                    b'}' | b']' => {
+                        depth = depth.checked_sub(1)?;
+                        i += 1;
+                        if depth == 0 {
+                            return Some(i);
+                        }
+                    }
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        _ => {
+            while let Some(&b) = bytes.get(i) {
+                if matches!(b, b',' | b'}' | b']') || is_json_ws(b) {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
+/// Parses a top-level JSON integer field value without allocation; returns `(parsed_u64, next_idx)`.
+fn parse_u64_value(bytes: &[u8], i: usize) -> Option<(Option<u64>, usize)> {
+    let first = *bytes.get(i)?;
+    if !first.is_ascii_digit() {
+        return skip_json_value(bytes, i).map(|next| (None, next));
+    }
+    let mut idx = i;
+    let mut acc = 0u64;
+    let mut overflow = false;
+    while let Some(&b) = bytes.get(idx) {
+        if b.is_ascii_digit() {
+            let digit = u64::from(b - b'0');
+            match acc.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                Some(v) => acc = v,
+                None => overflow = true,
+            }
+            idx += 1;
+        } else {
+            break;
+        }
+    }
+    // If followed by `.`, `e`, or `E`, it is a float (not a u64); skip the rest of the number.
+    if let Some(&b) = bytes.get(idx)
+        && !matches!(b, b',' | b'}' | b']')
+        && !is_json_ws(b)
+    {
+        return skip_json_value(bytes, i).map(|next| (None, next));
+    }
+    let val = if overflow { None } else { Some(acc) };
+    Some((val, idx))
+}
+
+/// Zero-allocation prefilter checking whether a JSONL line could be a top-level JSON object with
+/// `pid == want_pid` and `at_ms == want_at_ms`. Conservatively returns `MaybeMatch` on escaped keys
+/// or unexpected syntax so callers fall back to `serde_json::from_str`.
+fn prefilter_pid_at_ms(line: &str, want_pid: u64, want_at_ms: u64) -> PrefilterResult {
+    let bytes = line.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    if bytes.get(i) != Some(&b'{') {
+        return PrefilterResult::NoMatch;
+    }
+    i += 1;
+    let mut seen_pid: Option<u64> = None;
+    let mut seen_at_ms: Option<u64> = None;
+    loop {
+        i = skip_ws(bytes, i);
+        match bytes.get(i) {
+            Some(&b'}') => break,
+            Some(&b',') => {
+                i = skip_ws(bytes, i + 1);
+            }
+            _ => {}
+        }
+        if bytes.get(i) != Some(&b'"') {
+            return PrefilterResult::MaybeMatch;
+        }
+        let key_start = i + 1;
+        let mut k = key_start;
+        while let Some(&b) = bytes.get(k) {
+            match b {
+                b'\\' => return PrefilterResult::MaybeMatch,
+                b'"' => break,
+                _ => k += 1,
+            }
+        }
+        if bytes.get(k) != Some(&b'"') {
+            return PrefilterResult::MaybeMatch;
+        }
+        let key = bytes.get(key_start..k).unwrap_or_default();
+        i = skip_ws(bytes, k + 1);
+        if bytes.get(i) != Some(&b':') {
+            return PrefilterResult::MaybeMatch;
+        }
+        i = skip_ws(bytes, i + 1);
+        if key == b"pid" {
+            let Some((val, next)) = parse_u64_value(bytes, i) else {
+                return PrefilterResult::MaybeMatch;
+            };
+            seen_pid = val;
+            i = next;
+        } else if key == b"at_ms" {
+            let Some((val, next)) = parse_u64_value(bytes, i) else {
+                return PrefilterResult::MaybeMatch;
+            };
+            seen_at_ms = val;
+            i = next;
+        } else {
+            let Some(next) = skip_json_value(bytes, i) else {
+                return PrefilterResult::MaybeMatch;
+            };
+            i = next;
+        }
+    }
+    if seen_pid == Some(want_pid) && seen_at_ms == Some(want_at_ms) {
+        PrefilterResult::MaybeMatch
+    } else {
+        PrefilterResult::NoMatch
+    }
 }
 
 /// Puts `laps` on the line of the start `pid` at `at_ms` as the list `after_ready`: the laps
@@ -247,36 +529,49 @@ pub fn add_after_ready(
 ) -> std::io::Result<bool> {
     let path = session_dir.join(STARTUP_TIMINGS_FILE);
     let previous = fs::read_to_string(&path).unwrap_or_default();
-    let mut found = false;
-    let lines = previous
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
-                return line.to_string();
-            };
-            let number = |key: &str| value.get(key).and_then(serde_json::Value::as_u64);
-            if found || number("pid") != Some(u64::from(pid)) || number("at_ms") != Some(at_ms) {
-                return line.to_string();
-            }
-            let Some(fields) = value.as_object_mut() else {
-                return line.to_string();
-            };
-            found = true;
-            fields.insert("after_ready".into(), laps.clone());
-            value.to_string()
-        })
-        .collect::<Vec<_>>();
-    if !found {
+    let want_pid = u64::from(pid);
+    let mut match_index: Option<usize> = None;
+    let mut updated_line: Option<String> = None;
+    let mut non_empty_lines: Vec<&str> = Vec::with_capacity(KEPT_STARTS);
+    for line in previous.lines().filter(|line| !line.trim().is_empty()) {
+        let idx = non_empty_lines.len();
+        non_empty_lines.push(line);
+        if match_index.is_some() {
+            continue;
+        }
+        if matches!(prefilter_pid_at_ms(line, want_pid, at_ms), PrefilterResult::NoMatch) {
+            continue;
+        }
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let number = |key: &str| value.get(key).and_then(serde_json::Value::as_u64);
+        if number("pid") != Some(want_pid) || number("at_ms") != Some(at_ms) {
+            continue;
+        }
+        let Some(fields) = value.as_object_mut() else {
+            continue;
+        };
+        fields.insert("after_ready".into(), laps.clone());
+        match_index = Some(idx);
+        updated_line = Some(value.to_string());
+    }
+    let (Some(target_idx), Some(replacement)) = (match_index, updated_line) else {
         return Ok(false);
+    };
+    let mut buf = Vec::with_capacity(previous.len() + replacement.len() + 16);
+    for (idx, line) in non_empty_lines.into_iter().enumerate() {
+        if idx == target_idx {
+            buf.extend_from_slice(replacement.as_bytes());
+        } else {
+            buf.extend_from_slice(line.as_bytes());
+        }
+        buf.push(b'\n');
     }
     let staged = session_dir.join(format!(".{STARTUP_TIMINGS_FILE}.{}", std::process::id()));
     {
         let mut file = fs::File::create(&staged)?;
-        for line in &lines {
-            file.write_all(line.as_bytes())?;
-            file.write_all(b"\n")?;
-        }
+        file.write_all(&buf)?;
     }
     fs::rename(&staged, &path).inspect_err(|_| {
         let _ = fs::remove_file(&staged);

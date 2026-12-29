@@ -31,20 +31,36 @@ export function pickerOnCloud(snapshot: AcpmuxSnapshot): boolean {
 /** The picker's entries for a Cloud machine: only the agents it carries, each pickable, in the given
  *  order. A local install or sign-in says nothing about the machine, so none is marked missing. */
 export function cloudPickerEntries(entries: readonly Entry[]): Entry[] {
-  return entries
-    .filter((entry) => !entry.folder && CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase()))
-    .map((entry) => {
-      const { notInstalled: _notInstalled, unavailable: _unavailable, ...rest } = entry;
-      return { ...rest, pickable: true };
-    });
+  const result: Entry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.folder || !CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase())) continue;
+    const { notInstalled: _notInstalled, unavailable: _unavailable, ...rest } = entry;
+    result.push({ ...rest, pickable: true });
+  }
+  return result;
 }
 
 /// The brands of the agents a Cloud machine carries (Claude, OpenAI for Codex, OpenCode, pi).
-const MACHINE_BRANDS: ReadonlySet<string> = new Set([...CLOUD_MACHINE_AGENTS].flatMap((id) => agentBrand(id) ?? []));
+const MACHINE_BRANDS: ReadonlySet<string> = (() => {
+  const brands = new Set<string>();
+  for (const id of CLOUD_MACHINE_AGENTS) {
+    const brand = agentBrand(id);
+    if (brand) brands.add(brand);
+  }
+  return brands;
+})();
 
 /// The brand the picker draws and groups `entry` under: its icon's, then its family's, then its id's
 /// (AgentMark.tsx `knownMark`, quickModelMenuModel.ts `groupKey`).
-const brandOf = (entry: Entry) => [entry.icon, entry.family, entry.id].map(agentBrand).find(Boolean);
+function brandOf(entry: Entry): string | undefined {
+  return agentBrand(entry.icon) || agentBrand(entry.family) || agentBrand(entry.id);
+}
+
+function addAll(target: Set<string>, items: readonly string[] | undefined): void {
+  if (!items) return;
+  for (let i = 0; i < items.length; i += 1) target.add(items[i]!);
+}
 
 /** The picker's entries on Cloud when the host says what Cloud serves (`cloud.readiness`, cloudServed.ts):
  *  the machine's agents, the harnesses the host names, and other products' harnesses (they list as
@@ -53,17 +69,22 @@ const brandOf = (entry: Entry) => [entry.icon, entry.family, entry.id].map(agent
  *  they fold into its tab, and its account card listed them as accounts of the Cloud machine
  *  (cmux#66503). */
 export function cloudServedEntries(entries: readonly Entry[], served: CloudServed): Entry[] {
-  const named = new Set([
-    ...(served.servedHarnesses ?? []),
-    ...(served.pendingHarnesses ?? []),
-    ...(served.unavailableEndpointHarnesses ?? []),
-  ]);
-  return entries.filter((entry) => {
-    if (entry.folder) return false;
-    if (CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase()) || named.has(entry.id)) return true;
+  const named = new Set<string>();
+  addAll(named, served.servedHarnesses);
+  addAll(named, served.pendingHarnesses);
+  addAll(named, served.unavailableEndpointHarnesses);
+  const result: Entry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.folder) continue;
+    if (CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase()) || named.has(entry.id)) {
+      result.push(entry);
+      continue;
+    }
     const brand = brandOf(entry);
-    return !brand || !MACHINE_BRANDS.has(brand);
-  });
+    if (!brand || !MACHINE_BRANDS.has(brand)) result.push(entry);
+  }
+  return result;
 }
 
 /** Opens Settings > Cloud: the app's Open Settings on its Cloud page (AgentPaneModel+Actions.swift

@@ -10,6 +10,40 @@ import CmuxNextDesign
 /// one unread mark. Hidden when nothing actionable is under the row; VoiceOver still names every count
 /// (`Strings.rollUp`).
 final class SidebarTreeRollUpView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct TintKey: Equatable {
+        let dotColors: [ColorKey]
+        let textColor: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct VisibleChipKey: Equatable {
+        let index: Int
+        let size: CGSize
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let dotSide: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let visibleChips: [VisibleChipKey]
+    }
+
     private struct Chip {
         let state: SidebarAgentState
         let dot = CALayer()
@@ -19,7 +53,18 @@ final class SidebarTreeRollUpView: NSView {
     /// The states a person may need to act on; the others (idle, running, finished unread) draw nothing.
     static let drawnStates: [SidebarAgentState] = [.blocked, .failed]
     private let chips = SidebarTreeRollUpView.drawnStates.map { Chip(state: $0) }
+    private var cachedChipSizes: [(text: String, font: NSFont?, size: NSSize)?] = Array(
+        repeating: nil,
+        count: SidebarTreeRollUpView.drawnStates.count
+    )
     private(set) var rollUp: SidebarTreeRollUp?
+    private var hasConfigured = false
+    private var appliedTintKey: TintKey?
+    private var appliedLayoutKey: LayoutKey?
+    var measureChipSize: @MainActor (ChromeLabel) -> NSSize = { $0.intrinsicContentSize }
+    var onConfigureWrite: (@MainActor () -> Void)?
+    var onTint: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -36,16 +81,28 @@ final class SidebarTreeRollUpView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(_ rollUp: SidebarTreeRollUp?) {
+        if hasConfigured, self.rollUp == rollUp {
+            if !isHidden { tint() }
+            return
+        }
+        hasConfigured = true
         self.rollUp = rollUp
         var any = false
-        for chip in chips {
+        for (index, chip) in chips.enumerated() {
             let n = rollUp.map { Self.count(chip.state, in: $0) } ?? 0
-            chip.count.setString(n > 0 ? String(n) : "")
-            chip.count.isHidden = n == 0
-            chip.dot.isHidden = n == 0
+            let nextText = n > 0 ? String(n) : ""
+            if chip.count.stringValue != nextText {
+                chip.count.setString(nextText)
+                cachedChipSizes[index] = nil
+            }
+            let hidden = n == 0
+            if chip.count.isHidden != hidden { chip.count.isHidden = hidden }
+            if chip.dot.isHidden != hidden { chip.dot.isHidden = hidden }
             any = any || n > 0
         }
-        isHidden = !any
+        appliedLayoutKey = nil
+        if isHidden != !any { isHidden = !any }
+        onConfigureWrite?()
         guard any else { return }
         tint()
         invalidateIntrinsicContentSize()
@@ -63,7 +120,7 @@ final class SidebarTreeRollUpView: NSView {
     }
 
     /// Waiting on you in the theme's attention color, failed in its danger color.
-    static func color(_ state: SidebarAgentState) -> NSColor {
+    static func color(_ state: SidebarAgentState) -> NSColor { // theme-scoped
         switch state {
         case .blocked: Palette.statusAttention
         case .failed: Palette.danger
@@ -72,46 +129,97 @@ final class SidebarTreeRollUpView: NSView {
         }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if !isHidden { tint() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if !isHidden { tint() }
+    }
+
     func tint() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for chip in chips {
-            chip.dot.backgroundColor = Self.color(chip.state).cgColor
-            chip.count.setColor(Palette.textSecondary)
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let dotColors = chips.map { Self.color($0.state) }
+            let textColor = Palette.textSecondary
+            let dotKeys = dotColors.compactMap(ColorKey.init)
+            let key: TintKey?
+            if dotKeys.count == dotColors.count, let textKey = ColorKey(textColor) {
+                key = TintKey(dotColors: dotKeys, textColor: textKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedTintKey == key { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (chip, dotColor) in zip(chips, dotColors) {
+                chip.dot.backgroundColor = dotColor.cgColor
+                chip.count.setColor(textColor)
+            }
+            CATransaction.commit()
+            appliedTintKey = key
+            onTint?()
         }
-        CATransaction.commit()
     }
 
     private static var dotSide: CGFloat { max(4, SidebarStyle.dotSize - 1) }
 
+    private func resolvedChipSize(at index: Int) -> NSSize {
+        let label = chips[index].count
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cachedChipSizes[index], cached.text == text, cached.font == font {
+            return cached.size
+        }
+        let size = measureChipSize(label)
+        cachedChipSizes[index] = (text, font, size)
+        return size
+    }
+
     /// A drawn chip's width: its dot, a gap, its count.
-    private func width(_ chip: Chip) -> CGFloat {
-        chip.count.isHidden ? 0 : ceil(Self.dotSide + Metrics.space1 + chip.count.intrinsicContentSize.width)
+    private func width(at index: Int) -> CGFloat {
+        chips[index].count.isHidden ? 0 : ceil(Self.dotSide + Metrics.space1 + resolvedChipSize(at: index).width)
     }
 
     override var intrinsicContentSize: NSSize {
-        let shown = chips.filter { !$0.count.isHidden }
-        let widths = shown.map(width).reduce(0, +) + CGFloat(max(0, shown.count - 1)) * Metrics.space2
+        let shownIndices = chips.indices.filter { !chips[$0].count.isHidden }
+        let widths = shownIndices.map(width(at:)).reduce(0, +) + CGFloat(max(0, shownIndices.count - 1)) * Metrics.space2
         return NSSize(width: widths, height: ceil(SidebarStyle.badgeFont.pointSize + Metrics.space2))
     }
 
     override func layout() {
         super.layout()
+        let side = Self.dotSide
+        let space1 = Metrics.space1
+        let space2 = Metrics.space2
+        var visibleChips: [VisibleChipKey] = []
+        visibleChips.reserveCapacity(chips.count)
+        for index in chips.indices where !chips[index].count.isHidden {
+            visibleChips.append(VisibleChipKey(index: index, size: resolvedChipSize(at: index)))
+        }
+        let key = LayoutKey(size: bounds.size, dotSide: side, space1: space1, space2: space2, visibleChips: visibleChips)
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         var x: CGFloat = 0
         let h = bounds.height
-        for chip in chips where !chip.count.isHidden {
-            let side = Self.dotSide
-            chip.dot.frame = CGRect(x: x, y: (h - side) / 2, width: side, height: side)
-            chip.dot.cornerRadius = side / 2
+        for entry in visibleChips {
+            let chip = chips[entry.index]
+            let text = entry.size
+            let dotFrame = CGRect(x: x, y: (h - side) / 2, width: side, height: side)
+            if chip.dot.frame != dotFrame { chip.dot.frame = dotFrame }
+            if chip.dot.cornerRadius != side / 2 { chip.dot.cornerRadius = side / 2 }
             // The text box sits `space1` after the dot; the frame adds the label's padding around
             // it (a frame the size of the text alone clipped the digits).
-            let text = chip.count.intrinsicContentSize
-            chip.count.frame = chip.count.frame(forAlignmentRect: NSRect(x: x + side + Metrics.space1, y: (h - text.height) / 2,
-                                                                         width: ceil(text.width), height: ceil(text.height)))
-            x += width(chip) + Metrics.space2
+            let countFrame = chip.count.frame(forAlignmentRect: NSRect(x: x + side + space1, y: (h - text.height) / 2,
+                                                                       width: ceil(text.width), height: ceil(text.height)))
+            if chip.count.frame != countFrame { chip.count.frame = countFrame }
+            x += ceil(side + space1 + text.width) + space2
         }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 }

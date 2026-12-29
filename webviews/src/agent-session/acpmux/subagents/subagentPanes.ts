@@ -66,20 +66,33 @@ const setAutoOpen = (next: boolean) => {
   for (const listener of listeners) listener();
 };
 
+function subscribeAutoOpen(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /// Whether new subagents open in panes of their own (off unless turned on).
 export function useAutoOpenSubagents(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    read,
-    read,
-  );
+  const on = useSyncExternalStore(subscribeAutoOpen, read, read);
   return [on, setAutoOpen];
 }
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+function firstNonEmptyLine(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const len = text.length;
+  let start = 0;
+  for (let i = 0; i <= len; i += 1) {
+    if (i < len && text.charCodeAt(i) !== 10) continue;
+    const trimmed = text.slice(start, i).trim();
+    if (trimmed) return trimmed;
+    start = i + 1;
+  }
+  return undefined;
+}
 
 /// The name subagent `agent`'s pane tab shows: its own, else its task (the Agent call's
 /// description, its first line), else `fallback`, a plain "Subagent". Never the chat it came from
@@ -88,11 +101,7 @@ type Call = (method: string, params: Record<string, unknown>) => Promise<unknown
 export function subagentTabTitle(agent: Pick<Subagent, "id" | "name" | "task"> | undefined, fallback: string): string {
   const own = agent?.name?.trim();
   if (own && own !== agent?.id) return own;
-  const task = agent?.task
-    ?.split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
-  return task || fallback;
+  return firstNonEmptyLine(agent?.task) || fallback;
 }
 
 /// A pane's header: a chat's names the chat, renamable; a subagent's own pane names the subagent and
@@ -136,15 +145,13 @@ export async function openSubagentPane(
   handOver?: unknown,
 ): Promise<boolean> {
   try {
-    const reply = await call("chat.subagentPane", {
-      subagent: id,
-      focus,
-      ...(title ? { title } : {}),
-      ...(tone !== undefined ? { tone } : {}),
-      ...(mark ? { mark } : {}),
-      // The chat's tail, kept by the host before it opens the pane (tailCache.ts `TailHandOver`).
-      ...(handOver && typeof handOver === "object" ? { handOver } : {}),
-    });
+    const params: Record<string, unknown> = { subagent: id, focus };
+    if (title) params.title = title;
+    if (tone !== undefined) params.tone = tone;
+    if (mark) params.mark = mark;
+    // The chat's tail, kept by the host before it opens the pane (tailCache.ts `TailHandOver`).
+    if (handOver && typeof handOver === "object") params.handOver = handOver;
+    const reply = await call("chat.subagentPane", params);
     return (reply as { opened?: unknown } | null)?.opened === true;
   } catch {
     return false;
