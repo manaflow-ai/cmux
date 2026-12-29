@@ -3,11 +3,13 @@
 and prismd L1 AC wiring + deduped xcresulttool parsing in cmux-next-ios-sim.sh (Wave 38)."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CI = Path(__file__).resolve().parents[1] / "scripts" / "ci"
 SIM = CI / "cmux-next-ios-sim.sh"
@@ -31,6 +33,11 @@ def _commit(repo: Path, msg: str) -> str:
 
 
 class IosSimKitPrismCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        git_env = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        git_env.start()
+        self.addCleanup(git_env.stop)
+
     def test_mobile_kit_closure_tracks_ios_sim_repo_fixtures(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="ios-kit-fx-") as td:
             repo = Path(td) / "repo"

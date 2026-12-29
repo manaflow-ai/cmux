@@ -1,5 +1,6 @@
 """Exact tree lookups avoid redundant Git processes without changing key identity."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,9 @@ class TreeObjectLookupTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        git_env = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        git_env.start()
+        self.addCleanup(git_env.stop)
         self.root = Path(tmp.name)
         self.git("init", "-q")
         for path, text in (
