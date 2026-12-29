@@ -426,12 +426,13 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
           cancelAnimationFrame(frame);
           frame = 0;
         }
+        const nextWatched = chipsDirty ? readWatchedChips() : undefined;
         const { step, width } = rowStepWithWidth(element);
         return () => {
           if (!element.isConnected) return;
-          if (chipsDirty) {
+          if (nextWatched) {
             chipsDirty = false;
-            watchChips();
+            syncWatchedChips(nextWatched);
           }
           lastWidth = clientWidth;
           if (clientWidth > 0) sawPositiveWidth = true;
@@ -452,11 +453,9 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
-    const watchChips = () => {
-      const now = new Set<Element>([
-        ...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"),
-        ...items(element),
-      ]);
+    const readWatchedChips = () =>
+      new Set<Element>([...element.querySelectorAll(".acpmux-chips, .acpmux-composer-actions"), ...items(element)]);
+    const syncWatchedChips = (now: Set<Element>) => {
       for (const old of watched)
         if (!now.has(old)) {
           resize.unobserve(old);
@@ -468,6 +467,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
           watched.add(item);
         }
     };
+    const watchChips = () => syncWatchedChips(readWatchedChips());
     watchChips();
     const mutation = new MutationObserver(() => {
       chipsDirty = true;
