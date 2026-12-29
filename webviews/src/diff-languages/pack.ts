@@ -43,22 +43,28 @@ export type ParsedLanguagePack = {
 export const MANIFEST_SUFFIX = ".language.json";
 export const OVERRIDES_FILE = "overrides.json";
 const languageIdPattern = /^[a-z0-9][a-z0-9+#._-]{0,63}$/i;
+const RULE_STRING_KEYS = ["match", "begin", "end", "while"] as const;
 
 export function parseDiffLanguagePack(pack: unknown): ParsedLanguagePack {
   const warnings: string[] = [];
   const files = packFiles(pack, warnings);
-  const byPath = new Map(files.map((file) => [normalizePath(file.path), file.text]));
+  const byPath = new Map<string, string>();
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    byPath.set(normalizePath(file.path), file.text);
+  }
   const languages: CustomGrammar[] = [];
   const seen = new Set<string>();
   for (const [path, text] of byPath) {
     if (!path.endsWith(MANIFEST_SUFFIX)) continue;
     const language = parseManifest(path, text, byPath, warnings);
     if (language == null) continue;
-    if (seen.has(language.id.toLowerCase())) {
+    const lowerId = language.id.toLowerCase();
+    if (seen.has(lowerId)) {
       warnings.push(`${path}: language "${language.id}" is defined twice; skipped`);
       continue;
     }
-    seen.add(language.id.toLowerCase());
+    seen.add(lowerId);
     languages.push(language);
   }
   const overridesText = byPath.get(OVERRIDES_FILE);
@@ -73,11 +79,16 @@ function packFiles(pack: unknown, warnings: string[]): DiffLanguagePackFile[] {
     warnings.push("language pack: `files` is not an array; ignored");
     return [];
   }
-  return files.filter((file): file is DiffLanguagePackFile => {
-    const ok = typeof file?.path === "string" && typeof file?.text === "string";
-    if (!ok) warnings.push("language pack: a file entry without a string path and text was skipped");
-    return ok;
-  });
+  const out: DiffLanguagePackFile[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i] as { path?: unknown; text?: unknown } | null | undefined;
+    if (typeof file?.path === "string" && typeof file?.text === "string") {
+      out.push({ path: file.path, text: file.text });
+    } else {
+      warnings.push("language pack: a file entry without a string path and text was skipped");
+    }
+  }
+  return out;
 }
 
 function parseManifest(
@@ -153,7 +164,9 @@ export function textMateGrammarProblem(grammar: unknown): string | null {
 
 function firstBadRepository(repository: unknown): string | null {
   if (!isRecord(repository)) return null;
-  for (const [name, rule] of Object.entries(repository)) {
+  for (const name in repository) {
+    if (!Object.prototype.hasOwnProperty.call(repository, name)) continue;
+    const rule = repository[name];
     if (!isRecord(rule)) return `has a repository entry "${name}" that is not an object`;
     const problem = firstBadRule(rule.patterns);
     if (problem != null) return problem;
@@ -163,9 +176,11 @@ function firstBadRepository(repository: unknown): string | null {
 
 function firstBadRule(patterns: unknown): string | null {
   if (!Array.isArray(patterns)) return null;
-  for (const rule of patterns) {
+  for (let i = 0; i < patterns.length; i += 1) {
+    const rule = patterns[i];
     if (!isRecord(rule)) return "has a pattern that is not an object";
-    for (const key of ["match", "begin", "end", "while"]) {
+    for (let k = 0; k < RULE_STRING_KEYS.length; k += 1) {
+      const key = RULE_STRING_KEYS[k]!;
       if (rule[key] !== undefined && typeof rule[key] !== "string")
         return `has a pattern whose \`${key}\` is not a string`;
     }
@@ -198,8 +213,11 @@ function stringMap(field: string, value: unknown, warnings: string[]): Record<st
     return {};
   }
   const result: Record<string, string> = {};
-  for (const [key, language] of Object.entries(value)) {
-    if (typeof language === "string" && key.trim() !== "") result[key.trim()] = language.trim();
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const language = value[key];
+    const trimmedKey = key.trim();
+    if (typeof language === "string" && trimmedKey !== "") result[trimmedKey] = language.trim();
     else warnings.push(`${OVERRIDES_FILE}: \`${field}.${key}\` is not a language name; ignored`);
   }
   return result;
@@ -211,9 +229,14 @@ function stringList(path: string, field: string, value: unknown, warnings: strin
     warnings.push(`${path}: \`${field}\` is not an array; ignored`);
     return [];
   }
-  return value
-    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
-    .map((s) => s.trim());
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (trimmed !== "") out.push(trimmed);
+  }
+  return out;
 }
 
 function parseJSON(path: string, text: string, warnings: string[]): unknown {
@@ -230,11 +253,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizePath(path: string): string {
+  const normalized = path.includes("\\") ? path.replaceAll("\\", "/") : path;
   const parts: string[] = [];
-  for (const part of path.replace(/\\/g, "/").split("/")) {
-    if (part === "" || part === ".") continue;
+  let start = 0;
+  while (start <= normalized.length) {
+    const slash = normalized.indexOf("/", start);
+    const end = slash < 0 ? normalized.length : slash;
+    const part = normalized.slice(start, end);
     if (part === "..") parts.pop();
-    else parts.push(part);
+    else if (part !== "" && part !== ".") parts.push(part);
+    if (slash < 0) break;
+    start = slash + 1;
   }
   return parts.join("/");
 }

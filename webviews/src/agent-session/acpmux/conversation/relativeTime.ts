@@ -17,10 +17,12 @@ const UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
 
 // Newly mounted messages share the pane's language. Keep one formatter, not one per message
 // or an unbounded map of locale strings. Default-locale fallbacks stay live and uncached.
+const RELATIVE_AUTO: Intl.RelativeTimeFormatOptions = { numeric: "auto" };
+
 let lastWords: { locale: string; formatter: Intl.RelativeTimeFormat; englishNow: boolean } | undefined;
 function relativeWords(locale?: string) {
   if (locale !== undefined && lastWords?.locale === locale) return lastWords;
-  const formatter = intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const formatter = intl.RelativeTimeFormat(locale, RELATIVE_AUTO);
   const words = { formatter, englishNow: formatter.resolvedOptions().locale.toLowerCase().startsWith("en") };
   if (locale !== undefined && Intl.RelativeTimeFormat.supportedLocalesOf(locale).length)
     lastWords = { locale, ...words };
@@ -39,7 +41,16 @@ export function relativeTime(at: number, now: number, locale?: string): string {
     // l10n-allow: English only by design (Claude's wording); every other language gets Intl's own word.
     return words.englishNow ? "just now" : words.formatter.format(0, "second");
   }
-  const [unit, size] = UNITS.find(([, length]) => age >= length) ?? ["minute", 60];
+  let unit: Intl.RelativeTimeFormatUnit = "minute";
+  let size = 60;
+  for (let i = 0; i < UNITS.length; i += 1) {
+    const entry = UNITS[i]!;
+    if (age >= entry[1]) {
+      unit = entry[0];
+      size = entry[1];
+      break;
+    }
+  }
   // The count rounds within its unit, as Claude's does (Math.round on the negative count: 90
   // minutes is "1 hour ago", 36 hours "yesterday"); "auto" says "yesterday", "last week".
   return words.formatter.format(Math.round(seconds / size), unit);
@@ -54,6 +65,16 @@ const EXACT: Intl.DateTimeFormatOptions = {
   hour: "numeric",
   minute: "2-digit",
 };
+const EXACT_NO_YEAR: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+};
+const DATE_SAME_YEAR: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const DATE_OTHER_YEAR: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
+const TIME_ONLY: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const DECIMAL_DIGIT_RE = /\p{Nd}/gu;
 
 /// `at` as Claude's hover tooltip writes it, in `locale`.
 export function exactTime(at: number, locale?: string): string {
@@ -69,7 +90,7 @@ export function exactTime(at: number, locale?: string): string {
 /// year added only when it is not `now`'s ("Oct 18, 2025, 5:41 AM"), in `locale`'s order and words.
 export function replyTime(at: number, now: number, locale?: string): string {
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
-  const fields: Intl.DateTimeFormatOptions = sameYear ? { ...EXACT, year: undefined } : EXACT;
+  const fields = sameYear ? EXACT_NO_YEAR : EXACT;
   try {
     return intl.DateTimeFormat(locale, fields).format(at);
   } catch {
@@ -81,6 +102,7 @@ export function replyTime(at: number, now: number, locale?: string): string {
 /// otherwise the exact date. Format on opening only; no clock or idle work is needed.
 export function replyMenuTime(at: number, now: number, locale?: string): string {
   if (!hasTimestamp(at)) return "";
+  if (Math.abs(at - now) > 3 * 86_400_000) return exactTime(at, locale);
   const date = new Date(at);
   const today = new Date(now);
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -88,9 +110,9 @@ export function replyMenuTime(at: number, now: number, locale?: string): string 
   const delta = Math.round((day - current) / 86_400_000);
   if (delta !== 0 && delta !== -1) return exactTime(at, locale);
   try {
-    const relative = intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(delta, "day");
+    const relative = intl.RelativeTimeFormat(locale, RELATIVE_AUTO).format(delta, "day");
     const label = relative.charAt(0).toLocaleUpperCase(locale) + relative.slice(1);
-    return `${label}, ${intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date)}`;
+    return `${label}, ${intl.DateTimeFormat(locale, TIME_ONLY).format(date)}`;
   } catch {
     return exactTime(at, locale);
   }
@@ -116,16 +138,18 @@ export function messageAge(at: number, now: number, locale?: string): string {
   const age = Math.floor(Math.max(0, now - at) / 1000);
   if (age >= MESSAGE_DATE_AFTER || !Number.isFinite(age)) return messageDate(at, now, locale);
   const words = relativeWords(locale);
-  const unit = MESSAGE_UNITS.find(([, size]) => age >= size);
+  for (let i = 0; i < MESSAGE_UNITS.length; i += 1) {
+    const unit = MESSAGE_UNITS[i]!;
+    if (age >= unit[1]) return words.formatter.format(-Math.floor(age / unit[1]), unit[0]);
+  }
   // l10n-allow: English only by design (Claude's wording); every other language gets Intl's own word.
-  if (!unit) return words.englishNow ? "just now" : words.formatter.format(0, "second");
-  return words.formatter.format(-Math.floor(age / unit[1]), unit[0]);
+  return words.englishNow ? "just now" : words.formatter.format(0, "second");
 }
 
 /// A message's date once it is a week old: "Oct 18", or "Oct 18, 2025" in another year.
 function messageDate(at: number, now: number, locale?: string): string {
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
-  const fields: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" };
+  const fields = sameYear ? DATE_SAME_YEAR : DATE_OTHER_YEAR;
   try {
     return intl.DateTimeFormat(locale, fields).format(at);
   } catch {
@@ -159,9 +183,10 @@ export function messageAgeWidest(locale?: string): string {
   const lines = new Map<string, string>();
   for (let minute = 0; minute < 60; minute += 1) {
     const label = messageAge(0, minute * 60_000 + 30_000, locale);
-    lines.set(label.replace(/\p{Nd}/gu, "0"), label);
+    lines.set(label.replace(DECIMAL_DIGIT_RE, "0"), label);
   }
-  const widest = [...lines.values()].join("\n");
+  let widest = "";
+  for (const label of lines.values()) widest = widest ? `${widest}\n${label}` : label;
   if (agesWidest.size >= MAX_AGES_WIDEST) {
     const oldest = agesWidest.keys().next().value;
     if (oldest !== undefined) agesWidest.delete(oldest);
@@ -176,7 +201,15 @@ export function nextMessageAge(at: number, now: number): number {
   if (!Number.isFinite(at)) return Infinity;
   const age = Math.max(0, now - at);
   if (age >= MESSAGE_DATE_AFTER * 1000) return nextReplyTime(at, now);
-  const size = (MESSAGE_UNITS.find(([, length]) => age >= length * 1000)?.[1] ?? 60) * 1000;
+  let unitSec = 60;
+  for (let i = 0; i < MESSAGE_UNITS.length; i += 1) {
+    const length = MESSAGE_UNITS[i]![1];
+    if (age >= length * 1000) {
+      unitSec = length;
+      break;
+    }
+  }
+  const size = unitSec * 1000;
   const change = Math.min(at + (Math.floor(age / size) + 1) * size, at + MESSAGE_DATE_AFTER * 1000);
   return Math.max(now + 60_000, Math.ceil(change / 60_000) * 60_000);
 }
@@ -185,7 +218,13 @@ export function nextMessageAge(at: number, now: number): number {
 export function nextRelativeTime(at: number, now: number): number {
   if (!Number.isFinite(at)) return Infinity;
   const age = -Math.round(Math.min(0, at - now) / 1000);
-  const unitIndex = UNITS.findIndex(([, size]) => age >= size);
+  let unitIndex = -1;
+  for (let i = 0; i < UNITS.length; i += 1) {
+    if (age >= UNITS[i]![1]) {
+      unitIndex = i;
+      break;
+    }
+  }
   const size = unitIndex < 0 ? 60 : UNITS[unitIndex][1];
   const count = -Math.round(-age / size);
   const nextCount = unitIndex < 0 ? 60 : Math.floor((count + 0.5) * size) + 1;
