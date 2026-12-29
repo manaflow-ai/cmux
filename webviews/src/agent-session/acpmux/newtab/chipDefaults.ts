@@ -16,14 +16,6 @@ import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
 import { defaultHarness, type ScreenAgent } from "./screenModel";
 
-function hasAgentId(agents: readonly ScreenAgent[], id: string | undefined): boolean {
-  if (id === undefined) return false;
-  for (let i = 0, len = agents.length; i < len; i += 1) {
-    if (agents[i]!.id === id) return true;
-  }
-  return false;
-}
-
 /// The New Tab page's agent and model before a pick: the chip's pick (drawn into the summary), else
 /// the harness and model picked last in `folder` or anywhere (lastPick.ts, Leo 2026-10-11), else
 /// the remembered agent or the first installed with its default model; none while acpmux names no
@@ -49,25 +41,14 @@ export function newTabStart(
   // and the effort popped in a moment after the page showed).
   const picked = remembered?.harness;
   // An empty list acpmux answered is a listing too: the remembered harness is gone (Add harness shows).
-  const catalog = snapshot.catalog;
-  let hasNonFolder = false;
-  let allNoDefault = true;
-  let entry: AcpmuxSnapshot["catalog"][number] | undefined;
-  for (let i = 0, len = catalog.length; i < len; i += 1) {
-    const candidate = catalog[i]!;
-    if (!candidate.folder) {
-      hasNonFolder = true;
-      if (candidate.noDefault !== true) allNoDefault = false;
-    }
-    if (entry === undefined && picked !== undefined && candidate.id === picked) entry = candidate;
-  }
-  const listed = harnessesListed || hasNonFolder;
+  const listed = harnessesListed || snapshot.catalog.some((candidate) => !candidate.folder);
+  const entry = snapshot.catalog.find((candidate) => candidate.id === picked);
   const runs = entry !== undefined && (!entry.unavailable || entry.probeFailed === true);
   const kept = picked !== undefined && !listed;
   const harness =
-    picked && ((runs && hasAgentId(agents, picked)) || kept)
+    picked && ((runs && agents.some((agent) => agent.id === picked)) || kept)
       ? picked
-      : hasNonFolder && allNoDefault && !hasAgentId(agents, lastAgent)
+      : listedNoDefault(snapshot.catalog) && !agents.some((agent) => agent.id === lastAgent)
         ? undefined
         : defaultHarness(agents, lastAgent);
   if (!harness) return { harness, snapshot };
@@ -93,7 +74,7 @@ export function newTabStart(
           (kept && harness === picked && remembered && !isDefaultChoice({ id: remembered.model })
             ? remembered.model
             : undefined) ??
-          defaultModel(harness, catalog, undefined, folder, true, rememberedModel) ??
+          defaultModel(harness, snapshot.catalog, undefined, folder, true, rememberedModel) ??
           "default",
       },
     },
@@ -104,14 +85,8 @@ export function newTabStart(
 /// UniiChat (default_harness.rs). New Tab then starts on no agent, so its Add harness setup shows
 /// instead of a first tab signed out of UniiChat (onboarding probe 2026-11-22).
 export function listedNoDefault(catalog: AcpmuxSnapshot["catalog"]): boolean {
-  let hasListed = false;
-  for (let i = 0, len = catalog.length; i < len; i += 1) {
-    const entry = catalog[i]!;
-    if (entry.folder) continue;
-    if (entry.noDefault !== true) return false;
-    hasListed = true;
-  }
-  return hasListed;
+  const listed = catalog.filter((entry) => !entry.folder);
+  return listed.length > 0 && listed.every((entry) => entry.noDefault === true);
 }
 
 /// `snapshot` with the catalog's default model for its agent when it names none (or only the
@@ -138,49 +113,16 @@ export function newTabChipSnapshot(snapshot: AcpmuxSnapshot, catalog: PickerCata
   const summary = snapshot.summary;
   const harness = summary?.harness;
   if (!summary || !harness || (summary.model && !isDefaultChoice({ id: summary.model }))) return snapshot;
-  const harnesses = catalog?.harnesses;
-  if (!harnesses) return snapshot;
-  let entry: PickerCatalog["harnesses"][number] | undefined;
-  for (let i = 0, len = harnesses.length; i < len; i += 1) {
-    const candidate = harnesses[i]!;
-    if ((candidate.acpmuxHarness ?? candidate.id) === harness) {
-      entry = candidate;
-      break;
-    }
-  }
+  const entry = catalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === harness);
   const model = entry?.defaultModel;
-  if (!model || !entry) return snapshot;
-  let name = model;
-  for (let i = 0, len = entry.models.length; i < len; i += 1) {
-    const choice = entry.models[i]!;
-    if (choice.id === model) {
-      name = choice.name;
-      break;
-    }
-  }
-  const sourceCatalog = snapshot.catalog;
-  let sessionCatalog: AcpmuxSnapshot["catalog"] | undefined;
-  for (let i = 0, len = sourceCatalog.length; i < len; i += 1) {
-    const agent = sourceCatalog[i]!;
-    if (agent.id !== harness) continue;
-    let hasModel = false;
-    const models = agent.models;
-    for (let j = 0, mLen = models.length; j < mLen; j += 1) {
-      if (models[j]!.id === model) {
-        hasModel = true;
-        break;
-      }
-    }
-    if (!hasModel) {
-      sessionCatalog ??= sourceCatalog.slice();
-      sessionCatalog[i] = { ...agent, models: [...models, { id: model, name }] };
-    }
-  }
-  return {
-    ...snapshot,
-    catalog: sessionCatalog ?? sourceCatalog,
-    summary: { ...summary, model, confirmedModel: model },
-  };
+  if (!model) return snapshot;
+  const name = entry.models.find((choice) => choice.id === model)?.name ?? model;
+  const sessionCatalog = snapshot.catalog.map((agent) =>
+    agent.id === harness && !agent.models.some((choice) => choice.id === model)
+      ? { ...agent, models: [...agent.models, { id: model, name }] }
+      : agent,
+  );
+  return { ...snapshot, catalog: sessionCatalog, summary: { ...summary, model, confirmedModel: model } };
 }
 
 export type NewTabChipPick = {

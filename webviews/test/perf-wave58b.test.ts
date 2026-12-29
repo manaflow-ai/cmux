@@ -9,10 +9,6 @@ import {
 import { clockTime, nextRate, pairCaptions } from "../src/agent-session/acpmux/chips/videoPlaybackModel";
 import { cloudPlanTeamRefusal, isPersonalTeamId } from "../src/agent-session/acpmux/cloudPlanTeams";
 import { base64, imageSize } from "../src/agent-session/acpmux/composer/imageWork";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { PickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
-import { listedNoDefault, newTabChipSnapshot, newTabStart } from "../src/agent-session/acpmux/newtab/chipDefaults";
-import type { ScreenAgent } from "../src/agent-session/acpmux/newtab/screenModel";
 import {
   boundFamilyRoutes,
   harnessAuthStates,
@@ -340,75 +336,6 @@ describe("wave58b: autoSizeWarningModel", () => {
       needsMemory: 8,
       text: "Needs more resources",
     });
-  });
-});
-
-describe("wave58b: chipDefaults", () => {
-  const agents: ScreenAgent[] = [
-    { id: "claude", name: "Claude" },
-    { id: "codex", name: "Codex" },
-  ] as ScreenAgent[];
-
-  test("listedNoDefault detects no-default catalogs ignoring folder entries", () => {
-    expect(listedNoDefault([])).toBe(false);
-    expect(
-      listedNoDefault([{ id: "f", folder: "/demo/repo", models: [] }] as unknown as AcpmuxSnapshot["catalog"]),
-    ).toBe(false);
-    expect(
-      listedNoDefault([
-        { id: "a", noDefault: true, models: [] },
-        { id: "f", folder: "/demo/repo", models: [] },
-      ] as unknown as AcpmuxSnapshot["catalog"]),
-    ).toBe(true);
-    expect(
-      listedNoDefault([
-        { id: "a", noDefault: true, models: [] },
-        { id: "b", noDefault: false, models: [] },
-      ] as unknown as AcpmuxSnapshot["catalog"]),
-    ).toBe(false);
-  });
-
-  test("newTabStart and newTabChipSnapshot preserve catalog identity when unchanged and append missing default model", () => {
-    const catalog = [
-      { id: "claude", name: "Claude", models: [{ id: "opus", name: "Opus" }] },
-      { id: "codex", name: "Codex", models: [] },
-    ] as unknown as AcpmuxSnapshot["catalog"];
-    const snap = {
-      summary: { sessionId: "", turnCount: 0, harness: "claude", model: "default" },
-      catalog,
-      rows: [],
-    } as unknown as AcpmuxSnapshot;
-    const picker = {
-      harnesses: [
-        { id: "claude", acpmuxHarness: "claude", defaultModel: "opus", models: [{ id: "opus", name: "Opus" }] },
-        { id: "codex", acpmuxHarness: "codex", defaultModel: "gpt-5", models: [{ id: "gpt-5", name: "GPT-5" }] },
-      ],
-    } as unknown as PickerCatalog;
-
-    const same = newTabChipSnapshot(snap, picker);
-    expect(same.summary?.model).toBe("opus");
-    expect(same.catalog).toBe(catalog);
-
-    const codexSnap = {
-      summary: { sessionId: "", turnCount: 0, harness: "codex", model: "default" },
-      catalog,
-      rows: [],
-    } as unknown as AcpmuxSnapshot;
-    const updated = newTabChipSnapshot(codexSnap, picker);
-    expect(updated.summary?.model).toBe("gpt-5");
-    expect(updated.catalog).not.toBe(catalog);
-    expect(updated.catalog[1]!.models).toEqual([{ id: "gpt-5", name: "GPT-5" }]);
-
-    const started = newTabStart(
-      { catalog, rows: [] } as unknown as AcpmuxSnapshot,
-      agents,
-      undefined,
-      "/demo/repo",
-      { harness: "claude", model: "opus" },
-      true,
-    );
-    expect(started.harness).toBe("claude");
-    expect(started.snapshot.summary?.harness).toBe("claude");
   });
 });
 
