@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, type RouterHistory } from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { UiProvider } from "../../../ui/UiProvider";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { SettingsContext } from "../context";
 import { createSettingsRouter } from "../router";
 import { exposeRouteDrawn, finishAnimations, type RoutedRouter } from "../../shared/routeDrawn";
@@ -36,8 +37,10 @@ export function SettingsPage({ store, history }: { store: SettingsStore; history
   const offsets = useRef<number[] | null>(null);
   const subscribe = useCallback((changed: () => void) => {
     return subscribeLocale(() => {
-      const doc = globalThis.document;
-      offsets.current = SCROLLERS.map((selector) => doc?.querySelector(selector)?.scrollTop ?? 0);
+      if (offsets.current === null) {
+        const doc = globalThis.document;
+        offsets.current = SCROLLERS.map((selector) => doc?.querySelector(selector)?.scrollTop ?? 0);
+      }
       drawNextCategoryWhole();
       changed();
     });
@@ -46,11 +49,31 @@ export function SettingsPage({ store, history }: { store: SettingsStore; history
   useLayoutEffect(() => {
     const kept = offsets.current;
     if (!kept) return;
-    offsets.current = null;
-    SCROLLERS.forEach((selector, index) => {
-      const scroller = globalThis.document?.querySelector(selector);
-      if (scroller) scroller.scrollTop = kept[index] ?? 0;
-    });
+    const restoreOffsets = () => {
+      const pending = offsets.current;
+      if (!pending) return;
+      offsets.current = null;
+      SCROLLERS.forEach((selector, index) => {
+        const scroller = globalThis.document?.querySelector(selector);
+        if (scroller) scroller.scrollTop = pending[index] ?? 0;
+      });
+    };
+    const doc = globalThis.document;
+    if (doc && isPageHidden(doc)) {
+      let stop: (() => void) | null = null;
+      stop = onPageVisibilityChange((hidden) => {
+        if (hidden) return;
+        const cancel = stop;
+        stop = null;
+        cancel?.();
+        restoreOffsets();
+      }, doc);
+      return () => {
+        stop?.();
+        stop = null;
+      };
+    }
+    restoreOffsets();
   }, [language]);
   return (
     <QueryClientProvider client={store.queryClient}>
