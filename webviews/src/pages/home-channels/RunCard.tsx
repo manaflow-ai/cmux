@@ -106,10 +106,12 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
   useEffect(() => {
     if (!entry.complete && steps.length < run.stepCount) onLoad(run);
   }, [entry.complete, steps.length, run, onLoad]);
-  // A finished run folds; one that starts again opens.
-  useEffect(() => {
+  // A finished run folds; one that starts again opens synchronously before paint.
+  const [prevRunning, setPrevRunning] = useState(running);
+  if (prevRunning !== running) {
+    setPrevRunning(running);
     if (running) setOpen(true);
-  }, [running]);
+  }
   // The card shows tool calls only: a thought stays in the run sheet, folded.
   const [messageCache] = useState(() => new RunMessageCache());
   const { work, messages } = useMemo(

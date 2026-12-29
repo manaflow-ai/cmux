@@ -3,7 +3,7 @@
 // its Reconnect button asks Claude Code to connect it again; the row then reads connected when
 // acpmux says so. Without that, "Needs reconnect" is plain text: nothing here looks clickable that
 // is not.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -86,6 +86,11 @@ export function ReconnectButton({
 }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "reconnecting" | "failed">("idle");
+  const [prevName, setPrevName] = useState(name);
+  if (prevName !== name) {
+    setPrevName(name);
+    setState("idle");
+  }
   const mounted = useRef(true);
   const pending = useRef(false);
   const generation = useRef(0);
@@ -97,10 +102,9 @@ export function ReconnectButton({
       pending.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     pending.current = false;
-    setState("idle");
   }, [name]);
   // retry-prompt-ok: reconnecting restarts the MCP server's process or opens its sign-in (OAuth).
   const label = t(

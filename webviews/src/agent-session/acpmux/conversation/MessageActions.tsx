@@ -4,7 +4,7 @@
 // prompt's read receipt, Copy, Fork from here (its title and what it does), Pin, Read
 // aloud and More (the message's right-click menu), each glyph ROW_ICON px in a 24 px button. The rows show on hover or keyboard focus only,
 // with Claude's fade (conversation.css).
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLabelClock } from "../clock";
 import { usePaneLanguage, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -117,6 +117,11 @@ export function ForkButton({
   const generation = useRef(0);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
+  const [prevThroughSeq, setPrevThroughSeq] = useState(throughSeq);
+  if (prevThroughSeq !== throughSeq) {
+    setPrevThroughSeq(throughSeq);
+    setState("idle");
+  }
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -127,12 +132,11 @@ export function ForkButton({
       resetTimer.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     inFlight.current = false;
     clearTimeout(resetTimer.current);
     resetTimer.current = undefined;
-    setState("idle");
   }, [throughSeq]);
   const markDone = () => {
     setState("done");

@@ -343,6 +343,11 @@ export function CloudRepositoryPicker({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loading, setLoading] = useState(false);
   const [attaching, setAttaching] = useState<string>();
+  const [prevAttachScope, setPrevAttachScope] = useState<{ open: boolean; session: string }>({ open, session });
+  if (prevAttachScope.open !== open || prevAttachScope.session !== session) {
+    setPrevAttachScope({ open, session });
+    if (attaching !== undefined) setAttaching(undefined);
+  }
   const [error, setError] = useState<string>();
   const generation = useRef(0);
   const mounted = useRef(true);
@@ -360,10 +365,9 @@ export function CloudRepositoryPicker({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     attachGeneration.current += 1;
     attachingRef.current = false;
-    setAttaching((current) => (current === undefined ? current : undefined));
   }, [open, session]);
 
   const currentQueryKey = `${session}\u0000${query.trim()}`;

@@ -6,7 +6,7 @@
 // comes from the host lists' `computer_use`, live through cmux.settings.host.changed; every
 // setting is a schema row (`settings.group.computerUse`), which SectionView does not draw a
 // second time (COMPUTER_USE_ROWS).
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
@@ -389,9 +389,7 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
     focus === COMPUTER_USE_MENUS ||
     (focus !== null && extraSwitches.includes(focus as (typeof COMPUTER_USE_SWITCHES)[number]));
   const [showMore, setShowMore] = useState(focusInMore);
-  useEffect(() => {
-    if (focusInMore) setShowMore(true);
-  }, [focusInMore, focus]);
+  if (focusInMore && !showMore) setShowMore(true);
   const expanded = showMore;
   const approvals = state?.approvals ?? [];
   const row = (key: string) => {
