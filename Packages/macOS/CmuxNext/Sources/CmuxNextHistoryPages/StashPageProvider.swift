@@ -1,7 +1,7 @@
+import CmuxNextCompat
 public import AppKit
 public import CmuxNextDesignTokens
 public import CmuxNextPageContract
-import CmuxNextWakeups
 import Foundation
 
 /// The Stashed Tabs page's `cmux.stash.*` (webviews/src/pages/stash). The daemon owns the stashes:

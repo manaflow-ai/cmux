@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation; public import CmuxNextWakeups
 
 /// The Passwords page's saved sign-ins (plans/cmux-next/passwords.md 1.4): the fork's password

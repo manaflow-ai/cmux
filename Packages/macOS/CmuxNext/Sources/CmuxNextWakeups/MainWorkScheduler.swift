@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import QuartzCore
 
 /// The app's one main-thread scheduler for budgeted work (plans/cmux-next/main-thread-budget.md):
