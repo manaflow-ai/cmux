@@ -6,15 +6,21 @@ import { inboxThreadKey } from "./inboxNotice";
 /// batch inside it ("Received N messages", reports) keeps its own fold: it reveals its lines, then
 /// each opens (Leo, 2026-11-02).
 export function digestMembers(rows: readonly AcpmuxRow[]): string[] {
-  return rows
-    .filter((member) => !member.laneNoticeBatch)
-    .flatMap((member) => {
-      if (member.inboxThread) return [inboxThreadKey(member.id, member.inboxThread.threadId)];
-      if (member.incoming?.kind === "inbox")
-        return [
-          member.id,
-          ...member.incoming.notice.threads.map((thread) => inboxThreadKey(member.id, thread.threadId)),
-        ];
-      return [member.id];
-    });
+  const out: string[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const member = rows[i]!;
+    if (member.laneNoticeBatch) continue;
+    if (member.inboxThread) {
+      out.push(inboxThreadKey(member.id, member.inboxThread.threadId));
+      continue;
+    }
+    out.push(member.id);
+    if (member.incoming?.kind === "inbox") {
+      const threads = member.incoming.notice.threads;
+      for (let j = 0; j < threads.length; j += 1) {
+        out.push(inboxThreadKey(member.id, threads[j]!.threadId));
+      }
+    }
+  }
+  return out;
 }
