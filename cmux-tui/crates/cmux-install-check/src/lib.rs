@@ -152,40 +152,69 @@ pub fn due(nightly: bool, build: &str, history: &[Entry]) -> bool {
     nightly && !history.iter().any(|entry| entry.build == build)
 }
 
-/// The decision for `input`. Pure.
-pub fn decide(input: &Input) -> Decision {
-    if !due(input.nightly, &input.build, &input.history) {
+fn decide_ref(
+    nightly: bool,
+    build: &str,
+    canary: &Canary,
+    history: &[Entry],
+    pinned: &[String],
+    kept: &[Kept],
+) -> Decision {
+    if !due(nightly, build, history) {
         return Decision::keep();
     }
-    let reason = match &input.canary {
+    let reason = match canary {
         Canary::Inconclusive | Canary::Refused { retryable: true, .. } => return Decision::keep(),
         Canary::Passed => {
             return Decision {
-                record: Some(Entry { build: input.build.clone(), result: Outcome::Passed }),
+                record: Some(Entry { build: build.to_owned(), result: Outcome::Passed }),
                 ..Decision::keep()
             };
         }
         Canary::Refused { reason, retryable: false } => reason.clone(),
     };
-    let passed = |build: &str| {
-        input.history.iter().any(|entry| entry.build == build && entry.result == Outcome::Passed)
-    };
-    let mut candidates = input.kept.iter().filter(|kept| {
-        kept.build != input.build && !input.pinned.contains(&kept.build) && passed(&kept.build)
-    });
-    let (action, target, why) = match candidates.clone().find(|kept| kept.reads_store) {
-        Some(kept) => (Action::RollBack { to: kept.build.clone() }, Some(kept.build.clone()), None),
-        None if candidates.next().is_some() => {
+    let mut rollback_to: Option<&str> = None;
+    let mut saw_passing = false;
+    for candidate in kept {
+        if candidate.build == build
+            || pinned.iter().any(|p| p == &candidate.build)
+            || !history
+                .iter()
+                .any(|entry| entry.build == candidate.build && entry.result == Outcome::Passed)
+        {
+            continue;
+        }
+        saw_passing = true;
+        if candidate.reads_store {
+            rollback_to = Some(candidate.build.as_str());
+            break;
+        }
+    }
+    let (action, target, why) = match rollback_to {
+        Some(target) => (Action::RollBack { to: target.to_owned() }, Some(target.to_owned()), None),
+        None if saw_passing => {
             (Action::Report { why: Why::StoreUnreadable }, None, Some(Why::StoreUnreadable))
         }
         None => (Action::Report { why: Why::NoPassingBuild }, None, Some(Why::NoPassingBuild)),
     };
     Decision {
         action,
-        record: Some(Entry { build: input.build.clone(), result: Outcome::Refused }),
-        pin: Some(input.build.clone()),
-        notice: Some(Notice { build: input.build.clone(), target, why, reason }),
+        record: Some(Entry { build: build.to_owned(), result: Outcome::Refused }),
+        pin: Some(build.to_owned()),
+        notice: Some(Notice { build: build.to_owned(), target, why, reason }),
     }
+}
+
+/// The decision for `input`. Pure.
+pub fn decide(input: &Input) -> Decision {
+    decide_ref(
+        input.nightly,
+        &input.build,
+        &input.canary,
+        &input.history,
+        &input.pinned,
+        &input.kept,
+    )
 }
 
 /// A rollback's notice, held in the record until the next launch shows it.
@@ -348,20 +377,24 @@ pub fn run(args: &[String], stdin: &str) -> Result<String, String> {
             let build = flag(args, "--build").ok_or("missing --build BUILD")?;
             let nightly = args.iter().any(|arg| arg == "--nightly");
             let history = Record::load(&record)?.history;
-            Ok(serde_json::json!({ "due": due(nightly, build, &history) }).to_string())
+            Ok(if due(nightly, build, &history) {
+                r#"{"due":true}"#.to_owned()
+            } else {
+                r#"{"due":false}"#.to_owned()
+            })
         }
         Some("decide") => {
             let request: Request =
                 serde_json::from_str(stdin).map_err(|error| format!("request: {error}"))?;
             let mut saved = Record::load(&record)?;
-            let decision = decide(&Input {
-                nightly: request.nightly,
-                build: request.build,
-                canary: request.canary,
-                history: saved.history.clone(),
-                pinned: saved.pinned.clone(),
-                kept: request.kept,
-            });
+            let decision = decide_ref(
+                request.nightly,
+                &request.build,
+                &request.canary,
+                &saved.history,
+                &saved.pinned,
+                &request.kept,
+            );
             if decision.record.is_some() || decision.pin.is_some() || decision.notice.is_some() {
                 saved.apply(&decision);
                 saved.save(&record)?;

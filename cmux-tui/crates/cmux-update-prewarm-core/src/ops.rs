@@ -8,8 +8,8 @@
 //!   when there is no file.
 
 use crate::{MarkerState, encode_marker, launch_verdict};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Why an op gave no reply.
@@ -22,7 +22,16 @@ pub enum OpError {
 }
 
 fn de<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
-    serde_json::from_value(request.clone()).map_err(|_| OpError::Invalid)
+    T::deserialize(request).map_err(|_| OpError::Invalid)
+}
+
+fn starts_with_json_object(bytes: &[u8]) -> bool {
+    bytes.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')) == Some(&b'{')
+}
+
+#[derive(Serialize)]
+struct LineReply {
+    line: String,
 }
 
 #[derive(Deserialize)]
@@ -69,5 +78,40 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 .map_err(|_| OpError::Invalid)
         }
         _ => Err(OpError::Unknown),
+    }
+}
+
+/// Runs one op directly from UTF-8 JSON bytes (empty means `{}`), avoiding intermediate
+/// `serde_json::Value` DOM allocation on the FFI path while preserving object/error validation.
+pub(crate) fn call_bytes(op: &str, bytes: &[u8]) -> Result<Vec<u8>, OpError> {
+    let slice = if bytes.is_empty() {
+        b"{}".as_slice()
+    } else if starts_with_json_object(bytes) {
+        bytes
+    } else {
+        return Err(OpError::Invalid);
+    };
+    match op {
+        "marker.encode" => {
+            let r: Encode = serde_json::from_slice(slice).map_err(|_| OpError::Invalid)?;
+            let state = match r.state {
+                StateWord::Started => MarkerState::Started,
+                StateWord::Main => MarkerState::Main,
+                StateWord::Full => MarkerState::Full,
+                StateWord::Skipped => MarkerState::Skipped(r.reason),
+            };
+            let line = encode_marker(&r.build, &state).ok_or(OpError::Invalid)?;
+            serde_json::to_vec(&LineReply { line }).map_err(|_| OpError::Invalid)
+        }
+        "marker.verdict" => {
+            let r: ReadVerdict = serde_json::from_slice(slice).map_err(|_| OpError::Invalid)?;
+            let verdict = launch_verdict(&r.build, r.marker.as_deref());
+            serde_json::to_vec(&verdict).map_err(|_| OpError::Invalid)
+        }
+        _ => {
+            // Preserve exact error precedence: invalid JSON reports `Invalid` before `Unknown`.
+            serde_json::from_slice::<IgnoredAny>(slice).map_err(|_| OpError::Invalid)?;
+            Err(OpError::Unknown)
+        }
     }
 }

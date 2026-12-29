@@ -146,7 +146,7 @@ where
     pub fn insert_at(&mut self, key: K, value: V, tags: Vec<T>, written: Stamp) {
         let written = written.min(self.stamp());
         let missed = written < self.swept;
-        if !self.entries.contains_key(&key) {
+        if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
             while self.entries.len() >= self.capacity {
                 if !self.evict_first() {
                     break;
@@ -207,17 +207,25 @@ where
     /// again. Run once the tags outnumber the last sweep's survivors twice over (and the capacity
     /// four times), so its walk is paid for by the invalidations since the last one.
     fn forget_old_tags(&mut self) {
-        let mut keep: HashMap<T, Stamp> = HashMap::new();
-        for entry in self.entries.values() {
-            for tag in &entry.tags {
-                if let Some(&at) = self.invalidated.get(tag)
-                    && at > entry.written
-                {
-                    keep.insert(tag.clone(), at);
+        if self.entries.is_empty() {
+            self.invalidated.clear();
+        } else {
+            let mut keep: HashMap<T, Stamp> =
+                HashMap::with_capacity(self.entries.len().min(self.invalidated.len()));
+            for entry in self.entries.values() {
+                if entry.missed {
+                    continue;
+                }
+                for tag in &entry.tags {
+                    if let Some(&at) = self.invalidated.get(tag)
+                        && at > entry.written
+                    {
+                        keep.insert(tag.clone(), at);
+                    }
                 }
             }
+            self.invalidated = keep;
         }
-        self.invalidated = keep;
         self.swept = self.stamp();
         self.sweep_at = self
             .invalidated

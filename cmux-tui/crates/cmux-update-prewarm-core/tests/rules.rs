@@ -172,3 +172,12 @@ fn the_ops_refuse_what_they_do_not_take() {
         Err(OpError::Invalid)
     );
 }
+
+#[test]
+fn skipped_reason_boundary_control_char_is_trimmed_after_truncation() {
+    let reason = format!("\n\t{}\ntrailing", "a".repeat(MAX_REASON - 1));
+    let encoded = encode_marker(BUILD, &MarkerState::Skipped(reason)).expect("encoded");
+    assert_eq!(encoded, format!("{BUILD} skipped {}\n", "a".repeat(MAX_REASON - 1)));
+    let only_controls = encode_marker(BUILD, &MarkerState::Skipped("\n\r\t ".into())).expect("enc");
+    assert_eq!(only_controls, format!("{BUILD} skipped\n"));
+}

@@ -71,45 +71,90 @@ pub fn encode_marker(build: &str, state: &MarkerState) -> Option<String> {
     if build.is_empty() || build.chars().any(char::is_whitespace) {
         return None;
     }
-    let mut line = format!("{build} {}", state.word());
-    if let MarkerState::Skipped(reason) = state {
-        let reason = one_line(reason);
-        if !reason.is_empty() {
-            line.push(' ');
-            line.push_str(&reason);
+    let word = state.word();
+    let trimmed_reason = match state {
+        MarkerState::Skipped(reason) => {
+            reason.trim_matches(|c: char| c.is_control() || c.is_whitespace())
         }
+        _ => "",
+    };
+    let reason_cap = if trimmed_reason.is_empty() {
+        0
+    } else {
+        1usize.saturating_add(trimmed_reason.len().min(MAX_REASON.saturating_mul(4)))
+    };
+    let mut line = String::with_capacity(
+        build
+            .len()
+            .saturating_add(1)
+            .saturating_add(word.len())
+            .saturating_add(reason_cap)
+            .saturating_add(1),
+    );
+    line.push_str(build);
+    line.push(' ');
+    line.push_str(word);
+    if !trimmed_reason.is_empty() {
+        line.push(' ');
+        let mut trimmed_end = line.len();
+        for ch in trimmed_reason.chars().take(MAX_REASON) {
+            let mapped = if ch.is_control() { ' ' } else { ch };
+            line.push(mapped);
+            if !mapped.is_whitespace() {
+                trimmed_end = line.len();
+            }
+        }
+        line.truncate(trimmed_end);
     }
     line.push('\n');
     Some(line)
 }
 
-fn one_line(reason: &str) -> String {
-    let flat: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let cut: String = flat.trim().chars().take(MAX_REASON).collect();
-    cut.trim_end().to_owned()
+enum MarkerStateRef<'a> {
+    Started,
+    Main,
+    Full,
+    Skipped(&'a str),
+}
+
+struct MarkerRef<'a> {
+    build: &'a str,
+    state: MarkerStateRef<'a>,
+    legacy: bool,
+}
+
+fn parse_marker_ref(text: &str) -> Option<MarkerRef<'_>> {
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let Some((build, rest)) = line.split_once(char::is_whitespace) else {
+        return Some(MarkerRef { build: line, state: MarkerStateRef::Full, legacy: true });
+    };
+    let rest = rest.trim_start();
+    let (word, reason) = rest.split_once(' ').unwrap_or((rest, ""));
+    let state = match (word, reason) {
+        ("started", "") => MarkerStateRef::Started,
+        ("main", "") => MarkerStateRef::Main,
+        ("full", "") => MarkerStateRef::Full,
+        ("skipped", reason) => MarkerStateRef::Skipped(reason.trim()),
+        _ => return None,
+    };
+    Some(MarkerRef { build, state, legacy: false })
 }
 
 /// The record in a marker file's text: the line form, or the legacy
 /// `<build>\n` (a full run). None for an empty file or an unknown state, so
 /// a marker from a newer app reads as no record rather than a wrong one.
 pub fn parse_marker(text: &str) -> Option<Marker> {
-    let line = text.lines().next()?.trim();
-    if line.is_empty() {
-        return None;
-    }
-    let Some((build, rest)) = line.split_once(char::is_whitespace) else {
-        return Some(Marker { build: line.to_owned(), state: MarkerState::Full, legacy: true });
+    let parsed = parse_marker_ref(text)?;
+    let state = match parsed.state {
+        MarkerStateRef::Started => MarkerState::Started,
+        MarkerStateRef::Main => MarkerState::Main,
+        MarkerStateRef::Full => MarkerState::Full,
+        MarkerStateRef::Skipped(reason) => MarkerState::Skipped(reason.to_owned()),
     };
-    let rest = rest.trim_start();
-    let (word, reason) = rest.split_once(' ').unwrap_or((rest, ""));
-    let state = match (word, reason) {
-        ("started", "") => MarkerState::Started,
-        ("main", "") => MarkerState::Main,
-        ("full", "") => MarkerState::Full,
-        ("skipped", reason) => MarkerState::Skipped(reason.trim().to_owned()),
-        _ => return None,
-    };
-    Some(Marker { build: build.to_owned(), state, legacy: false })
+    Some(Marker { build: parsed.build.to_owned(), state, legacy: parsed.legacy })
 }
 
 /// What a launch of `build` records about its pre-warm.
@@ -128,25 +173,31 @@ pub struct Verdict {
 /// there is no file). Another build's marker stays: it is a staged update
 /// not installed yet.
 pub fn launch_verdict(build: &str, marker_text: Option<&str>) -> Verdict {
-    let verdict = |pre_warmed, reason: &str, consume| Verdict {
-        pre_warmed,
-        reason: reason.to_owned(),
-        consume,
-    };
+    let verdict = |pre_warmed, reason: String, consume| Verdict { pre_warmed, reason, consume };
     if build.is_empty() {
-        return verdict(false, "no_build", false);
+        return verdict(false, "no_build".to_owned(), false);
     }
-    let Some(marker) = marker_text.and_then(parse_marker) else {
-        return verdict(false, "no_record", false);
+    let Some(marker) = marker_text.and_then(parse_marker_ref) else {
+        return verdict(false, "no_record".to_owned(), false);
     };
     if marker.build != build {
-        return verdict(false, &format!("other_build:{}", marker.build), false);
+        let mut reason =
+            String::with_capacity("other_build:".len().saturating_add(marker.build.len()));
+        reason.push_str("other_build:");
+        reason.push_str(marker.build);
+        return verdict(false, reason, false);
     }
     match marker.state {
-        MarkerState::Started => verdict(false, "started_not_finished", true),
-        MarkerState::Main => verdict(true, "main", true),
-        MarkerState::Full if marker.legacy => verdict(true, "full_legacy", true),
-        MarkerState::Full => verdict(true, "full", true),
-        MarkerState::Skipped(reason) => verdict(false, &format!("skipped:{reason}"), true),
+        MarkerStateRef::Started => verdict(false, "started_not_finished".to_owned(), true),
+        MarkerStateRef::Main => verdict(true, "main".to_owned(), true),
+        MarkerStateRef::Full if marker.legacy => verdict(true, "full_legacy".to_owned(), true),
+        MarkerStateRef::Full => verdict(true, "full".to_owned(), true),
+        MarkerStateRef::Skipped(skip_reason) => {
+            let mut reason =
+                String::with_capacity("skipped:".len().saturating_add(skip_reason.len()));
+            reason.push_str("skipped:");
+            reason.push_str(skip_reason);
+            verdict(false, reason, true)
+        }
     }
 }

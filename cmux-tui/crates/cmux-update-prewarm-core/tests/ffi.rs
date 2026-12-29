@@ -91,6 +91,8 @@ fn c_abi_the_codes() {
     let code =
         unsafe { cmux_update_prewarm_call(bad.as_ptr().cast(), std::ptr::null(), 0, &mut out) };
     assert_eq!(code, CMUX_UPDATE_PREWARM_ERR_INVALID);
+    assert_eq!(call_bytes("marker.unknown", b"{not json"), Err(CMUX_UPDATE_PREWARM_ERR_INVALID));
+    assert_eq!(call_bytes("marker.unknown", b"[1]"), Err(CMUX_UPDATE_PREWARM_ERR_INVALID));
     // SAFETY: a null buffer is ignored.
     unsafe { cmux_update_prewarm_bytes_free(empty()) };
 }
