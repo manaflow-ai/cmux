@@ -35,6 +35,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  - every call's transport: a call ends within its bound, whatever the peer does
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 # The whole-call bound of one GitHub or Slack call. Slack is a report, never a gate: a stalled peer costs the
 # job this long and no longer (urlopen's timeout bounded each read, not the call).
 HTTP_BOUND = 30
@@ -166,7 +169,10 @@ def github(path: str) -> object:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     request = urllib.request.Request(f"{api}{path}", headers={
         "Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}", "Accept": "application/vnd.github+json"})
-    _, body, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        _, body, _ = _HTTP_POOL.request(request, HTTP_BOUND, raise_errors=True)
+    else:
+        _, body, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
     return json.loads(body)
 
 
@@ -193,7 +199,10 @@ def call(method: str, token: str, body: dict) -> dict:
     request = urllib.request.Request(
         f"{os.environ.get('SLACK_API_URL', 'https://slack.com/api')}/{method}", data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"})
-    _, raw, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        _, raw, _ = _HTTP_POOL.request(request, HTTP_BOUND, raise_errors=True)
+    else:
+        _, raw, _ = deadline_http.request(request, HTTP_BOUND, raise_errors=True)
     answer = json.loads(raw)
     if not answer.get("ok"):
         raise RuntimeError(f"{method}: {answer.get('error', 'not ok')}")

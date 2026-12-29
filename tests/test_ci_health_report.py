@@ -632,6 +632,84 @@ class IssueSectionTests(unittest.TestCase):
         self.assertEqual(client.created, [])
 
 
+class ConcurrencyTests(unittest.TestCase):
+    def test_runs_in_window_fetches_slices_concurrently(self):
+        import threading
+        from unittest import mock
+
+        gh = report.GitHub("tok", REPO)
+        barrier = threading.Barrier(3, timeout=5.0)
+        counter = [0]
+        lock = threading.Lock()
+
+        def fake_slice(window, max_pages):
+            barrier.wait()
+            with lock:
+                counter[0] += 1
+                rid = 9000 + counter[0]
+            return report.SliceResult(window=window, runs=[{"id": rid, "created_at": "2026-09-22T15:00:00Z"}], capped=False), []
+
+        with mock.patch.object(gh, "runs_in_slice", side_effect=fake_slice):
+            runs, slices, partial = gh.runs_in_window(CURRENT_WINDOW, max_pages=5, slices=3)
+        self.assertEqual(len(slices), 3)
+        self.assertEqual(len(runs), 3)
+        self.assertEqual(partial, [])
+
+    def test_collect_window_samples_jobs_concurrently_and_stops_on_rate_limit(self):
+        import threading
+
+        fixture = load("window.json")
+        sample_runs = fixture["runs"][:3]
+        barrier = threading.Barrier(3, timeout=5.0)
+
+        class FakeClient:
+            def runs_in_window(self, window, max_pages, slices):
+                return list(sample_runs), [report.SliceResult(window=window, runs=list(sample_runs), capped=False)], []
+
+            def jobs(self, run_id):
+                barrier.wait()
+                return list(fixture["jobs"].get(str(run_id), []))
+
+        metrics = report.collect_window(
+            FakeClient(), CURRENT_WINDOW, repo=REPO, max_run_pages=5,
+            max_job_listings=10, jobs_per_workflow=5, window_slices=1, linux_only=frozenset(),
+        )
+        self.assertEqual(metrics.sampled_runs, 3)
+        self.assertEqual(metrics.partial, ())
+
+        # RateLimited stops subsequent sampling and records partial notice.
+        class RateLimitedClient(FakeClient):
+            def jobs(self, run_id):
+                if run_id == sample_runs[0]["id"]:
+                    raise report.RateLimited("rate limited on /jobs (403)")
+                return []
+
+        partial_metrics = report.collect_window(
+            RateLimitedClient(), CURRENT_WINDOW, repo=REPO, max_run_pages=5,
+            max_job_listings=10, jobs_per_workflow=5, window_slices=1, linux_only=frozenset(),
+        )
+        self.assertTrue(any("rate limited" in msg for msg in partial_metrics.partial), partial_metrics.partial)
+
+    def test_publish_to_issue_reads_issue_and_comments_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        class ConcurrentIssueClient(FakeGitHub):
+            def issue(self, number):
+                barrier.wait()
+                return super().issue(number)
+
+            def issue_comments(self, number):
+                barrier.wait()
+                return super().issue_comments(number)
+
+        client = ConcurrentIssueClient(title="[CI Health] CI health report", comments=[])
+        msg = report.publish_to_issue(client, 4242, "fresh")
+        self.assertIn("posted a new report comment", msg)
+        self.assertEqual(len(client.created), 1)
+
+
 @unittest.skipIf(IN_INFRA_TREE, NEEDS_CMUX)
 class WorkflowStructureTests(unittest.TestCase):
     @classmethod

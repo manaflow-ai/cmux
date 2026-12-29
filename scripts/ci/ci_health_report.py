@@ -38,12 +38,14 @@ tests/test_ci_health_report.py exercises over fixtures.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import datetime as dt
 import gzip
 import json
 import os
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1244,6 +1246,7 @@ class GitHub:
     def __init__(self, token: str, repo: str) -> None:
         self.repo = repo
         self.calls = 0
+        self._lock = threading.Lock()
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -1256,7 +1259,8 @@ class GitHub:
         }
 
     def request(self, method: str, path: str, body: Any | None = None) -> Any:
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
         data = json.dumps(body).encode() if body is not None else None
         headers = dict(self.headers)
         if data is not None:
@@ -1311,11 +1315,18 @@ class GitHub:
     def runs_in_window(
         self, window: Window, max_pages: int, slices: int
     ) -> tuple[list[dict[str, Any]], list[SliceResult], list[str]]:
+        pieces = slice_windows(window, slices)
+        if len(pieces) == 1:
+            outcomes = [self.runs_in_slice(pieces[0], max_pages)]
+        elif pieces:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pieces))) as executor:
+                outcomes = list(executor.map(lambda p: self.runs_in_slice(p, max_pages), pieces))
+        else:
+            outcomes = []
         results: list[SliceResult] = []
         partial: list[str] = []
         merged: dict[int, dict[str, Any]] = {}
-        for piece in slice_windows(window, slices):
-            result, reasons = self.runs_in_slice(piece, max_pages)
+        for result, reasons in outcomes:
             results.append(result)
             partial.extend(reasons)
             for run in result.runs:
@@ -1376,11 +1387,29 @@ def collect_window(
     )
     rows: list[JobRow] = []
     sampled = 0
-    for run in chosen:
+    stop = threading.Event()
+
+    def fetch_run_jobs(run: Mapping[str, Any]) -> tuple[list[dict[str, Any]] | None, Exception | None]:
+        if stop.is_set():
+            return None, None
         try:
-            jobs = github.jobs(int(run["id"]))
+            return github.jobs(int(run["id"])), None
         except (RateLimited, RuntimeError) as error:
+            stop.set()
+            return None, error
+
+    if len(chosen) == 1:
+        job_outcomes = [fetch_run_jobs(chosen[0])]
+    elif chosen:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(chosen))) as executor:
+            job_outcomes = list(executor.map(fetch_run_jobs, chosen))
+    else:
+        job_outcomes = []
+    for run, (jobs, error) in zip(chosen, job_outcomes):
+        if error is not None:
             partial.append(f"job sampling stopped after {sampled} runs: {error}")
+            break
+        if jobs is None:
             break
         sampled += 1
         rows.extend(job_rows(run, jobs, repo))
@@ -1391,14 +1420,18 @@ def collect_window(
 
 def publish_to_issue(github: GitHub, number: int, generated: str) -> str:
     """Refresh the report comment on the tracking issue; never open an issue."""
-    issue = github.issue(number)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        issue_fut = executor.submit(github.issue, number)
+        comments_fut = executor.submit(github.issue_comments, number)
+        issue = issue_fut.result()
+        comments = comments_fut.result()
     title = str(issue.get("title") or "")
     if not title.startswith(REPORT_TITLE_PREFIX):
         raise RuntimeError(
             f"issue #{number} is titled {title!r}; the tracking issue must start with "
             f"{REPORT_TITLE_PREFIX!r}. Create it by hand and set the repo variable to it."
         )
-    existing = find_report_comment(github.issue_comments(number))
+    existing = find_report_comment(comments)
     if existing is None:
         github.create_comment(number, new_comment_body(generated))
         return f"posted a new report comment on #{number}"
@@ -1466,18 +1499,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     current_window, previous_window = windows(now, window_hours)
     linux_only = linux_only_workflow_paths(args.workflows_dir)
 
-    current = collect_window(
-        github, current_window, repo=args.repo, max_run_pages=max_run_pages,
-        max_job_listings=max_job_listings, jobs_per_workflow=jobs_per_workflow,
-        window_slices=window_slices, linux_only=linux_only,
-    )
-    # The previous window only has to carry the headline comparison, so it gets
-    # a smaller share of the call budget.
-    previous = collect_window(
-        github, previous_window, repo=args.repo, max_run_pages=max_run_pages,
-        max_job_listings=max(5, max_job_listings // 3), jobs_per_workflow=1,
-        window_slices=window_slices, linux_only=linux_only,
-    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        current_fut = executor.submit(
+            collect_window,
+            github, current_window, repo=args.repo, max_run_pages=max_run_pages,
+            max_job_listings=max_job_listings, jobs_per_workflow=jobs_per_workflow,
+            window_slices=window_slices, linux_only=linux_only,
+        )
+        # The previous window only has to carry the headline comparison, so it gets
+        # a smaller share of the call budget.
+        previous_fut = executor.submit(
+            collect_window,
+            github, previous_window, repo=args.repo, max_run_pages=max_run_pages,
+            max_job_listings=max(5, max_job_listings // 3), jobs_per_workflow=1,
+            window_slices=window_slices, linux_only=linux_only,
+        )
+        current = current_fut.result()
+        previous = previous_fut.result()
 
     report = render_report(current, previous, repo=args.repo, now=now, api_calls=github.calls)
     print(report)

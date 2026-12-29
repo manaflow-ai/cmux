@@ -20,6 +20,7 @@ waiting build. Any failed call is printed and ends the step without failing the 
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import sys
@@ -29,6 +30,9 @@ from typing import Any, Callable, Iterable, Mapping
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 WORKFLOW_FILE = "app-ffi-release.yml"
 BUILD_JOB_NAME = "build xcframework"
@@ -68,16 +72,31 @@ def older_unfinished(runs: Iterable[Mapping[str, Any]], own_id: int, branch: str
 def supersede(request: Request, repo: str, own_id: int, branch: str, log: Callable[[str], None] = print) -> list[int]:
     """Cancel each older run on `branch` whose build waits for a runner; the ids cancelled."""
     listing = request("GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?branch={branch}&per_page=30")
-    cancelled = []
-    for run_id in older_unfinished(listing.get("workflow_runs") or [], own_id, branch):
-        jobs = request("GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    ids = older_unfinished(listing.get("workflow_runs") or [], own_id, branch)
+    if not ids:
+        return []
+    if len(ids) == 1:
+        job_pages = [request("GET", f"/repos/{repo}/actions/runs/{ids[0]}/jobs?filter=latest&per_page=100")]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(ids))) as executor:
+            job_pages = list(executor.map(
+                lambda rid: request("GET", f"/repos/{repo}/actions/runs/{rid}/jobs?filter=latest&per_page=100"),
+                ids,
+            ))
+    to_cancel: list[int] = []
+    for run_id, jobs in zip(ids, job_pages):
         if not waiting_build(jobs.get("jobs") or []):
             log(f"run {run_id}: its build is running or done; it keeps the group")
             continue
-        request("POST", f"/repos/{repo}/actions/runs/{run_id}/cancel")
+        to_cancel.append(run_id)
+    if len(to_cancel) == 1:
+        request("POST", f"/repos/{repo}/actions/runs/{to_cancel[0]}/cancel")
+    elif to_cancel:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(to_cancel))) as executor:
+            list(executor.map(lambda rid: request("POST", f"/repos/{repo}/actions/runs/{rid}/cancel"), to_cancel))
+    for run_id in to_cancel:
         log(f"run {run_id}: its build had not started on a runner; cancelled so run {own_id} builds the newer commit")
-        cancelled.append(run_id)
-    return cancelled
+    return to_cancel
 
 
 def _refused(error: BaseException) -> str:
@@ -96,7 +115,10 @@ def github_request(token: str, api: str) -> Request:
             "X-GitHub-Api-Version": "2022-11-28"})
         # deadline_http bounds the whole call (tests/test_ci_no_bare_urlopen.py); an HTTP error status still
         # raises urllib's HTTPError, as urlopen did.
-        _status, body, _headers = deadline_http.request(req, 30, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _status, body, _headers = _HTTP_POOL.request(req, 30, raise_errors=True)
+        else:
+            _status, body, _headers = deadline_http.request(req, 30, raise_errors=True)
         return json.loads(body) if body.strip() else {}
     return request
 
