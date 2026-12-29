@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import { Icon } from "../icons";
@@ -11,8 +12,20 @@ import type { EditorProps } from "./types";
  */
 export function OrderedChoicesEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
-  const order = orderedChoiceValues(row.choices?.map((choice) => choice.value) ?? [], value);
-  const titles = new Map(row.choices?.map((choice) => [choice.value, text(choice.title)]) ?? []);
+  const { choiceValues, titles } = useMemo(() => {
+    const choices = row.choices;
+    const values: string[] = [];
+    const map = new Map<string, string>();
+    if (choices) {
+      for (let i = 0; i < choices.length; i += 1) {
+        const choice = choices[i]!;
+        values.push(choice.value);
+        map.set(choice.value, text(choice.title));
+      }
+    }
+    return { choiceValues: values, titles: map };
+  }, [row.choices]);
+  const order = useMemo(() => orderedChoiceValues(choiceValues, value), [choiceValues, value]);
   const move = (index: number, by: number) => {
     const next = [...order];
     const [item] = next.splice(index, 1);
@@ -56,7 +69,24 @@ export function OrderedChoicesEditor({ row, value, disabled, labelId }: EditorPr
 
 /** The stored values that are choices (first occurrence), then the choices it left out. */
 export function orderedChoiceValues(choices: string[], value: unknown): string[] {
-  const stored = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  const listed = [...new Set(stored.filter((item) => choices.includes(item)))];
-  return [...listed, ...choices.filter((choice) => !listed.includes(choice))];
+  const choiceSet = new Set(choices);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i];
+      if (typeof item === "string" && choiceSet.has(item) && !seen.has(item)) {
+        seen.add(item);
+        result.push(item);
+      }
+    }
+  }
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    if (!seen.has(choice)) {
+      seen.add(choice);
+      result.push(choice);
+    }
+  }
+  return result;
 }

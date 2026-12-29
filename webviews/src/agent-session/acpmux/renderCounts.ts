@@ -54,7 +54,12 @@ const HostComponent = 5;
 const ForwardRef = 11;
 const SimpleMemoComponent = 15;
 const PerformedWork = 1;
-const COMPONENTS = new Set([FunctionComponent, ClassComponent, ForwardRef, SimpleMemoComponent]);
+const TOP_SHIFTS = 10;
+const INPUT_TYPES = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
+
+function isComponentTag(tag: number): boolean {
+  return tag === FunctionComponent || tag === ClassComponent || tag === ForwardRef || tag === SimpleMemoComponent;
+}
 
 export type RenderReport = {
   commits: number;
@@ -79,6 +84,7 @@ export class RenderTally {
   private overflow = 0;
   private shortNames = 0;
   private names = new WeakMap<object, string>();
+  private walkStack: Fiber[] = [];
 
   /** One commit: `current` is the root's new tree. */
   commit(current: Fiber | null | undefined): void {
@@ -88,19 +94,25 @@ export class RenderTally {
 
   private walk(start: Fiber): void {
     // Iterative, sibling-first: a deep tree must not grow the stack.
-    const stack: Fiber[] = [start];
-    while (stack.length) {
-      const fiber = stack.pop()!;
-      if (fiber.sibling) stack.push(fiber.sibling);
-      const before = fiber.alternate;
-      const mount = before === null;
-      if (COMPONENTS.has(fiber.tag) && (mount || (fiber.flags & PerformedWork) !== 0)) this.count(fiber, mount);
-      // A subtree whose fiber kept its child list bailed out: nothing under it rendered. That holds for
-      // a memo wrapper too (memo(fn, compare), a MemoComponent fiber): one that draws, or whose inner
-      // component has its own update, hands down a new inner fiber; one that bailed out keeps the inner
-      // fiber it mounted, whose `alternate` stays null until it draws again, so walking into it read the
-      // whole row as mounted on every commit.
-      if (fiber.child && (mount || fiber.child !== before!.child)) stack.push(fiber.child);
+    const stack = this.walkStack;
+    stack.length = 0;
+    stack.push(start);
+    try {
+      while (stack.length > 0) {
+        const fiber = stack.pop()!;
+        if (fiber.sibling) stack.push(fiber.sibling);
+        const before = fiber.alternate;
+        const mount = before === null;
+        if (isComponentTag(fiber.tag) && (mount || (fiber.flags & PerformedWork) !== 0)) this.count(fiber, mount);
+        // A subtree whose fiber kept its child list bailed out: nothing under it rendered. That holds for
+        // a memo wrapper too (memo(fn, compare), a MemoComponent fiber): one that draws, or whose inner
+        // component has its own update, hands down a new inner fiber; one that bailed out keeps the inner
+        // fiber it mounted, whose `alternate` stays null until it draws again, so walking into it read the
+        // whole row as mounted on every commit.
+        if (fiber.child && (mount || fiber.child !== before!.child)) stack.push(fiber.child);
+      }
+    } finally {
+      stack.length = 0;
     }
   }
 
@@ -140,20 +152,42 @@ export class RenderTally {
   }
 
   report(): RenderReport {
-    const rows = [...this.byName.entries()]
-      .map(([component, tally]) => ({ component, renders: tally.renders, mounts: tally.mounts }))
-      .sort((a, b) => b.renders - b.mounts - (a.renders - a.mounts) || b.renders - a.renders);
-    const top = rows.slice(0, TOP_COMPONENTS);
-    const other = rows.slice(TOP_COMPONENTS).reduce((sum, row) => sum + row.renders, 0) + this.overflow;
+    const rows: { component: string; renders: number; mounts: number }[] = [];
+    for (const [component, tally] of this.byName) {
+      rows.push({ component, renders: tally.renders, mounts: tally.mounts });
+    }
+    rows.sort((a, b) => b.renders - b.mounts - (a.renders - a.mounts) || b.renders - a.renders);
+    let other = this.overflow;
+    for (let i = TOP_COMPONENTS; i < rows.length; i += 1) other += rows[i]!.renders;
+    if (rows.length > TOP_COMPONENTS) rows.length = TOP_COMPONENTS;
     return {
       commits: this.commits,
       renders: this.renders,
       mounts: this.mounts,
-      top,
+      top: rows,
       other,
       minified: this.byName.size > 0 && this.shortNames * 2 > this.byName.size,
     };
   }
+}
+
+function firstClassToken(value: string | null | undefined): string {
+  if (!value) return "";
+  const len = value.length;
+  let start = 0;
+  while (start < len) {
+    const ch = value.charCodeAt(start);
+    if (ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13 && ch !== 12 && ch !== 11) break;
+    start += 1;
+  }
+  if (start >= len) return "";
+  let end = start + 1;
+  while (end < len) {
+    const ch = value.charCodeAt(end);
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 11) break;
+    end += 1;
+  }
+  return start === 0 && end === len ? value : value.slice(start, end);
 }
 
 /** The first host element under a component, as `tag.firstClass`, within a few levels; else null. */
@@ -163,7 +197,7 @@ function firstElement(fiber: Fiber): string | null {
     if (node.tag === HostComponent) {
       const element = node.stateNode as { tagName?: string; getAttribute?(name: string): string | null } | null;
       const tag = (element?.tagName ?? String(node.type ?? "")).toLowerCase();
-      const cls = (element?.getAttribute?.("class") ?? "").trim().split(/\s+/)[0];
+      const cls = firstClassToken(element?.getAttribute?.("class"));
       return cls ? `${tag}.${cls}` : tag;
     }
     node = node.child;
@@ -254,6 +288,7 @@ export type ShiftEnv = {
 
 export class ShiftSampler {
   private last = new Map<string, number>();
+  private next = new Map<string, number>();
   private inputAt = -Infinity;
   private count = 0;
   private maxPx = 0;
@@ -271,9 +306,13 @@ export class ShiftSampler {
   frame(): void {
     const now = this.env.now();
     const recentInput = now - this.inputAt < INPUT_GRACE_MS;
-    const seen = new Map<string, number>();
+    const seen = this.next;
+    seen.clear();
+    const positions = this.env.positions();
     let moved = false;
-    for (const { key, what, top } of this.env.positions()) {
+    for (let i = 0; i < positions.length; i += 1) {
+      const item = positions[i]!;
+      const { key, what, top } = item;
       seen.set(key, top);
       const before = this.last.get(key);
       if (before === undefined || recentInput) continue;
@@ -281,22 +320,28 @@ export class ShiftSampler {
       if (px < SHIFT_PX) continue;
       moved = true;
       this.count += 1;
-      this.maxPx = Math.max(this.maxPx, px);
-      const row = this.byWhat.get(what) ?? { count: 0, max_px: 0 };
+      if (px > this.maxPx) this.maxPx = px;
+      let row = this.byWhat.get(what);
+      if (!row) {
+        row = { count: 0, max_px: 0 };
+        this.byWhat.set(what, row);
+      }
       row.count += 1;
-      row.max_px = Math.max(row.max_px, px);
-      this.byWhat.set(what, row);
+      if (px > row.max_px) row.max_px = px;
     }
     if (moved) this.frames += 1;
+    this.next = this.last;
     this.last = seen;
   }
 
   stop(): ShiftReport {
     this.undo();
-    const top = [...this.byWhat.entries()]
-      .map(([what, row]) => ({ what, count: row.count, max_px: Math.round(row.max_px) }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
+    const top: { what: string; count: number; max_px: number }[] = [];
+    for (const [what, row] of this.byWhat) {
+      top.push({ what, count: row.count, max_px: Math.round(row.max_px) });
+    }
+    top.sort((a, b) => b.count - a.count);
+    if (top.length > TOP_SHIFTS) top.length = TOP_SHIFTS;
     return { source: "sampled", count: this.count, max_px: Math.round(this.maxPx), frames: this.frames, top };
   }
 }
@@ -310,26 +355,42 @@ export function browserShiftEnv(): ShiftEnv {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
       if (scroller) {
         const box = scroller.getBoundingClientRect();
-        for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")) {
+        const scrollTop = scroller.scrollTop;
+        const rows = scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]");
+        for (let r = 0; r < rows.length; r += 1) {
           if (out.length >= MAX_TRACKED) break;
+          const row = rows[r]!;
           const rect = row.getBoundingClientRect();
           if (rect.bottom < box.top || rect.top > box.bottom) continue;
-          const kind = [...row.classList].find((name) => name !== "acpmux-row") ?? "acpmux-row";
-          out.push({ key: `row:${row.dataset.rowId}`, what: kind, top: rect.top - box.top + scroller.scrollTop });
+          let kind = "acpmux-row";
+          const classes = row.classList;
+          for (let c = 0; c < classes.length; c += 1) {
+            const name = classes[c]!;
+            if (name !== "acpmux-row") {
+              kind = name;
+              break;
+            }
+          }
+          out.push({ key: `row:${row.dataset.rowId}`, what: kind, top: rect.top - box.top + scrollTop });
         }
       }
-      for (const still of document.querySelectorAll<HTMLElement>("[data-perf-still]")) {
+      const stills = document.querySelectorAll<HTMLElement>("[data-perf-still]");
+      for (let s = 0; s < stills.length; s += 1) {
         if (out.length >= MAX_TRACKED) break;
+        const still = stills[s]!;
         const name = still.dataset.perfStill ?? "still";
         out.push({ key: `still:${name}`, what: name, top: still.getBoundingClientRect().top });
       }
       return out;
     },
     onInput(listener) {
-      const types = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
-      for (const type of types) window.addEventListener(type, listener, { capture: true, passive: true });
+      for (let i = 0; i < INPUT_TYPES.length; i += 1) {
+        window.addEventListener(INPUT_TYPES[i]!, listener, { capture: true, passive: true });
+      }
       return () => {
-        for (const type of types) window.removeEventListener(type, listener, { capture: true });
+        for (let i = 0; i < INPUT_TYPES.length; i += 1) {
+          window.removeEventListener(INPUT_TYPES[i]!, listener, { capture: true });
+        }
       };
     },
   };
