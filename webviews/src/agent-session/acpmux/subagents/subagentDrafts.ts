@@ -286,7 +286,10 @@ export function wakeSubagentDrafts(chat?: string, now = Date.now()): Record<stri
 export function wakeIntoSubagentDrafts(value: unknown, now = Date.now()) {
   if (!value || typeof value !== "object") return;
   load(now);
-  for (const [key, woken] of Object.entries(value as Record<string, unknown>)) {
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key) || key === "__proto__") continue;
+    const woken = record[key];
     const { text, at } = (woken ?? {}) as Partial<WokenDraft>;
     if (typeof text !== "string" || typeof at !== "number") continue;
     if (keptAt.has(key) && (keptAt.get(key) ?? 0) >= at) continue;
