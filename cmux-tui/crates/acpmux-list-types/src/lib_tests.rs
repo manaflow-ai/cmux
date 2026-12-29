@@ -208,3 +208,16 @@ fn residency_of_matches_serde_from_value_across_edge_cases() {
         assert_eq!(Residency::of(Some(case)), expected, "case: {case}");
     }
 }
+
+#[test]
+fn truncating_oversized_field_releases_excess_capacity() {
+    let mut s = Summary::new("chat-huge");
+    s.title = "a".repeat(64 * 1024);
+    let bounded = s.bounded();
+    assert_eq!(bounded.title.len(), MAX_TITLE_BYTES);
+    assert!(
+        bounded.title.capacity() <= MAX_TITLE_BYTES * 2,
+        "retained oversized capacity: {}",
+        bounded.title.capacity()
+    );
+}

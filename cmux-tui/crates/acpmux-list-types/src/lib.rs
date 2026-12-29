@@ -335,6 +335,10 @@ fn truncate_utf8_in_place(value: &mut String, max: usize) {
     CUT_FIELDS.fetch_add(1, AtomicOrdering::Relaxed);
     let end = value.floor_char_boundary(max);
     value.truncate(end);
+    // Release excess capacity if an oversized input allocated far more than the bound.
+    if value.capacity() > max.saturating_mul(2) {
+        value.shrink_to_fit();
+    }
 }
 
 fn shrink_field_to(value: &mut String, max: usize, total_len: &mut usize) {
