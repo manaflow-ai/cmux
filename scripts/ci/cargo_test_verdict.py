@@ -1160,6 +1160,38 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/ci/cargo_test_verdict.py",
         "scripts/ci/feat-parity-check.sh",
     ),
+    "sdk-rust": (
+        "cmux-tui/crates/cmux-sdk",
+        "cmux-tui/crates/cmux-sidebar",
+        "cmux-tui/Cargo.toml",
+        "cmux-tui/Cargo.lock",
+        "cmux-tui/rust-toolchain.toml",
+        ".cargo/config.toml",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "sdk-msrv": (
+        "cmux-tui/bindings",
+        ".cargo/config.toml",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "rust-workspace": (
+        ".cargo/config.toml",
+        "cmux-tui/rust-toolchain.toml",
+        ".github/rust-workspaces.toml",
+        ".github/scripts/rust-workspaces.py",
+        "ghostty-next",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "web": (
+        "web",
+        "webviews/package.json",
+        "scripts/webviews_bun_version.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
 }
 
 
@@ -1439,6 +1471,72 @@ def _prism_cargo_manifests_digest(repo: Path, ref: str) -> str | None:
     return h.hexdigest()
 
 
+_PRISM_TOML_PATH_DEP_RE = re.compile(r"""(?:^|[,{\s])path\s*=\s*["']([^"']+)["']""")
+
+
+def _prism_workspace_closure(repo: Path, workspace_root: str) -> list[str] | None:
+    """Resolve WORKSPACE_ROOT plus any transitive local path-dependency directories at HEAD."""
+    norm = posixpath.normpath(workspace_root.strip().rstrip("/"))
+    if not norm or norm in (".", "..") or norm.startswith("/") or norm.startswith("../"):
+        return None
+    seen_dirs: set[str] = set()
+    frontier: list[str] = [norm]
+    while frontier:
+        cur_dir = frontier.pop()
+        if cur_dir in seen_dirs:
+            continue
+        seen_dirs.add(cur_dir)
+        try:
+            ls_proc = run_bounded(
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", "HEAD", "--", cur_dir],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if ls_proc.returncode != 0:
+            return None
+        manifest_rels: list[str] = []
+        for rec in ls_proc.stdout.split(b"\0"):
+            if not rec:
+                continue
+            tab = rec.find(b"\t")
+            if tab < 0:
+                continue
+            rel = os.fsdecode(rec[tab + 1 :])
+            if posixpath.basename(rel) == "Cargo.toml":
+                manifest_rels.append(rel)
+        for mrel in manifest_rels:
+            try:
+                blob = run_bounded(
+                    ["git", "-C", str(repo), "show", f"HEAD:{mrel}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if blob.returncode != 0:
+                return None
+            mdir = posixpath.dirname(mrel)
+            for match in _PRISM_TOML_PATH_DEP_RE.finditer(blob.stdout):
+                dep_raw = match.group(1).strip()
+                if not dep_raw:
+                    continue
+                if dep_raw.startswith("/"):
+                    return None
+                resolved = posixpath.normpath(posixpath.join(mdir, dep_raw) if mdir else dep_raw)
+                if resolved in (".", "..") or resolved.startswith("../"):
+                    return None
+                # Skip paths already inside a seen directory tree.
+                if any(resolved == d or resolved.startswith(d + "/") for d in seen_dirs):
+                    continue
+                frontier.append(resolved)
+    return sorted(seen_dirs)
+
+
 def _prism_parity_key(
     repo: Path,
     mode: str,
@@ -1451,7 +1549,15 @@ def _prism_parity_key(
     inputs = _PRISM_PARITY_INPUTS.get(mode)
     if not inputs:
         return None
-    needs_base = mode not in ("member-tests", "daemon-tests", "host-identity")
+    needs_base = mode not in (
+        "member-tests",
+        "daemon-tests",
+        "host-identity",
+        "sdk-rust",
+        "sdk-msrv",
+        "rust-workspace",
+        "web",
+    )
     extra_closure_paths: list[str] = []
     if mode == "host-identity":
         try:
@@ -1461,6 +1567,20 @@ def _prism_parity_key(
         extra_closure_paths = sorted(set(c_dirs) | set(c_files))
         if not extra_closure_paths:
             return None
+    elif mode == "sdk-rust":
+        try:
+            sdk_dirs, sdk_files = crate_inputs(repo, "cmux-tui/crates/cmux-sdk")
+            sb_dirs, sb_files = crate_inputs(repo, "cmux-tui/crates/cmux-sidebar")
+        except Exception:  # noqa: BLE001 - fail-closed if crate graph cannot be read
+            return None
+        extra_closure_paths = sorted(set(sdk_dirs) | set(sdk_files) | set(sb_dirs) | set(sb_files))
+        if not extra_closure_paths:
+            return None
+    elif mode == "rust-workspace":
+        ws_closure = _prism_workspace_closure(repo, extra)
+        if not ws_closure:
+            return None
+        extra_closure_paths = ws_closure
     if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
         return None
     specs = ["HEAD^{commit}"]
@@ -1514,7 +1634,10 @@ def _prism_parity_key(
             "fast_test_debug": (e.get("CARGO_PROFILE_FAST_TEST_DEBUG") or "").strip(),
         }
         if extra_closure_paths:
-            doc["crate_closure"] = [[p, oid] for p, oid in zip(extra_closure_paths, resolved[1 + n :])]
+            closure_pairs = [[p, oid] for p, oid in zip(extra_closure_paths, resolved[1 + n :])]
+            if mode == "rust-workspace" and any(oid == "missing" for _, oid in closure_pairs):
+                return None
+            doc["crate_closure"] = closure_pairs
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 

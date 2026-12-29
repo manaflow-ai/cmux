@@ -351,5 +351,89 @@ class RustParityPrismCacheTests(unittest.TestCase):
             self.assertFalse(ctv.prism_parity_check(repo, "daemon-tests", "", state, env=env))
 
 
+    def test_web_sdk_and_rust_workspace_modes_cross_commit_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-w24-") as td:
+            root = Path(td)
+            repo, _base1, _head1 = self._init_repo(root / "repo")
+            # Populate web/, sdk-rust crates (with path dep), sdk-msrv bindings/, and external rust-workspace.
+            (repo / "web" / "src").mkdir(parents=True)
+            (repo / "web" / "src" / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "webviews").mkdir(parents=True, exist_ok=True)
+            (repo / "webviews" / "package.json").write_text('{"packageManager":"bun@1.4.4"}\n', encoding="utf-8")
+            (repo / "scripts" / "webviews_bun_version.py").write_text("print('1.4.4')\n", encoding="utf-8")
+            (repo / "cmux-tui" / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/cmux-sdk", "crates/cmux-sidebar", "crates/shared"]\n',
+                encoding="utf-8",
+            )
+            (repo / "cmux-tui" / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8")
+            (repo / "cmux-tui" / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.90.0"\n', encoding="utf-8")
+            for crate, deps in (
+                ("shared", ""),
+                ("cmux-sdk", 'shared = { path = "../shared" }\n'),
+                ("cmux-sidebar", ""),
+            ):
+                cdir = repo / "cmux-tui" / "crates" / crate / "src"
+                cdir.mkdir(parents=True, exist_ok=True)
+                (cdir.parent / "Cargo.toml").write_text(
+                    f'[package]\nname = "{crate}"\nversion = "0.1.0"\n[dependencies]\n{deps}',
+                    encoding="utf-8",
+                )
+                (cdir / "lib.rs").write_text("pub fn v() -> i32 { 1 }\n", encoding="utf-8")
+            (repo / "cmux-tui" / "bindings" / "rust" / "src").mkdir(parents=True)
+            (repo / "cmux-tui" / "bindings" / "rust" / "src" / "lib.rs").write_text("pub fn b() {}\n", encoding="utf-8")
+            (repo / "workers" / "demo" / "src").mkdir(parents=True)
+            (repo / "workers" / "demo" / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\nversion = "0.1.0"\n[dependencies]\n'
+                'shared = { path = "../../cmux-tui/crates/shared" }\n',
+                encoding="utf-8",
+            )
+            (repo / "workers" / "demo" / "src" / "lib.rs").write_text("pub fn d() {}\n", encoding="utf-8")
+            _commit(repo, "seed web sdk and rust-workspace")
+
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            # 1. web mode: cold -> record -> cross-commit hit on unrelated docs/ -> invalidates on web/ edit!
+            self.assertFalse(ctv.prism_parity_check(repo, "web", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("unrelated-web\n", encoding="utf-8")
+            _commit(repo, "unrelated docs web")
+            self.assertTrue(ctv.prism_parity_check(repo, "web", "", state, env=env))
+            (repo / "web" / "src" / "app.ts").write_text("export const x = 2;\n", encoding="utf-8")
+            _commit(repo, "edit web")
+            self.assertFalse(ctv.prism_parity_check(repo, "web", "", state, env=env))
+
+            # 2. sdk-msrv mode: cross-commit hit on unrelated edit -> invalidates on cmux-tui/bindings/ edit!
+            self.assertFalse(ctv.prism_parity_check(repo, "sdk-msrv", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("unrelated-msrv\n", encoding="utf-8")
+            _commit(repo, "unrelated docs msrv")
+            self.assertTrue(ctv.prism_parity_check(repo, "sdk-msrv", "", state, env=env))
+            (repo / "cmux-tui" / "bindings" / "rust" / "src" / "lib.rs").write_text("pub fn b() { let _ = 1; }\n", encoding="utf-8")
+            _commit(repo, "edit bindings")
+            self.assertFalse(ctv.prism_parity_check(repo, "sdk-msrv", "", state, env=env))
+
+            # 3. sdk-rust & rust-workspace: transitive path dep `cmux-tui/crates/shared` invalidates BOTH!
+            self.assertFalse(ctv.prism_parity_check(repo, "sdk-rust", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="workers/demo", env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("unrelated-rw\n", encoding="utf-8")
+            _commit(repo, "unrelated docs rw")
+            self.assertTrue(ctv.prism_parity_check(repo, "sdk-rust", "", state, env=env))
+            self.assertTrue(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="workers/demo", env=env))
+            # Path traversal or nonexistent workspace fails closed!
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="../escape", env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="workers/missing", env=env))
+            # Editing transitive path dep `cmux-tui/crates/shared` invalidates BOTH sdk-rust and workers/demo!
+            (repo / "cmux-tui" / "crates" / "shared" / "src" / "lib.rs").write_text("pub fn v() -> i32 { 2 }\n", encoding="utf-8")
+            _commit(repo, "edit shared path dep")
+            self.assertFalse(ctv.prism_parity_check(repo, "sdk-rust", "", state, env=env))
+            self.assertFalse(ctv.prism_parity_check(repo, "rust-workspace", "", state, extra="workers/demo", env=env))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -459,6 +459,15 @@ if j is None:
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
   IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
+  rw_prism_state="$(mktemp -t rust-workspace-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode rust-workspace --extra "$workspace" \
+        --state "$rw_prism_state"; then
+    step_rows+=("clippy and tests ($workspace)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$rw_prism_state"
+    finish
+  fi
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -489,10 +498,22 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   step "toolchain cargo" use_root_cargo "$workspace"
   cargo_mem_cap
   step "clippy and tests" cargo_kache_heal_run python3 .github/scripts/rust-workspaces.py run "$workspace"
+  if [[ "$first_rc" -eq 0 && -s "$rw_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$rw_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$rw_prism_state"
   finish
 fi
 
 if [[ "$mode" == sdk-rust ]]; then
+  sdk_prism_state="$(mktemp -t sdk-rust-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode sdk-rust --state "$sdk_prism_state"; then
+    step_rows+=("sdk-rust"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$sdk_prism_state"
+    finish
+  fi
   export CARGO_TARGET_DIR="$root/.build/cmux-tui-rust-target"
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
   cargo_mem_cap
@@ -507,10 +528,22 @@ if [[ "$mode" == sdk-rust ]]; then
   step "rustdoc" env RUSTDOCFLAGS="-D warnings" cargo doc -p cmux-sdk -p cmux-sidebar --locked --no-deps
   step "package cmux-sdk" cargo package -p cmux-sdk --locked
   step "package cmux-sidebar (list)" cargo package -p cmux-sidebar --locked --list
+  if [[ "$first_rc" -eq 0 && -s "$sdk_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$sdk_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$sdk_prism_state"
   finish
 fi
 
 if [[ "$mode" == sdk-msrv ]]; then
+  msrv_prism_state="$(mktemp -t sdk-msrv-prism-state.XXXXXX)"
+  if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+      && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+        --repo "$root" --mode sdk-msrv --state "$msrv_prism_state"; then
+    step_rows+=("sdk-msrv"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$msrv_prism_state"
+    finish
+  fi
   export CARGO_TARGET_DIR="$root/.build/sdk-msrv-target"
   step "rust $msrv" rustup toolchain install "$msrv" --profile minimal --component clippy --component rustfmt
   cargo_mem_cap
@@ -521,6 +554,10 @@ if [[ "$mode" == sdk-msrv ]]; then
   step "test rust-agent-screen-detection" rustup run "$msrv" cargo test --manifest-path "$b/examples/rust-agent-screen-detection/Cargo.toml" --locked
   step "clippy rust-agent-dashboard" rustup run "$msrv" cargo clippy --manifest-path "$b/examples/rust-agent-dashboard/Cargo.toml" --locked --all-targets -- -D warnings
   step "clippy rust-sidebar-monitor" rustup run "$msrv" cargo clippy --manifest-path "$b/examples/rust-sidebar-monitor/Cargo.toml" --locked --all-targets -- -D warnings
+  if [[ "$first_rc" -eq 0 && -s "$msrv_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+    python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$msrv_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$msrv_prism_state"
   finish
 fi
 
@@ -1492,6 +1529,14 @@ fi
 # web: the bun webviews/package.json pins (the web job's bun, ci-web.yml `Setup Bun`), read
 # by the one shared reader beside this script's folder; installed into the step's own
 # .build when the host has another. No pin the reader accepts stops the step.
+web_prism_state="$(mktemp -t web-parity-prism-state.XXXXXX)"
+if [[ -f "$root/scripts/ci/cargo_test_verdict.py" ]] \
+    && python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-check \
+      --repo "$root" --mode web --state "$web_prism_state"; then
+  step_rows+=("web"$'\t'"pass (prismd)"$'\t'"0")
+  rm -f "$web_prism_state"
+  finish
+fi
 web_bun_pin="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/../webviews_bun_version.py" "$root/webviews/package.json")" || exit 3
 ensure_web_bun() {
   local tools_dir dir stage
@@ -1536,5 +1581,9 @@ web_typecheck() {
 step "typecheck" web_typecheck
 step "lint:complexity" bun run lint:complexity
 step "unit tests" ./scripts/run-tests.sh
+if [[ "$first_rc" -eq 0 && -s "$web_prism_state" && -f "$root/scripts/ci/cargo_test_verdict.py" ]]; then
+  python3 -I "$root/scripts/ci/cargo_test_verdict.py" prism-record --repo "$root" --state "$web_prism_state" >/dev/null 2>&1 || true
+fi
+rm -f "$web_prism_state"
 finish
 
