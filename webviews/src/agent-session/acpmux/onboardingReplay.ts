@@ -421,27 +421,37 @@ export function startOnboardingReplay(
     let scrollLockExpired = false;
     let detachUserListeners: (() => void) | null = null;
 
-    const detachScrollLock = (keepPendingRestore = false) => {
+    const clearScrollLock = () => {
+      stopScrollerResize?.();
+      stopScrollerResize = null;
+      stopFocusVisibility?.();
+      stopFocusVisibility = null;
+      if (focusFrame) {
+        cancelAnimationFrame(focusFrame);
+        focusFrame = 0;
+      }
+      pendingFocus = false;
+      detachUserListeners?.();
+      detachUserListeners = null;
+    };
+
+    const detachScrollLock = () => {
       stopScrollerResize?.();
       stopScrollerResize = null;
       if (focusFrame) {
         cancelAnimationFrame(focusFrame);
         focusFrame = 0;
       }
-      if (keepPendingRestore && pendingFocus && !cancelled && !userScrolled) {
+      if (pendingFocus && !cancelled && !userScrolled) {
         scrollLockExpired = true;
         return;
       }
-      stopFocusVisibility?.();
-      stopFocusVisibility = null;
-      pendingFocus = false;
-      detachUserListeners?.();
-      detachUserListeners = null;
+      clearScrollLock();
     };
 
     const prevCancel = activeCancels.get(group);
     activeCancels.set(group, () => {
-      detachScrollLock();
+      clearScrollLock();
       prevCancel?.();
     });
 
@@ -471,7 +481,7 @@ export function startOnboardingReplay(
           if (!stopScrollerResize && !scrollLockExpired && !userScrolled) {
             const onUserInput = () => {
               userScrolled = true;
-              detachScrollLock();
+              clearScrollLock();
             };
             scroller.addEventListener("wheel", onUserInput, { passive: true });
             scroller.addEventListener("pointerdown", onUserInput, { passive: true });
@@ -506,11 +516,11 @@ export function startOnboardingReplay(
               if (!pendingFocus) return;
               pendingFocus = false;
               if (scrollLockExpired) {
-                detachScrollLock();
+                clearScrollLock();
               }
               focusNewMessage(false);
             }, doc);
-            timers.push(setTimeout(() => detachScrollLock(true), 2500));
+            timers.push(setTimeout(detachScrollLock, 2500));
           }
           return true;
         }
