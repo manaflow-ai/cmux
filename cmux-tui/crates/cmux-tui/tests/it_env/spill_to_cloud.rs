@@ -10,9 +10,6 @@
 //! route, a real cmux-relay, a real daemon serving workspaces behind it, owner grants for
 //! `mux-control,workspace-rpc,process-stream` as cmux-platform signs them). No network, no
 //! account.
-#![cfg(target_os = "linux")]
-
-mod carrier_support;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -24,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use carrier_support::*;
+use crate::carrier_support::*;
 use serde_json::{Value, json};
 
 /// Prints stdout and stderr lines and exits 7: what comes back must be the command's own.
@@ -184,11 +181,11 @@ fn assert_kept_here_naming(run: &Run, step: &str) {
 /// One test: the fake probe tools go on this process's PATH, which the world's daemon inherits.
 #[test]
 fn spill_runs_on_the_signed_in_persons_cloud_machine_or_says_the_step() {
+    let _env = crate::env_guard::lock_blocking();
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let bin = fake_probe_tools(dir.path());
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    // SAFETY: the only test in this binary, set before the world's daemon or any thread starts.
-    unsafe { std::env::set_var("PATH", path) };
+    crate::env_guard::set("PATH", path);
     let asked = Arc::new(AtomicUsize::new(0));
     let world = world_granting(200, asked.clone(), OWNER_SERVICES);
     let platform = format!("http://{}", world.platform);

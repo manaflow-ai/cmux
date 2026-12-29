@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! The daemon's own reads of a work tree, over a real session socket: a file is read only
 //! through real folders of the work tree, never through a link.
 //!
@@ -94,16 +93,14 @@ fn fixture() -> &'static Fixture {
         let shim = dir.join("bin").join("git");
         std::fs::write(&shim, script).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut path = dir.join("bin").into_os_string();
-        if let Some(old) = std::env::var_os("PATH") {
-            path.push(":");
-            path.push(old);
-        }
-        // Every test takes the fixture before it starts a daemon or a child,
-        // and this runs once, under the cell's lock.
-        unsafe { std::env::set_var("PATH", path) };
         Fixture { dir, real }
     })
+}
+
+fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock();
+    crate::env_guard::prepend_path(&fixture().dir.join("bin"));
+    guard
 }
 
 fn unique(prefix: &str) -> String {
@@ -296,6 +293,7 @@ fn link_problem(file: &str) -> String {
 
 #[test]
 fn git_worktree_setup_reads_the_recipe_files_of_real_folders() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir_all(repo.join(".cmux")).unwrap();
     std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
@@ -318,6 +316,7 @@ fn recipe_with_a_link_in_the_place_of_the_cmux_folder(outside_text: &[u8]) -> Va
 
 #[test]
 fn git_worktree_setup_reads_no_recipe_file_below_a_link_in_the_place_of_the_cmux_folder() {
+    let _env = enter();
     let recipe = recipe_with_a_link_in_the_place_of_the_cmux_folder(
         b"run = \"outside-run\"\nteardown = \"outside-teardown\"\ninclude = [\"outside-include\"]\n",
     );
@@ -328,6 +327,7 @@ fn git_worktree_setup_reads_no_recipe_file_below_a_link_in_the_place_of_the_cmux
 
 #[test]
 fn git_worktree_setup_names_no_text_of_a_file_that_is_not_a_recipe_below_such_a_link() {
+    let _env = enter();
     // A file that is not TOML: what the parser says of it has the file's text.
     let recipe = recipe_with_a_link_in_the_place_of_the_cmux_folder(b"outside-word = = 1\n");
     assert!(!recipe.to_string().contains("outside"), "text of a file behind a link: {recipe}");
@@ -336,6 +336,7 @@ fn git_worktree_setup_names_no_text_of_a_file_that_is_not_a_recipe_below_such_a_
 
 #[test]
 fn git_worktree_setup_refuses_a_recipe_file_that_is_a_link_with_one_problem_text() {
+    let _env = enter();
     let repo = fresh_repository();
     let outside = outside_folder("worktree.toml", b"run = \"outside-run\"\n");
     std::fs::write(outside.join("include"), "outside-include\n").unwrap();
@@ -355,6 +356,7 @@ fn git_worktree_setup_refuses_a_recipe_file_that_is_a_link_with_one_problem_text
 
 #[test]
 fn git_diff_counts_no_line_through_an_untracked_link() {
+    let _env = enter();
     let repo = fresh_repository();
     let outside = outside_folder("new.txt", b"outside one\noutside two\noutside three\n");
     std::os::unix::fs::symlink(outside.join("new.txt"), repo.join("link.txt")).unwrap();
@@ -372,6 +374,7 @@ fn git_diff_counts_no_line_through_an_untracked_link() {
 /// and its names are not listed. The daemon needs no list of a folder above a work tree.
 #[test]
 fn git_diff_counts_the_lines_of_an_untracked_file_below_a_folder_that_is_passed_and_not_listed() {
+    let _env = enter();
     let above = fixture().dir.join(unique("p"));
     let repo = above.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -419,6 +422,7 @@ fn file_below_a_folder_that_became_a_link(outside_text: &[u8]) -> Value {
 
 #[test]
 fn git_diff_counts_no_line_below_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let file = file_below_a_folder_that_became_a_link(b"outside one\noutside two\noutside three\n");
     assert_eq!(file["status"], "untracked", "{file}");
     assert_eq!(file["additions"], 0, "lines of a file that is not in the work tree: {file}");
@@ -426,6 +430,7 @@ fn git_diff_counts_no_line_below_a_folder_that_became_a_link_after_the_listing()
 
 #[test]
 fn git_diff_names_no_binary_file_below_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let file = file_below_a_folder_that_became_a_link(b"outside\0one\n");
     assert_eq!(file["status"], "untracked", "{file}");
     assert_eq!(file["binary"], Value::Null, "a file that is not in the work tree: {file}");
@@ -447,6 +452,7 @@ const ENDED: &str = r#"{"state":"succeeded","started_ms":1,"finished_ms":2}"#;
 
 #[test]
 fn git_worktree_setup_gives_the_state_and_the_output_of_the_files_in_the_git_folder() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     std::fs::write(git_dir.join("cmux-setup.json"), ENDED).unwrap();
     std::fs::write(git_dir.join("cmux-setup.log"), "inside line\n").unwrap();
@@ -457,6 +463,7 @@ fn git_worktree_setup_gives_the_state_and_the_output_of_the_files_in_the_git_fol
 
 #[test]
 fn git_worktree_setup_gives_no_output_of_a_link_in_the_place_of_the_setup_log() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let outside = outside_folder("log", b"outside line\n");
     std::fs::write(git_dir.join("cmux-setup.json"), ENDED).unwrap();
@@ -469,6 +476,7 @@ fn git_worktree_setup_gives_no_output_of_a_link_in_the_place_of_the_setup_log() 
 
 #[test]
 fn git_worktree_setup_gives_no_state_of_a_link_in_the_place_of_the_setup_status() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let outside = outside_folder("status", ENDED.as_bytes());
     std::os::unix::fs::symlink(outside.join("status"), git_dir.join("cmux-setup.json")).unwrap();
@@ -504,6 +512,7 @@ fn ended(writer: JoinHandle<()>, path: &Path) {
 
 #[test]
 fn git_worktree_setup_reads_no_recipe_file_that_is_a_named_pipe() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir(repo.join(".cmux")).unwrap();
     named_pipe(&repo.join(".cmux/worktree.toml"));
@@ -513,6 +522,7 @@ fn git_worktree_setup_reads_no_recipe_file_that_is_a_named_pipe() {
 
 #[test]
 fn git_worktree_setup_gives_no_state_of_a_named_pipe_in_the_place_of_the_setup_status() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let status = git_dir.join("cmux-setup.json");
     named_pipe(&status);
@@ -537,6 +547,7 @@ fn ports_text(worktree: &Path, port: u16) -> String {
 
 #[test]
 fn git_worktree_setup_gives_the_port_of_the_ports_file_in_the_shared_git_folder() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let ports = shared_git_folder(&git_dir).join("cmux-worktree-ports.json");
     std::fs::write(ports, ports_text(&worktree, 4310)).unwrap();
@@ -546,6 +557,7 @@ fn git_worktree_setup_gives_the_port_of_the_ports_file_in_the_shared_git_folder(
 
 #[test]
 fn git_worktree_setup_gives_no_port_of_a_link_in_the_place_of_the_ports_file() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let outside = outside_folder("ports", ports_text(&worktree, 4310).as_bytes());
     let ports = shared_git_folder(&git_dir).join("cmux-worktree-ports.json");
@@ -556,6 +568,7 @@ fn git_worktree_setup_gives_no_port_of_a_link_in_the_place_of_the_ports_file() {
 
 #[test]
 fn git_worktree_setup_gives_no_port_of_a_named_pipe_in_the_place_of_the_ports_file() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let ports = shared_git_folder(&git_dir).join("cmux-worktree-ports.json");
     named_pipe(&ports);
@@ -567,6 +580,7 @@ fn git_worktree_setup_gives_no_port_of_a_named_pipe_in_the_place_of_the_ports_fi
 
 #[test]
 fn git_worktree_setup_makes_no_file_through_a_link_in_the_place_of_the_ports_lock() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let outside = outside_folder("other", b"outside\n");
     let lock = shared_git_folder(&git_dir).join("cmux-worktree-ports.lock");
@@ -579,6 +593,7 @@ fn git_worktree_setup_makes_no_file_through_a_link_in_the_place_of_the_ports_loc
 
 #[test]
 fn git_worktree_setup_waits_for_no_lock_of_a_named_pipe_in_the_place_of_the_ports_lock() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let shared = shared_git_folder(&git_dir);
     std::fs::write(shared.join("cmux-worktree-ports.json"), ports_text(&worktree, 4310)).unwrap();
@@ -597,6 +612,7 @@ const RUNS: &str = r#"{"state":"running","started_ms":1}"#;
 
 #[test]
 fn git_worktree_setup_says_running_while_the_setup_lock_in_the_git_folder_is_held() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     std::fs::write(git_dir.join("cmux-setup.json"), RUNS).unwrap();
     std::fs::write(git_dir.join("cmux-setup.lock"), "").unwrap();
@@ -612,6 +628,7 @@ fn git_worktree_setup_says_running_while_the_setup_lock_in_the_git_folder_is_hel
 
 #[test]
 fn git_worktree_setup_takes_no_lock_state_of_a_link_in_the_place_of_the_setup_lock() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let outside = outside_folder("lock", b"");
     std::fs::write(git_dir.join("cmux-setup.json"), RUNS).unwrap();
@@ -625,6 +642,7 @@ fn git_worktree_setup_takes_no_lock_state_of_a_link_in_the_place_of_the_setup_lo
 
 #[test]
 fn git_worktree_setup_takes_no_lock_state_of_a_named_pipe_in_the_place_of_the_setup_lock() {
+    let _env = enter();
     let (worktree, git_dir) = linked_worktree();
     let lock = git_dir.join("cmux-setup.lock");
     std::fs::write(git_dir.join("cmux-setup.json"), RUNS).unwrap();
@@ -639,6 +657,7 @@ fn git_worktree_setup_takes_no_lock_state_of_a_named_pipe_in_the_place_of_the_se
 
 #[test]
 fn git_files_search_gives_a_link_as_a_file_whatever_its_target_is() {
+    let _env = enter();
     let repo = fresh_repository();
     let outside = outside_folder("file", b"outside\n");
     std::os::unix::fs::symlink(&outside, repo.join("tolink-folder")).unwrap();
@@ -654,6 +673,7 @@ fn git_files_search_gives_a_link_as_a_file_whatever_its_target_is() {
 
 #[test]
 fn git_files_list_gives_no_name_of_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir_all(repo.join("dir")).unwrap();
     std::fs::write(repo.join("dir/name"), "inside\n").unwrap();
@@ -672,6 +692,7 @@ fn git_files_list_gives_no_name_of_a_folder_that_became_a_link_after_the_listing
 
 #[test]
 fn git_files_search_counts_no_match_in_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir_all(repo.join("dir")).unwrap();
     std::fs::write(repo.join("dir/name.txt"), "inside\n").unwrap();
@@ -690,6 +711,7 @@ fn git_files_search_counts_no_match_in_a_folder_that_became_a_link_after_the_lis
 
 #[test]
 fn git_files_search_gives_no_path_below_a_folder_that_became_a_link_after_the_listing() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir_all(repo.join("dir")).unwrap();
     std::fs::write(repo.join("dir/name.txt"), "inside\n").unwrap();
@@ -738,6 +760,7 @@ const BEHIND_THE_LINK: [&str; 2] = ["below.txt", "other.txt"];
 
 #[test]
 fn git_files_search_counts_no_match_below_a_link_in_the_place_of_a_tracked_folder() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = repository_with_a_link_to_a_folder_with(outside_file);
@@ -750,6 +773,7 @@ fn git_files_search_counts_no_match_below_a_link_in_the_place_of_a_tracked_folde
 
 #[test]
 fn git_files_list_gives_no_name_for_an_ignored_link_in_the_place_of_a_tracked_folder() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = repository_with_a_link_to_a_folder_with(outside_file);
@@ -763,6 +787,7 @@ fn git_files_list_gives_no_name_for_an_ignored_link_in_the_place_of_a_tracked_fo
 
 #[test]
 fn git_files_list_gives_no_folder_for_a_link_in_the_place_of_a_tracked_folder() {
+    let _env = enter();
     let repo = repository_with_a_link_in_the_place_of_a_tracked_folder();
     let kind = Client::of_a_new_daemon().listed_kind(&repo, "dir");
     assert_eq!(kind, "file", "a link with tracked paths below its name");
@@ -770,6 +795,7 @@ fn git_files_list_gives_no_folder_for_a_link_in_the_place_of_a_tracked_folder() 
 
 #[test]
 fn git_files_search_gives_no_path_below_a_link_in_the_place_of_a_tracked_folder() {
+    let _env = enter();
     let repo = repository_with_a_link_in_the_place_of_a_tracked_folder();
     let found = Client::of_a_new_daemon().found(&repo, "below");
     assert_eq!(found, NO_PATH, "a path that is not in the work tree");
@@ -777,6 +803,7 @@ fn git_files_search_gives_no_path_below_a_link_in_the_place_of_a_tracked_folder(
 
 #[test]
 fn git_files_list_gives_a_submodule_as_a_folder_and_the_search_gives_it_as_no_file() {
+    let _env = enter();
     let repo = fresh_repository();
     let inner = repo.join("inner-repo");
     std::fs::create_dir_all(&inner).unwrap();
@@ -793,6 +820,7 @@ fn git_files_list_gives_a_submodule_as_a_folder_and_the_search_gives_it_as_no_fi
 
 #[test]
 fn git_files_search_counts_no_match_below_a_link_in_a_folder_whose_name_ends_with_a_line_break() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = fresh_repository();
@@ -813,6 +841,7 @@ fn git_files_search_counts_no_match_below_a_link_in_a_folder_whose_name_ends_wit
 #[cfg(target_os = "linux")]
 #[test]
 fn git_files_search_counts_no_match_below_a_link_in_a_folder_whose_name_is_not_utf8() {
+    let _env = enter();
     use std::os::unix::ffi::OsStrExt as _;
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
@@ -833,6 +862,7 @@ fn git_files_search_counts_no_match_below_a_link_in_a_folder_whose_name_is_not_u
 /// path with more. A path with 129 is no candidate, as a path below a link is none.
 #[test]
 fn git_files_search_counts_no_match_below_a_link_with_more_than_128_folders_above_the_name() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for folders in [128, 129] {
         for outside_file in BEHIND_THE_LINK {
@@ -874,6 +904,7 @@ fn passed_and_not_read(folder: &Path) -> ReadAgain {
 
 #[test]
 fn git_files_search_counts_no_match_below_a_link_in_a_folder_that_cannot_be_read() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = fresh_repository();
@@ -895,6 +926,7 @@ fn git_files_search_counts_no_match_below_a_link_in_a_folder_that_cannot_be_read
 /// a tracked file below such a folder is no match, no result and gives no name.
 #[test]
 fn git_files_search_gives_no_file_below_a_folder_that_cannot_be_read() {
+    let _env = enter();
     let repo = fresh_repository();
     let closed = repo.join("closed");
     std::fs::create_dir_all(&closed).unwrap();
@@ -917,6 +949,7 @@ fn git_files_search_gives_no_file_below_a_folder_that_cannot_be_read() {
 /// One such file has its folder on the disk, and one has not.
 #[test]
 fn git_files_search_gives_no_tracked_file_that_a_sparse_checkout_left_out() {
+    let _env = enter();
     let repo = fresh_repository();
     std::fs::create_dir_all(repo.join("out")).unwrap();
     std::fs::create_dir_all(repo.join("part")).unwrap();
@@ -959,6 +992,7 @@ fn swap_back_after(repo: &Path, name: &str) -> PathBuf {
 /// with and without a file of the tracked name behind the link.
 #[test]
 fn git_files_search_counts_a_file_of_a_folder_that_was_a_link_at_the_listing_by_the_folder() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = repository_with_a_link_to_a_folder_with(outside_file);
@@ -978,6 +1012,7 @@ fn git_files_search_counts_a_file_of_a_folder_that_was_a_link_at_the_listing_by_
 /// with and without a file of its name behind the link.
 #[test]
 fn git_files_search_gives_no_path_of_an_empty_folder_that_was_a_link_at_the_listing() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     for outside_file in BEHIND_THE_LINK {
         let repo = repository_with_a_link_to_a_folder_with(outside_file);
@@ -1001,6 +1036,7 @@ fn git_files_search_gives_no_path_of_an_empty_folder_that_was_a_link_at_the_list
 /// behind that link, and the reply's `root` is the work tree's top folder, not the link.
 #[test]
 fn git_files_search_gives_the_names_of_a_work_tree_whose_top_folder_name_ends_with_a_line_break() {
+    let _env = enter();
     let mut client = Client::of_a_new_daemon();
     let mut totals = Vec::new();
     let mut names = Vec::new();
@@ -1041,6 +1077,7 @@ const NOT_UTF8_PROBLEM: &str = "the work tree's top folder has a name that is no
 #[cfg(target_os = "linux")]
 #[test]
 fn git_files_search_refuses_a_work_tree_whose_top_folder_name_is_not_utf8() {
+    let _env = enter();
     use std::os::unix::ffi::OsStrExt as _;
     let mut client = Client::of_a_new_daemon();
     for beside in [false, true] {

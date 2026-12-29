@@ -1,11 +1,8 @@
 //! A real owner and acpmux daemon, with the existing stand-in Claude harness.
 //! Work is created through session/new and parsed from harness events, never
 //! injected into either registry. The Channels credential reads it back over WS.
-#![cfg(unix)]
 
-#[path = "../../acpmux/tests/support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+use crate::daemon_env;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};

@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! The git reads of a folder in the home folder's own repository, over a real session socket.
 //!
 //! A person who keeps the home folder in git (a dotfiles repository, `~/.git`) has every folder
@@ -55,8 +54,7 @@ impl Fixture {
         let mut search = root.join("bin").into_os_string();
         search.push(":");
         search.push(path);
-        // SAFETY: the one test of this process sets it before it starts a daemon or a child.
-        unsafe { std::env::set_var("PATH", search) };
+        crate::env_guard::set("PATH", search);
         Self { root, real }
     }
 
@@ -186,6 +184,7 @@ fn paths(list: &Value) -> Vec<String> {
 
 #[test]
 fn cmux_next_git_reads_never_list_the_home_folders_untracked_files() {
+    let _env = crate::env_guard::lock();
     let fixture = Fixture::new();
     // The home folder, kept in git: one tracked dotfile, changed since its commit.
     let home = fixture.root.join("home");
@@ -210,8 +209,7 @@ fn cmux_next_git_reads_never_list_the_home_folders_untracked_files() {
     fixture.git(&app, &["commit", "--quiet", "-m", "app"]);
     write(&app.join("new.rs"), "\n");
 
-    // SAFETY: set before this process starts a daemon or a child; git and the daemon read it.
-    unsafe { std::env::set_var("HOME", &home) };
+    crate::env_guard::set("HOME", &home);
     let mut client = Client::of_a_new_daemon(&fixture);
     let tools_path = tools.to_string_lossy().into_owned();
     let walks_home = |fixture: &Fixture, read: &str| {

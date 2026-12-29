@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `git.status` over a real session socket. A person waits for this read each time a view
 //! shows a branch, so it must not grow with the checkout:
 //!
@@ -60,16 +59,14 @@ fn fixture() -> &'static Fixture {
         let shim = dir.join("bin").join("git");
         std::fs::write(&shim, script).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut path = dir.join("bin").into_os_string();
-        if let Some(old) = std::env::var_os("PATH") {
-            path.push(":");
-            path.push(old);
-        }
-        // Every test takes the fixture before it starts a daemon or a child,
-        // and this runs once, under the cell's lock.
-        unsafe { std::env::set_var("PATH", path) };
         Fixture { dir, real }
     })
+}
+
+fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock();
+    crate::env_guard::prepend_path(&fixture().dir.join("bin"));
+    guard
 }
 
 fn unique(prefix: &str) -> String {
@@ -295,6 +292,7 @@ impl Forms {
 /// short form of an upstream can be taken for.
 #[test]
 fn git_status_reply_is_what_the_status_child_says_of_a_branch_and_its_upstream() {
+    let _env = enter();
     let world = World::new();
     let mut forms = Forms::new();
 
@@ -378,6 +376,7 @@ fn git_status_reply_is_what_the_status_child_says_of_a_branch_and_its_upstream()
 /// linked worktree, a folder below the root, and a work tree with changes.
 #[test]
 fn git_status_reply_is_what_the_status_child_says_of_each_form_of_head() {
+    let _env = enter();
     let world = World::new();
     let mut forms = Forms::new();
 
@@ -482,6 +481,7 @@ fn git_status_reply_is_what_the_status_child_says_of_each_form_of_head() {
 /// the branch that HEAD is on, never of the second one.
 #[test]
 fn git_status_reply_is_of_the_branch_that_head_is_on_when_a_second_name_is_near() {
+    let _env = enter();
     let world = World::new();
     let mut forms = Forms::new();
 
@@ -545,6 +545,7 @@ fn clone_on_a_name_that_is_not_utf8(world: &World) -> Option<PathBuf> {
 /// first git child gives, as before.
 #[test]
 fn git_status_refuses_a_folder_with_no_work_tree() {
+    let _env = enter();
     let world = World::new();
     let mut client = Client::of_a_new_daemon();
 
@@ -572,6 +573,7 @@ fn git_status_refuses_a_folder_with_no_work_tree() {
 /// read the content of a file.
 #[test]
 fn git_status_of_a_branch_runs_no_child_that_reads_the_work_tree() {
+    let _env = enter();
     let world = World::new();
     let mut client = Client::of_a_new_daemon();
     let repo = world.fresh_clone();
@@ -602,6 +604,7 @@ fn git_status_of_a_branch_runs_no_child_that_reads_the_work_tree() {
 /// looked for before it.
 #[test]
 fn git_status_of_a_head_that_is_no_branch_with_a_commit_limits_the_status_child_to_no_file() {
+    let _env = enter();
     let world = World::new();
     let mut client = Client::of_a_new_daemon();
     let orphan = world.fresh_clone();
@@ -679,6 +682,7 @@ impl Client {
 /// reply and the git children are what they were.
 #[test]
 fn git_status_with_github_names_the_repository_of_the_upstreams_remote() {
+    let _env = enter();
     let world = World::new();
     let mut client = Client::of_a_new_daemon();
 
@@ -722,6 +726,7 @@ fn git_status_with_github_names_the_repository_of_the_upstreams_remote() {
 /// (git.commit refuses merge_in_progress) and no Apply (git.worktree.apply refuses unmerged).
 #[test]
 fn git_status_names_the_operation_in_progress_in_its_own_checkout() {
+    let _env = enter();
     let world = World::new();
     let mut client = Client::of_a_new_daemon();
 

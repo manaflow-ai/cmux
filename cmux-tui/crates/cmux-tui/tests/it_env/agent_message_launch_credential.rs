@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! acpmux asks the cmux session daemon that `CMUX_TUI_SOCKET` names for a
 //! launch credential for each agent's ACP session (`credential.mint
 //! {acp_session}`, bead cx-55d27). Since dab1e80a0f8 only the verified cmux
@@ -9,12 +8,9 @@
 //! (agent_message_policy `the_sender_is_the_verified_actor`). Its own binary:
 //! the test sets acpmux's process environment.
 
-#[path = "agent_message_policy/harness.rs"]
-mod harness;
-
 /// One module, so `cargo test agent_message_launch_credential` selects it.
 mod agent_message_launch_credential {
-    use super::harness::Daemon;
+    use crate::harness::Daemon;
     use acpmux::config::{Config, StoreMode};
     use acpmux::hub::Hub;
     use acpmux::rpc::Message;
@@ -28,14 +24,12 @@ mod agent_message_launch_credential {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_acpmux_agent_starts_without_a_credential_the_daemon_refuses() {
+        let _env = crate::env_guard::lock().await;
         let daemon = tokio::task::spawn_blocking(|| Daemon::start_without_acpmux("acp-cred", &[]))
             .await
             .unwrap();
-        // SAFETY: the only test in this binary sets them before any agent starts.
-        unsafe {
-            std::env::remove_var(NAME);
-            std::env::set_var("CMUX_TUI_SOCKET", &daemon.socket);
-        }
+        crate::env_guard::remove(NAME);
+        crate::env_guard::set("CMUX_TUI_SOCKET", &daemon.socket);
         let mut cfg: Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake",
@@ -60,8 +54,7 @@ mod agent_message_launch_credential {
         tokio::task::spawn_blocking(move || drop(daemon)).await.unwrap();
 
         // No daemon on the socket: the agent starts without a credential.
-        // SAFETY: as above.
-        unsafe { std::env::set_var("CMUX_TUI_SOCKET", "/nonexistent/cmux-acp-cred.sock") };
+        crate::env_guard::set("CMUX_TUI_SOCKET", "/nonexistent/cmux-acp-cred.sock");
         let (_, value) = client.session_env(NAME).await;
         assert_eq!(value, format!("{NAME}="), "a credential without a daemon");
     }

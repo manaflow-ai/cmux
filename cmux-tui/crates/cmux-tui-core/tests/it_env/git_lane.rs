@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! A git request does not hold its connection (the daemon's rule: no child
 //! process on a request path). `git.diff` and `git.status` run git as a child
 //! process, which takes seconds in a large repository on a loaded Mac. The
@@ -127,16 +126,14 @@ fn fixture() -> &'static Fixture {
         let shim = bin.join("git");
         std::fs::write(&shim, script).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut path = bin.as_os_str().to_owned();
-        if let Some(old) = std::env::var_os("PATH") {
-            path.push(":");
-            path.push(old);
-        }
-        // Every test takes the fixture before it starts a daemon or a child,
-        // and this runs once, under the cell's lock.
-        unsafe { std::env::set_var("PATH", path) };
         Fixture { dir, real }
     })
+}
+
+fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock();
+    crate::env_guard::prepend_path(&fixture().dir.join("bin"));
+    guard
 }
 
 fn unique(prefix: &str) -> String {
@@ -426,12 +423,14 @@ const TWO_REPLIES: &str = "{\"id\":\"a\",\"ok\":true}\n{\"id\":\"b\",\"ok\":true
 /// when the daemon's close comes before the look.
 #[test]
 fn git_lane_the_test_client_sees_a_close_that_came_before_its_look() {
+    let _env = enter();
     let closed = Connection::closed_after("").closed_in(Duration::from_secs(1));
     assert!(closed, "the look for a close did not see a connection that closed before it");
 }
 
 #[test]
 fn git_lane_the_test_client_reads_the_replies_that_a_closed_connection_left() {
+    let _env = enter();
     let mut connection = Connection::closed_after(TWO_REPLIES);
     let (replies, closed) = connection.replies(3, Duration::from_secs(1));
     let ids: Vec<Value> = replies.iter().map(|reply| reply["id"].clone()).collect();
@@ -440,6 +439,7 @@ fn git_lane_the_test_client_reads_the_replies_that_a_closed_connection_left() {
 
 #[test]
 fn git_lane_the_test_client_finds_the_reply_that_a_closed_connection_left() {
+    let _env = enter();
     let mut connection = Connection::closed_after(TWO_REPLIES);
     let reply = connection.reply_in(&json!("b"), Duration::from_secs(1));
     assert_eq!(reply.map(|reply| reply["ok"].clone()), Some(json!(true)), "the reply b");
@@ -451,6 +451,7 @@ fn git_lane_the_test_client_finds_the_reply_that_a_closed_connection_left() {
 /// the app's git connection.
 #[test]
 fn git_lane_a_git_status_behind_a_running_git_diff_is_answered_while_the_diff_runs() {
+    let _env = enter();
     let (repo, gate) = repository("person");
     let mut app = Connection::open(&daemon());
 
@@ -489,6 +490,7 @@ fn git_lane_a_git_status_behind_a_running_git_diff_is_answered_while_the_diff_ru
 /// short reads.
 #[test]
 fn git_lane_a_git_status_behind_held_and_queued_git_diffs_is_answered_while_they_are_held() {
+    let _env = enter();
     const DIFFS: usize = 24;
     let (repo, gate) = repository("short");
     let mut app = Connection::open(&daemon());
@@ -533,6 +535,7 @@ fn git_lane_a_git_status_behind_held_and_queued_git_diffs_is_answered_while_they
 /// A liveness ping and a request that is not git, behind a running `git.diff`.
 #[test]
 fn git_lane_requests_behind_a_running_git_diff_are_answered_while_git_runs() {
+    let _env = enter();
     let (repo, gate) = repository("other");
     let mut app = Connection::open(&daemon());
 
@@ -568,6 +571,7 @@ fn git_lane_requests_behind_a_running_git_diff_are_answered_while_git_runs() {
 /// them at one time, never more, and answers each one.
 #[test]
 fn git_lane_fifty_queued_reads_run_at_most_the_bound_of_git_children() {
+    let _env = enter();
     let (repo, gate) = repository("bound");
     let socket = daemon();
     let mut connections = [Connection::open(&socket), Connection::open(&socket)];
@@ -619,6 +623,7 @@ fn git_lane_fifty_queued_reads_run_at_most_the_bound_of_git_children() {
 /// Equal reads that wait for a place share one run, and each gets its reply.
 #[test]
 fn git_lane_equal_queued_reads_share_one_git_run() {
+    let _env = enter();
     let (busy, busy_gate) = repository("busy");
     let (repo, gate) = repository("equal");
     let mut app = Connection::open(&daemon());
@@ -660,6 +665,7 @@ fn git_lane_equal_queued_reads_share_one_git_run() {
 /// run takes get one run, and one read more gets a second run.
 #[test]
 fn git_lane_equal_reads_above_the_bound_of_one_run_get_a_second_run() {
+    let _env = enter();
     const ONE_RUN: usize = SHARED_READS + 1;
     const EQUAL: usize = SHARED_READS + 2;
     let (busy, busy_gate) = repository("busy");
@@ -705,6 +711,7 @@ fn git_lane_equal_reads_above_the_bound_of_one_run_get_a_second_run() {
 /// git requests before it ended, and the reads after it see what it wrote.
 #[test]
 fn git_lane_a_mutation_keeps_its_place_in_its_connections_order() {
+    let _env = enter();
     let (repo, gate) = repository("order");
     let (socket, _mux) = persistent_daemon("order");
     let mut app = Connection::open(&socket);
@@ -739,6 +746,7 @@ fn git_lane_a_mutation_keeps_its_place_in_its_connections_order() {
 /// request gets an error, and its place in the lane is free again.
 #[test]
 fn git_lane_a_git_past_its_limit_gets_an_error_and_frees_its_place() {
+    let _env = enter();
     let (stuck, stuck_gate) = repository("stuck");
     let (repo, _gate) = repository("free");
     let socket = daemon();
@@ -769,6 +777,7 @@ fn git_lane_a_git_past_its_limit_gets_an_error_and_frees_its_place() {
 /// before the daemon closes the connection.
 #[test]
 fn git_lane_a_client_that_ends_its_writes_still_gets_its_git_reply() {
+    let _env = enter();
     let (repo, gate) = repository("eof");
     let mut cli = Connection::open(&daemon());
 
@@ -790,6 +799,7 @@ fn git_lane_a_client_that_ends_its_writes_still_gets_its_git_reply() {
 /// starts no git.
 #[test]
 fn git_lane_a_client_that_closed_leaves_while_its_git_read_waits_and_the_read_starts_no_git() {
+    let _env = enter();
     let (held_repo, held) = repository("gone-held");
     let (repo, gate) = repository("gone");
     let (socket, mux) = persistent_daemon("gone");
@@ -835,6 +845,7 @@ fn git_lane_a_client_that_closed_leaves_while_its_git_read_waits_and_the_read_st
 /// for a place.
 #[test]
 fn git_lane_a_client_whose_writer_closed_leaves_while_its_next_git_read_waits() {
+    let _env = enter();
     let (held_repo, held) = repository("late-held");
     let (repo, gate) = repository("late");
     let (socket, mux) = persistent_daemon("late");
@@ -895,6 +906,7 @@ fn git_lane_a_client_whose_writer_closed_leaves_while_its_next_git_read_waits() 
 /// macOS.
 #[test]
 fn git_lane_a_closed_peer_is_gone_and_one_that_ended_its_writes_is_not() {
+    let _env = enter();
     use cmux_tui_core::platform::transport::Stream;
     let mut said = Vec::new();
     for state in ["open", "ended its writes", "closed", "sent a line and closed"] {
@@ -932,6 +944,7 @@ fn git_lane_a_closed_peer_is_gone_and_one_that_ended_its_writes_is_not() {
 /// replies when it reads again. Only after it closed its whole end is it gone.
 #[test]
 fn git_lane_a_peer_that_does_not_read_is_not_gone_while_the_send_buffer_is_full() {
+    let _env = enter();
     use cmux_tui_core::platform::transport::Stream;
     let mut said = Vec::new();
     for state in ["open", "ended its writes"] {
@@ -968,6 +981,7 @@ fn git_lane_a_peer_that_does_not_read_is_not_gone_while_the_send_buffer_is_full(
 /// reply: the save is work the daemon took, so it still runs.
 #[test]
 fn git_lane_a_mutation_that_waits_when_its_client_closes_still_runs() {
+    let _env = enter();
     let (repo, gate) = repository("gone-save");
     let (socket, mux) = persistent_daemon("gone-save");
     let mut other = Connection::open(&socket);
@@ -1001,6 +1015,7 @@ fn git_lane_a_mutation_that_waits_when_its_client_closes_still_runs() {
 /// machine: a lower bound.
 #[test]
 fn git_lane_a_git_status_of_another_connection_is_answered_while_the_apps_git_diffs_are_held() {
+    let _env = enter();
     const DIFFS: usize = 24;
     const ASKS: usize = 20;
     let (repo, gate) = repository("cli");
@@ -1064,6 +1079,7 @@ fn git_lane_a_git_status_of_another_connection_is_answered_while_the_apps_git_di
 /// place then has not run either: it gets the same refusal and never starts.
 #[test]
 fn git_lane_a_git_request_that_waits_when_the_shutdown_begins_is_refused_and_does_not_run() {
+    let _env = enter();
     let (repo, gate) = repository("fence");
     let (socket, mux) = persistent_daemon("fence");
     let mut app = Connection::open(&socket);
@@ -1100,6 +1116,7 @@ fn git_lane_a_git_request_that_waits_when_the_shutdown_begins_is_refused_and_doe
 /// runs, as it did when the reader ran each line it read.
 #[test]
 fn git_lane_a_mutation_that_waits_when_its_connection_breaks_still_runs() {
+    let _env = enter();
     let (repo, gate) = repository("broken");
     let (socket, _mux) = persistent_daemon("broken");
     let mut app = Connection::open(&socket);
@@ -1190,6 +1207,7 @@ fn a_git_status_behind_four_held(name: &str, operation: &str, extra: &Value) {
 /// is kept for short reads.
 #[test]
 fn git_lane_a_git_status_is_answered_while_four_git_branches_are_held() {
+    let _env = enter();
     a_git_status_behind_four_held("branches", "git.branches", &json!({}));
 }
 
@@ -1197,6 +1215,7 @@ fn git_lane_a_git_status_is_answered_while_four_git_branches_are_held() {
 /// untracked and the ignored paths of the whole tree.
 #[test]
 fn git_lane_a_git_status_is_answered_while_four_checkpoint_lists_with_candidates_are_held() {
+    let _env = enter();
     let extra = json!({"include_candidates": true});
     a_git_status_behind_four_held("candidates", "git.checkpoint.list", &extra);
 }
@@ -1207,6 +1226,7 @@ fn git_lane_a_git_status_is_answered_while_four_checkpoint_lists_with_candidates
 /// the daemon closes a connection whose queue is full.
 #[test]
 fn git_lane_equal_reads_with_a_large_reply_each_get_it_and_the_connection_stays_open() {
+    let _env = enter();
     const EQUAL: usize = 60;
     let (busy, busy_gate) = repository("busy");
     let (repo, _gate) = repository("large");
@@ -1279,6 +1299,7 @@ fn git_lane_equal_reads_with_a_large_reply_each_get_it_and_the_connection_stays_
 /// the connection fails the test.
 #[test]
 fn git_lane_copies_that_wait_for_a_connection_that_does_not_read_hold_no_place() {
+    let _env = enter();
     const EQUAL: usize = 60;
     let (busy, busy_gate) = repository("busy");
     let (repo, _gate) = repository("large");
@@ -1382,6 +1403,7 @@ fn git_lane_copies_that_wait_for_a_connection_that_does_not_read_hold_no_place()
 /// test's subject: only how many run.
 #[test]
 fn git_lane_three_commits_of_three_connections_run_at_most_the_bound_of_mutations() {
+    let _env = enter();
     let (socket, _mux) = persistent_daemon("commits");
     let repositories: Vec<(String, Gate)> = (0..3).map(|_| repository("commit")).collect();
     let mut connections: Vec<Connection> =
@@ -1426,6 +1448,7 @@ fn git_lane_three_commits_of_three_connections_run_at_most_the_bound_of_mutation
 /// an error that names the bound and does not run, and the connection stays open.
 #[test]
 fn git_lane_a_request_above_the_waiting_bound_of_its_connection_gets_an_error() {
+    let _env = enter();
     let (busy, busy_gate) = repository("busy");
     let (repo, gate) = repository("many");
     let mut app = Connection::open(&daemon());
