@@ -128,7 +128,9 @@ export class GuestPrompts {
       const prompt = this.prompts[i]!;
       if (prompt.clientId !== state.client_id) continue;
       if (!next) next = this.prompts.slice();
-      next[i] = { ...prompt, state: state.state, ...(state.reason ? { reason: state.reason } : {}) };
+      next[i] = state.reason
+        ? { ...prompt, state: state.state, reason: state.reason }
+        : { ...prompt, state: state.state };
     }
     if (next) this.set(next);
   }
@@ -153,7 +155,9 @@ export class GuestPrompts {
       for (let k = 0; k < indices.length; k += 1) {
         const idx = indices[k]!;
         const prompt = next[idx]!;
-        next[idx] = { ...prompt, state: state.state, ...(state.reason ? { reason: state.reason } : {}) };
+        next[idx] = state.reason
+          ? { ...prompt, state: state.state, reason: state.reason }
+          : { ...prompt, state: state.state };
       }
     }
     if (next) this.set(next);
