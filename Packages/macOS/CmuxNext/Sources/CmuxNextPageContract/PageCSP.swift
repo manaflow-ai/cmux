@@ -29,6 +29,11 @@ public nonisolated struct PageCSP: Sendable, Hashable {
     public static let allowedScriptKeywords: Set<String> = ["'wasm-unsafe-eval'"]
     public static let strict = PageCSP()
 
+    private static let strictInlineHeader =
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'"
+    private static let strictNoInlineHeader =
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; worker-src 'self'"
+
     public init(
         connect: [String] = [], frame: [String] = [], media: [String] = [], image: [String] = [], script: [String] = [],
         inlineScript: Bool = true
@@ -41,7 +46,7 @@ public nonisolated struct PageCSP: Sendable, Hashable {
         self.inlineScript = inlineScript
     }
 
-    static let base: [(String, [String])] = [
+    package static let base: [(String, [String])] = [
         ("default-src", ["'none'"]), ("script-src", ["'self'", "'unsafe-inline'"]),
         ("style-src", ["'self'", "'unsafe-inline'"]), ("img-src", ["'self'", "data:"]), ("font-src", ["'self'", "data:"]),
         // Inline attachment thumbnails decode in this page's bundled same-origin worker.
@@ -50,23 +55,52 @@ public nonisolated struct PageCSP: Sendable, Hashable {
 
     /// The header value. A source with a character that could end or split a directive is dropped.
     public var header: String {
-        func clean(_ sources: [String]) -> [String] {
-            sources.filter { !$0.isEmpty && !$0.contains(where: { $0 == ";" || $0 == "," || $0.isWhitespace }) }
+        if connect.isEmpty && frame.isEmpty && media.isEmpty && image.isEmpty && script.isEmpty {
+            return inlineScript ? Self.strictInlineHeader : Self.strictNoInlineHeader
         }
-        var directives = Self.base
-        if !inlineScript { directives[1].1.removeAll { $0 == "'unsafe-inline'" } }
-        let image = clean(image)
-        if !image.isEmpty, let at = directives.firstIndex(where: { $0.0 == "img-src" }) {
-            directives[at].1 += image
+        var out = String()
+        out.reserveCapacity(192 + (connect.count + frame.count + media.count + image.count + script.count) * 32)
+        out.append(inlineScript ? "default-src 'none'; script-src 'self' 'unsafe-inline'" : "default-src 'none'; script-src 'self'")
+        for keyword in script where Self.allowedScriptKeywords.contains(keyword) {
+            out.append(" ")
+            out.append(keyword)
         }
-        let keywords = script.filter(Self.allowedScriptKeywords.contains)
-        if !keywords.isEmpty { directives[1].1 += keywords }
-        let connect = clean(connect)
-        if !connect.isEmpty { directives.append(("connect-src", connect)) }
-        let frame = clean(frame)
-        if !frame.isEmpty { directives.append(("frame-src", frame)) }
-        let media = clean(media)
-        if !media.isEmpty { directives.append(("media-src", media)) }
-        return directives.map { "\($0.0) \($0.1.joined(separator: " "))" }.joined(separator: "; ")
+        out.append("; style-src 'self' 'unsafe-inline'; img-src 'self' data:")
+        for src in image where Self.isCleanSource(src) {
+            out.append(" ")
+            out.append(src)
+        }
+        out.append("; font-src 'self' data:; worker-src 'self'")
+        Self.appendDirective("connect-src", sources: connect, to: &out)
+        Self.appendDirective("frame-src", sources: frame, to: &out)
+        Self.appendDirective("media-src", sources: media, to: &out)
+        return out
+    }
+
+    private static func appendDirective(_ name: String, sources: [String], to out: inout String) {
+        var wroteHeader = false
+        for src in sources where isCleanSource(src) {
+            if !wroteHeader {
+                out.append("; ")
+                out.append(name)
+                wroteHeader = true
+            }
+            out.append(" ")
+            out.append(src)
+        }
+    }
+
+    private static func isCleanSource(_ source: String) -> Bool {
+        guard !source.isEmpty else { return false }
+        var copy = source
+        let fast: Bool? = copy.withUTF8 { bytes in
+            for b in bytes {
+                if b == 0x3B || b == 0x2C || b == 0x20 || (b >= 0x09 && b <= 0x0D) { return false }
+                if b >= 0x80 { return nil }
+            }
+            return true
+        }
+        if let fast { return fast }
+        return !source.contains(where: { $0 == ";" || $0 == "," || $0.isWhitespace })
     }
 }

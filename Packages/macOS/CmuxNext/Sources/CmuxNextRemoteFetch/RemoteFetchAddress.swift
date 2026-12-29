@@ -21,7 +21,7 @@ public nonisolated enum RemoteAddress: Hashable, Sendable {
             return
         }
         var v6 = in6_addr()
-        if !literal.contains("%"), inet_pton(AF_INET6, literal, &v6) == 1 {
+        if !literal.utf8.contains(0x25), inet_pton(AF_INET6, literal, &v6) == 1 {
             self = .v6(withUnsafeBytes(of: &v6) { Array($0) })
             return
         }
@@ -38,7 +38,11 @@ public nonisolated enum RemoteAddress: Hashable, Sendable {
 
     private static func isPublic(v4 bytes: [UInt8]) -> Bool {
         guard bytes.count == 4 else { return false }
-        let (a, b, c) = (bytes[0], bytes[1], bytes[2])
+        return isPublicV4(bytes[0], bytes[1], bytes[2])
+    }
+
+    @inline(__always)
+    private static func isPublicV4(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> Bool {
         switch a {
         case 0, 10, 127: return false
         case 100 where (64...127).contains(b): return false // CGNAT, Tailscale
@@ -58,15 +62,15 @@ public nonisolated enum RemoteAddress: Hashable, Sendable {
         guard bytes.count == 16 else { return false }
         // ::ffff:a.b.c.d (mapped): the IPv4 address. ::, ::1 and ::a.b.c.d (compatible): never.
         if bytes[0..<10].allSatisfy({ $0 == 0 }) {
-            if bytes[10] == 0xff && bytes[11] == 0xff { return isPublic(v4: Array(bytes[12..<16])) }
+            if bytes[10] == 0xff && bytes[11] == 0xff { return isPublicV4(bytes[12], bytes[13], bytes[14]) }
             return false
         }
         // 64:ff9b::/96 (NAT64): the embedded IPv4 address.
         if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b && bytes[4..<12].allSatisfy({ $0 == 0 }) {
-            return isPublic(v4: Array(bytes[12..<16]))
+            return isPublicV4(bytes[12], bytes[13], bytes[14])
         }
         // 2002::/16 (6to4): the IPv4 address in bits 16 to 47.
-        if bytes[0] == 0x20 && bytes[1] == 0x02 { return isPublic(v4: Array(bytes[2..<6])) }
+        if bytes[0] == 0x20 && bytes[1] == 0x02 { return isPublicV4(bytes[2], bytes[3], bytes[4]) }
         if bytes[0] & 0xfe == 0xfc { return false } // fc00::/7 unique local (Tailscale fd7a:115c:a1e0::/48)
         if bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80 { return false } // fe80::/10 link-local
         if bytes[0] == 0xfe && bytes[1] & 0xc0 == 0xc0 { return false } // fec0::/10 site-local

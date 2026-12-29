@@ -53,11 +53,15 @@ extension SidebarTransientItem {
     @MainActor
     public static func chiefSubagents(lanes: some Collection<AgentActivityLane>, showsIdle: Bool,
                                       showsDead: Bool = false) -> [SidebarTransientItem] {
-        let subagents = lanes.filter { ChiefSessionRole(name: $0.name) == .subagent }
-            .sorted { ($0.subagentNumber ?? .max, $0.name) < ($1.subagentNumber ?? .max, $1.name) }
+        var visible: [(lane: AgentActivityLane, number: Int)] = []
+        for lane in lanes where (showsIdle || lane.state != .idle) && (showsDead || !lane.isDead) && ChiefSessionRole(name: lane.name) == .subagent {
+            visible.append((lane, lane.subagentNumber ?? .max))
+        }
+        visible.sort { ($0.number, $0.lane.name) < ($1.number, $1.lane.name) }
         var items: [SidebarTransientItem] = []
+        items.reserveCapacity(visible.count)
         var anchors = chiefAnchors
-        for lane in subagents where (showsIdle || lane.state != .idle) && (showsDead || !lane.isDead) {
+        for (lane, _) in visible {
             var row = SidebarItemInfo(title: lane.subagentTitle, symbol: "person.crop.circle",
                                       brand: SidebarItemInfo.agentBrand(forHarness: lane.harness))
             row.agentColor = SidebarItemInfo.stableAgentColor(for: lane.id)
@@ -100,13 +104,60 @@ nonisolated enum ChiefSessionRole: Equatable {
     case turn, subagent, other
 
     init(name: String) {
-        let parts = name.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.first == "optchat", parts.count >= 3 else { self = .other; return }
-        if parts[1] == "sub" { self = .subagent; return }
-        // `optchat-<home>-<n>`, or `-<n>-<m>` when acpmux deduped a taken name (optchat-chief's
-        // `is_turn_name`): a turn; `optchat-compact-…` and the rest are not.
-        let numbers = parts.dropFirst(2)
-        self = parts[1] != "compact" && numbers.count <= 2 && numbers.allSatisfy { Int($0) != nil } ? .turn : .other
+        var copy = name
+        self = copy.withUTF8 { bytes -> ChiefSessionRole in
+            let n = bytes.count
+            guard n >= 9,
+                  bytes[0] == 0x6F, bytes[1] == 0x70, bytes[2] == 0x74, bytes[3] == 0x63,
+                  bytes[4] == 0x68, bytes[5] == 0x61, bytes[6] == 0x74, bytes[7] == 0x2D else { return .other }
+            var dash2 = 8
+            while dash2 < n, bytes[dash2] != 0x2D { dash2 += 1 }
+            guard dash2 < n else { return .other }
+            let seg1Len = dash2 - 8
+            if seg1Len == 3 && bytes[8] == 0x73 && bytes[9] == 0x75 && bytes[10] == 0x62 {
+                return .subagent
+            }
+            // `optchat-<home>-<n>`, or `-<n>-<m>` when acpmux deduped a taken name (optchat-chief's
+            // `is_turn_name`): a turn; `optchat-compact-…` and the rest are not.
+            if seg1Len == 7 && bytes[8] == 0x63 && bytes[9] == 0x6F && bytes[10] == 0x6D &&
+                bytes[11] == 0x70 && bytes[12] == 0x61 && bytes[13] == 0x63 && bytes[14] == 0x74 {
+                return .other
+            }
+            let num1Start = dash2 + 1
+            var dash3 = num1Start
+            while dash3 < n, bytes[dash3] != 0x2D { dash3 += 1 }
+            guard Self.parseASCIIInt(bytes, start: num1Start, end: dash3) != nil else { return .other }
+            if dash3 == n { return .turn }
+            let num2Start = dash3 + 1
+            for k in num2Start..<n where bytes[k] == 0x2D { return .other }
+            return Self.parseASCIIInt(bytes, start: num2Start, end: n) != nil ? .turn : .other
+        }
+    }
+
+    static func parseASCIIInt(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Int? {
+        guard start < end else { return nil }
+        var i = start
+        var negative = false
+        if bytes[i] == 0x2B {
+            i += 1
+        } else if bytes[i] == 0x2D {
+            negative = true
+            i += 1
+        }
+        guard i < end else { return nil }
+        var value: Int = 0
+        while i < end {
+            let b = bytes[i]
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            let digit = Int(b - 0x30)
+            let (mul, o1) = value.multipliedReportingOverflow(by: 10)
+            if o1 { return nil }
+            let (next, o2) = negative ? mul.subtractingReportingOverflow(digit) : mul.addingReportingOverflow(digit)
+            if o2 { return nil }
+            value = next
+            i += 1
+        }
+        return value
     }
 }
 
@@ -116,12 +167,45 @@ extension AgentActivityLane {
 
     /// A turn session's number (`optchat-<home>-<n>`, `-<m>` after it when acpmux deduped the name).
     nonisolated var turnNumber: Int? {
-        let parts = name.split(separator: "-")
-        return parts.count > 2 ? Int(parts[2]) : nil
+        var copy = name
+        return copy.withUTF8 { bytes in
+            let n = bytes.count
+            var i = 0
+            var seg = 0
+            while i < n {
+                while i < n, bytes[i] == 0x2D { i += 1 }
+                guard i < n else { return nil }
+                let start = i
+                while i < n, bytes[i] != 0x2D { i += 1 }
+                if seg == 2 { return ChiefSessionRole.parseASCIIInt(bytes, start: start, end: i) }
+                seg += 1
+            }
+            return nil
+        }
     }
 
     /// A subagent's number (`optchat-sub-<home>-a<n>`, `-<m>` after it when acpmux deduped the name).
     nonisolated var subagentNumber: Int? {
+        var copy = name
+        let fast: Int?? = copy.withUTF8 { bytes in
+            let n = bytes.count
+            var i = 0
+            var seg = 0
+            while i < n {
+                while i < n, bytes[i] == 0x2D { i += 1 }
+                guard i < n else { return .some(nil) }
+                let start = i
+                while i < n, bytes[i] != 0x2D { i += 1 }
+                if seg == 3 {
+                    guard i - start > 1, bytes[start] == 0x61 else { return .some(nil) }
+                    if bytes[start + 1] >= 0x80 { return nil }
+                    return .some(ChiefSessionRole.parseASCIIInt(bytes, start: start + 1, end: i))
+                }
+                seg += 1
+            }
+            return .some(nil)
+        }
+        if let fast { return fast }
         let parts = name.split(separator: "-")
         guard parts.count > 3, parts[3].first == "a" else { return nil }
         return Int(parts[3].dropFirst())

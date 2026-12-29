@@ -234,3 +234,65 @@ import CmuxNextTestSupport
         }
     }
 }
+
+@Suite struct BrowserCoreMediaAndCardFileParityTests {
+    private static func referencePlays(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        return RemoteVideoPage.extensions.contains(url.pathExtension.lowercased())
+    }
+
+    private static func referenceHTML(for url: URL) -> String {
+        func esc(_ text: String) -> String {
+            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let source = esc(url.absoluteString), title = esc(url.lastPathComponent)
+        return """
+        <!doctype html><meta charset="utf-8"><title>\(title)</title>
+        <style>html,body{margin:0;height:100%;background:#000}\
+        video{display:block;width:100%;height:100%;object-fit:contain}</style>
+        <video src="\(source)" controls autoplay playsinline></video>
+        """
+    }
+
+    private static func referenceFileStem(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((cleaned.isEmpty ? "Design" : cleaned).prefix(120))
+    }
+
+    @Test func remoteVideoPagePlaysAndHTMLMatchReference() {
+        let rawURLs = [
+            "https://cdn.example.com/clip.mp4",
+            "HTTP://cdn.example.com/CLIP.MP4?a=1&b=2",
+            "https://cdn.example.com/movie.M4v",
+            "https://cdn.example.com/demo.MOV",
+            "https://cdn.example.com/stream.WebM",
+            "https://cdn.example.com/sample.OGV",
+            "https://cdn.example.com/file.mkv",
+            "https://cdn.example.com/noext",
+            "ftp://cdn.example.com/clip.mp4",
+            "file:///tmp/clip.mp4",
+            "https://cdn.example.com/a&b.mp4?x=1&y=2",
+        ]
+        for raw in rawURLs {
+            let url = URL(string: raw)!
+            #expect(RemoteVideoPage.plays(url) == Self.referencePlays(url), "raw=\(raw)")
+            #expect(RemoteVideoPage.html(for: url) == Self.referenceHTML(for: url), "raw=\(raw)")
+        }
+        let tricky = URL(string: "https://example.com/a%22b%3Cc%3Ed.mp4?k=1&m=2")!
+        #expect(RemoteVideoPage.html(for: tricky) == Self.referenceHTML(for: tricky))
+    }
+
+    @Test func designModeCardFileStemMatchesReference() {
+        let names = [
+            "", "   ", ":::", " : : ", "Simple Card", "Header: Nav / Hero",
+            "  :leading/and:trailing:  \n", String(repeating: "a", count: 150),
+            String(repeating: "a:", count: 130), "café: menu / 1", "\u{00A0}Design\u{00A0}",
+            "🎨: card / " + String(repeating: "x", count: 130),
+        ]
+        for name in names {
+            #expect(BrowserDesignModeCardFiles.fileStem(name) == Self.referenceFileStem(name), "name=\(name)")
+        }
+    }
+}

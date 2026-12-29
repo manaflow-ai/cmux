@@ -1,60 +1,54 @@
 import CFNetwork
 import Foundation
 
-/// Reads one HTTP/1.1 reply of a pinned remote fetch: the system's CFHTTPMessage parses the status
-/// line and the headers; the body is the bytes after them, de-chunked
-/// (``RemoteFetchChunkedBody``) for `Transfer-Encoding: chunked`, else up to Content-Length, else
-/// up to the close; then a `gzip`, `deflate` or `br` Content-Encoding is decoded
-/// (``RemoteFetchContentDecoding``). Refused: a header block over ``maximumHeaderBytes``, a
-/// Transfer-Encoding other than `chunked` or chunked together with Content-Length, a
-/// Content-Encoding the request did not offer, a repeated, conflicting or malformed
-/// Content-Length, a status other than 2xx or a redirect, a wire or decoded body over the cap
-/// (checked while reading and while decoding), a body shorter than its Content-Length or a chunked
-/// body without its last chunk at the close.
-nonisolated struct RemoteFetchReplyReader {
-    nonisolated struct Refusal: Error, Equatable, CustomStringConvertible {
-        let reason: String
-        /// The body (or its Content-Length) is over the fetch's cap.
-        var overCap = false
-        var description: String { reason }
-    }
-
+/// Reads one HTTP/1.1 reply off a socket until the headers end, then decodes the body (either
+/// `Content-Length`, `Transfer-Encoding: chunked`, or EOF-terminated) and `Content-Encoding`
+/// (`gzip`, `deflate`, `br`). Refuses anything over the header or body cap, any status outside
+/// 2xx and the redirect set, any unknown transfer or content coding, and ambiguous framing
+/// (chunked alongside `Content-Length`, or two `Content-Length` headers).
+nonisolated final class RemoteFetchReplyReader {
     static let maximumHeaderBytes = 16 * 1024
     static let redirects: Set<Int> = [301, 302, 303, 307, 308]
 
+    nonisolated struct Refusal: Error {
+        let reason: String
+        let overCap: Bool
+
+        init(reason: String, overCap: Bool = false) {
+            self.reason = reason
+            self.overCap = overCap
+        }
+    }
+
     let maximumBody: Int
     private var message = CFHTTPMessageCreateEmpty(nil, false).takeRetainedValue()
-    /// Interim (1xx) replies skipped before the final one.
-    private var interim = 0
-    /// The bytes received until the headers completed (at most 16 KB plus one read).
     private var raw = Data()
     private var head: (status: Int, headers: [String: String], length: Int?)?
     private var body = Data()
-    /// The de-chunker, used when the reply is chunked.
-    private var isChunked = false
     private var chunked: RemoteFetchChunkedBody
+    private var isChunked = false
+    private var interim = 0
 
     init(maximumBody: Int) {
         self.maximumBody = maximumBody
-        chunked = RemoteFetchChunkedBody(maximumBody: maximumBody)
+        self.chunked = RemoteFetchChunkedBody(maximumBody: maximumBody)
     }
 
-    /// Adds received bytes; true once the reply is complete (its Content-Length arrived), when the
-    /// reader wants no more. Throws on a refusal.
-    mutating func append(_ data: Data) throws(Refusal) -> Bool {
-        if isChunked { return try chunked.append(data) }
+    /// Adds bytes from the connection; true once the complete reply has arrived.
+    func append(_ data: Data) throws(Refusal) -> Bool {
         if let head {
+            if isChunked { return try chunked.append(data) }
             body.append(data)
             return try checkBody(head.length)
         }
         raw.append(data)
-        let accepted = data.withUnsafeBytes { buffer -> Bool in
-            guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return true }
-            return CFHTTPMessageAppendBytes(message, base, buffer.count)
+        let ok = data.withUnsafeBytes { bytes -> Bool in
+            guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return true }
+            return CFHTTPMessageAppendBytes(message, base, bytes.count)
         }
-        guard accepted else { throw Refusal(reason: "not an HTTP reply") }
+        guard ok else { throw Refusal(reason: "malformed HTTP reply") }
         guard CFHTTPMessageIsHeaderComplete(message) else {
-            if raw.count > Self.maximumHeaderBytes { throw Refusal(reason: "headers over 16 KB") }
+            guard raw.count <= Self.maximumHeaderBytes else { throw Refusal(reason: "headers over 16 KB") }
             return false
         }
         let received = CFHTTPMessageCopyBody(message)?.takeRetainedValue() as Data? ?? Data()
@@ -114,28 +108,169 @@ nonisolated struct RemoteFetchReplyReader {
         guard (200..<300).contains(status) || redirects.contains(status) else { throw Refusal(reason: "status \(status)") }
         let fields = CFHTTPMessageCopyAllHeaderFields(message)?.takeRetainedValue() as? [String: String] ?? [:]
         var headers: [String: String] = [:]
-        for (name, value) in fields { headers[name.lowercased()] = value }
+        headers.reserveCapacity(fields.count)
+        for (name, value) in fields { headers[asciiLowercased(name)] = value }
         if let coding = headers["transfer-encoding"] {
-            guard coding.trimmingCharacters(in: .whitespaces).lowercased() == "chunked" else { throw Refusal(reason: "Transfer-Encoding \(coding)") }
+            guard isChunkedTransferCoding(coding) else { throw Refusal(reason: "Transfer-Encoding \(coding)") }
             // Both framings at once is the request-smuggling shape; refuse rather than pick one.
             guard headers["content-length"] == nil else { throw Refusal(reason: "chunked with Content-Length") }
         }
         if let coding = headers["content-encoding"] {
-            guard ["identity", "gzip", "x-gzip", "deflate", "br"].contains(coding.trimmingCharacters(in: .whitespaces).lowercased()) else {
+            guard isAllowedContentEncoding(coding) else {
                 throw Refusal(reason: "Content-Encoding \(coding)")
             }
         }
         // CFHTTPMessage keeps one value per name, so a repeated Content-Length is counted in the
         // header block itself (one field name, no parsing).
-        let lines = String(decoding: headerBlock, as: UTF8.self).lowercased().components(separatedBy: "\r\n")
-        guard lines.filter({ $0.hasPrefix("content-length:") }).count <= 1 else { throw Refusal(reason: "repeated Content-Length") }
+        guard countContentLengthHeaders(in: headerBlock) <= 1 else { throw Refusal(reason: "repeated Content-Length") }
         var length: Int?
         if let value = headers["content-length"] {
-            let text = value.trimmingCharacters(in: .whitespaces)
-            guard !text.isEmpty, text.utf8.count <= 12, text.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
-                  let parsed = Int(text) else { throw Refusal(reason: "Content-Length \(value)") }
+            guard let parsed = parseContentLength(value) else { throw Refusal(reason: "Content-Length \(value)") }
             length = parsed
         }
         return (status, headers, length)
+    }
+
+    static func countContentLengthHeaders(in headerBlock: Data) -> Int {
+        headerBlock.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let count = bytes.count
+            var matches = 0
+            var lineStart = 0
+            while lineStart < count {
+                if count - lineStart >= 15, matchesContentLengthPrefix(bytes, at: lineStart) {
+                    matches += 1
+                    if matches > 1 { return matches }
+                }
+                var i = lineStart
+                var nextStart = count
+                while i + 1 < count {
+                    if bytes[i] == 0x0D && bytes[i + 1] == 0x0A {
+                        nextStart = i + 2
+                        break
+                    }
+                    i += 1
+                }
+                lineStart = nextStart
+            }
+            return matches
+        }
+    }
+
+    @inline(__always)
+    private static func matchesContentLengthPrefix(_ bytes: UnsafeBufferPointer<UInt8>, at offset: Int) -> Bool {
+        // "content-length:" (15 bytes)
+        (bytes[offset] | 0x20) == 0x63 &&
+        (bytes[offset + 1] | 0x20) == 0x6F &&
+        (bytes[offset + 2] | 0x20) == 0x6E &&
+        (bytes[offset + 3] | 0x20) == 0x74 &&
+        (bytes[offset + 4] | 0x20) == 0x65 &&
+        (bytes[offset + 5] | 0x20) == 0x6E &&
+        (bytes[offset + 6] | 0x20) == 0x74 &&
+        bytes[offset + 7] == 0x2D &&
+        (bytes[offset + 8] | 0x20) == 0x6C &&
+        (bytes[offset + 9] | 0x20) == 0x65 &&
+        (bytes[offset + 10] | 0x20) == 0x6E &&
+        (bytes[offset + 11] | 0x20) == 0x67 &&
+        (bytes[offset + 12] | 0x20) == 0x74 &&
+        (bytes[offset + 13] | 0x20) == 0x68 &&
+        bytes[offset + 14] == 0x3A
+    }
+
+    private static func asciiLowercased(_ text: String) -> String {
+        var copy = text
+        var hasUpper = false
+        let isASCII = copy.withUTF8 { bytes -> Bool in
+            for b in bytes {
+                if b >= 0x80 { return false }
+                if b >= 0x41 && b <= 0x5A { hasUpper = true }
+            }
+            return true
+        }
+        if !isASCII { return text.lowercased() }
+        if !hasUpper { return text }
+        return copy.withUTF8 { src in
+            String(unsafeUninitializedCapacity: src.count) { dst in
+                for i in 0..<src.count {
+                    let b = src[i]
+                    dst[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                }
+                return src.count
+            }
+        }
+    }
+
+    static func isChunkedTransferCoding(_ coding: String) -> Bool {
+        var copy = coding
+        return copy.withUTF8 { bytes in
+            var start = 0
+            var end = bytes.count
+            while start < end, bytes[start] == 0x20 || bytes[start] == 0x09 { start += 1 }
+            while end > start, bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09 { end -= 1 }
+            guard start < end else { return false }
+            if bytes[start] >= 0x80 || bytes[end - 1] >= 0x80 {
+                return coding.trimmingCharacters(in: .whitespaces).lowercased() == "chunked"
+            }
+            return end - start == 7 && matchLower(bytes, start, "chunked")
+        }
+    }
+
+    static func isAllowedContentEncoding(_ coding: String) -> Bool {
+        var copy = coding
+        return copy.withUTF8 { bytes in
+            var start = 0
+            var end = bytes.count
+            while start < end, bytes[start] == 0x20 || bytes[start] == 0x09 { start += 1 }
+            while end > start, bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09 { end -= 1 }
+            guard start < end else { return false }
+            if bytes[start] >= 0x80 || bytes[end - 1] >= 0x80 {
+                return ["identity", "gzip", "x-gzip", "deflate", "br"].contains(coding.trimmingCharacters(in: .whitespaces).lowercased())
+            }
+            switch end - start {
+            case 2: return matchLower(bytes, start, "br")
+            case 4: return matchLower(bytes, start, "gzip")
+            case 6: return matchLower(bytes, start, "x-gzip")
+            case 7: return matchLower(bytes, start, "deflate")
+            case 8: return matchLower(bytes, start, "identity")
+            default: return false
+            }
+        }
+    }
+
+    static func parseContentLength(_ value: String) -> Int? {
+        var copy = value
+        return copy.withUTF8 { bytes in
+            var start = 0
+            var end = bytes.count
+            while start < end, bytes[start] == 0x20 || bytes[start] == 0x09 { start += 1 }
+            while end > start, bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09 { end -= 1 }
+            guard start < end else { return nil }
+            if bytes[start] >= 0x80 || bytes[end - 1] >= 0x80 {
+                let text = value.trimmingCharacters(in: .whitespaces)
+                guard !text.isEmpty, text.utf8.count <= 12, text.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+                return Int(text)
+            }
+            let len = end - start
+            guard len <= 12 else { return nil }
+            var parsed = 0
+            for i in start..<end {
+                let b = bytes[i]
+                guard b >= 0x30 && b <= 0x39 else { return nil }
+                parsed = parsed * 10 + Int(b - 0x30)
+            }
+            return parsed
+        }
+    }
+
+    @inline(__always)
+    private static func matchLower(_ bytes: UnsafeBufferPointer<UInt8>, _ offset: Int, _ lower: StaticString) -> Bool {
+        lower.withUTF8Buffer { expected in
+            for i in 0..<expected.count {
+                let raw = bytes[offset + i]
+                let norm = (raw >= 0x41 && raw <= 0x5A) ? (raw | 0x20) : raw
+                if norm != expected[i] { return false }
+            }
+            return true
+        }
     }
 }
