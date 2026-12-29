@@ -30,6 +30,7 @@ struct StoredAnswer {
 pub struct FinishedMemo {
     path: Option<PathBuf>,
     answers: Mutex<Answers>,
+    flush_lock: Mutex<()>,
     pending: AtomicUsize,
     /// The writer lock; its drop unlocks before it closes, so a child the daemon forked
     /// meanwhile keeps no lock and the next pass's memo writes.
@@ -39,7 +40,13 @@ pub struct FinishedMemo {
 impl FinishedMemo {
     /// Starts an in-memory memo for callers that do not own a state dir.
     pub fn memory() -> Self {
-        Self { path: None, answers: Mutex::default(), pending: AtomicUsize::new(0), _writer: None }
+        Self {
+            path: None,
+            answers: Mutex::default(),
+            flush_lock: Mutex::new(()),
+            pending: AtomicUsize::new(0),
+            _writer: None,
+        }
     }
 
     /// Loads valid answers from `path`; corrupt or oversized state is ignored.
@@ -68,6 +75,7 @@ impl FinishedMemo {
         Self {
             path: Some(path),
             answers: Mutex::new(answers),
+            flush_lock: Mutex::new(()),
             pending: AtomicUsize::new(0),
             _writer: writer,
         }
@@ -82,6 +90,7 @@ impl FinishedMemo {
         if self._writer.is_none() {
             return;
         }
+        let _flush_guard = self.flush_lock.lock().unwrap_or_else(|e| e.into_inner());
         #[derive(Serialize)]
         struct StoredAnswerRef<'a> {
             root: &'a Path,

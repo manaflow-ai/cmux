@@ -239,10 +239,10 @@ fn slope_matches_two_vec_reference_and_handles_edges() {
         })
         .collect();
     let now = samples.last().unwrap().at_ms;
-    assert_eq!(
-        slope(&samples, now - WINDOW_MS, now, MIN_SPAN_MS),
-        ref_slope(&samples, now - WINDOW_MS, now, MIN_SPAN_MS)
-    );
+    let start = now.saturating_sub(WINDOW_MS);
+    let expected = ref_slope(&samples, start, now, MIN_SPAN_MS);
+    assert!(expected.is_some());
+    assert_eq!(slope(&samples, start, now, MIN_SPAN_MS), expected);
     assert_eq!(slope(&samples[..2], 0, now, 0), None);
     assert_eq!(slope(&[], 0, now, 0), None);
 }
@@ -268,7 +268,7 @@ fn byte_parsers_and_dedup_lsof_preserve_edge_semantics() {
     );
 
     // Gitlink stage parser extracts only mode 160000 paths.
-    let stage = b"100644 0123456789abcdef0123456789abcdef01234567 0\ta.rs\0160000 0123456789abcdef0123456789abcdef01234567 0\tsub/mod\0";
+    let stage = b"100644 0123456789abcdef0123456789abcdef01234567 0\ta.rs\x00160000 0123456789abcdef0123456789abcdef01234567 0\tsub/mod\0";
     assert_eq!(crate::inventory_facts::parse_gitlink_paths(stage), vec!["sub/mod".to_owned()]);
 
     // Porcelain worktree parser handles detached HEAD, bare, locked, prunable, and branch refs.

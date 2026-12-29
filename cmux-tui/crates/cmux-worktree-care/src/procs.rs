@@ -127,29 +127,26 @@ pub fn owner_runs(pid: u32) -> bool {
 /// Whether `host` names this machine, by its short name (before the
 /// first dot), as `wt` compares hosts.
 pub fn is_this_host(host: &str) -> bool {
-    static SHORT_HOSTNAME: std::sync::OnceLock<Option<Box<str>>> = std::sync::OnceLock::new();
-    let here = SHORT_HOSTNAME
-        .get_or_init(|| hostname().map(|name| name.split('.').next().unwrap_or_default().into()));
-    let target = host.split('.').next().unwrap_or_default();
-    here.as_deref().is_none_or(|h| h.eq_ignore_ascii_case(target))
-}
-
-#[cfg(unix)]
-fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer outlives the call and its length is passed.
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result != 0 {
-        return None;
+    #[cfg(unix)]
+    {
+        let target = host.split('.').next().unwrap_or_default();
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer outlives the call and its length is passed.
+        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        if result != 0 {
+            return true;
+        }
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        let short_end =
+            buffer.get(..end).and_then(|name| name.iter().position(|&b| b == b'.')).unwrap_or(end);
+        let here = buffer.get(..short_end).unwrap_or_default();
+        here.eq_ignore_ascii_case(target.as_bytes())
     }
-    let name = buffer.split(|b| *b == 0).next().unwrap_or_default();
-    Some(String::from_utf8_lossy(name).into_owned())
-}
-
-/// Elsewhere this machine's name is not read: every host is this one.
-#[cfg(not(unix))]
-fn hostname() -> Option<String> {
-    None
+    #[cfg(not(unix))]
+    {
+        let _ = host;
+        true
+    }
 }
 
 /// The first program working in `folder` or below it, other than this one.
