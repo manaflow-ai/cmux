@@ -63,6 +63,7 @@ cmux-tui/crates/acpmux-rpc/Cargo.toml
 cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
+cmux-tui/crates/acpmux-store/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
 cmux-tui/crates/acpmux-tui/docs/**
 cmux-tui/crates/acpmux-tui/src/**
@@ -447,8 +448,6 @@ cmux-tui/crates/cmux-tui-hosts/src/**
 cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
 cmux-tui/crates/cmux-tui-lib/**
-cmux-tui/crates/cmux-tui-link-sync/Cargo.toml
-cmux-tui/crates/cmux-tui-link-sync/src/**
 cmux-tui/crates/cmux-tui-machine-agent-protocol/Cargo.toml
 cmux-tui/crates/cmux-tui-machine-agent-protocol/src/**
 cmux-tui/crates/cmux-tui-machine-protocol/**
