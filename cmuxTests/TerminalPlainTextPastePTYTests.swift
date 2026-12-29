@@ -15,7 +15,7 @@ import Testing
 extension TerminalPlainTextPasteStartupTests {
     enum DictationCase: CaseIterable {
         case value, range, queued, interveningText, differentPaste
-        case keyBeforeWrite, keyAfterWrite, undoBeforeWrite, socketAfterWrite
+        case keyBeforeWrite, keyAfterWrite, undoBeforeWrite, socketAfterWrite, queuedPasteKey
     }
 
     private func dictationRetry(in window: NSWindow) throws -> NSEvent {
@@ -82,7 +82,7 @@ extension TerminalPlainTextPasteStartupTests {
         }
         // Hold the queue until both inputs have arrived. A key that arrived
         // before the write must not cancel it when the queue drains.
-        let bufferedKey = [.keyBeforeWrite, .keyAfterWrite, .undoBeforeWrite].contains(scenario)
+        let bufferedKey = [.keyBeforeWrite, .keyAfterWrite, .undoBeforeWrite, .queuedPasteKey].contains(scenario)
         let physical = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime,
@@ -120,13 +120,18 @@ extension TerminalPlainTextPasteStartupTests {
         if scenario == .socketAfterWrite { try #require(fixture.surface.sendInputResult(" / ") == .sent) }
         if scenario == .range {
             try #require(fixture.view.performKeyEquivalent(with: retry))
+        } else if scenario == .queuedPasteKey {
+            // A binding that the menu cannot claim runs through keyDown.
+            fixture.view.keyDown(with: retry)
         } else {
             try #require(fixture.view.performKeyEquivalentAfterMenuMiss(with: retry))
         }
 
         // The first bracketed paste ends the receipt. A separator before an
         // intentional repeat distinguishes it from the earlier fallback.
-        if scenario == .keyAfterWrite { fixture.view.completeClipboardRead(1, confirmed: false) }
+        if scenario == .keyAfterWrite || scenario == .queuedPasteKey {
+            fixture.view.completeClipboardRead(1, confirmed: false)
+        }
         let expectsRetry = ![.interveningText, .differentPaste, .keyAfterWrite, .socketAfterWrite].contains(scenario)
         if expectsRetry {
             fixture.view.insertText(" / ")
