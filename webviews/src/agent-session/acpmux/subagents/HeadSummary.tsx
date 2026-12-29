@@ -125,16 +125,16 @@ export function HeadSummary({
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden || !pending || !active) return;
       pending = false;
-      const width = box.clientWidth;
-      if (width <= 0) return;
       const hadMeasured = measured !== undefined;
       const m = ensureMeasured();
-      const next = fitWidth(m, width);
-      if (hadMeasured && next === levelRef.current) return;
-      levelRef.current = next;
+      const width = box.clientWidth;
+      const next = width > 0 ? fitWidth(m, width) : undefined;
+      const levelChanged = next !== undefined && next !== levelRef.current;
+      if (hadMeasured && !levelChanged) return;
+      if (levelChanged) levelRef.current = next;
       flushSync(() => {
         if (!hadMeasured) setWidths(m);
-        setLevel(next);
+        if (levelChanged) setLevel(next);
       });
     }, doc);
     return () => {
