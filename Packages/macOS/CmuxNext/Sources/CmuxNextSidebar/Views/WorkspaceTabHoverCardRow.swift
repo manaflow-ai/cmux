@@ -38,8 +38,11 @@ final class WorkspaceTabHoverCardRow: NSView {
             guard isHovered != oldValue else { return }
             paint()
             updateCloseButton()
+            onHoverChange?(isHovered)
         }
     }
+    /// Pointer hover state flipped on this row (used to prewarm the tab before click).
+    var onHoverChange: ((Bool) -> Void)?
     var isKeyboardSelected = false { didSet { paint() } }
     /// Focuses this row's tab: run on the press (u2819), as a pane tab and a sidebar row do, and by VoiceOver's press.
     var onActivate: (() -> Void)?
@@ -276,6 +279,14 @@ final class WorkspaceTabHoverCardRow: NSView {
         unreadDot.alphaValue = closeButton.isHidden ? 1 : 0
     }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { isHovered = false }
+    }
     /// The press focuses the tab at once (Lawrence u2819: "why is mouse-down tab focus unimplemented?");
     /// the pressed fill stays until the release, which acts on nothing.
     override func mouseDown(with event: NSEvent) {

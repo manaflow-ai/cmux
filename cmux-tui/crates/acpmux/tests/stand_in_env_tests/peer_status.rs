@@ -2,12 +2,6 @@
 //! live, so an agent asks instead of guessing from a timeout. B serves
 //! WebSocket, A has B as a peer and a second peer nothing answers on.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/), and its
-// hubs read the machine health file `hub()` writes once (`health_file`).
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().with_env(&[("ACPMUX_MACHINE_HEALTH_FILE", HEALTH_FILE)]);
 const HEALTH_FILE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/peer-status-machine-health.json");
 
 /// The machine health loop's file every hub here reads: written once, before
@@ -115,6 +109,7 @@ fn row<'a>(reply: &'a Value, name: &str) -> &'a Value {
 
 #[tokio::test]
 async fn peer_status_reads_each_peers_health_live_and_names_an_unreachable_one() {
+    let _env = enter().await;
     let b = hub().await;
     let (port, token) = listen(b.clone(), "live").await;
     let a = hub().await;
@@ -213,6 +208,7 @@ async fn peer_status_reads_each_peers_health_live_and_names_an_unreachable_one()
 
 #[tokio::test]
 async fn peer_status_rides_on_the_peer_row_read_after_connect() {
+    let _env = enter().await;
     let b = hub().await;
     let (port, token) = listen(b.clone(), "row").await;
     let a = hub().await;
@@ -256,6 +252,7 @@ async fn peer_status_rides_on_the_peer_row_read_after_connect() {
 /// pane get it; a Web caller or a peer daemon (another person's machine included) never does.
 #[tokio::test]
 async fn place_answers_only_this_machines_own_clients() {
+    let _env = enter().await;
     let a = hub().await;
     let mut local = client(a.clone()).await;
     let v = local.call("_acpmux/place", json!({})).await.unwrap();
@@ -274,6 +271,7 @@ async fn place_answers_only_this_machines_own_clients() {
 /// The move list reads machine resources, like placement: only the local socket can ask it.
 #[tokio::test]
 async fn move_targets_answers_only_on_the_unix_socket() {
+    let _env = enter().await;
     let a = hub().await;
     let mut local = client(a.clone()).await;
     let reply = local.call("_acpmux/move_targets", json!({})).await.unwrap();
@@ -307,6 +305,7 @@ fn rfc3339(secs: u64) -> String {
 /// Web caller gets them for its own machine only, like the resources.
 #[tokio::test]
 async fn the_health_loops_problems_ride_along_and_stay_off_the_web_for_peers() {
+    let _env = enter().await;
     let b = hub().await;
     let (port, token) = listen(b.clone(), "problems").await;
     let a = hub().await;
@@ -344,4 +343,10 @@ async fn the_health_loops_problems_ride_along_and_stay_off_the_web_for_peers() {
     assert_eq!(reply["hosts"][0]["problems"], health["problems"], "{reply}");
     let peer = row(&reply, "b");
     assert!(peer.get("problems").is_none(), "a peer's problems reached the web: {reply}");
+}
+
+async fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock().await;
+    crate::env_guard::set("ACPMUX_MACHINE_HEALTH_FILE", HEALTH_FILE);
+    guard
 }

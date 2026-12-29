@@ -8,14 +8,7 @@
 //! the registry is read from this process's environment.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
-#![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/), and its hub reads the
-// registry the test writes.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().with_env(&[("FLEET_REGISTRY", REGISTRY)]);
 const REGISTRY: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/admission-redirect-registry.json");
 
 use acpmux::config::{Config, StoreMode};
@@ -167,6 +160,8 @@ async fn until_far_has_room(a: &Arc<Hub>) {
 
 #[tokio::test]
 async fn a_create_past_the_cap_starts_on_the_picked_peer_only_when_its_client_asks() {
+    let _env = crate::env_guard::lock().await;
+    crate::env_guard::set("FLEET_REGISTRY", REGISTRY);
     let seen: Seen = Arc::default();
     let port = fake_peer(seen.clone()).await;
     let a = hub();
@@ -257,10 +252,10 @@ async fn a_create_past_the_cap_starts_on_the_picked_peer_only_when_its_client_as
 
     // Off: every create starts here as before.
     // SAFETY: this file's only test, and it reads the variable on this thread's requests.
-    unsafe { std::env::set_var("ACPMUX_PLACE_REDIRECT", "0") };
+    crate::env_guard::set("ACPMUX_PLACE_REDIRECT", "0");
     let off = call(&a, None, method::SESSION_NEW, new("off", true)).await;
     // SAFETY: as above.
-    unsafe { std::env::remove_var("ACPMUX_PLACE_REDIRECT") };
+    crate::env_guard::remove("ACPMUX_PLACE_REDIRECT");
     assert_eq!(placed_on(&off), None, "{off}");
 
     // A filler's room (`filler=true`, idle_feeder's work) is a real start's: it starts here,

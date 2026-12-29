@@ -66,6 +66,7 @@ pub(crate) use meta_parts::to_writer_without_parts;
 mod shared_value;
 mod text_index;
 pub use shared_value::{CompactJson, SharedRows, SharedText, SharedValue};
+use shared_value::{cj_meta, cj_opt};
 
 mod session_records;
 pub(crate) use session_records::ClaudeTokenRecovery;
