@@ -7,6 +7,7 @@
 // state."). Every such mark is held here instead, and lets go past its deadline: the ask is still
 // shown, so it takes an answer again, which is what is true.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long an answered ask waits for its owner to take it away before it takes clicks again.
 export const ANSWER_HOLD_MS = 10_000;
@@ -32,11 +33,47 @@ export function useAnswerHold<T>(
   }, [onRelease]);
   useEffect(() => {
     if (!mark) return;
-    const timer = setTimeout(() => {
+    const startNow = Date.now();
+    const deadline = startNow + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expire = () => {
+      if (done) return;
+      done = true;
+      clearTimer();
       setMark((current) => (current === mark ? undefined : current));
       release.current?.(mark.value);
-    }, ms);
-    return () => clearTimeout(timer);
+    };
+    const arm = (now = Date.now()) => {
+      if (done) return;
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - now;
+      if (remaining <= 0) {
+        expire();
+        return;
+      }
+      clearTimer();
+      timer = setTimeout(expire, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm(startNow);
+    return () => {
+      done = true;
+      clearTimer();
+      stopVisibility();
+    };
   }, [mark, ms]);
   const set = useCallback((next: T | undefined | ((current: T | undefined) => T | undefined)) => {
     setMark((current) => {
@@ -60,21 +97,56 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
   const [held, setHeld] = useState<ReadonlyMap<string, number>>(() => new Map());
   useEffect(() => {
     if (held.size === 0) return;
-    const now = Date.now();
-    const timers = [...held].map(([id, at]) =>
-      setTimeout(
-        () => {
-          setHeld((current) => {
-            if (current.get(id) !== at) return current;
-            const next = new Map(current);
-            next.delete(id);
-            return next;
-          });
-        },
-        Math.max(0, at + ms - now),
-      ),
-    );
-    return () => timers.forEach(clearTimeout);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (disposed) return;
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const now = Date.now();
+      let minDeadline = Infinity;
+      let anyExpired = false;
+      for (const at of held.values()) {
+        const deadline = at + ms;
+        if (deadline <= now) anyExpired = true;
+        else if (deadline < minDeadline) minDeadline = deadline;
+      }
+      if (anyExpired) {
+        clearTimer();
+        setHeld((current) => {
+          let next: Map<string, number> | undefined;
+          for (const [id, at] of current) {
+            if (held.get(id) === at && at + ms <= now) {
+              if (!next) next = new Map(current);
+              next.delete(id);
+            }
+          }
+          return next ?? current;
+        });
+        return;
+      }
+      if (minDeadline === Infinity) return;
+      clearTimer();
+      timer = setTimeout(arm, Math.max(1, minDeadline - now));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      disposed = true;
+      clearTimer();
+      stopVisibility();
+    };
   }, [held, ms]);
   const add = useCallback((id: string) => {
     setHeld((current) => new Map(current).set(id, Date.now()));
