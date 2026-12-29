@@ -4,11 +4,27 @@ import Testing
 
 @MainActor
 struct SidebarFoldAndToggleFastPathTests {
+    private static func makeRow(key: SidebarRowKey, childCount: Int, isCollapsed: Bool) -> SidebarRow {
+        SidebarRow(
+            key: key,
+            y: 0,
+            height: 24,
+            section: .pinned,
+            group: nil,
+            siblingIndex: 0,
+            parentIndex: nil,
+            isLastInGroup: false,
+            isCollapsed: isCollapsed,
+            childCount: childCount,
+            groupColor: nil
+        )
+    }
+
     @Test func doneFoldRowDeduplicatesConfigureAndCachesLayout() {
-        let key = SidebarRowKey.showMore(GroupID("g1"))
+        let key = SidebarRowKey.showMore(.projects)
         let row = SidebarDoneFoldRowView(key: key)
         row.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
-        let model = SidebarRow(key: key, childCount: 5, isCollapsed: true)
+        let model = Self.makeRow(key: key, childCount: 5, isCollapsed: true)
         row.configure(model)
         row.layoutSubtreeIfNeeded()
         let firstKey = row.appliedLayoutKey
@@ -24,7 +40,7 @@ struct SidebarFoldAndToggleFastPathTests {
         #expect(row.appliedLayoutKey == firstKey)
         #expect(!row.needsDisplay)
 
-        let expanded = SidebarRow(key: key, childCount: 5, isCollapsed: false)
+        let expanded = Self.makeRow(key: key, childCount: 5, isCollapsed: false)
         row.configure(expanded)
         #expect(row.needsLayout)
         #expect(row.needsDisplay)
@@ -33,10 +49,10 @@ struct SidebarFoldAndToggleFastPathTests {
     }
 
     @Test func statusHeaderRowDeduplicatesConfigureAndCachesLayout() {
-        let key = SidebarRowKey.status(.running)
+        let key = SidebarRowKey.status(.working)
         let row = StatusHeaderRowView(key: key)
         row.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
-        let model = SidebarRow(key: key, childCount: 2, isCollapsed: false)
+        let model = Self.makeRow(key: key, childCount: 2, isCollapsed: false)
         row.configure(model)
         row.layoutSubtreeIfNeeded()
         let firstKey = row.appliedLayoutKey
@@ -52,7 +68,7 @@ struct SidebarFoldAndToggleFastPathTests {
         #expect(row.appliedLayoutKey == firstKey)
         #expect(!row.needsDisplay)
 
-        let updated = SidebarRow(key: key, childCount: 3, isCollapsed: false)
+        let updated = Self.makeRow(key: key, childCount: 3, isCollapsed: false)
         row.configure(updated)
         #expect(row.needsLayout)
         row.layoutSubtreeIfNeeded()
