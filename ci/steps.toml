@@ -1036,6 +1036,9 @@ alone = true
 # Its ** globs retain the whole-tree route when the table is used by a pull-request caller; the post-merge static
 # check always runs it at the merged tip.
 pr_scope = false
+# reads_diff = false: pure-tree export-settings-linux.sh + gen-strings.mjs check over tracked xcstrings and settings schemas
+# (never reads git diff, HEAD^1, or CI_PATHS_FILE).
+reads_diff = false
 title = "Page strings generate with no missing translation"
 about = "the settings export the pull request's sources make, then every React page's strings table, strict (webviews/scripts/pages/gen-strings.mjs)"
 needs = ["node"]
@@ -5942,6 +5945,9 @@ job = "ios"
 # After the kit, on the same simulator; it has the fleet build the xcframework when the kit did not run.
 alone = true
 timeout = 2700
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit phone reliability matrix tests on iOS simulator
+# (same ios_link_ffi.sh + ios_sim_udid.py + xcodebuild test pattern as ios-kit; never reads git diff, HEAD^1, or CI_PATHS_FILE).
+reads_diff = false
 title = "iOS matrix: phone cells (iOS simulator)"
 about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]

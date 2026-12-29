@@ -1,5 +1,7 @@
 //! `Rgb`: an sRGB color as plain values (port of cmux-next `ThemeRGB`).
 
+use std::fmt::Write as _;
+
 /// An sRGB color, components 0...1 (clamped). `#[repr(C)]` so a C caller can
 /// read token structs directly.
 #[repr(C)]
@@ -14,6 +16,55 @@ pub struct Rgb {
 
 fn clamp(v: f64) -> f64 {
     v.clamp(0.0, 1.0)
+}
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+#[inline]
+pub(crate) fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+        _ => None,
+    }
+}
+
+/// Parses 1..=8 ASCII hex digits into a `u32` via LUT with no allocations.
+#[inline]
+pub(crate) fn parse_hex_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || bytes.len() > 8 {
+        return None;
+    }
+    let mut acc = 0u32;
+    for &b in bytes {
+        let n = hex_nibble(b)?;
+        acc = (acc << 4) | u32::from(n);
+    }
+    Some(acc)
+}
+
+#[inline]
+fn push_hex6_with(out: &mut String, hex: u32, digits: &[u8; 16]) {
+    let mut buf = [b'0'; 6];
+    for (slot, shift) in buf.iter_mut().zip([20u32, 16, 12, 8, 4, 0]) {
+        let idx = ((hex >> shift) & 0x0f) as usize;
+        *slot = digits.get(idx).copied().unwrap_or(b'0');
+    }
+    if let Ok(s) = std::str::from_utf8(&buf) {
+        out.push_str(s);
+    }
+}
+
+#[inline]
+pub(crate) fn push_hex6_lower(out: &mut String, hex: u32) {
+    push_hex6_with(out, hex, HEX_LOWER);
+}
+
+#[inline]
+pub(crate) fn push_hex6_upper(out: &mut String, hex: u32) {
+    push_hex6_with(out, hex, HEX_UPPER);
 }
 
 impl Rgb {
@@ -35,21 +86,32 @@ impl Rgb {
         }
     }
 
+    #[inline]
+    fn channel_u32(v: f64) -> u32 {
+        (v * 255.0).round() as u32
+    }
+
     /// `0xRRGGBB` of the color (alpha dropped), rounded per channel.
     pub fn to_hex(self) -> u32 {
-        let c = |v: f64| (v * 255.0).round() as u32;
-        (c(self.r) << 16) | (c(self.g) << 8) | c(self.b)
+        (Self::channel_u32(self.r) << 16)
+            | (Self::channel_u32(self.g) << 8)
+            | Self::channel_u32(self.b)
     }
 
     /// `0xRRGGBBAA`, rounded per channel (the format `gpui::rgba` takes).
     pub fn to_rgba_u32(self) -> u32 {
-        (self.to_hex() << 8) | (self.a * 255.0).round() as u32
+        (self.to_hex() << 8) | Self::channel_u32(self.a)
     }
 
     /// `#RRGGBB`, with `@alpha` appended when translucent (as Swift prints it).
     pub fn describe(self) -> String {
-        let hex = format!("#{:06X}", self.to_hex());
-        if self.a < 1.0 { format!("{hex}@{:.2}", self.a) } else { hex }
+        let mut out = String::with_capacity(if self.a < 1.0 { 12 } else { 7 });
+        out.push('#');
+        push_hex6_upper(&mut out, self.to_hex());
+        if self.a < 1.0 {
+            let _ = write!(out, "@{:.2}", self.a);
+        }
+        out
     }
 
     /// WCAG 2 relative luminance of the opaque color.

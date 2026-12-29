@@ -22,6 +22,7 @@
 // <body>'s direct children (never its subtree, so the page's own updates never reach it) and, while
 // a surface is open, one on that surface's own attributes. The blur's own cost is seeThroughBlur's.
 import type { RefObject } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { attachSeeThroughBlur, type CoveredCandidates, useSeeThroughBlur } from "./seeThroughBlur";
 
 const COVER = ".ui-popup.ui-glass";
@@ -39,10 +40,15 @@ function portalOf(element: Element): Element | null {
 /** What a body-portalled surface covers: <body>'s other element children, minus other popups. */
 export const underBodyPortal: CoveredCandidates = (surface) => {
   const own = portalOf(surface);
-  return [...surface.ownerDocument.body.children].filter(
-    (child) =>
-      child !== own && child.localName !== "svg" && child.localName !== "script" && !child.querySelector(COVER),
-  );
+  const children = surface.ownerDocument.body.children;
+  const covered: Element[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child !== own && child.localName !== "svg" && child.localName !== "script" && !child.querySelector(COVER)) {
+      covered.push(child);
+    }
+  }
+  return covered;
 };
 
 /** What a popup drawn in place covers: at each level from it up to <body>, the siblings of the
@@ -53,15 +59,19 @@ export const coveredInPlace: CoveredCandidates = (surface) => {
   for (let node: Element | null = surface; node && node !== body; node = node.parentElement) {
     const parent: Element | null = node.parentElement;
     if (!parent) break;
-    for (const child of parent.children)
+    const children = parent.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
       if (
         child !== node &&
         child.localName !== "svg" &&
         child.localName !== "script" &&
         !child.matches(COVER) &&
         !child.querySelector(COVER)
-      )
+      ) {
         covered.push(child);
+      }
+    }
   }
   return covered;
 };
@@ -86,40 +96,117 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
   const body = doc.body;
   if (!view || !body || typeof view.MutationObserver !== "function") return () => undefined;
   const blurs = new Map<HTMLElement, () => void>();
-  const surfaceWatch = new view.MutationObserver(() => sync());
+  let watchingSurfaces = false;
+  let pendingBody = false;
+  let pendingSync = false;
+
+  const page = new Set<Element>();
+  const initialChildren = body.children;
+  for (let i = 0; i < initialChildren.length; i += 1) page.add(initialChildren[i]!);
+
   const sync = () => {
-    const open = new Set<HTMLElement>();
-    for (const child of body.children) {
+    let open: Set<HTMLElement> | undefined;
+    const children = body.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
       if (page.has(child) || child.localName === "svg") continue;
-      for (const surface of child.matches(COVER) ? [child] : child.querySelectorAll(COVER))
-        if (surface instanceof view.HTMLElement) open.add(surface);
+      if (child.matches(COVER)) {
+        if (child instanceof view.HTMLElement) {
+          open ??= new Set();
+          open.add(child);
+        }
+      } else {
+        const matches = child.querySelectorAll(COVER);
+        for (let j = 0; j < matches.length; j += 1) {
+          const surface = matches[j]!;
+          if (surface instanceof view.HTMLElement) {
+            open ??= new Set();
+            open.add(surface);
+          }
+        }
+      }
     }
-    for (const [surface, detach] of blurs)
+    if (!open) {
+      if (blurs.size > 0) {
+        for (const detach of blurs.values()) detach();
+        blurs.clear();
+      }
+      if (watchingSurfaces) {
+        surfaceWatch.disconnect();
+        watchingSurfaces = false;
+      }
+      return;
+    }
+    for (const [surface, detach] of blurs) {
       if (!open.has(surface) || !pageBlursUnder(surface)) {
         detach();
         blurs.delete(surface);
       }
+    }
     surfaceWatch.disconnect();
+    watchingSurfaces = true;
     for (const surface of open) {
       surfaceWatch.observe(surface, { attributes: true, attributeFilter: [DRAWN, ENDING] });
       if (!blurs.has(surface) && pageBlursUnder(surface)) blurs.set(surface, attach(surface, underBodyPortal));
     }
   };
+
+  const rebindPortals = () => {
+    portals.disconnect();
+    const children = body.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
+      if (!page.has(child) && child.localName !== "svg") portals.observe(child, { childList: true, subtree: true });
+    }
+  };
+
+  const onSurfaceOrPortalMutation = () => {
+    if (isPageHidden(doc)) {
+      pendingSync = true;
+      return;
+    }
+    sync();
+  };
+
+  const surfaceWatch = new view.MutationObserver(onSurfaceOrPortalMutation);
   // A portal's content can mount a task after its wrapper, so each wrapper's subtree is watched too.
   // <body>'s children when the layer installs are the page itself (its root); only those added later
   // (Base UI's portal wrappers, which carry no marker) are watched, so the page's own updates never
   // reach an observer here.
-  const page = new Set<Element>(body.children);
-  const portals = new view.MutationObserver(() => sync());
+  const portals = new view.MutationObserver(onSurfaceOrPortalMutation);
   const bodyWatch = new view.MutationObserver(() => {
-    portals.disconnect();
-    for (const child of body.children)
-      if (!page.has(child) && child.localName !== "svg") portals.observe(child, { childList: true, subtree: true });
+    if (isPageHidden(doc)) {
+      pendingBody = true;
+      return;
+    }
+    rebindPortals();
     sync();
   });
   bodyWatch.observe(body, { childList: true });
-  sync();
+
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          if (pendingBody) {
+            pendingBody = false;
+            pendingSync = false;
+            rebindPortals();
+            sync();
+          } else if (pendingSync) {
+            pendingSync = false;
+            sync();
+          }
+        }, doc)
+      : () => {};
+
+  if (isPageHidden(doc)) {
+    pendingBody = true;
+  } else {
+    sync();
+  }
   return () => {
+    stopVisibility();
     bodyWatch.disconnect();
     portals.disconnect();
     surfaceWatch.disconnect();

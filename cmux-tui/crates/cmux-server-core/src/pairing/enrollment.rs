@@ -16,19 +16,50 @@ pub const MAX_FRAME_BYTES: usize = 16 * 1024;
 /// RFC 7638: only these four public members, in lexical order.
 pub fn jwk_thumbprint(jwk: &Value) -> Result<String, String> {
     let coordinate = |key: &str| {
-        let text = jwk[key].as_str().ok_or("pairing.invalid_public_key")?;
-        let bytes = B64.decode(text).map_err(|_| "pairing.invalid_public_key")?;
-        if bytes.len() != 32 || B64.encode(bytes) != text {
+        let text = jwk.get(key).and_then(Value::as_str).ok_or("pairing.invalid_public_key")?;
+        if text.len() != 43 {
+            return Err("pairing.invalid_public_key");
+        }
+        let mut raw = [0u8; 33];
+        let decoded = B64.decode_slice(text, &mut raw).map_err(|_| "pairing.invalid_public_key")?;
+        if decoded != 32 {
+            return Err("pairing.invalid_public_key");
+        }
+        let mut canonical = [0u8; 43];
+        let encoded = B64
+            .encode_slice(raw.get(..32).unwrap_or_default(), &mut canonical)
+            .map_err(|_| "pairing.invalid_public_key")?;
+        if encoded != 43 || canonical.as_slice() != text.as_bytes() {
             return Err("pairing.invalid_public_key");
         }
         Ok(text)
     };
-    if jwk["kty"] != "EC" || jwk["crv"] != "P-256" {
+    if jwk.get("kty").and_then(Value::as_str) != Some("EC")
+        || jwk.get("crv").and_then(Value::as_str) != Some("P-256")
+    {
         return Err("pairing.invalid_public_key".into());
     }
     let (x, y) = (coordinate("x")?, coordinate("y")?);
-    let canonical = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
-    Ok(B64.encode(Sha256::digest(canonical.as_bytes())))
+    // Exact canonical length: 31 + 43 + 7 + 43 + 2 = 126 bytes.
+    let mut canonical = [0u8; 126];
+    let parts: [&[u8]; 5] = [
+        br#"{"crv":"P-256","kty":"EC","x":""#,
+        x.as_bytes(),
+        br#"","y":""#,
+        y.as_bytes(),
+        br#""}"#,
+    ];
+    let mut offset = 0usize;
+    for part in parts {
+        if let Some(dst) = canonical.get_mut(offset..offset + part.len()) {
+            dst.copy_from_slice(part);
+        }
+        offset += part.len();
+    }
+    let digest = Sha256::digest(canonical);
+    let mut encoded = [0u8; 43];
+    let _ = B64.encode_slice(digest, &mut encoded);
+    Ok(std::str::from_utf8(&encoded).unwrap_or_default().to_owned())
 }
 
 pub fn begin_proof(environment: &str, thumbprint: &str, wg_public: &str, issued_at: u64) -> String {
@@ -45,14 +76,11 @@ pub fn begin_request(
     issued_at: u64,
     sign: impl FnOnce(&[u8]) -> Result<String, String>,
 ) -> Result<Value, String> {
-    use base64::engine::general_purpose::STANDARD;
     let thumbprint = jwk_thumbprint(public_jwk)?;
     if environment.is_empty()
         || environment.len() > 32
         || !environment.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        || !STANDARD
-            .decode(wg_public)
-            .is_ok_and(|key| key.len() == 32 && STANDARD.encode(key) == wg_public)
+        || super::native::decode_canonical_key::<32>(wg_public).is_none()
         || !valid_info(&info)
     {
         return Err("pairing.invalid_begin_request".into());
@@ -70,7 +98,10 @@ pub fn begin_request(
 
 fn valid_info(info: &Value) -> bool {
     let bounded = |key: &str, min: usize, max: usize| {
-        info[key].as_str().is_some_and(|s| (min..=max).contains(&s.encode_utf16().count()))
+        info.get(key).and_then(Value::as_str).is_some_and(|s| {
+            let len = if s.is_ascii() { s.len() } else { s.encode_utf16().count() };
+            (min..=max).contains(&len)
+        })
     };
     let capability = |value: &Value| {
         value.as_str().is_some_and(|s| {
@@ -83,8 +114,11 @@ fn valid_info(info: &Value) -> bool {
     bounded("name", 1, 80)
         && bounded("os_version", 0, 80)
         && bounded("cmux_version", 0, 40)
-        && matches!(info["platform"].as_str(), Some("macos" | "ios" | "linux" | "windows" | "web"))
-        && matches!(info["arch"].as_str(), Some("x86_64" | "aarch64"))
+        && matches!(
+            info.get("platform").and_then(Value::as_str),
+            Some("macos" | "ios" | "linux" | "windows" | "web")
+        )
+        && matches!(info.get("arch").and_then(Value::as_str), Some("x86_64" | "aarch64"))
         && info
             .get("capabilities")
             .is_none_or(|v| v.as_array().is_some_and(|a| a.len() <= 8 && a.iter().all(capability)))
@@ -92,8 +126,12 @@ fn valid_info(info: &Value) -> bool {
 
 /// Matches the approving app's four-word derivation from the JWK thumbprint.
 pub fn fingerprint_words(thumbprint: &str) -> Option<[&'static str; 4]> {
-    let bytes = B64.decode(thumbprint).ok()?;
-    (bytes.len() == 32).then(|| super::fingerprint_words(&bytes))
+    if thumbprint.len() != 43 {
+        return None;
+    }
+    let mut bytes = [0u8; 33];
+    let decoded = B64.decode_slice(thumbprint, &mut bytes).ok()?;
+    (decoded == 32).then(|| super::fingerprint_words(bytes.get(..32).unwrap_or_default()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,11 +288,24 @@ impl Begun {
 /// pair-collect.ts: a 16-byte nonce, dot, 32-byte lowercase hex HMAC.
 pub fn valid_collect_secret(secret: &str) -> bool {
     let Some((nonce, mac)) = secret.split_once('.') else { return false };
-    nonce.len() == 22
-        && nonce.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        && B64.decode(nonce).is_ok_and(|v| v.len() == 16 && B64.encode(v) == nonce)
-        && mac.len() == 64
-        && mac.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    if nonce.len() != 22
+        || mac.len() != 64
+        || !mac.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return false;
+    }
+    let mut raw = [0u8; 18];
+    if B64.decode_slice(nonce, &mut raw).ok() != Some(16) {
+        return false;
+    }
+    let Some(bytes) = raw.get(..16) else {
+        return false;
+    };
+    let mut reencoded = [0u8; 24];
+    let Some(dst) = reencoded.get_mut(..22) else {
+        return false;
+    };
+    B64.encode_slice(bytes, dst).ok() == Some(22) && reencoded.get(..22) == Some(nonce.as_bytes())
 }
 
 /// One pushed message; `None` means pending, never a successful enrollment.
