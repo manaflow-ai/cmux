@@ -8,8 +8,18 @@ final class PaletteTokenChipsView: NSView {
     /// Takes out token `index` (a click on its chip).
     var onRemove: ((Int) -> Void)?
 
+    private struct AppliedLayoutKey: Equatable {
+        let bounds: CGRect
+        let spacing: CGFloat
+        let userScale: CGFloat
+        let chipsGeneration: UInt64
+    }
+
     private var titles: [String] = []
     private var chipViews: [PaletteScopeChipView] = []
+    private var chipsGeneration: UInt64 = 0
+    private var appliedLayoutKey: AppliedLayoutKey?
+    var onApplyLayout: (@MainActor () -> Void)?
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -33,6 +43,8 @@ final class PaletteTokenChipsView: NSView {
             addSubview(view)
             return view
         }
+        chipsGeneration &+= 1
+        appliedLayoutKey = nil
         isHidden = chipViews.isEmpty
         needsLayout = true
     }
@@ -45,15 +57,23 @@ final class PaletteTokenChipsView: NSView {
 
     override func layout() {
         super.layout()
+        let spacing = Metrics.space2
+        let key = AppliedLayoutKey(bounds: bounds, spacing: spacing, userScale: Typography.userScale,
+                                   chipsGeneration: chipsGeneration)
+        if appliedLayoutKey == key { return }
+        appliedLayoutKey = key
         // Newest last: place from the right edge leftward, hiding what does not fit.
         var right = bounds.width
         for view in chipViews.reversed() {
             let width = view.fittingWidth
             let height = view.preferredHeight
             let x = right - width
-            view.isHidden = x < 0 && view !== chipViews.last
-            view.frame = NSRect(x: max(0, x), y: (bounds.height - height) / 2, width: min(width, bounds.width), height: height)
-            right = x - Metrics.space2
+            let hidden = x < 0 && view !== chipViews.last
+            if view.isHidden != hidden { view.isHidden = hidden }
+            let targetFrame = NSRect(x: max(0, x), y: (bounds.height - height) / 2, width: min(width, bounds.width), height: height)
+            if view.frame != targetFrame { view.frame = targetFrame }
+            right = x - spacing
         }
+        onApplyLayout?()
     }
 }
