@@ -351,6 +351,10 @@ describe("Wave 81: pre-paint popover anchoring and hidden-tab layout guards", ()
     window.getComputedStyle = wrappedGcs;
     scope.getComputedStyle = wrappedGcs;
 
+    let markRequested!: () => void;
+    const requested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
     try {
       dispatchVisibility(document, true);
       await act(async () => {
@@ -362,18 +366,21 @@ describe("Wave 81: pre-paint popover anchoring and hidden-tab layout guards", ()
               open
               onOpenChange={() => {}}
               onAttached={() => {}}
-              request={async () =>
-                ({
+              request={async () => {
+                markRequested();
+                return {
                   repos: [{ fullName: "manaflow-ai/cmux", source: "installation" }],
-                }) as never
-              }
+                } as never;
+              }}
             />
           </UiProvider>,
         );
       });
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await requested;
+        await settleReact();
       });
+      expect(document.querySelector(".acpmux-cloud-repository-option")).not.toBeNull();
       expect(styleReads).toBe(0);
 
       await act(async () => {
