@@ -7,9 +7,16 @@ public import CmuxNextHomeModel
 /// AppKit (plans/cmux-next/language-layers.md): a panel of Home is native chrome.
 @MainActor
 public final class HomeChatColorsPanel {
+    private struct HostKey: Equatable {
+        let conversation: String
+        let userScale: CGFloat
+    }
+
     private let store: HomeChatColorStore
     private let design: DesignSettings
     private var panel: NSPanel?
+    private var appliedHostKey: HostKey?
+    private(set) var hostBuildCount = 0
     /// The panel, once shown (tests).
     var window: NSPanel? { panel }
 
@@ -29,14 +36,20 @@ public final class HomeChatColorsPanel {
     public func show(conversation: String, name: String, over window: NSWindow?) {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        let host = HomeChatColorsView(
-            store: store, conversation: conversation,
-            // The view calls this in its theme scope (performWithTheme).
-            resolve: { [design] chosen in HomeChatColorsPreview.resolveInScope(chosen, design: design) },
-            onDone: { [weak panel] in panel?.orderOut(nil) })
-        panel.contentView = host
-        panel.title = name.isEmpty ? HomeChatColorsStrings.title : "\(HomeChatColorsStrings.title) — \(name)"
-        panel.setContentSize(host.fittingSize)
+        let key = HostKey(conversation: conversation, userScale: Typography.userScale)
+        if appliedHostKey != key || !(panel.contentView is HomeChatColorsView) {
+            let host = HomeChatColorsView(
+                store: store, conversation: conversation,
+                // The view calls this in its theme scope (performWithTheme).
+                resolve: { [design] chosen in HomeChatColorsPreview.resolveInScope(chosen, design: design) },
+                onDone: { [weak panel] in panel?.orderOut(nil) })
+            panel.contentView = host
+            panel.setContentSize(host.fittingSize)
+            appliedHostKey = key
+            hostBuildCount += 1
+        }
+        let title = name.isEmpty ? HomeChatColorsStrings.title : "\(HomeChatColorsStrings.title) — \(name)"
+        if panel.title != title { panel.title = title }
         if !panel.isVisible, let frame = window?.frame {
             panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
         }

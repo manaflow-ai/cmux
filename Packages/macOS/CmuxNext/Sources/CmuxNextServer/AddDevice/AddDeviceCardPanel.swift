@@ -9,6 +9,10 @@ final class AddDeviceCardPanel: NSPanel {
     let model: AddDeviceModel
     let content: AddDeviceView
     private let glass: OverlaySurfaceView
+    private var appliedPresentFrame: NSRect?
+    private var appliedActualFrame: NSRect?
+    private(set) var presentFrameWriteCount = 0
+    private(set) var fitFrameWriteCount = 0
 
     init(model: AddDeviceModel) {
         self.model = model
@@ -60,14 +64,23 @@ final class AddDeviceCardPanel: NSPanel {
 
     /// Shows the card over `window` and gives it the keys (Add Device is always opened by a person).
     func present(over window: NSWindow?) {
-        animationBehavior = Motion.overlays.animatesMovement ? .utilityWindow : .none
+        let behavior: NSWindow.AnimationBehavior = Motion.overlays.animatesMovement ? .utilityWindow : .none
+        if animationBehavior != behavior { animationBehavior = behavior }
         content.layoutSubtreeIfNeeded()
         let size = content.fittingSize
         let screen = window?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
-        setFrame(Self.placement(size: size, over: window?.frame, in: visible), display: false)
+        applyPresentFrame(Self.placement(size: size, over: window?.frame, in: visible))
         WindowActivation.show(self, .raise)
         focusInitialIfVisible()
+    }
+
+    func applyPresentFrame(_ target: NSRect) {
+        if appliedPresentFrame == target, appliedActualFrame == frame { return }
+        setFrame(target, display: false)
+        appliedPresentFrame = target
+        appliedActualFrame = frame
+        presentFrameWriteCount += 1
     }
 
     /// Horizontally centered on `parent`, its top 56 pt below the parent's top, kept inside `visible`; with no
@@ -106,9 +119,12 @@ final class AddDeviceCardPanel: NSPanel {
     }
 
     /// Grows or shrinks downward, keeping the top edge where the person saw it.
-    private func fit(_ size: NSSize) {
+    func fit(_ size: NSSize) {
         guard size.height > 0, abs(size.height - frame.height) > 0.5 || abs(size.width - frame.width) > 0.5 else { return }
         let top = frame.maxY
         setFrame(NSRect(x: frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height), display: true)
+        appliedPresentFrame = frame
+        appliedActualFrame = frame
+        fitFrameWriteCount += 1
     }
 }

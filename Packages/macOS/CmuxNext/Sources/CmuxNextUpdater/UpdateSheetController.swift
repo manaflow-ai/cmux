@@ -10,10 +10,43 @@ import SwiftUI
 /// after having shown something (Sparkle returned to idle).
 @MainActor
 public final class UpdateSheetController {
+    private enum ProgressLayoutKind: Equatable {
+        case none
+        case indeterminate
+        case fraction
+
+        init(_ progress: UpdateSheetContent.Progress) {
+            switch progress {
+            case .none: self = .none
+            case .indeterminate: self = .indeterminate
+            case .fraction: self = .fraction
+            }
+        }
+    }
+
+    private struct FitKey: Equatable {
+        let symbol: String
+        let title: String
+        let detail: String?
+        let progressKind: ProgressLayoutKind
+        let link: UpdateSheetButton?
+        let buttons: [UpdateSheetButton]
+        let userScale: CGFloat
+        let space2: CGFloat
+        let space4: CGFloat
+        let space5: CGFloat
+        let space6: CGFloat
+        let iconSize: CGFloat
+        let paletteWidth: CGFloat
+    }
+
     private let source: any UpdateSheetSource
     private var panel: UpdateSheetPanel?
     private var hosting: NSHostingView<UpdateSheetView>?
     private var watch: Task<Void, Never>?
+    private var appliedFitKey: FitKey?
+    private var appliedFitSize: NSSize = .zero
+    private(set) var fitMeasurementCount = 0
 
     public init(source: any UpdateSheetSource) {
         self.source = source
@@ -74,6 +107,8 @@ public final class UpdateSheetController {
     public func dismiss() {
         watch?.cancel()
         watch = nil
+        appliedFitKey = nil
+        appliedFitSize = .zero
         guard let panel else { return }
         self.panel = nil
         hosting = nil
@@ -88,11 +123,24 @@ public final class UpdateSheetController {
         dismiss()
     }
 
-    private func fit() {
+    func fit() {
         guard let panel, let hosting else { return }
+        let key = source.content.map {
+            FitKey(symbol: $0.symbol, title: $0.title, detail: $0.detail,
+                   progressKind: ProgressLayoutKind($0.progress), link: $0.link, buttons: $0.buttons,
+                   userScale: Typography.userScale, space2: Metrics.space2, space4: Metrics.space4,
+                   space5: Metrics.space5, space6: Metrics.space6, iconSize: Metrics.iconSize,
+                   paletteWidth: Metrics.paletteWidth)
+        }
+        if let key, appliedFitKey == key, appliedFitSize.width > 0, appliedFitSize.height > 0, panel.frame.size == appliedFitSize {
+            return
+        }
         let size = hosting.fittingSize
-        guard size.width > 0, size.height > 0, size != panel.frame.size else { return }
-        panel.setContentSize(size)
+        fitMeasurementCount += 1
+        guard size.width > 0, size.height > 0 else { return }
+        if size != panel.frame.size { panel.setContentSize(size) }
+        appliedFitKey = key
+        appliedFitSize = panel.frame.size
     }
 
     /// Follows the source: resize on change, close on nil after content.
