@@ -208,7 +208,7 @@ fn check_log_path(logs: &Path) -> Result<()> {
     // The folder reached so far, with no symlink in it.
     let mut at = PathBuf::from("/");
     check_folder_above(&at)?;
-    let mut links = 0;
+    let mut links: usize = 0;
     while let Some(name) = todo.pop() {
         if name == ".." {
             at.pop();
@@ -224,7 +224,7 @@ fn check_log_path(logs: &Path) -> Result<()> {
         };
         check_folder_above(&next)?;
         if meta.is_symlink() {
-            links += 1;
+            links = links.saturating_add(1);
             if links > MAX_LINKS {
                 return Err(Error::rejected(format!(
                     "{} (on the service log's path) goes through more than {MAX_LINKS} symlinks (a loop?). Fix the symlinks, then run the command again",
@@ -498,7 +498,8 @@ fn check_binary(binary: &Path) -> Result<()> {
     let mut staged = binary.as_os_str().to_owned();
     staged.push(".staged");
     check_not_shared(Path::new(&staged), "a cmux build staged beside the session binary")?;
-    let folders = Path::new(cmux_server_core::units::SESSION_BINARY).components().count() - 1;
+    let folders =
+        Path::new(cmux_server_core::units::SESSION_BINARY).components().count().saturating_sub(1);
     for dir in binary.ancestors().skip(1).take(folders) {
         check_not_shared(dir, "a folder of the cmux binary of the session service")?;
     }

@@ -13,6 +13,8 @@ mod common;
 mod acl;
 #[path = "../binary_identity.rs"]
 mod binary_identity;
+#[path = "../cli.rs"]
+mod cli;
 #[path = "../health.rs"]
 mod health;
 #[path = "../keys.rs"]
