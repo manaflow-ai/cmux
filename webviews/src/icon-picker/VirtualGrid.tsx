@@ -14,6 +14,7 @@ export class GridViewport {
   private stopVisibility?: () => void;
   private pendingMeasure = false;
   private pendingScroll = false;
+  private pendingReveal: { layout: GridLayout<unknown>; item: number } | undefined;
   private state = { row: 0, height: 0, top: 0 };
   private lastWidth = -1;
   private observing = false;
@@ -40,6 +41,7 @@ export class GridViewport {
     this.stopVisibility = undefined;
     this.pendingMeasure = false;
     this.pendingScroll = false;
+    this.pendingReveal = undefined;
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
@@ -52,7 +54,13 @@ export class GridViewport {
         this.pendingMeasure = false;
         this.measure();
       }
-      if (this.pendingScroll) {
+      if (this.pendingReveal) {
+        const next = this.pendingReveal;
+        this.pendingReveal = undefined;
+        this.reveal(next.layout, next.item);
+        this.pendingScroll = false;
+        this.onScroll();
+      } else if (this.pendingScroll) {
         this.pendingScroll = false;
         this.onScroll();
       }
@@ -63,6 +71,11 @@ export class GridViewport {
   /** Scrolls so `item` is fully visible (keyboard moves). */
   reveal<T>(layout: GridLayout<T>, item: number) {
     if (!this.element || item < 0) return;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingReveal = { layout: layout as GridLayout<unknown>, item };
+      return;
+    }
+    this.pendingReveal = undefined;
     const top = scrollToReveal(layout, item, this.element.scrollTop, this.element.clientHeight);
     if (top !== null) this.element.scrollTop = top;
   }
@@ -73,6 +86,7 @@ export class GridViewport {
 
   /** Scrolls to offset `top` (a category jump to its section header). */
   scrollTo(top: number) {
+    this.pendingReveal = undefined;
     if (this.element) this.element.scrollTop = top;
     this.onScroll();
   }

@@ -224,7 +224,7 @@ class Host implements GlassHost {
         opacity: round(Math.min(1, Math.max(0, finite(Number.parseFloat(style.opacity), 1)))),
       };
     };
-    const first = read();
+    const first = this.pageHidden() ? undefined : read();
     const level = options.level ?? (element.getAttribute(LEVEL_ATTRIBUTE) as GlassLevel | null) ?? "popover";
     const surface = this.add(
       { level, ...(first ?? { left: 0, top: 0, right: 0, bottom: 0, radius: 0, opacity: 0 }) },
