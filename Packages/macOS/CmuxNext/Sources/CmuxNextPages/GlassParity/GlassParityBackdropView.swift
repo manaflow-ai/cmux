@@ -135,34 +135,34 @@ final class GlassParityBackdropView: NSView {
         gradient?.draw(in: bounds, angle: -60)
         // Diagonal stripes: a rim's lensing bends them, a blur softens them.
         Self.rgb(0xFFFFFF, alpha: 0.28).setFill()
+        let stripes = NSBezierPath()
         let step: CGFloat = 18
         var x = bounds.minX - bounds.height
         while x < bounds.maxX {
-            let stripe = NSBezierPath()
-            stripe.move(to: CGPoint(x: x, y: bounds.minY))
-            stripe.line(to: CGPoint(x: x + 7, y: bounds.minY))
-            stripe.line(to: CGPoint(x: x + 7 + bounds.height, y: bounds.maxY))
-            stripe.line(to: CGPoint(x: x + bounds.height, y: bounds.maxY))
-            stripe.close()
-            stripe.fill()
+            stripes.move(to: CGPoint(x: x, y: bounds.minY))
+            stripes.line(to: CGPoint(x: x + 7, y: bounds.minY))
+            stripes.line(to: CGPoint(x: x + 7 + bounds.height, y: bounds.maxY))
+            stripes.line(to: CGPoint(x: x + bounds.height, y: bounds.maxY))
+            stripes.close()
             x += step
         }
+        stripes.fill()
         // Discs of strong color across every surface's edge (the stage's grid, GlassParityPlayground).
+        let yellow = Self.rgb(0xFFD91A), ink = Self.rgb(0x0D0D1A), white = Self.rgb(0xFFFFFF), green = Self.rgb(0x1AE64C)
         let discs: [(CGFloat, CGFloat, CGFloat, NSColor)] = [
-            (40, 30, 34, Self.rgb(0xFFD91A)),
-            (250, 90, 40, Self.rgb(0x0D0D1A)),
-            (380, 34, 30, Self.rgb(0xFFFFFF)),
-            (566, 96, 36, Self.rgb(0x1AE64C)),
-            (120, 150, 30, Self.rgb(0xFFFFFF)),
-            (300, 200, 44, Self.rgb(0x1AE64C)),
-            (520, 150, 34, Self.rgb(0x0D0D1A)),
-            (60, 300, 36, Self.rgb(0x0D0D1A)),
-            (262, 326, 34, Self.rgb(0xFFD91A)),
-            (450, 270, 40, Self.rgb(0xFFD91A)),
+            (40, 30, 34, yellow), (250, 90, 40, ink), (380, 34, 30, white), (566, 96, 36, green), (120, 150, 30, white),
+            (300, 200, 44, green), (520, 150, 34, ink), (60, 300, 36, ink), (262, 326, 34, yellow), (450, 270, 40, yellow),
         ]
-        for (cx, cy, radius, color) in discs {
-            color.setFill()
-            NSBezierPath(ovalIn: CGRect(x: bounds.minX + cx - radius, y: bounds.minY + cy - radius, width: radius * 2, height: radius * 2)).fill()
+        if let context = NSGraphicsContext.current?.cgContext {
+            for (cx, cy, radius, color) in discs {
+                context.setFillColor(color.cgColor)
+                context.fillEllipse(in: CGRect(x: bounds.minX + cx - radius, y: bounds.minY + cy - radius, width: radius * 2, height: radius * 2))
+            }
+        } else {
+            for (cx, cy, radius, color) in discs {
+                color.setFill()
+                NSBezierPath(ovalIn: CGRect(x: bounds.minX + cx - radius, y: bounds.minY + cy - radius, width: radius * 2, height: radius * 2)).fill()
+            }
         }
     }
 
@@ -179,16 +179,16 @@ final class GlassParityBackdropView: NSView {
                Self.rgb(0x1A4CCC), Self.rgb(0xBF261A)]
         let words = ["$", "cargo", "build", "--release", "Compiling", "cmux-tui", "v0.1.0", "warning:", "unused", "ok", "142",
                      "tests", "passed;", "0", "failed", "finished", "in", "3.21s", "git", "status", "modified:", "glass.css"]
+        let attrsByColor: [[NSAttributedString.Key: Any]] = palette.map { [.font: font, .foregroundColor: $0] }
+        let wordWidths = words.map { ($0 as NSString).size(withAttributes: attrsByColor[0]).width + 7 }
         var index = 0
         var y = bounds.minY + 4
         while y < bounds.maxY {
             var x = bounds.minX + 6
             while x < bounds.maxX - 20 {
-                let word = words[index % words.count]
-                let color = palette[(index / 3) % palette.count]
-                let text = NSAttributedString(string: word, attributes: [.font: font, .foregroundColor: color])
-                text.draw(at: CGPoint(x: x, y: y))
-                x += text.size().width + 7
+                let wordIndex = index % words.count
+                (words[wordIndex] as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrsByColor[(index / 3) % attrsByColor.count])
+                x += wordWidths[wordIndex]
                 index += 1
             }
             y += 15
