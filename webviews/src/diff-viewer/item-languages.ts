@@ -54,17 +54,28 @@ export function diffItemPreloadLanguages(item: DiffItem): string[] {
   return resolveDiffPreloadLanguages(fileName(diff, ""), diff.lang, diff);
 }
 
+const languageSetCache = new WeakMap<readonly string[], Set<string>>();
+
+function languageSetFor(current: readonly string[]): Set<string> {
+  let set = languageSetCache.get(current);
+  if (!set) {
+    set = new Set(current);
+    languageSetCache.set(current, set);
+  }
+  return set;
+}
+
 export function mergeLanguages(current: string[], next: readonly string[]): string[] {
   if (next.length === 0) return current;
+  const existing = languageSetFor(current);
   let result: string[] | undefined;
   let seen: Set<string> | undefined;
   for (let i = 0; i < next.length; i += 1) {
     const language = next[i]!;
     if (language.trim().length === 0) continue;
     if (!seen) {
-      if (current.includes(language)) continue;
-      seen = new Set(current);
-      if (seen.has(language)) continue;
+      if (existing.has(language)) continue;
+      seen = new Set(existing);
       seen.add(language);
       result = current.slice();
       result.push(language);
@@ -73,11 +84,13 @@ export function mergeLanguages(current: string[], next: readonly string[]): stri
       result!.push(language);
     }
   }
+  if (result && seen) languageSetCache.set(result, seen);
   return result ?? current;
 }
 
 export function mergeItemPreloadLanguages(current: string[], items: readonly DiffItem[]): string[] {
   if (items.length === 0) return current;
+  const existing = languageSetFor(current);
   let result: string[] | undefined;
   let seen: Set<string> | undefined;
   for (let i = 0; i < items.length; i += 1) {
@@ -88,9 +101,8 @@ export function mergeItemPreloadLanguages(current: string[], items: readonly Dif
       const language = preloads[j]!;
       if (language.trim().length === 0) continue;
       if (!seen) {
-        if (current.includes(language)) continue;
-        seen = new Set(current);
-        if (seen.has(language)) continue;
+        if (existing.has(language)) continue;
+        seen = new Set(existing);
         seen.add(language);
         result = current.slice();
         result.push(language);
@@ -100,5 +112,6 @@ export function mergeItemPreloadLanguages(current: string[], items: readonly Dif
       }
     }
   }
+  if (result && seen) languageSetCache.set(result, seen);
   return result ?? current;
 }
