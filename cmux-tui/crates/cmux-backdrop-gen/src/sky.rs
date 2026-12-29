@@ -2,7 +2,7 @@
 //! stars and aurora curtains. Positions are in units of the canvas's short side.
 
 use crate::canvas::{Canvas, Rgb, gradient, smoothstep};
-use crate::noise::{Rng, fbm, hash2, value};
+use crate::noise::{Fbm6Seeds, Rng, fbm, fbm3_seeded, hash2, hash2_seed, value};
 
 /// Where the light comes from and how it glows.
 #[derive(Clone, Copy, Debug)]
@@ -40,10 +40,16 @@ pub fn clouds(canvas: &mut Canvas, seed: u64, amount: f32, floor: f32, puffiness
     let (u, h) = (canvas.unit(), canvas.height as f32);
     let (w, height) = (canvas.width, canvas.height);
     let seed = seed ^ 0xC10D;
+    let warp_seed = seed ^ 7;
+    let ws0 = hash2_seed(warp_seed);
+    let ws1 = hash2_seed(warp_seed.wrapping_add(0x632B_E59B));
+    let ws2 = hash2_seed(warp_seed.wrapping_add(2u64.wrapping_mul(0x632B_E59B)));
+    let fbm6 = Fbm6Seeds::new(seed);
     let y1 = ((floor * h).ceil().max(0.0) as usize).min(height);
     if y1 == 0 {
         return;
     }
+    let shade_tint = Rgb::new(0.72, 0.82, 0.95);
     canvas.shade_rows_par(0, 0, w, y1, |yi, x0, row| {
         let y = yi as f32 + 0.5;
         let fade = 1.0 - smoothstep(floor * 0.6, floor, y / h);
@@ -51,24 +57,23 @@ pub fn clouds(canvas: &mut Canvas, seed: u64, amount: f32, floor: f32, puffiness
             return;
         }
         let py = y / u;
+        let py_warp = py * 0.8;
         let py_scaled = py * 2.4 * puffiness;
         let py_lit = (py - 0.02) * 2.4 * puffiness;
+        let amount_fade = amount * fade;
         for (dx_i, pixel) in row.iter_mut().enumerate() {
             let px = ((x0 + dx_i) as f32 + 0.5) / u;
-            let warp = fbm(px * 0.8, py * 0.8, seed ^ 7, 3);
-            let n = fbm(px * 0.9 * puffiness + warp * 1.4, py_scaled + warp, seed, 6);
+            let warp = fbm3_seeded(px * 0.8, py_warp, ws0, ws1, ws2);
+            let cx = px * 0.9 * puffiness + warp * 1.4;
+            let n = fbm6.eval_gt(cx, py_scaled + warp, 0.50);
             let shape = smoothstep(0.50, 0.78, n);
             if shape <= 0.0 {
                 continue;
             }
             // Lit tops, slightly shaded undersides.
-            let lit = smoothstep(
-                0.45,
-                0.85,
-                fbm(px * 0.9 * puffiness + warp * 1.4, py_lit + warp, seed, 6),
-            );
-            let white = Rgb::WHITE.mix(Rgb::new(0.72, 0.82, 0.95), (1.0 - lit) * 0.5);
-            *pixel = pixel.mix(white, shape * amount * fade);
+            let lit = smoothstep(0.45, 0.85, fbm6.eval(cx, py_lit + warp));
+            let white = Rgb::WHITE.mix(shade_tint, (1.0 - lit) * 0.5);
+            *pixel = pixel.mix(white, shape * amount_fade);
         }
     });
 }
@@ -86,7 +91,9 @@ pub fn rays(canvas: &mut Canvas, sun: Sun, seed: u64, amount: f32) {
             let (ax, ay) = (dx / d, dy / d);
             let n = value(ax * 6.0 + 50.0, ay * 6.0 + 50.0, seed ^ 0x4A75);
             let fine = value(ax * 19.0 + 9.0, ay * 19.0 + 9.0, seed ^ 0x77);
-            let ray = (n * 0.75 + fine * 0.25).powf(4.0) * 3.0;
+            let v = n * 0.75 + fine * 0.25;
+            let v2 = v * v;
+            let ray = v2 * v2 * 3.0;
             *pixel =
                 pixel.screen(sun.color, ray * amount * (-d * 1.1).exp() * smoothstep(0.0, 0.12, d));
         }
@@ -113,10 +120,14 @@ pub fn streaks(canvas: &mut Canvas, sun: Sun, rng: &mut Rng, count: usize, amoun
                 let across = px * cy - py * cx;
                 if along > 0.0 {
                     let w = width * (1.0 + along * 1.5);
-                    light += strength
-                        * (-(across / w).powi(2)).exp()
-                        * (-along * 0.9).exp()
-                        * smoothstep(0.0, 0.2, along);
+                    let q = across / w;
+                    let q2 = q * q;
+                    if q2 < 90.0 {
+                        light += strength
+                            * (-q2).exp()
+                            * (-along * 0.9).exp()
+                            * smoothstep(0.0, 0.2, along);
+                    }
                 }
             }
             *pixel = pixel.screen(sun.color, light * amount);
@@ -224,9 +235,13 @@ pub fn ribbon(canvas: &mut Canvas, r: Ribbon) {
                 * (0.18 + 0.32 * smoothstep(1.0, -1.0, d));
             // Bright hairlines along both edges, the top one stronger.
             let edge_w = (1.4 * hair) / col.th;
-            let top = (-((d + 1.0) / edge_w).powi(2)).exp() * 0.9;
-            let bottom = (-((d - 1.0) / edge_w).powi(2)).exp() * 0.45;
-            let glow = (-(ad - 1.0).max(0.0) * 5.0).exp() * 0.06;
+            let t_q = (d + 1.0) / edge_w;
+            let t_q2 = t_q * t_q;
+            let top = if t_q2 < 90.0 { (-t_q2).exp() * 0.9 } else { 0.0 };
+            let b_q = (d - 1.0) / edge_w;
+            let b_q2 = b_q * b_q;
+            let bottom = if b_q2 < 90.0 { (-b_q2).exp() * 0.45 } else { 0.0 };
+            let glow = if ad <= 1.0 { 0.06 } else { (-(ad - 1.0) * 5.0).exp() * 0.06 };
             *pixel = pixel.screen(r.color, (body + top + bottom + glow) * r.alpha * col.fade);
         }
     });
@@ -357,7 +372,9 @@ pub fn aurora(canvas: &mut Canvas, rng: &mut Rng, curtains: usize, colors: [Rgb;
                 let color = low
                     .mix(mid, smoothstep(0.02, 0.14, height))
                     .mix(high, smoothstep(0.12, 0.34, height));
-                let core = (-(dy / 0.008).powi(2)).exp() * 0.3;
+                let cq = dy / 0.008;
+                let cq2 = cq * cq;
+                let core = if cq2 < 90.0 { (-cq2).exp() * 0.3 } else { 0.0 };
                 out = out.plus(
                     color.scale((fall * col.rays + core) * col.presence * col.strength * amount),
                 );

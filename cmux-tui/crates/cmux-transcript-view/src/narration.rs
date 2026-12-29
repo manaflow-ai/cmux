@@ -1,47 +1,4 @@
 use std::borrow::Cow;
-use std::sync::LazyLock;
-
-use regex::Regex;
-
-/// The narration patterns, compiled once. A pattern that fails to compile leaves this `None`, and
-/// every reply then draws as a normal answer instead of crashing the viewport.
-struct Narration {
-    all_pending: Regex,
-    action: Regex,
-    clause: Regex,
-    ed_adjective_after: Regex,
-    finding_verbs: Regex,
-    eed: Regex,
-}
-
-static NARRATION: LazyLock<Option<Narration>> = LazyLock::new(|| {
-    Some(Narration {
-        all_pending: Regex::new(
-            r"(?i)^(?:both|the|all) [^,;:|]+\b(?:still running|still pending|are running|are pending)$",
-        )
-        .ok()?,
-        action: Regex::new(
-            r"(?i)^(?:(?:let me|i['’]ll|i will) (?:check|read|look|inspect|search|run|test|review|verify|wait)|(?:i['’]m |i am )?(?:checking|reading|looking|inspecting|searching|running|testing|reviewing|verifying|waiting))\b",
-        )
-        .ok()?,
-        clause: Regex::new(
-            r"(?i)[,;:|]|\b(?:am|is|are|was|were|has|have|had|can|could|should|would|will|because|but|however|therefore|means?|shows?|reveals?|than)\b",
-        )
-        .ok()?,
-        ed_adjective_after: Regex::new(
-            r"(?i)^(?:the|a|an|its|this|that|these|those|each|every|all|any|my|your|our|their|some|both|for|of|in|on|from|with|to|at|by|and|or|newly|recently)$",
-        )
-        .ok()?,
-        finding_verbs: Regex::new(
-            r"(?i)^(?:found|took|made|gave|got|came|went|ran|saw|left|broke|said|told|kept|held|brought|knew|lost|won|beat|fell|grew|stood|meant|cost|finds|takes|makes|gives|gets|works|fails|passes|helps|saves|costs|beats|wins|needs|breaks|returns|stays|matches|fixes|causes|leads|keeps|hides|drops|skips|hangs|crashes|seems|looks|turns|proves|confirms)$",
-        )
-        .ok()?,
-        eed: Regex::new(
-            r"(?i)(?:eed|need)$",
-        )
-        .ok()?,
-    })
-});
 
 /// Whether a reply is only short progress narration ("Let me check the logs."), which draws quiet.
 /// The port of webviews turns.ts `isWorkNarration` (Leo, 2026-11-13: unknown prose can be a brief
@@ -151,6 +108,12 @@ fn normalize_ellipsis_ascii(text: &str) -> Cow<'_, str> {
 }
 
 fn is_work_narration_unicode(text: &str) -> bool {
+    // Every valid narration sentence starts with one of the 10 ASCII action/pending leading letters
+    // (or leading punctuation like '.', '!', '?', '…').
+    let first = text.as_bytes().first().copied().unwrap_or(0);
+    if first < 0x80 && !matches!(first, b'.' | b'!' | b'?') && !could_start_narration_ascii(first) {
+        return false;
+    }
     let normalized = normalize_ellipsis_unicode(text);
     let mut sentences = [""; 2];
     let mut count = 0usize;
@@ -200,24 +163,40 @@ fn is_work_narration_unicode(text: &str) -> bool {
         if note.is_ascii() {
             is_narration_sentence_ascii(note)
         } else {
-            let Some(p) = NARRATION.as_ref() else {
-                return false;
-            };
-            if p.all_pending.is_match(note) {
-                return true;
-            }
-            let Some(action) = p.action.find(note) else {
-                return false;
-            };
-            let rest = note.get(action.end()..).unwrap_or("");
-            !p.clause.is_match(rest) && !has_finite_verb_unicode(p, rest)
+            is_narration_sentence_unicode(note)
         }
     })
 }
 
 fn normalize_ellipsis_unicode(text: &str) -> Cow<'_, str> {
-    if !text.contains("...") && !text.contains('\u{2026}') {
-        return Cow::Borrowed(text);
+    // Fast path: if the only ellipsis is a trailing `…`, strip it without allocating because a
+    // sentence-ending `.` at EOF is trimmed anyway.
+    let stripped = text.trim_end_matches('\u{2026}');
+    let bytes = stripped.as_bytes();
+    let mut has_ellipsis = false;
+    let mut dots = 0usize;
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'.' {
+            dots = dots.saturating_add(1);
+            if dots >= 3 {
+                has_ellipsis = true;
+                break;
+            }
+            i = i.saturating_add(1);
+        } else if b == 0xE2
+            && bytes.get(i.saturating_add(1)) == Some(&0x80)
+            && bytes.get(i.saturating_add(2)) == Some(&0xA6)
+        {
+            has_ellipsis = true;
+            break;
+        } else {
+            dots = 0;
+            i = i.saturating_add(1);
+        }
+    }
+    if !has_ellipsis {
+        return Cow::Borrowed(stripped);
     }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -225,15 +204,15 @@ fn normalize_ellipsis_unicode(text: &str) -> Cow<'_, str> {
         if c == '\u{2026}' {
             out.push('.');
         } else if c == '.' {
-            let mut dots = 1usize;
+            let mut run = 1usize;
             while chars.peek() == Some(&'.') {
                 chars.next();
-                dots += 1;
+                run = run.saturating_add(1);
             }
-            if dots >= 3 {
+            if run >= 3 {
                 out.push('.');
             } else {
-                for _ in 0..dots {
+                for _ in 0..run {
                     out.push('.');
                 }
             }
@@ -599,17 +578,242 @@ fn is_ed_word_ascii(word: &str) -> bool {
             .is_some_and(|stem| stem.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
-fn has_finite_verb_unicode(p: &Narration, rest: &str) -> bool {
-    let words: Vec<String> = rest
-        .split_whitespace()
-        .map(|word| {
-            word.chars().filter(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-')).collect()
-        })
-        .collect();
-    words.iter().zip(words.iter().skip(1)).any(|(before, word)| {
-        p.finding_verbs.is_match(word)
-            || (is_ed_word(word) && !p.eed.is_match(word) && !p.ed_adjective_after.is_match(before))
-    })
+#[inline]
+fn is_unicode_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn is_narration_sentence_unicode(note: &str) -> bool {
+    if is_all_pending_unicode(note) {
+        return true;
+    }
+    let Some(action_end) = match_action_unicode(note) else {
+        return false;
+    };
+    let rest = note.get(action_end..).unwrap_or("");
+    !has_clause_unicode(rest) && !has_finite_verb_unicode(rest)
+}
+
+fn is_all_pending_unicode(note: &str) -> bool {
+    let prefix_len = if starts_with_ignore_ascii_case(note, "both ") {
+        5
+    } else if starts_with_ignore_ascii_case(note, "the ")
+        || starts_with_ignore_ascii_case(note, "all ")
+    {
+        4
+    } else {
+        return false;
+    };
+    let suffix_len = if ends_with_ignore_ascii_case(note, "still running")
+        || ends_with_ignore_ascii_case(note, "still pending")
+    {
+        13
+    } else if ends_with_ignore_ascii_case(note, "are running")
+        || ends_with_ignore_ascii_case(note, "are pending")
+    {
+        11
+    } else {
+        return false;
+    };
+    let Some(mid_end) = note.len().checked_sub(suffix_len) else {
+        return false;
+    };
+    if mid_end <= prefix_len {
+        return false;
+    }
+    let Some(mid) = note.get(prefix_len..mid_end) else {
+        return false;
+    };
+    if mid.bytes().any(|b| matches!(b, b',' | b';' | b':' | b'|')) {
+        return false;
+    }
+    mid.chars().next_back().is_some_and(|c| !is_unicode_word(c))
+}
+
+fn match_action_unicode(note: &str) -> Option<usize> {
+    const BASE_VERBS: [&str; 10] =
+        ["check", "read", "look", "inspect", "search", "run", "test", "review", "verify", "wait"];
+    const ING_VERBS: [&str; 10] = [
+        "checking",
+        "reading",
+        "looking",
+        "inspecting",
+        "searching",
+        "running",
+        "testing",
+        "reviewing",
+        "verifying",
+        "waiting",
+    ];
+    let first = note.as_bytes().first()?.to_ascii_lowercase();
+    let (prefix_len, verbs): (usize, &[&str; 10]) = match first {
+        b'l' => {
+            if starts_with_ignore_ascii_case(note, "let me ") {
+                (7, &BASE_VERBS)
+            } else {
+                (0, &ING_VERBS)
+            }
+        }
+        b'i' => {
+            if starts_with_ignore_ascii_case(note, "i'll ") {
+                (5, &BASE_VERBS)
+            } else if starts_with_ignore_ascii_case(note, "i\u{2019}ll ")
+                || starts_with_ignore_ascii_case(note, "i will ")
+            {
+                (7, &BASE_VERBS)
+            } else if starts_with_ignore_ascii_case(note, "i'm ") {
+                (4, &ING_VERBS)
+            } else if starts_with_ignore_ascii_case(note, "i\u{2019}m ") {
+                (6, &ING_VERBS)
+            } else if starts_with_ignore_ascii_case(note, "i am ") {
+                (5, &ING_VERBS)
+            } else {
+                (0, &ING_VERBS)
+            }
+        }
+        b'c' | b'r' | b's' | b't' | b'v' | b'w' => (0, &ING_VERBS),
+        _ => return None,
+    };
+    let tail = note.get(prefix_len..)?;
+    for &verb in verbs {
+        if starts_with_ignore_ascii_case(tail, verb) {
+            let end = prefix_len.saturating_add(verb.len());
+            let after = note.get(end..).unwrap_or("");
+            if after.chars().next().is_none_or(|c| !is_unicode_word(c)) {
+                return Some(end);
+            }
+        }
+    }
+    None
+}
+
+fn has_clause_unicode(rest: &str) -> bool {
+    let mut word_start: Option<usize> = None;
+    for (idx, c) in rest.char_indices() {
+        if matches!(c, ',' | ';' | ':' | '|') {
+            return true;
+        }
+        if is_unicode_word(c) {
+            if word_start.is_none() {
+                word_start = Some(idx);
+            }
+        } else if let Some(start) = word_start.take()
+            && let Some(word) = rest.get(start..idx)
+            && word.is_ascii()
+            && is_clause_word(word)
+        {
+            return true;
+        }
+    }
+    if let Some(start) = word_start
+        && let Some(word) = rest.get(start..)
+        && word.is_ascii()
+        && is_clause_word(word)
+    {
+        return true;
+    }
+    false
+}
+
+enum CleanWord<'a> {
+    Borrowed(&'a str),
+    Stack([u8; 48], usize),
+    Heap(String),
+}
+
+impl CleanWord<'_> {
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Stack(buf, len) => {
+                buf.get(..*len).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("")
+            }
+            Self::Heap(s) => s.as_str(),
+        }
+    }
+}
+
+fn clean_unicode_word(raw: &str) -> CleanWord<'_> {
+    if raw.is_ascii() {
+        if raw.bytes().all(|b| b.is_ascii_alphabetic() || matches!(b, b'\'' | b'-')) {
+            return CleanWord::Borrowed(raw);
+        }
+        if raw.len() <= 48 {
+            let mut buf = [0u8; 48];
+            let mut len = 0usize;
+            for &b in raw.as_bytes() {
+                if (b.is_ascii_alphabetic() || matches!(b, b'\'' | b'-'))
+                    && let Some(slot) = buf.get_mut(len)
+                {
+                    *slot = b;
+                    len = len.saturating_add(1);
+                }
+            }
+            return CleanWord::Stack(buf, len);
+        }
+        let mut s = String::with_capacity(raw.len());
+        for &b in raw.as_bytes() {
+            if b.is_ascii_alphabetic() || matches!(b, b'\'' | b'-') {
+                s.push(char::from(b));
+            }
+        }
+        return CleanWord::Heap(s);
+    }
+    if raw.chars().all(|c| c.is_alphabetic() || matches!(c, '\'' | '\u{2019}' | '-')) {
+        return CleanWord::Borrowed(raw);
+    }
+    let mut buf = [0u8; 48];
+    let mut len = 0usize;
+    let mut heap: Option<String> = None;
+    let mut enc = [0u8; 4];
+    for c in raw.chars() {
+        if c.is_alphabetic() || matches!(c, '\'' | '\u{2019}' | '-') {
+            if let Some(s) = heap.as_mut() {
+                s.push(c);
+            } else {
+                let encoded = c.encode_utf8(&mut enc).as_bytes();
+                let next_len = len.saturating_add(encoded.len());
+                if next_len <= 48
+                    && let Some(dst) = buf.get_mut(len..next_len)
+                {
+                    dst.copy_from_slice(encoded);
+                    len = next_len;
+                } else {
+                    let mut s = String::with_capacity(raw.len());
+                    if let Some(head) = buf.get(..len).and_then(|b| std::str::from_utf8(b).ok()) {
+                        s.push_str(head);
+                    }
+                    s.push(c);
+                    heap = Some(s);
+                }
+            }
+        }
+    }
+    match heap {
+        Some(s) => CleanWord::Heap(s),
+        None => CleanWord::Stack(buf, len),
+    }
+}
+
+fn has_finite_verb_unicode(rest: &str) -> bool {
+    let mut prev: Option<CleanWord<'_>> = None;
+    for raw in rest.split_whitespace() {
+        let curr = clean_unicode_word(raw);
+        if let Some(before_word) = prev.as_ref() {
+            let word = curr.as_str();
+            let before = before_word.as_str();
+            if (word.is_ascii() && is_finding_verb(word))
+                || (is_ed_word(word)
+                    && !ends_with_ignore_ascii_case(word, "eed")
+                    && !(before.is_ascii() && is_ed_adjective_after(before)))
+            {
+                return true;
+            }
+        }
+        prev = Some(curr);
+    }
+    false
 }
 
 /// A word of two or more letters and then "ed" (turns.ts `/^[\p{L}]{2,}ed$/u`).
