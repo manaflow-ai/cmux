@@ -1114,6 +1114,51 @@ run_suite() {
   if { [ "$outcome_status" -eq 1 ] || [ "$outcome_status" -eq 2 ]; } && [ -s "${CMUX_CI_SUITE_FAILURE_FILE:-/dev/null}" ]; then
     exit "$outcome_status"
   fi
+  local suite_prism_state="" suite_prism_hits="" prism_hit_count=0 prism_hit_rows=() prism_passed_filters=()
+  if [ -f scripts/ci/reuse_package_results.py ] && [ "${#suite_filters[@]}" -gt 0 ]; then
+    suite_prism_state="$(mktemp -t swift-suite-prism-state.XXXXXX)"
+    suite_prism_hits="$(mktemp -t swift-suite-prism-hits.XXXXXX)"
+    local prism_filter_args=() pf
+    for pf in "${suite_filters[@]}"; do
+      prism_filter_args+=(--filter "$pf")
+    done
+    python3 scripts/ci/run_with_timeout.py --timeout-seconds 15 -- \
+      python3 -I scripts/ci/reuse_package_results.py --suite-check \
+      --repo . --package "$suite_package" \
+      --state "$suite_prism_state" --hits-out "$suite_prism_hits" \
+      --suite-config "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-}" \
+      --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      "${prism_filter_args[@]}" || : > "$suite_prism_hits"
+    if [ -s "$suite_prism_hits" ]; then
+      local prism_remaining=()
+      for pf in "${suite_filters[@]}"; do
+        if grep -qxF -- "$pf" "$suite_prism_hits"; then
+          prism_hit_count=$((prism_hit_count + 1))
+          prism_hit_rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$pf")" "passed (prismd)" 0)")
+        else
+          prism_remaining+=("$pf")
+        fi
+      done
+      if [ "${#prism_remaining[@]}" -eq 0 ] && [ "$prism_hit_count" -gt 0 ]; then
+        local cached_rows=("${prism_hit_rows[@]}" ${absent_rows[@]+"${absent_rows[@]}"})
+        local cached_table
+        cached_table="$(printf '%-48s %-24s %7s\n' suite result time; printf '%s\n' "${cached_rows[@]}")"
+        printf 'Swift suite results (%s):\n%s\n' "$suite_package" "$cached_table"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '### Swift suites (%s)\n\n```\n%s\n```\n' "$suite_package" "$cached_table" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "All $prism_hit_count suites passed ($prism_hit_count cached via prismd)."
+        record_suite_outcome passed 0
+        rm -f "$suite_prism_state" "$suite_prism_hits"
+        return 0
+      fi
+      if [ "$prism_hit_count" -gt 0 ]; then
+        suite_filters=("${prism_remaining[@]}")
+      fi
+    fi
+  fi
   # On Linux, CmuxNext builds only its Linux shape (CMUX_SWIFTPM_TARGET_LINUX: targets that read
   # neither the web bundles nor cmux-tui's daemon), and the swift container has no curl to fetch bun.
   # Overlap ensure_web_bundles (needed before swift build) with fleet-test-products / swiftpm prefetch,
@@ -1501,7 +1546,8 @@ run_suite() {
       exit "$catalogs_rc"
     fi
   fi
-  local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites=0 not_run_why="" rows=()
+  local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites="$prism_hit_count" not_run_why=""
+  local rows=(${prism_hit_rows[@]+"${prism_hit_rows[@]}"})
   local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
   local suite_package_abs=""
   [ "$targeted_build" != 1 ] && [ "$linux_direct_xctest" != 1 ] || suite_package_abs="$(cd "$suite_package" && pwd -P)"
@@ -1609,6 +1655,7 @@ run_suite() {
       result="passed, $skipped skipped"
     elif [ "$status" -eq 0 ]; then
       result=passed
+      prism_passed_filters+=("$filter")
     elif [ "$skipped" -gt 0 ] && [ "${CMUX_TEST_REQUIRE_GUI:-}" = 1 ]; then
       failed=$((failed + 1))
       [ "$first_failure_status" -ne 0 ] || first_failure_status="$status"
@@ -1631,30 +1678,38 @@ run_suite() {
     [ "$ran" -eq 0 ] || ran_suites=$((ran_suites + 1))
     rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$filter")" "$result" "$((SECONDS - started))")")
   done
+  if [ "${#prism_passed_filters[@]}" -gt 0 ] && [ -n "$suite_prism_state" ] && [ -s "$suite_prism_state" ] && [ -f scripts/ci/reuse_package_results.py ]; then
+    python3 -I scripts/ci/reuse_package_results.py --suite-record --repo . --state "$suite_prism_state" "${prism_passed_filters[@]}" >/dev/null 2>&1 || true
+  fi
+  rm -f ${suite_prism_state:+"$suite_prism_state"} ${suite_prism_hits:+"$suite_prism_hits"}
   rows+=(${absent_rows[@]+"${absent_rows[@]}"})
-  local table
+  local table total_suites=$((${#suite_filters[@]} + prism_hit_count))
   table="$(printf '%-48s %-24s %7s\n' suite result time; printf '%s\n' "${rows[@]}")"
   printf 'Swift suite results (%s):\n%s\n' "$suite_package" "$table"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '### Swift suites (%s)\n\n```\n%s\n```\n' "$suite_package" "$table" >> "$GITHUB_STEP_SUMMARY"
   fi
   if [ "$failed" -ne 0 ]; then
-    echo "$failed of ${#suite_filters[@]} suites failed or gave no result."
+    echo "$failed of $total_suites suites failed or gave no result."
     exit "$first_failure_status"
   fi
   if [ "$ran_suites" -eq 0 ]; then
     not_run_why="its own traits skipped every test (the reasons are above)"
-    [ "$display_only" -ne "${#suite_filters[@]}" ] || not_run_why="needs a display; run it with cmux-ci run --display"
-    echo "::error title=No suite ran::0 of ${#suite_filters[@]} suites ran: $not_run_why (required tests did not run: no result, exit 77)"
-    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '0 of %s suites ran: %s\n' "${#suite_filters[@]}" "$not_run_why" >> "$GITHUB_STEP_SUMMARY"
+    [ "$display_only" -ne "$total_suites" ] || not_run_why="needs a display; run it with cmux-ci run --display"
+    echo "::error title=No suite ran::0 of $total_suites suites ran: $not_run_why (required tests did not run: no result, exit 77)"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '0 of %s suites ran: %s\n' "$total_suites" "$not_run_why" >> "$GITHUB_STEP_SUMMARY"
     exit 77
   fi
-  if [ "$ran_suites" -lt "$((${#suite_filters[@]} - display_only))" ]; then
-    echo "$ran_suites of ${#suite_filters[@]} suites passed; $((${#suite_filters[@]} - ran_suites)) skipped (their own traits, not gating)."
+  if [ "$ran_suites" -lt "$((total_suites - display_only))" ]; then
+    echo "$ran_suites of $total_suites suites passed; $((total_suites - ran_suites)) skipped (their own traits, not gating)."
   elif [ "$display_only" -gt 0 ]; then
-    echo "$((${#suite_filters[@]} - display_only)) of ${#suite_filters[@]} suites passed; $display_only skipped (needs a display, not gating)."
+    echo "$((total_suites - display_only)) of $total_suites suites passed; $display_only skipped (needs a display, not gating)."
   else
-    echo "All ${#suite_filters[@]} suites passed."
+    if [ "$prism_hit_count" -gt 0 ]; then
+      echo "All $total_suites suites passed ($prism_hit_count cached via prismd)."
+    else
+      echo "All $total_suites suites passed."
+    fi
     record_suite_outcome passed 0
   fi
 }

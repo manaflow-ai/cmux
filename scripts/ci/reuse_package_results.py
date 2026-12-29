@@ -21,6 +21,7 @@ import hashlib
 import http.client
 import io
 import json
+import platform
 import socket
 import stat
 import subprocess
@@ -46,12 +47,22 @@ LOOKUP_TIMEOUT_SECONDS = 45
 _PRISM_PKG_AC_SCOPE = "ci-swift-package"
 _PRISM_PKG_AC_SCHEMA = "cmux-swift-package-pass/v1"
 _PRISM_PKG_AC_TTL_S = 604800
+_PRISM_SUITE_AC_SCOPE = "ci-swift-suite"
+_PRISM_SUITE_AC_SCHEMA = "cmux-swift-suite-pass/v1"
+_PRISM_SUITE_AC_TTL_S = 604800
 _PRISM_CONNECT_TIMEOUT_S = 0.5
 _PRISM_IO_TIMEOUT_S = 2.0
 _PRISM_HAS_BATCH_SIZE = 256
 _PRISM_MAX_BODY_BYTES = 8192
 _PRISM_DEFAULT_SOCKET = "/run/cmux-prismd/prismd.sock"
 _PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
+_PRISM_WEBVIEWS_PACKAGES = frozenset({
+    "Packages/macOS/CmuxNext",
+    "Packages/macOS/CmuxNativeSidebarGallery",
+})
+_PRISM_CMUX_TUI_PACKAGES = frozenset({
+    "Packages/macOS/CmuxNext",
+})
 
 Passes = set[tuple[str, str]]
 
@@ -269,11 +280,11 @@ def _prism_package_digest(package: str, input_key: str, *, overlay_digest: str =
     return hashlib.sha256(payload).hexdigest()
 
 
-def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
+def _prism_ac_has(sock_path: str, digests: list[str], *, scope: str = _PRISM_PKG_AC_SCOPE) -> set[str]:
     if not sock_path or not digests:
         return set()
     present: set[str] = set()
-    prefix = f"{_PRISM_PKG_AC_SCOPE}/"
+    prefix = f"{scope}/"
     unique = list(dict.fromkeys(digests))
     for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
         chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
@@ -454,6 +465,324 @@ def prism_record_passes(
     return written
 
 
+def _prism_suite_disabled(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return True
+    if (e.get("CMUX_SUITE_NO_PRISM_CACHE") or "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if (e.get("CMUX_SWIFT_RETRY_FAILED") or "").strip() == "1":
+        return True
+    if (e.get("FULL_SUITE") or "").strip().lower() == "true":
+        return True
+    # Live GUI/display evidence steps must always execute on-screen.
+    if (e.get("CMUX_TEST_REQUIRE_GUI") or "").strip() == "1":
+        return True
+    if (e.get("CMUX_CI_DISPLAY_ROUTED") or "").strip() == "1":
+        return True
+    # Caller injected an external cmux-tui binary outside git HEAD.
+    if (e.get("CMUX_NEXT_TUI_TREE_PATH") or "").strip():
+        return True
+    return False
+
+
+def _suite_package_name(package_dir: str) -> str | None:
+    norm = package_dir.strip().strip("/")
+    parts = norm.split("/")
+    if len(parts) != 3 or parts[0] != "Packages" or any(not p or p in (".", "..") for p in parts):
+        return None
+    return parts[2]
+
+
+def _suite_git_rev_parse(repo: Path, rev: str) -> str | None:
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", rev],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = proc.stdout.strip()
+    return out if (proc.returncode == 0 and out) else None
+
+
+def _suite_toolchain_identity(env: Mapping[str, str] | None = None) -> list[str] | None:
+    e = os.environ if env is None else env
+    sys_name = platform.system()
+    cmds: list[list[str]] = [["swift", "--version"]]
+    if sys_name == "Darwin":
+        cmds.extend((
+            ["xcodebuild", "-version"],
+            ["xcrun", "--show-sdk-build-version"],
+            ["sw_vers", "-productVersion"],
+        ))
+    parts: list[str] = [sys_name, platform.machine()]
+    if sys_name != "Darwin":
+        parts.append(platform.release())
+    for cmd in cmds:
+        try:
+            proc = run_bounded(cmd, env=dict(e), capture_output=True, text=True, timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        val = proc.stdout.strip()
+        if proc.returncode != 0 or not val:
+            return None
+        parts.append(val)
+    return parts
+
+
+def _prism_suite_digest(
+    package_dir: str,
+    package_key: str,
+    flt: str,
+    *,
+    overlay_digest: str,
+    extra_trees: Mapping[str, str],
+    toolchain: list[str],
+    config: Mapping[str, str],
+) -> str:
+    doc = {
+        "schema": _PRISM_SUITE_AC_SCHEMA,
+        "package_dir": package_dir,
+        "package_key": package_key,
+        "filter": flt,
+        "overlay_digest": overlay_digest,
+        "extra_trees": dict(sorted(extra_trees.items())),
+        "toolchain": toolchain,
+        "config": dict(sorted(config.items())),
+    }
+    payload = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _prism_suite_ac_get(
+    sock_path: str,
+    digest_hex: str,
+    expected_package_dir: str,
+    expected_filter: str,
+    expected_overlay_digest: str,
+) -> bool:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_SUITE_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 4096)
+        if resp.status != 200:
+            return False
+        data = json.loads(raw.decode("utf-8"))
+        return (
+            isinstance(data, dict)
+            and data.get("schema") == _PRISM_SUITE_AC_SCHEMA
+            and data.get("ok") is True
+            and data.get("package_dir") == expected_package_dir
+            and data.get("filter") == expected_filter
+            and (data.get("overlay_digest") or "") == expected_overlay_digest
+        )
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_suite_ac_put(
+    sock_path: str,
+    digest_hex: str,
+    package_dir: str,
+    flt: str,
+    overlay_digest: str,
+) -> bool:
+    doc = {
+        "schema": _PRISM_SUITE_AC_SCHEMA,
+        "ok": True,
+        "package_dir": package_dir,
+        "filter": flt,
+        "overlay_digest": overlay_digest,
+    }
+    body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_SUITE_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_SUITE_AC_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def prism_suite_check(
+    repo: Path,
+    package_dir: str,
+    filters: list[str],
+    state_file: Path,
+    *,
+    suite_config: str = "debug",
+    suite_debug_info: str = "",
+    suite_index_store: str = "",
+    suite_sanitize: str = "",
+    no_prism_cache: bool = False,
+    env: Mapping[str, str] | None = None,
+    toolchain_probe: Callable[[Mapping[str, str] | None], list[str] | None] | None = None,
+    package_key_fn: Callable[[Path, str], str | None] | None = None,
+) -> list[str]:
+    """Check local prismd L1 AC for concrete Swift suite filters; persist key state for `--suite-record`."""
+    e = os.environ if env is None else env
+    if no_prism_cache or _prism_suite_disabled(e):
+        return []
+    pkg_name = _suite_package_name(package_dir)
+    if not pkg_name:
+        return []
+    concrete = [f for f in filters if f and not f.startswith("each:")]
+    if not concrete:
+        return []
+    sock_path = _prism_resolve_socket(e)
+    if not sock_path:
+        return []
+    overlay_digest = _prism_repo_overlay_digest(repo)
+    if overlay_digest is None:
+        return []
+    extra_trees: dict[str, str] = {}
+    if package_dir in _PRISM_WEBVIEWS_PACKAGES:
+        wv_tree = _suite_git_rev_parse(repo, "HEAD:webviews")
+        if not wv_tree:
+            return []
+        extra_trees["webviews"] = wv_tree
+    if package_dir in _PRISM_CMUX_TUI_PACKAGES:
+        tui_tree = _suite_git_rev_parse(repo, "HEAD:cmux-tui")
+        if not tui_tree:
+            return []
+        extra_trees["cmux-tui"] = tui_tree
+    probe_fn = _suite_toolchain_identity if toolchain_probe is None else toolchain_probe
+    toolchain = probe_fn(e)
+    if not toolchain:
+        return []
+    if package_key_fn is not None:
+        pkg_key = package_key_fn(repo, pkg_name)
+    else:
+        try:
+            import package_input_key  # noqa: PLC0415
+
+            pkg_key = package_input_key.package_keys(repo, [pkg_name], [], revision="HEAD").get(pkg_name)
+        except Exception:  # noqa: BLE001 - fail-open
+            pkg_key = None
+    if not pkg_key:
+        return []
+
+    cfg = {
+        "configuration": suite_config or "debug",
+        "debug_info": suite_debug_info,
+        "index_store": suite_index_store,
+        "sanitize": suite_sanitize,
+        "developer_dir": (e.get("DEVELOPER_DIR") or "").strip(),
+        "sdkroot": (e.get("SDKROOT") or "").strip(),
+    }
+    filter_digests: dict[str, str] = {}
+    for flt in concrete:
+        if flt not in filter_digests:
+            filter_digests[flt] = _prism_suite_digest(
+                package_dir,
+                pkg_key,
+                flt,
+                overlay_digest=overlay_digest,
+                extra_trees=extra_trees,
+                toolchain=toolchain,
+                config=cfg,
+            )
+    try:
+        state_file.write_text(
+            json.dumps(
+                {
+                    "schema": _PRISM_SUITE_AC_SCHEMA,
+                    "package_dir": package_dir,
+                    "overlay_digest": overlay_digest,
+                    "digests": filter_digests,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+    ordered_digests = list(dict.fromkeys(filter_digests.values()))
+    present = _prism_ac_has(sock_path, ordered_digests, scope=_PRISM_SUITE_AC_SCOPE)
+    if not present:
+        return []
+    hits: list[str] = []
+    for flt in concrete:
+        dig = filter_digests[flt]
+        if dig in present and _prism_suite_ac_get(sock_path, dig, package_dir, flt, overlay_digest):
+            hits.append(flt)
+    return hits
+
+
+def prism_suite_record(
+    repo: Path,
+    state_file: Path,
+    passed_filters: Iterable[str],
+    *,
+    no_prism_cache: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Record cleanly passing Swift suite filters to local prismd L1 AC (fail-closed on mutation/forks)."""
+    e = os.environ if env is None else env
+    if no_prism_cache or _prism_suite_disabled(e) or not _prism_write_allowed(e):
+        return 0
+    sock_path = _prism_resolve_socket(e)
+    if not sock_path:
+        return 0
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(state, dict) or state.get("schema") != _PRISM_SUITE_AC_SCHEMA:
+        return 0
+    package_dir = state.get("package_dir")
+    expected_overlay = state.get("overlay_digest")
+    digests = state.get("digests")
+    if not isinstance(package_dir, str) or not isinstance(expected_overlay, str) or not isinstance(digests, dict):
+        return 0
+    current_overlay = _prism_repo_overlay_digest(repo)
+    if current_overlay is None or current_overlay != expected_overlay:
+        return 0
+    written = 0
+    seen: set[str] = set()
+    for flt in passed_filters:
+        if not isinstance(flt, str) or not flt or flt in seen:
+            continue
+        seen.add(flt)
+        dig = digests.get(flt)
+        if not isinstance(dig, str) or not dig:
+            continue
+        if _prism_suite_ac_put(sock_path, dig, package_dir, flt, expected_overlay):
+            written += 1
+    return written
+
+
 def recorded_passes(repository: str, branch: str, current_run_id: int,
                     runs: Callable[[str], list[dict]],
                     artifacts: Callable[[int], list[dict]],
@@ -586,7 +915,7 @@ def main(argv: Iterable[str]) -> int:
     parser.add_argument("--branch", default="")
     parser.add_argument("--current-run-id", type=int, default=0)
     parser.add_argument("--selected", type=Path, help="selected packages, one per line; rewritten")
-    parser.add_argument("--keys", type=Path, required=True, help="package_input_key.py output")
+    parser.add_argument("--keys", type=Path, help="package_input_key.py output")
     parser.add_argument("--reused", type=Path, help="written with the reused packages")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="git checkout root for clean-tree checks")
     parser.add_argument("--no-prism-cache", action="store_true", help="disable local prismd L1 Action Cache")
@@ -596,10 +925,52 @@ def main(argv: Iterable[str]) -> int:
         metavar="PACKAGE",
         help="record verified passing package keys to local prismd L1 AC and exit 0 (fail-open)",
     )
+    parser.add_argument("--suite-check", action="store_true", help="probe local prismd L1 AC for Swift suite filters")
+    parser.add_argument("--suite-record", nargs="+", metavar="FILTER", help="record cleanly passing Swift suite filters")
+    parser.add_argument("--package", default="", help="package directory (Packages/<platform>/<Name>) for --suite-check")
+    parser.add_argument("--state", type=Path, help="state file connecting --suite-check and --suite-record")
+    parser.add_argument("--hits-out", type=Path, help="output file receiving cached suite filters, one per line")
+    parser.add_argument("--filter", action="append", default=[], help="suite filter to check (repeatable)")
+    parser.add_argument("--suite-config", default="debug")
+    parser.add_argument("--suite-debug-info", default="")
+    parser.add_argument("--suite-index-store", default="")
+    parser.add_argument("--suite-sanitize", default="")
     args = parser.parse_args(list(argv))
 
+    if args.suite_check:
+        if not args.package or args.state is None:
+            return 0
+        hits = prism_suite_check(
+            args.repo,
+            args.package,
+            args.filter,
+            args.state,
+            suite_config=args.suite_config,
+            suite_debug_info=args.suite_debug_info,
+            suite_index_store=args.suite_index_store,
+            suite_sanitize=args.suite_sanitize,
+            no_prism_cache=args.no_prism_cache,
+        )
+        if args.hits_out is not None:
+            try:
+                args.hits_out.write_text("".join(f"{flt}\n" for flt in hits), encoding="utf-8")
+            except OSError:
+                pass
+        if hits:
+            print(
+                f"Swift suite prismd L1 AC ({args.package}): {len(hits)} of {len(args.filter)} "
+                f"filter(s) reused (scope={_PRISM_SUITE_AC_SCOPE})."
+            )
+        return 0
+
+    if args.suite_record:
+        if args.state is None:
+            return 0
+        prism_suite_record(args.repo, args.state, args.suite_record, no_prism_cache=args.no_prism_cache)
+        return 0
+
     if args.record_packages:
-        if args.no_prism_cache:
+        if args.no_prism_cache or args.keys is None:
             return 0
         try:
             keys = json.loads(args.keys.read_text(encoding="utf-8"))
@@ -611,8 +982,8 @@ def main(argv: Iterable[str]) -> int:
                 prism_record_passes(sock, keys, args.record_packages, repo=args.repo)
         return 0
 
-    if args.selected is None or args.reused is None:
-        parser.error("--selected and --reused are required unless --record-packages is given")
+    if args.keys is None or args.selected is None or args.reused is None:
+        parser.error("--keys, --selected and --reused are required unless --record-packages/--suite-* is given")
 
     gh_lookup: Callable[[], Passes] | None = None
     if args.repository and args.branch:

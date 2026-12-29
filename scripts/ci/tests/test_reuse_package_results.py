@@ -418,5 +418,178 @@ class ReusePackageResultsPrismTests(unittest.TestCase):
             self.assertEqual(prism_set, set())
 
 
+class SwiftSuitePrismCacheTests(unittest.TestCase):
+    def _init_pkg_repo(self, path: Path) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "Packages" / "macOS" / "CmuxPhonePush").mkdir(parents=True)
+        (path / "Packages" / "macOS" / "CmuxPhonePush" / "Package.swift").write_text("// swift\n", encoding="utf-8")
+        (path / "Packages" / "macOS" / "CmuxNext").mkdir(parents=True)
+        (path / "Packages" / "macOS" / "CmuxNext" / "Package.swift").write_text("// swift\n", encoding="utf-8")
+        (path / "webviews").mkdir(parents=True)
+        (path / "webviews" / "app.ts").write_text("export const v = 1;\n", encoding="utf-8")
+        (path / "cmux-tui").mkdir(parents=True)
+        (path / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (path / "scripts" / "ci").mkdir(parents=True)
+        (path / "scripts" / "ci" / "helper.sh").write_text("echo v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(path), "add", "-A"], check=True)
+        subprocess.run(
+            [
+                "git", "-C", str(path),
+                "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "-qm", "init",
+            ],
+            check=True,
+        )
+        return path
+
+    def test_suite_check_record_partial_hit_and_overlay_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rpr-suite-") as td:
+            base = Path(td)
+            repo = self._init_pkg_repo(base / "repo")
+            sock_path = base / "prismd.sock"
+            srv = _FakePrismd(sock_path)
+            self.addCleanup(srv.close)
+
+            state = base / "state.json"
+            env = {"PRISM_DAEMON_SOCKET": str(sock_path)}
+            fake_tc = lambda _e: ["Darwin", "arm64", "Swift 6.0", "Xcode 27", "24A", "15.5"]
+            fake_key = lambda _r, pkg: f"key-{pkg}-v1"
+
+            # Cold lookup: 0 hits, writes state with concrete filters only (skips each:*).
+            hits = rpr.prism_suite_check(
+                repo,
+                "Packages/macOS/CmuxPhonePush",
+                ["SuiteA", "SuiteB", "each:Sidebar"],
+                state,
+                env=env,
+                toolchain_probe=fake_tc,
+                package_key_fn=fake_key,
+            )
+            self.assertEqual(hits, [])
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            self.assertEqual(sorted(saved["digests"]), ["SuiteA", "SuiteB"])
+
+            # Record SuiteA pass only -> partial hit on next check!
+            self.assertEqual(rpr.prism_suite_record(repo, state, ["SuiteA"], env=env), 1)
+            self.assertTrue(all(k.startswith("/v1/ac/ci-swift-suite/") for k in srv.store))
+            srv.requests.clear()
+
+            hits2 = rpr.prism_suite_check(
+                repo,
+                "Packages/macOS/CmuxPhonePush",
+                ["SuiteA", "SuiteB"],
+                state,
+                env=env,
+                toolchain_probe=fake_tc,
+                package_key_fn=fake_key,
+            )
+            self.assertEqual(hits2, ["SuiteA"])
+            self.assertEqual([m for m, _, _ in srv.requests], ["POST", "GET"])
+
+            # Simulate RFD 0284 ci-stable overlay under scripts/ci/: clean key misses, overlay key hits after record.
+            (repo / "scripts" / "ci" / "helper.sh").write_text("echo v2\n", encoding="utf-8")
+            hits_ovl_cold = rpr.prism_suite_check(
+                repo,
+                "Packages/macOS/CmuxPhonePush",
+                ["SuiteA"],
+                state,
+                env=env,
+                toolchain_probe=fake_tc,
+                package_key_fn=fake_key,
+            )
+            self.assertEqual(hits_ovl_cold, [])
+            self.assertEqual(rpr.prism_suite_record(repo, state, ["SuiteA"], env=env), 1)
+            hits_ovl_warm = rpr.prism_suite_check(
+                repo,
+                "Packages/macOS/CmuxPhonePush",
+                ["SuiteA"],
+                state,
+                env=env,
+                toolchain_probe=fake_tc,
+                package_key_fn=fake_key,
+            )
+            self.assertEqual(hits_ovl_warm, ["SuiteA"])
+
+            # Mutating repo after check blocks record (fail-closed).
+            (repo / "scripts" / "ci" / "helper.sh").write_text("echo v3\n", encoding="utf-8")
+            self.assertEqual(rpr.prism_suite_record(repo, state, ["SuiteB"], env=env), 0)
+
+    def test_suite_cmuxnext_binds_webviews_and_tui_trees_and_guards_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rpr-suite-next-") as td:
+            base = Path(td)
+            repo = self._init_pkg_repo(base / "repo")
+            sock_path = base / "prismd.sock"
+            srv = _FakePrismd(sock_path)
+            self.addCleanup(srv.close)
+
+            state = base / "state.json"
+            env = {"PRISM_DAEMON_SOCKET": str(sock_path)}
+            fake_tc = lambda _e: ["Darwin", "arm64", "Swift 6.0", "Xcode 27", "24A", "15.5"]
+            fake_key = lambda _r, pkg: f"key-{pkg}-v1"
+
+            # Record CmuxNext Suite1 on initial webviews + cmux-tui trees.
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/macOS/CmuxNext", ["Suite1"], state,
+                    env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+            self.assertEqual(rpr.prism_suite_record(repo, state, ["Suite1"], env=env), 1)
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/macOS/CmuxNext", ["Suite1"], state,
+                    env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                ["Suite1"],
+            )
+
+            # Opt-outs & live GUI/display/retry/external-TUI/non-Packages all fail closed (0 hits).
+            for bad_env in (
+                {**env, "CMUX_SUITE_NO_PRISM_CACHE": "1"},
+                {**env, "CMUX_SWIFT_RETRY_FAILED": "1"},
+                {**env, "FULL_SUITE": "true"},
+                {**env, "CMUX_TEST_REQUIRE_GUI": "1"},
+                {**env, "CMUX_CI_DISPLAY_ROUTED": "1"},
+                {**env, "CMUX_NEXT_TUI_TREE_PATH": "/tmp/custom-tui"},
+                {"PRISM_DAEMON_SOCKET": "", "CMUX_PRISMD_SOCKET": str(sock_path)},
+            ):
+                self.assertEqual(
+                    rpr.prism_suite_check(
+                        repo, "Packages/macOS/CmuxNext", ["Suite1"], state,
+                        env=bad_env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                    ),
+                    [],
+                    f"expected fail-closed for env={bad_env}",
+                )
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "cmux-next-ios/CmuxMobileKit", ["Suite1"], state,
+                    env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+
+            # Committing a change in cmux-tui/ invalidates CmuxNext suite key even if package_key is unchanged!
+            (repo / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n# changed\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(repo),
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "touch tui",
+                ],
+                check=True,
+            )
+            self.assertEqual(
+                rpr.prism_suite_check(
+                    repo, "Packages/macOS/CmuxNext", ["Suite1"], state,
+                    env=env, toolchain_probe=fake_tc, package_key_fn=fake_key,
+                ),
+                [],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
