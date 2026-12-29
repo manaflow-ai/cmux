@@ -42,25 +42,29 @@ const CALLOUT_ALIASES: Record<string, string> = {
 
 /** Image files an embed `![[…]]` draws as an image. */
 const IMAGE_EMBED = /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i;
+const FILE_EXT_RE = /\.[a-z0-9]+$/i;
+const ANCHOR_STRIP_RE = /[^\p{L}\p{N}\s-]/gu;
+const ANCHOR_WS_RE = /\s/g;
+const IMAGE_SIZE_RE = /^\s*(\d+)(?:\s*x\s*(\d+))?\s*$/;
+const CALLOUT_HEAD_RE = /^\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*)/;
+const BLOCK_MATH_RE = /^\$\$([\s\S]+?)\$\$$/;
 
 /** The link a wikilink target opens: `note` is `note.md`, a heading is a GitHub-style anchor. */
 export function wikilinkHref(target: string): string {
-  const [rawPath = "", heading] = target.split("#", 2);
-  const path = rawPath.trim();
-  const file = path && !/\.[a-z0-9]+$/i.test(path) ? `${path}.md` : path;
+  const hash = target.indexOf("#");
+  const path = (hash >= 0 ? target.slice(0, hash) : target).trim();
+  const heading = hash >= 0 ? target.slice(hash + 1) : "";
+  const file = path && !FILE_EXT_RE.test(path) ? `${path}.md` : path;
   const anchor = heading
-    ? `#${heading
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s-]/gu, "")
-        .replace(/\s/g, "-")}`
+    ? `#${heading.trim().toLowerCase().replace(ANCHOR_STRIP_RE, "").replace(ANCHOR_WS_RE, "-")}`
     : "";
   return `${encodeURI(file)}${anchor}`;
 }
 
 /** Widths from an Obsidian size suffix: `300` or `300x200`. */
 export function imageSize(suffix: string | undefined): { width?: number; height?: number } {
-  const match = /^\s*(\d+)(?:\s*x\s*(\d+))?\s*$/.exec(suffix ?? "");
+  if (!suffix) return {};
+  const match = IMAGE_SIZE_RE.exec(suffix);
   if (!match) return {};
   return { width: Number(match[1]), height: match[2] ? Number(match[2]) : undefined };
 }
@@ -111,11 +115,19 @@ interface Piece {
   start: number;
 }
 
+function hasCodeMark(node: ProseNode): boolean {
+  const marks = node.marks;
+  for (let i = 0; i < marks.length; i += 1) {
+    if (marks[i]!.type.spec.code) return true;
+  }
+  return false;
+}
+
 /** A textblock's text, index for index with document positions. */
 function blockText(node: ProseNode, pos: number): Piece {
   let text = "";
   node.forEach((child) => {
-    if (child.isText && !child.marks.some((mark) => mark.type.spec.code)) text += child.text;
+    if (child.isText && !hasCodeMark(child)) text += child.text;
     // A line break (a hardbreak node, also for a soft break in the file) is a newline.
     else if (child.type.name === "hardbreak" || child.type.name === "hard_break") text += "\n";
     else text += "￼".repeat(child.nodeSize);
@@ -162,7 +174,7 @@ function decorate(
     if (node.type.name === "blockquote") {
       const first = node.firstChild;
       const firstText = first?.isTextblock ? blockText(first, pos + 1).text : "";
-      const match = /^\[!([\w-]+)\]([+-]?)[ \t]*([^\n]*)/.exec(firstText);
+      const match = CALLOUT_HEAD_RE.exec(firstText);
       if (match && first) {
         const written = match[1]!.toLowerCase();
         const type = CALLOUT_ALIASES[written] ?? written;
@@ -242,8 +254,7 @@ function decorate(
     const { text, start } = blockText(node, pos);
 
     // A `$$ … $$` paragraph is display math.
-    const block =
-      node.type.name === "paragraph" && text.includes("$$") ? /^\$\$([\s\S]+?)\$\$$/.exec(text.trim()) : null;
+    const block = node.type.name === "paragraph" && text.includes("$$") ? BLOCK_MATH_RE.exec(text.trim()) : null;
     if (block && parent?.type.name !== "table_cell") {
       if (!touches(state, pos, pos + node.nodeSize)) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "md-math-source-hidden" }));
@@ -364,28 +375,30 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
     return new Plugin<ObsidianState>({
       key,
       state: {
-        init: (_config, state) => ({
-          folded: new Set(),
-          decorations: decorateAll(state.doc, (from, to, scope) =>
-            decorate(state, new Set(), host, view, from, to, scope),
-          ),
-          revealed: { from: state.selection.from, to: state.selection.to },
-        }),
+        init: (_config, state) => {
+          const folded = new Set<number>();
+          return {
+            folded,
+            decorations: decorateAll(state.doc, (from, to, scope) =>
+              decorate(state, folded, host, view, from, to, scope),
+            ),
+            revealed: { from: state.selection.from, to: state.selection.to },
+          };
+        },
         apply(tr, previous, old, state) {
           const toggle = tr.getMeta(FOLD_META) as number | undefined;
-          const revealed = { from: state.selection.from, to: state.selection.to };
-          if (
-            isHeadingIdSync(tr) &&
-            toggle === undefined &&
-            !tr.getMeta(key) &&
-            !pointerChanged(tr) &&
-            previous.revealed.from === revealed.from &&
-            previous.revealed.to === revealed.to
-          ) {
+          const selFrom = state.selection.from;
+          const selTo = state.selection.to;
+          const sameRevealed = previous.revealed.from === selFrom && previous.revealed.to === selTo;
+          if (isHeadingIdSync(tr) && toggle === undefined && !tr.getMeta(key) && !pointerChanged(tr) && sameRevealed) {
             return previous;
           }
           let folded = previous.folded;
-          if (tr.docChanged && folded.size > 0) folded = new Set([...folded].map((pos) => tr.mapping.map(pos)));
+          if (tr.docChanged && folded.size > 0) {
+            const mapped = new Set<number>();
+            for (const pos of folded) mapped.add(tr.mapping.map(pos));
+            folded = mapped;
+          }
           if (toggle !== undefined) {
             folded = new Set(folded);
             if (folded.has(toggle)) folded.delete(toggle);
@@ -402,6 +415,7 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
             old.doc === state.doc
           )
             return previous;
+          const revealed = sameRevealed ? previous.revealed : { from: selFrom, to: selTo };
           if (tr.getMeta(key) || old.doc !== tr.before)
             return {
               folded,
@@ -416,7 +430,7 @@ export function obsidianSyntaxPlugin(host: ObsidianHost) {
           const ranges = [
             ...changedBlocks(tr),
             blocksAround(doc, tr.mapping.map(previous.revealed.from, -1), tr.mapping.map(previous.revealed.to, 1)),
-            blocksAround(doc, revealed.from, revealed.to),
+            blocksAround(doc, selFrom, selTo),
           ];
           if (toggle !== undefined) ranges.push(blocksAround(doc, toggle, toggle + 1));
           const decorations = redecorate(previous.decorations, tr, mergeRanges(ranges), (from, to, scope) =>

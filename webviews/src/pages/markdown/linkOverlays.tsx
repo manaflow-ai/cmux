@@ -9,6 +9,7 @@ import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { AnchoredCard } from "../../ui/Tooltip";
 import { Toolbar, ToolbarButton } from "../../ui/Toolbar";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { LinkBubbleState, LinkOverlays } from "./overlays";
 
 /** Renders the editor's link bubble (mount once in the page, under UiProvider). */
@@ -28,15 +29,66 @@ const COPIED_MS = 1200;
 export function LinkBubbleView({ bubble }: { bubble: LinkBubbleState }) {
   const { label, info } = bubble;
   const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const resetCleanup = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      resetCleanup.current?.();
+      resetCleanup.current = null;
+    },
+    [],
+  );
   const fallback = useRef<HTMLTextAreaElement | null>(null);
   const copy = () => {
     bubble.copy(fallback.current);
     setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    // A bounded delay is the behavior: the "Copied" note shows for a moment, then the icon returns.
-    timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+    resetCleanup.current?.();
+    resetCleanup.current = null;
+    const start = Date.now();
+    const dueAt = start + COPIED_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (resetCleanup.current === cleanup) resetCleanup.current = null;
+      setCopied(false);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: reset Copied icon in markdown link bubble; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    resetCleanup.current = cleanup;
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
   };
   return (
     <AnchoredCard

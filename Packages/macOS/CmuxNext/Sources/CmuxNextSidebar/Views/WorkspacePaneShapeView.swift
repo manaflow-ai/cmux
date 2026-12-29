@@ -145,6 +145,10 @@ final class WorkspacePaneShapeView: NSView {
             let edge = Palette.textPrimary.withAlphaComponent(0.16)
             let focus = Palette.accent
             let markTint = Palette.textSecondary.cgColor
+            let labelFont = Typography.caption
+            let labelLine = ceil(labelFont.ascender - labelFont.descender + labelFont.leading)
+            let titleAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: Palette.textPrimary, .paragraphStyle: Self.truncatingParagraphStyle]
+            let detailAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: Palette.textSecondary, .paragraphStyle: Self.truncatingParagraphStyle]
             for (frame, pane, path) in tiles {
                 fill.setFill()
                 path.fill()
@@ -156,7 +160,7 @@ final class WorkspacePaneShapeView: NSView {
                 guard picture == nil else { continue }
                 if let label = pane.tab.flatMap({ labels[$0] }), !label.title.isEmpty, frame.width >= Self.labelMinWidth,
                    frame.height >= Self.labelMinHeight {
-                    drawLabel(label, in: frame, clippedTo: path, tint: markTint)
+                    drawLabel(label, in: frame, clippedTo: path, tint: markTint, line: labelLine, titleAttrs: titleAttrs, detailAttrs: detailAttrs)
                 } else if let kind = pane.kind {
                     drawMark(kind.iconName, centeredIn: frame, tint: markTint)
                 }
@@ -192,22 +196,19 @@ final class WorkspacePaneShapeView: NSView {
     }
 
     /// The tab's icon and title on the tile's first line, its detail under them where the tile has room.
-    private func drawLabel(_ label: Label, in frame: CGRect, clippedTo path: NSBezierPath, tint: CGColor) {
+    private func drawLabel(_ label: Label, in frame: CGRect, clippedTo path: NSBezierPath, tint: CGColor,
+                           line: CGFloat, titleAttrs: [NSAttributedString.Key: Any], detailAttrs: [NSAttributedString.Key: Any]) {
         let inset = Self.labelInset
-        let font = Typography.caption
-        let line = ceil(font.ascender - font.descender + font.leading)
         let firstY = frame.minY + inset - 1
         drawIcon(label.icon, in: CGRect(x: frame.minX + inset, y: firstY + (line - Self.markSize) / 2, width: Self.markSize, height: Self.markSize), tint: tint)
         let textX = frame.minX + inset + Self.markSize + 4
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
         (label.title as NSString).draw(with: CGRect(x: textX, y: firstY, width: max(0, frame.maxX - inset - textX), height: line),
-                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                       attributes: [.font: font, .foregroundColor: Palette.textPrimary, .paragraphStyle: Self.truncatingParagraphStyle])
+                                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttrs)
         if let detail = label.detail, frame.height >= inset * 2 + line * 2 {
             (detail as NSString).draw(with: CGRect(x: frame.minX + inset, y: firstY + line, width: max(0, frame.width - inset * 2), height: line),
-                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                      attributes: [.font: font, .foregroundColor: Palette.textSecondary, .paragraphStyle: Self.truncatingParagraphStyle])
+                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: detailAttrs)
         }
         NSGraphicsContext.restoreGraphicsState()
     }
