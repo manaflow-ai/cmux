@@ -189,10 +189,14 @@ export function FolderPopoverContent({
   // A click on a worktree count holds the menu's height while the pointer stays in it. The menu fits its rows and is pinned at the chip, so opening or closing worktrees would move every row. Leaving or closing refits.
   const [heldHeight, setHeldHeight] = useState<number>();
   const heldMenuBox = useRef<HTMLElement | null>(null);
+  const stopHoldLeave = useRef<(() => void) | undefined>(undefined);
   const hasHeldHeight = heldHeight !== undefined;
+  useEffect(() => () => stopHoldLeave.current?.(), []);
   useEffect(() => {
     if (!hasHeldHeight) return;
     const clearHeld = () => {
+      stopHoldLeave.current?.();
+      stopHoldLeave.current = undefined;
       if (heldMenuBox.current) {
         delete heldMenuBox.current.dataset.holdBound;
         heldMenuBox.current = null;
@@ -677,15 +681,16 @@ export function FolderPopoverContent({
                     setHeldHeight((prev) => (prev === undefined ? nextHeight : prev));
                     if (!menuBox.dataset.holdBound) {
                       menuBox.dataset.holdBound = "1";
-                      menuBox.addEventListener(
-                        "pointerleave",
-                        () => {
-                          delete menuBox.dataset.holdBound;
-                          if (heldMenuBox.current === menuBox) heldMenuBox.current = null;
-                          setHeldHeight(undefined);
-                        },
-                        { once: true },
-                      );
+                      const onLeave = () => {
+                        stopHoldLeave.current = undefined;
+                        delete menuBox.dataset.holdBound;
+                        if (heldMenuBox.current === menuBox) heldMenuBox.current = null;
+                        setHeldHeight(undefined);
+                      };
+                      menuBox.addEventListener("pointerleave", onLeave, { once: true });
+                      stopHoldLeave.current = () => {
+                        menuBox.removeEventListener("pointerleave", onLeave);
+                      };
                     }
                   }
                   toggle(group, !disclosure.open);
