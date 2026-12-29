@@ -37,6 +37,7 @@ under the 2026-10-23 no-new-CI rule, since lifted). It needs a full checkout (cm
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import re
@@ -58,9 +59,20 @@ FILTER_SPECIAL = re.compile(r"[?+\[\]]")
 ESCAPED = re.compile(r"\\.")
 
 
+_LITERAL_ESCAPE = re.compile(r"([*?+\[\]!\\])")
+_ON_LINE = re.compile(r"^(on|\"on\"|'on'):")
+_TOP_LEVEL = re.compile(r"^\S")
+_EVENT_LINE = re.compile(r"^  ([A-Za-z_]+):\s*(.*)$")
+_KEY_LINE = re.compile(r"^    ([A-Za-z_-]+):\s*(.*)$")
+_ANCHOR_RE = re.compile(r"^&([^\s\[\]{},]+)\s*(.*)$")
+_ALIAS_RE = re.compile(r"^\*([^\s\[\]{},]+)$")
+_LIST_ITEM = re.compile(r'^      - +(.*?)\s*$')
+_QUOTED_ITEM = re.compile(r"""^(['"])(.*?)\1(?:\s+#.*)?$""")
+
+
 def literal(path: str) -> str:
     """PATH as a `paths:` glob that takes exactly it: each character GitHub's filter reads as an operator escaped."""
-    return re.sub(r"([*?+\[\]!\\])", r"\\\1", path)
+    return _LITERAL_ESCAPE.sub(r"\\\1", path)
 
 
 # A repository path a workflow names: a script it runs, a test, a local action. Same shape affected_jobs.py reads.
@@ -84,7 +96,7 @@ def triggers(text: str) -> dict[str, dict[str, list[str] | None] | None]:
     lines = text.splitlines()
     found: dict[str, dict[str, list[str] | None] | None] = {}
     anchors: dict[str, list[str]] = {}
-    start = next((i for i, line in enumerate(lines) if re.match(r"^(on|\"on\"|'on'):", line)), None)
+    start = next((i for i, line in enumerate(lines) if _ON_LINE.match(line)), None)
     if start is None:
         return found
     inline = lines[start].split(":", 1)[1].split("#", 1)[0].strip()
@@ -93,26 +105,26 @@ def triggers(text: str) -> dict[str, dict[str, list[str] | None] | None]:
         return {name: None for name in (listed if listed is not None else [inline])}
     event, key = None, None
     for line in lines[start + 1:]:
-        if re.match(r"^\S", line):
+        if _TOP_LEVEL.match(line):
             break
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if match := re.match(r"^  ([A-Za-z_]+):\s*(.*)$", line):
+        if match := _EVENT_LINE.match(line):
             event, key = match.group(1), None
             rest = match.group(2).split("#", 1)[0].strip()
             found[event] = None if not rest or rest in ("null", "~", "{}") else {}
             continue
         if event is None:
             continue
-        if match := re.match(r"^    ([A-Za-z_-]+):\s*(.*)$", line):
+        if match := _KEY_LINE.match(line):
             key = match.group(1)
             rest = match.group(2).split("#", 1)[0].strip()
             settings = found[event] if isinstance(found[event], dict) else {}
             found[event] = settings
-            anchor = re.match(r"^&([^\s\[\]{},]+)\s*(.*)$", rest)
+            anchor = _ANCHOR_RE.match(rest)
             if anchor:
                 rest = anchor.group(2)
-            if alias := re.match(r"^\*([^\s\[\]{},]+)$", rest):
+            if alias := _ALIAS_RE.match(rest):
                 # The anchored list is complete here: YAML defines an anchor before any alias to it. An unknown
                 # alias stays as written, so the parity test with PyYAML names it.
                 settings[key] = list(anchors.get(alias.group(1), [rest]))
@@ -123,9 +135,9 @@ def triggers(text: str) -> dict[str, dict[str, list[str] | None] | None]:
             if anchor:
                 anchors[anchor.group(1)] = settings[key]  # the same list: the block items below fill it
             continue
-        if key is not None and (match := re.match(r'^      - +(.*?)\s*$', line)):
+        if key is not None and (match := _LIST_ITEM.match(line)):
             value = match.group(1)
-            if quoted := re.match(r"""^(['"])(.*?)\1(?:\s+#.*)?$""", value):
+            if quoted := _QUOTED_ITEM.match(value):
                 # A quoted item with a trailing comment: the quotes end the scalar, the comment is not part of it.
                 value = quoted.group(2)
             else:
@@ -144,6 +156,7 @@ def filtered(settings: dict[str, list[str] | None]) -> bool:
 
 # --- GitHub's filter ----------------------------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(glob: str) -> re.Pattern[str]:
     """GitHub's `paths:` glob: `**/` is any number of folders (none too), `**` anything, `*` one segment's worth."""
     out, i = [], 0
@@ -216,7 +229,7 @@ def classic_frozen(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
     return [rule["glob"] for rule in rules] + [".github/classic-frozen.txt"], []
 
 
-def rust_workspaces(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
+def _rust_workspaces_impl(root: Path, files: set[str], dirs: set[str] | None = None) -> tuple[list[str], list[str]]:
     """.github/scripts/rust-workspaces.py: the plan job checks that every Cargo workspace is listed and every
     Cargo.lock matches its manifests (any manifest or lock in the tree), then plans each `run = true` workspace a
     change reaches (its members, every package they use by path, the manifest of the workspace above each, the files
@@ -228,6 +241,8 @@ def rust_workspaces(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
         raise SystemExit(f"pr_trigger_paths: rust-workspaces needs every Cargo.toml on disk ({missing[0]} is not: a "
                          "sparse checkout); run it in a full checkout (cmux-ci test)")
     tree = module.Tree(root)
+    if dirs is None:
+        dirs = _dir_prefixes(files)
     globs = sorted(module.EVERYTHING) + [
         "**/Cargo.toml", "**/Cargo.lock", "**/rust-toolchain.toml", "**/rust-toolchain", "**/.cargo/**",
         "scripts/cmux-next/cargo-locks.py",
@@ -242,7 +257,7 @@ def rust_workspaces(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
             path = path.rstrip("/")
             # plan() matches with under(): "." (a source joining "../.." to the root) matches no changed path, and an
             # untracked path (a build output) is never in a change.
-            if path in ("", ".") or not any(file == path or file.startswith(path + "/") for file in files):
+            if path in ("", ".") or (path not in files and path not in dirs):
                 continue
             globs.append(literal(path) if path in files else f"{literal(path)}/**")
     # Markdown under a reached folder (a crate README) is prose no workspace builds from: excluded, as the docs-only
@@ -250,9 +265,18 @@ def rust_workspaces(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
     # and each one under these globs the block itself puts back (an include_str! file, a fixture, a SKILL.md).
     docs = _load(root / "scripts/ci/docs_only_paths.py", "pr_trigger_docs_only_paths")
     reads = sorted(glob for glob in globs if glob.endswith(".md") and "*" not in glob)
+    admits_glob = _compile_paths_matcher(globs, docs.filters.glob_regex)
     block = sorted(path for path in files if path.endswith(".md") and not docs.is_docs(path)
-                   and docs.filters.admits("paths", globs, path))
+                   and admits_glob(path))
     return globs, ["!**/*.md", *dict.fromkeys(reads + block)]
+
+
+def rust_workspaces(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
+    """.github/scripts/rust-workspaces.py: the plan job checks that every Cargo workspace is listed and every
+    Cargo.lock matches its manifests (any manifest or lock in the tree), then plans each `run = true` workspace a
+    change reaches (its members, every package they use by path, the manifest of the workspace above each, the files
+    their sources read by literal path, and its listed inputs). A change to EVERYTHING plans every workspace."""
+    return _rust_workspaces_impl(root, files)
 
 
 DECIDERS: dict[str, Callable[[Path, set[str]], tuple[list[str], list[str]]]] = {
@@ -269,32 +293,96 @@ SOURCES = {
 }
 
 
+def _dir_prefixes(files: set[str]) -> set[str]:
+    """Every proper ancestor directory of every path in FILES."""
+    dirs: set[str] = set()
+    for path in files:
+        idx = path.rfind("/")
+        while idx > 0:
+            parent = path[:idx]
+            if parent in dirs:
+                break
+            dirs.add(parent)
+            idx = parent.rfind("/")
+    return dirs
+
+
+def _compile_paths_matcher(globs: list[str], glob_regex_fn: Callable[[str], re.Pattern[str]]) -> Callable[[str], bool]:
+    """Exact equivalent of workflow_paths_cover_inputs.admits('paths', globs, path), compiled once."""
+    if any(str(p).startswith("!") for p in globs):
+        compiled = tuple(
+            (s.startswith("!"), glob_regex_fn(s[1:] if s.startswith("!") else s))
+            for s in (str(p) for p in reversed(globs))
+        )
+
+        def _match_neg(path: str) -> bool:
+            for negated, rx in compiled:
+                if rx.match(path):
+                    return not negated
+            return False
+
+        return _match_neg
+
+    exact: set[str] = set()
+    prefixes: set[str] = set()
+    regexes: list[re.Pattern[str]] = []
+    for s in dict.fromkeys(map(str, globs)):
+        if len(s) > 3 and s.endswith("/**") and not any(ch in s[:-3] for ch in "*?["):
+            prefixes.add(s[:-3])
+        elif not any(ch in s for ch in "*?["):
+            exact.add(s)
+        else:
+            regexes.append(glob_regex_fn(s))
+    regex_tuple = tuple(regexes)
+
+    def _match_pos(path: str) -> bool:
+        if path in exact:
+            return True
+        if prefixes:
+            idx = path.rfind("/")
+            while idx > 0:
+                if path[:idx] in prefixes:
+                    return True
+                idx = path.rfind("/", 0, idx)
+        return any(rx.match(path) for rx in regex_tuple)
+
+    return _match_pos
+
+
 def tracked(root: Path) -> set[str]:
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
     return {path for path in out.split("\0") if path}
 
 
-def named_paths(text: str, files: set[str]) -> list[str]:
+def named_paths(text: str, files: set[str], *, _dirs: set[str] | None = None) -> list[str]:
     """Repository paths a workflow names that exist: a file, or a folder (as FOLDER/**)."""
     found = set()
     # Comments name files too (this script, in the generated line): only what the workflow runs counts.
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    dirs = _dirs
     for name in NAMED_PATH.findall(code):
         name = name.rstrip("/.")
         if name in files:
             found.add(name)
-        elif any(path.startswith(name + "/") for path in files):
-            found.add(name + "/**")
+        else:
+            if dirs is None:
+                dirs = _dir_prefixes(files)
+            if name in dirs:
+                found.add(name + "/**")
     return sorted(found)
 
 
-def derive(root: Path, workflow: str, decider: str, files: set[str] | None = None) -> list[str]:
+def derive(root: Path, workflow: str, decider: str, files: set[str] | None = None,
+           *, _dirs: set[str] | None = None) -> list[str]:
     """The `paths:` list for WORKFLOW: the decider's globs, the workflow file, every path it names; `!` excludes
     last. Deduplicated, in first-seen order (positives sorted), so the block is stable."""
     files = files if files is not None else tracked(root)
-    include, exclude = DECIDERS[decider](root, files)
+    if decider == "rust_workspaces" and _dirs is not None:
+        include, exclude = _rust_workspaces_impl(root, files, _dirs)
+    else:
+        include, exclude = DECIDERS[decider](root, files)
     text = (root / workflow).read_text(encoding="utf-8")
-    include = include + [workflow] + named_paths(text, files)
+    include = include + [workflow] + named_paths(text, files, _dirs=_dirs)
     for glob in include + exclude:
         bare = ESCAPED.sub("", glob.lstrip("!"))
         if FILTER_SPECIAL.search(bare) or bare.startswith("!") or bare.endswith("\\"):
@@ -371,11 +459,12 @@ def check(root: Path) -> list[str]:
     comment, so an edit to the decider's source shows here, not as a run that never started."""
     data = load_map(root)
     files = tracked(root)
+    dirs = _dir_prefixes(files)
     problems = []
     for workflow, entry in sorted(data["derived"].items()):
         if entry.get("decider") not in DECIDERS or not (root / workflow).is_file():
             continue  # detect names it
-        want = derive(root, workflow, entry["decider"], files)
+        want = derive(root, workflow, entry["decider"], files, _dirs=dirs)
         text = (root / workflow).read_text(encoding="utf-8")
         events = pr_events(text)
         if not events:

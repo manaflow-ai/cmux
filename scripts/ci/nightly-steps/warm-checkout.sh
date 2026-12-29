@@ -223,7 +223,8 @@ if [ "$cold" -eq 1 ]; then
 fi
 git_dir="${GITHUB_WORKSPACE:?}/.git"
 if [ "$cold" -eq 0 ]; then
-  if git config --local --get-regexp '^(core\.sparseCheckout|core\.sparseCheckoutCone|index\.sparse)$' >/dev/null 2>&1 \
+  # git config --get-regexp matches case-sensitively against lowercased keys.
+  if git config --local --get-regexp '^(core\.sparsecheckout|core\.sparsecheckoutcone|index\.sparse)$' >/dev/null 2>&1 \
       || [ -f "$git_dir/config.worktree" ]; then
     for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
       git config --local --unset-all "$key" || true

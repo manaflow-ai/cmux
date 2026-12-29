@@ -82,23 +82,33 @@ def jobs(text: str) -> list[tuple[str, dict[str, str]]]:
 
 
 _ANCHOR = re.compile(r"^\s*(?:-\s+)?['\"]?[A-Za-z0-9_.-]+['\"]?\s*:\s*&([A-Za-z0-9_.-]+)\s+(.*)$")
+_ANCHOR_VALUE = re.compile(r"^&([A-Za-z0-9_.-]+)\s+(.*)$")
 _ALIAS = re.compile(r"^\*([A-Za-z0-9_.-]+)$")
 
 
 def _resolve_aliases(lines: list[str], out: list[tuple[str, dict[str, str]]]) -> list[tuple[str, dict[str, str]]]:
     """A YAML alias value (`if: *same-if-7`, nightly.yml's deduplicated conditions) reads as the anchored value: the
     job-level value where a job defines it (continuation lines joined), else the anchor line's own value."""
-    anchors = {m.group(1): m.group(2).split(" #")[0].strip() for m in map(_ANCHOR.match, lines) if m}
+    if not any(value.startswith("*") for _, keys in out for value in keys.values()):
+        return out
+    anchors = {}
+    for line in lines:
+        if "&" in line:
+            m = _ANCHOR.match(line)
+            if m:
+                anchors[m.group(1)] = m.group(2).split(" #")[0].strip()
     for _, keys in out:
         for value in keys.values():
-            m = re.match(r"^&([A-Za-z0-9_.-]+)\s+(.*)$", value)
-            if m:
-                anchors[m.group(1)] = m.group(2)
+            if value.startswith("&"):
+                m = _ANCHOR_VALUE.match(value)
+                if m:
+                    anchors[m.group(1)] = m.group(2)
     for _, keys in out:
         for key, value in keys.items():
-            m = _ALIAS.match(value)
-            if m and m.group(1) in anchors:
-                keys[key] = anchors[m.group(1)]
+            if value.startswith("*"):
+                m = _ALIAS.match(value)
+                if m and m.group(1) in anchors:
+                    keys[key] = anchors[m.group(1)]
     return out
 
 
@@ -133,9 +143,10 @@ def findings(folder: Path, always_on_cancel: dict[str, str]) -> list[str]:
     problems: list[str] = []
     seen_always: set[str] = set()
     for path in workflow_files(folder):
-        for where in missing_timeouts(path):
+        missing, unguarded = text_bounds(path.name, path.read_text(encoding="utf-8"))
+        for where in missing:
             problems.append(f"{where}: no timeout-minutes; size it to the job's p99 plus headroom")
-        for where, cond in always_jobs(path).items():
+        for where, cond in unguarded.items():
             seen_always.add(where)
             if where not in always_on_cancel:
                 problems.append(f"{where}: if: {cond} still queues on a cancelled run; use !cancelled() "

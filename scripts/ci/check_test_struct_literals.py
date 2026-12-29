@@ -27,6 +27,8 @@ docs/handbook/test-literal-names-every-field.md.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
+import os
 import re
 import subprocess
 import sys
@@ -56,93 +58,195 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
 
 
+_STRIP_TOKEN = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?(?:\*/|\Z)"
+    r'|"(?:\\[\s\S]|[^"\\])*(?:"|\\(?=\Z)|\Z)'
+    r"|'"
+    r'|r(#{0,6})"'
+)
+_CHAR_LIT = re.compile(r"'(\\.[^']*|[^\\'\n])'")
+_BRACE_DELIM = re.compile(r"[{}()\[\]]")
+_REST_OR_DELIM = re.compile(r"[{}()\[\]]|\.\.")
+_COND_BEFORE = re.compile(r"\b(if|while|match|in)\b[^;{}]*$")
+_ASSIGN_END = re.compile(r"[=(,]\s*$")
+_NEWLINE = re.compile(r"\n")
+
+
+def _blank_preserving_newlines(seg: str) -> str:
+    if "\n" not in seg:
+        return " " * len(seg)
+    return "\n".join(" " * len(line) for line in seg.split("\n"))
+
+
 def strip_code(text: str) -> str:
     """TEXT with comments, strings and char literals blanked to spaces (newlines kept), so offsets still line up."""
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out[i:j] = " " * (j - i)
-            i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
-        elif c == "r" and re.match(r'r#*"', text[i:i + 8]) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            hashes = re.match(r'r(#*)"', text[i:]).group(1)
-            end = text.find('"' + hashes, i + 2 + len(hashes))
-            j = n if end < 0 else end + 1 + len(hashes)
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            j = min(j + 1, n)
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
-        elif c == "'":
-            m = re.match(r"'(\\.[^']*|[^\\'\n])'", text[i:i + 12])
-            if m:
-                out[i:i + m.end()] = " " * m.end()
-                i += m.end()
+    n = len(text)
+    pos = 0
+    last = 0
+    parts: list[str] = []
+    search = _STRIP_TOKEN.search
+    while True:
+        m = search(text, pos)
+        if m is None:
+            break
+        start = m.start()
+        end = m.end()
+        c = text[start]
+        if c == "'":
+            cm = _CHAR_LIT.match(text, start, min(start + 12, n))
+            if cm is not None:
+                if start > last:
+                    parts.append(text[last:start])
+                parts.append(" " * (cm.end() - start))
+                last = pos = cm.end()
             else:
-                i += 1  # a lifetime
+                pos = start + 1  # a lifetime
+        elif c == "r":
+            if start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+                # Preceded by an identifier char (e.g. br"..." or foo_r"..."): not a raw string prefix.
+                pos = start + 1
+                continue
+            hashes = m.group(1)
+            close_idx = text.find('"' + hashes, end)
+            j = n if close_idx < 0 else close_idx + 1 + len(hashes)
+            if start > last:
+                parts.append(text[last:start])
+            parts.append(_blank_preserving_newlines(text[start:j]))
+            last = pos = j
+        elif c == "/" and start + 1 < n and text[start + 1] == "/":
+            if start > last:
+                parts.append(text[last:start])
+            parts.append(" " * (end - start))
+            last = pos = end
         else:
-            i += 1
-    return "".join(out)
+            if start > last:
+                parts.append(text[last:start])
+            parts.append(_blank_preserving_newlines(text[start:end]))
+            last = pos = end
+    if last == 0:
+        return text
+    if last < n:
+        parts.append(text[last:])
+    return "".join(parts)
 
 
 def close_brace(code: str, open_at: int) -> int:
     """The offset of the `}` matching the `{` at OPEN_AT in comment- and string-free CODE (len(code) if none)."""
     depth = 0
-    for j in range(open_at, len(code)):
-        if code[j] in "{([":
+    for m in _BRACE_DELIM.finditer(code, open_at):
+        if m.group(0) in "{([":
             depth += 1
-        elif code[j] in "})]":
+        else:
             depth -= 1
             if depth == 0:
-                return j
+                return m.start()
     return len(code)
 
 
 def has_rest(code: str, open_at: int, close_at: int) -> bool:
     """Whether the braces at OPEN_AT..CLOSE_AT hold a top-level `..` (functional update or rest pattern)."""
     depth = 0
-    j = open_at + 1
-    while j < close_at:
-        ch = code[j]
-        if ch in "{([":
+    for m in _REST_OR_DELIM.finditer(code, open_at + 1, close_at):
+        tok = m.group(0)
+        if tok == "..":
+            if depth == 0:
+                return True
+        elif tok in "{([":
             depth += 1
-        elif ch in "})]":
+        else:
             depth -= 1
-        elif depth == 0 and code.startswith("..", j):
-            return True
-        j += 1
     return False
 
 
-def struct_index(repo: Path, paths: list[str], head: str | None = None) -> dict[str, tuple[bool, int, set[str]]]:
+def _may_have_tests(path: str, text: str) -> bool:
+    return bool(TEST_PATH.search(path)) or "#[cfg(test)]" in text
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    if len(spans) <= 1:
+        return spans
+    merged = [spans[0]]
+    for a, b in spans[1:]:
+        pa, pb = merged[-1]
+        if a <= pb:
+            if b > pb:
+                merged[-1] = (pa, b)
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _read_one_disk(repo_str: str, path: str) -> tuple[str, str | None]:
+    try:
+        with open(os.path.join(repo_str, path), encoding="utf-8", errors="replace") as fh:
+            return path, fh.read()
+    except OSError:
+        return path, None
+
+
+def _read_many(repo: Path, head: str | None, paths: list[str]) -> dict[str, str]:
+    """Read PATHS from the working tree (HEAD is None) or in one `git cat-file --batch` call."""
+    if not paths:
+        return {}
+    if head is None:
+        repo_str = str(repo)
+        texts: dict[str, str] = {}
+        for path in paths:
+            _, content = _read_one_disk(repo_str, path)
+            if content is not None:
+                texts[path] = content
+        return texts
+    specs = "".join(f"{head}:{path}\n" for path in paths).encode("utf-8")
+    blob_data = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=specs, capture_output=True, check=True,
+    ).stdout
+    texts = {}
+    pos = 0
+    for path in paths:
+        nl = blob_data.index(b"\n", pos)
+        header = blob_data[pos:nl].decode("utf-8", errors="replace")
+        if header.endswith(" missing"):
+            pos = nl + 1
+            continue
+        size = int(header.rsplit(" ", 1)[1])
+        start = nl + 1
+        end = start + size
+        text = blob_data[start:end].decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        texts[path] = text
+        pos = end + 1
+    return texts
+
+
+def struct_index(repo: Path, paths: list[str], head: str | None = None,
+                 *, _stripped_cache: dict[str, tuple[str, str]] | None = None,
+                 _texts: dict[str, str] | None = None) -> dict[str, tuple[bool, int, set[str]]]:
     """Each named-field struct defined outside test code in PATHS: name -> (every definition implements Default,
     the fewest named fields of any definition, the files that define it)."""
     index: dict[str, tuple[bool, int, set[str]]] = {}
     impls: set[str] = set()
     test_names: set[str] = set()
+    loaded = _texts if _texts is not None else (_read_many(repo, head, paths) if head is not None else None)
+    repo_str = str(repo)
     for path in paths:
-        text = read_at(repo, head, path)
+        text = loaded.get(path) if loaded is not None else _read_one_disk(repo_str, path)[1]
         if text is None:
             continue
         if "struct" not in text:
             if "Default" in text:
                 impls.update(IMPL_DEFAULT.findall(text))
+            if _stripped_cache is not None and "{" in text and _may_have_tests(path, text):
+                _stripped_cache[path] = (text, "")
             continue
-        impls.update(IMPL_DEFAULT.findall(text))
+        if "Default" in text:
+            impls.update(IMPL_DEFAULT.findall(text))
         code = strip_code(text)
-        spans = test_spans(path, code)
+        if _stripped_cache is not None and "{" in text and _may_have_tests(path, text):
+            _stripped_cache[path] = (text, code)
+        spans = test_spans(path, code) if _may_have_tests(path, text) else []
         for m in STRUCT_DEF_ANY.finditer(code):
             name = m.group(1)
             if any(a <= m.start() <= b for a, b in spans):
@@ -174,47 +278,52 @@ def test_spans(path: str, code: str) -> list[tuple[int, int]]:
 
 
 def findings(path: str, text: str, index: dict[str, tuple[bool, int, set[str]]],
-             lines: set[int] | None) -> list[tuple[int, str, bool]]:
+             lines: set[int] | None, *, _code: str | None = None,
+             _spans: list[tuple[int, int]] | None = None) -> list[tuple[int, str, bool]]:
     """(line, name, has Default) for each literal or pattern in PATH's test code that names every field of a
     product struct defined in another file, with MIN_FIELDS or more fields; LINES limits the opening lines
     considered (None: every line). A line carrying OPT_OUT in a comment is left alone."""
-    code = strip_code(text)
-    spans = test_spans(path, code)
+    if _code is None and not _may_have_tests(path, text):
+        return []
+    code = strip_code(text) if _code is None else _code
+    spans = test_spans(path, code) if _spans is None else _spans
     if not spans:
         return []
-    starts = [0]
-    for i, ch in enumerate(code):
-        if ch == "\n":
-            starts.append(i + 1)
+    nl_starts: list[int] | None = None
+    raw_lines: list[str] | None = None
     found = []
-    for m in LITERAL.finditer(code):
-        name = m.group(2)
-        known = index.get(name)
-        if known is None or known[1] < MIN_FIELDS or path in known[2]:
-            continue
-        prefix = m.group(1).rstrip(":").rsplit("::", 1)[-1]
-        if prefix[:1].isupper() or prefix == "Self":
-            continue  # `Enum::Variant {` or `Type::Assoc`: not the struct of that name
-        at = m.start()
-        if not any(a <= at <= b for a, b in spans):
-            continue
-        line_start = code.rfind("\n", 0, at) + 1
-        if NOT_LITERAL_BEFORE.search(code[line_start:at]):
-            continue
-        lineno = code.count("\n", 0, at) + 1
-        if lines is not None and lineno not in lines:
-            continue
-        brace = m.end() - 1
-        close = close_brace(code, brace)
-        if not code[brace + 1:close].strip() or has_rest(code, brace, close):
-            continue
-        # A block after a condition (`if x == Name {`), not a literal: Rust forbids a bare struct literal there.
-        if re.search(r"\b(if|while|match|in)\b[^;{}]*$", code[line_start:at]) and not re.search(r"[=(,]\s*$", code[line_start:at]):
-            continue
-        line_text = text.splitlines()[lineno - 1] if lineno <= text.count("\n") + 1 else ""
-        if OPT_OUT in line_text:
-            continue
-        found.append((lineno, name, known[0]))
+    for span_start, span_end in _merge_spans(spans):
+        for m in LITERAL.finditer(code, span_start, span_end):
+            name = m.group(2)
+            known = index.get(name)
+            if known is None or known[1] < MIN_FIELDS or path in known[2]:
+                continue
+            prefix = m.group(1).rstrip(":").rsplit("::", 1)[-1]
+            if prefix[:1].isupper() or prefix == "Self":
+                continue  # `Enum::Variant {` or `Type::Assoc`: not the struct of that name
+            at = m.start()
+            if nl_starts is None:
+                nl_starts = [0, *(nm.start() + 1 for nm in _NEWLINE.finditer(code))]
+            lineno = bisect_right(nl_starts, at)
+            line_start = nl_starts[lineno - 1]
+            before = code[line_start:at]
+            if NOT_LITERAL_BEFORE.search(before):
+                continue
+            if lines is not None and lineno not in lines:
+                continue
+            brace = m.end() - 1
+            close = close_brace(code, brace)
+            if not code[brace + 1:close].strip() or has_rest(code, brace, close):
+                continue
+            # A block after a condition (`if x == Name {`), not a literal: Rust forbids a bare struct literal there.
+            if _COND_BEFORE.search(before) and not _ASSIGN_END.search(before):
+                continue
+            if raw_lines is None:
+                raw_lines = text.splitlines()
+            line_text = raw_lines[lineno - 1] if lineno <= len(raw_lines) else ""
+            if OPT_OUT in line_text:
+                continue
+            found.append((lineno, name, known[0]))
     return found
 
 
@@ -274,32 +383,42 @@ def main(argv: list[str] | None = None) -> int:
     rows = []
     if args.cmd == "list":
         paths = rust_files(repo)
-        index = struct_index(repo, paths)
+        cached: dict[str, tuple[str, str]] = {}
+        index = struct_index(repo, paths, _stripped_cache=cached)
         for path in paths:
-            text = read_at(repo, None, path)
-            if text and "{" in text:
-                rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, None)]
+            entry = cached.get(path)
+            if entry is None:
+                continue
+            text, code = entry
+            rows += [(path, line, name, dflt)
+                     for line, name, dflt in findings(path, text, index, None, _code=code or None)]
         for path, line, name, dflt in rows:
             print(f"{path}:{line}: {name}{'' if dflt else ' (no Default)'}")
         print(f"{len(rows)} test literal(s) of a Default struct name every field", file=sys.stderr)
         return 0
     head = None if args.head == "HEAD" else args.head
-    texts = {}
+    added = added_lines(repo, args.base, args.head)
+    added_paths = sorted(added)
+    loaded_added = _read_many(repo, head, added_paths) if head is not None else None
+    texts: dict[str, tuple[str, set[int], str, list[tuple[int, int]]]] = {}
     names: set[str] = set()
-    for path, lines in sorted(added_lines(repo, args.base, args.head).items()):
-        text = read_at(repo, head, path)
-        if not text:
+    for path in added_paths:
+        lines = added[path]
+        text = loaded_added.get(path) if loaded_added is not None else read_at(repo, None, path)
+        if not text or not _may_have_tests(path, text):
             continue
         code = strip_code(text)
-        if not test_spans(path, code):
+        spans = test_spans(path, code)
+        if not spans:
             continue
-        texts[path] = (text, lines)
+        texts[path] = (text, lines, code, spans)
         for lineno, line in enumerate(code.splitlines(), 1):
             if lineno in lines:
                 names.update(m.group(2) for m in LITERAL.finditer(line))
     index = struct_index(repo, defining_files(repo, head, names), head) if names else {}
-    for path, (text, lines) in texts.items():
-        rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
+    for path, (text, lines, code, spans) in texts.items():
+        rows += [(path, line, name, dflt)
+                 for line, name, dflt in findings(path, text, index, lines, _code=code, _spans=spans)]
     for path, line, name, dflt in rows:
         how = HOW if dflt else HOW_NO_DEFAULT.format(name=name)
         print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (defined in another file) "

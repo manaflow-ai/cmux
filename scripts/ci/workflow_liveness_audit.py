@@ -200,14 +200,42 @@ def title_patterns(wf: Workflow) -> list[re.Pattern]:
 
 
 def git_workflows(ref: str) -> list[tuple[str, str]]:
-    names = subprocess.run(["git", "ls-tree", "--name-only", f"{ref}:{WORKFLOW_DIR}"], check=True,
-                           capture_output=True, text=True).stdout.split()
-    out = []
-    for name in names:
+    raw_tree = subprocess.run(
+        ["git", "ls-tree", "-z", f"{ref}:{WORKFLOW_DIR}"],
+        check=True, capture_output=True,
+    ).stdout
+    entries: list[tuple[str, str]] = []
+    for record in raw_tree.split(b"\0"):
+        if not record:
+            continue
+        meta, _, name_b = record.partition(b"\t")
+        name = name_b.decode("utf-8", errors="surrogateescape")
         if name.endswith((".yml", ".yaml")):
-            text = subprocess.run(["git", "show", f"{ref}:{WORKFLOW_DIR}/{name}"], check=True,
-                                  capture_output=True, text=True).stdout
-            out.append((f"{WORKFLOW_DIR}/{name}", text))
+            parts = meta.decode("ascii").split()
+            if len(parts) >= 3 and parts[1] == "blob":
+                entries.append((parts[2], name))
+    if not entries:
+        return []
+    specs = "".join(f"{oid}\n" for oid, _ in entries).encode("ascii")
+    blob_data = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input=specs, check=True, capture_output=True,
+    ).stdout
+    out: list[tuple[str, str]] = []
+    pos = 0
+    for oid, name in entries:
+        nl = blob_data.index(b"\n", pos)
+        header = blob_data[pos:nl].decode("ascii")
+        if header.endswith(" missing"):
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"], stderr=header.encode("ascii"))
+        size = int(header.rsplit(" ", 1)[1])
+        start = nl + 1
+        end = start + size
+        text = blob_data[start:end].decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        pos = end + 1
+        out.append((f"{WORKFLOW_DIR}/{name}", text))
     return out
 
 
@@ -262,13 +290,18 @@ def runs_by_file(workflows: list[Workflow], titles: collections.Counter) -> dict
     """Jobs in the window per file name (a file on two refs shares its count: the feed has no ref for old rows)."""
     exact: dict[str, set[str]] = collections.defaultdict(set)
     pats: dict[str, list[re.Pattern]] = collections.defaultdict(list)
+    seen_pats: dict[str, set[str]] = collections.defaultdict(set)
     for wf in workflows:
         for template in (wf.name, wf.run_name):
             template = " ".join(template.split())
             if template and not EXPR.search(template):
                 exact[template].add(wf.file)
             elif template:
-                pats[wf.file].extend(literal_patterns(template))
+                seen = seen_pats[wf.file]
+                for rx in literal_patterns(template):
+                    if rx.pattern not in seen:
+                        seen.add(rx.pattern)
+                        pats[wf.file].append(rx)
         if not wf.name:
             exact[wf.path].add(wf.file)
     out = {wf.file: 0 for wf in workflows}
