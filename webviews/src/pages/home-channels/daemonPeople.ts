@@ -18,12 +18,21 @@ export const CHIEF_PROFILE_WS_CAPABILITY = "chief-profile-ws-v1";
 export const AVATAR_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 export const AVATAR_MAX_BYTES = 1024 * 1024;
 
+const ENGINE_KEYS = ["harness", "model", "effort"] as const;
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+function strList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === "string") out.push(item);
+  }
+  return out;
+}
 
 /** A Chief record as the page shows it. */
 export function chief(raw: Json): HomeChief {
-  const list = (value: unknown) =>
-    Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
   const avatar = raw.avatar as Json | null | undefined;
   const result: HomeChief = {
     id: str(raw.id),
@@ -31,9 +40,9 @@ export function chief(raw: Json): HomeChief {
     role: str(raw.role),
     personality: str(raw.personality),
     instructions: str(raw.instructions),
-    tools: list(raw.tools),
-    harnesses: list(raw.harnesses),
-    selfEdit: list(raw.self_edit),
+    tools: strList(raw.tools),
+    harnesses: strList(raw.harnesses),
+    selfEdit: strList(raw.self_edit),
     isDefault: raw.is_default === true,
     rev: typeof raw.rev === "number" ? raw.rev : Number(raw.rev) || 0,
     createdAt: str(raw.created_at),
@@ -43,8 +52,16 @@ export function chief(raw: Json): HomeChief {
   const engine = raw.engine as Json | null | undefined;
   if (engine && typeof engine === "object") {
     const picked: NonNullable<HomeChief["engine"]> = {};
-    for (const key of ["harness", "model", "effort"] as const) if (str(engine[key])) picked[key] = str(engine[key]);
-    if (Object.keys(picked).length > 0) result.engine = picked;
+    let hasEngine = false;
+    for (let i = 0; i < ENGINE_KEYS.length; i += 1) {
+      const key = ENGINE_KEYS[i]!;
+      const value = str(engine[key]);
+      if (value) {
+        picked[key] = value;
+        hasEngine = true;
+      }
+    }
+    if (hasEngine) result.engine = picked;
   }
   if (raw.locked === true) result.locked = true;
   return result;
@@ -100,27 +117,47 @@ export class DaemonPeople {
   /** The directory: everyone but me, Chiefs first. */
   async directory(project: (raw: Json) => HomeParticipant): Promise<HomeParticipant[]> {
     const known = await this.known();
-    return [...known.values()]
-      .filter((entry) => String(entry.id) !== this.me())
-      .map(project)
-      .sort((a, b) => Number(b.chief) - Number(a.chief) || compareLocale(a.name, b.name));
+    const me = this.me();
+    const out: HomeParticipant[] = [];
+    for (const entry of known.values()) {
+      if (String(entry.id) !== me) out.push(project(entry));
+    }
+    return out.sort((a, b) => Number(b.chief) - Number(a.chief) || compareLocale(a.name, b.name));
   }
 
   /** My direct message with one participant (the oldest such conversation), else a new
    * conversation of these participants, titled `title` (or by their names). */
   async start(ids: readonly string[], title: string, key: string): Promise<string> {
     const me = this.me();
-    const others = [...new Set(ids.filter((id) => id && id !== me))];
+    const seen = new Set<string>();
+    const others: string[] = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i]!;
+      if (!id || id === me || seen.has(id)) continue;
+      seen.add(id);
+      others.push(id);
+    }
     if (others.length === 0) throw pageError("cmux.page.invalid_params", "participants");
     const name = title.trim();
     if (others.length === 1 && !name) {
       const list = await this.local.request<{ conversations: Json[] }>("conversation-list");
-      const direct = (list.conversations ?? [])
-        .filter((summary) => {
-          const members = ((summary.participants as Json[]) ?? []).map((entry) => String(entry.id));
-          return members.length === 2 && members.includes(me) && members.includes(others[0]!);
-        })
-        .sort((a, b) => compareLocale(str(a.created_at), str(b.created_at)))[0];
+      const target = others[0]!;
+      let direct: Json | undefined;
+      let directCreated = "";
+      const conversations = list.conversations ?? [];
+      for (let i = 0; i < conversations.length; i += 1) {
+        const summary = conversations[i]!;
+        const participants = (summary.participants as Json[]) ?? [];
+        if (participants.length !== 2) continue;
+        const firstId = String(participants[0]!.id);
+        const secondId = String(participants[1]!.id);
+        if (!((firstId === me && secondId === target) || (firstId === target && secondId === me))) continue;
+        const createdAt = str(summary.created_at);
+        if (!direct || compareLocale(createdAt, directCreated) < 0) {
+          direct = summary;
+          directCreated = createdAt;
+        }
+      }
       if (direct) return String(direct.id);
     }
     const known = await this.known();
