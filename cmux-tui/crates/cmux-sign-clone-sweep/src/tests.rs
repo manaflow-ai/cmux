@@ -553,3 +553,95 @@ fn sign_clone_cutoff_keeps_the_last_ten_minutes() {
     let long_ago = now - Duration::from_secs(86_400);
     assert_eq!(cutoff(long_ago, now), long_ago);
 }
+
+fn build_bplist00_dict(pairs: &[(&str, &str, bool)]) -> Vec<u8> {
+    let n = pairs.len();
+    let total_objs = 1 + 2 * n;
+    let mut buf = b"bplist00".to_vec();
+    let mut offsets = Vec::with_capacity(total_objs);
+
+    offsets.push(buf.len());
+    if n < 15 {
+        buf.push(0xD0 | (n as u8));
+    } else {
+        buf.push(0xDF);
+        buf.push(0x10);
+        buf.push(n as u8);
+    }
+    for i in 0..n {
+        buf.push((1 + i) as u8);
+    }
+    for i in 0..n {
+        buf.push((1 + n + i) as u8);
+    }
+
+    let push_str = |buf: &mut Vec<u8>, s: &str, utf16: bool| {
+        if utf16 {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            if units.len() < 15 {
+                buf.push(0x60 | (units.len() as u8));
+            } else {
+                buf.push(0x6F);
+                buf.push(0x10);
+                buf.push(units.len() as u8);
+            }
+            for u in units {
+                buf.extend_from_slice(&u.to_be_bytes());
+            }
+        } else {
+            let bytes = s.as_bytes();
+            if bytes.len() < 15 {
+                buf.push(0x50 | (bytes.len() as u8));
+            } else {
+                buf.push(0x5F);
+                buf.push(0x10);
+                buf.push(bytes.len() as u8);
+            }
+            buf.extend_from_slice(bytes);
+        }
+    };
+
+    for (k, _, utf16) in pairs {
+        offsets.push(buf.len());
+        push_str(&mut buf, k, *utf16);
+    }
+    for (_, v, utf16) in pairs {
+        offsets.push(buf.len());
+        push_str(&mut buf, v, *utf16);
+    }
+
+    let table_offset = buf.len();
+    for off in &offsets {
+        buf.extend_from_slice(&(*off as u16).to_be_bytes());
+    }
+    buf.extend_from_slice(&[0u8; 6]);
+    buf.push(2);
+    buf.push(1);
+    buf.extend_from_slice(&(total_objs as u64).to_be_bytes());
+    buf.extend_from_slice(&0u64.to_be_bytes());
+    buf.extend_from_slice(&(table_offset as u64).to_be_bytes());
+    buf
+}
+
+#[test]
+fn sign_clone_plist_binary_ascii_utf16_and_xml_entity_keys() {
+    let bplist = build_bplist00_dict(&[
+        ("CFBundleName", "cmux", false),
+        ("CFBundleShortVersionString", "1.0", false),
+        ("CFBundleIdentifier", "com.cmuxterm.app.nightly", false),
+        ("CFBundleExecutable", "cmux-\u{00e9}", true),
+    ]);
+    assert_eq!(
+        plist_string(&bplist, "CFBundleIdentifier").as_deref(),
+        Some("com.cmuxterm.app.nightly")
+    );
+    assert_eq!(plist_string(&bplist, "CFBundleExecutable").as_deref(), Some("cmux-\u{00e9}"));
+    assert_eq!(plist_string(&bplist, "MissingKey"), None);
+
+    let xml_ent_key = "<plist><dict><key>CF&amp;Key</key><string>ok</string>\
+                       <key>Other</key><string>plain</string></dict></plist>";
+    assert_eq!(plist_string(xml_ent_key.as_bytes(), "CF&Key").as_deref(), Some("ok"));
+    let xml_bad_other = "<plist><dict><key>CFBundleIdentifier</key><string>com.cmuxterm.app</string>\
+                         <key>Other</key><string>&bogus;</string></dict></plist>";
+    assert_eq!(plist_string(xml_bad_other.as_bytes(), "CFBundleIdentifier"), None);
+}
