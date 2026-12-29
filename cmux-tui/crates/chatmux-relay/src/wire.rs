@@ -139,9 +139,8 @@ fn get_u64(frame: &Value, name: &str) -> Option<u64> {
     frame.get(name).and_then(Value::as_u64)
 }
 
-fn has_supported_version(frame: &Value, minimum: u64) -> bool {
-    get_u64(frame, "version")
-        .is_some_and(|version| (minimum..=ADVERTISED_PROTOCOL_VERSION).contains(&version))
+fn is_supported_version(version: Option<u64>, minimum: u64) -> bool {
+    version.is_some_and(|version| (minimum..=ADVERTISED_PROTOCOL_VERSION).contains(&version))
 }
 
 fn minimum_version_for_type(frame_type: &str) -> Option<u64> {
@@ -160,43 +159,82 @@ fn minimum_version_for_type(frame_type: &str) -> Option<u64> {
     }
 }
 
-/// Minimal runtime validator for server frames. Returns `None` only for
-/// frames that are not usable at all (the caller ignores them and keeps the
-/// socket); unknown types come back as `ServerFrame::Unknown`.
-pub fn parse_server_frame(raw: &str) -> Option<ServerFrame> {
-    let frame: Value = serde_json::from_str(raw).ok()?;
-    let frame_type = frame.get("type").and_then(Value::as_str)?.to_owned();
+fn needs_raw_value_type(frame_type: &str) -> bool {
+    matches!(
+        frame_type,
+        "action_request"
+            | "workspace_request"
+            | "fs_watch_open"
+            | "fs_watch_close"
+            | "pty_open"
+            | "pty_input"
+            | "pty_resize"
+            | "pty_flow"
+            | "pty_close"
+            | "surface_list"
+    )
+}
+
+fn might_carry_raw_value(raw: &str) -> bool {
+    raw.contains("\"pty_")
+        || raw.contains("\"action_request\"")
+        || raw.contains("\"workspace_request\"")
+        || raw.contains("\"fs_watch_")
+        || raw.contains("\"surface_list\"")
+}
+
+#[path = "wire_envelope.rs"]
+mod envelope;
+use envelope::WireEnvelope;
+
+fn finish_envelope(env: WireEnvelope) -> Option<ServerFrame> {
+    let frame_type = env.frame_type?;
     if minimum_version_for_type(&frame_type)
-        .is_some_and(|minimum| !has_supported_version(&frame, minimum))
+        .is_some_and(|minimum| !is_supported_version(env.version, minimum))
     {
         return None;
     }
     match frame_type.as_str() {
         "hello_accepted" => {
-            let heartbeat_interval_ms = get_u64(&frame, "heartbeatIntervalMs")
-                .filter(|value| (1..=i32::MAX as u64).contains(value))?;
-            let relay_protocol_version = get_u64(&frame, "relayProtocolVersion")
+            let heartbeat_interval_ms =
+                env.heartbeat_interval_ms.filter(|value| (1..=i32::MAX as u64).contains(value))?;
+            let relay_protocol_version = env
+                .relay_protocol_version
                 .filter(|value| (FRAME_VERSION..=ADVERTISED_PROTOCOL_VERSION).contains(value))?;
             Some(ServerFrame::HelloAccepted(HelloAccepted {
                 relay_protocol_version,
                 heartbeat_interval_ms,
-                machine_name: get_str(&frame, "machineName")?,
-                scope: get_str(&frame, "scope")?,
-                trust: get_str(&frame, "trust")?,
-                owner_user_id: get_str(&frame, "ownerUserId").filter(|value| !value.is_empty()),
-                managed_session_token: get_str(&frame, "managedSessionToken"),
+                machine_name: env.machine_name?,
+                scope: env.scope?,
+                trust: env.trust?,
+                owner_user_id: env.owner_user_id.filter(|value| !value.is_empty()),
+                managed_session_token: env.managed_session_token,
             }))
         }
         "upgrade_required" => Some(ServerFrame::UpgradeRequired {
-            min_version: get_u64(&frame, "minVersion")?,
-            message: get_str(&frame, "message")?,
+            min_version: env.min_version?,
+            message: env.message?,
         }),
         "heartbeat_ack" => Some(ServerFrame::HeartbeatAck),
         "trust_ack" => {
-            let trust = get_str(&frame, "trust")?;
+            let trust = env.trust?;
             crate::trust::Trust::parse(&trust)?;
             Some(ServerFrame::TrustAck { trust })
         }
+        "error" => Some(ServerFrame::Error { code: env.code?, message: env.message }),
+        _ => Some(ServerFrame::Unknown { frame_type }),
+    }
+}
+
+fn parse_raw_server_frame(raw: &str) -> Option<ServerFrame> {
+    let frame: Value = serde_json::from_str(raw).ok()?;
+    let frame_type = frame.get("type").and_then(Value::as_str)?;
+    if minimum_version_for_type(frame_type)
+        .is_some_and(|minimum| !is_supported_version(get_u64(&frame, "version"), minimum))
+    {
+        return None;
+    }
+    match frame_type {
         "action_request" => Some(ServerFrame::ActionRequest {
             action_id: get_str(&frame, "actionId")?,
             verb: get_str(&frame, "verb")?,
@@ -206,14 +244,37 @@ pub fn parse_server_frame(raw: &str) -> Option<ServerFrame> {
             Some(ServerFrame::Workspace { frame })
         }
         "pty_open" | "pty_input" | "pty_resize" | "pty_flow" | "pty_close" | "surface_list" => {
-            Some(ServerFrame::Pty { frame_type, raw: frame })
+            Some(ServerFrame::Pty { frame_type: frame_type.to_owned(), raw: frame })
         }
-        "error" => Some(ServerFrame::Error {
-            code: get_str(&frame, "code")?,
+        _ => finish_envelope(WireEnvelope {
+            frame_type: Some(frame_type.to_owned()),
+            version: get_u64(&frame, "version"),
+            heartbeat_interval_ms: get_u64(&frame, "heartbeatIntervalMs"),
+            relay_protocol_version: get_u64(&frame, "relayProtocolVersion"),
+            machine_name: get_str(&frame, "machineName"),
+            scope: get_str(&frame, "scope"),
+            trust: get_str(&frame, "trust"),
+            owner_user_id: get_str(&frame, "ownerUserId"),
+            managed_session_token: get_str(&frame, "managedSessionToken"),
+            min_version: get_u64(&frame, "minVersion"),
             message: get_str(&frame, "message"),
+            code: get_str(&frame, "code"),
         }),
-        _ => Some(ServerFrame::Unknown { frame_type }),
     }
+}
+
+/// Minimal runtime validator for server frames. Returns `None` only for
+/// frames that are not usable at all (the caller ignores them and keeps the
+/// socket); unknown types come back as `ServerFrame::Unknown`.
+pub fn parse_server_frame(raw: &str) -> Option<ServerFrame> {
+    if might_carry_raw_value(raw) {
+        return parse_raw_server_frame(raw);
+    }
+    let env: WireEnvelope = serde_json::from_str(raw).ok()?;
+    if env.frame_type.as_deref().is_some_and(needs_raw_value_type) {
+        return parse_raw_server_frame(raw);
+    }
+    finish_envelope(env)
 }
 
 #[cfg(test)]
