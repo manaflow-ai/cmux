@@ -6,6 +6,7 @@
 // into rows. The person's choices the page's sections kept in their own state (a fold, Show more, a
 // Reconnect under way) are kept here, since the App's rows have none.
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
+import { sameJson } from "../../../../sameJson";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { OpenBackgroundTasks } from "../../backgroundTasks/openBackgroundTasks";
 import { usePaneLanguage, useT } from "../../i18n";
@@ -168,7 +169,7 @@ export type NativeSessionInfoProps = {
 
 /// Sends the model when it changes, coalesced to a frame; withdraws it when the chat's panel goes.
 function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoActions, onRevealed?: () => void) {
-  const sent = useRef<string>(undefined);
+  const sent = useRef<typeof info>(undefined);
   const mounted = useRef(false);
   const posted = useRef(0);
   const reveal = useRef(info.reveal);
@@ -189,9 +190,8 @@ function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoAct
   }, [actions, info.sections]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const text = JSON.stringify(info);
-      if (text === sent.current) return;
-      sent.current = text;
+      if (sent.current !== undefined && sameJson(info, sent.current)) return;
+      sent.current = info;
       const request = ++posted.current;
       void postNative("pane.sessionInfo", { info })
         .then(() => {
@@ -748,9 +748,10 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
 }
 
 function omitRecordKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
+  if (!Object.hasOwn(record, key)) return record as Record<string, T>;
   const next: Record<string, T> = {};
-  for (const [entryKey, value] of Object.entries(record)) {
-    if (entryKey !== key) next[entryKey] = value;
+  for (const entryKey in record) {
+    if (Object.hasOwn(record, entryKey) && entryKey !== key) next[entryKey] = record[entryKey]!;
   }
   return next;
 }

@@ -48,7 +48,7 @@ export function withExtensionCommands(
   for (let i = 0; i < extension.length; i += 1) {
     const command = extension[i]!;
     if (!taken.has(command.name.toLowerCase())) {
-      out ??= [...commands];
+      if (out === undefined) out = commands.slice();
       out.push(command);
     }
   }

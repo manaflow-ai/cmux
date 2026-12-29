@@ -138,3 +138,112 @@ fn worktree_include_cached_parent_copy_preserves_modes_negations_and_existing() 
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn wave156_hex_helpers_match_format_across_boundaries() {
+    let all: Vec<u8> = (0u8..=255).collect();
+    for len in [0usize, 1, 8, 12, 16, 32, 63, 64, 65, 127, 128, 129, 256] {
+        let slice = all.get(..len).unwrap();
+        let expected: String = slice.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(crate::hex_lower(slice), expected);
+        let mut buf = String::from("pre:");
+        crate::push_hex_lower(&mut buf, slice);
+        assert_eq!(buf, format!("pre:{expected}"));
+    }
+    let dig: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(7));
+    let expected: String = dig.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(crate::hex_lower_32(&dig).as_slice(), expected.as_bytes());
+}
+
+#[test]
+fn wave156_credential_scan_matches_case_and_non_utf8_edges() {
+    use crate::git_ops::checkpoint::scan::credential;
+
+    for yes in [
+        b".env".as_slice(),
+        b"dir/.ENV",
+        b"dir/.env.local",
+        b"dir/.ENV.PROD",
+        b".ssh/ID_ED25519",
+        b"certs/server.PEM",
+        b"a/\xff.pem",
+        b".env.\xff",
+        b"id_rsa\xff",
+    ] {
+        assert!(credential(yes), "expected credential: {yes:?}");
+    }
+    for no in [
+        b"src/main.rs".as_slice(),
+        b".env.example",
+        b".ENV.TEMPLATE",
+        b".ssh/id_ed25519.pub",
+        b".ssh/ID_RSA.PUB",
+        b"\xff.env",
+        b"README.md",
+    ] {
+        assert!(!credential(no), "unexpected credential: {no:?}");
+    }
+}
+
+#[test]
+fn wave156_list_entries_matches_unicode_and_partial_limits() {
+    use serde_json::json;
+
+    let sample = vec![
+        ("zebra.rs", false),
+        ("Alpha", true),
+        ("alpha", true),
+        ("beta.txt", false),
+        ("Äpfel.txt", false),
+        ("äpfel.txt", false),
+        ("apfel.txt", false),
+        ("Straße.md", false),
+        ("ΟΣ", false),
+        ("οσ", false),
+        ("ος", false),
+        ("dir_b", true),
+        ("Dir_A", true),
+    ];
+    let reference = |mut ch: Vec<(&str, bool)>, lim: usize| -> Vec<serde_json::Value> {
+        ch.sort_by(|l, r| {
+            r.1.cmp(&l.1)
+                .then_with(|| l.0.to_lowercase().cmp(&r.0.to_lowercase()))
+                .then_with(|| l.0.cmp(r.0))
+        });
+        ch.iter()
+            .take(lim)
+            .map(|(n, d)| json!({"name": n, "kind": if *d { "directory" } else { "file" }}))
+            .collect()
+    };
+    for lim in [0usize, 1, 3, 5, sample.len(), sample.len() + 5] {
+        assert_eq!(
+            crate::git_ops::list::entries(sample.clone(), lim),
+            reference(sample.clone(), lim),
+            "mismatch at limit={lim}"
+        );
+    }
+}
+
+#[test]
+fn wave156_pr_remote_marker_and_fsname_edges() {
+    use crate::git_ops::pr_review_github::{PullRef, marker};
+    use sha2::{Digest as _, Sha256};
+
+    let pr = PullRef { owner: "Manaflow-AI".to_owned(), repo: "Cmux".to_owned(), number: 7 };
+    assert!(pr.is_remote("https://github.com/manaflow-ai/cmux.git"));
+    assert!(pr.is_remote("  HTTPS://GITHUB.COM/Manaflow-AI/CMUX.GIT/  "));
+    assert!(pr.is_remote("git@github.com:manaflow-ai/cmux"));
+    assert!(pr.is_remote("ssh://git@github.com/manaflow-ai/cmux.git"));
+    assert!(!pr.is_remote("https://gitlab.com/manaflow-ai/cmux.git"));
+    assert!(!pr.is_remote("https://github.com/manaflow-ai/cmux/extra"));
+
+    let digest = Sha256::digest(b"my-key");
+    let expected_id: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    assert_eq!(marker("my-key"), format!("<!-- cmux-review:{expected_id} -->"));
+
+    assert_eq!(
+        crate::projection::fsname_for(Some("/Users/dev/My Repo (1)/café~_+-.")),
+        "cmux-projection:/Users/dev/My%20Repo%20%281%29/caf%C3%A9~_+-."
+    );
+    assert_eq!(crate::projection::fsname_for(Some("bad\npath")), "cmux-projection");
+}

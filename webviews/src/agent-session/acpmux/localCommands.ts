@@ -50,20 +50,91 @@ const LOCAL: Readonly<Record<string, Readonly<Record<string, LocalCommandAction>
   },
 };
 
+const LOCAL_NAMES: Readonly<Record<string, readonly string[]>> = {
+  claude: Object.keys(LOCAL.claude!),
+  codex: Object.keys(LOCAL.codex!),
+};
+const EMPTY_NAMES: readonly string[] = [];
+
+function isJsSpace(code: number): boolean {
+  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  if (code < 0xa0) return false;
+  return (
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
+function matchAsciiLower(prompt: string, start: number, literal: string): boolean {
+  for (let i = 0; i < literal.length; i += 1) {
+    if ((prompt.charCodeAt(start + i) | 32) !== literal.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 export type LocalCommand = { name: string; action: LocalCommandAction };
 
 /// The local command `prompt` is for this harness, typed alone (no arguments, no other words);
 /// undefined for anything else, which keeps the normal send path.
+function localHarnessKey(harness: string | undefined): "claude" | "codex" | undefined {
+  if (harness === "claude" || harness === "codex") return harness;
+  const key = agentKey(harness);
+  return key === "claude" || key === "codex" ? key : undefined;
+}
+
 export function localCommand(prompt: string, harness: string | undefined): LocalCommand | undefined {
-  const table = LOCAL[agentKey(harness) ?? ""];
-  if (!table) return undefined;
+  if (!harness) return undefined;
+  let start = 0;
+  let end = prompt.length;
+  if (end === 0) return undefined;
+  const c0 = prompt.charCodeAt(0);
+  if (c0 <= 0x20 || c0 >= 0xa0) {
+    while (start < end && isJsSpace(prompt.charCodeAt(start))) start += 1;
+  }
+  if (start >= end || prompt.charCodeAt(start) !== 47) return undefined;
+  const cLast = prompt.charCodeAt(end - 1);
+  if (cLast <= 0x20 || cLast >= 0xa0) {
+    while (end > start && isJsSpace(prompt.charCodeAt(end - 1))) end -= 1;
+  }
   // The composer's text is Markdown with typed characters escaped; a bare command has none.
-  const name = /^\/([a-z][\w-]*)$/i.exec(prompt.trim())?.[1]?.toLowerCase();
-  if (!name || !Object.hasOwn(table, name)) return undefined;
-  return { name, action: table[name]! };
+  const nameStart = start + 1;
+  const nameLen = end - nameStart;
+  if (nameLen < 3 || nameLen > 6) return undefined;
+  const key = localHarnessKey(harness);
+  if (!key) return undefined;
+  const table = LOCAL[key]!;
+  if (nameLen === 3) {
+    if (matchAsciiLower(prompt, nameStart, "mcp")) return { name: "mcp", action: table.mcp! };
+    return undefined;
+  }
+  if (nameLen === 4) {
+    if (key === "claude") {
+      if (matchAsciiLower(prompt, nameStart, "cost")) return { name: "cost", action: table.cost! };
+      if (matchAsciiLower(prompt, nameStart, "help")) return { name: "help", action: table.help! };
+    } else if (matchAsciiLower(prompt, nameStart, "diff")) {
+      return { name: "diff", action: table.diff! };
+    }
+    return undefined;
+  }
+  if (nameLen === 5) {
+    if (matchAsciiLower(prompt, nameStart, "usage")) return { name: "usage", action: table.usage! };
+    return undefined;
+  }
+  if (key === "codex" && matchAsciiLower(prompt, nameStart, "skills")) {
+    return { name: "skills", action: table.skills! };
+  }
+  return undefined;
 }
 
 /// The names that are local for this harness (tests and the gallery).
 export function localCommandNames(harness: string | undefined): readonly string[] {
-  return Object.keys(LOCAL[agentKey(harness) ?? ""] ?? {});
+  const key = localHarnessKey(harness);
+  return key ? LOCAL_NAMES[key]! : EMPTY_NAMES;
 }

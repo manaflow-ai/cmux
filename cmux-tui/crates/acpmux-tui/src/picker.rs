@@ -72,11 +72,12 @@ impl Picker {
             }
             if r.header {
                 // Keep a header when any of its rows match.
-                let any = self.rows.iter().skip(i + 1).take_while(|x| !x.header).any(|x| {
-                    x.label.to_lowercase().contains(&f)
-                        || x.value.to_lowercase().contains(&f)
-                        || x.group.to_lowercase().contains(&f)
-                });
+                let any =
+                    self.rows.iter().skip(i.saturating_add(1)).take_while(|x| !x.header).any(|x| {
+                        x.label.to_lowercase().contains(&f)
+                            || x.value.to_lowercase().contains(&f)
+                            || x.group.to_lowercase().contains(&f)
+                    });
                 if any {
                     vis.push(i);
                 }
@@ -98,17 +99,17 @@ impl Picker {
         if n == 0 {
             return;
         }
-        let mut c = self.cursor.min(n - 1);
+        let mut c = self.cursor.min(n.saturating_sub(1));
         let mut steps = 0;
         while self.visible.get(c).and_then(|&i| self.rows.get(i)).is_none_or(|row| row.header)
             && steps < n
         {
             if dir > 0 {
-                c = (c + 1) % n
+                c = c.saturating_add(1).checked_rem(n).unwrap_or(0)
             } else {
-                c = (c + n - 1) % n
+                c = c.saturating_add(n.saturating_sub(1)).checked_rem(n).unwrap_or(0)
             }
-            steps += 1;
+            steps = steps.saturating_add(1);
         }
         self.cursor = c;
     }
@@ -119,9 +120,9 @@ impl Picker {
         if n == 0 {
             return;
         }
-        let mut c = self.cursor.min(n - 1);
+        let mut c = self.cursor.min(n.saturating_sub(1));
         loop {
-            let next = if dir > 0 { c + 1 } else { c.wrapping_sub(1) };
+            let next = if dir > 0 { c.saturating_add(1) } else { c.wrapping_sub(1) };
             if next >= n {
                 break;
             }

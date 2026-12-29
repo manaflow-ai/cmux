@@ -40,18 +40,20 @@ export function subagentTarget(
   const claude = isHarness(family, "claude");
   const name = agent.task ?? agent.name;
   const id = claude ? agent.agentId : isHarness(family, "codex") ? agent.id : agent.agentId;
-  return { name, claude, ...(id ? { id } : {}) };
+  return id ? { name, claude, id } : { name, claude };
 }
 
 /// A Claude workflow's agent (workflowAgents.ts): its label and Claude's agentId for it.
 export function workflowAgentTarget(agent: { label?: string; agentId?: string }, fallback: string): SubagentTarget {
-  return { name: agent.label || fallback, claude: false, ...(agent.agentId ? { id: agent.agentId } : {}) };
+  const name = agent.label || fallback;
+  return agent.agentId ? { name, claude: false, id: agent.agentId } : { name, claude: false };
 }
 
 /// The prompt the chat's agent gets for `message` to `target`: the message kept as typed on the
 /// lines after the instruction, as Restart keeps a subagent's prompt (restart.ts).
 export function subagentRelayPrompt(target: SubagentTarget, message: string, t: Translate): string {
-  const values = { name: target.name, message, ...(target.id ? { id: target.id } : {}) };
+  const values: Record<string, string> = { name: target.name, message };
+  if (target.id) values.id = target.id;
   if (target.claude) return target.id ? t("subagents.relayClaudeId", values) : t("subagents.relayClaude", values);
   return target.id ? t("subagents.relayId", values) : t("subagents.relay", values);
 }
