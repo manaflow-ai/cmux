@@ -3,6 +3,12 @@
 // category column and a small thumbnail where a change has media.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+import type { Strings } from "../shared/i18n";
+import { formatReleaseDate, releaseView, type ReleaseItem } from "./model";
+import { categoryLabel, ChangesFold, Media, NotesUnavailable, RowActions, type PartsContext } from "./ReleaseParts";
+import { ChangePullRequest } from "./ChangePullRequest";
+import type { ChangelogSnapshot, ChangelogStore } from "./store";
+import type { IndexEntry } from "./types";
 
 const PARAGRAPH_BREAK_RE = /\n{2,}/;
 
@@ -10,12 +16,6 @@ function firstParagraph(summary: string): string {
   const cut = summary.search(PARAGRAPH_BREAK_RE);
   return cut < 0 ? summary : summary.slice(0, cut);
 }
-import type { Strings } from "../shared/i18n";
-import { formatReleaseDate, releaseView, type ReleaseItem } from "./model";
-import { categoryLabel, ChangesFold, Media, NotesUnavailable, RowActions, type PartsContext } from "./ReleaseParts";
-import { ChangePullRequest } from "./ChangePullRequest";
-import type { ChangelogSnapshot, ChangelogStore } from "./store";
-import type { IndexEntry } from "./types";
 
 export function DigestPage({ store, strings, s }: { store: ChangelogStore; strings: Strings; s: ChangelogSnapshot }) {
   const ctx: PartsContext = { strings, onTry: (id) => void store.tryIt(id) };

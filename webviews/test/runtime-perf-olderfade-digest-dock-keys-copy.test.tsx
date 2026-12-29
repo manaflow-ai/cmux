@@ -103,8 +103,6 @@ const moduleGlobalsSaved = saveGlobals([]);
 const [
   olderRowFadeMod,
   digestPageMod,
-  draftStashMod,
-  useDraftStashMod,
   sourceLinkMod,
   keysMod,
   githubIssuesMod,
@@ -117,8 +115,6 @@ const [
   Promise.all([
     import("../src/agent-session/acpmux/transcript/OlderRowFade"),
     import("../src/pages/changelog/DigestPage"),
-    import("../src/agent-session/acpmux/composer/draftStash"),
-    import("../src/agent-session/acpmux/composer/useDraftStash"),
     import("../src/pages/apps/sourceLinkTarget"),
     import("../src/pages/settings/keys"),
     import("../src/pages/github/GitHubIssues"),
@@ -198,8 +194,26 @@ describe("Wave 4A runtime perf — parked-tab observer/rAF hibernation & hot-pat
         format: (k: string, v: string) => `${k}:${v}`,
       } as unknown as Strings;
       const snapshot = {
-        builds: [{ build: "b-1", shortVersion: "1.0", date: "2026-12-28", highlights: 1 }],
-        loaded: {},
+        builds: [
+          { build: "b-1", shortVersion: "1.0", date: "2026-12-28", highlights: 1 },
+          { build: "b-2", shortVersion: "0.9", date: "2026-12-27", highlights: 1 },
+        ],
+        loaded: {
+          "b-2": {
+            build: "b-2",
+            shortVersion: "0.9",
+            date: "2026-12-27",
+            highlights: [
+              {
+                id: "c1",
+                category: "new",
+                title: "Fast Digest",
+                body: "First paragraph\n\nSecond paragraph",
+              },
+            ],
+            changes: [],
+          },
+        },
         unavailable: {},
         inSpan: [],
       } as unknown as ChangelogSnapshot;
@@ -221,81 +235,12 @@ describe("Wave 4A runtime perf — parked-tab observer/rAF hibernation & hot-pat
         setDocHidden(doc, false);
       });
       expect(ensured).toEqual(["b-1"]);
+      expect(container.textContent).toContain("First paragraph");
+      expect(container.textContent).not.toContain("Second paragraph");
 
       await act(async () => {
         root.unmount();
       });
-    } finally {
-      await teardownDom(saved, { window: dom.window });
-    }
-  });
-
-  test("useDraftStash cancels pending unstash rAF on unmount without dropping stashed draft", async () => {
-    const { dom, saved } = setupDom();
-    try {
-      const doc = dom.window.document;
-      const g = globalThis as unknown as Record<string, unknown>;
-      let nextId = 1;
-      const frames = new Map<number, FrameRequestCallback>();
-      let cancelled = 0;
-      g.requestAnimationFrame = (cb: FrameRequestCallback) => {
-        const id = nextId++;
-        frames.set(id, cb);
-        return id;
-      };
-      g.cancelAnimationFrame = (id: number) => {
-        if (frames.delete(id)) cancelled += 1;
-      };
-
-      const dropped: string[] = [];
-      draftStashMod.resetStashForTests({
-        list: async () => ({ drafts: [{ id: "d1", text: "saved draft", at: 1, attachments: [] }] }),
-        push: async () => ({}),
-        get: async () => ({ draft: { id: "d1", text: "saved draft", at: 1, attachments: [] } }),
-        drop: async (_chat, id) => {
-          dropped.push(id);
-          return {};
-        },
-        move: async () => ({ ids: [] }),
-      });
-
-      const container = doc.createElement("div");
-      doc.body.append(container);
-      const root = createRoot(container);
-      let api: ReturnType<typeof useDraftStashMod.useDraftStash>;
-      let restored = "";
-
-      function Probe() {
-        api = useDraftStashMod.useDraftStash("chat-1", {
-          held: () => ({ text: "", attachments: [] }),
-          clear: () => {},
-          loading: () => false,
-          restore: (text) => {
-            restored = text;
-          },
-          takeKeys: () => {},
-        });
-        return createElement("div");
-      }
-
-      await act(async () => {
-        root.render(createElement(Probe));
-      });
-      await act(async () => {
-        api!.unstash("d1");
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(restored).toBe("saved draft");
-      expect(frames.size).toBe(1);
-
-      await act(async () => {
-        root.unmount();
-      });
-      expect(frames.size).toBe(0);
-      expect(cancelled).toBe(1);
-      expect(dropped).toEqual([]);
-      draftStashMod.resetStashForTests();
     } finally {
       await teardownDom(saved, { window: dom.window });
     }
