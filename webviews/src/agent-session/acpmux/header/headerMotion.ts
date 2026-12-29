@@ -71,21 +71,48 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
   // Where each icon was laid out at the last render, relative to the host.
   const lefts = useRef(new Map<string, number>());
   const mounted = useRef(false);
-  const activeAnimations = useRef<Animation[]>([]);
+  const activeAnimations = useRef<Set<Animation>>(new Set());
   const stopVisibility = useRef<(() => void) | undefined>(undefined);
   const clearVisibility = () => {
     stopVisibility.current?.();
     stopVisibility.current = undefined;
   };
+  const cancelAllActive = () => {
+    clearVisibility();
+    const active = Array.from(activeAnimations.current);
+    activeAnimations.current.clear();
+    for (const running of active) running.cancel();
+  };
+  const ensureVisibilityWatch = (doc: Document | undefined) => {
+    if (stopVisibility.current || activeAnimations.current.size === 0 || typeof doc?.addEventListener !== "function")
+      return;
+    stopVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      cancelAllActive();
+      lefts.current = new Map();
+      mounted.current = false;
+    }, doc);
+  };
+  const trackAnimation = (animation: Animation, doc: Document | undefined) => {
+    activeAnimations.current.add(animation);
+    const done = () => {
+      activeAnimations.current.delete(animation);
+      if (activeAnimations.current.size === 0) clearVisibility();
+    };
+    animation.onfinish = done;
+    animation.oncancel = done;
+    if (animation.finished && typeof animation.finished.then === "function") {
+      void animation.finished.then(done, done);
+    }
+    ensureVisibilityWatch(doc);
+  };
   const key = ids.join(" ");
   useLayoutEffect(() => {
-    clearVisibility();
     const root = host.current;
     const doc = root?.ownerDocument;
     // `still`, `animated-cue`, and hidden tabs read no boxes at all: the shipped header pays nothing.
     if (!root || !motionSprings(style) || isPageHidden(doc)) {
-      for (const running of activeAnimations.current) running.cancel();
-      activeAnimations.current = [];
+      cancelAllActive();
       lefts.current = new Map();
       mounted.current = false;
       return;
@@ -95,7 +122,6 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
     const before = lefts.current;
     const after = new Map<string, number>();
     const mode = mounted.current ? motionMode(doc) : "none";
-    const started: Animation[] = [];
     for (const button of buttons) {
       const id = button.dataset.quickAction!;
       // The box includes a running glide's offset; the layout position is without it.
@@ -106,7 +132,7 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
       const was = before.get(id);
       if (was === undefined) {
         for (const running of button.getAnimations()) running.cancel();
-        started.push(
+        trackAnimation(
           button.animate(
             mode === "full"
               ? [
@@ -119,6 +145,7 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
               easing: mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc) : MOTION_EASE_OUT,
             },
           ),
+          doc,
         );
         continue;
       }
@@ -126,43 +153,24 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
       const from = was + offset - laidOut;
       if (mode !== "full" || Math.abs(from) < 0.5) continue;
       for (const running of button.getAnimations()) running.cancel();
-      started.push(
+      trackAnimation(
         button.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], {
           duration: MOTION_MS.standard,
           easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc),
         }),
+        doc,
       );
     }
     lefts.current = after;
     mounted.current = true;
-    activeAnimations.current = started;
-    if (started.length > 0 && typeof doc?.addEventListener === "function") {
-      stopVisibility.current = onPageVisibilityChange((hidden) => {
-        if (!hidden) return;
-        clearVisibility();
-        for (const running of activeAnimations.current) running.cancel();
-        activeAnimations.current = [];
-        lefts.current = new Map();
-        mounted.current = false;
-      }, doc);
-      if (started.every((animation) => animation.finished && typeof animation.finished.then === "function")) {
-        void Promise.allSettled(started.map((animation) => animation.finished)).then(() => {
-          if (activeAnimations.current === started) {
-            clearVisibility();
-            activeAnimations.current = [];
-          }
-        });
-      }
-    }
+    ensureVisibilityWatch(doc);
     // `key` stands for `ids`: rerun only when the icons change.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [key, style, host]);
 
   useEffect(
     () => () => {
-      clearVisibility();
-      for (const running of activeAnimations.current) running.cancel();
-      activeAnimations.current = [];
+      cancelAllActive();
     },
     [],
   );

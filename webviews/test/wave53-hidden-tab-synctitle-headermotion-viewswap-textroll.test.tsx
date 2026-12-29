@@ -244,6 +244,14 @@ describe("Wave 53: hidden-tab WAAPI & layout-read guards in SyncTitle, headerMot
     expect(animations.length).toBeGreaterThanOrEqual(2);
     expect(animations.every((a) => !a.cancelled)).toBe(true);
 
+    // Updating style mid-arrival (animated-spring -> animated-morph) must retain surviving animations & visibility coverage.
+    const countBeforeStyleChange = animations.length;
+    await act(async () => {
+      root!.render(<HeaderBar style="animated-morph" />);
+    });
+    expect(animations.length).toBe(countBeforeStyleChange);
+    expect(animations.every((a) => !a.cancelled)).toBe(true);
+
     setHidden(true);
     expect(animations.every((a) => a.cancelled)).toBe(true);
 
