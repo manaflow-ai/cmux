@@ -158,5 +158,39 @@ class IosSimCompilationCacheTests(unittest.TestCase):
             self.assertEqual(len(summary.read_text(encoding="utf-8")), before_len)
 
 
+    def test_prebuilt_ui_products_skips_compilation_cache_and_helpers_are_defined_outside_build_block(self) -> None:
+        # Regression (step 38898c1b0623): products=<ui-build-job> skips `if [[ -z "$ui_products_job" ]]; then`, so
+        # defining ios_sim_compilation_cache_settings inside that block caused exit 127 (`command not found`) on every
+        # prebuilt simulator shard. Helpers must be hoisted above that block, and the ui_xctestrun branch must skip
+        # calling ios_sim_compilation_cache_settings entirely.
+        build_if = self.text.index('if [[ -z "$ui_products_job" ]]; then  # compile only if products were not supplied')
+        for helper in (
+            "ios_sim_seed_source_packages() {",
+            "ios_sim_compilation_cache_settings() {",
+            "ios_sim_keep_source_paths() {",
+            "ios_sim_dd_guard() {",
+        ):
+            self.assertLess(self.text.index(helper), build_if, f"{helper} must be defined before ui_products_job gate")
+
+        ui_start = self.text.index('  ui_status=0\n  if [[ -n "$ui_xctestrun" ]]; then')
+        ui_end = self.text.index('  if [[ $ui_profile -eq 0 && ${#ui_cold[@]} -gt 0 ]]; then', ui_start)
+        ui_setup = self.text[ui_start:ui_end]
+        # Execute the extracted UI setup block with ui_xctestrun set and NO ios_sim_compilation_cache_settings defined.
+        probe = (
+            'set -euo pipefail\n'
+            'ui_xctestrun=/tmp/fake.xctestrun\n'
+            'ui_udid=SIM-123\n'
+            'ui_config=Demo\n'
+            'ui_prebuild_status=0\n'
+            'unset dd_root\n'
+            + ui_setup
+            + 'printf "action=%s\n" "$ui_action"\n'
+            + 'printf "argv=%s\n" "${ui_xcodebuild[*]}"\n'
+        )
+        res = subprocess.run(["bash", "-c", probe], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("action=test-without-building", res.stdout)
+        self.assertIn("argv=-xctestrun /tmp/fake.xctestrun -destination id=SIM-123,arch=arm64 -quiet", res.stdout)
+
 if __name__ == "__main__":
     unittest.main()

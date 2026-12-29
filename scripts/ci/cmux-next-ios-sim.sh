@@ -1514,92 +1514,6 @@ PY
   ui_prebuild_status=0
   note "- UI products: ui-build job $ui_products_job ($ui_config), restored in $((SECONDS - t0)) s; no build on this host"
 fi
-if [[ -z "$ui_products_job" ]]; then  # compile only if products were not supplied
-
-# --- Build ------------------------------------------------------------------
-t0=$SECONDS
-compile_open "FFI, xcodegen and the apps"
-# The FFI comes from the worker's source-keyed cache when an earlier step built the same
-# inputs with the same toolchain (scripts/ci/ios_ffi_cache.py: key, verified restore). A
-# miss builds it and publishes it under its own key for the next step with the same inputs,
-# a branch's build as well as a landed one (the probe beside the build only records which). The cache never fails the
-# step: a miss or no key builds. Everything else (a key command that failed, a failed probe or
-# store, a helper error) is a warning in the log and SUMMARY.md, then the step builds. A miss builds
-# in one of the worker's warm cargo target dirs (ios_ffi_cache.py build), so it recompiles only the
-# path crates, not every registry crate. (A listperf base build below runs its own commit's script,
-# which may predate CARGO_TARGET_DIR, so it builds in its checkout.)
-ffi_cache=(python3 -I scripts/ci/ios_ffi_cache.py)
-ffi_log="$work/ffi-cache.log"
-: >"$ffi_log"
-ffi_warn() {
-  echo "warning: ios-ffi cache: $1 (exit $2); building the FFI" >&2
-  tail -20 "$ffi_log" >&2 || true
-  note "- FFI cache warning: $1 (exit $2)"
-}
-ffi_key="" ffi_rc=0
-ffi_key="$("${ffi_cache[@]}" key "$root" "$work/ffi-inputs.json" 2>>"$ffi_log")" || ffi_rc=$?
-if [[ $ffi_rc -ne 0 ]]; then
-  [[ $ffi_rc -eq 3 ]] || ffi_warn "key failed" "$ffi_rc"
-  ffi_key=""
-elif ! [[ "$ffi_key" =~ ^[0-9a-f]{64}$ ]]; then
-  ffi_warn "key printed '${ffi_key:0:80}', not a sha256" 0
-  ffi_key=""
-fi
-ffi_xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
-ffi_swift=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
-ffi_how=""
-if [[ -n "$ffi_key" ]]; then
-  ffi_rc=0
-  # With the inputs, a miss claims the key at the controller, or waits for the step that claimed it (one build per key).
-  "${ffi_cache[@]}" restore "$root" "$ffi_key" "$work/ffi-inputs.json" >>"$ffi_log" 2>&1 || ffi_rc=$?
-  if [[ $ffi_rc -eq 0 && -f "$ffi_xcf/Info.plist" && -s "$ffi_swift" ]]; then
-    ffi_how="cache hit ${ffi_key:0:12}"
-  elif [[ $ffi_rc -eq 0 ]]; then
-    ffi_warn "restore reported a hit but left no $ffi_xcf/Info.plist" 0
-  elif [[ $ffi_rc -ne 1 ]]; then
-    ffi_warn "restore failed" "$ffi_rc"
-  fi
-fi
-if [[ -z "$ffi_how" ]]; then
-  ffi_probe=""
-  if [[ -n "$ffi_key" ]]; then
-    "${ffi_cache[@]}" probe "$work/ffi-inputs.json" "$work/ffi-tip.json" >>"$ffi_log" 2>&1 &
-    ffi_probe=$!
-  fi
-  ffi_build=(bash cmux-next-ios/rust/scripts/build-xcframework.sh)
-  rm -f "$work/ffi-build.rc"
-  ffi_rc=0
-  JOBS="${JOBS:-8}" "${ffi_cache[@]}" build "$root" "$work/ffi-build.rc" "${ffi_build[@]}" >"$work/ffi.log" 2>&1 || ffi_rc=$?
-  if [[ -f "$work/ffi-build.rc" ]]; then
-    ffi_rc="$(cat "$work/ffi-build.rc")"
-  else
-    ffi_warn "warm build helper failed before the build" "$ffi_rc"
-    ffi_rc=0
-    JOBS="${JOBS:-8}" "${ffi_build[@]}" >"$work/ffi.log" 2>&1 || ffi_rc=$?
-  fi
-  [[ "$ffi_rc" == 0 ]] || {
-    tail -60 "$work/ffi.log"; echo "error: CmuxMobileLinkFFI.xcframework build failed" >&2; exit 1; }
-  ffi_how="built"
-  if [[ -n "$ffi_probe" ]]; then
-    ffi_how="built, cache miss ${ffi_key:0:12}"
-    ffi_rc=0
-    wait "$ffi_probe" || ffi_rc=$?
-    if [[ $ffi_rc -ne 0 ]]; then
-      ffi_warn "probe of the feat-cmux-next tip failed, stored as a branch build" "$ffi_rc"
-      rm -f "$work/ffi-tip.json"
-    fi
-    "${ffi_cache[@]}" store "$root" "$work/ffi-inputs.json" "$work/ffi-tip.json" >>"$ffi_log" 2>&1 || {
-      ffi_rc=$?; ffi_warn "store failed" "$ffi_rc"; }
-  fi
-fi
-grep -h '^ios-ffi cache:' "$ffi_log" || true
-grep -h '^ios-ffi target:' "$work/ffi.log" 2>/dev/null | sed 's/^/- /' | tee -a "$summary" || true
-note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
-# A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.
-dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
-dd="$dd_root/dd"
-# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
-source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
 # ios_sim_seed_source_packages TARGET_DD: on APFS (macOS), copy-on-write clone a populated sibling
 # DerivedData's SourcePackages into a cold TARGET_DD before package resolution. On fleet Macs a single
 # warm slot keeps dd, dd-ui, dd-test, dd-device and dd-base (~3.9 GiB of SourcePackages each): cloning
@@ -1689,6 +1603,92 @@ ios_sim_dd_prune_embedded() {
 }
 # ios_sim_built: the app built at this commit; the worker keeps this step's .build (see the contract above).
 ios_sim_built() { git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref" 2>/dev/null || true; }
+if [[ -z "$ui_products_job" ]]; then  # compile only if products were not supplied
+
+# --- Build ------------------------------------------------------------------
+t0=$SECONDS
+compile_open "FFI, xcodegen and the apps"
+# The FFI comes from the worker's source-keyed cache when an earlier step built the same
+# inputs with the same toolchain (scripts/ci/ios_ffi_cache.py: key, verified restore). A
+# miss builds it and publishes it under its own key for the next step with the same inputs,
+# a branch's build as well as a landed one (the probe beside the build only records which). The cache never fails the
+# step: a miss or no key builds. Everything else (a key command that failed, a failed probe or
+# store, a helper error) is a warning in the log and SUMMARY.md, then the step builds. A miss builds
+# in one of the worker's warm cargo target dirs (ios_ffi_cache.py build), so it recompiles only the
+# path crates, not every registry crate. (A listperf base build below runs its own commit's script,
+# which may predate CARGO_TARGET_DIR, so it builds in its checkout.)
+ffi_cache=(python3 -I scripts/ci/ios_ffi_cache.py)
+ffi_log="$work/ffi-cache.log"
+: >"$ffi_log"
+ffi_warn() {
+  echo "warning: ios-ffi cache: $1 (exit $2); building the FFI" >&2
+  tail -20 "$ffi_log" >&2 || true
+  note "- FFI cache warning: $1 (exit $2)"
+}
+ffi_key="" ffi_rc=0
+ffi_key="$("${ffi_cache[@]}" key "$root" "$work/ffi-inputs.json" 2>>"$ffi_log")" || ffi_rc=$?
+if [[ $ffi_rc -ne 0 ]]; then
+  [[ $ffi_rc -eq 3 ]] || ffi_warn "key failed" "$ffi_rc"
+  ffi_key=""
+elif ! [[ "$ffi_key" =~ ^[0-9a-f]{64}$ ]]; then
+  ffi_warn "key printed '${ffi_key:0:80}', not a sha256" 0
+  ffi_key=""
+fi
+ffi_xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+ffi_swift=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
+ffi_how=""
+if [[ -n "$ffi_key" ]]; then
+  ffi_rc=0
+  # With the inputs, a miss claims the key at the controller, or waits for the step that claimed it (one build per key).
+  "${ffi_cache[@]}" restore "$root" "$ffi_key" "$work/ffi-inputs.json" >>"$ffi_log" 2>&1 || ffi_rc=$?
+  if [[ $ffi_rc -eq 0 && -f "$ffi_xcf/Info.plist" && -s "$ffi_swift" ]]; then
+    ffi_how="cache hit ${ffi_key:0:12}"
+  elif [[ $ffi_rc -eq 0 ]]; then
+    ffi_warn "restore reported a hit but left no $ffi_xcf/Info.plist" 0
+  elif [[ $ffi_rc -ne 1 ]]; then
+    ffi_warn "restore failed" "$ffi_rc"
+  fi
+fi
+if [[ -z "$ffi_how" ]]; then
+  ffi_probe=""
+  if [[ -n "$ffi_key" ]]; then
+    "${ffi_cache[@]}" probe "$work/ffi-inputs.json" "$work/ffi-tip.json" >>"$ffi_log" 2>&1 &
+    ffi_probe=$!
+  fi
+  ffi_build=(bash cmux-next-ios/rust/scripts/build-xcframework.sh)
+  rm -f "$work/ffi-build.rc"
+  ffi_rc=0
+  JOBS="${JOBS:-8}" "${ffi_cache[@]}" build "$root" "$work/ffi-build.rc" "${ffi_build[@]}" >"$work/ffi.log" 2>&1 || ffi_rc=$?
+  if [[ -f "$work/ffi-build.rc" ]]; then
+    ffi_rc="$(cat "$work/ffi-build.rc")"
+  else
+    ffi_warn "warm build helper failed before the build" "$ffi_rc"
+    ffi_rc=0
+    JOBS="${JOBS:-8}" "${ffi_build[@]}" >"$work/ffi.log" 2>&1 || ffi_rc=$?
+  fi
+  [[ "$ffi_rc" == 0 ]] || {
+    tail -60 "$work/ffi.log"; echo "error: CmuxMobileLinkFFI.xcframework build failed" >&2; exit 1; }
+  ffi_how="built"
+  if [[ -n "$ffi_probe" ]]; then
+    ffi_how="built, cache miss ${ffi_key:0:12}"
+    ffi_rc=0
+    wait "$ffi_probe" || ffi_rc=$?
+    if [[ $ffi_rc -ne 0 ]]; then
+      ffi_warn "probe of the feat-cmux-next tip failed, stored as a branch build" "$ffi_rc"
+      rm -f "$work/ffi-tip.json"
+    fi
+    "${ffi_cache[@]}" store "$root" "$work/ffi-inputs.json" "$work/ffi-tip.json" >>"$ffi_log" 2>&1 || {
+      ffi_rc=$?; ffi_warn "store failed" "$ffi_rc"; }
+  fi
+fi
+grep -h '^ios-ffi cache:' "$ffi_log" || true
+grep -h '^ios-ffi target:' "$work/ffi.log" 2>/dev/null | sed 's/^/- /' | tee -a "$summary" || true
+note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
+# A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.
+dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
+dd="$dd_root/dd"
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
 if [[ -f "$root/.build/.cmux-ci-built-ref" ]]; then
   note "- DerivedData last built at $(cut -c1-12 "$root/.build/.cmux-ci-built-ref")"
 fi
@@ -2781,24 +2781,25 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
       --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
     xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
   fi
-  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
-  ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
-    -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
-    ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
-  if [[ "$ui_config" == Demo ]]; then
-    # Demo builds the Swift packages as Release (no DEBUG): the app's DEBUG code would reference package
-    # symbols that are not built (LaunchMarksProbe). The same conditions as the Demo app build above.
-    ui_xcodebuild+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
-  fi
-  ui_action=test
   ui_status=0
-  # Built beside the Demo build: only the run is left. A failed prebuild builds again here (`test`).
-  [[ "$ui_prebuild_status" != 0 ]] || ui_action=test-without-building
   if [[ -n "$ui_xctestrun" ]]; then
-    # Built on another host (ui-build): its .xctestrun names the products beside it, no project needed.
+    # Built on another host (ui-build): its .xctestrun names the products beside it, no project or cache setup needed.
     ui_xcodebuild=(-xctestrun "$ui_xctestrun" -destination "id=$ui_udid,arch=arm64" -quiet)
     ui_action=test-without-building
+  else
+    ios_sim_compilation_cache_settings "$dd_root/dd-ui"
+    ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
+      -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
+      ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
+    if [[ "$ui_config" == Demo ]]; then
+      # Demo builds the Swift packages as Release (no DEBUG): the app's DEBUG code would reference package
+      # symbols that are not built (LaunchMarksProbe). The same conditions as the Demo app build above.
+      ui_xcodebuild+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
+    fi
+    ui_action=test
+    # Built beside the Demo build: only the run is left. A failed prebuild builds again here (`test`).
+    [[ "$ui_prebuild_status" != 0 ]] || ui_action=test-without-building
   fi
   if [[ $ui_profile -eq 0 && ${#ui_cold[@]} -gt 0 ]]; then
     # Cold suites run test-without-building once per fresh boot: built once, first.
