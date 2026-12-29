@@ -94,3 +94,46 @@ fn background_lowers_the_child_and_its_children_from_the_start() {
     let own = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
     assert_eq!(base, own, "outside the guard it is unchanged");
 }
+
+#[test]
+fn drain_records_handles_chunk_boundaries_oversized_and_truncation() {
+    use std::io::Cursor;
+
+    // Build records spanning multiple 16 KiB chunks, including an oversized >64 KiB record.
+    let mut input = Vec::new();
+    let rec_a = b"160000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tsub/a";
+    input.extend_from_slice(rec_a);
+    input.push(0);
+    // Padding records to force boundary crossing at 16 KiB.
+    for i in 0..400 {
+        let line = format!("100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tdir/{i:04}/file.rs");
+        input.extend_from_slice(line.as_bytes());
+        input.push(0);
+    }
+    // Oversized record (> 64 KiB) that starts with "160000 " must be dropped.
+    let mut big = b"160000 ".to_vec();
+    big.resize(super::MAX_RECORD_BYTES + 128, b'x');
+    input.extend_from_slice(&big);
+    input.push(0);
+    let rec_b = b"160000 cccccccccccccccccccccccccccccccccccccccc 0\tsub/b";
+    input.extend_from_slice(rec_b);
+    input.push(0);
+    // Trailing unterminated record.
+    let rec_c = b"160000 dddddddddddddddddddddddddddddddddddddddd 0\tsub/c";
+    input.extend_from_slice(rec_c);
+
+    let (kept, truncated) =
+        super::drain_records(Cursor::new(&input), 4096, |r| r.starts_with(b"160000 "));
+    assert!(!truncated);
+    let expected = [rec_a.as_slice(), rec_b.as_slice(), rec_c.as_slice()]
+        .into_iter()
+        .flat_map(|r| r.iter().copied().chain(std::iter::once(0)))
+        .collect::<Vec<u8>>();
+    assert_eq!(kept, expected);
+
+    // Tight limit triggers truncation.
+    let (tight, was_trunc) =
+        super::drain_records(Cursor::new(&input), rec_a.len() + 1, |r| r.starts_with(b"160000 "));
+    assert!(was_trunc);
+    assert_eq!(tight.len(), rec_a.len() + 1);
+}
