@@ -24,12 +24,14 @@ export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, strin
 
 // Each repository's unsent annotations (empty roots are deleted immediately so completed reviews
 // never retain map entries), and the repository shown now.
+const EMPTY_ANNOTATIONS: DiffAnnotation[] = [];
 const kept = new Map<string, DiffAnnotation[]>();
 let shown: string | undefined;
-const publish = () => diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
+const publish = () =>
+  diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? EMPTY_ANNOTATIONS) : EMPTY_ANNOTATIONS }, shown);
 const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[], root = shown) => {
   if (!root) return;
-  const updated = next(kept.get(root) ?? []);
+  const updated = next(kept.get(root) ?? EMPTY_ANNOTATIONS);
   if (updated.length === 0) kept.delete(root);
   else kept.set(root, updated);
   queueMicrotask(publish);
@@ -56,13 +58,39 @@ export function resetDiffAnnotationsForTest(): void {
 }
 
 /** A change made on the page, kept on the page. */
+function removeById(list: DiffAnnotation[], id: string): DiffAnnotation[] {
+  let found = -1;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]!.id === id) {
+      found = i;
+      break;
+    }
+  }
+  if (found < 0) return list;
+  const out = list.slice(0, found);
+  for (let i = found + 1; i < list.length; i += 1) {
+    const item = list[i]!;
+    if (item.id !== id) out.push(item);
+  }
+  return out;
+}
+
 export function diffAnnotate(change: ViewerAnnotationChange<DiffAnnotation>) {
   edit((list) => {
-    if (change.op === "remove") return list.filter((item) => item.id !== change.id);
-    if (change.op === "send") return list.filter((item) => item.id !== change.annotation.id);
-    return list.some((item) => item.id === change.annotation.id)
-      ? list.map((item) => (item.id === change.annotation.id ? change.annotation : item))
-      : [...list, change.annotation];
+    if (change.op === "remove") return removeById(list, change.id);
+    if (change.op === "send") return removeById(list, change.annotation.id);
+    const id = change.annotation.id;
+    let existing = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.id === id) {
+        existing = i;
+        break;
+      }
+    }
+    const next = list.slice();
+    if (existing >= 0) next[existing] = change.annotation;
+    else next.push(change.annotation);
+    return next;
   });
 }
 
@@ -87,8 +115,16 @@ export async function sendDiffAnnotations(
     () => false,
   );
   if (ok) {
-    const sent = new Set(annotations.map((item) => item.id));
-    edit((list) => list.filter((item) => !sent.has(item.id)), root);
+    const sent = new Set<string>();
+    for (let i = 0; i < annotations.length; i += 1) sent.add(annotations[i]!.id);
+    edit((list) => {
+      const remaining: DiffAnnotation[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i]!;
+        if (!sent.has(item.id)) remaining.push(item);
+      }
+      return remaining.length === list.length ? list : remaining;
+    }, root);
   }
   return ok;
 }

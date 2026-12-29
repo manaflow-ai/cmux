@@ -110,7 +110,7 @@ final class HomeChiefOnboardingButton: NSView {
     }
 
     /// One device pixel.
-    private var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? 2) }
+    private var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? WindowlessScale.current ?? 2) }
 
     func applyScale(_ scale: CGFloat) {
         self.scale = scale
@@ -194,7 +194,8 @@ final class HomeChiefOnboardingButton: NSView {
     override func layout() {
         super.layout()
         let height = ceil(label.intrinsicContentSize.height)
-        label.frame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        let labelFrame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        if label.frame != labelFrame { label.frame = labelFrame }
         updateShadowPath()
     }
 
@@ -219,8 +220,14 @@ final class HomeChiefOnboardingButton: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(layer?.cornerRadius ?? 0, min(bounds.width, bounds.height) / 2))
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(bounds)
+        }
     }
 
     override func keyDown(with event: NSEvent) {

@@ -48,19 +48,18 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         FocusRoute(.person, "a click on the menu's name field box").moveKeyboard(in: window, to: field)
     }
 
-    private var cachedFieldBoxPath: (rect: NSRect, path: NSBezierPath)?
+    private var cachedFieldBoxPath: (rect: NSRect, path: CGPath)?
 
     /// The field's box: a faint fill in the label's ink, so it reads in a light or dark menu.
     public override func draw(_ dirtyRect: NSRect) {
-        guard field != nil else { return }
-        let box = fieldBox
-        let path: NSBezierPath
+        guard field != nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let box = fieldBox; guard box.width > 0, box.height > 0 else { return }
+        let path: CGPath
         if let cached = cachedFieldBoxPath, cached.rect == box { path = cached.path } else {
-            path = NSBezierPath(roundedRect: box, xRadius: Self.boxRadius, yRadius: Self.boxRadius)
-            cachedFieldBoxPath = (box, path)
+            let r = max(0, min(Self.boxRadius, min(box.width, box.height) / 2))
+            let built = CGPath(roundedRect: box, cornerWidth: r, cornerHeight: r, transform: nil); cachedFieldBoxPath = (box, built); path = built
         }
-        NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        path.fill()
+        ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.07).cgColor); ctx.addPath(path); ctx.fillPath()
     }
 
     public override func layout() {
@@ -82,10 +81,14 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
             // The text `boxTextInset` into the box; the field one line high, centered in the box.
             let height = ceil(field.intrinsicContentSize.height)
             let x = box.minX + Self.boxTextInset - field.textPadding
-            field.frame = NSRect(x: x, y: box.minY + floor((box.height - height) / 2), width: box.maxX - Self.boxTextInset - x, height: height)
+            let fFrame = NSRect(x: x, y: box.minY + floor((box.height - height) / 2), width: box.maxX - Self.boxTextInset - x, height: height)
+            if field.frame != fFrame { field.frame = fFrame }
             y = box.minY - Self.gap
         }
-        strip?.frame = NSRect(x: Self.inset, y: y - MenuSwatchStrip.height, width: bounds.width - 2 * Self.inset, height: MenuSwatchStrip.height)
+        if let strip {
+            let sFrame = NSRect(x: Self.inset, y: y - MenuSwatchStrip.height, width: bounds.width - 2 * Self.inset, height: MenuSwatchStrip.height)
+            if strip.frame != sFrame { strip.frame = sFrame }
+        }
     }
 
     public override func viewDidMoveToWindow() {
@@ -275,7 +278,8 @@ public final class MenuSwatchStrip: NSView {
     /// No Color's name as a themed tip over its swatch (a region, so a pointer already inside the
     /// strip when it appears still gets it). Only No Color has a tip, as before.
     private func showNoColorTip() {
-        guard clearChoice != nil, let swatch = swatches.first else { return }
+        guard clearChoice != nil, swatchCount > 0 else { return }
+        let swatch = swatchRect(at: 0, pitch: Self.diameter + spacing, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
         setThemedToolTipRegions([(rect: swatch, text: Self.noColorTitle)])
     }
 
@@ -307,60 +311,58 @@ public final class MenuSwatchStrip: NSView {
         return max(Self.gap, free / CGFloat(swatchCount - 1))
     }
 
-    /// The swatches' rects, `ringRoom` in from each edge. Read from the bounds each
-    /// time: the header sets this view's frame by hand, so no layout pass is promised.
-    private var swatches: [NSRect] {
-        let pitch = Self.diameter + spacing
-        // On whole pixels: a spread pitch is often a fraction, and a swatch between pixels draws soft.
-        let scale = window?.backingScaleFactor ?? 2
-        return (0..<swatchCount).map { index in
-            let x = ((Self.ringRoom + CGFloat(index) * pitch) * scale).rounded() / scale
-            return NSRect(x: x, y: (bounds.height - Self.diameter) / 2, width: Self.diameter, height: Self.diameter)
-        }
+    /// Swatch rect at `index`, `ringRoom` in from the leading edge, pixel-snapped on `scale`.
+    private func swatchRect(at index: Int, pitch: CGFloat, scale: CGFloat) -> NSRect {
+        let x = ((Self.ringRoom + CGFloat(index) * pitch) * scale).rounded() / scale
+        return NSRect(x: x, y: (bounds.height - Self.diameter) / 2, width: Self.diameter, height: Self.diameter)
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let hoverRing = hoverRingColor, unknown = unknownSwatchColor
+        guard let ctx = NSGraphicsContext.current?.cgContext, swatchCount > 0 else { return }
+        let hoverRing = hoverRingColor.cgColor, unknown = unknownSwatchColor.cgColor, currentRing = NSColor.labelColor.cgColor
         let offset = clearChoice == nil ? 0 : 1
-        for (index, rect) in swatches.enumerated() {
+        let pitch = Self.diameter + spacing
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
+        ctx.setLineWidth(1.5)
+        for index in 0..<swatchCount {
+            let rect = swatchRect(at: index, pitch: pitch, scale: scale)
             if index < offset {
                 // No Color: an empty ring crossed by a slash, in the tertiary ink.
-                unknown.setStroke()
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
-                ring.lineWidth = 1.5
-                ring.stroke()
-                let slash = NSBezierPath()
+                ctx.setStrokeColor(unknown)
+                ctx.strokeEllipse(in: rect.insetBy(dx: 0.75, dy: 0.75))
                 let inset = rect.insetBy(dx: rect.width * 0.2, dy: rect.height * 0.2)
-                slash.move(to: NSPoint(x: inset.minX, y: inset.minY))
-                slash.line(to: NSPoint(x: inset.maxX, y: inset.maxY))
-                slash.lineWidth = 1.5
-                slash.stroke()
-                let ringed = index == hovered ? hoverRing : clearIsCurrent ? NSColor.labelColor : nil
-                if let ringed { Self.ring(rect, ringed) }
+                ctx.move(to: CGPoint(x: inset.minX, y: inset.minY))
+                ctx.addLine(to: CGPoint(x: inset.maxX, y: inset.maxY))
+                ctx.strokePath()
+                if let ringColor = index == hovered ? hoverRing : clearIsCurrent ? currentRing : nil {
+                    ctx.setStrokeColor(ringColor); ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
+                }
                 continue
             }
-            let choice = index - offset
-            let color = colors.indices.contains(choice) ? colors[choice] : nil
-            (color?.markColor ?? unknown).setFill()
-            NSBezierPath(ovalIn: rect).fill()
-            let ringed = index == hovered ? hoverRing : color != nil && color == current ? NSColor.labelColor : nil
-            if let ringed { Self.ring(rect, ringed) }
+            let choice = index - offset, color = colors.indices.contains(choice) ? colors[choice] : nil
+            ctx.setFillColor(color?.markColor.cgColor ?? unknown); ctx.fillEllipse(in: rect)
+            if let ringColor = index == hovered ? hoverRing : (color != nil && color == current) ? currentRing : nil {
+                ctx.setStrokeColor(ringColor); ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
+            }
         }
     }
 
-    private static func ring(_ rect: NSRect, _ color: NSColor) {
-        color.setStroke()
-        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: -2.5, dy: -2.5))
-        ring.lineWidth = 1.5
-        ring.stroke()
-    }
-
     private func swatch(at event: NSEvent) -> Int? {
+        guard swatchCount > 0 else { return nil }
         // The nearest swatch, from the drawn (pixel-snapped) rects, so no point between two is dead.
-        let point = convert(event.locationInWindow, from: nil), rects = swatches
-        guard let nearest = rects.indices.min(by: { abs(rects[$0].midX - point.x) < abs(rects[$1].midX - point.x) }) else { return nil }
-        let rect = rects[nearest], reach = (Self.diameter + spacing) / 2 + 1
-        return abs(rect.midX - point.x) <= reach && abs(rect.midY - point.y) <= Self.diameter / 2 + 5 ? nearest : nil
+        let point = convert(event.locationInWindow, from: nil)
+        let currentSpacing = spacing, pitch = Self.diameter + currentSpacing
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
+        var bestIndex = 0
+        var bestRect = swatchRect(at: 0, pitch: pitch, scale: scale)
+        var bestDist = abs(bestRect.midX - point.x)
+        for index in 1..<swatchCount {
+            let rect = swatchRect(at: index, pitch: pitch, scale: scale)
+            let dist = abs(rect.midX - point.x)
+            if dist < bestDist { bestDist = dist; bestIndex = index; bestRect = rect }
+        }
+        let reach = (Self.diameter + currentSpacing) / 2 + 1
+        return bestDist <= reach && abs(bestRect.midY - point.y) <= Self.diameter / 2 + 5 ? bestIndex : nil
     }
 
     public override func mouseMoved(with event: NSEvent) { setHovered(swatch(at: event)) }

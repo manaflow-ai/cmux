@@ -171,3 +171,82 @@ fn display_level_look_clears_and_omits_previous_window_id() {
     assert_eq!(recorded[0]["window_id"], "42");
     assert!(recorded[1].get("window_id").is_none());
 }
+
+#[test]
+fn direct_json_formatters_match_serde_value_parity() {
+    let win = format_capture_target_json(&CaptureTarget::Window("win\"1\\a".into()));
+    assert_eq!(serde_json::from_slice::<Value>(&win).unwrap(), json!({"window": "win\"1\\a"}));
+    let disp_some = format_capture_target_json(&CaptureTarget::Display(Some("main".into())));
+    assert_eq!(serde_json::from_slice::<Value>(&disp_some).unwrap(), json!({"display": "main"}));
+    let disp_none = format_capture_target_json(&CaptureTarget::Display(None));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&disp_none).unwrap(),
+        json!({"display": Value::Null})
+    );
+
+    let excl = format_capture_display_excluding_json(Some("d1"), &[10, 42, 999]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&excl).unwrap(),
+        json!({"display": "d1", "exclude_pids": [10, 42, 999]})
+    );
+
+    let prev = format_preview_stream_json(&["w1".into(), "w\"2".into()], 1024, 15, 7);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&prev).unwrap(),
+        json!({"windows": ["w1", "w\"2"], "long_side": 1024, "fps": 15, "generation": 7})
+    );
+
+    let q = Question {
+        session: "s1".into(),
+        agent: "Claude".into(),
+        app: cmux_computer_use::policy::TargetApp {
+            id: "com.apple.Safari".into(),
+            name: "Safari \"Beta\"".into(),
+        },
+        remember: true,
+        from_machine: Some("dev-box".into()),
+    };
+    let ask_bytes = format_ask_json(&q);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ask_bytes).unwrap(),
+        json!({
+            "session": "s1",
+            "agent": "Claude",
+            "app": {"id": "com.apple.Safari", "name": "Safari \"Beta\""},
+            "remember": true,
+            "from_machine": "dev-box",
+        })
+    );
+
+    let ev = CursorEvent::Hide { session: "s1".into() };
+    let with_wid = format_cursor_event_json(&ev, Some("win-99")).unwrap();
+    let mut expected = serde_json::to_value(&ev).unwrap();
+    expected.as_object_mut().unwrap().insert("window_id".into(), Value::String("win-99".into()));
+    assert_eq!(serde_json::from_slice::<Value>(&with_wid).unwrap(), expected);
+
+    let without_wid = format_cursor_event_json(&ev, None).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&without_wid).unwrap(),
+        serde_json::to_value(&ev).unwrap()
+    );
+}
+
+#[test]
+fn parse_request_owned_matches_borrowed_parse_request() {
+    let raw = json!({
+        "name": "cu_click",
+        "session": "sess-7",
+        "label": "Agent-X",
+        "call_id": "call-42",
+        "tag": "t1",
+        "arguments": {"x": 100, "y": 200, "nested": [1, 2, 3]}
+    });
+    let (ctx_b, name_b, args_b) = parse_request(&raw).unwrap();
+    let (ctx_o, name_o, args_o) = parse_request_owned(raw).unwrap();
+    assert_eq!(name_b, name_o);
+    assert_eq!(args_b, args_o);
+    assert_eq!(ctx_b.session, ctx_o.session);
+    assert_eq!(ctx_b.label, ctx_o.label);
+    assert_eq!(ctx_b.call_id, ctx_o.call_id);
+    assert_eq!(ctx_b.tag, ctx_o.tag);
+}

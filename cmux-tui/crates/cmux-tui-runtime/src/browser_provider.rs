@@ -109,7 +109,7 @@ impl BrowserProviderRegistry {
         client: u64,
         registration: BrowserProviderRegistration,
     ) -> anyhow::Result<BrowserProviderSnapshot> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (other_client, existing) in &state.registrations {
             if *other_client == client {
                 continue;
@@ -135,7 +135,7 @@ impl BrowserProviderRegistry {
     }
 
     pub fn unregister(&self, client: u64) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.registrations.remove(&client).is_none() {
             return false;
         }
@@ -151,11 +151,14 @@ impl BrowserProviderRegistry {
     }
 
     pub fn snapshot(&self) -> Option<BrowserProviderSnapshot> {
-        Self::snapshot_locked(&self.state.lock().unwrap())
+        Self::snapshot_locked(&self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     pub fn target(&self, tab_id: &TabPublicId) -> Option<BrowserProviderTargetLease> {
-        Self::target_locked(&self.state.lock().unwrap(), tab_id)
+        Self::target_locked(
+            &self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            tab_id,
+        )
     }
 
     /// Wakes every thread parked in `wait_for_target` or `wait_for_revision_change`.
@@ -199,7 +202,7 @@ impl BrowserProviderRegistry {
         canceled: impl Fn() -> bool,
         timeout: Duration,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout).unwrap_or_else(Instant::now);
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if state.revision != revision {

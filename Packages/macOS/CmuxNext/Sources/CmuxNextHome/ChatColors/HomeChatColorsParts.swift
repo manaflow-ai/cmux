@@ -150,7 +150,10 @@ final class HomeChatColorSwatch: NSControl {
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override func drawFocusRingMask() {
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.fillEllipse(in: bounds)
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
@@ -160,22 +163,21 @@ final class HomeChatColorSwatch: NSControl {
 
     override func draw(_ dirtyRect: NSRect) {
         let circle = bounds
+        guard circle.width > 0, circle.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if let color {
-            color.nsColor.setFill()
-            NSBezierPath(ovalIn: circle).fill()
-            NSColor.labelColor.withAlphaComponent(0.18).setStroke()
-            stroke(circle, width: 1)
+            ctx.setFillColor(color.nsColor.cgColor)
+            ctx.fillEllipse(in: circle)
+            stroke(circle, width: 1, color: NSColor.labelColor.withAlphaComponent(0.18), in: ctx)
         } else {
-            NSColor.secondaryLabelColor.setStroke()
-            stroke(circle, width: 1)
+            stroke(circle, width: 1, color: NSColor.secondaryLabelColor, in: ctx)
         }
     }
 
     /// A ring of `width` inside `rect` (SwiftUI's strokeBorder).
-    private func stroke(_ rect: NSRect, width: CGFloat) {
-        let path = NSBezierPath(ovalIn: rect.insetBy(dx: width / 2, dy: width / 2))
-        path.lineWidth = width
-        path.stroke()
+    private func stroke(_ rect: NSRect, width: CGFloat, color: NSColor, in ctx: CGContext) {
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokeEllipse(in: rect.insetBy(dx: width / 2, dy: width / 2))
     }
 
     // The selection ring sits 3 points outside the swatch, outside its bounds, so a layer draws it.

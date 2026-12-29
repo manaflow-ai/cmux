@@ -598,7 +598,7 @@ impl Translator {
         tool: &str,
         input: &Value,
     ) -> Value {
-        let child = self.line_session(Some(tool_use_id));
+        let child = self.line_session(Some(tool_use_id)).into_owned();
         self.subagents.lock().await.insert(tool_use_id.to_owned(), child.clone());
         let workflow = tool == "Workflow";
         let background = workflow || input.get("run_in_background") == Some(&Value::Bool(true));

@@ -6,7 +6,7 @@
 // background (checkout or the billing portal in the browser), at most once every 30 s (reloadIfAway). A failed
 // read (not a signed-out one) reads again by itself with jittered backoff while the page is shown; the page says
 // so only once the failure lasts (useLasting). Signed out drops the last account's plan.
-import { isPageHidden } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import type { AccountUsage, BillingMeter, BillingSummary } from "../settings/ops";
 
@@ -50,7 +50,7 @@ export class BillingStore {
   private listeners = new Set<() => void>();
   private request = 0;
   private attempt = 0;
-  private retry: ReturnType<typeof setTimeout> | undefined;
+  private retryCleanup: (() => void) | undefined;
   private lastLoad = Number.NEGATIVE_INFINITY;
   private away = false;
 
@@ -74,7 +74,7 @@ export class BillingStore {
     if (!this.client) return this.set({ loading: false, unavailable: true });
     const id = ++this.request;
     this.lastLoad = this.now();
-    clearTimeout(this.retry);
+    this.clearRetry();
     this.set({ ...this.snapshot, loading: true });
     try {
       const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, {});
@@ -108,12 +108,67 @@ export class BillingStore {
     if (this.now() - this.lastLoad >= minIntervalMs) void this.load();
   }
 
+  /** Stops any pending failure retry and detaches its visibility listener. */
+  stop() {
+    this.request += 1;
+    this.clearRetry();
+  }
+
+  private clearRetry() {
+    this.retryCleanup?.();
+    this.retryCleanup = undefined;
+  }
+
   /** The next read after a failure: 1 s, 2 s, 4 s … up to a minute, each jittered by half. */
   private retryLater() {
+    this.clearRetry();
     const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
-    this.retry = this.schedule(() => {
+    const start = this.now();
+    const dueAt = start + delay;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (this.retryCleanup === cleanup) this.retryCleanup = undefined;
       if (typeof document === "undefined" || !isPageHidden(document)) void this.load();
-    }, delay);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: backoff retry after billing read failure; hibernates while hidden.
+      timer = this.schedule(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    this.retryCleanup = cleanup;
+    if (typeof document === "undefined" || !isPageHidden(document)) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(this.now());
+      });
+    }
   }
 
   /** Runs one of the page's actions (upgrade, the billing portal, Cloud, Accounts). */

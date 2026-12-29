@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { copyTextResult } from "./conversation/clipboard";
 import { Icon } from "./icons/Icon";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { type Translate, usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSnapshot } from "./model";
 import { useEscapeToDismiss } from "./paneSurface";
@@ -32,8 +33,60 @@ function routeLabel(summary: Summary, t: Translate): string {
 
 function listLabel(value: unknown, t: Translate): string {
   if (!Array.isArray(value)) return t("status.notReported");
-  const values = value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()));
-  return values.length ? values.join(", ") : t("status.notReported");
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item !== "string" || !item.trim()) continue;
+    out = out ? `${out}, ${item}` : item;
+  }
+  return out || t("status.notReported");
+}
+
+function scheduleVisibleCopyReset(ms: number, onDone: () => void): () => void {
+  const start = Date.now();
+  const dueAt = start + ms;
+  let timer: number | undefined;
+  let done = false;
+  let unsubscribe = () => {};
+  const clear = () => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clear();
+    unsubscribe();
+    onDone();
+  };
+  const arm = (now: number) => {
+    if (done || timer !== undefined) return;
+    const left = dueAt - now;
+    if (left <= 0) {
+      finish();
+      return;
+    }
+    // timeout: reset Copied feedback on status card; hibernates while hidden.
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      finish();
+    }, left);
+  };
+  if (!isPageHidden()) arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+  }
+  return () => {
+    done = true;
+    clear();
+    unsubscribe();
+  };
 }
 
 function version(summary: Summary, t: Translate): string {
@@ -68,9 +121,9 @@ export function HarnessStatusCard({
   // here; open menus and popovers remain first in line (paneSurface.ts).
   useEscapeToDismiss(true, onDismiss, { capture: true });
   const [copiedField, setCopiedField] = useState<string>();
-  const copiedTimer = useRef<number | undefined>(undefined);
+  const copiedCleanup = useRef<(() => void) | undefined>(undefined);
   const [copiedAll, setCopiedAll] = useState(false);
-  const allTimer = useRef<number | undefined>(undefined);
+  const allCleanup = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(true);
   const fieldCopyRequest = useRef(0);
   const allCopyRequest = useRef(0);
@@ -80,10 +133,12 @@ export function HarnessStatusCard({
       mounted.current = false;
       fieldCopyRequest.current += 1;
       allCopyRequest.current += 1;
+      copiedCleanup.current?.();
+      copiedCleanup.current = undefined;
+      allCleanup.current?.();
+      allCleanup.current = undefined;
     };
   }, []);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
-  useEffect(() => () => window.clearTimeout(allTimer.current), []);
   if (!summary) return null;
   const source = info(summary);
   const auth = authSourceLabel(summary, t);
@@ -124,26 +179,32 @@ export function HarnessStatusCard({
     const requestId = ++fieldCopyRequest.current;
     const ok = await copyTextResult(value);
     if (!mounted.current || fieldCopyRequest.current !== requestId) return;
-    window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = undefined;
+    copiedCleanup.current?.();
+    copiedCleanup.current = undefined;
     setCopiedField(ok ? label : undefined);
     if (ok) {
-      copiedTimer.current = window.setTimeout(() => {
-        if (mounted.current && fieldCopyRequest.current === requestId) setCopiedField(undefined);
-      }, 1200);
+      copiedCleanup.current = scheduleVisibleCopyReset(1200, () => {
+        if (mounted.current && fieldCopyRequest.current === requestId) {
+          copiedCleanup.current = undefined;
+          setCopiedField(undefined);
+        }
+      });
     }
   };
   const copyAll = async () => {
     const requestId = ++allCopyRequest.current;
     const ok = await copyTextResult(statusCardCopyText(fields));
     if (!mounted.current || allCopyRequest.current !== requestId) return;
-    window.clearTimeout(allTimer.current);
-    allTimer.current = undefined;
+    allCleanup.current?.();
+    allCleanup.current = undefined;
     setCopiedAll(ok);
     if (ok) {
-      allTimer.current = window.setTimeout(() => {
-        if (mounted.current && allCopyRequest.current === requestId) setCopiedAll(false);
-      }, 1200);
+      allCleanup.current = scheduleVisibleCopyReset(1200, () => {
+        if (mounted.current && allCopyRequest.current === requestId) {
+          allCleanup.current = undefined;
+          setCopiedAll(false);
+        }
+      });
     }
   };
   return (
