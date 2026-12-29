@@ -174,7 +174,7 @@ pub fn owner_return_plan(
                 }
                 freed = false;
                 if moves < setting.per_tick {
-                    moves += 1;
+                    moves = moves.saturating_add(1);
                     actions.push(Action::Move { id: s.id, name: s.name });
                 }
             }

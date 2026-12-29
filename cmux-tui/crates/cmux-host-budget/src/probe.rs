@@ -254,7 +254,7 @@ pub fn parse_proc_stat_cpu(text: &str) -> Option<(u64, u64)> {
         if count == 3 || count == 4 {
             idle = idle.saturating_add(v);
         }
-        count += 1;
+        count = count.saturating_add(1);
         if count >= 8 {
             break;
         }
@@ -280,8 +280,8 @@ pub fn cpu_busy_ticks(before: [u32; 4], after: [u32; 4]) -> Option<f64> {
     let d1 = u64::from(a1.wrapping_sub(b1));
     let idle = u64::from(a2.wrapping_sub(b2));
     let d3 = u64::from(a3.wrapping_sub(b3));
-    let total = d0 + d1 + idle + d3;
-    (total > 0).then(|| (total - idle) as f64 / total as f64)
+    let total = d0.saturating_add(d1).saturating_add(idle).saturating_add(d3);
+    (total > 0).then(|| total.saturating_sub(idle) as f64 / total as f64)
 }
 
 /// The word for macOS's `com.apple.system.thermalpressurelevel` state
