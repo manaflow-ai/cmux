@@ -46,22 +46,100 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
   export DEVELOPER_DIR
 fi
 
+# Source swiftpm-binary-module-guard.sh early so CmuxMobileKit can overlap binary-artifact prefetching
+# (reads only Package.swift/Package.resolved) with FFI cache restore/build.
+guard_script="$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+has_guard=0
+if [ -f "$guard_script" ]; then
+  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+  source "$guard_script" || exit 2
+  has_guard=1
+fi
+
 # CmuxMobileKit's binary target is gitignored; the worker's source-keyed cache gives it in seconds, a miss builds it
 # (as package-test-lane.sh's ensure_mobile_link_ffi does).
+prefetched_with_ffi=0
 if [ "$package" = "$kit" ] && [ ! -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" ]; then
   export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
   work="$(mktemp -d "${TMPDIR:-/tmp}/kit-ffi.XXXXXX")"
-  key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$PWD" "$work/inputs.json" 2>"$work/key.log")" || key=""
-  if ! { [[ "$key" =~ ^[0-9a-f]{64}$ ]] && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" >"$work/restore.log" 2>&1 \
-    && [ -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" ]; }; then
-    JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || exit 1
+  prefetch_pid=""
+  if [ "$has_guard" -eq 1 ] && declare -F swiftpm_seed_binary_artifacts >/dev/null 2>&1; then
+    swiftpm_seed_binary_artifacts "$package" >"$work/prefetch.log" 2>&1 &
+    prefetch_pid=$!
   fi
+  ffi_ok=1
+  key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$PWD" "$work/inputs.json" 2>"$work/key.log")" || key=""
+  if ! { [[ "$key" =~ ^[0-9a-f]{64}$ ]] && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" "$work/inputs.json" >"$work/restore.log" 2>&1 \
+    && [ -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" ]; }; then
+    ffi_probe=""
+    if [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+      python3 -I scripts/ci/ios_ffi_cache.py probe "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 &
+      ffi_probe=$!
+    fi
+    rm -f "$work/ffi-build.rc"
+    ffi_rc=0
+    JOBS="${JOBS:-8}" python3 -I scripts/ci/ios_ffi_cache.py build "$PWD" "$work/ffi-build.rc" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+    if [ -f "$work/ffi-build.rc" ]; then
+      ffi_rc="$(cat "$work/ffi-build.rc")"
+    else
+      ffi_rc=0
+      JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+    fi
+    if [ "$ffi_rc" -ne 0 ]; then
+      ffi_ok=0
+      if [ -n "$ffi_probe" ]; then
+        kill "$ffi_probe" 2>/dev/null || true
+        wait "$ffi_probe" 2>/dev/null || true
+      fi
+    elif [ -n "$ffi_probe" ]; then
+      probe_rc=0
+      wait "$ffi_probe" || probe_rc=$?
+      [ "$probe_rc" -eq 0 ] || rm -f "$work/tip.json"
+      python3 -I scripts/ci/ios_ffi_cache.py store "$PWD" "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 || true
+    fi
+  fi
+  if [ -n "$prefetch_pid" ]; then
+    prefetch_rc=0
+    wait "$prefetch_pid" || prefetch_rc=$?
+    [ ! -s "$work/prefetch.log" ] || cat "$work/prefetch.log"
+    [ "$prefetch_rc" -ne 0 ] || prefetched_with_ffi=1
+  fi
+  rm -rf "$work"
+  [ "$ffi_ok" -eq 1 ] || exit 1
+fi
+
+# Seed SwiftPM's shared binary-artifact cache (MAC_STORE) and resolve with retry/auth before compiling:
+# without this, packages with remote binary targets (e.g. CmuxSentryTelemetry's 759 MB sentry-cocoa zips)
+# re-download from GitHub via NSURLSession on every fallback rerun instead of hard-linking from cache.
+if [ "$has_guard" -eq 1 ]; then
+  resolve_rc=0
+  if [ "$prefetched_with_ffi" -eq 1 ]; then
+    CMUX_SWIFTPM_SEED_ARTIFACTS=0 swiftpm_resolve_package "$package" || resolve_rc=$?
+  else
+    swiftpm_resolve_package "$package" || resolve_rc=$?
+  fi
+  [ "$resolve_rc" -ne 75 ] || exit 75
+fi
+
+# Use swift-test-debug-info.sh (-debug-info-format none --disable-index-store [--jobs N]) when present so
+# fallback Mac builds skip full DWARF + dsymutil dSYM emission and IDE index-store writes, passing the same
+# build flags to both `swift build` and `swift test --skip-build`.
+debug_info_script="$(dirname "${BASH_SOURCE[0]}")/swift-test-debug-info.sh"
+build_args=()
+test_build_args=()
+if [ -f "$debug_info_script" ]; then
+  # shellcheck source=scripts/ci/swift-test-debug-info.sh
+  source "$debug_info_script" || exit 2
+  build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+  test_build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+elif [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+  build_args=(--jobs "$CMUX_CI_CPU_BUDGET")
 fi
 
 filter=()
 [ -z "$extra" ] || filter=(--filter "$extra")
 # Swift Testing's width: the cores, as package-test-lane.sh caps it (tests/test_ci_kit_test_width.py).
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
-swift build --package-path "$package" --build-tests || exit 1
+swift build --package-path "$package" --build-tests ${build_args[@]+"${build_args[@]}"} || exit 1
 [ -d "$package/Tests" ] || exit 0
-swift test --package-path "$package" --skip-build --parallel ${filter[@]+"${filter[@]}"}
+swift test --package-path "$package" --skip-build --parallel ${test_build_args[@]+"${test_build_args[@]}"} ${filter[@]+"${filter[@]}"}

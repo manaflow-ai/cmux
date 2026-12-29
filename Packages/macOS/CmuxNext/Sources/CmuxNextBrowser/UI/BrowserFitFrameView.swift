@@ -35,6 +35,8 @@ public final class BrowserFitFrameView: NSView {
     private var presented: CGRect = .zero
     private var tabID: String?
     private var value = ""
+    private var recordedExplained = false
+    private(set) var cachedButtonStyle: (chooseTitle: String, offTitle: String, font: NSFont, ink: NSColor)?
     private let label = ChromeLabel(labelWithString: "")
     private let note = ChromeLabel(labelWithString: Strings.explain)
     private let choose = NSButton(title: "", target: nil, action: nil)
@@ -78,19 +80,22 @@ public final class BrowserFitFrameView: NSView {
         value = emulation?.fit?.value ?? ""
         label.stringValue = text
         note.isHidden = !Self.explains
-        if Self.explains, !UserDefaults.standard.bool(forKey: Self.explainedKey) {
-            UserDefaults.standard.set(true, forKey: Self.explainedKey) // shown now: never in a later app run
+        if Self.explains, !recordedExplained {
+            recordedExplained = true
+            if !UserDefaults.standard.bool(forKey: Self.explainedKey) {
+                UserDefaults.standard.set(true, forKey: Self.explainedKey) // shown now: never in a later app run
+            }
         }
         let title = Strings.title(value)
-        if choose.attributedTitle.string != title {
+        let titleChanged = choose.attributedTitle.string != title
+        if titleChanged {
             // Set as an attributed title every time it differs (a plain title would drop the muted color).
             choose.title = title
-            applyColors()
             needsLayout = true
         }
-        if changed {
+        if titleChanged || changed {
             applyColors()
-            needsDisplay = true
+            if changed { needsDisplay = true }
         }
         layoutBar()
     }
@@ -103,13 +108,20 @@ public final class BrowserFitFrameView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            label.textColor = Palette.textSecondary
+            let ink = Palette.textSecondary
+            label.textColor = ink
             note.textColor = Palette.textTertiary
-            for button in [choose, off] {
-                button.contentTintColor = Palette.textSecondary
-                button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                    .foregroundColor: Palette.textSecondary, .font: NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis),
-                ])
+            let font = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
+            let chooseTitle = choose.title
+            let offTitle = off.title
+            if cachedButtonStyle?.chooseTitle != chooseTitle || cachedButtonStyle?.offTitle != offTitle
+                || cachedButtonStyle?.font != font || cachedButtonStyle?.ink != ink {
+                cachedButtonStyle = (chooseTitle, offTitle, font, ink)
+                let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .font: font]
+                for button in [choose, off] {
+                    button.contentTintColor = ink
+                    button.attributedTitle = NSAttributedString(string: button.title, attributes: attributes)
+                }
             }
         }
     }

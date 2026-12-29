@@ -102,7 +102,13 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             type = tokens.isDark ? "dark" : "light"
             background = WebTheme.hex(tokens.surfaceBackground)
             foreground = WebTheme.hex(tokens.textPrimary)
-            palette = Dictionary(uniqueKeysWithValues: tokens.ansi.prefix(16).enumerated().map { (String($0.offset), WebTheme.hex($0.element)) })
+            let count = min(tokens.ansi.count, 16)
+            var pal: [String: String] = [:]
+            pal.reserveCapacity(count)
+            for i in 0..<count {
+                pal[WebThemeFormat.paletteKeys[i]] = WebTheme.hex(tokens.ansi[i])
+            }
+            palette = pal
             selectionBackground = WebTheme.hex(tokens.textSelection)
             self.fontFamily = fontFamily
             self.fallbackFamilies = fallbackFamilies
@@ -183,7 +189,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // A light theme over a picture: how much of the theme background a settled card lays under
             // its rows (``WindowBackdrop/cardLift(_:)``), 0 elsewhere. The Settings page mixes its card
             // fill by it, so the picture's colours stay behind the cards (Leo, 2026-12-11).
-            "--cmux-picture-card-lift": String(format: "%.3f", WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).cardLift(tokens)),
+            "--cmux-picture-card-lift": WebThemeFormat.fixed3(WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).cardLift(tokens)),
             "--cmux-card-rim": Borders.drawsLines ? Self.css(cardMaterial.rim) : "transparent",
             // A menu's veil (``GlassMenuMaterial/webClear(for:)``) as the share a web menu's own glass lets through:
             // glass.css lays the menu tint at 100% - (100% - its level tint) × this, so a web menu is as much denser
@@ -271,9 +277,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// family is a validated name (no `"`, `#`, `=` or control characters); a backslash is escaped,
     /// so the name stays one CSS string.
     public static func appFontStack(_ family: String?) -> String {
-        guard let name = family?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
-              !name.contains(where: { $0 == "\"" || $0.isNewline || $0 == "<" }) else { return "" }
-        return "\"\(name.replacingOccurrences(of: "\\", with: "\\\\"))\", \(systemUIStack)"
+        WebThemeFormat.appFontStack(family)
     }
 
     /// `data-cmux-font-smoothing` for `setting`: an explicit choice as it is; ``FontSmoothing/auto``
@@ -301,17 +305,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     public let transition: [String: String]
 
     public var payloadJSON: String {
-        var object: [String: Any] = ["variables": variables, "colorScheme": colorScheme, "scrollers": scrollers,
-                                     "terminal": terminal.json, "transition": transition, "statusIndicators": statusIndicators,
-                                     "workingLook": workingLook, "motion": motion, "glass": glass, "glassLevels": glassLevels, "fontSmoothing": fontSmoothing,
-                                     "appFont": appFont]
-        if !decorations.isEmpty { object["decorations"] = decorations }
-        if !slots.isEmpty { object["slots"] = slots }
-        if wallpaperLight { object["wallpaperLight"] = true }
-        if !experiments.isEmpty { object["experiments"] = experiments }
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let json = String(data: data, encoding: .utf8) else { return "{}" }
-        return json
+        WebThemeJSON.payloadJSON(for: self)
     }
 
     /// Applies this theme to a page that ran ``bootstrapScript``.
@@ -615,13 +609,12 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// `--cmux-menu-clear` for `tokens` (``GlassMenuMaterial/webClear(for:)``), to 3 decimals: 1 where the theme keeps
     /// the 40% veil, 1/6 at the 90% cap.
     static func menuClear(_ tokens: ThemeTokens) -> String {
-        String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), GlassMenuMaterial.webClear(for: tokens))
+        WebThemeFormat.fixed3(GlassMenuMaterial.webClear(for: tokens))
     }
 
     /// `rgba(r, g, b, a)` with 0-255 channels.
     public static func css(_ color: ThemeRGB) -> String {
-        func channel(_ value: Double) -> Int { Int((value * 255).rounded()) }
-        return "rgba(\(channel(color.red)), \(channel(color.green)), \(channel(color.blue)), \(cssAlpha(color.alpha)))"
+        WebThemeFormat.css(color)
     }
 
     /// `alpha` as the 8-bit alpha the native layer draws (round(alpha x 255) / 255), written to 3 decimals, which

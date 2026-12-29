@@ -470,5 +470,5 @@ final class SidebarBridge {
         hoverDispatcher.forward(tab.flatMap { tabs.existingView($0) == nil && tabs.daemonForTab($0)?.isLocal == true ? tabs.session(of: $0) : nil }, shown: onPage ? nil : active, spares: services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
     }
     func noteHoverWorkspace(_ id: WorkspaceID?) { guard let window = state?.id else { return }; services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) }
-    func noteHoverTarget(_ target: ActionTargetRef?) { let ws = target.flatMap { $0.kind == .workspace ? WorkspaceID($0.id) : nil }; noteHoverWorkspace(ws); noteHoverTab(target.flatMap { $0.kind == .tab ? $0.id : nil } ?? ws.flatMap { model.workspace($0)?.focusedTab?.rawValue }) }
+    func noteHoverTarget(_ target: ActionTargetRef?) { let ws = target.flatMap { t in t.kind == .workspace ? WorkspaceID(t.id) : (t.kind == .tab ? services.machines.daemons.lazy.compactMap { $0.store.workspace(holdingTab: t.id) }.first.map { WorkspaceID($0.id) } : nil) }; noteHoverWorkspace(ws); noteHoverTab(target.flatMap { $0.kind == .tab ? $0.id : nil } ?? ws.flatMap { model.workspace($0)?.focusedTab?.rawValue }) }
 }

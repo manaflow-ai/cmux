@@ -76,16 +76,20 @@ export function useSessionInfoCloud(
   const header = useHeaderState();
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
-  // `own`: the chat on screen as its summary says it, so a bridge chat never reads the app's place.
+  // `own`: the chat on screen as its summary says it, so a bridge chat never reads the app's place and a
+  // non-bridge remote/Cloud/SSH chat is never overwritten to `local`.
   const ownBridge = own?.onBridge === true;
+  const ownRemote = own?.remote === true;
   const ownPlace = own?.moved?.place;
   const ownPolicy = own?.moved?.policy;
   const ownChat = useMemo<CloudV2Chat | undefined>(
     () =>
       ownBridge
         ? { onBridge: true, ...(ownPlace && ownPolicy ? { moved: { place: ownPlace, policy: ownPolicy } } : {}) }
-        : undefined,
-    [ownBridge, ownPlace, ownPolicy],
+        : ownRemote
+          ? { onBridge: false, remote: true }
+          : undefined,
+    [ownBridge, ownRemote, ownPlace, ownPolicy],
   );
   const place = useCloudV2Place(header.place, session, lab, ownChat);
   const keep = place?.keep;

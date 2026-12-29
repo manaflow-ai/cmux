@@ -51,36 +51,53 @@ public nonisolated enum TabSearchPlan {
         // id) keeps its first entry rather than listing a row twice.
         var seenOpen = Set<String>()
         var seenClosed = Set<String>()
-        let open = entries.filter { !$0.isClosed && seenOpen.insert($0.id).inserted }
-        let closed = entries.filter { $0.isClosed && seenClosed.insert($0.id).inserted }.sorted(by: newestFirst).prefix(closedSearchable)
-        var rows: [TabSearchRow] = []
+        var open: [TabSearchEntry] = []
+        var closedAll: [TabSearchEntry] = []
+        seenOpen.reserveCapacity(entries.count)
+        open.reserveCapacity(entries.count)
+        for entry in entries {
+            if entry.isClosed {
+                if seenClosed.insert(entry.id).inserted { closedAll.append(entry) }
+            } else if seenOpen.insert(entry.id).inserted {
+                open.append(entry)
+            }
+        }
+        closedAll.sort(by: newestFirst)
+        let closedCount = min(closedAll.count, closedSearchable)
         let byRecency = open.sorted(by: mostRecentFirst)
-        let rankOf = Dictionary(byRecency.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var rows: [TabSearchRow] = []
+        rows.reserveCapacity(byRecency.count + closedCount)
         let openSection = TabSearchSection(id: "tabSearch.open", title: PaletteStrings.tabSearchOpenSection, order: 0)
         switch style {
         case .recent, .compact:
-            for entry in byRecency {
-                rows.append(row(entry, section: openSection, style: style, rank: rankOf[entry.id] ?? 0, now: now))
+            for (rank, entry) in byRecency.enumerated() {
+                rows.append(row(entry, section: openSection, style: style, rank: rank, now: now))
             }
         case .grouped:
-            var groupOrder: [String: Int] = [:]
-            for entry in open.sorted(by: { $0.order < $1.order }) {
+            var rankOf: [String: Int] = [:]
+            rankOf.reserveCapacity(byRecency.count)
+            for (rank, entry) in byRecency.enumerated() { rankOf[entry.id] = rank }
+            var groupSections: [String: TabSearchSection] = [:]
+            open.sort { $0.order < $1.order }
+            for entry in open {
                 let key = groupKey(entry)
-                let order = groupOrder[key] ?? {
-                    let next = groupOrder.count
-                    groupOrder[key] = next
-                    return next
-                }()
-                let section = TabSearchSection(id: "tabSearch.group.\(key)", title: groupTitle(entry), order: order)
+                let section: TabSearchSection
+                if let cached = groupSections[key] {
+                    section = cached
+                } else {
+                    let created = TabSearchSection(id: "tabSearch.group.\(key)", title: groupTitle(entry), order: groupSections.count)
+                    groupSections[key] = created
+                    section = created
+                }
                 rows.append(row(entry, section: section, style: style, rank: rankOf[entry.id] ?? 0, now: now))
             }
         }
         let closedSection = TabSearchSection(id: "tabSearch.closed", title: PaletteStrings.tabSearchClosedSection,
                                              order: TabSearchSection.closedOrder)
         let listed = style == .compact ? closedListedCompact : closedListed
-        let closedFormatter = closed.isEmpty ? nil : (relativeFormatter ?? cachedRelativeFormatter())
-        for (index, entry) in closed.enumerated() {
-            var closedRow = row(entry, section: closedSection, style: style, rank: index, now: now, relativeFormatter: closedFormatter)
+        let closedFormatter = closedCount == 0 ? nil : (relativeFormatter ?? cachedRelativeFormatter())
+        for index in 0..<closedCount {
+            var closedRow = row(closedAll[index], section: closedSection, style: style, rank: index, now: now, relativeFormatter: closedFormatter)
             closedRow.rankBias = 0
             closedRow.isVisibleWhenQueryEmpty = index < listed
             rows.append(closedRow)
@@ -91,9 +108,13 @@ public nonisolated enum TabSearchPlan {
     /// The row the page selects before the user types: the second one when
     /// the first is the current tab and another open tab follows.
     public static func emptyQuerySelection(_ rows: [TabSearchRow]) -> Int {
-        let open = rows.filter { !$0.entry.isClosed }
-        guard open.count > 1, rows.first?.entry.isCurrent == true else { return 0 }
-        return 1
+        guard rows.first?.entry.isCurrent == true else { return 0 }
+        var openCount = 0
+        for row in rows where !row.entry.isClosed {
+            openCount += 1
+            if openCount > 1 { return 1 }
+        }
+        return 0
     }
 
     // MARK: Ordering
@@ -146,12 +167,33 @@ public nonisolated enum TabSearchPlan {
 
     /// The site of a page or the folder of a terminal: `github.com`,
     /// `~/src/api` (`api` when short).
+    /// Pure UTF-8 equivalent of `(path as NSString).lastPathComponent` (returns `path` if empty).
+    static func lastPathComponentFast(_ path: String) -> String {
+        guard !path.isEmpty else { return "" }
+        let utf8 = path.utf8
+        var end = utf8.endIndex
+        while end > utf8.startIndex {
+            let prev = utf8.index(before: end)
+            if utf8[prev] != 0x2F { break }
+            end = prev
+        }
+        if end == utf8.startIndex { return "/" }
+        var start = end
+        while start > utf8.startIndex {
+            let prev = utf8.index(before: start)
+            if utf8[prev] == 0x2F { break }
+            start = prev
+        }
+        if start == utf8.startIndex && end == utf8.endIndex { return path }
+        return String(path[start..<end])
+    }
+
     static func placeText(_ entry: TabSearchEntry, short: Bool) -> String? {
         if let host = entry.host { return host }
         if let url = entry.url, !url.isEmpty { return url }
         guard let cwd = entry.cwd, !cwd.isEmpty else { return nil }
         if short {
-            let name = (cwd as NSString).lastPathComponent
+            let name = lastPathComponentFast(cwd)
             return name.isEmpty ? cwd : name
         }
         return abbreviatePath(cwd)
