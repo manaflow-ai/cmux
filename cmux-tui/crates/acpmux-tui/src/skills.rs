@@ -137,7 +137,13 @@ enum SkillFile {
 #[cfg(unix)]
 fn open_nofollow(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+}
+
+#[cfg(unix)]
+fn open_nonblock(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
 }
 
 fn try_open_skill_in_dir(path: &Path, parent_canonical: bool) -> SkillFile {
@@ -164,7 +170,15 @@ fn try_open_skill_in_dir(path: &Path, parent_canonical: bool) -> SkillFile {
             }
         }
     }
-    match File::open(path) {
+    #[cfg(unix)]
+    let open_res = open_nonblock(path);
+    #[cfg(not(unix))]
+    let open_res = if path.is_file() {
+        File::open(path)
+    } else {
+        return SkillFile::Missing;
+    };
+    match open_res {
         Ok(file) => {
             let Ok(m) = file.metadata() else {
                 return SkillFile::Missing;
@@ -195,8 +209,15 @@ fn parse_skill(
     if !valid_skill_id(id) {
         return None;
     }
+    #[cfg(unix)]
+    let file = open_nonblock(path).ok()?;
+    #[cfg(not(unix))]
     let file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = meta.len();
     let canon = if already_canonical { path.to_path_buf() } else { fs::canonicalize(path).ok()? };
     parse_skill_file(file, len, canon, id, read_buf)
 }
@@ -385,6 +406,40 @@ mod perf_tests {
         assert!(ids.contains(&"beta"));
         #[cfg(unix)]
         assert!(ids.contains(&"gamma"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_skips_fifo_skill_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        let dir =
+            std::env::temp_dir().join(format!("acpmux-tui-skills-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        let skills_root = repo.join(".claude").join("skills");
+        let fifo_dir = skills_root.join("fifo-direct");
+        let link_dir = skills_root.join("fifo-symlink");
+        let ok_dir = skills_root.join("regular-skill");
+        fs::create_dir_all(&fifo_dir).unwrap();
+        fs::create_dir_all(&link_dir).unwrap();
+        fs::create_dir_all(&ok_dir).unwrap();
+
+        let fifo_path = fifo_dir.join("SKILL.md");
+        let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        symlink(&fifo_path, link_dir.join("SKILL.md")).unwrap();
+        fs::write(ok_dir.join("SKILL.md"), "---\ndescription: works\n---\nbody\n").unwrap();
+
+        let found = discover_with_home(&repo, &dir.join("empty_home"), &[]);
+        let ids: Vec<&str> = found.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.contains(&"regular-skill"));
+        assert!(!ids.contains(&"fifo-direct"));
+        assert!(!ids.contains(&"fifo-symlink"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

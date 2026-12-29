@@ -365,17 +365,7 @@ impl Editor {
                 let rem = seg_end.saturating_sub(cur);
                 if nl_rel.is_some() {
                     if self.cursor >= cur && self.cursor <= seg_end {
-                        let ccol = self.cursor.saturating_sub(cur);
-                        if ccol == width {
-                            rows.push((cur, seg_end));
-                            cursor_rc = (rows.len(), 0);
-                            rows.push((seg_end, seg_end));
-                            pos = seg_end.saturating_add(1);
-                            row_start = pos;
-                            col = 0;
-                            continue;
-                        }
-                        cursor_rc = (rows.len(), ccol);
+                        cursor_rc = (rows.len(), self.cursor.saturating_sub(cur));
                     }
                     rows.push((cur, seg_end));
                     pos = seg_end.saturating_add(1);
@@ -575,5 +565,29 @@ mod perf_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn layout_rows_stay_cursor_independent_across_exact_width_newline() {
+        let mut ed = Editor::default();
+        ed.set_text("abcd\nx");
+        let (base_rows, _) = ed.layout(4);
+        assert_eq!(base_rows, vec![(0, 4), (5, 6)]);
+        assert_eq!(ed.rows_at(4), 2);
+        // Move cursor left through every position including col 4 (right before '\n').
+        for expected_cursor in (0..=ed.chars().len()).rev() {
+            ed.cursor = expected_cursor;
+            let (rows, rc) = ed.layout(4);
+            assert_eq!(rows, base_rows, "cursor={expected_cursor}");
+            assert_eq!(ed.rows_at(4), rows.len(), "cursor={expected_cursor}");
+            assert!(rc.0 < rows.len() && rc.1 < 4, "cursor={expected_cursor} rc={rc:?}");
+        }
+        // Explicitly move Left from 'x' across '\n' to pos 4.
+        ed.cursor = 5;
+        ed.left();
+        assert_eq!(ed.cursor, 4);
+        let (rows, rc) = ed.layout(4);
+        assert_eq!(rows, vec![(0, 4), (5, 6)]);
+        assert_eq!(rc, (0, 3));
     }
 }
