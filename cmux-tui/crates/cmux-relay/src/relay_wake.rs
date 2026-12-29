@@ -32,7 +32,7 @@ pub(crate) trait Waker: Send + Sync {
 
 pub(super) struct HttpWaker {
     url: String,
-    secret: Vec<u8>,
+    hmac: Option<Hmac<Sha256>>,
     issuer: String,
     client: reqwest::Client,
     tasks: cmux_scope::Scope,
@@ -45,7 +45,8 @@ impl HttpWaker {
         let client = cmux_egress::client_builder("cmux_relay::wake")
             .timeout(WAKE_REQUEST_TIMEOUT)
             .build()?;
-        Ok(Self { url, secret, issuer, client, tasks: cmux_scope::Scope::new("cmux_relay::wake") })
+        let hmac = <Hmac<Sha256> as Mac>::new_from_slice(&secret).ok();
+        Ok(Self { url, hmac, issuer, client, tasks: cmux_scope::Scope::new("cmux_relay::wake") })
     }
 }
 
@@ -56,51 +57,76 @@ struct WakeBody<'a> {
     ticket: &'a str,
 }
 
-const fn hex_nibble(nibble: u8) -> char {
-    match nibble & 0x0f {
-        0 => '0',
-        1 => '1',
-        2 => '2',
-        3 => '3',
-        4 => '4',
-        5 => '5',
-        6 => '6',
-        7 => '7',
-        8 => '8',
-        9 => '9',
-        10 => 'a',
-        11 => 'b',
-        12 => 'c',
-        13 => 'd',
-        14 => 'e',
-        _ => 'f',
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+fn hex_lower_32(digest: &[u8]) -> String {
+    let mut out = String::with_capacity(digest.len().saturating_mul(2));
+    for &byte in digest {
+        let hi = usize::from(byte >> 4);
+        let lo = usize::from(byte & 0x0f);
+        if let (Some(&h), Some(&l)) = (HEX_LOWER.get(hi), HEX_LOWER.get(lo)) {
+            out.push(char::from(h));
+            out.push(char::from(l));
+        }
     }
+    out
+}
+
+fn is_json_plain_ascii(s: &str) -> bool {
+    s.bytes().all(|b| (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\')
+}
+
+fn encode_wake_body(issuer: &str, slot: &str, ticket: &str) -> Vec<u8> {
+    if is_json_plain_ascii(issuer) && is_json_plain_ascii(slot) && is_json_plain_ascii(ticket) {
+        let cap = 36_usize
+            .saturating_add(issuer.len())
+            .saturating_add(slot.len())
+            .saturating_add(ticket.len());
+        let mut body = Vec::with_capacity(cap);
+        body.extend_from_slice(b"{\"issuer\":\"");
+        body.extend_from_slice(issuer.as_bytes());
+        body.extend_from_slice(b"\",\"slot\":\"");
+        body.extend_from_slice(slot.as_bytes());
+        body.extend_from_slice(b"\",\"ticket\":\"");
+        body.extend_from_slice(ticket.as_bytes());
+        body.extend_from_slice(b"\"}");
+        return body;
+    }
+    serde_json::to_vec(&WakeBody { issuer, slot, ticket }).unwrap_or_default()
+}
+
+fn signed_body_with_mac(
+    hmac: Option<&Hmac<Sha256>>,
+    slot: &str,
+    ticket: &str,
+    issuer: &str,
+) -> (Vec<u8>, String) {
+    let body = encode_wake_body(issuer, slot, ticket);
+    let Some(template) = hmac else {
+        return (body, String::new());
+    };
+    let mut mac = template.clone();
+    mac.update(&body);
+    let signature = hex_lower_32(&mac.finalize().into_bytes());
+    (body, signature)
 }
 
 /// The wake request body and its signature header value.
+#[cfg(test)]
 pub(super) fn signed_body(
     secret: &[u8],
     slot: &str,
     ticket: &str,
     issuer: &str,
 ) -> (Vec<u8>, String) {
-    let body = serde_json::to_vec(&WakeBody { issuer, slot, ticket }).unwrap_or_default();
-    let Ok(mut mac) = <Hmac<Sha256> as Mac>::new_from_slice(secret) else {
-        return (body, String::new());
-    };
-    mac.update(&body);
-    let digest = mac.finalize().into_bytes();
-    let mut signature = String::with_capacity(digest.len().saturating_mul(2));
-    for byte in digest {
-        signature.push(hex_nibble(byte >> 4));
-        signature.push(hex_nibble(byte));
-    }
-    (body, signature)
+    let hmac = <Hmac<Sha256> as Mac>::new_from_slice(secret).ok();
+    signed_body_with_mac(hmac.as_ref(), slot, ticket, issuer)
 }
 
 impl Waker for HttpWaker {
     fn wake(&self, slot: &str, ticket: &str) {
-        let (body, signature) = signed_body(&self.secret, slot, ticket, &self.issuer);
+        let (body, signature) =
+            signed_body_with_mac(self.hmac.as_ref(), slot, ticket, &self.issuer);
         let request = self
             .client
             .post(&self.url)
