@@ -145,6 +145,107 @@ describe("Wave 4G: parked-tab hibernation", () => {
     expect(ricCallbacks.length).toBe(1);
   });
 
+  test("FactsHoverCard detaches visibility listeners on hidden hover overwrite and hidden unmount", async () => {
+    activeSaved = saveGlobals();
+    activeDom = createDom();
+    const doc = activeDom.window.document;
+    setDocumentHidden(doc, true);
+
+    let visAdds = 0;
+    let visRemoves = 0;
+    const origAdd = doc.addEventListener.bind(doc);
+    const origRemove = doc.removeEventListener.bind(doc);
+    doc.addEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) => {
+      if (type === "visibilitychange") visAdds += 1;
+      return origAdd(type, listener, opts);
+    }) as typeof doc.addEventListener;
+    doc.removeEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) => {
+      if (type === "visibilitychange") visRemoves += 1;
+      return origRemove(type, listener, opts);
+    }) as typeof doc.removeEventListener;
+
+    const freshPath = "../src/agent-session/acpmux/chips/FactsHoverCard.tsx?w4g-vis-leak";
+    const mod = await importWithDom(
+      () => import(freshPath) as Promise<typeof import("../src/agent-session/acpmux/chips/FactsHoverCard")>,
+    );
+    const mount = doc.getElementById("root")!;
+    activeRoot = createRoot(mount);
+
+    // 1) Hidden mount -> unmount while still hidden must detach its visibilitychange listener.
+    act(() => {
+      activeRoot!.render(
+        <mod.WithFacts facts={[{ label: "a", value: "1" }]}>
+          {(trigger) => (
+            <button type="button" {...trigger}>
+              row
+            </button>
+          )}
+        </mod.WithFacts>,
+      );
+    });
+    expect(visAdds).toBeGreaterThan(0);
+    act(() => {
+      activeRoot!.unmount();
+    });
+    expect(visRemoves).toBe(visAdds);
+
+    // 2) Hidden mount -> hover intent (wanted=false) -> unmount while still hidden must detach cleanly.
+    activeRoot = createRoot(mount);
+    act(() => {
+      activeRoot!.render(
+        <mod.WithFacts facts={[{ label: "b", value: "2" }]}>
+          {(trigger) => (
+            <button type="button" {...trigger}>
+              row2
+            </button>
+          )}
+        </mod.WithFacts>,
+      );
+    });
+    const btn = mount.querySelector("button")!;
+    act(() => {
+      btn.dispatchEvent(new activeDom!.window.MouseEvent("pointerover", { bubbles: true, clientX: 10, clientY: 10 }));
+    });
+    await flushMicrotasks();
+    act(() => {
+      activeRoot!.unmount();
+    });
+    expect(visRemoves).toBe(visAdds);
+
+    // 3) Hidden mount -> hover intent -> loadFactsCard() -> unmount must not leak prior listener.
+    activeRoot = createRoot(mount);
+    act(() => {
+      activeRoot!.render(
+        <mod.WithFacts facts={[{ label: "c", value: "3" }]}>
+          {(trigger) => (
+            <button type="button" {...trigger}>
+              row3
+            </button>
+          )}
+        </mod.WithFacts>,
+      );
+    });
+    const btn3 = mount.querySelector("button")!;
+    act(() => {
+      btn3.dispatchEvent(new activeDom!.window.MouseEvent("pointerover", { bubbles: true, clientX: 12, clientY: 12 }));
+    });
+    await flushMicrotasks();
+    await mod.loadFactsCard();
+    act(() => {
+      activeRoot!.unmount();
+    });
+    activeRoot = undefined;
+    expect(visRemoves).toBe(visAdds);
+  });
+
   test("QueuedImages pauses retry backoff timers while hidden and deduplicates keys in O(N)", async () => {
     activeSaved = saveGlobals();
     activeDom = createDom();

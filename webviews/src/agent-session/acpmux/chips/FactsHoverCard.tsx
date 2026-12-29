@@ -34,11 +34,12 @@ let factsCardLoad: Promise<FactsCardModule> | undefined;
 /** Fetches the card's chunk once; resolves to it. */
 let stopDeferredIdle: (() => void) | undefined;
 let resolveDeferredIdle: (() => void) | undefined;
-function clearDeferredIdle(): void {
+let mountedTriggers = 0;
+function clearDeferredIdle(wakePending = true): void {
   stopDeferredIdle?.();
   const wake = resolveDeferredIdle;
   stopDeferredIdle = resolveDeferredIdle = undefined;
-  wake?.();
+  if (wakePending) wake?.();
 }
 
 export const loadFactsCard = lazyChunk((): Promise<FactsCardModule> => {
@@ -58,6 +59,7 @@ function loadFactsCardWhenIdle(): Promise<FactsCardModule> {
         ? requestIdleCallback(() => resolve(), { timeout: 2000 })
         : setTimeout(resolve, 0);
     if (!isPageHidden()) return void schedule();
+    stopDeferredIdle?.();
     resolveDeferredIdle = resolve;
     stopDeferredIdle = onPageVisibilityChange((hidden) => {
       if (hidden) return;
@@ -81,10 +83,7 @@ function scheduleIdleFactsCard(): void {
   });
 }
 
-/**
- * The card's module: at once when it is loaded; else loaded immediately when `wanted` (an active
- * card opened before the idle fetch finished).
- */
+/** The card's module: at once when loaded, or immediately when `wanted`. */
 function useFactsCard(wanted: boolean): FactsCardModule | undefined {
   const [module, setModule] = useState(factsCard);
   useEffect(() => {
@@ -105,11 +104,7 @@ type FactsActivation =
   | { mode: "focus"; target: HTMLElement }
   | { mode: "hover"; target: HTMLElement; point: { x: number; y: number } };
 
-/**
- * Lightweight trigger state for an idle `WithFacts` row: avoids allocating `HoverBridge`, wheel
- * listeners, or post-mount `setAnchor` state updates until the row actually receives hover intent
- * or keyboard focus.
- */
+/** Lightweight trigger state for an idle `WithFacts` row until hover intent or keyboard focus. */
 function useLazyFactsTrigger() {
   const anchorRef = useRef<HTMLElement | null>(null);
   const handlersRef = useRef<HoverCard["trigger"] | null>(null);
@@ -119,8 +114,15 @@ function useLazyFactsTrigger() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
+    mountedTriggers += 1;
     trackPointerRest();
     scheduleIdleFactsCard();
+    return () => {
+      if ((mountedTriggers = Math.max(0, mountedTriggers - 1)) === 0 && stopDeferredIdle) {
+        clearDeferredIdle(false);
+        if (!factsCardLoad) idleLoad = undefined;
+      }
+    };
   }, []);
 
   const attachAnchor = useCallback((element: HTMLElement | null) => {
