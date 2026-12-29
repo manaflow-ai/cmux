@@ -418,17 +418,22 @@ export function startOnboardingReplay(
     let stopFocusVisibility: (() => void) | null = null;
     let focusFrame = 0;
     let pendingFocus = false;
+    let scrollLockExpired = false;
     let detachUserListeners: (() => void) | null = null;
 
-    const detachScrollLock = () => {
+    const detachScrollLock = (keepPendingRestore = false) => {
       stopScrollerResize?.();
       stopScrollerResize = null;
-      stopFocusVisibility?.();
-      stopFocusVisibility = null;
       if (focusFrame) {
         cancelAnimationFrame(focusFrame);
         focusFrame = 0;
       }
+      if (keepPendingRestore && pendingFocus && !cancelled && !userScrolled) {
+        scrollLockExpired = true;
+        return;
+      }
+      stopFocusVisibility?.();
+      stopFocusVisibility = null;
       pendingFocus = false;
       detachUserListeners?.();
       detachUserListeners = null;
@@ -463,7 +468,7 @@ export function startOnboardingReplay(
           // Place the "1 new message" divider cleanly near the top of the viewport (with ~28px
           // breathing room so the ribbon and the full finished reply below it stay clearly visible).
           scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 28);
-          if (!stopScrollerResize && !userScrolled) {
+          if (!stopScrollerResize && !scrollLockExpired && !userScrolled) {
             const onUserInput = () => {
               userScrolled = true;
               detachScrollLock();
@@ -500,9 +505,12 @@ export function startOnboardingReplay(
               }
               if (!pendingFocus) return;
               pendingFocus = false;
+              if (scrollLockExpired) {
+                detachScrollLock();
+              }
               focusNewMessage(false);
             }, doc);
-            timers.push(setTimeout(detachScrollLock, 2500));
+            timers.push(setTimeout(() => detachScrollLock(true), 2500));
           }
           return true;
         }
@@ -512,6 +520,7 @@ export function startOnboardingReplay(
     if (win) {
       win.__cmuxOnbFocusNewMessage = () => {
         userScrolled = false;
+        scrollLockExpired = false;
         const ok = focusNewMessage(true);
         timers.push(setTimeout(() => focusNewMessage(false), 90));
         timers.push(setTimeout(() => focusNewMessage(false), 260));

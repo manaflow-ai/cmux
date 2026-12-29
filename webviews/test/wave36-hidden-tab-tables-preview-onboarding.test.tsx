@@ -334,8 +334,106 @@ describe("Wave 36 hidden-tab resize guards", () => {
 
     // Cancel scenario cleanly.
     jest.clearAllTimers();
+    jest.useRealTimers();
     scope.requestAnimationFrame = origRaf;
     scope.cancelAnimationFrame = origCaf;
     scroller.remove();
+  });
+
+  test("onboardingReplay api preserves one-time deferred restore past 2.5s lock expiry and clears on user input", () => {
+    const scroller = dom.window.document.createElement("div");
+    scroller.className = "acpmux-scroll";
+    const since = dom.window.document.createElement("div");
+    since.className = "cv-since";
+    const line = dom.window.document.createElement("div");
+    line.className = "cv-since__line";
+    since.appendChild(line);
+    scroller.appendChild(since);
+    dom.window.document.body.appendChild(scroller);
+
+    let rectReads = 0;
+    let targetTop = 180;
+    scroller.getBoundingClientRect = () => {
+      rectReads += 1;
+      return {
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 300,
+        width: 400,
+        height: 300,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    line.getBoundingClientRect = () =>
+      ({
+        top: targetTop,
+        left: 0,
+        right: 400,
+        bottom: targetTop + 20,
+        width: 400,
+        height: 20,
+        x: 0,
+        y: targetTop,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = scope.requestAnimationFrame;
+    const origCaf = scope.cancelAnimationFrame;
+    scope.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    scope.cancelAnimationFrame = (id: number) => {
+      rafQueue[id - 1] = () => {};
+    };
+    (dom.window as unknown as Record<string, unknown>).requestAnimationFrame = scope.requestAnimationFrame;
+    (dom.window as unknown as Record<string, unknown>).cancelAnimationFrame = scope.cancelAnimationFrame;
+
+    jest.useFakeTimers();
+    try {
+      const result = startOnboardingReplay(() => {}, "api");
+      expect(result.started).toBe(true);
+      while (rafQueue.length > 0) rafQueue.shift()!(0);
+
+      // Hide tab and trigger resize while hidden.
+      setVisibility(true);
+      targetTop = 260;
+      fireResize(scroller, 400, 320);
+
+      // Expire the 2.5s scroll lock timer while still hidden.
+      jest.advanceTimersByTime(2600);
+      const readsBeforeRestore = rectReads;
+
+      // Returning visible after expiry must still run the deferred one-time restore.
+      setVisibility(false);
+      expect(rectReads).toBeGreaterThan(readsBeforeRestore);
+
+      // And must NOT re-attach the resize scroll lock afterwards.
+      const rafsAfterRestore = rafQueue.length;
+      fireResize(scroller, 400, 360);
+      expect(rafQueue.length).toBe(rafsAfterRestore);
+
+      // Verify user input discards a pending post-expiry restore.
+      const result2 = startOnboardingReplay(() => {}, "api");
+      expect(result2.started).toBe(true);
+      while (rafQueue.length > 0) rafQueue.shift()!(0);
+      setVisibility(true);
+      fireResize(scroller, 400, 340);
+      jest.advanceTimersByTime(2600);
+      const readsBeforeWheel = rectReads;
+      scroller.dispatchEvent(new dom.window.Event("wheel"));
+      setVisibility(false);
+      expect(rectReads).toBe(readsBeforeWheel);
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      scope.requestAnimationFrame = origRaf;
+      scope.cancelAnimationFrame = origCaf;
+      scroller.remove();
+    }
   });
 });
