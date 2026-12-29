@@ -509,6 +509,11 @@ class _FakePrismdWebviewsServer:
 
 
 class PrismActionCache(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_scoped_cross_commit_hit_invalidation_dirty_and_opt_out(self) -> None:
         if not hasattr(socket, "AF_UNIX"):
             self.skipTest("AF_UNIX required")
@@ -519,10 +524,10 @@ class PrismActionCache(unittest.TestCase):
             (repo / "Sources").mkdir(parents=True)
             (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
             (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
-            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
-            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "."], check=True, timeout=10)
             subprocess.run(
-                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
                 check=True,
                 timeout=10,
             )
@@ -577,9 +582,9 @@ class PrismActionCache(unittest.TestCase):
 
                 # 3. Cross-commit scoped hit: unrelated Swift commit keeps pure webviews check cached, invalidates cross-surface check
                 (repo / "Sources" / "App.swift").write_text("let a = 2\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
                     check=True,
                     timeout=10,
                 )
@@ -591,9 +596,9 @@ class PrismActionCache(unittest.TestCase):
 
                 # 4. Webviews edit invalidates check:fixed-waits
                 (repo / "webviews" / "src" / "a.ts").write_text("export const x = 2;\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c3-webviews"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c3-webviews"],
                     check=True,
                     timeout=10,
                 )
@@ -622,13 +627,13 @@ class PrismActionCache(unittest.TestCase):
                 self.assertEqual(rc_dirty, 0, out_dirty)
                 self.assertEqual(sorted(calls), ["check:catalog-keys", "check:fixed-waits"])
                 self.assertNotIn("cached (prismd)", out_dirty)
-                subprocess.run(["git", "-C", str(repo), "checkout", "--", "webviews/src/a.ts"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "checkout", "--", "webviews/src/a.ts"], check=True, timeout=10)
 
                 # 7. Failing checks are NEVER cached
                 (repo / "webviews" / "src" / "a.ts").write_text("export const x = 4;\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "webviews/src/a.ts"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c4-fail"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c4-fail"],
                     check=True,
                     timeout=10,
                 )
@@ -662,10 +667,10 @@ class PrismActionCache(unittest.TestCase):
             (repo / "scripts" / "ci" / "web-bundle-matrix.sh").write_text("#!/bin/sh\necho v1\n", encoding="utf-8")
             (repo / "scripts" / "ci" / "web_bundle_typecheck.py").write_text("# v1\n", encoding="utf-8")
             (repo / "scripts" / "cmux-next" / "build-pages-web.sh").write_text("#!/bin/sh\necho b1\n", encoding="utf-8")
-            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
-            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "-A"], check=True, timeout=10)
             subprocess.run(
-                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
                 check=True,
                 timeout=10,
             )
@@ -712,9 +717,9 @@ class PrismActionCache(unittest.TestCase):
 
                 # 2. Unrelated Swift commit keeps BOTH check:fixed-waits AND check:bundle-matrix cached cross-commit!
                 (repo / "Sources" / "App.swift").write_text("let a = 2\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
                     check=True,
                     timeout=10,
                 )
