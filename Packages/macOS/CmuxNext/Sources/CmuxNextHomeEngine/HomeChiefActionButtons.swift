@@ -327,22 +327,23 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         let radius = HomeChiefFormGroup.corner
         let borderWidth = 1 / (window?.backingScaleFactor ?? 2)
         performWithTheme {
-            let fill: NSColor = if isPressed {
+            let fill: NSColor
+            if isPressed {
                 if themeTokens.isDark {
-                    Palette.pressedFill
+                    fill = Palette.pressedFill
                 } else {
                     let rest = themeTokens.groupFill
-                    rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
+                    fill = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
                 }
             } else if isHovering && DesignSettings.shared.showsHoverFills {
                 if themeTokens.isDark {
-                    ChromeHover.raisedHoverFill
+                    fill = ChromeHover.raisedHoverFill
                 } else {
                     let rest = themeTokens.groupFill
-                    rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
+                    fill = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
                 }
             } else {
-                Palette.groupFill
+                fill = Palette.groupFill
             }
             let bg = fill.cgColor
             let bc = Palette.groupStroke.cgColor
