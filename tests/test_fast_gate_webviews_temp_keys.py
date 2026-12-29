@@ -518,7 +518,7 @@ class PrismActionCache(unittest.TestCase):
         if not hasattr(socket, "AF_UNIX"):
             self.skipTest("AF_UNIX required")
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             repo = root / "repo"
             (repo / "webviews" / "src").mkdir(parents=True)
             (repo / "Sources").mkdir(parents=True)
@@ -655,7 +655,7 @@ class PrismActionCache(unittest.TestCase):
         if not hasattr(socket, "AF_UNIX"):
             self.skipTest("AF_UNIX required")
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             repo = root / "repo"
             (repo / "webviews" / "src").mkdir(parents=True)
             (repo / "Sources").mkdir(parents=True)
@@ -747,6 +747,230 @@ class PrismActionCache(unittest.TestCase):
                 self.assertNotIn("cached (prismd)", out5)
             finally:
                 srv.close()
+
+
+class BaseVerdictCacheTests(unittest.TestCase):
+    """Fail-closed 2-tier base-replay verdict cache (L1 prismd + L2 shared host disk) skips BaseTree
+    git worktree checkout + base execution on recurring base reds (e.g. check:catalog-unused base debt)."""
+
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
+    def _git(self, repo: Path, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", str(repo), *args],
+            text=True,
+            timeout=10,
+        ).strip()
+
+    def test_base_cache_l1_l2_cross_base_new_script_and_fail_closed(self) -> None:
+        if not hasattr(socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX required")
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "repo"
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "webviews" / "scripts").mkdir(parents=True)
+            (repo / "Sources").mkdir(parents=True)
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "webviews" / "scripts" / "check-design-tokens.ts").write_text("// v1\n", encoding="utf-8")
+            (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
+            self._git(repo, "init", "-q")
+            self._git(repo, "add", "-A")
+            self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base1")
+            base1 = self._git(repo, "rev-parse", "HEAD")
+
+            # Advance base touching unrelated Swift only (webviews tree unchanged -> cross-base hit for pure checks).
+            (repo / "Sources" / "App.swift").write_text("let a = 2\n", encoding="utf-8")
+            self._git(repo, "add", "Sources/App.swift")
+            self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base2-swift")
+            base2 = self._git(repo, "rev-parse", "HEAD")
+
+            # PR commit touching webviews (so HEAD check re-runs and fails on pre-existing base debt).
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 2;\n", encoding="utf-8")
+            self._git(repo, "add", "webviews/src/a.ts")
+            self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "pr-head")
+
+            sock = str(root / "prismd.sock")
+            disk_cache = root / "disk-base-cache"
+            srv = _FakePrismdWebviewsServer(sock)
+            base_wv_dir = root / "fake-base-wt" / "webviews"
+            (base_wv_dir / "scripts").mkdir(parents=True)
+            (base_wv_dir / "scripts" / "check-design-tokens.ts").write_text("// base\n", encoding="utf-8")
+            base_wt_calls: list[str] = []
+            base_run_calls: list[str] = []
+            base_has_ui_review = False
+            simulate_base_killed = False
+
+            class TrackingBase:
+                def __init__(self, r, b):
+                    self.r, self.b = r, b
+
+                def webviews(self):
+                    base_wt_calls.append(self.b)
+                    return base_wv_dir
+
+                def close(self):
+                    pass
+
+            def fake_run(wv: Path, check: str, fixit: bool = False):
+                if wv == base_wv_dir:
+                    base_run_calls.append(check)
+                    return (1, f"{base_wv_dir.parent}/webviews/a.xcstrings: unused key foo\n")
+                return (1, f"{repo}/webviews/a.xcstrings: unused key foo\n")
+
+            def fake_crash_retried(wv, check, code, out, fixit=False):
+                if wv == base_wv_dir and simulate_base_killed:
+                    return (137, out, True)
+                return (code, out, False)
+
+            def invoke(base_sha: str, selected: list[str], extra_args=(), env_extra=None):
+                buf = io.StringIO()
+                env_patch = {
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_WEBVIEWS_BASE_CACHE_DIR": str(disk_cache),
+                    "CMUX_WEBVIEWS_BASE_CACHE": "1",
+                    "WEBVIEWS_CHECKS_JOBS": "2",
+                }
+                if env_extra:
+                    env_patch.update(env_extra)
+                with (
+                    mock.patch.dict(os.environ, env_patch, clear=False),
+                    mock.patch.object(checks, "_bun_version", return_value="1.4.4"),
+                    mock.patch.object(checks, "BaseTree", TrackingBase),
+                    mock.patch.object(checks, "run_check", side_effect=fake_run),
+                    mock.patch.object(checks, "crash_retried", side_effect=fake_crash_retried),
+                    mock.patch.object(checks, "lint_module", return_value=mock.MagicMock(crash_note=lambda m: f"crashed: {m}")),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    rc = checks.main([
+                        "--repo", str(repo), "--no-install", "--base", base_sha,
+                        *[arg for c in selected for arg in ("--only", c)],
+                        *extra_args,
+                    ])
+                return rc, buf.getvalue()
+
+            try:
+                # 1. Cold run on base1 populates BOTH L1 prismd (/v1/ac/ci-webviews-base/...) and L2 disk cache.
+                rc1, out1 = invoke(base1, ["check:catalog-unused", "check:design-tokens"])
+                self.assertEqual(rc1, 0, out1)
+                self.assertEqual(base_wt_calls, [base1])
+                self.assertEqual(sorted(base_run_calls), ["check:catalog-unused", "check:design-tokens"])
+                self.assertTrue(any(k.startswith("/v1/ac/ci-webviews-base/") for k in srv.ac_store))
+                self.assertTrue(any(disk_cache.glob("*.json")))
+
+                # 2. Warm run on same base1 hits L1 prismd -> ZERO BaseTree.webviews() and ZERO base run_check()!
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc2, out2 = invoke(base1, ["check:catalog-unused", "check:design-tokens"])
+                self.assertEqual(rc2, 0, out2)
+                self.assertEqual(base_wt_calls, [])
+                self.assertEqual(base_run_calls, [])
+                self.assertIn("2/2 base comparison(s) cached (base-cache)", out2)
+                self.assertIn("fails on the base", out2)
+
+                # 3. Cross-base hit on base2 (unrelated Swift commit): pure check:design-tokens hits cross-base,
+                #    while cross-surface check:catalog-unused misses and replays on base2.
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc3, out3 = invoke(base2, ["check:catalog-unused", "check:design-tokens"])
+                self.assertEqual(rc3, 0, out3)
+                self.assertEqual(base_wt_calls, [base2])
+                self.assertEqual(base_run_calls, ["check:catalog-unused"])
+                self.assertIn("1/2 base comparison(s) cached (base-cache)", out3)
+
+                # 4. L2 disk fallback when Rule #0 disables prismd (PRISM_DAEMON_SOCKET=""): still 0 worktree adds!
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc4, out4 = invoke(base1, ["check:catalog-unused"], env_extra={"PRISM_DAEMON_SOCKET": ""})
+                self.assertEqual(rc4, 0, out4)
+                self.assertEqual(base_wt_calls, [])
+                self.assertEqual(base_run_calls, [])
+                self.assertIn("1/1 base comparison(s) cached (base-cache)", out4)
+
+                # 5. New-script transition (check:ui-review absent on base) cached & replayed cleanly!
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc5a, out5a = invoke(base1, ["check:ui-review"])
+                self.assertEqual(rc5a, 0, out5a)
+                self.assertEqual(base_wt_calls, [base1])
+                self.assertEqual(base_run_calls, [])
+                self.assertIn("is new; base has no command", out5a)
+                base_wt_calls.clear()
+                rc5b, out5b = invoke(base1, ["check:ui-review"])
+                self.assertEqual(rc5b, 0, out5b)
+                self.assertEqual(base_wt_calls, [])
+                self.assertIn("is new; base has no command", out5b)
+                self.assertIn("1/1 base comparison(s) cached (base-cache)", out5b)
+
+                # 6. Opt-out CMUX_WEBVIEWS_BASE_CACHE=0 bypasses both L1 & L2.
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc6, out6 = invoke(base1, ["check:catalog-unused"], env_extra={"CMUX_WEBVIEWS_BASE_CACHE": "0"})
+                self.assertEqual(rc6, 0, out6)
+                self.assertEqual(base_wt_calls, [base1])
+                self.assertEqual(base_run_calls, ["check:catalog-unused"])
+                self.assertNotIn("base comparison(s) cached", out6)
+
+                # 7. Killed base runs are NEVER cached (fail-closed).
+                simulate_base_killed = True
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc7a, _ = invoke(base2, ["check:catalog-keys"])
+                self.assertEqual(rc7a, 1)
+                simulate_base_killed = False
+                base_wt_calls.clear()
+                base_run_calls.clear()
+                rc7b, out7b = invoke(base2, ["check:catalog-keys"])
+                self.assertEqual(rc7b, 0, out7b)
+                self.assertEqual(base_wt_calls, [base2])
+                self.assertEqual(base_run_calls, ["check:catalog-keys"])
+            finally:
+                srv.close()
+
+    def test_base_tree_uses_parallel_checkout_and_reuses_unchanged_strings(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "repo"
+            (repo / "webviews" / "generated").mkdir(parents=True)
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "webviews" / "package.json").write_text('{"name":"w"}\n', encoding="utf-8")
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            self._git(repo, "init", "-q")
+            self._git(repo, "add", "-A")
+            self._git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+            base_sha = self._git(repo, "rev-parse", "HEAD")
+            (repo / "webviews" / "generated" / "strings.json").write_text('{"k":"v"}\n', encoding="utf-8")
+
+            recorded_cmds: list[list[str]] = []
+            real_run = subprocess.run
+
+            def spy_run(cmd, *a, **kw):
+                if isinstance(cmd, list) and "worktree" in cmd and "add" in cmd:
+                    recorded_cmds.append(list(cmd))
+                return real_run(cmd, *a, **kw)
+
+            with (
+                mock.patch.object(checks.subprocess, "run", side_effect=spy_run),
+                mock.patch.object(checks, "shares_deps", return_value=True),
+                mock.patch.object(checks, "generate_strings", side_effect=AssertionError("should reuse strings.json")),
+            ):
+                (repo / "webviews" / "node_modules").mkdir()
+                bt = checks.BaseTree(repo, base_sha)
+                try:
+                    base_wv = bt.webviews()
+                    self.assertIsNotNone(base_wv)
+                    self.assertTrue((base_wv / "generated" / "strings.json").is_file())
+                    self.assertEqual((base_wv / "generated" / "strings.json").read_text(encoding="utf-8"), '{"k":"v"}\n')
+                finally:
+                    bt.close()
+            self.assertEqual(len(recorded_cmds), 1)
+            cmd = recorded_cmds[0]
+            self.assertIn("checkout.workers=0", cmd)
+            self.assertIn("gc.auto=0", cmd)
+            self.assertIn("maintenance.auto=false", cmd)
 
 if __name__ == "__main__":
     unittest.main()
