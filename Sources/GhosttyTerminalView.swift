@@ -5849,7 +5849,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
     func performBindingAction(_ action: String) -> Bool {
         let retry = action == "paste_from_clipboard"
-            ? terminalAccessibilityText.takePasteRetry(for: pasteKeyEquivalent ?? NSApp?.currentEvent)
+            ? terminalAccessibilityText.takePasteRetry(for: NSApp?.currentEvent)
             : nil
         return performBindingAction(action, pasteRetry: retry)
     }
@@ -5859,9 +5859,8 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             estimatedBytes: action.utf8.count,
             replay: { [weak self] in _ = self?.performBindingAction(action, pasteRetry: pasteRetry) }
         ) { return true }
-        pasteRetryText = pasteRetry?.committedText
-        defer { pasteRetryText = nil }
-        return performBindingActionImmediately(action)
+        guard let pasteRetry else { return performBindingActionImmediately(action) }
+        return terminalAccessibilityText.withDispatch(.paste(pasteRetry)) { performBindingActionImmediately(action) }
     }
 
     private func performBindingActionImmediately(_ action: String) -> Bool {
@@ -7126,8 +7125,6 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     // Set when interpretKeyEvents asks for deleteBackward: during the current keyDown.
     private var keyRequestedDeleteBackward = false
     private var lastPerformKeyEvent: TimeInterval?
-    private var pasteKeyEquivalent: NSEvent?
-    private(set) var pasteRetryText: String?
     private(set) var externalCommittedTextDepth = 0
     var numpadIMECommitDeduplicator = NumpadIMECommitDeduplicator()
     struct SelectionSnapshot {
@@ -7247,8 +7244,6 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         if let bindingFlags {
             let isConsumed = (bindingFlags.rawValue & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue) != 0
             let isAll = (bindingFlags.rawValue & GHOSTTY_BINDING_FLAGS_ALL.rawValue) != 0
-            pasteKeyEquivalent = event
-            defer { pasteKeyEquivalent = nil }
 
             // If the binding is consumed and not meant for the menu, allow menu first.
             // Performable bindings (e.g. paste_from_clipboard) also need the menu
@@ -7256,9 +7251,10 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             // firing the clipboard request through both interpretKeyEvents and
             // ghostty_surface_key.
             if shouldRetryMainMenu && isConsumed && !isAll && keySequence.isEmpty && keyTables.isEmpty {
-                if let menu = NSApp.mainMenu, menu.performKeyEquivalent(with: event) {
-                    return true
+                let handled = terminalAccessibilityText.withDispatch(.keyEquivalent(event)) {
+                    NSApp.mainMenu?.performKeyEquivalent(with: event) == true
                 }
+                if handled { return true }
             }
 
             // Claim only the actual paste binding, then use the native action's
@@ -7267,7 +7263,9 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                flags == [.command] || flags == [.command, .shift],
                event.charactersIgnoringModifiers?.lowercased() == "v",
                ghosttyConsumeMenuAction("paste_from_clipboard", for: event, surface: surface) {
-                if flags.contains(.shift) { pasteAsPlainText(nil) } else { paste(nil) }
+                terminalAccessibilityText.withDispatch(.keyEquivalent(event)) {
+                    if flags.contains(.shift) { pasteAsPlainText(nil) } else { paste(nil) }
+                }
                 return true
             }
 
@@ -14494,12 +14492,12 @@ extension GhosttyNSView: NSTextInputClient {
     /// automation payloads remain byte-for-byte stable.
     fileprivate func sendTextToSurface(_ chars: String, preserveLiteralEscape: Bool) {
         guard !chars.isEmpty else { return }
-        terminalAccessibilityText.cancelPasteRetry()
+        let insertion = terminalAccessibilityText.committedInput()
         terminalSurface?.didReceiveExplicitInput()
         recordDirectAgentHibernationTerminalInput()
         sendTextToSurfaceAfterInputNotification(
             chars, preserveLiteralEscape: preserveLiteralEscape,
-            insertion: terminalAccessibilityText.insertion
+            insertion: insertion
         )
     }
 

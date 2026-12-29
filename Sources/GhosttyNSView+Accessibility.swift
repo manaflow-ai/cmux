@@ -150,7 +150,17 @@ extension GhosttyNSView {
         cmuxDebugLog("ime.ax.insert len=\(content.count)")
 #endif
 
-        terminalAccessibilityText.beginInsertion(content)
+        terminalAccessibilityText.insert(
+            content,
+            on: TerminalClipboardRequestSurfaceIdentity(terminalSurface: terminalSurface),
+            for: self,
+            send: { sendAccessibilityInput(content, insertion: $0) },
+            onComplete: { [weak self] in self?.releaseAccessibilityValueChangedFrameDemand() }
+        )
+        retainAccessibilityValueChangedFrameDemand()
+    }
+
+    private func sendAccessibilityInput(_ content: String, insertion: TerminalAccessibilityText.Insertion?) {
         let (body, lineBreaks) = TerminalAccessibilityText.splitTrailingLineBreaks(content)
         // A cold surface queues the paste but can send the Return at once, so
         // multi-line text takes the paste path only on a live runtime.
@@ -162,7 +172,7 @@ extension GhosttyNSView {
                 Self.sanitizeExternalCommittedText(body)
             )
             if !payload.isEmpty {
-                pasteAccessibilityPayload(payload, insertion: terminalAccessibilityText.insertion)
+                pasteAccessibilityPayload(payload, insertion: insertion)
             }
             if !lineBreaks.isEmpty {
                 withExternalCommittedText {
@@ -174,12 +184,6 @@ extension GhosttyNSView {
                 insertText(content, replacementRange: NSRange(location: NSNotFound, length: 0))
             }
         }
-
-        terminalAccessibilityText.scheduleValueChanged(for: self) { [weak self] in
-            self?.releaseAccessibilityValueChangedFrameDemand()
-        }
-        terminalAccessibilityText.invalidate()
-        retainAccessibilityValueChangedFrameDemand()
     }
 
     private func pasteAccessibilityPayload(_ payload: String, insertion: TerminalAccessibilityText.Insertion?) {

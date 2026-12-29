@@ -10,7 +10,7 @@ extension GhosttySurfaceCallbackContext {
         stateAddress: UInt,
         operation: TerminalImageTransferOperation,
         surfaceView: GhosttyNSView?
-    ) -> UInt? {
+    ) -> (surfaceAddress: UInt, delivery: TerminalAccessibilityText.Delivery?)? {
         guard let surfaceAddress = runtimeClipboardSurfaceAddress else {
             return nil
         }
@@ -77,7 +77,12 @@ extension GhosttySurfaceCallbackContext {
         ) else {
             return nil
         }
-        return surfaceAddress
+        // Paste bindings synchronously re-enter this callback. A terminal-
+        // initiated read never claims an accessibility delivery.
+        let delivery = hasRuntimeClipboardPasteIntent && Thread.isMainThread
+            ? MainActor.assumeIsolated { surfaceView?.terminalAccessibilityText.claimDelivery() }
+            : nil
+        return (surfaceAddress, delivery)
     }
 
     @MainActor

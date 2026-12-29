@@ -43,18 +43,19 @@ extension TerminalPlainTextPasteStartupTests {
         let key = try dictationRetry(in: fixture.window)
         let words = "one\ntwo"
         let before = try #require(view.accessibilityValue() as? String)
+        let surface = try #require(TerminalClipboardRequestSurfaceIdentity(terminalSurface: fixture.surface))
         let epoch = fixture.surface.runtimeSurfaceGeneration
         view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
         view.setAccessibilitySelectedText(words)
         try #require(view.accessibilityValue() as? String == before)
         let retry = try #require(view.terminalAccessibilityText.takePasteRetry(for: key))
-        #expect(retry.committedText == nil)
+        #expect(retry.delivery == nil)
         if deliver {
             view.completeClipboardRead(1, confirmed: false)
         } else {
             view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard)
         }
-        #expect(retry.committedText == (deliver ? words : nil))
+        #expect((retry.delivery?.matches(words, on: surface) == true) == deliver)
     }
 
     @Test("Only a matching dictation fallback is redundant", arguments: DictationCase.allCases)

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 /// The text a terminal surface shows to accessibility clients, plus the rules
 /// for turning an accessibility write back into terminal input.
@@ -40,25 +41,54 @@ final class TerminalAccessibilityText {
     private var valueChangedBaseline: String?
     private var valueChangedCompletion: (() -> Void)?
 
-    /// A write and its fallback can both queue behind an earlier clipboard
-    /// read. Keep their receipt together, separate from the visible AX value.
-    @MainActor
-    final class Insertion {
-        private let requested: String
-        private var accepted = ""
-        fileprivate var readBackUnchanged = false
+    /// Only the matching native request may suppress a paste. Never retain
+    /// unechoed terminal input as part of the accessible screen or its history.
+    struct Delivery: Sendable {
+        fileprivate let surface: TerminalClipboardRequestSurfaceIdentity
+        fileprivate let byteCount: Int
+        fileprivate let digest: SHA256.Digest
 
-        init(_ text: String) { requested = text }
-
-        func accept(_ text: String) { accepted += text }
-
-        var committedText: String? {
-            accepted.utf8.elementsEqual(requested.utf8) ? requested : nil
+        func matches(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity) -> Bool {
+            self.surface == surface && byteCount == text.utf8.count && digest == SHA256.hash(data: Data(text.utf8))
         }
     }
 
-    private(set) var insertion: Insertion?
-    private var pendingVerification: Insertion?
+    /// A multiline paste and its trailing Return may reach the runtime separately.
+    /// The clipboard queue can hold the retry until both have been delivered.
+    @MainActor
+    final class Insertion {
+        private let requested: Delivery
+        private var deliveredBytes = 0
+        private var contents = SHA256()
+        private(set) var delivery: Delivery?
+
+        fileprivate init(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity) {
+            requested = Delivery(surface: surface, byteCount: text.utf8.count, digest: SHA256.hash(data: Data(text.utf8)))
+        }
+
+        func accept(_ text: String) {
+            deliveredBytes += text.utf8.count
+            contents.update(data: Data(text.utf8))
+            guard deliveredBytes >= requested.byteCount else { return }
+            delivery = deliveredBytes == requested.byteCount && contents.finalize() == requested.digest ? requested : nil
+            contents = SHA256()
+        }
+    }
+
+    private enum Pending {
+        case writing(Insertion)
+        case awaitingReadback(Insertion, baseline: String)
+        case unchanged(Insertion, baseline: String, readAt: TimeInterval)
+    }
+    private var pending: Pending?
+
+    /// AppKit menu actions and Ghostty's synchronous C callback carry no
+    /// caller argument. Scope the gesture to this view and this call stack.
+    enum Dispatch {
+        case keyEquivalent(NSEvent)
+        case paste(Insertion)
+    }
+    private var dispatch: Dispatch?
 
     nonisolated init() {}
 
@@ -77,7 +107,14 @@ final class TerminalAccessibilityText {
         }
         // Clients verify through AXValue or AXNumberOfCharacters and
         // AXStringForRange. All three read this same screen snapshot.
-        pendingVerification?.readBackUnchanged = valueChangedBaseline == value
+        switch pending {
+        case let .awaitingReadback(write, baseline):
+            pending = value == baseline ? .unchanged(write, baseline: baseline, readAt: now) : nil
+        case let .unchanged(_, baseline, _) where value != baseline:
+            pending = nil
+        default:
+            break
+        }
         recordVendedValue(value, at: now)
         return value
     }
@@ -87,33 +124,74 @@ final class TerminalAccessibilityText {
         snapshot = nil
     }
 
-    func beginInsertion(_ text: String) {
+    func insert(
+        _ text: String,
+        on surface: TerminalClipboardRequestSurfaceIdentity?,
+        for element: NSView,
+        send: (Insertion?) -> Void,
+        onComplete: (() -> Void)? = nil
+    ) {
+        let baseline = snapshot
+        let write = baseline == nil ? nil : surface.map { Insertion(text, on: $0) }
+        pending = write.map(Pending.writing)
+        send(write)
+        if case let .writing(current) = pending, current === write, let baseline {
+            pending = .awaitingReadback(current, baseline: baseline)
+        }
+        scheduleValueChanged(for: element, onComplete: onComplete)
+        invalidate()
+    }
+
+    /// Ordinary text input interrupts verification. Text from the AX setter
+    /// instead carries the write through the existing input queue.
+    func committedInput() -> Insertion? {
+        if case let .writing(write) = pending { return write }
         cancelPasteRetry()
-        insertion = snapshot == nil ? nil : Insertion(text)
+        return nil
     }
 
     func cancelPasteRetry() {
-        pendingVerification = nil
+        pending = nil
     }
 
-    /// Claim at dispatch, before the clipboard worker and any later input.
-    func takePasteRetry(for event: NSEvent?) -> Insertion? {
+    func withDispatch<Result>(_ scope: Dispatch, _ perform: () throws -> Result) rethrows -> Result {
+        let previous = dispatch
+        dispatch = scope
+        defer { dispatch = previous }
+        return try perform()
+    }
+
+    /// The first paste spends the readback, before deferral. Only a fresh
+    /// snapshot can identify a retry. Neither rendering nor notification
+    /// delivery says when the client decided to paste.
+    func takePasteRetry(
+        for event: NSEvent?,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Insertion? {
         defer { cancelPasteRetry() }
-        guard pendingVerification?.readBackUnchanged == true,
-              let event, event.type == .keyDown, !event.isARepeat,
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
-              event.charactersIgnoringModifiers?.lowercased() == "v",
-              GhosttyNSView.isKeyEventPostedByAnotherProcess(event) else { return nil }
-        return pendingVerification
+        guard case let .unchanged(write, _, readAt) = pending,
+              now - readAt < Self.snapshotLifetime else { return nil }
+        let key: NSEvent?
+        if case .keyEquivalent(let equivalent) = dispatch { key = equivalent } else { key = event }
+        guard let key, key.type == .keyDown, !key.isARepeat,
+              key.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+              key.charactersIgnoringModifiers?.lowercased() == "v",
+              GhosttyNSView.isKeyEventPostedByAnotherProcess(key) else { return nil }
+        return write
+    }
+
+    /// Transfer a completed write to exactly one registered clipboard request.
+    func claimDelivery() -> Delivery? {
+        guard case .paste(let write) = dispatch else { return nil }
+        dispatch = nil
+        return write.delivery
     }
 
     /// Waits for the terminal's next screen update before announcing an AX
     /// insertion. The timer is only an acknowledgement fallback for input
     /// that produces no visible screen echo (password prompts and full-screen
     /// applications, for example).
-    func scheduleValueChanged(for element: NSView, onComplete: (() -> Void)? = nil) {
-        pendingVerification = insertion
-        insertion = nil
+    private func scheduleValueChanged(for element: NSView, onComplete: (() -> Void)?) {
         valueChangedTimer?.invalidate()
         valueChangedElement = element
         valueChangedBaseline = snapshot ?? vendedValueHistory.last?.value
@@ -123,10 +201,7 @@ final class TerminalAccessibilityText {
             MainActor.assumeIsolated {
                 guard let self, self.valueChangedTimer === timer else { return }
                 self.valueChangedTimer = nil
-                self.cancelPasteRetry()
-                if self.valueChangedElement != nil || self.valueChangedCompletion != nil {
-                    self.finishValueChangedNotification()
-                }
+                self.finishValueChangedNotification()
             }
         }
         valueChangedTimer = timer
@@ -138,16 +213,11 @@ final class TerminalAccessibilityText {
     /// notification was posted.
     @discardableResult
     func screenDidChange(read: () -> String?) -> Bool {
-        guard valueChangedTimer != nil, let baseline = valueChangedBaseline else { return false }
+        guard valueChangedTimer != nil else { return false }
         let current = read() ?? ""
-        guard current != baseline else { return false }
-        // The echo can land between the failed readback and the posted Cmd+V.
-        // Keep the original timer only to expire that retry, never to post twice.
-        if pendingVerification?.readBackUnchanged != true {
-            cancelPasteRetry()
-            valueChangedTimer?.invalidate()
-            valueChangedTimer = nil
-        }
+        guard let baseline = valueChangedBaseline, current != baseline else { return false }
+        valueChangedTimer?.invalidate()
+        valueChangedTimer = nil
         finishValueChangedNotification()
         return true
     }

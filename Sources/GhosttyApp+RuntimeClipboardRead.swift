@@ -40,7 +40,7 @@ extension GhosttyApp {
         // Ghostty exposes the request kind only at confirmation. The callback
         // context instead claims a synchronous paste intent from native input;
         // independent reads such as OSC 52 remain unsequenced.
-        guard let requestSurfaceAddress = callbackContext.registerRuntimeClipboardRead(
+        guard let request = callbackContext.registerRuntimeClipboardRead(
             id: clipboardRequestID,
             stateAddress: clipboardRequestID,
             operation: operation,
@@ -49,12 +49,6 @@ extension GhosttyApp {
             pasteboardReadLease.finish()
             return false
         }
-
-        // Only the synchronous paste dispatch owns this retry. Its clipboard
-        // read can finish after the terminal echoes or another gesture arrives.
-        let retryText = callbackContext.hasRuntimeClipboardPasteIntent && Thread.isMainThread
-            ? MainActor.assumeIsolated { requestSurfaceView?.pasteRetryText }
-            : nil
 
         let (startEvents, startContinuation) = AsyncStream.makeStream(
             of: Void.self,
@@ -78,7 +72,7 @@ extension GhosttyApp {
                     terminalSurface: requestTerminalSurface
                   ),
                   requestSurfaceIdentity.surfaceAddress
-                    == requestSurfaceAddress else {
+                    == request.surfaceAddress else {
                 callbackContext.invalidateRuntimeClipboardRequest(
                     clipboardRequestID,
                     completingNativeRequest: true,
@@ -114,7 +108,7 @@ extension GhosttyApp {
                     readContent: readContent,
                     requestID: clipboardRequestID,
                     stateAddress: clipboardRequestID,
-                    surfaceAddress: requestSurfaceAddress,
+                    surfaceAddress: request.surfaceAddress,
                     surfaceIdentity: requestSurfaceIdentity
                 )
             }
@@ -126,7 +120,7 @@ extension GhosttyApp {
                         readContent: readContent,
                         requestID: clipboardRequestID,
                         stateAddress: clipboardRequestID,
-                        surfaceAddress: requestSurfaceAddress,
+                        surfaceAddress: request.surfaceAddress,
                         surfaceIdentity: requestSurfaceIdentity
                     )
                 }
@@ -230,7 +224,7 @@ extension GhosttyApp {
             case .reject, .rejectOversizedImage:
                 completeClipboardRequest(with: "")
             case .insertText(let text):
-                let isRetry = retryText?.utf8.elementsEqual(text.utf8) == true
+                let isRetry = request.delivery?.matches(text, on: requestSurfaceIdentity) == true
                 completeClipboardRequest(with: isRetry ? "" : text)
             case .fileURLs(let fileURLs):
                 guard readContent == .pasteboard else {

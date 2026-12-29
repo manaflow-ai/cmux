@@ -137,6 +137,8 @@ struct TerminalAccessibilityTextTests {
         #expect(text.vendedValues == ["read 1", "read 2", "read 3"])
     }
 
+    private let surface = TerminalClipboardRequestSurfaceIdentity(surfaceAddress: 1, generation: 2)
+
     private func pasteKey(
         sourcePID: Int64,
         flags: CGEventFlags = .maskCommand,
@@ -156,12 +158,10 @@ struct TerminalAccessibilityTextTests {
     func pasteKeyLayout(keyCode: CGKeyCode) throws {
         let event = try pasteKey(sourcePID: 1, keyCode: keyCode)
         let text = model(vending: [screen])
-        text.beginInsertion("words")
-        text.insertion?.accept("words")
-        text.scheduleValueChanged(for: NSView())
-        text.invalidate()
+        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
         _ = text.value(now: testNow) { screen }
-        #expect(text.takePasteRetry(for: event)?.committedText == "words")
+        let retry = try #require(text.takePasteRetry(for: event, now: testNow))
+        #expect(retry.delivery?.matches("words", on: surface) == true)
     }
 
     @Test("A rendered echo preserves the retry until the client reads the change", arguments: [false, true])
@@ -170,10 +170,9 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         let view = NSView()
         var completions = 0
-        text.beginInsertion("words")
-        text.insertion?.accept("words")
-        text.scheduleValueChanged(for: view) { completions += 1 }
-        text.invalidate()
+        text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) {
+            completions += 1
+        }
         let readback = text.value(now: testNow) { screen }
         #expect(readback == screen)
         #expect(text.vendedValues == [screen])
@@ -184,25 +183,26 @@ struct TerminalAccessibilityTextTests {
         if confirmEcho {
             #expect(text.value(now: testNow) { screen + "words" } == screen + "words")
         }
-        #expect(text.takePasteRetry(for: retry)?.committedText == (confirmEcho ? nil : "words"))
-        #expect(text.takePasteRetry(for: retry) == nil)
+        let delivery = text.takePasteRetry(for: retry, now: testNow)?.delivery
+        #expect((delivery?.matches("words", on: surface) == true) == !confirmEcho)
+        #expect(text.takePasteRetry(for: retry, now: testNow) == nil)
     }
 
     @Test("A paste needs a complete write, an unchanged AX readback and an injected Cmd+V")
     func intentionalPastesStillPass() throws {
         let retry = try pasteKey(sourcePID: 1)
         let view = NSView()
-        func attempt(accepted: String?, readback: String?, event: NSEvent?) -> String? {
+        func attempt(accepted: String?, readback: String?, event: NSEvent?) -> TerminalAccessibilityText.Delivery? {
             let text = model(vending: [screen])
-            text.beginInsertion("words")
-            if let accepted { text.insertion?.accept(accepted) }
-            text.scheduleValueChanged(for: view)
-            text.invalidate()
+            text.insert("words", on: surface, for: view, send: { write in
+                if let accepted { write?.accept(accepted) }
+            })
             if let readback { _ = text.value(now: testNow) { readback } }
-            return text.takePasteRetry(for: event)?.committedText
+            return text.takePasteRetry(for: event, now: testNow)?.delivery
         }
         #expect(attempt(accepted: nil, readback: screen, event: retry) == nil)
         #expect(attempt(accepted: "word", readback: screen, event: retry) == nil)
+        #expect(attempt(accepted: "other", readback: screen, event: retry) == nil)
         #expect(attempt(accepted: "words", readback: nil, event: retry) == nil)
         #expect(attempt(accepted: "words", readback: screen + "words", event: retry) == nil)
         #expect(attempt(accepted: "words", readback: screen, event: nil) == nil)
@@ -216,32 +216,60 @@ struct TerminalAccessibilityTextTests {
     func queuedInsertionNeedsAllParts() throws {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
-        text.beginInsertion("one\ntwo\n")
-        let insertion = try #require(text.insertion)
-        text.scheduleValueChanged(for: NSView())
-        text.invalidate()
+        var deferred: TerminalAccessibilityText.Insertion?
+        text.insert("one\ntwo\n", on: surface, for: NSView(), send: { deferred = $0 })
+        let insertion = try #require(deferred)
         _ = text.value(now: testNow) { screen }
-        let queued = try #require(text.takePasteRetry(for: retry))
+        let queued = try #require(text.takePasteRetry(for: retry, now: testNow))
         insertion.accept("one\ntwo")
-        #expect(queued.committedText == nil)
+        #expect(queued.delivery == nil)
         insertion.accept("\n")
-        #expect(queued.committedText == "one\ntwo\n")
+        #expect(queued.delivery?.matches("one\ntwo\n", on: surface) == true)
     }
 
-    @Test("The no-echo notification cannot decide whether the client already saw a stale screen", .timeLimit(.minutes(1)))
+    @Test("An unchanged readback survives the no-echo notification", .timeLimit(.minutes(1)))
     func retryAfterNoEchoNotification() async throws {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         let view = NSView()
-        text.beginInsertion("words")
-        text.insertion?.accept("words")
         await withCheckedContinuation { done in
-            text.scheduleValueChanged(for: view) { done.resume() }
-            text.invalidate()
+            text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
             _ = text.value(now: testNow) { screen }
         }
-        #expect(text.takePasteRetry(for: retry)?.committedText == "words")
-        #expect(text.takePasteRetry(for: retry) == nil)
+        let write = try #require(text.takePasteRetry(for: retry, now: testNow + 0.3))
+        #expect(write.delivery?.matches("words", on: surface) == true)
+        #expect(text.takePasteRetry(for: retry, now: testNow + 0.3) == nil)
+    }
+
+    @Test("A clipboard read can claim the matching delivery once and only on the original runtime")
+    func pasteDispatchOwnsDelivery() throws {
+        let text = model(vending: [screen])
+        let key = try pasteKey(sourcePID: 1)
+        text.insert("é", on: surface, for: NSView(), send: { $0?.accept("é") })
+        _ = text.value(now: testNow) { screen }
+        let retry = try #require(text.takePasteRetry(for: key, now: testNow))
+        #expect(text.claimDelivery() == nil)
+        let delivery = try text.withDispatch(.paste(retry)) {
+            let claimed = try #require(text.claimDelivery())
+            #expect(text.claimDelivery() == nil)
+            return claimed
+        }
+        #expect(text.claimDelivery() == nil)
+        #expect(delivery.matches("é", on: surface))
+        #expect(!delivery.matches("e\u{301}", on: surface))
+        #expect(!delivery.matches("é", on: .init(surfaceAddress: 1, generation: 3)))
+        #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
+    }
+
+    @Test("Repeated reads cannot extend the first stale snapshot's lifetime")
+    func staleReadCannotSuppressLaterInput() throws {
+        let text = model(vending: [screen])
+        let key = try pasteKey(sourcePID: 1)
+        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
+        _ = text.value(now: testNow) { screen }
+        let later = testNow + TerminalAccessibilityText.snapshotLifetime
+        _ = text.value(now: later) { screen }
+        #expect(text.takePasteRetry(for: key, now: later) == nil)
     }
 
     @Test("A shortcut handling a key does not confirm that the terminal received the text")
