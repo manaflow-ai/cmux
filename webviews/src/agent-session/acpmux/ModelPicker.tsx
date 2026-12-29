@@ -206,38 +206,41 @@ function sectionsFor(
   // Counted for tests: a parent render with the same catalog rebuilds no harness's sections.
   acpmuxPerf.render("modelPicker:sections");
   const seen = new Set<string>();
-  const choices = entry.models.flatMap((model): ModelChoice[] => {
-    const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
-    if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (seen.has(model.id)) return [];
+  const choices: ModelChoice[] = [];
+  const translateLang: Parameters<typeof modelIdName>[1] = (key, vars) => translate(key, vars, lang);
+  for (let i = 0; i < entry.models.length; i += 1) {
+    const model = entry.models[i]!;
+    const isDef = isDefaultChoice(model);
+    const defaultChoice = entry.family === "prime" && isDef;
+    if (isDef && !defaultChoice) continue;
+    if (seen.has(model.id)) continue;
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
     const name = defaultChoice
       ? translate("picker.default", {}, lang)
       : rawName === model.id
-        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
+        ? modelIdName(model.id, translateLang)
         : rawName;
-    return [
-      {
-        id: model.id,
-        name,
-        ...(defaultChoice ? { defaultChoice: true } : {}),
-        ...(model.family ? { family: model.family } : {}),
-        ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
-        // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
-        // provenance keep their explicit empty declaration.
-        ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-          ? { efforts: model.efforts }
-          : {}),
-        ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-        ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-        ...(model.fast !== undefined ? { fast: model.fast } : {}),
-        ...(model.release ? { release: model.release } : {}),
-        ...(model.included ? { included: model.included } : {}),
-        ...(model.includedTitle ? { includedTitle: model.includedTitle } : {}),
-      },
-    ];
-  });
+    const choice: ModelChoice = { id: model.id, name };
+    if (defaultChoice) choice.defaultChoice = true;
+    if (model.family) choice.family = model.family;
+    if (model.unavailable) {
+      choice.unavailable = model.unavailable;
+      choice.codexUpdateVersion = model.codexUpdateVersion;
+    }
+    // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
+    // provenance keep their explicit empty declaration.
+    if ((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)) {
+      choice.efforts = model.efforts;
+    }
+    if (model.effortsDeclared !== undefined) choice.effortsDeclared = model.effortsDeclared;
+    if (model.defaultEffort) choice.defaultEffort = model.defaultEffort;
+    if (model.fast !== undefined) choice.fast = model.fast;
+    if (model.release) choice.release = model.release;
+    if (model.included) choice.included = model.included;
+    if (model.includedTitle) choice.includedTitle = model.includedTitle;
+    choices.push(choice);
+  }
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
   const placed = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
@@ -333,26 +336,47 @@ function railByHarness(
   setupRoute: (route: QuickFamily) => QuickFamily = (route) => route,
 ): QuickFamily[] {
   const seen = new Set<string>();
-  const byId = new Map(list.map((family) => [family.id, family]));
+  const byId = new Map<string, QuickFamily>();
+  for (let i = 0; i < list.length; i += 1) {
+    const family = list[i]!;
+    byId.set(family.id, family);
+  }
   // Only a pickable row starts the entry; a failed probe (unavailable, or all rows disabled)
   // keeps its launch tab.
-  const hasModels = (family: QuickFamily | undefined) =>
-    !!family && !family.unavailable && [...family.models, ...family.more].some((model) => !model.disabled);
-  return list.flatMap((family) => {
-    if (seen.has(family.id)) return [];
+  const hasModels = (family: QuickFamily | undefined): boolean => {
+    if (!family || family.unavailable) return false;
+    for (let i = 0; i < family.models.length; i += 1) {
+      if (!family.models[i]!.disabled) return true;
+    }
+    for (let i = 0; i < family.more.length; i += 1) {
+      if (!family.more[i]!.disabled) return true;
+    }
+    return false;
+  };
+  const out: QuickFamily[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const family = list[i]!;
+    if (seen.has(family.id)) continue;
     seen.add(family.id);
     const folded = profiles[family.id] ?? [];
-    const named = folded.map((profile) => ({
-      ...profile,
-      name: launchName(family.name, profile.name, profile.id),
-    }));
+    const named: PickerProfile[] = [];
+    for (let j = 0; j < folded.length; j += 1) {
+      const profile = folded[j]!;
+      named.push({ ...profile, name: launchName(family.name, profile.name, profile.id) });
+    }
     // Resolve branded suffixes first: `claude-work` becomes Work (work), leaving a profile whose ID
     // is `work` free to keep Work. Raw IDs distinguish remaining repeats.
     const names = ensureDistinctLaunchNames(
       distinguishLaunchNames(distinguishLaunchNames(named, launchSuffix), readableLaunchId),
     );
-    const currentName =
-      names.find((profile) => profile.id === family.id)?.name ?? launchName(family.name, family.name, family.id);
+    let currentName: string | undefined;
+    for (let j = 0; j < names.length; j += 1) {
+      if (names[j]!.id === family.id) {
+        currentName = names[j]!.name;
+        break;
+      }
+    }
+    if (currentName === undefined) currentName = launchName(family.name, family.name, family.id);
     // Only a launch setup of another harness's family (`claude-work`, `codex-acp`) is one: an agent of
     // its own family whose id merely reads as a brand and a word (the ACP Registry's `factory-droid`,
     // `qwen-code`, `muse-code`) is a harness, and its tab shows its sign-in or models, never closing
@@ -360,26 +384,27 @@ function railByHarness(
     const alternate = isAlternateLaunchTab(family, running, hasModels(family));
     // A launch tab starts its harness and lists no rows (stale failed-probe ones included), so arrow
     // keys never reach a row that can't start a model.
-    const own = {
-      ...family,
-      name: currentName,
-      ...(alternate ? { launch: true, models: [], more: [] } : {}),
-    };
-    return [
-      own,
-      ...names.flatMap((profile): QuickFamily[] => {
-        if (
-          seen.has(profile.id) ||
-          profile.unavailable ||
-          !profile.name ||
-          profile.name === own.name ||
-          names.some((other) => other.id !== profile.id && other.name === profile.name)
-        )
-          return [];
-        seen.add(profile.id);
-        const entry = byId.get(profile.id);
-        if (hasModels(entry)) return [{ ...entry!, name: profile.name, mark: entry!.mark ?? family.mark }];
-        return [
+    const own: QuickFamily = alternate
+      ? { ...family, name: currentName, launch: true, models: [], more: [] }
+      : { ...family, name: currentName };
+    out.push(own);
+    for (let j = 0; j < names.length; j += 1) {
+      const profile = names[j]!;
+      if (seen.has(profile.id) || profile.unavailable || !profile.name || profile.name === own.name) continue;
+      let dupName = false;
+      for (let k = 0; k < names.length; k += 1) {
+        if (k !== j && names[k]!.id !== profile.id && names[k]!.name === profile.name) {
+          dupName = true;
+          break;
+        }
+      }
+      if (dupName) continue;
+      seen.add(profile.id);
+      const entry = byId.get(profile.id);
+      if (hasModels(entry)) {
+        out.push({ ...entry!, name: profile.name, mark: entry!.mark ?? family.mark });
+      } else {
+        out.push(
           setupRoute({
             id: profile.id,
             name: profile.name,
@@ -389,10 +414,11 @@ function railByHarness(
             more: [],
             launch: true,
           }),
-        ];
-      }),
-    ];
-  });
+        );
+      }
+    }
+  }
+  return out;
 }
 
 function distinguishLaunchNames(
@@ -709,10 +735,24 @@ const sameView = (a: RowsView, b: RowsView) =>
 /// muscle memory.
 /// Bounded LRU cache for quick-model search text, kept outside ModelPicker so React Compiler
 /// optimizes the component without mutating a render-scoped variable.
+const FAVORITE_MODELS_KEY = "cmux.model-picker.favorites";
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function collectHarnessModels(harnesses: readonly HarnessChoice[]): HarnessChoice["models"][number][] {
+  const models: HarnessChoice["models"][number][] = [];
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const list = harnesses[i]!.models;
+    for (let j = 0; j < list.length; j += 1) models.push(list[j]!);
+  }
+  return models;
+}
+
 function loadFavoriteModels(): Set<string> {
   try {
-    const stored = globalThis.localStorage?.getItem("cmux.model-picker.favorites");
-    return stored ? new Set(JSON.parse(stored) as string[]) : new Set<string>();
+    const stored = globalThis.localStorage?.getItem(FAVORITE_MODELS_KEY);
+    if (!stored) return new Set<string>();
+    const parsed: unknown = JSON.parse(stored);
+    return Array.isArray(parsed) ? new Set(parsed as string[]) : new Set<string>();
   } catch {
     return new Set<string>();
   }
@@ -720,7 +760,10 @@ function loadFavoriteModels(): Set<string> {
 
 function saveFavoriteModels(next: ReadonlySet<string>): void {
   try {
-    globalThis.localStorage?.setItem("cmux.model-picker.favorites", JSON.stringify([...next]));
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const raw = next.size === 0 ? "[]" : JSON.stringify(Array.from(next));
+    if (storage.getItem(FAVORITE_MODELS_KEY) !== raw) storage.setItem(FAVORITE_MODELS_KEY, raw);
   } catch {
     // Storage is optional in gallery and private browsing contexts.
   }
@@ -1117,7 +1160,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const showFullFast = !currentCloudUnavailable && (!selected || pickerState(selected) !== "unsupported");
   // A typed query searches every harness; without one, the rail's tab picks the list.
   const vocabulary = useMemo(
-    () => (modelsNeeded ? effortWords(harnesses.flatMap((entry) => entry.models)) : new Set<string>()),
+    () => (modelsNeeded ? effortWords(collectHarnessModels(harnesses)) : EMPTY_STRING_SET),
     [harnesses, modelsNeeded],
   );
   // The words besides model names, and each model's other names: built in, plus the delivered catalog's.
@@ -1640,36 +1683,41 @@ export function ModelPicker(given: ModelPickerProps) {
       }
       const seen = new Set<ModelChoice>();
       const text = words.join(" ");
-      const rows = found.flatMap(({ model: match, entry, at }) => {
+      const queryForTier = words === typed.words ? typed : { ...typed, words };
+      const rows: (QuickModel & { match: number })[] = [];
+      for (let i = 0; i < found.length; i += 1) {
+        const { model: match, entry, at } = found[i]!;
         const model = groupOf.get(match) ?? match;
-        if (seen.has(model)) return [];
+        if (seen.has(model)) continue;
         seen.add(model);
         const effort = landedEffort(model, typed, index.offersMode(at, typed));
         const fast = landedFast(model, typed);
+        const holds = index.holdsWords(at, text);
         // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
-        const tier =
-          index.tier(at, words === typed.words ? typed : { ...typed, words }) +
-          (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
+        const tier = index.tier(at, queryForTier) + (holds ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
-        const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
-        const row = quickRow(entry.id, model);
-        return [
-          {
-            ...row,
-            ...(!harnessFixed ? { harness: entry.name } : {}),
-            ...(hint ? { hint } : {}),
-            ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
-            ...(setup ? { setupNote: setup } : {}),
-            ...(effort ? { effort } : {}),
-            ...(fast ? { fast } : {}),
-            ...(tier > 0 ? { tier } : {}),
-            // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or
-            // a typo comes after every match that holds the typed words.
-            match: index.holdsWords(at, text) ? matchStrength(model.name, words) : 4,
-          },
-        ];
-      });
+        let hint = "";
+        if (model.provider) hint = model.provider;
+        if (effort) hint = hint ? `${hint} · ${effort}` : effort;
+        if (fast && fastText) hint = hint ? `${hint} · ${fastText}` : fastText;
+        if (setup) hint = hint ? `${hint} · ${setup}` : setup;
+        const entryRank = rank(entry);
+        const nextRow: QuickModel & { match: number } = {
+          ...quickRow(entry.id, model),
+          // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or
+          // a typo comes after every match that holds the typed words.
+          match: holds ? matchStrength(model.name, words) : 4,
+        };
+        if (!harnessFixed) nextRow.harness = entry.name;
+        if (hint) nextRow.hint = hint;
+        if (entryRank > 0) nextRow.rank = entryRank;
+        if (setup) nextRow.setupNote = setup;
+        if (effort) nextRow.effort = effort;
+        if (fast) nextRow.fast = fast;
+        if (tier > 0) nextRow.tier = tier;
+        rows.push(nextRow);
+      }
       // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
       return [
         ...newestFirstBySection(
@@ -1860,8 +1908,15 @@ export function ModelPicker(given: ModelPickerProps) {
     // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
     // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
     const tabs = familyTabs(visibleRail);
-    const leadIds = new Set(tabs.map((tab) => leadRoute(tab, running).id));
-    const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab.key] as const)));
+    const leadIds = new Set<string>();
+    const tabOf = new Map<string, string>();
+    for (let i = 0; i < tabs.length; i += 1) {
+      const tab = tabs[i]!;
+      leadIds.add(leadRoute(tab, running).id);
+      for (let j = 0; j < tab.routes.length; j += 1) {
+        tabOf.set(tab.routes[j]!.id, tab.key);
+      }
+    }
     // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
     const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
     const starred: QuickModel[] = [];
@@ -1957,7 +2012,8 @@ export function ModelPicker(given: ModelPickerProps) {
   };
   useEffect(() =>
     registerModelCommand((text) => {
-      const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings);
+      const commandVocab = modelsNeeded ? vocabulary : effortWords(collectHarnessModels(harnesses));
+      const typed = parseQuery(text, commandVocab, spellings);
       if (!typed.effort && !typed.mode && !typed.fast) return undefined;
       // A submitted command must match every word, including the last.
       // A command lands exactly what it names: the search lists a model that lacks the level at its

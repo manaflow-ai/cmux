@@ -477,6 +477,9 @@ key = "cmux.home.presentation:"
 key = "cmux.markdown.fontSize"
 
 [[storage_key]]
+key = "cmux.model-picker.favorites"
+
+[[storage_key]]
 key = "cmux.page.kept:"
 
 [[storage_key]]
