@@ -291,15 +291,24 @@ export function useRenderDiff(
               });
               return;
             }
-            const themes = Array.from(new Set([appearance.theme?.light, appearance.theme?.dark].filter(Boolean)));
-            const langs = Array.from(
-              new Set(
-                items.flatMap((item) => {
-                  const diff = item.fileDiff ?? {};
-                  return resolveDiffPreloadLanguages(fileName(diff, ""), diff.lang, diff);
-                }),
-              ),
-            );
+            const lightTheme = appearance.theme?.light;
+            const darkTheme = appearance.theme?.dark;
+            const themes: string[] = [];
+            if (lightTheme) themes.push(lightTheme);
+            if (darkTheme && darkTheme !== lightTheme) themes.push(darkTheme);
+            const seenLangs = new Set<string>();
+            const langs: string[] = [];
+            for (let i = 0; i < items.length; i += 1) {
+              const diff = items[i]!.fileDiff ?? {};
+              const resolved = resolveDiffPreloadLanguages(fileName(diff, ""), diff.lang, diff);
+              for (let j = 0; j < resolved.length; j += 1) {
+                const lang = resolved[j]!;
+                if (!seenLangs.has(lang)) {
+                  seenLangs.add(lang);
+                  langs.push(lang);
+                }
+              }
+            }
             preloadHighlighter({ themes, langs: langs.length > 0 ? langs : ["text"] }).catch((error) =>
               console.warn("cmux diff highlighter preload failed", error),
             );
