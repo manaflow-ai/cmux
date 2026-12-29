@@ -1,3 +1,4 @@
+public import CmuxNextHostedChief
 public import AppKit
 import CmuxNextDesign
 
