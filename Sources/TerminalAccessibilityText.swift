@@ -86,7 +86,7 @@ final class TerminalAccessibilityText {
 
     private enum Pending {
         case writing(Insertion)
-        case awaitingReadback(Insertion, baseline: String)
+        case awaitingReadback(Insertion)
         case unchanged(Insertion)
     }
     private var pending: Pending?
@@ -109,8 +109,8 @@ final class TerminalAccessibilityText {
             // AXValue, AXNumberOfCharacters and AXStringForRange can all use
             // the same observation. Only the first snapshot verifies a write.
             switch pending {
-            case let .awaitingReadback(write, baseline):
-                pending = screen == baseline ? .unchanged(write) : nil
+            case let .awaitingReadback(write):
+                pending = screen != nil && screen == valueChangedBaseline ? .unchanged(write) : nil
             case .unchanged:
                 pending = nil
             default:
@@ -134,14 +134,13 @@ final class TerminalAccessibilityText {
         send: (Insertion?) -> Void,
         onComplete: (() -> Void)? = nil
     ) {
-        let baseline = snapshot
-        let write = baseline == nil ? nil : surface.map {
+        let write = snapshot == nil ? nil : surface.map {
             Insertion(text, normalized: normalized ?? text, on: $0)
         }
         pending = write.map(Pending.writing)
         send(write)
-        if case let .writing(current) = pending, current === write, let baseline {
-            pending = .awaitingReadback(current, baseline: baseline)
+        if case let .writing(current) = pending, current === write {
+            pending = .awaitingReadback(current)
         }
         scheduleValueChanged(for: element, onComplete: onComplete)
         invalidate()
@@ -192,9 +191,6 @@ final class TerminalAccessibilityText {
         guard valueChangedTimer != nil else { return false }
         let current = read() ?? ""
         guard let baseline = valueChangedBaseline, current != baseline else { return false }
-        // A client that already saw the old screen may have posted its paste.
-        // A first read after the screen changed belongs to a new observation.
-        if case .awaitingReadback = pending { pending = nil }
         valueChangedTimer?.invalidate()
         valueChangedTimer = nil
         finishValueChangedNotification()
@@ -202,6 +198,9 @@ final class TerminalAccessibilityText {
     }
 
     private func finishValueChangedNotification() {
+        // A client that already saw the old screen may have posted its paste.
+        // A first read after the notification belongs to a new observation.
+        if case .awaitingReadback = pending { pending = nil }
         invalidate()
         let element = valueChangedElement
         let completion = valueChangedCompletion
