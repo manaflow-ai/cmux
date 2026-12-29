@@ -39,6 +39,7 @@ extension SidebarContainerView {
             railView.topAnchor.constraint(equalTo: topAnchor), railView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         railView.bind(model)
+        railView.onHoverWorkspace = { [weak self] id in self?.sidebarView.forwardExternalWorkspaceHover(id) }
         railView.cards = railCards
         railCards.rail = railView
         railCards.coordinator = { [weak self] in self?.sidebarView.hoverCards }
@@ -55,6 +56,7 @@ extension SidebarContainerView {
         if !rail, model.isRailOpen { model.isRailOpen = false }
         railView.hugsTrailingEdge = side == .right
         railView.isHidden = !isRailShown
+        if !isRailShown { railView.clearHoveredWorkspace() }
         applySurfaceFill()
     }
 }
