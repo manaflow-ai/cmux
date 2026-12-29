@@ -12,7 +12,7 @@
 // runs under its row, and every other Switch and Go Back waits (Leo 2026-11-11: "reverting the app
 // to previous nightly is really slow/doesn't work very well sometimes?/needs less poor ui").
 import { Button } from "../../../ui/Button";
-import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSettingsSelector, useStore } from "../context";
@@ -419,7 +419,7 @@ export function ChannelsCard({ focus = null }: { focus?: string | null }) {
   // Scrolls to the card once it draws, and again for each new focus value naming it.
   const card = useRef<HTMLElement>(null);
   const drawn = state !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (drawn && revealsCard(focus)) card.current?.scrollIntoView?.({ block: "start" });
   }, [drawn, focus]);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).

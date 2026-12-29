@@ -352,7 +352,7 @@ export function MarkdownFilePane({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor || file.loading) return;
     const key = `${file.path}::${file.loadSeq}`;

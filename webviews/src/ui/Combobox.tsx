@@ -25,6 +25,8 @@ import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
+import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { ScrollArea } from "./ScrollArea";
 import { virtualRowStyle } from "./VirtualList";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
@@ -293,12 +295,55 @@ export function Combobox({
     const height = listRef.current?.getBoundingClientRect().height ?? 0;
     if (height > tallest + 0.5) setTallest(height);
   }, [keep, suggestions, tallest]);
-  // A resized window may cap the list lower (max-height from the room left): measure again.
+  // A resized window or split pane may wrap rows differently or cap the list lower: measure again.
   useLayoutEffect(() => {
     if (!keep) return;
-    const reset = () => setTallest(0);
+    const list = listRef.current;
+    const doc = list?.ownerDocument ?? document;
+    let active = true;
+    let pending = false;
+    let lastWidth = list?.clientWidth ?? 0;
+    const reset = () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      setTallest(0);
+    };
+    const stopResize = list
+      ? observeElementResize(list, () => {
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
+          const nextWidth = list.clientWidth;
+          if (nextWidth <= 0) return;
+          if (lastWidth <= 0) {
+            lastWidth = nextWidth;
+            return;
+          }
+          if (Math.abs(nextWidth - lastWidth) < 0.5) return;
+          lastWidth = nextWidth;
+          return () => {
+            if (active) setTallest(0);
+          };
+        })
+      : () => {};
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (active) setTallest(0);
+      }
+    }, doc);
     window.addEventListener("resize", reset, { passive: true });
-    return () => window.removeEventListener("resize", reset);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+      window.removeEventListener("resize", reset);
+    };
   }, [keep]);
   const held = keep && tallest > 0;
   const hasPinned = Boolean(pinnedSuggestions?.length);
