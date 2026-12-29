@@ -114,8 +114,7 @@ final class HomeFirstRunSwitchCard: NSView {
         self.scale = scale
         appliedColorState = nil
         appliedLayoutKey = nil
-        let nextRadius = HomeFirstRunRow.cornerRadius * scale
-        if surface.layer?.cornerRadius != nextRadius { surface.layer?.cornerRadius = nextRadius }
+        surface.layer?.cornerRadius = HomeFirstRunRow.cornerRadius * scale
         applyFonts()
         invalidateIntrinsicContentSize()
         needsLayout = true
