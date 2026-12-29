@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52548429887",
+  "recorded_at": "2026-12-29T15:24:46Z",
+  "reason": "cmux-tui 9aec32403e03 changes the image's cmux-tui (pinned 84b23d26bbce)",
+  "dry_run": false,
+  "cmux_tui": "9aec32403e0355991764ce6468bfbe2368911890",
+  "fixes": [
+    {
+      "sha": "9aec32403e0355991764ce6468bfbe2368911890",
+      "mergedAt": "2026-12-29T14:03:29Z",
+      "subject": "perf(rust): optimize hot paths in cmux-customize-recipes, cmux-voice, and cmux-bounded (Wave 51B) (#91177)"
+    },
+    {
+      "sha": "ee816fac7cce6e43170edd8e5f67ec711a2de2aa",
+      "mergedAt": "2026-12-29T13:58:29Z",
+      "subject": "perf(cmux-presence): avoid discarded clones in Presence::shared and exact-capacity bitmask diff in Delta::between (#91170)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T15:24:46Z",
+    "snapshot_id": "sh-8b8d741f9aa346649c8096722f2be189",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52548429887): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64e13dff1fe00bc1ff6319ca9f2a16ba17a0a84b",
+    "image": "cloud-native-auto-9aec3240-52548429887-1",
+    "revision": "ci-52548429887-1",
+    "at": "2026-12-29T15:24:46Z"
+  },
+  "rolled_back": false
+}
