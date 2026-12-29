@@ -76,7 +76,7 @@ impl PairingCode {
             if let Some(slot) = code.get_mut(count) {
                 *slot = ALPHABET.get(usize::from(canonical)).copied().unwrap_or(b'0');
             }
-            count += 1;
+            count = count.saturating_add(1);
         }
         if count != CODE_LEN {
             return Err(CodeError::Length(count));
@@ -99,10 +99,11 @@ pub fn fingerprint_words(pubkey: &[u8]) -> [&'static str; 4] {
     let digest = Sha256::digest(pubkey);
     let first = digest.as_slice().first_chunk::<8>().copied().unwrap_or([0u8; 8]);
     let bits = u64::from_be_bytes(first);
-    std::array::from_fn(|i| {
-        let index = (bits >> (64 - 11 * (i as u32 + 1))) & 0x7ff;
-        WORDLIST.get(index as usize).copied().unwrap_or_default()
-    })
+    let word = |shift: u32| {
+        let index = usize::try_from((bits >> shift) & 0x7ff).unwrap_or(0);
+        WORDLIST.get(index).copied().unwrap_or_default()
+    };
+    [word(53), word(42), word(31), word(20)]
 }
 
 /// The first 16 Crockford symbols (80 bits) of SHA-256(pubkey).
@@ -113,7 +114,14 @@ pub fn key_fingerprint(pubkey: &[u8]) -> String {
 pub fn qr_payload(code: &PairingCode, pubkey: &[u8]) -> String {
     let mut fp = [0u8; FP_LEN];
     base32::encode_bits_into(&Sha256::digest(pubkey), &mut fp);
-    let mut out = String::with_capacity(PAIR_URL.len() + 3 + CODE_LEN + 4 + FP_LEN);
+    let mut out = String::with_capacity(
+        PAIR_URL
+            .len()
+            .saturating_add(3)
+            .saturating_add(CODE_LEN)
+            .saturating_add(4)
+            .saturating_add(FP_LEN),
+    );
     out.push_str(PAIR_URL);
     out.push_str("?c=");
     out.push_str(code.as_str());
@@ -152,7 +160,7 @@ pub fn verify_qr_fp(payload: &str, pubkey: &[u8]) -> Result<PairingCode, QrError
             return Err(QrError::Malformed);
         };
         *slot = ALPHABET.get(usize::from(v)).copied().unwrap_or(b'0');
-        count += 1;
+        count = count.saturating_add(1);
     }
     if count != FP_LEN {
         return Err(QrError::Malformed);

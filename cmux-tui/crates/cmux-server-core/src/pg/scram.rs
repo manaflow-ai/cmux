@@ -21,11 +21,9 @@ pub const SCRAM_ITERATIONS: u32 = 4096;
 /// it needs no SASLprep and no pgpass escaping.
 pub fn password_from_random(bytes: &[u8; 32]) -> String {
     let mut buf = [b'0'; 64];
-    for (i, &b) in bytes.iter().enumerate() {
-        if let Some(hi) = buf.get_mut(i * 2) {
+    for (pair, &b) in buf.chunks_exact_mut(2).zip(bytes.iter()) {
+        if let [hi, lo] = pair {
             *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
-        }
-        if let Some(lo) = buf.get_mut(i * 2 + 1) {
             *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
         }
     }
@@ -95,7 +93,7 @@ fn push_pgpass_escaped(out: &mut String, text: &str) {
             }
             out.push('\\');
             out.push(char::from(b));
-            start = idx + 1;
+            start = idx.saturating_add(1);
         }
     }
     if let Some(tail) = text.get(start..) {
@@ -106,7 +104,9 @@ fn push_pgpass_escaped(out: &mut String, text: &str) {
 /// The line for `<state>/postgres/admin.pgpass` (user mode and Windows):
 /// any host, port and database (including `replication`), the admin role.
 pub fn admin_pgpass_line(password: &str) -> String {
-    let mut out = String::with_capacity(7 + super::ADMIN_ROLE.len() + 1 + password.len() + 1);
+    let mut out = String::with_capacity(
+        super::ADMIN_ROLE.len().saturating_add(password.len()).saturating_add(9),
+    );
     out.push_str("*:*:*:");
     out.push_str(super::ADMIN_ROLE);
     out.push(':');
@@ -120,10 +120,12 @@ pub fn admin_pgpass_line(password: &str) -> String {
 pub fn pgpass_line(app: &AppDb, password: &str) -> String {
     let id = app.id.as_str();
     let db_len = match app.mode {
-        DbMode::Database => 4 + id.len(),
+        DbMode::Database => id.len().saturating_add(4),
         DbMode::Schema => SHARED_DATABASE.len(),
     };
-    let mut out = String::with_capacity(4 + db_len + 1 + 4 + id.len() + 1 + password.len() + 1);
+    let mut out = String::with_capacity(
+        db_len.saturating_add(id.len()).saturating_add(password.len()).saturating_add(11),
+    );
     out.push_str("*:*:");
     match app.mode {
         DbMode::Database => {

@@ -157,7 +157,7 @@ fn battery_severity(s: &HealthSettings, percent: Option<u8>, latched_critical: b
 
 /// `part / whole >= pct %`, without overflow.
 fn at_least_percent(part: u64, whole: u64, pct: u8) -> bool {
-    u128::from(part) * 100 >= u128::from(whole) * u128::from(pct)
+    u128::from(part).saturating_mul(100) >= u128::from(whole).saturating_mul(u128::from(pct))
 }
 
 /// Free space is under `pct` percent of the disk AND under `bytes`. Both

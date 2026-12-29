@@ -2,28 +2,35 @@
 
 #[inline]
 fn digit(b: u8) -> Option<u64> {
-    b.is_ascii_digit().then(|| u64::from(b - b'0'))
+    b.is_ascii_digit().then(|| u64::from(b.saturating_sub(b'0')))
 }
 
 #[inline]
 fn parse_2(b0: u8, b1: u8) -> Option<u64> {
-    Some(digit(b0)? * 10 + digit(b1)?)
+    Some(digit(b0)?.saturating_mul(10).saturating_add(digit(b1)?))
 }
 
 #[inline]
 fn parse_4(b0: u8, b1: u8, b2: u8, b3: u8) -> Option<u64> {
-    Some(digit(b0)? * 1000 + digit(b1)? * 100 + digit(b2)? * 10 + digit(b3)?)
+    Some(
+        digit(b0)?
+            .saturating_mul(1000)
+            .saturating_add(digit(b1)?.saturating_mul(100))
+            .saturating_add(digit(b2)?.saturating_mul(10))
+            .saturating_add(digit(b3)?),
+    )
 }
 
-/// Days from 1970-01-01 to `y-m-d` in the proleptic Gregorian calendar.
-fn days_from_civil(y: i64, m: u64, d: u64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy as i64;
-    era * 146_097 + doe - 719_468
+/// Days from 1970-01-01 to `y-m-d` in the proleptic Gregorian calendar (`y >= 1970`).
+fn days_from_civil(y: u64, m: u64, d: u64) -> Option<u64> {
+    let y = if m <= 2 { y.checked_sub(1)? } else { y };
+    let era = y / 400;
+    let yoe = y.checked_sub(era.checked_mul(400)?)?;
+    let mp = if m > 2 { m.checked_sub(3)? } else { m.checked_add(9)? };
+    let doy = (153u64.checked_mul(mp)?.checked_add(2)? / 5).checked_add(d)?.checked_sub(1)?;
+    let doe =
+        yoe.checked_mul(365)?.checked_add(yoe / 4)?.checked_sub(yoe / 100)?.checked_add(doy)?;
+    era.checked_mul(146_097)?.checked_add(doe)?.checked_sub(719_468)
 }
 
 fn days_in_month(y: u64, m: u64) -> u64 {
@@ -73,12 +80,17 @@ pub fn parse_rfc3339_utc_ms(s: &str) -> Option<u64> {
         for &b in frac {
             let d = digit(b)?;
             if scale > 0 {
-                ms += d * scale;
+                ms = ms.saturating_add(d.saturating_mul(scale));
                 scale /= 10;
             }
         }
         ms
     };
-    let days = days_from_civil(y as i64, mo, da) as u64;
-    Some(((days * 86_400 + h * 3600 + mi * 60 + se) * 1000) + ms)
+    let days = days_from_civil(y, mo, da)?;
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(h.saturating_mul(3600))?
+        .checked_add(mi.saturating_mul(60))?
+        .checked_add(se)?;
+    secs.checked_mul(1000)?.checked_add(ms)
 }

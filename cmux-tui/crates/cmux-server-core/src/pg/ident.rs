@@ -73,7 +73,7 @@ impl AppId {
         }
         let bytes = id.as_bytes();
         let needs_prefix = bytes.first().is_some_and(u8::is_ascii_digit);
-        let mapped_len = bytes.len() + usize::from(needs_prefix) * 2;
+        let mapped_len = bytes.len().saturating_add(if needs_prefix { 2 } else { 0 });
         let truncated = mapped_len > 40;
         let cap = if truncated { 40 } else { mapped_len };
         let mut mapped = String::with_capacity(cap);
@@ -111,7 +111,7 @@ impl AppId {
 
     /// Postgres role and (in database mode) database name: `app_<id>`.
     pub fn role(&self) -> String {
-        let mut out = String::with_capacity(4 + self.0.len());
+        let mut out = String::with_capacity(self.0.len().saturating_add(4));
         out.push_str("app_");
         out.push_str(&self.0);
         out
@@ -119,7 +119,7 @@ impl AppId {
 
     /// OS user in Linux system mode: `app-<id>` (server.md 7.2, 8.3).
     pub fn os_user(&self) -> String {
-        let mut out = String::with_capacity(4 + self.0.len());
+        let mut out = String::with_capacity(self.0.len().saturating_add(4));
         out.push_str("app-");
         out.push_str(&self.0);
         out
@@ -139,11 +139,11 @@ fn quote_delimited(text: &str, quote: u8) -> Option<String> {
             return None;
         }
         if b == quote {
-            extra += 1;
+            extra = extra.saturating_add(1);
         }
     }
     let quote_char = char::from(quote);
-    let mut out = String::with_capacity(text.len() + 2 + extra);
+    let mut out = String::with_capacity(text.len().saturating_add(2).saturating_add(extra));
     out.push(quote_char);
     if extra == 0 {
         out.push_str(text);
@@ -156,7 +156,7 @@ fn quote_delimited(text: &str, quote: u8) -> Option<String> {
                 }
                 out.push(quote_char);
                 out.push(quote_char);
-                start = idx + 1;
+                start = idx.saturating_add(1);
             }
         }
         if let Some(tail) = text.get(start..) {

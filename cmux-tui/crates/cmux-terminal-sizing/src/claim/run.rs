@@ -15,7 +15,7 @@ pub(super) struct Run {
 
 impl Run {
     pub(super) fn start(&mut self, timer: Timer, after_ms: u64) -> Generation {
-        self.s.issued = Generation(self.s.issued.0 + 1);
+        self.s.issued = Generation(self.s.issued.0.saturating_add(1));
         let generation = self.s.issued;
         self.fx.push(Effect::StartTimer { timer, after_ms, generation });
         generation

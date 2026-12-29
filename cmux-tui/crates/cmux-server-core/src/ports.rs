@@ -25,8 +25,11 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 pub fn first_candidate(install_id: &str) -> u16 {
-    let offset = (fnv1a64(install_id.as_bytes()) % u64::from(RANGE_LEN)) as u16;
-    RANGE_START + offset
+    let offset = u16::try_from(
+        fnv1a64(install_id.as_bytes()).checked_rem(u64::from(RANGE_LEN)).unwrap_or(0),
+    )
+    .unwrap_or(0);
+    RANGE_START.saturating_add(offset)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +46,7 @@ impl PortBlock {
         }
         let mut services = [0u16; SERVICE_PORTS];
         for (i, port) in services.iter_mut().enumerate() {
-            *port = base + 1 + i as u16;
+            *port = base.saturating_add(1).saturating_add(u16::try_from(i).unwrap_or(0));
         }
         Some(PortBlock { postgres: base, services })
     }
@@ -89,9 +92,11 @@ pub fn allocate(
         let block = PortBlock::starting_at(port).ok_or(PortError::InvalidPersisted(port))?;
         return Ok(Allocation { block, source: PortSource::Persisted });
     }
-    let first = first_candidate(install_id) - RANGE_START;
+    let first = first_candidate(install_id).saturating_sub(RANGE_START);
     for step in 0..RANGE_LEN {
-        let base = RANGE_START + (first + step) % RANGE_LEN;
+        let sum = first.saturating_add(step);
+        let offset = if sum >= RANGE_LEN { sum.saturating_sub(RANGE_LEN) } else { sum };
+        let base = RANGE_START.saturating_add(offset);
         let Some(block) = PortBlock::starting_at(base) else { continue };
         if block.ports().all(|p| !in_use.contains(&p)) {
             return Ok(Allocation { block, source: PortSource::Allocated });
