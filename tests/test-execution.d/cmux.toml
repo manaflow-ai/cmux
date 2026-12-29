@@ -64,6 +64,10 @@ path = "tests/test_cmux_machine_channel_no_run_cancel.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_machine_channel_pr_head.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_machine_channel_roll_request.py"
 lane = "linux-guard"
 

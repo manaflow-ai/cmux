@@ -2633,6 +2633,7 @@ jobs:
           status=0
           python3 tests/test_app_token_admin_mints.py || status=1
           python3 tests/test_ci_changed_tests_lay_copied_tests.py || status=1
+          python3 tests/test_cmux_machine_channel_pr_head.py || status=1
           python3 tests/test_cmux_next_daemon_test_products.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
