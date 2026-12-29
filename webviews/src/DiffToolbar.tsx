@@ -1,7 +1,9 @@
 // Diff toolbar controls: the source menu pill, the jump-to-file palette, the
 // floating toolbar pill and its "..." options menu. State lives in App; the
 // models (what each control shows and does) are in toolbar-model.ts.
-import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { observeElementResize } from "./ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 import { createPortal } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
@@ -42,31 +44,63 @@ const VIEWPORT_MARGIN = 8;
  */
 function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, width: number) {
   const [style, setStyle] = useState<AnchorStyle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setStyle(null);
       return;
     }
-    const reposition = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
-      const rect = anchor.getBoundingClientRect();
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const doc = anchor.ownerDocument;
+    let pending = false;
+    const readStyle = (fromObserver: boolean): AnchorStyle | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      pending = false;
+      const currentAnchor = anchorRef.current;
+      if (!currentAnchor) return undefined;
+      const rect = currentAnchor.getBoundingClientRect();
+      if (fromObserver && rect.width <= 0 && rect.height <= 0) return undefined;
       const fitted = Math.min(width, window.innerWidth - VIEWPORT_MARGIN * 2);
       const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - fitted - VIEWPORT_MARGIN));
       const top = rect.bottom + POPOVER_GAP;
       const maxHeight = Math.max(120, window.innerHeight - top - VIEWPORT_MARGIN);
+      return { top, left, width: fitted, maxHeight };
+    };
+    const applyStyle = (next: AnchorStyle | undefined) => {
+      if (!next) return;
       // Scrolling inside the popover reaches this capture listener too: the same place keeps the
       // same style object, so the popover and its rows do not render again for it.
       setStyle((previous) =>
-        previous?.top === top && previous.left === left && previous.width === fitted && previous.maxHeight === maxHeight
+        previous !== null &&
+        previous.top === next.top &&
+        previous.left === next.left &&
+        previous.width === next.width &&
+        previous.maxHeight === next.maxHeight
           ? previous
-          : { top, left, width: fitted, maxHeight },
+          : next,
       );
     };
+    const reposition = () => applyStyle(readStyle(false));
     reposition();
+    const stopResize = observeElementResize(anchor, () => {
+      const next = readStyle(true);
+      if (!next) return;
+      return () => applyStyle(next);
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        reposition();
+      }
+    }, doc);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
     return () => {
+      stopResize();
+      stopVisibility();
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
