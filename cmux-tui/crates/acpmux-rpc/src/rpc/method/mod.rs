@@ -35,8 +35,8 @@ pub const MUX_SET_DIRECTORIES: &str = "_acpmux/set_directories";
 /// (`server/project_new.rs`): `{name}` -> `{cwd, name, git}`.
 pub const MUX_PROJECT_NEW: &str = "_acpmux/project_new";
 /// Where a new chat whose Where menu says Auto runs (`server/place.rs`,
-/// `cmux_host_budget::place::decide`): `{where?, targets: [{place, headroom}]}` ->
-/// `{placement, reason, why, targets}`.
+/// `placement::repo_manifest`, `cmux_host_budget::place::decide`):
+/// `{where?, cwd?, targets: [{place, headroom}]}` -> `{placement, reason, why, targets}`.
 pub const MUX_PLACE_CHAT: &str = "_acpmux/place_chat";
 /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
 /// row 7): `{op: base|pack|apply, sessionId, ...}`.

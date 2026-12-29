@@ -9,10 +9,12 @@
 
 use super::Origin;
 use crate::hub::Hub;
+use crate::placement::repo_manifest::{PlacementPreference, RepoPlacementHint};
 use crate::placement::{Candidate, Work, local_share};
 use crate::rpc::RpcError;
 use cmux_host_budget::place::{
-    Asked, Headroom, HereBudget, Inputs, Override, Room, Setting, Work as BudgetWork, decide,
+    Asked, Headroom, HereBudget, Inputs, Override, Placement, Room, Setting, Work as BudgetWork,
+    decide,
 };
 use serde_json::{Value, json};
 
@@ -509,14 +511,51 @@ pub(super) fn brief_work(brief: &str) -> Work {
 }
 
 /// `_acpmux/place_chat`: where a new chat runs when the person picked Auto in its Where menu,
-/// decided by `cmux_host_budget::place::decide` from this host's budget read now.
-pub(super) async fn place_chat(params: &Value) -> Value {
+/// factoring in any repository placement hint from `.cmux/setup.json` for `cwd` and falling back
+/// to `cmux_host_budget::place::decide` from this host's budget read now.
+pub(super) async fn place_chat(hub: &Hub, params: &Value) -> Value {
     let here = crate::host_pressure::Meter::shared().current().await.map(|verdict| {
         let reading = crate::host_pressure::Reading::from(&verdict);
         let level = crate::host_pressure::level_for(&reading, crate::host_pressure::Level::Normal);
         HereBudget { level, over: verdict.over }
     });
-    with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
+    let is_auto = matches!(params.get("where").and_then(Value::as_str), None | Some("auto"));
+    let hint = if is_auto {
+        if let Some(cwd) = params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+        {
+            tokio::task::spawn_blocking(move || crate::placement::repo_manifest::load_for_cwd(&cwd))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (peers, default_machine, registry) =
+        if hint.as_ref().is_some_and(RepoPlacementHint::prefers_remote) {
+            let peers = hub.peers();
+            let default_machine =
+                hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let registry = crate::placement::load_registry();
+            (peers, default_machine, registry)
+        } else {
+            (Vec::new(), None, None)
+        };
+    let decision = place_chat_decision_with_hint(
+        params,
+        here,
+        &peers,
+        default_machine.as_deref(),
+        hint.as_ref(),
+        registry.as_ref(),
+    );
+    with_fork(decision, params, crate::fork_place::enabled())
 }
 
 /// Compatibility helper for callers that still pass the removed Labs gate.
@@ -547,11 +586,42 @@ pub(super) fn with_fork(mut reply: Value, params: &Value, enabled: bool) -> Valu
     reply
 }
 
-/// `{"where": "auto"|"here"|PLACE, "targets": [{"place", "headroom"}]}` and this host's budget
-/// (`None`: not read) -> the serialized `Decision`, its reason's words as `why`, and the number
-/// of `targets`. Picking Auto for this chat is the opt-in, so Auto is on for this call only.
-/// No targets (no Cloud machine, or not signed in) keeps the chat here and says why.
+/// `{"where": "auto"|"here"|PLACE, "targets": [{"place", "headroom"}], "cwd": PATH?}` and this
+/// host's budget (`None`: not read) -> the serialized `Decision`, its reason's words as `why`,
+/// and the number of `targets`. Picking Auto for this chat is the opt-in, so Auto is on for this
+/// call only. No targets (no Cloud machine, or not signed in) keeps the chat here and says why.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn place_chat_decision(params: &Value, here: Option<HereBudget>) -> Value {
+    place_chat_decision_with_peers(params, here, &[], None)
+}
+
+/// Like [`place_chat_decision`], also considering connected healthy peer rows from `hub.peers()`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn place_chat_decision_with_peers(
+    params: &Value,
+    here: Option<HereBudget>,
+    peers: &[Value],
+    default_machine: Option<&str>,
+) -> Value {
+    let is_auto = matches!(params.get("where").and_then(Value::as_str), None | Some("auto"));
+    let hint = if is_auto {
+        params.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(|cwd| {
+            crate::placement::repo_manifest::load_for_cwd(std::path::Path::new(cwd))
+        })
+    } else {
+        None
+    };
+    place_chat_decision_with_hint(params, here, peers, default_machine, hint.as_ref(), None)
+}
+
+pub(super) fn place_chat_decision_with_hint(
+    params: &Value,
+    here: Option<HereBudget>,
+    peers: &[Value],
+    default_machine: Option<&str>,
+    hint: Option<&RepoPlacementHint>,
+    registry: Option<&Value>,
+) -> Value {
     let force = match params.get("where").and_then(Value::as_str) {
         None | Some("auto") => Override::None,
         Some("here") => Override::Here,
@@ -563,6 +633,26 @@ pub(super) fn place_chat_decision(params: &Value, here: Option<HereBudget>) -> V
         .map(|targets| targets.iter().filter_map(chat_target).collect())
         .unwrap_or_default();
     let count = params.get("targets").and_then(Value::as_array).map_or(0, Vec::len);
+
+    if matches!(force, Override::None)
+        && let Some(hint) = hint
+    {
+        if hint.prefer == Some(PlacementPreference::Local) {
+            return repo_manifest_decision(Placement::Here, hint, None, count);
+        }
+        if hint.prefers_remote() {
+            let merged = merge_peer_rooms(&rooms, peers, default_machine, registry);
+            if let Some(place) = select_repo_target(hint, &merged) {
+                return repo_manifest_decision(
+                    Placement::There(place.to_owned()),
+                    hint,
+                    Some(place),
+                    merged.len(),
+                );
+            }
+        }
+    }
+
     let setting = Setting { auto: true, ..Setting::default() };
     let inputs =
         Inputs { work: BudgetWork::Session, asked: Asked::Auto, here, setting: &setting, force };
@@ -573,6 +663,144 @@ pub(super) fn place_chat_decision(params: &Value, here: Option<HereBudget>) -> V
         obj.insert("targets".into(), json!(count));
     }
     v
+}
+
+fn is_cloud_place(place: &str) -> bool {
+    place.eq_ignore_ascii_case("cloud")
+}
+
+/// Connected, directly-linked, non-leased, non-held peers whose last health report shows room
+/// (`health.pressure.ok == true`), sorted with `default_machine` first, then fewest live sessions,
+/// then machine name for deterministic placement.
+fn healthy_peer_rooms(
+    peers: &[Value],
+    default_machine: Option<&str>,
+    registry: Option<&Value>,
+) -> Vec<Room> {
+    let default_canon = default_machine.map(crate::placement::canonical);
+    let mut ranked: Vec<(bool, u64, String)> = peers
+        .iter()
+        .filter_map(|row| {
+            let name = row.get("name").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+            if row.get("leased").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            if crate::placement::link_down(row).is_some() {
+                return None;
+            }
+            if row.get("state").and_then(Value::as_str).is_some_and(|s| s != "connected") {
+                return None;
+            }
+            if crate::placement::registry_held(registry, name).is_some() {
+                return None;
+            }
+            if row.pointer("/health/pressure/ok").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            let is_default =
+                default_canon.as_deref() == Some(crate::placement::canonical(name).as_str());
+            let live = row
+                .get("liveSessions")
+                .or_else(|| row.pointer("/health/liveSessions"))
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX);
+            Some((!is_default, live, name.to_owned()))
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    ranked.into_iter().map(|(_, _, place)| Room { place, headroom: Headroom::Room }).collect()
+}
+
+/// Merge caller-supplied `targets` with connected healthy daemon peers without overriding a
+/// target's explicit headroom supplied by the caller.
+fn merge_peer_rooms(
+    caller_rooms: &[Room],
+    peers: &[Value],
+    default_machine: Option<&str>,
+    registry: Option<&Value>,
+) -> Vec<Room> {
+    let mut merged = caller_rooms.to_vec();
+    let mut seen: std::collections::HashSet<String> =
+        merged.iter().map(|r| r.place.to_ascii_lowercase()).collect();
+    for room in healthy_peer_rooms(peers, default_machine, registry) {
+        if seen.insert(room.place.to_ascii_lowercase()) {
+            merged.push(room);
+        }
+    }
+    merged
+}
+
+/// Pick the preferred remote target for a repository placement hint from candidate `rooms`.
+fn select_repo_target<'a>(hint: &RepoPlacementHint, rooms: &'a [Room]) -> Option<&'a str> {
+    let first_devbox = || {
+        rooms
+            .iter()
+            .find(|r| r.headroom == Headroom::Room && !is_cloud_place(&r.place))
+            .map(|r| r.place.as_str())
+    };
+    let first_cloud = || {
+        rooms
+            .iter()
+            .find(|r| r.headroom == Headroom::Room && is_cloud_place(&r.place))
+            .map(|r| r.place.as_str())
+    };
+    match hint.prefer {
+        Some(PlacementPreference::Cloud) => {
+            first_cloud().or_else(|| hint.local_git_fetch_restricted.then(first_devbox).flatten())
+        }
+        Some(PlacementPreference::Devbox) => {
+            first_devbox().or_else(|| hint.local_git_fetch_restricted.then(first_cloud).flatten())
+        }
+        Some(PlacementPreference::Remote) | None if hint.prefers_remote() => {
+            first_devbox().or_else(first_cloud)
+        }
+        _ => None,
+    }
+}
+
+fn repo_manifest_decision(
+    placement: Placement,
+    hint: &RepoPlacementHint,
+    picked: Option<&str>,
+    targets: usize,
+) -> Value {
+    let mut reason = serde_json::Map::new();
+    reason.insert("code".into(), json!("repo_manifest"));
+    if let Some(prefer) = hint.prefer {
+        reason.insert("prefer".into(), json!(prefer.as_str()));
+    }
+    if hint.local_git_fetch_restricted {
+        reason.insert("localGitFetchRestricted".into(), json!(true));
+    }
+    json!({
+        "placement": placement,
+        "reason": Value::Object(reason),
+        "why": repo_manifest_why(hint, picked),
+        "targets": targets,
+    })
+}
+
+fn repo_manifest_why(hint: &RepoPlacementHint, picked: Option<&str>) -> String {
+    match (hint.prefer, picked) {
+        (Some(PlacementPreference::Local), _) => "repo .cmux/setup.json prefers local".into(),
+        (Some(PlacementPreference::Devbox), Some(place)) if is_cloud_place(place) => format!(
+            "repo .cmux/setup.json restricts local git fetch (prefers devbox; picked {place})"
+        ),
+        (Some(PlacementPreference::Cloud), Some(place)) if !is_cloud_place(place) => format!(
+            "repo .cmux/setup.json restricts local git fetch (prefers cloud; picked {place})"
+        ),
+        (Some(prefer), Some(place)) if hint.local_git_fetch_restricted => format!(
+            "repo .cmux/setup.json prefers {} and restricts local git fetch (picked {place})",
+            prefer.as_str()
+        ),
+        (Some(prefer), Some(place)) => {
+            format!("repo .cmux/setup.json prefers {} (picked {place})", prefer.as_str())
+        }
+        (None, Some(place)) if hint.local_git_fetch_restricted => {
+            format!("repo .cmux/setup.json restricts local git fetch (picked {place})")
+        }
+        _ => "repo .cmux/setup.json steered placement".into(),
+    }
 }
 
 /// One `targets` entry as a place and its room: "room", "stale", `{"full": [phrases]}`, and
