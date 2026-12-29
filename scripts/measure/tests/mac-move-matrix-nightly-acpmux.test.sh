@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 root="$tmp/root"
 mkdir -p "$root/scripts/measure"
-cp "$here/mac-move-matrix.sh" "$here/remove-scratch.sh" "$root/scripts/measure/"
+cp "$here/mac-move-matrix.sh" "$here/remove-scratch.sh" "$here/nightly-dmg-cache.sh" "$root/scripts/measure/"
 
 # The NIGHTLY's bin folder as the DMG holds it: the multicall cmux and acpmux a relative link to it.
 app="$tmp/fixture/cmux NIGHTLY.app"

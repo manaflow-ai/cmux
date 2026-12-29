@@ -289,32 +289,32 @@ pub(super) fn in_history(relative: &str) -> bool {
 pub(super) fn first_pass(set: &mut LocalSet, stopped: bool) {
     let Some(cap) = set.cap.take() else { return };
     let (max_bytes, max_files) = super::size_cap::first_limits();
-    let mut order: Vec<(u64, String)> = Vec::with_capacity(set.files.len());
+    let all_files = std::mem::take(&mut set.files);
+    let mut order: Vec<(u64, String, LocalFile)> = Vec::with_capacity(all_files.len());
     let mut left = u64::from(stopped);
     let mut note = super::left_note::LeftOnMac::new(stopped);
-    for relative in set.files.keys() {
-        if in_history(relative) {
-            left += 1;
-            note.left(relative, cap.size_of(relative));
+    for (relative, file) in all_files {
+        let size = cap.size_of(&relative);
+        if in_history(&relative) {
+            left = left.saturating_add(1);
+            note.left(&relative, size);
         } else {
-            order.push((cap.size_of(relative), relative.clone()));
+            order.push((size, relative, file));
         }
     }
-    order.sort();
+    order.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let (mut bytes, mut files) = (0u64, 0u64);
-    let mut kept = HashSet::new();
-    for (size, relative) in order {
+    for (size, relative, file) in order {
         if files < max_files && bytes.saturating_add(size) <= max_bytes {
             bytes = bytes.saturating_add(size);
-            files += 1;
+            files = files.saturating_add(1);
             note.sent(size);
-            kept.insert(relative);
+            set.files.insert(relative, file);
         } else {
-            left += 1;
+            left = left.saturating_add(1);
             note.left(&relative, size);
         }
     }
-    set.files.retain(|relative, _| kept.contains(relative));
     set.links.retain(|relative, _| !in_history(relative));
     set.git = false;
     set.skips.left_on_mac(left);
@@ -502,7 +502,16 @@ pub(super) fn heavy_folder<'a>(top: &Path, relative: &'a str) -> Option<&'a str>
     for name in folders.split('/') {
         let parent = relative.get(..end.saturating_sub(1)).unwrap_or_default();
         end = end.saturating_add(name.len()).saturating_add(1);
-        if skips::heavy(&top.join(parent), name) {
+        // Only materialize `top.join(parent)` when `name` is an ambiguous heavy name (`target`,
+        // `build`, `dist`, `venv`, `Pods`) that needs a sibling marker check.
+        let mut parent_path: Option<PathBuf> = None;
+        let is_heavy = skips::heavy_by(name, |file| {
+            let dir = parent_path.get_or_insert_with(|| {
+                if parent.is_empty() { top.to_path_buf() } else { top.join(parent) }
+            });
+            dir.join(file).is_file()
+        });
+        if is_heavy {
             return relative.get(..end.saturating_sub(1));
         }
     }
@@ -727,7 +736,9 @@ fn git_command(folder: &Path, args: &[&str]) -> Command {
 
 /// Whether `relative` (in a git folder) is a checkout's own state.
 pub(super) fn is_per_worktree(relative: &str) -> bool {
-    PER_WORKTREE.iter().any(|name| relative == *name || relative.starts_with(&format!("{name}/")))
+    PER_WORKTREE.iter().any(|&name| {
+        relative.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 
 /// Allowed Git state, including state in modules. Once inside refs, logs or objects,
@@ -767,10 +778,28 @@ fn add_git(
 /// Whether the machine's file owner can hold a file at `relative`: no name
 /// over 255 bytes or with a control character, no path over 4000 bytes.
 pub(super) fn holdable(relative: &str) -> bool {
-    relative.len() <= MAX_PATH_BYTES
-        && relative
-            .split('/')
-            .all(|name| name.len() <= MAX_NAME_BYTES && !name.chars().any(char::is_control))
+    if relative.len() > MAX_PATH_BYTES {
+        return false;
+    }
+    let mut seg_len = 0usize;
+    let mut has_non_ascii = false;
+    for &b in relative.as_bytes() {
+        if b == b'/' {
+            seg_len = 0;
+            continue;
+        }
+        if b < 0x20 || b == 0x7f {
+            return false;
+        }
+        if b >= 0x80 {
+            has_non_ascii = true;
+        }
+        seg_len = seg_len.saturating_add(1);
+        if seg_len > MAX_NAME_BYTES {
+            return false;
+        }
+    }
+    !has_non_ascii || !relative.chars().any(char::is_control)
 }
 
 /// The synced permissions for a file whose mode is `mode`: 0644, 0755, 0600
@@ -875,7 +904,7 @@ const CONFIG_KEYS: &[(&str, &[&str])] = &[
 /// cut, and no continued values: credentials, extra headers, include files,
 /// commands and paths of this Mac never go.
 pub(super) fn clean_config(config: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(config.len());
     let mut keys: Option<&[&str]> = None;
     let mut continued = false;
     for line in config.lines() {
@@ -888,23 +917,29 @@ pub(super) fn clean_config(config: &str) -> String {
                 keys = None;
                 continue;
             };
-            let section = &header[..end];
+            let Some(section) = header.get(..end) else {
+                keys = None;
+                continue;
+            };
             let plain = section.split('"').next().unwrap_or_default();
-            let name = plain.split([' ', '.']).next().unwrap_or_default().to_ascii_lowercase();
+            let name = plain.split([' ', '.']).next().unwrap_or_default();
             // The old `[section.sub]` form is not allow-listed; a quoted
             // subsection name (`[remote "my.fork"]`) may hold dots.
-            keys = CONFIG_KEYS
-                .iter()
-                .find(|(allowed, _)| *allowed == name)
-                .map(|(_, keys)| *keys)
-                .filter(|_| !plain.contains('.'));
+            keys = if plain.contains('.') {
+                None
+            } else {
+                CONFIG_KEYS
+                    .iter()
+                    .find(|(allowed, _)| allowed.eq_ignore_ascii_case(name))
+                    .map(|(_, keys)| *keys)
+            };
             if keys.is_some() {
                 out.push('[');
                 out.push_str(section);
                 out.push_str("]\n");
             }
             // `[core] key = value` on one line: the setting follows the header.
-            rest = header[end + 1..].trim();
+            rest = header.get(end.saturating_add(1)..).unwrap_or_default().trim();
             if rest.is_empty() {
                 continue;
             }
@@ -913,29 +948,39 @@ pub(super) fn clean_config(config: &str) -> String {
         if rest.starts_with(['#', ';']) || rest.ends_with('\\') {
             continue;
         }
-        let key = rest.split(['=', ' ', '\t']).next().unwrap_or_default().to_ascii_lowercase();
-        if allowed.contains(&key.as_str()) {
+        let key = rest.split(['=', ' ', '\t']).next().unwrap_or_default();
+        if allowed.iter().any(|&k| k.eq_ignore_ascii_case(key)) {
             out.push('\t');
-            out.push_str(&without_user_info(rest));
+            push_without_user_info(&mut out, rest);
             out.push('\n');
         }
     }
     out
 }
 
-/// `text` with every `scheme://user[:password]@` cut to `scheme://`.
-fn without_user_info(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// Appends `text` to `out` with every `scheme://user[:password]@` cut to `scheme://`.
+fn push_without_user_info(out: &mut String, text: &str) {
     let mut rest = text;
     while let Some(scheme_end) = rest.find("://") {
-        out.push_str(&rest[..scheme_end + 3]);
-        rest = &rest[scheme_end + 3..];
+        let after_scheme = scheme_end.saturating_add(3);
+        if let Some(prefix) = rest.get(..after_scheme) {
+            out.push_str(prefix);
+        }
+        rest = rest.get(after_scheme..).unwrap_or_default();
         let authority_end = rest.find(['/', ' ', '\t', '"', '\n']).unwrap_or(rest.len());
-        if let Some(at) = rest[..authority_end].rfind('@') {
-            rest = &rest[at + 1..];
+        if let Some(authority) = rest.get(..authority_end)
+            && let Some(at) = authority.rfind('@')
+        {
+            rest = rest.get(at.saturating_add(1)..).unwrap_or_default();
         }
     }
     out.push_str(rest);
+}
+
+/// `text` with every `scheme://user[:password]@` cut to `scheme://`.
+fn without_user_info(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_without_user_info(&mut out, text);
     out
 }
 

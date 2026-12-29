@@ -69,6 +69,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable
@@ -87,6 +88,19 @@ PREBUILD_JOB = "nightly-next-prebuild"
 BUILD_JOB = "nightly-next-build"
 PRODUCER_JOBS = (BUILD_JOB, PREBUILD_JOB)
 HANDOFF_SCHEMA = "cmux-signer-handoff/1"
+HANDOFF_FORMAT_GZIP = "gzip-v1"
+HANDOFF_FORMAT_ZSTD_FULL = "zstd-full-v1"
+HANDOFF_FORMAT_ZSTD_PATCH = "zstd-patch-v1"
+VALID_HANDOFF_FORMATS = ("", HANDOFF_FORMAT_GZIP, HANDOFF_FORMAT_ZSTD_FULL, HANDOFF_FORMAT_ZSTD_PATCH)
+BASIS_SCHEMA = "cmux-prebuild-basis/1"
+# Keep a basis well inside GitHub Actions' 24h artifact retention so cold signers can always fetch it.
+BASIS_MAX_AGE_SECONDS = 12 * 60 * 60
+BASIS_MAX_ENTRIES = 4
+BASIS_MAX_BYTES = 8 * 1024**3
+BASIS_MIN_FREE_BYTES = 10 * 1024**3
+DELTA_MAX_RATIO = 0.65
+DELTA_MAX_RAW_RATIO = 0.50
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 # The LAN cache identity is deliberately separate from app-host product
 # receipts. The handoff manifest remains the signer-side source of truth.
 NIGHTLY_PRODUCT_CONTRACT = "sha256:" + hashlib.sha256(b"cmux-nightly-prebuilt-app-v1").hexdigest()
@@ -115,6 +129,10 @@ RUN_WAIT_SECONDS = 25 * 60
 # connection was reset 61 s in, the downloader's own retry was killed at the old 120 s budget, and nightly-next-one
 # compiled the same commit for itself.
 DOWNLOAD_WAIT_SECONDS = 10 * 60
+# A delta basis download ends itself this long before its budget does, so it can note what it has; and the pause after a
+# try that failed.
+BASIS_SAVE_SECONDS = 5.0
+BASIS_PAUSE_SECONDS = 5.0
 # When the signer may not compile (the off-signer build, Leo 2026-12-08), a timed-out download fails the nightly, so
 # there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
 # nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
@@ -129,6 +147,7 @@ SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 # 723 MB archive gets about 24 min, still under a 30 min compile.
 DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(512 * 1024)))
 DOWNLOAD_SLACK_SECONDS = 60
+BASIS_KEPT = "basis-kept"  # under --workdir: a cut basis download, for the next try of the same take
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
 # timed out has spent the budget. In run 48486480319, 3 of the download's 16 ranges were reset at 06:56:00, the
@@ -699,14 +718,21 @@ def sign_only(fetch: Fetch, repo: str, run_id: str) -> bool:
     return name == BUILD_JOB
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: Path | str) -> str:
     import hashlib
 
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def source_sha() -> str:
@@ -721,11 +747,12 @@ def source_sha() -> str:
         return ""
 
 
-def write_manifest(archive: Path) -> dict:
+def write_manifest(archive: Path, *, extra: dict | None = None, precomputed_sha256: str | None = None) -> dict:
+    digest = precomputed_sha256.lower() if precomputed_sha256 else sha256_file(archive)
     manifest = {
         "schema": HANDOFF_SCHEMA,
         "archive": archive.name,
-        "sha256": sha256_file(archive),
+        "sha256": digest,
         "bytes": archive.stat().st_size,
         "source_sha": source_sha(),
         "run_id": os.environ.get("GITHUB_RUN_ID", ""),
@@ -734,9 +761,54 @@ def write_manifest(archive: Path) -> dict:
         "producer_runner": os.environ.get("RUNNER_NAME", ""),
         **provenance(os.environ),
     }
+    if extra:
+        manifest.update(extra)
+    source, _, key = os.environ.get("CMUX_ARM64_COMPILE_KEY", "").partition(":")
+    if source == manifest["source_sha"] and re.fullmatch(r"[0-9a-f]{64}", key):
+        manifest["arm64_product_key"] = key
     (archive.parent / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     (archive.parent / f"{archive.name}.sha256").write_text(f"{manifest['sha256']}  {archive.name}\n")
     return manifest
+
+
+def _format_problems(manifest: dict, max_expanded_bytes: int) -> list[str]:
+    problems: list[str] = []
+    fmt = manifest.get("format", "")
+    if fmt is None:
+        fmt = ""
+    if not isinstance(fmt, str) or fmt not in VALID_HANDOFF_FORMATS:
+        return [f"unknown handoff format {fmt!r}"]
+    if fmt == HANDOFF_FORMAT_ZSTD_FULL:
+        tar_sha = manifest.get("tar_sha256")
+        if tar_sha is not None and (not isinstance(tar_sha, str) or not HEX64_RE.fullmatch(tar_sha)):
+            problems.append("invalid tar_sha256")
+        tar_bytes = manifest.get("tar_bytes")
+        if tar_bytes is not None and (
+            type(tar_bytes) is not int or tar_bytes <= 0 or tar_bytes > max_expanded_bytes
+        ):
+            problems.append("invalid tar_bytes")
+    elif fmt == HANDOFF_FORMAT_ZSTD_PATCH:
+        target_sha = manifest.get("target_tar_sha256")
+        target_bytes = manifest.get("target_tar_bytes")
+        if not isinstance(target_sha, str) or not HEX64_RE.fullmatch(target_sha):
+            problems.append("invalid target_tar_sha256")
+        if type(target_bytes) is not int or target_bytes <= 0 or target_bytes > max_expanded_bytes:
+            problems.append("invalid target_tar_bytes")
+        basis = manifest.get("basis")
+        if not isinstance(basis, dict):
+            problems.append("missing basis metadata")
+        else:
+            if not isinstance(basis.get("tar_sha256"), str) or not HEX64_RE.fullmatch(basis["tar_sha256"]):
+                problems.append("invalid basis.tar_sha256")
+            if type(basis.get("tar_bytes")) is not int or basis["tar_bytes"] <= 0 or basis["tar_bytes"] > max_expanded_bytes:
+                problems.append("invalid basis.tar_bytes")
+            if not isinstance(basis.get("archive_sha256"), str) or not HEX64_RE.fullmatch(basis["archive_sha256"]):
+                problems.append("invalid basis.archive_sha256")
+            if not str(basis.get("run_id", "")).isdigit():
+                problems.append("invalid basis.run_id")
+            if not isinstance(basis.get("artifact"), str) or not basis["artifact"]:
+                problems.append("invalid basis.artifact")
+    return problems
 
 
 def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str,
@@ -781,9 +853,250 @@ def check_handoff(download: Path, run_id: str, expected_source: str, expected_sh
         problems.append(f"the manifest's source {manifest.get('source_sha')!r} is not this build's "
                         f"{expected_source or '(unknown)'}")
     problems += provenance_problems(manifest, os.environ.get("GITHUB_REF", "") if expected_ref is None else expected_ref)
+    problems += _format_problems(manifest, reuse.MAX_EXPANDED_BYTES)
     if problems:
         raise reuse.reuse.Miss("the hand-off does not match: " + "; ".join(problems))
     return manifest
+
+
+# Only the thin NIGHTLY NEXT job hands off its stripped helper. Keep it inside the
+# app for all archive codecs and remove the temporary copy before releasing the
+# builder's kept tree. The signer still runs its usual injection and signing.
+HELPER = Path("nightly-helper/ghostty")
+BUNDLED = PRODUCTS / "cmux.app/Contents/Resources/bin/ghostty"
+
+
+def helper_source() -> str:
+    source = os.environ.get("NIGHTLY_HELPER_SOURCE", "")
+    if (os.environ.get("GITHUB_REF") == "refs/heads/nightly-next"
+            and os.environ.get("NIGHTLY_COMPILE_ARCHS") == "arm64"
+            and re.fullmatch("[0-9a-f]{40}", source) and source == source_sha()):
+        return source
+    return ""
+
+
+def bundle_link() -> bool:
+    return any(p.is_symlink() for p in BUNDLED.parents if PRODUCTS in p.parents)
+
+
+def helper_digest(path: Path) -> str:
+    try:
+        if (path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK)
+                or not 0 < path.stat().st_size <= 128 * 1024**2):
+            return ""
+        archs = run_bounded(["/usr/bin/lipo", "-archs", str(path)], check=True, capture_output=True,
+                            text=True, timeout=10).stdout.split()
+        return sha256_file(path) if archs == ["arm64"] else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+@contextmanager
+def pack_helper():
+    if (os.environ.get("GITHUB_JOB") not in PRODUCER_JOBS or not helper_source()
+            or HELPER.parent.is_symlink() or bundle_link()):
+        yield ""
+        return
+    digest = helper_digest(HELPER)
+    if not digest:
+        yield ""
+        return
+    try:
+        target = BUNDLED.open("xb")
+    except OSError:
+        # Never overwrite a kept product, or create a missing bundle directory.
+        yield ""
+        return
+    try:
+        with target, HELPER.open("rb") as source:
+            shutil.copyfileobj(source, target)
+        BUNDLED.chmod(0o755)
+        if sha256_file(BUNDLED) != digest:
+            raise RuntimeError("Ghostty helper changed while packing")
+        yield digest
+    finally:
+        BUNDLED.unlink()
+
+
+def install_helper() -> None:
+    # The handoff already passed take. Require the same run's independent
+    # producer outputs too, excluding legacy archives without a source or hash.
+    digest = os.environ.get("PREBUILT_HELPER_SHA256", "")
+    source = helper_source()
+    if (os.environ.get("GITHUB_JOB") != CONSUMER_JOB or not HEX64_RE.fullmatch(digest)
+            or not HEX64_RE.fullmatch(os.environ.get("PREBUILT_APP_SHA256", ""))
+            or not source or os.environ.get("PREBUILT_APP_SOURCE_SHA") != source
+            or bundle_link() or HELPER.parent.is_symlink() or helper_digest(BUNDLED) != digest):
+        return
+    HELPER.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=HELPER.parent) as tmp:
+        candidate = Path(tmp) / "ghostty"
+        shutil.copyfile(BUNDLED, candidate)
+        if sha256_file(candidate) != digest:
+            return
+        candidate.chmod(0o755)
+        candidate.replace(HELPER)
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        env.write("NIGHTLY_LOCAL_HELPER_HIT=true\n")
+    print(f"::notice title=nightly prebuild::verified the builder's arm64 Ghostty helper {digest}")
+
+
+
+# Only the thin NIGHTLY NEXT job hands off its verified Ghostty license trees (*-licenses
+# under $RUNNER_TEMP/source-archive). Carry them temporarily inside the app bundle during
+# packing so all archive codecs (gz and zstd --patch-from) transport them, then remove the
+# temporary directory on both the builder (finally) and the signer (finally) before signing.
+# prepare-inject-ghostty-licenses.sh still independently verifies each tree on the signer.
+BUNDLED_LICENSES = PRODUCTS / "cmux.app/Contents/Resources/.cmux-nightly-licenses-handoff"
+LICENSES_MAX_FILES = 4096
+LICENSES_MAX_BYTES = 64 * 1024**2
+LICENSE_DIR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*-licenses$")
+
+
+def licenses_source() -> str:
+    source = os.environ.get("NIGHTLY_LICENSES_SOURCE", "") or os.environ.get("NIGHTLY_HELPER_SOURCE", "")
+    if (os.environ.get("GITHUB_REF") == "refs/heads/nightly-next"
+            and os.environ.get("NIGHTLY_COMPILE_ARCHS") == "arm64"
+            and re.fullmatch("[0-9a-f]{40}", source) and source == source_sha()):
+        return source
+    return ""
+
+
+def licenses_bundle_link() -> bool:
+    return any(p.is_symlink() for p in (BUNDLED_LICENSES, *BUNDLED_LICENSES.parents) if PRODUCTS in p.parents or p == BUNDLED_LICENSES)
+
+
+def _license_tree_names(root: Path) -> list[str]:
+    if root.is_symlink() or not root.is_dir():
+        return []
+    names = sorted(
+        entry.name for entry in root.iterdir()
+        if not entry.is_symlink() and entry.is_dir() and LICENSE_DIR_RE.fullmatch(entry.name)
+    )
+    return names if "ghostty-licenses" in names else []
+
+
+def licenses_digest(root: Path) -> str:
+    """Canonical SHA-256 over all *-licenses trees under root; empty string on any invalid entry."""
+    try:
+        names = _license_tree_names(root)
+        if not names:
+            return ""
+        hasher = hashlib.sha256()
+        total_files = 0
+        total_bytes = 0
+        for tree_name in names:
+            tree = root / tree_name
+            if tree.is_symlink():
+                return ""
+            tree_files = 0
+            stack: list[tuple[str, str]] = [(os.fspath(tree), f"{tree_name}/")]
+            while stack:
+                cur_dir, rel_prefix = stack.pop()
+                dirs: list[tuple[str, str]] = []
+                fnames: list[tuple[str, str, int]] = []
+                with os.scandir(cur_dir) as it:
+                    for entry in it:
+                        if entry.is_symlink():
+                            return ""
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append((entry.name, entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            fnames.append((entry.name, entry.path, entry.stat(follow_symlinks=False).st_size))
+                        else:
+                            return ""
+                dirs.sort()
+                fnames.sort()
+                for fname, fpath, size in fnames:
+                    total_files += 1
+                    tree_files += 1
+                    total_bytes += size
+                    if total_files > LICENSES_MAX_FILES or total_bytes > LICENSES_MAX_BYTES:
+                        return ""
+                    fhash = sha256_file(fpath)
+                    hasher.update(f"{rel_prefix}{fname}\0{size}\0{fhash}\n".encode("utf-8"))
+                for dname, dpath in reversed(dirs):
+                    stack.append((dpath, f"{rel_prefix}{dname}/"))
+            if tree_files == 0:
+                return ""
+        return hasher.hexdigest()
+    except OSError:
+        return ""
+
+
+def _copy_license_trees(src_root: Path, dst_root: Path) -> bool:
+    names = _license_tree_names(src_root)
+    if not names:
+        return False
+    for name in names:
+        shutil.copytree(src_root / name, dst_root / name, symlinks=False)
+    return True
+
+
+@contextmanager
+def pack_licenses():
+    runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+    if (os.environ.get("GITHUB_JOB") not in PRODUCER_JOBS or not licenses_source()
+            or not runner_temp or licenses_bundle_link() or BUNDLED_LICENSES.exists()):
+        yield ""
+        return
+    temp_root = Path(runner_temp)
+    if temp_root.is_symlink():
+        yield ""
+        return
+    src_root = temp_root / "source-archive"
+    digest = licenses_digest(src_root)
+    if not digest or not BUNDLED_LICENSES.parent.is_dir():
+        yield ""
+        return
+    created = False
+    try:
+        BUNDLED_LICENSES.mkdir(exist_ok=False)
+        created = True
+        if not _copy_license_trees(src_root, BUNDLED_LICENSES):
+            yield ""
+            return
+        if licenses_digest(BUNDLED_LICENSES) != digest:
+            raise RuntimeError("Ghostty license trees changed while packing")
+        yield digest
+    except OSError:
+        yield ""
+    finally:
+        if created and BUNDLED_LICENSES.exists() and not BUNDLED_LICENSES.is_symlink():
+            shutil.rmtree(BUNDLED_LICENSES)
+
+
+def install_licenses() -> None:
+    try:
+        digest = os.environ.get("PREBUILT_LICENSES_SHA256", "")
+        source = licenses_source()
+        runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+        if (os.environ.get("GITHUB_JOB") != CONSUMER_JOB or not HEX64_RE.fullmatch(digest)
+                or not HEX64_RE.fullmatch(os.environ.get("PREBUILT_APP_SHA256", ""))
+                or not source or os.environ.get("PREBUILT_APP_SOURCE_SHA") != source
+                or not runner_temp or Path(runner_temp).is_symlink()
+                or licenses_bundle_link() or licenses_digest(BUNDLED_LICENSES) != digest):
+            return
+        dest_root = Path(runner_temp) / "source-archive"
+        if dest_root.is_symlink():
+            return
+        dest_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".licenses-", dir=dest_root) as tmp:
+            stage = Path(tmp)
+            if not _copy_license_trees(BUNDLED_LICENSES, stage) or licenses_digest(stage) != digest:
+                return
+            for existing in _license_tree_names(dest_root):
+                shutil.rmtree(dest_root / existing)
+            for name in _license_tree_names(stage):
+                (stage / name).replace(dest_root / name)
+        if licenses_digest(dest_root) != digest:
+            return
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            env.write("NIGHTLY_LOCAL_LICENSES_HIT=true\n")
+        print(f"::notice title=nightly prebuild::verified the builder's Ghostty license trees {digest}")
+    finally:
+        if BUNDLED_LICENSES.exists() and not BUNDLED_LICENSES.is_symlink():
+            shutil.rmtree(BUNDLED_LICENSES)
 
 
 def emit(name: str, value: str) -> None:
@@ -990,7 +1303,9 @@ def received_bytes(path: Path) -> int:
 
 def got(error, size: int | None) -> str:
     """What a failed try received: bytes, of how many, in how long, at what rate."""
-    mb = getattr(error, "received", 0) / 1e6
+    if not hasattr(error, "received") or not hasattr(error, "elapsed"):
+        return "transfer progress unknown"
+    mb = error.received / 1e6
     of = f" of {size / 1e6:.0f}" if size else ""
     secs = getattr(error, "elapsed", 0.0)
     return f"{mb:.0f}{of} MB received in {secs:.0f}s, {mb / secs if secs else 0:.1f} MB/s"
@@ -1015,6 +1330,800 @@ def service_download(run_id: str, download: Path, timeout: float) -> bool:
     return done.returncode == 0
 
 
+
+
+def basis_cache_dir(env: dict[str, str] | None = None) -> Path | None:
+    """Persistent local directory storing uncompressed deterministic basis tars across runs."""
+    source = os.environ if env is None else env
+    override = source.get("NIGHTLY_PREBUILD_BASIS_CACHE_DIR")
+    if override is not None:
+        cleaned = override.strip()
+        if not cleaned or cleaned.lower() in ("off", "none", "0"):
+            return None
+        return Path(cleaned)
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Caches/cmux-nightly-next/prebuild-basis"
+    xdg = source.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "cmux-nightly-next/prebuild-basis"
+
+
+class BasisCache:
+    """Bounded, SHA-256-verified LRU cache of uncompressed deterministic PAX basis tars."""
+
+    def __init__(self, root: Path, *, max_entries: int = BASIS_MAX_ENTRIES,
+                 max_bytes: int = BASIS_MAX_BYTES, min_free_bytes: int | None = None):
+        self.root = root
+        self.max_entries = max(1, max_entries)
+        self.max_bytes = max(1, max_bytes)
+        if min_free_bytes is None:
+            raw_min = os.environ.get("NIGHTLY_PREBUILD_BASIS_MIN_FREE_BYTES", "").strip()
+            min_free_bytes = int(raw_min) if raw_min.isdigit() else BASIS_MIN_FREE_BYTES
+        self.min_free_bytes = max(0, min_free_bytes)
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "BasisCache | None":
+        root = basis_cache_dir(env)
+        return cls(root) if root is not None else None
+
+    def tar_path(self, tar_sha256: str) -> Path:
+        return self.root / f"{tar_sha256}.tar"
+
+    def meta_path(self, tar_sha256: str) -> Path:
+        return self.root / f"{tar_sha256}.json"
+
+    def evict(self, tar_sha256: str) -> None:
+        if not HEX64_RE.fullmatch(tar_sha256 or ""):
+            return
+        self.tar_path(tar_sha256).unlink(missing_ok=True)
+        self.meta_path(tar_sha256).unlink(missing_ok=True)
+
+    def _read_meta(self, tar_sha256: str) -> dict | None:
+        mp = self.meta_path(tar_sha256)
+        if not mp.is_file() or mp.is_symlink():
+            return None
+        try:
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(meta, dict) or meta.get("schema") != BASIS_SCHEMA:
+            return None
+        if meta.get("tar_sha256") != tar_sha256:
+            return None
+        return meta
+
+    def get(self, tar_sha256: str, expected_bytes: int | None = None) -> tuple[Path, dict] | None:
+        if not HEX64_RE.fullmatch(tar_sha256 or ""):
+            return None
+        tp = self.tar_path(tar_sha256)
+        meta = self._read_meta(tar_sha256)
+        if meta is None or not tp.is_file() or tp.is_symlink():
+            return None
+        try:
+            actual_size = tp.stat().st_size
+        except OSError:
+            return None
+        meta_size = meta.get("tar_bytes")
+        if (expected_bytes is not None and actual_size != expected_bytes) or (
+            isinstance(meta_size, int) and actual_size != meta_size
+        ):
+            self.evict(tar_sha256)
+            return None
+        try:
+            actual_sha = sha256_file(tp)
+        except OSError:
+            self.evict(tar_sha256)
+            return None
+        if actual_sha != tar_sha256:
+            print(f"::warning title=nightly prebuild::evicting corrupt cached basis {tar_sha256[:12]} "
+                  f"(actual {actual_sha[:12]})", file=sys.stderr)
+            self.evict(tar_sha256)
+            return None
+        try:
+            os.utime(self.meta_path(tar_sha256), None)
+        except OSError:
+            pass
+        return tp, meta
+
+    def mark_confirmed(self, tar_sha256: str) -> None:
+        meta = self._read_meta(tar_sha256)
+        if meta is None or meta.get("confirmed") is True:
+            return
+        meta["confirmed"] = True
+        mp = self.meta_path(tar_sha256)
+        partial = mp.with_name(f".{mp.name}.partial.{os.getpid()}")
+        try:
+            partial.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            partial.replace(mp)
+        except OSError:
+            partial.unlink(missing_ok=True)
+
+    def put(self, tar_src: Path, meta: dict, *, move: bool = False) -> Path | None:
+        tar_sha = str(meta.get("tar_sha256", "")).lower()
+        if not HEX64_RE.fullmatch(tar_sha) or not tar_src.is_file():
+            return None
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            size = tar_src.stat().st_size
+            free = shutil.disk_usage(self.root).free
+            if not move and free - size < self.min_free_bytes:
+                return None
+            if move and free < self.min_free_bytes:
+                return None
+            tp = self.tar_path(tar_sha)
+            mp = self.meta_path(tar_sha)
+            if not tp.is_file():
+                partial_tar = tp.with_name(f".{tp.name}.partial.{os.getpid()}")
+                try:
+                    if move:
+                        try:
+                            os.replace(tar_src, partial_tar)
+                        except OSError as error:
+                            if error.errno != errno.EXDEV:
+                                raise
+                            shutil.copy2(tar_src, partial_tar)
+                            tar_src.unlink(missing_ok=True)
+                    else:
+                        shutil.copy2(tar_src, partial_tar)
+                    partial_tar.replace(tp)
+                finally:
+                    partial_tar.unlink(missing_ok=True)
+            elif move:
+                tar_src.unlink(missing_ok=True)
+            record = {**meta, "schema": BASIS_SCHEMA, "tar_sha256": tar_sha, "tar_bytes": size}
+            partial_meta = mp.with_name(f".{mp.name}.partial.{os.getpid()}")
+            try:
+                partial_meta.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                partial_meta.replace(mp)
+            finally:
+                partial_meta.unlink(missing_ok=True)
+            self.prune(protect=tar_sha)
+            return tp
+        except OSError as error:
+            print(f"::warning title=nightly prebuild::basis cache write skipped ({error})", file=sys.stderr)
+            return None
+
+    def prune(self, *, protect: str = "") -> None:
+        if not self.root.is_dir():
+            return
+        entries: list[tuple[float, int, str]] = []
+        for mp in self.root.glob("*.json"):
+            if mp.name.startswith("."):
+                continue
+            sha = mp.stem
+            if not HEX64_RE.fullmatch(sha):
+                continue
+            tp = self.tar_path(sha)
+            if not tp.is_file():
+                mp.unlink(missing_ok=True)
+                continue
+            try:
+                entries.append((mp.stat().st_mtime, tp.stat().st_size, sha))
+            except OSError:
+                continue
+        entries.sort(reverse=True)
+        kept = 0
+        total = 0
+        for _, size, sha in entries:
+            if sha == protect or (kept < self.max_entries and total + size <= self.max_bytes):
+                kept += 1
+                total += size
+            else:
+                self.evict(sha)
+
+    def list_candidates(self, repo: str, ref: str, max_age_seconds: float,
+                        now: float | None = None) -> list[dict]:
+        if not self.root.is_dir():
+            return []
+        current = time.time() if now is None else now
+        candidates: list[dict] = []
+        for mp in self.root.glob("*.json"):
+            if mp.name.startswith("."):
+                continue
+            sha = mp.stem
+            if not HEX64_RE.fullmatch(sha):
+                continue
+            meta = self._read_meta(sha)
+            if meta is None:
+                continue
+            if repo and meta.get("repository") and meta.get("repository") != repo:
+                continue
+            if ref and meta.get("ref") and meta.get("ref") != ref:
+                continue
+            created = meta.get("created_epoch")
+            if not isinstance(created, (int, float)) or current - float(created) > max_age_seconds:
+                continue
+            if not str(meta.get("run_id", "")).isdigit() or not meta.get("artifact"):
+                continue
+            if not HEX64_RE.fullmatch(str(meta.get("archive_sha256", ""))):
+                continue
+            candidates.append(meta)
+        candidates.sort(key=lambda item: float(item.get("created_epoch", 0)), reverse=True)
+        return candidates
+
+
+def _pool_tokens_from_env() -> Tokens:
+    """Build a Tokens instance preferring CI pool App tokens over the shared github.token bucket."""
+    pool_spares = (os.environ.get("CI_POOL_GH_TOKEN_SPARES") or "").split()
+    pool_main = (os.environ.get("CI_POOL_GH_TOKEN") or "").strip()
+    spares = (os.environ.get("GH_TOKEN_SPARES") or "").split()
+    job = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    ordered = [*pool_spares, pool_main, *spares, job]
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    return Tokens([t for t in ordered if t], seed=int(run) if run.isdigit() else 0)
+
+
+def _confirm_basis_available(meta: dict, repo: str) -> bool:
+    """Confirm a cached basis run's full artifact is fetchable by cold signers (cached once per basis)."""
+    if meta.get("confirmed") is True:
+        return True
+    if os.environ.get("NIGHTLY_PREBUILD_BASIS_TRUST_LOCAL", "").strip() == "1":
+        return True
+    basis_run_id = str(meta.get("run_id", "")).strip()
+    basis_attempt = str(meta.get("run_attempt", "1")).strip() or "1"
+    basis_artifact = str(meta.get("artifact", "")).strip()
+    if not basis_run_id.isdigit() or not basis_artifact or not repo:
+        return False
+    # Check public R2 first (zero GitHub API quota).
+    public_url = os.environ.get("CI_CACHE_R2_PUBLIC_URL", "").strip()
+    if public_url:
+        try:
+            r2 = R2Handoff(public_url, repo, basis_run_id, basis_attempt)
+            if r2.ready():
+                return True
+        except Exception:  # noqa: BLE001 - fall through to artifact check
+            pass
+    tokens = _pool_tokens_from_env()
+    if not tokens.tokens:
+        return False
+    try:
+        data = tokens(f"/repos/{repo}/actions/runs/{basis_run_id}/artifacts?name={urllib.parse.quote(basis_artifact)}")
+    except Exception:  # noqa: BLE001 - safe fallback to full archive on API error
+        return False
+    return any(
+        item.get("name") == basis_artifact and not item.get("expired")
+        for item in data.get("artifacts", [])
+    )
+
+
+def _basis_held_by_store(meta: dict) -> bool | None:
+    """Whether this host's node product store holds the basis archive, which LAN peers serve by digest.
+
+    None when the host has no store (nothing to tell). A cold signer rebuilds a zstd-patch handoff from the basis
+    archive; when the builder's store has evicted it and no peer holds it, the signer falls back to GitHub's artifact
+    store, which stalled to the 600 s bound (2026-12-16: basis run 49784878368, "no peer has it" of 11 peers, while
+    the builder still kept the basis tar in its BasisCache).
+    """
+    digest = str(meta.get("archive_sha256", "")).strip().lower()
+    if not HEX64_RE.fullmatch(digest):
+        return False
+    try:
+        import node_product_cache as cache
+
+        store = cache.configured_existing_store()
+        if store is None:
+            return None
+        for metadata_path in (store.root / "objects").glob(f"*/*/{cache.METADATA_NAME}"):
+            try:
+                metadata = json.loads(metadata_path.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(metadata, dict) or str(metadata.get("object_digest", "")).lower() != digest:
+                continue
+            obj = metadata_path.with_name(cache.OBJECT_NAME)
+            if obj.is_file() and obj.stat().st_size == metadata.get("size"):
+                return True
+        return False
+    except (OSError, ImportError, AttributeError):
+        return None
+
+
+def pack_handoff(products: Path, out: Path, *, cache: BasisCache | None = None) -> dict:
+    """Pack unsigned Release products for builder->signer handoff.
+
+    Default behavior (`NIGHTLY_PREBUILD_DELTA=on`, `NIGHTLY_PREBUILD_CODEC=zstd`):
+      1. Build an uncompressed deterministic PAX tar (one-pass streaming SHA-256).
+      2. If a fresh (<12h), confirmed local basis tar exists and the `zstd --patch-from` delta is
+         materially smaller (<65% of basis archive and <50% of raw tar), emit `zstd-patch-v1`.
+      3. Otherwise emit a multi-threaded `zstd -3 -T0` full archive (`zstd-full-v1`) and cache its
+         deterministic tar locally as the fresh basis for subsequent builds.
+      4. If `zstd` is unavailable or `NIGHTLY_PREBUILD_CODEC=gz`, fall back to legacy `.tar.gz`.
+    """
+    import nightly_release_product_reuse as reuse
+    import zstd_bundle_delta as delta_mod
+
+    codec = os.environ.get("NIGHTLY_PREBUILD_CODEC", "zstd").strip().lower()
+    if codec == "gz" or reuse._zstd_binary() is None:
+        outputs = reuse.pack(products, out)
+        if not outputs["archive"]:
+            raise RuntimeError(outputs["reason"])
+        return write_manifest(out)
+
+    delta_enabled = os.environ.get("NIGHTLY_PREBUILD_DELTA", "on").strip().lower() != "off"
+    max_age_raw = os.environ.get("NIGHTLY_PREBUILD_BASIS_MAX_AGE_SECONDS", "").strip()
+    max_age = float(max_age_raw) if max_age_raw.isdigit() else float(BASIS_MAX_AGE_SECONDS)
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    ref = os.environ.get("GITHUB_REF", "").strip()
+    if cache is None:
+        cache = BasisCache.from_env()
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix=".nightly-pack-", dir=out.parent.resolve()) as raw:
+        tmp = Path(raw)
+        target_tar = tmp / "target.tar"
+        target_tar_sha = delta_mod.write_deterministic_tar(products, target_tar)
+        target_tar_bytes = target_tar.stat().st_size
+
+        if delta_enabled and cache is not None:
+            for meta in cache.list_candidates(repo, ref, max_age):
+                basis_sha = str(meta["tar_sha256"])
+                verified = cache.get(basis_sha, int(meta["tar_bytes"]))
+                if verified is None:
+                    continue
+                basis_tar, basis_meta = verified
+                if not _confirm_basis_available(basis_meta, repo):
+                    continue
+                if _basis_held_by_store(basis_meta) is False:
+                    print(f"::notice title=nightly prebuild::basis run {basis_meta.get('run_id')} is no longer in this "
+                          "host's node store, so no LAN peer can serve it; packing a full archive", flush=True)
+                    continue
+                cache.mark_confirmed(basis_sha)
+                delta_tmp = tmp / "delta.zst"
+                try:
+                    result = delta_mod.create_delta(
+                        basis_tar,
+                        target_tar,
+                        delta_tmp,
+                        old_sha256=basis_sha,
+                        new_sha256=target_tar_sha,
+                    )
+                except (delta_mod.DeltaError, OSError) as error:
+                    print(f"::warning title=nightly prebuild::zstd --patch-from delta failed ({error}); "
+                          "falling back to full zstd archive", file=sys.stderr)
+                    break
+                basis_archive_bytes = int(basis_meta.get("archive_bytes") or 0)
+                too_big = (
+                    (basis_archive_bytes > 0 and result.delta_bytes >= int(basis_archive_bytes * DELTA_MAX_RATIO))
+                    or result.delta_bytes >= int(target_tar_bytes * DELTA_MAX_RAW_RATIO)
+                )
+                if too_big:
+                    print(f"::notice title=nightly prebuild::zstd delta ({result.delta_bytes / 1e6:.1f} MB) exceeded "
+                          f"ratio threshold against basis ({basis_archive_bytes / 1e6:.1f} MB); emitting fresh full zstd basis")
+                    break
+                delta_tmp.replace(out)
+                basis_ref_meta = {
+                    "tar_sha256": basis_sha,
+                    "tar_bytes": int(basis_meta["tar_bytes"]),
+                    "archive_sha256": str(basis_meta["archive_sha256"]),
+                    "archive_bytes": basis_archive_bytes,
+                    "run_id": str(basis_meta["run_id"]),
+                    "run_attempt": str(basis_meta.get("run_attempt") or "1"),
+                    "artifact": str(basis_meta["artifact"]),
+                    "source_sha": str(basis_meta.get("source_sha") or ""),
+                    "contract": str(basis_meta.get("contract") or NIGHTLY_PRODUCT_CONTRACT),
+                    "ref": str(basis_meta.get("ref") or ""),
+                }
+                manifest = write_manifest(
+                    out,
+                    extra={
+                        "format": HANDOFF_FORMAT_ZSTD_PATCH,
+                        "target_tar_sha256": target_tar_sha,
+                        "target_tar_bytes": target_tar_bytes,
+                        "basis": basis_ref_meta,
+                    },
+                    precomputed_sha256=result.delta_sha256,
+                )
+                total_elapsed = time.monotonic() - started
+                ratio = (basis_archive_bytes / result.delta_bytes) if (basis_archive_bytes and result.delta_bytes) else 0.0
+                print(f"::notice title=nightly prebuild::packed zstd --patch-from delta: "
+                      f"{result.delta_bytes / 1e6:.2f} MB vs {basis_archive_bytes / 1e6:.2f} MB basis "
+                      f"({ratio:.1f}x smaller, basis run {basis_ref_meta['run_id']}) in {total_elapsed:.2f}s")
+                return manifest
+
+        zst_bytes, zst_sha = delta_mod.compress_tar_zst(target_tar, out)
+        manifest = write_manifest(
+            out,
+            extra={
+                "format": HANDOFF_FORMAT_ZSTD_FULL,
+                "tar_sha256": target_tar_sha,
+                "tar_bytes": target_tar_bytes,
+            },
+            precomputed_sha256=zst_sha,
+        )
+        run_id = str(manifest.get("run_id") or "")
+        if cache is not None and run_id.isdigit():
+            cache.put(
+                target_tar,
+                {
+                    "tar_sha256": target_tar_sha,
+                    "tar_bytes": target_tar_bytes,
+                    "archive_sha256": zst_sha,
+                    "archive_bytes": zst_bytes,
+                    "run_id": run_id,
+                    "run_attempt": str(manifest.get("run_attempt") or "1"),
+                    "artifact": artifact_name(run_id),
+                    "source_sha": str(manifest.get("source_sha") or ""),
+                    "contract": NIGHTLY_PRODUCT_CONTRACT,
+                    "ref": ref,
+                    "repository": repo,
+                    "created_epoch": time.time(),
+                    "confirmed": False,
+                },
+                move=True,
+            )
+        total_elapsed = time.monotonic() - started
+        print(f"::notice title=nightly prebuild::packed full zstd archive: "
+              f"{zst_bytes / 1e6:.2f} MB (raw tar {target_tar_bytes / 1e6:.2f} MB) in {total_elapsed:.2f}s")
+        return manifest
+
+
+def _extract_basis_tar(basis_archive: Path, out_tar: Path, expected_tar_sha: str, expected_tar_bytes: int) -> None:
+    """Decompress a verified full basis archive into an uncompressed deterministic tar and verify SHA-256."""
+    import gzip
+    import nightly_release_product_reuse as reuse
+    import zstd_bundle_delta as delta_mod
+
+    codec = reuse._archive_codec(basis_archive)
+    if codec == "zst":
+        delta_mod.decompress_tar_zst(
+            basis_archive,
+            out_tar,
+            expected_sha256=expected_tar_sha,
+            expected_bytes=expected_tar_bytes,
+        )
+        return
+    if codec == "tar":
+        size = basis_archive.stat().st_size
+        if size != expected_tar_bytes:
+            raise delta_mod.DeltaError(f"basis tar size {size} != expected {expected_tar_bytes}")
+        actual = sha256_file(basis_archive)
+        if actual != expected_tar_sha:
+            raise delta_mod.DeltaError(f"basis tar sha256 {actual} != expected {expected_tar_sha}")
+        shutil.copy2(basis_archive, out_tar)
+        return
+    out_tar.parent.mkdir(parents=True, exist_ok=True)
+    partial = out_tar.with_name(f".{out_tar.name}.partial.{os.getpid()}")
+    try:
+        hasher = hashlib.sha256()
+        written = 0
+        with gzip.open(basis_archive, "rb") as src, partial.open("wb") as sink:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > expected_tar_bytes:
+                    raise delta_mod.DeltaError(f"basis gzip tar exceeds expected {expected_tar_bytes} bytes")
+                hasher.update(chunk)
+                sink.write(chunk)
+        if written != expected_tar_bytes:
+            raise delta_mod.DeltaError(f"basis gzip tar size {written} != expected {expected_tar_bytes}")
+        actual = hasher.hexdigest()
+        if actual != expected_tar_sha:
+            raise delta_mod.DeltaError(f"basis gzip tar sha256 {actual} != expected {expected_tar_sha}")
+        partial.replace(out_tar)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _fetch_basis_via_peer(basis: dict, dest: Path) -> Path | None:
+    """Try node-local cache then LAN peer for the full basis archive (identical SHA-256 verified)."""
+    basis_sha = str(basis.get("archive_sha256", "")).strip()
+    basis_source = str(basis.get("source_sha", "")).strip()
+    basis_run_id = str(basis.get("run_id", "")).strip()
+    basis_attempt = str(basis.get("run_attempt", "1")).strip() or "1"
+    if not basis_sha or not basis_source or not basis_run_id.isdigit():
+        return None
+    try:
+        import node_product_cache as cache
+        import peer_product_source as peer
+
+        contract = str(basis.get("contract") or NIGHTLY_PRODUCT_CONTRACT).removeprefix("sha256:")
+        if not HEX64_RE.fullmatch(contract):
+            contract = NIGHTLY_PRODUCT_CONTRACT.removeprefix("sha256:")
+        identity = cache.Identity(
+            repository=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"),
+            artifact_id=1,
+            provider_digest=basis_sha.lower(),
+            archive_digest=basis_sha.lower(),
+            product_contract=contract.lower(),
+            source_revision=basis_source.lower(),
+            producer_run_id=int(basis_run_id),
+            producer_run_attempt=int(basis_attempt),
+        )
+        # Only the parent exists: materialize_nightly and lan_fetch_exact each claim the destination themselves
+        # and refuse one that is already there. Creating peer_dir here made every lookup a miss
+        # ("destination-occupied"), so each cold signer of a zstd-patch handoff read its basis from GitHub's
+        # artifact store, which stalled and failed the signer at 600 s (runs 49819472092, 49827796963, 2026-12-16).
+        peer_dir = dest / "peer"
+        dest.mkdir(parents=True, exist_ok=True)
+        store = cache.configured_existing_store()
+        local = store is not None and cache.materialize_nightly(store, identity, peer_dir)
+        if not local:
+            helper = peer.lan_helper()
+            if helper is None:
+                print(f"::notice title=nightly prebuild::cold delta basis run {basis_run_id}: no LAN helper", flush=True)
+                return None
+            result = peer.lan_fetch_exact(identity, peer_dir, helper)
+            if not result.get("hit"):
+                detail = result.get("miss_detail")
+                print(f"::notice title=nightly prebuild::cold delta basis run {basis_run_id} LAN miss "
+                      f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s"
+                      f"{', ' + str(detail) if detail else ''})", flush=True)
+                return None
+        candidate = peer_dir / cache.ARCHIVE_NAME
+        if candidate.is_file() and sha256_file(candidate) == basis_sha.lower():
+            return candidate
+    except (OSError, ValueError, TypeError, ImportError) as error:
+        print(f"::warning title=nightly prebuild::cold delta basis LAN lookup failed ({type(error).__name__}: {error})",
+              file=sys.stderr, flush=True)
+        return None
+    return None
+
+
+def _basis_timeout(basis: dict, keep: Path, operation: str, tries: int) -> None:
+    """One receipt per exhausted fetch. No exception text, commands, URLs or artifact names."""
+    def identifier(key: str) -> str | None:
+        value = str(basis.get(key, ""))
+        return value if re.fullmatch(r"[1-9][0-9]{0,19}", value) else None
+
+    # download-run-artifact.py fills one sparse ZIP in its --resume-dir.
+    # Count its blocks, never the preallocated length or wire bytes.
+    observed = None
+    if operation == "github_download":
+        try:
+            archives = [*keep.glob("artifact.zip")]
+            if archives:
+                observed = sum(path.stat().st_blocks * 512 for path in archives)
+        except OSError:
+            pass
+    receipt = {"event": "nightly_basis_timeout", "operation": operation, "github_tries": tries,
+               "basis_run_id": identifier("run_id"), "basis_run_attempt": identifier("run_attempt"),
+               "observed_bytes": observed, "measurement": "staged_zip_allocated_bytes" if tries else None}
+    try:
+        print(json.dumps(receipt, separators=(",", ":")), file=sys.stderr, flush=True)
+    except OSError:
+        pass  # Diagnostics cannot change the original timeout.
+
+
+def _fetch_basis_archive(basis: dict, dest: Path, timeout: float, keep: Path | None = None) -> Path:
+    """Fetch a cold signer's full basis archive from LAN peer, R2, or GitHub Actions artifact."""
+    import nightly_release_product_reuse as reuse
+
+    expected_sha = str(basis["archive_sha256"]).lower()
+    basis_run_id = str(basis["run_id"])
+    basis_attempt = str(basis.get("run_attempt") or "1")
+    basis_artifact = str(basis["artifact"])
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    started = time.monotonic()
+    attempt = 0
+    keep = keep if keep is not None else dest / "kept"
+    keep.mkdir(parents=True, exist_ok=True)
+
+    def remaining(phase: str) -> float:
+        left = timeout - (time.monotonic() - started)
+        if left <= 0:
+            _basis_timeout(basis, keep, "github_download" if attempt else "basis_budget", attempt)
+            raise subprocess.TimeoutExpired(phase, timeout)
+        return left
+
+    peer_archive = _fetch_basis_via_peer(basis, dest)
+    if peer_archive is not None:
+        print(f"::notice title=nightly prebuild::fetched cold delta basis run {basis_run_id} over local/LAN cache")
+        return peer_archive
+
+    public_url = os.environ.get("CI_CACHE_R2_PUBLIC_URL", "").strip()
+    if public_url and repo:
+        try:
+            r2 = R2Handoff(public_url, repo, basis_run_id, basis_attempt)
+            r2_dir = dest / "r2"
+            left = remaining("R2 basis fetch")
+            try:
+                r2.download(r2_dir, left)
+            except subprocess.TimeoutExpired:
+                _basis_timeout(basis, keep, "r2_download", 0)
+                raise
+            candidate = r2_dir / ARCHIVE_NAME
+            if candidate.is_file() and sha256_file(candidate) == expected_sha:
+                print(f"::notice title=nightly prebuild::fetched cold delta basis run {basis_run_id} from R2")
+                return candidate
+        except (R2Miss, urllib.error.URLError, OSError):
+            pass
+
+    gh_dir = dest / "gh"
+    gh_dir.mkdir(parents=True, exist_ok=True)
+    dl_env = {**os.environ, "TMPDIR": str(gh_dir)}
+    pool_token = (os.environ.get("CI_POOL_GH_TOKEN") or "").strip()
+    if pool_token and not dl_env.get("GH_TOKEN"):
+        dl_env["GH_TOKEN"] = pool_token
+    # The basis is about 650 MB. Each try had 120 s and started from zero, so a line that brought 1.0 to 1.7 GB in 300 s
+    # never finished one: 17 failed NIGHTLYs, 12-20..26. Now a try may use the whole budget: the downloader replaces a
+    # connection that hangs, ends itself when nothing arrives at all, and leaves what it has in KEEP for the next try,
+    # which take_direct's second take reads too.
+    while True:
+        left = remaining("GitHub basis artifact download")
+        attempt += 1
+        shutil.rmtree(gh_dir, ignore_errors=True)
+        gh_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            run_bounded(
+                [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+                 "--name", basis_artifact, "--run-id", basis_run_id, "--out", str(gh_dir),
+                 "--resume-dir", str(keep), "--deadline", f"{max(1.0, left - BASIS_SAVE_SECONDS):.0f}"],
+                check=True,
+                timeout=left,
+                env=dl_env,
+            )
+            break
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            print(f"::warning title=nightly prebuild::basis download try {attempt} failed "
+                  f"({type(error).__name__}); the next one goes on from what arrived", file=sys.stderr)
+            time.sleep(max(0.0, min(BASIS_PAUSE_SECONDS, timeout - (time.monotonic() - started))))
+    candidate = gh_dir / ARCHIVE_NAME
+    if not candidate.is_file():
+        raise reuse.reuse.Miss(f"basis artifact {basis_artifact} (run {basis_run_id}) has no {ARCHIVE_NAME}")
+    actual = sha256_file(candidate)
+    if actual != expected_sha:
+        raise reuse.reuse.Miss(
+            f"basis artifact {basis_artifact} sha256 {actual} does not match expected {expected_sha}"
+        )
+    print(f"::notice title=nightly prebuild::fetched cold delta basis run {basis_run_id} from GitHub artifact")
+    return candidate
+
+
+def unpack_verified_handoff(archive: Path, manifest: dict, products: Path, *,
+                            workdir: Path | None = None,
+                            timeout: float = DOWNLOAD_WAIT_SECONDS,
+                            cache: BasisCache | None = None) -> None:
+    """Unpack a SHA-256-verified handoff (zstd-patch-v1 delta, zstd-full-v1, or legacy gzip) into products."""
+    import nightly_release_product_reuse as reuse
+
+    fmt = manifest.get("format") or ""
+    if fmt not in (HANDOFF_FORMAT_ZSTD_FULL, HANDOFF_FORMAT_ZSTD_PATCH):
+        reuse.unpack(archive, products)
+        return
+
+    import zstd_bundle_delta as delta_mod
+
+    if cache is None:
+        cache = BasisCache.from_env()
+    scratch_parent = (workdir if workdir is not None else archive.parent).resolve()
+    scratch_parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+
+    if fmt == HANDOFF_FORMAT_ZSTD_FULL:
+        expected_tar_sha = manifest.get("tar_sha256")
+        expected_tar_bytes = manifest.get("tar_bytes")
+        with tempfile.TemporaryDirectory(prefix="nightly-zstd-full-", dir=scratch_parent) as raw:
+            raw_tar = Path(raw) / "full.tar"
+            try:
+                res = delta_mod.decompress_tar_zst(
+                    archive,
+                    raw_tar,
+                    expected_sha256=expected_tar_sha,
+                    expected_bytes=expected_tar_bytes,
+                )
+            except (delta_mod.DeltaError, OSError) as error:
+                raise reuse.reuse.Miss(f"decompressing zstd full handoff failed: {error}") from error
+            reuse.unpack(raw_tar, products)
+            if cache is not None and HEX64_RE.fullmatch(res.output_sha256) and str(manifest.get("run_id", "")).isdigit():
+                cache.put(
+                    raw_tar,
+                    {
+                        "tar_sha256": res.output_sha256,
+                        "tar_bytes": res.output_bytes,
+                        "archive_sha256": str(manifest.get("sha256") or ""),
+                        "archive_bytes": int(manifest.get("bytes") or archive.stat().st_size),
+                        "run_id": str(manifest["run_id"]),
+                        "run_attempt": str(manifest.get("run_attempt") or "1"),
+                        "artifact": artifact_name(str(manifest["run_id"])),
+                        "source_sha": str(manifest.get("source_sha") or ""),
+                        "contract": NIGHTLY_PRODUCT_CONTRACT,
+                        "ref": str(manifest.get("ref") or ""),
+                        "repository": os.environ.get("GITHUB_REPOSITORY", "").strip(),
+                        "created_epoch": time.time(),
+                        "confirmed": True,
+                    },
+                    move=True,
+                )
+            print(f"::notice title=nightly prebuild::unpacked full zstd handoff "
+                  f"({archive.stat().st_size / 1e6:.2f} MB -> {res.output_bytes / 1e6:.2f} MB tar, "
+                  f"sha256 verified) in {time.monotonic() - started:.2f}s")
+        return
+
+    # HANDOFF_FORMAT_ZSTD_PATCH: reconstruct deterministic tar from basis + delta and verify exact SHA-256.
+    problems = _format_problems(manifest, reuse.MAX_EXPANDED_BYTES)
+    if problems:
+        raise reuse.reuse.Miss("invalid zstd delta manifest: " + "; ".join(problems))
+    target_sha = str(manifest["target_tar_sha256"]).lower()
+    target_bytes = int(manifest["target_tar_bytes"])
+    basis = manifest["basis"]
+    basis_sha = str(basis["tar_sha256"]).lower()
+    basis_bytes = int(basis["tar_bytes"])
+
+    with tempfile.TemporaryDirectory(prefix="nightly-zstd-patch-", dir=scratch_parent) as raw:
+        tmp = Path(raw)
+        reconstructed = tmp / "reconstructed.tar"
+        basis_source = "local-cache"
+        applied = None
+
+        cached = cache.get(basis_sha, basis_bytes) if cache is not None else None
+        if cached is not None:
+            basis_tar, _ = cached
+            try:
+                applied = delta_mod.apply_delta(
+                    basis_tar,
+                    archive,
+                    reconstructed,
+                    expected_sha256=target_sha,
+                    expected_bytes=target_bytes,
+                )
+            except (delta_mod.DeltaError, OSError) as error:
+                print(f"::warning title=nightly prebuild::delta apply failed against local basis {basis_sha[:12]} "
+                      f"({error}); evicting and retrying with freshly fetched basis", file=sys.stderr)
+                if cache is not None:
+                    cache.evict(basis_sha)
+                applied = None
+
+        if applied is None:
+            basis_source = "fetched"
+            fetch_dir = tmp / "basis-fetch"
+            fetch_dir.mkdir()
+            basis_archive = _fetch_basis_archive(basis, fetch_dir, timeout, scratch_parent / BASIS_KEPT)
+            basis_tar = tmp / "basis.tar"
+            try:
+                _extract_basis_tar(basis_archive, basis_tar, basis_sha, basis_bytes)
+                applied = delta_mod.apply_delta(
+                    basis_tar,
+                    archive,
+                    reconstructed,
+                    expected_sha256=target_sha,
+                    expected_bytes=target_bytes,
+                )
+            except (delta_mod.DeltaError, OSError) as error:
+                raise reuse.reuse.Miss(f"reconstructing zstd delta handoff failed: {error}") from error
+            if cache is not None:
+                cache.put(
+                    basis_tar,
+                    {
+                        "tar_sha256": basis_sha,
+                        "tar_bytes": basis_bytes,
+                        "archive_sha256": str(basis["archive_sha256"]).lower(),
+                        "archive_bytes": int(basis.get("archive_bytes") or basis_archive.stat().st_size),
+                        "run_id": str(basis["run_id"]),
+                        "run_attempt": str(basis.get("run_attempt") or "1"),
+                        "artifact": str(basis["artifact"]),
+                        "source_sha": str(basis.get("source_sha") or ""),
+                        "contract": str(basis.get("contract") or NIGHTLY_PRODUCT_CONTRACT),
+                        "ref": str(basis.get("ref") or ""),
+                        "repository": os.environ.get("GITHUB_REPOSITORY", "").strip(),
+                        "created_epoch": time.time(),
+                        "confirmed": True,
+                    },
+                    move=True,
+                )
+
+        reuse.unpack(reconstructed, products)
+        print(f"::notice title=nightly prebuild::applied zstd --patch-from delta "
+              f"({archive.stat().st_size / 1e6:.2f} MB -> {applied.output_bytes / 1e6:.2f} MB tar, "
+              f"exact sha256 {applied.output_sha256[:12]} verified, basis={basis_source}) "
+              f"in {time.monotonic() - started:.2f}s")
+
+
+# The artifact service gets this share of the download budget (never under SERVICE_MIN_SECONDS); REST gets the rest.
+# Runs 49810287745, 49816207490 and 49824104010 (2026-12-16 13:40Z-15:00Z): the service download stalled at 0 bytes,
+# was given the whole 600 s, and left REST none, so the signer failed with a good app in the artifacts and the feed
+# went 274 min without a publish (24 h p95 lag 115 min against a 90 min SLO). A stalled service now costs a third.
+SERVICE_SHARE = 1 / 3
+SERVICE_MIN_SECONDS = 120.0
+
+
+def service_share(left: float) -> float:
+    """The part of LEFT seconds the artifact service download may spend before REST takes over."""
+    return min(left, max(SERVICE_MIN_SECONDS, left * SERVICE_SHARE))
+
+
 def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | None = None,
                   direct: Path | None = None) -> None:
     import nightly_release_product_reuse as reuse
@@ -1027,7 +2136,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
         try:
             expected_source = expected_source or source_sha()
             manifest = check_handoff(direct, run_id, expected_source, os.environ.get("PREBUILT_APP_SHA256", "").strip())
-            reuse.unpack(direct / ARCHIVE_NAME, STAGING)
+            unpack_verified_handoff(direct / ARCHIVE_NAME, manifest, STAGING, workdir=workdir, timeout=timeout)
             retain_admitted_archive(direct, run_id, manifest, "peer")
             shutil.rmtree(direct, ignore_errors=True)
             print(f"::notice title=nightly prebuild::using the direct handoff for source {manifest['source_sha']}")
@@ -1071,7 +2180,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                     shutil.rmtree(download, ignore_errors=True)
                     Path(download).mkdir()
             if not r2_ready:
-                if not service_download(run_id, Path(download), remaining("artifact service download")):
+                if not service_download(run_id, Path(download), service_share(remaining("artifact service download"))):
                     if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
                         shutil.rmtree(download, ignore_errors=True)
                         Path(download).mkdir()
@@ -1096,7 +2205,8 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
               f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")
-        reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
+        unpack_verified_handoff(Path(download) / ARCHIVE_NAME, manifest, STAGING,
+                                workdir=workdir, timeout=remaining("basis fetch"))
         retain_admitted_archive(Path(download), run_id, manifest, "r2" if r2_ready else "github")
 
 
@@ -1136,6 +2246,25 @@ def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
         time.sleep(max(0.0, min(POLL_SECONDS, end - time.monotonic())))
 
 
+def take_direct(run_id: str, workdir: Path, direct: Path, r2: R2Handoff | None = None) -> tuple[str, str]:
+    """Take the LAN copy, each try capped at half the download budget. A try that stalls (a cold delta basis, a
+    reset connection) or fails outright is replaced by download_until_verified (a fresh LAN lookup, then R2, then
+    GitHub, each bounded, with its own whole budget) instead of going straight to a compile that a sign-only signer
+    refuses. Run 49839665616 (2026-12-16): the LAN hit, then 600 s of one basis download, then no app."""
+    import nightly_release_product_reuse as reuse
+
+    try:
+        stage_archive(run_id, workdir, download_bound(None) / 2, r2=r2, direct=direct)
+        return "ready", ""
+    except reuse.reuse.Miss as miss:
+        return "compile", str(miss)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as error:
+        print(f"::warning title=nightly prebuild::direct LAN take failed ({type(error).__name__}); "
+              "taking the app again, bounded", file=sys.stderr, flush=True)
+    shutil.rmtree(STAGING, ignore_errors=True)
+    return download_until_verified(run_id, workdir, None, DOWNLOAD_WAIT_SECONDS, r2=r2)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
     parser.add_argument("command", choices=("gate", "pack", "publish", "take", "install"))
@@ -1163,15 +2292,22 @@ def main(argv: list[str] | None = None) -> int:
             # The staged app is already complete and verified, so copy it across the volume boundary.
             shutil.copytree(STAGING, PRODUCTS, symlinks=True)
             shutil.rmtree(STAGING)
+        install_helper()
+        install_licenses()
         return 0
     import nightly_release_product_reuse as reuse
 
     if args.command == "pack":
-        outputs = reuse.pack(PRODUCTS, Path(args.out))
-        if not outputs["archive"]:
-            print(f"::error title=nightly prebuild::{outputs['reason']}")
+        try:
+            with pack_helper() as digest, pack_licenses() as licenses_sha:
+                manifest = pack_handoff(PRODUCTS, Path(args.out))
+            if digest:
+                emit("helper_sha256", digest)
+            if licenses_sha:
+                emit("licenses_sha256", licenses_sha)
+        except (OSError, RuntimeError) as error:
+            print(f"::error title=nightly prebuild::{error}")
             return 1
-        manifest = write_manifest(Path(args.out))
         emit("sha256", manifest["sha256"])
         emit("source_sha", manifest["source_sha"])
         emit("contract", NIGHTLY_PRODUCT_CONTRACT)
@@ -1214,37 +2350,35 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("::warning title=nightly prebuild::no runtime token (start take from an actions/github-script step): "
               "the hand-off is read over REST, on the repository's shared hour", file=sys.stderr)
+    # What a cut basis download got, about 650 MB, serves the next try of this take and nothing after it. Dropped before
+    # too: a killed run's `finally` never ran.
+    kept = Path(args.workdir) / BASIS_KEPT
+    shutil.rmtree(kept, ignore_errors=True)
     # The producer seeds the same archive on its Mac before the GitHub upload completes. A LAN hit is authoritative
     # after the manifest check and skips the GitHub API wait entirely. A LAN miss keeps the bounded API wait and the
     # artifact download as the fallback.
     direct = stage_direct_archive(Path(args.workdir), run_id)
     signer_only = None
-    if direct is not None:
-        verdict, why = "ready", ""
-        size = None
-        try:
-            stage_archive(run_id, Path(args.workdir), download_bound(size), r2=r2, direct=direct)
-        except subprocess.TimeoutExpired as error:
-            verdict, why = "compile", f"downloading the archive timed out after {download_bound(size):.0f}s ({got(error, size)})"
-        except subprocess.CalledProcessError as error:
-            verdict, why = "compile", f"downloading the archive exited {error.returncode} ({got(error, size)})"
-        except (OSError, reuse.reuse.Miss) as miss:
-            verdict, why = "compile", str(miss)
-    else:
-        verdict, why = take_wait(fetch, repo, run_id, r2=r2)
-    if direct is None and verdict == "ready":
-        signer_only = sign_only(fetch, repo, run_id)
-        size = archive_size(own, api_fetch, repo, run_id, r2=r2)
-        print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
-              f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
-        if signer_only:
-            verdict, why = download_until_verified(run_id, Path(args.workdir), size, r2=r2)
-    if direct is None and verdict == "ready" and not signer_only:
-        # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
-        # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
-        # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
-        # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
-        verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS, r2=r2)
+    try:
+        if direct is not None:
+            verdict, why = take_direct(run_id, Path(args.workdir), direct, r2)
+        else:
+            verdict, why = take_wait(fetch, repo, run_id, r2=r2)
+        if direct is None and verdict == "ready":
+            signer_only = sign_only(fetch, repo, run_id)
+            size = archive_size(own, api_fetch, repo, run_id, r2=r2)
+            print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
+                  f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
+            if signer_only:
+                verdict, why = download_until_verified(run_id, Path(args.workdir), size, r2=r2)
+        if direct is None and verdict == "ready" and not signer_only:
+            # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
+            # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
+            # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
+            # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
+            verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS, r2=r2)
+    finally:
+        shutil.rmtree(kept, ignore_errors=True)
     if verdict == "ready":
         print("::notice title=nightly prebuild::using the app compiled while the previous run signed")
         emit("hit", "true")
