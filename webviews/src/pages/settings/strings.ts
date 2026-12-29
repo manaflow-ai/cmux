@@ -3,7 +3,6 @@
 // bundle): build-pages-web.sh splits it into locales/<locale>.js, and the page's <head> loads
 // English plus the active locale before the app runs (window.__cmuxStrings). Tests and the dev
 // server install the full table with installCatalog().
-import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { LocalizedText } from "./schema";
 import { appLanguages } from "../shared/appLanguage";
 import { resolveLanguage } from "../shared/i18n";
@@ -58,40 +57,13 @@ export function appLocale(): string {
  * Returns the unsubscribe function.
  */
 export function subscribeLocale(listener: () => void): () => void {
-  const doc = globalThis.document;
-  const view = doc?.defaultView ?? globalThis.window;
-  if (!view) return () => {};
-  let seenLocale = currentLocale;
+  const view = globalThis.document?.defaultView ?? globalThis.window;
   const follow = () => {
     setLocale(appLocale());
-    seenLocale = currentLocale;
     listener();
   };
-  let attached = false;
-  const attach = () => {
-    if (attached) return;
-    view.addEventListener("languagechange", follow);
-    attached = true;
-  };
-  const detach = () => {
-    if (!attached) return;
-    view.removeEventListener("languagechange", follow);
-    attached = false;
-  };
-  if (!isPageHidden(doc)) attach();
-  const stopVisibility = onPageVisibilityChange((hidden) => {
-    if (hidden) {
-      seenLocale = currentLocale;
-      detach();
-    } else {
-      attach();
-      if (appLocale() !== seenLocale) follow();
-    }
-  }, doc);
-  return () => {
-    stopVisibility();
-    detach();
-  };
+  view?.addEventListener("languagechange", follow);
+  return () => view?.removeEventListener("languagechange", follow);
 }
 
 export function locale(): string {

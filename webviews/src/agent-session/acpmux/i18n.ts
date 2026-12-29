@@ -23,7 +23,6 @@ import { appLanguages } from "../../pages/shared/appLanguage";
 import { resolveLanguage, setDocumentLanguage } from "../../pages/shared/i18n";
 import { englishScriptSources, LANGUAGE_CODE, loadScript, localeScriptSource } from "../../pages/shared/localeScripts";
 import { intl } from "../../ui/intl";
-import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 type Catalog = typeof import("./generated/strings.json");
 /** A plural string's text per CLDR category is `key#<category>` in the table (gen-strings.mjs). */
@@ -67,41 +66,13 @@ const listeners = new Set<() => void>();
 // own. Each use compares one reference; when the global window is a different one, the listener
 // moves to it, so the old window keeps none.
 let followed: typeof globalThis.window | undefined;
-let followedAttached = false;
-let stopFollowedVisibility: (() => void) | undefined;
 const followLanguageChange = () => setPaneLanguage(paneLanguage());
-
-function attachFollowed(): void {
-  if (followedAttached || !followed) return;
-  followed.addEventListener("languagechange", followLanguageChange);
-  followedAttached = true;
-}
-
-function detachFollowed(): void {
-  if (!followedAttached || !followed) return;
-  followed.removeEventListener("languagechange", followLanguageChange);
-  followedAttached = false;
-}
-
 function followWindow(): void {
   const view = globalThis.window as typeof globalThis.window | undefined;
   if (view === followed) return;
-  stopFollowedVisibility?.();
-  stopFollowedVisibility = undefined;
-  detachFollowed();
+  followed?.removeEventListener("languagechange", followLanguageChange);
   followed = view;
-  if (!followed) return;
-  const doc = followed.document;
-  if (!isPageHidden(doc)) attachFollowed();
-  stopFollowedVisibility = onPageVisibilityChange((hidden) => {
-    if (hidden) {
-      detachFollowed();
-    } else {
-      attachFollowed();
-      const next = paneLanguage();
-      if (next !== active) setPaneLanguage(next);
-    }
-  }, doc);
+  followed?.addEventListener("languagechange", followLanguageChange);
 }
 followWindow();
 

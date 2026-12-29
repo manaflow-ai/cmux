@@ -306,71 +306,27 @@ describe("Wave 5D parked-tab hibernation & hot-path allocation cuts", () => {
     }
   }, 15_000);
 
-  test("settings/strings and acpmux/i18n hibernate languagechange while hidden and sync on reveal", async () => {
+  test("settings/strings and acpmux/i18n fast-path plain strings and positional placeholders", async () => {
     const env = setupDom();
     try {
-      const [settingsStrings, acpmuxI18n] = await importWithDom(() =>
+      const [settingsStrings, paneI18n] = await importWithDom(() =>
         Promise.all([import("../src/pages/settings/strings"), import("../src/agent-session/acpmux/i18n")]),
       );
-
-      let navLangs = ["en"];
-      Object.defineProperty(env.win.navigator, "languages", {
-        configurable: true,
-        get: () => navLangs,
-      });
-
       settingsStrings.installCatalog({
-        en: { greet: "Hello %1$@ %2$@" },
-        de: { greet: "Hallo %2$@ %1$@" },
+        en: { plain: "Hello", fmt: "Swap %2$@ before %1$@", seq: "A %@ B %@" },
       });
       settingsStrings.setLocale("en");
-      expect(settingsStrings.t("greet", "A", "B")).toBe("Hello A B");
+      expect(settingsStrings.t("plain")).toBe("Hello");
+      expect(settingsStrings.t("fmt", "first", "second")).toBe("Swap second before first");
+      expect(settingsStrings.t("seq", 1, 2)).toBe("A 1 B 2");
 
-      let settingsCalls = 0;
-      const stopSettings = settingsStrings.subscribeLocale(() => {
-        settingsCalls += 1;
-      });
-      let settingsCalls2 = 0;
-      const stopSettings2 = settingsStrings.subscribeLocale(() => {
-        settingsCalls2 += 1;
-      });
-
-      (globalThis as Record<string, unknown>).__cmuxPaneStrings = {
-        en: { "rail.context": "Context", "context.percent": "{percent}% used" },
-        de: { "rail.context": "Kontext", "context.percent": "{percent}% genutzt" },
+      (globalThis as { __cmuxPaneStrings?: Record<string, Record<string, string>> }).__cmuxPaneStrings = {
+        en: { plain: "Ready", greet: "Hi {name}" },
       };
-      acpmuxI18n.setPaneLanguage("en");
-      let paneCalls = 0;
-      const stopPane = acpmuxI18n.subscribeLanguage(() => {
-        paneCalls += 1;
-      });
-
-      setHidden(env.doc, true);
-      await new Promise<void>((r) => queueMicrotask(r));
-
-      navLangs = ["de"];
-      env.win.dispatchEvent(new env.win.Event("languagechange"));
-      expect(settingsCalls).toBe(0);
-      expect(settingsCalls2).toBe(0);
-      expect(paneCalls).toBe(0);
-      expect(settingsStrings.locale()).toBe("en");
-      expect(acpmuxI18n.currentLanguage()).toBe("en");
-
-      setHidden(env.doc, false);
-      await new Promise<void>((r) => queueMicrotask(r));
-      expect(settingsCalls).toBe(1);
-      expect(settingsCalls2).toBe(1);
-      expect(paneCalls).toBe(1);
-      expect(settingsStrings.locale()).toBe("de");
-      expect(settingsStrings.t("greet", "A", "B")).toBe("Hallo B A");
-      expect(acpmuxI18n.currentLanguage()).toBe("de");
-      expect(acpmuxI18n.translate("rail.context")).toBe("Kontext");
-      expect(acpmuxI18n.translate("context.percent", { percent: 42 })).toBe("42% genutzt");
-
-      stopSettings();
-      stopSettings2();
-      stopPane();
+      expect(paneI18n.translate("plain" as never)).toBe("Ready");
+      expect(paneI18n.translate("greet" as never, { name: "Leo" })).toBe("Hi Leo");
     } finally {
+      delete (globalThis as { __cmuxPaneStrings?: Record<string, Record<string, string>> }).__cmuxPaneStrings;
       await teardownDom(env.saved, { window: env.dom.window });
     }
   }, 15_000);
