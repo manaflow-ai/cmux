@@ -78,8 +78,8 @@ public final class BrowserFitFrameView: NSView {
         self.presented = presented
         tabID = emulation?.tabID
         value = emulation?.fit?.value ?? ""
-        label.stringValue = text
-        note.isHidden = !Self.explains
+        if label.stringValue != text { label.stringValue = text }
+        if note.isHidden != !Self.explains { note.isHidden = !Self.explains }
         if Self.explains, !recordedExplained {
             recordedExplained = true
             if !UserDefaults.standard.bool(forKey: Self.explainedKey) {
@@ -200,22 +200,25 @@ public final class BrowserFitFrameView: NSView {
         let labelWidth = max(0, min(sizes.label.width, strip.width - controls - spacing))
         var noteWidth = !Self.explains ? 0 : min(sizes.note.width, strip.width - controls - labelWidth - 2 * spacing)
         if noteWidth < 60 { noteWidth = 0 }
-        let pieces: [(NSView, CGFloat, CGFloat)] = [
-            (label, labelWidth, sizes.label.height),
-            (note, noteWidth, sizes.note.height),
-            (choose, sizes.choose.width, sizes.choose.height),
-            (off, sizes.off.width, sizes.off.height),
-        ]
         var total = -spacing
-        for (_, width, _) in pieces where width > 0 { total += width + spacing }
+        if labelWidth > 0 { total += labelWidth + spacing }
+        if noteWidth > 0 { total += noteWidth + spacing }
+        if sizes.choose.width > 0 { total += sizes.choose.width + spacing }
+        if sizes.off.width > 0 { total += sizes.off.width + spacing }
         let center = presented.width > 0 ? presented.midX : strip.midX
         var x = min(max(strip.minX, center - total / 2), max(strip.minX, strip.maxX - total))
-        for (view, width, height) in pieces {
-            view.isHidden = width <= 0 || (view === note && !Self.explains)
-            guard width > 0 else { continue }
-            view.frame = CGRect(x: x.rounded(), y: (strip.midY - height / 2).rounded(), width: width, height: height)
+        func placePiece(_ view: NSView, width: CGFloat, height: CGFloat, forceHide: Bool = false) {
+            let hide = width <= 0 || forceHide
+            if view.isHidden != hide { view.isHidden = hide }
+            guard width > 0 else { return }
+            let rect = CGRect(x: x.rounded(), y: (strip.midY - height / 2).rounded(), width: width, height: height)
+            if view.frame != rect { view.frame = rect }
             x += width + spacing
         }
+        placePiece(label, width: labelWidth, height: sizes.label.height)
+        placePiece(note, width: noteWidth, height: sizes.note.height, forceHide: !Self.explains)
+        placePiece(choose, width: sizes.choose.width, height: sizes.choose.height)
+        placePiece(off, width: sizes.off.width, height: sizes.off.height)
     }
 
     // MARK: Commands

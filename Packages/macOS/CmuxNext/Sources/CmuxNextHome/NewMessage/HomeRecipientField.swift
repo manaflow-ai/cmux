@@ -292,15 +292,30 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         superview?.needsLayout = true
     }
 
+    private struct ArrangeKey: Equatable {
+        let width: CGFloat
+        let labelWidth: CGFloat
+        let chipWidths: [CGFloat]
+        let textHeight: CGFloat
+    }
+    private var cachedArrange: (key: ArrangeKey, result: (chips: [NSRect], text: NSRect, height: CGFloat))?
+    private(set) var arrangeRuleEvalCount = 0
+
     /// The frames of the chips and the text field for `width`, and the height they need: the app
     /// measures the label, chips and text; Rust's `compose.field.arrange` places them.
     func arrange(width: CGFloat) -> (chips: [NSRect], text: NSRect, height: CGFloat) {
-        let request = ArrangeRequest(width: Double(width), labelWidth: Double(toLabel.intrinsicContentSize.width),
-                                     chipWidths: chips.map { Double($0.preferredWidth) },
-                                     textHeight: Double(text.intrinsicContentSize.height))
+        let labelW = toLabel.intrinsicContentSize.width, textH = text.intrinsicContentSize.height
+        let chipWidths = chips.map(\.preferredWidth)
+        let key = ArrangeKey(width: width, labelWidth: labelW, chipWidths: chipWidths, textHeight: textH)
+        if let cached = cachedArrange, cached.key == key { return cached.result }
+        arrangeRuleEvalCount += 1
+        let request = ArrangeRequest(width: Double(width), labelWidth: Double(labelW),
+                                     chipWidths: chipWidths.map(Double.init), textHeight: Double(textH))
         let empty = Arranged(chips: [], text: Arranged.Rect(x: 0, y: 0, width: 0, height: 0), height: Double(Self.lineHeight))
         let out: Arranged = HomeComposeRules().call("field.arrange", request, fallback: empty)
-        return (out.chips.map(\.frame), out.text.frame, CGFloat(out.height))
+        let result = (out.chips.map(\.frame), out.text.frame, CGFloat(out.height))
+        cachedArrange = (key, result)
+        return result
     }
 
     /// `compose.field.arrange`'s request (cmux-home-rules `compose::layout::ArrangeRequest`).
@@ -329,18 +344,20 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
     /// The height the field needs at `width` (it grows a line per wrapped row of tokens).
     public func height(forWidth width: CGFloat) -> CGFloat { arrange(width: width).height }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     public override func layout() {
         super.layout()
         let placed = arrange(width: bounds.width)
         let line = Self.lineHeight
         let labelSize = toLabel.intrinsicContentSize
         // The text box starts at the inset; the frame adds the label's padding around it.
-        toLabel.frame = toLabel.frame(forAlignmentRect: NSRect(x: Self.inset, y: 5 + (line - labelSize.height) / 2,
-                                                               width: ceil(labelSize.width), height: labelSize.height))
-        for (chip, frame) in zip(chips, placed.chips) { chip.frame = frame.offsetBy(dx: 0, dy: 5) }
-        text.frame = placed.text.offsetBy(dx: 0, dy: 5)
-        addButton.frame = NSRect(x: bounds.width - Self.inset - 22, y: 5 + (line - 22) / 2, width: 22, height: 22)
-        separator.frame = NSRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
+        place(toLabel, toLabel.frame(forAlignmentRect: NSRect(x: Self.inset, y: 5 + (line - labelSize.height) / 2,
+                                                              width: ceil(labelSize.width), height: labelSize.height)))
+        for (chip, frame) in zip(chips, placed.chips) { place(chip, frame.offsetBy(dx: 0, dy: 5)) }
+        place(text, placed.text.offsetBy(dx: 0, dy: 5))
+        place(addButton, NSRect(x: bounds.width - Self.inset - 22, y: 5 + (line - 22) / 2, width: 22, height: 22))
+        place(separator, NSRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5))
     }
 
     func applyColors() {
