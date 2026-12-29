@@ -363,7 +363,7 @@ fn ended_by(client: u64, name: &str, error: Option<&str>, kind: &str, at_ms: u64
     let now = Instant::now();
     let line = r#"{"id":1,"cmd":"request","surface":3}"#;
     Entry::Request(Box::new(Data {
-        connection: Arc::new(AtomicBool::new(true)),
+        connection: Some(Arc::new(AtomicBool::new(true))),
         client,
         client_name: None,
         client_kind: Label::token(kind),
