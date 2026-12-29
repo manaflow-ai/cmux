@@ -58,11 +58,14 @@ export function playTrayExit(card: HTMLElement): void {
   if (rect.height <= 0 || box.height <= 0) return;
   settleTrayExit(host);
   const ghost = card.cloneNode(true) as HTMLElement;
-  for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("[id], [tabindex], [aria-controls]")]) {
+  const stripAttrs = (node: HTMLElement) => {
     node.removeAttribute("id");
     node.removeAttribute("tabindex");
     node.removeAttribute("aria-controls");
-  }
+  };
+  stripAttrs(ghost);
+  const flagged = ghost.querySelectorAll<HTMLElement>("[id], [tabindex], [aria-controls]");
+  for (let i = 0; i < flagged.length; i += 1) stripAttrs(flagged[i]!);
   // A card still entering leaves from where it is drawn, not from its end: the copy takes its drawn
   // opacity and transform, over its laid-out box (its offsets, which no transform moves), so the
   // transform is applied once.
@@ -124,15 +127,20 @@ export function playTrayExit(card: HTMLElement): void {
   card.after(ghost);
   // A clone keeps no scroll offsets: the copy's scrolled parts (the list, a command's output) are put
   // back where the card had them, before the frame paints. Only the scrolled ones, a handful.
-  const scrolled = [card, ...card.querySelectorAll<HTMLElement>("*")];
-  const copied = [ghost, ...ghost.querySelectorAll<HTMLElement>("*")];
-  scrolled.forEach((node, index) => {
-    if (node.scrollTop === 0 && node.scrollLeft === 0) return;
-    const copy = copied[index];
-    if (!copy) return;
+  if (card.scrollTop !== 0 || card.scrollLeft !== 0) {
+    ghost.scrollTop = card.scrollTop;
+    ghost.scrollLeft = card.scrollLeft;
+  }
+  const cardNodes = card.querySelectorAll<HTMLElement>("*");
+  const ghostNodes = ghost.querySelectorAll<HTMLElement>("*");
+  for (let i = 0; i < cardNodes.length; i += 1) {
+    const node = cardNodes[i]!;
+    if (node.scrollTop === 0 && node.scrollLeft === 0) continue;
+    const copy = ghostNodes[i];
+    if (!copy) continue;
     copy.scrollTop = node.scrollTop;
     copy.scrollLeft = node.scrollLeft;
-  });
+  }
   // A tray that only moved within this host (another placement mounts it in the same commit) did not
   // leave: its copy goes before the frame paints. Only this host counts: another chat's tray, shown
   // or hidden, never cancels this exit.
@@ -144,8 +152,11 @@ export function playTrayExit(card: HTMLElement): void {
     ghost.remove();
     return;
   }
+  let cancelFirstFrames: (() => void) | undefined;
   const done = () => {
     clearTimeout(timer);
+    cancelFirstFrames?.();
+    cancelFirstFrames = undefined;
     ghost.removeEventListener("animationend", ended);
     ghost.removeEventListener("animationcancel", ended);
     ghost.remove();
@@ -159,7 +170,7 @@ export function playTrayExit(card: HTMLElement): void {
   let timer = setTimeout(done, ms + 50);
   leaving.set(ghost, { host, done });
   // A restart on the first frames (below) moves the end: the fallback moves with it.
-  startOnFirstFrames(ghost, view, ms, () => {
+  cancelFirstFrames = startOnFirstFrames(ghost, view, ms, () => {
     clearTimeout(timer);
     timer = setTimeout(done, ms + 50);
   });
@@ -184,8 +195,8 @@ function startOnFirstFrames(
   view: Window | null | undefined,
   ms: number,
   restarted: () => void,
-): void {
-  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function") return;
+): (() => void) | undefined {
+  if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function") return undefined;
   /// Holds the copy's clock to `to` ms where it has run past that.
   const hold = (to: number) => {
     let moved = false;
@@ -211,7 +222,9 @@ function startOnFirstFrames(
   /// The clock of the last frame the page painted (0 before the first: the copy at its full height).
   let painted = 0;
   let restarts = 0;
+  let frameId: number | undefined;
   const step = (now: number) => {
+    frameId = undefined;
     if (!leaving.has(ghost)) return;
     if (last === undefined) hold(painted + FRAME_MS);
     else if (now - last >= FOLD_DROP_MS) {
@@ -220,9 +233,15 @@ function startOnFirstFrames(
     }
     last = now;
     painted = played();
-    if (restarts < RESTARTS && painted < ms / 2) view.requestAnimationFrame(step);
+    if (restarts < RESTARTS && painted < ms / 2) frameId = view.requestAnimationFrame(step);
   };
-  view.requestAnimationFrame(step);
+  frameId = view.requestAnimationFrame(step);
+  return () => {
+    if (frameId !== undefined) {
+      view.cancelAnimationFrame?.(frameId);
+      frameId = undefined;
+    }
+  };
 }
 
 /// The most restarts after the first frame (`startOnFirstFrames`).
@@ -317,7 +336,8 @@ export function useTrayMotion(
 
 /// Whether two texts differ only in their numbers ("9 subagents · 13 commands", "10 subagents · 14
 /// commands"): the tray header's counts ticking over.
+const DIGITS_RE = /\d+/g;
+
 export function sameWords(a: string, b: string): boolean {
-  const words = (text: string) => text.replace(/\d+/g, "#");
-  return words(a) === words(b);
+  return a.replace(DIGITS_RE, "#") === b.replace(DIGITS_RE, "#");
 }
