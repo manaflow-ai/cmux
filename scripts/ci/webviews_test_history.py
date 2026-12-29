@@ -108,6 +108,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -204,16 +205,29 @@ def inputs(root: str | Path = ".") -> str:
     import web_subareas  # noqa: PLC0415
     paths = sorted({p.rstrip("/") for p in (*web_subareas.REACT_PREFIXES, *web_subareas.REACT_EXACT,
                                             *web_subareas.ALL_SUBAREA_INPUTS, *EXTRA_INPUTS)})
-    listed = subprocess.run(["git", "-C", str(root), "ls-tree", "HEAD", "--", *paths],
-                            check=True, capture_output=True, text=True).stdout
-    routed = subprocess.run([sys.executable, str(here.parent / "cmux-next/web-bundle-key.py"), str(root), "--routed"],
-                            check=True, capture_output=True, text=True).stdout.split()
-    listed += subprocess.run(["git", "-C", str(root), "ls-files", "-s", "--", *routed],
-                             check=True, capture_output=True, text=True).stdout
-    named = runtime_reads(root)
-    if named:
-        listed += subprocess.run(["git", "-C", str(root), "ls-tree", "HEAD", "--", *named],
-                                 check=True, capture_output=True, text=True).stdout
+
+    def _base_listed() -> str:
+        return subprocess.run(["git", "-C", str(root), "ls-tree", "HEAD", "--", *paths],
+                              check=True, capture_output=True, text=True).stdout
+
+    def _routed_listed() -> str:
+        routed = subprocess.run([sys.executable, str(here.parent / "cmux-next/web-bundle-key.py"), str(root), "--routed"],
+                                check=True, capture_output=True, text=True).stdout.split()
+        return subprocess.run(["git", "-C", str(root), "ls-files", "-s", "--", *routed],
+                              check=True, capture_output=True, text=True).stdout
+
+    def _named_listed() -> str:
+        named = runtime_reads(root)
+        if not named:
+            return ""
+        return subprocess.run(["git", "-C", str(root), "ls-tree", "HEAD", "--", *named],
+                              check=True, capture_output=True, text=True).stdout
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_base = pool.submit(_base_listed)
+        f_routed = pool.submit(_routed_listed)
+        f_named = pool.submit(_named_listed)
+        listed = f_base.result() + f_routed.result() + f_named.result()
     if "webviews" not in listed:
         raise SystemExit(f"webview test history: no webview inputs listed under {root}")
     return hashlib.sha256(listed.encode()).hexdigest()[:20]
@@ -867,27 +881,38 @@ def fetch_shared(repo: str, name: str, key: str, run_id: int, token: str | None,
         items = shared_items(json.loads(body), name, run_id)
     except (OSError, ValueError) as error:
         return [], f"listing {name} failed: {error}"
-    runs, notes = [], []
-    for item in items:
+    def _download_one(item: dict) -> tuple[list[dict], str | None]:
         try:
             status, headers, body = get(str(item.get("archive_download_url") or ""), token)
             if status in (301, 302, 303, 307, 308):
                 location = headers.get("Location") or headers.get("location") or ""
                 status, _, body = get(location, None) if location.startswith("https://") else (status, {}, b"")
             if status != 200 or len(body) > MAX_BYTES:
-                notes.append(f"{item.get('id')} answered {status}")
-                continue
+                return [], f"{item.get('id')} answered {status}"
             with zipfile.ZipFile(io.BytesIO(body)) as archive:
                 data = json.loads(archive.read(ARTIFACT_FILE))
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
-            notes.append(f"{item.get('id')} unread: {error}")
-            continue
+            return [], f"{item.get('id')} unread: {error}"
         got = data.get("runs") if isinstance(data, dict) else None
-        for run in got if isinstance(got, list) else []:
+        found_runs = [
+            run for run in (got if isinstance(got, list) else [])
             if (isinstance(run, dict) and run.get("inputs") == key and isinstance(run.get("sha"), str)
-                    and isinstance(run.get("time"), (int, float)) and isinstance(run.get("files"), list)
-                    and isinstance(run.get("red"), list)):
-                runs.append(run)
+                and isinstance(run.get("time"), (int, float)) and isinstance(run.get("files"), list)
+                and isinstance(run.get("red"), list))
+        ]
+        return found_runs, None
+
+    if len(items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(SHARED_KEEP, len(items))) as pool:
+            fetched = list(pool.map(_download_one, items))
+    else:
+        fetched = [_download_one(item) for item in items]
+
+    runs, notes = [], []
+    for item_runs, note in fetched:
+        runs.extend(item_runs)
+        if note is not None:
+            notes.append(note)
     said = f"{len(runs)} shared base replays from {len(items)} {name} artifacts"
     return runs, said + (f" ({'; '.join(notes)})" if notes else "")
 
@@ -1009,6 +1034,7 @@ def main(argv: list[str]) -> int:
     br = sub.add_parser("base-red-files")
     br.add_argument("base_reds")
     br.add_argument("--names", required=True)
+    br.add_argument("--flaky", help="optional newline-separated base-flaky test/file names that also skip head retries")
     ef = sub.add_parser("early-files")
     ef.add_argument("base_reds")
     ef.add_argument("--shard", type=int, required=True)
@@ -1143,14 +1169,23 @@ def main(argv: list[str]) -> int:
         print(f"webview test history: {len(reds)} names red on the base's push {run['sha'][:12]} (inputs {run['inputs']})")
         return 0
     if args.command == "base-red-files":
-        try:
-            data = json.loads(Path(args.base_reds).read_text(encoding="utf-8"))
-            reds = data["red"] if isinstance(data, dict) and isinstance(data.get("inputs"), str) and data["inputs"] else None
-        except (OSError, ValueError, KeyError):
-            reds = None
-        if not isinstance(reds, list):
+        skip: set[str] = set()
+        if args.base_reds:
+            try:
+                data = json.loads(Path(args.base_reds).read_text(encoding="utf-8"))
+                reds = data["red"] if isinstance(data, dict) and isinstance(data.get("inputs"), str) and data["inputs"] else None
+            except (OSError, ValueError, KeyError):
+                reds = None
+            if isinstance(reds, list):
+                skip.update(str(name) for name in reds)
+        if args.flaky:
+            try:
+                skip.update(line.strip() for line in Path(args.flaky).read_text(encoding="utf-8").splitlines() if line.strip())
+            except OSError:
+                pass
+        if not skip:
             return 0
-        for file in base_red_files({str(name) for name in reds}, results([args.names])):
+        for file in base_red_files(skip, results([args.names])):
             print(file)
         return 0
     if args.command == "early-files":

@@ -54,7 +54,7 @@ final class MetalFramePresenter: RemoteFramePresenter {
     }
 
     func setBackingScale(_ scale: CGFloat) {
-        metalLayer.contentsScale = scale
+        if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
     }
 
     private nonisolated func drainOnRenderQueue() {
