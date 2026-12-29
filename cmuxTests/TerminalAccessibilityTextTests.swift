@@ -137,11 +137,28 @@ struct TerminalAccessibilityTextTests {
         #expect(text.vendedValues == ["read 1", "read 2", "read 3"])
     }
 
-    private func pasteKey(sourcePID: Int64, flags: CGEventFlags = .maskCommand) throws -> NSEvent {
-        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
+    private func pasteKey(
+        sourcePID: Int64,
+        flags: CGEventFlags = .maskCommand,
+        keyCode: CGKeyCode = 9
+    ) throws -> NSEvent {
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         key.flags = flags
         key.setIntegerValueField(.eventSourceUnixProcessID, value: sourcePID)
         return try #require(NSEvent(cgEvent: key))
+    }
+
+    @Test("The paste fixture posts V from the ABC and Dvorak key positions", arguments: [9, 47] as [CGKeyCode])
+    func pasteKeyLayout(keyCode: CGKeyCode) throws {
+        let event = try pasteKey(sourcePID: 1, keyCode: keyCode)
+        try #require(event.charactersIgnoringModifiers == "v")
+        let text = model(vending: [screen])
+        text.beginInsertion("words")
+        text.insertion?.accept("words")
+        text.scheduleValueChanged(for: NSView())
+        text.invalidate()
+        _ = text.value(now: testNow) { screen }
+        #expect(text.takePasteRetry(for: event)?.committedText == "words")
     }
 
     @Test("A rendered echo preserves the retry until the client reads the change", arguments: [false, true])
