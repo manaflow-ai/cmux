@@ -101,25 +101,32 @@ if [[ "${CARGO_BUILD_BUILD_DIR+x}" == x && "${CARGO_BUILD_BUILD_DIR-}" != "$targ
   exit 0
 fi
 
-environment="$( {
-  cat "$repo/cmux-tui/rust-toolchain.toml"
-  uname -m
-  grep -E '^(ID|VERSION_ID)=' /etc/os-release 2>/dev/null || true
-  cc --version 2>/dev/null | head -n 1 || true
-  clang --version 2>/dev/null | head -n 1 || true
-  git -C "$repo" rev-parse HEAD:ghostty-next 2>/dev/null || echo no-ghostty-next
-  sha256sum < "$repo/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true
-  echo "$repo"
-} | sha256sum | cut -c1-16)"
 # Two workflows save here, and their builds share nothing: cmux-tui-artifacts.yml's daemon job builds with the fast-test
 # profile (target/fast-test), the base run's steps with the default one (target/debug). Under one key whoever came first
 # in the hour kept the other's build out, and a restore took the newest of either: legs logged "hit" and still compiled
 # about 775 crates (2026-12-24 to 12-26). So the daemon job has its own key; every other caller keeps the old one.
 flavor=""
 if [[ "${GITHUB_JOB:-}" == cmux-next-daemon-tests ]]; then flavor="fast-test-"; fi
-prefix="cmux-next-daemon-tests-cargo-${flavor}v1-$environment-"
-window="$(date -u +%Y%m%d)h$(date -u +%H)"
-key="$prefix$window"
+environment="" prefix="" window="" key="" last_target_gib=""
+
+# Compute the environment hash and R2 key lazily so `floor` and warm `restore` hits skip the
+# toolchain/git/compiler probes altogether.
+init_cache_key() {
+  [[ -z "$key" ]] || return 0
+  environment="$( {
+    cat "$repo/cmux-tui/rust-toolchain.toml"
+    uname -m
+    grep -E '^(ID|VERSION_ID)=' /etc/os-release 2>/dev/null || true
+    cc --version 2>/dev/null | head -n 1 || true
+    clang --version 2>/dev/null | head -n 1 || true
+    git -C "$repo" rev-parse HEAD:ghostty-next 2>/dev/null || echo no-ghostty-next
+    sha256sum < "$repo/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true
+    echo "$repo"
+  } | sha256sum | cut -c1-16)"
+  prefix="cmux-next-daemon-tests-cargo-${flavor}v1-$environment-"
+  window="$(date -u +%Y%m%d)h$(date -u +%H)"
+  key="$prefix$window"
+}
 
 # Only the daemon job builds with fast-test. The other callers' saves still held its folder from the time of the one key:
 # 13 GB that each leg unpacked, never read and saved again, and that put the target over the save cap (2026-12-26, two
@@ -283,6 +290,7 @@ restore_r2() {
     say "the step ends in $left s; nothing restored"
     return 1
   fi
+  init_cache_key
   # r2-cache.sh treats every error as a miss; the bound is ours. It downloads into a directory of its own and unpacks
   # beside the target; both go in every case. Until 2026-12-26 a cut one left them: a leg held two unpacked halves
   # (39 GiB) and two archives (13 GiB) to its end.
@@ -305,11 +313,17 @@ restore_r2() {
     say "miss ($prefix*): cold build"
     return 1
   fi
-  drop_other_profile
   if [[ -f "$manifest" && ! -L "$manifest" ]]; then
-    python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" restore "$repo" "$manifest"
+    # Overlap removing any unused target/fast-test profile with restoring source mtimes under $repo.
+    local drop_pid="" mtimes_rc=0
+    drop_other_profile &
+    drop_pid=$!
+    python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" restore "$repo" "$manifest" || mtimes_rc=$?
+    wait "$drop_pid" || true
+    (( mtimes_rc == 0 )) || return "$mtimes_rc"
     say "hit in $((SECONDS - started)) s ($(du -sxh "$target" | cut -f1)); unchanged sources keep the build's mtimes"
   else
+    drop_other_profile
     say "hit in $((SECONDS - started)) s, third-party crates only (no source manifest); workspace crates rebuild"
     metric warn restore_no_source_manifest "restore hit without the source manifest: the saved target was partial, so the workspace crates rebuild cold (a save over the size cap, scripts/ci/cmux-tui-test-target.sh)"
   fi
@@ -325,6 +339,7 @@ pruned_target_fits() {
   size_kib="$(du -sxk "$target" | awk 'NR == 1 { print $1 }')" || return 2
   [[ "$size_kib" =~ ^(0|[1-9][0-9]*)$ ]] || return 2
   size_gib="$((size_kib / 1048576))"
+  last_target_gib="$size_gib"
   # Over the cap, save nothing. A third-party-only save took the hour's key and every restore that hour unpacked
   # it and rebuilt the workspace cold: base linux (2/4) job 151076962237 held 36 GiB (the restored 22 GiB plus
   # its own builds) and saved 2.7 GB as ...h14 at 14:08Z on 2026-12-13; the daemon job's whole 22 GiB save at
@@ -347,6 +362,7 @@ save() {
     say "no build in cmux-tui/target; nothing saved"
     return 0
   fi
+  init_cache_key
   # The bucket keeps one save a window (r2-cache.sh skips a key it has): build nothing for a save that won't happen.
   local platform="${CI_CACHE_R2_NAMESPACE:-${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}}"
   if curl -sfI --max-time 20 "${CI_CACHE_R2_PUBLIC_URL%/}/v1/$platform/objects/$key.tar.zst" >/dev/null 2>&1; then
@@ -370,7 +386,7 @@ save() {
   python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" record "$repo" "$manifest"
   local tmp
   tmp="$(pick_r2_tmp)"
-  say "saving $(du -sxh "$target" | cut -f1) as $key"
+  say "saving ${last_target_gib}G as $key"
   TMPDIR="$tmp" bash "$repo/scripts/ci/timeout.sh" 900 bash "$repo/scripts/ci/r2-cache.sh" save "$target" "$key" || say "save ended with status $?; nothing more to do"
 }
 

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import json
 import os
@@ -196,45 +197,68 @@ def patched_dirs(root: Path, ws: str) -> set[str]:
 _REF_SKIP_DIRS = frozenset(("target", "node_modules", ".git"))
 
 
+def _scan_one_crate_references(top: str, crate: Crate) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    exists_cache: dict[str, bool] = {}
+
+    def _exists(target: str) -> bool:
+        val = exists_cache.get(target)
+        if val is None:
+            val = os.path.exists(target)
+            exists_cache[target] = val
+        return val
+
+    crate_anchor = os.path.join(top, crate.dir)
+    # A directory inside another of the crate's owned directories is walked with it.
+    walk = [d for d in crate.owned if not any(o != d and _under(d, o) for o in crate.owned)]
+    for owned in walk:
+        base = os.path.join(top, owned)
+        stack = [base]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _REF_SKIP_DIRS:
+                                stack.append(entry.path)
+                            continue
+                        if not name.endswith(".rs"):
+                            continue
+                        with open(entry.path, "rb") as handle:
+                            raw = handle.read()
+                        if b"../" not in raw:
+                            continue
+                        text = raw.decode("utf-8", errors="replace")
+                        for literal in RELATIVE_REF.findall(text):
+                            rel = literal.lstrip("/")
+                            for anchor in (cur, crate_anchor):
+                                target = os.path.normpath(os.path.join(anchor, rel))
+                                repo_rel = PurePosixPath(os.path.relpath(target, top)).as_posix()
+                                if repo_rel.startswith("..") or _under(repo_rel, crate.dir) or not _exists(target):
+                                    continue
+                                for ref in root_reads(top, text) if repo_rel == "." else [repo_rel]:
+                                    found.append((ref, crate.name))
+            except OSError:
+                continue
+    return found
+
+
 def crate_references(root: Path, crates: list[Crate]) -> dict[str, set[str]]:
     """Existing repo paths outside a crate that its sources name with a "../" literal: path -> crate names."""
     refs: dict[str, set[str]] = collections.defaultdict(set)
     top = os.path.abspath(root)
-    for crate in crates:
-        crate_anchor = os.path.join(top, crate.dir)
-        # A directory inside another of the crate's owned directories is walked with it.
-        walk = [d for d in crate.owned if not any(o != d and _under(d, o) for o in crate.owned)]
-        for owned in walk:
-            base = os.path.join(top, owned)
-            stack = [base]
-            while stack:
-                cur = stack.pop()
-                try:
-                    with os.scandir(cur) as entries:
-                        for entry in entries:
-                            name = entry.name
-                            if entry.is_dir(follow_symlinks=False):
-                                if name not in _REF_SKIP_DIRS:
-                                    stack.append(entry.path)
-                                continue
-                            if not name.endswith(".rs"):
-                                continue
-                            with open(entry.path, "rb") as handle:
-                                raw = handle.read()
-                            if b"../" not in raw:
-                                continue
-                            text = raw.decode("utf-8", errors="replace")
-                            for literal in RELATIVE_REF.findall(text):
-                                rel = literal.lstrip("/")
-                                for anchor in (cur, crate_anchor):
-                                    target = os.path.normpath(os.path.join(anchor, rel))
-                                    repo_rel = PurePosixPath(os.path.relpath(target, top)).as_posix()
-                                    if repo_rel.startswith("..") or _under(repo_rel, crate.dir) or not os.path.exists(target):
-                                        continue
-                                    for ref in root_reads(top, text) if repo_rel == "." else [repo_rel]:
-                                        refs[ref].add(crate.name)
-                except OSError:
-                    continue
+    if len(crates) >= 4:
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for pairs in pool.map(lambda c: _scan_one_crate_references(top, c), crates):
+                for ref, name in pairs:
+                    refs[ref].add(name)
+    else:
+        for crate in crates:
+            for ref, name in _scan_one_crate_references(top, crate):
+                refs[ref].add(name)
     return refs
 
 
@@ -300,7 +324,14 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
     owned = sorted(owners_by_dir, key=len, reverse=True)
     externals = external_crates(root, ws, set(by_dir))
     patched = patched_dirs(root, ws)
-    refs = crate_references(root, crates)
+    refs_cache: dict[str, set[str]] | None = None
+
+    def get_refs() -> dict[str, set[str]]:
+        nonlocal refs_cache
+        if refs_cache is None:
+            refs_cache = crate_references(root, crates)
+        return refs_cache
+
     inputs = tree_inputs(root, ws)
     build_scripts = {s for c in crates for s in c.build_scripts}
 
@@ -325,7 +356,6 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
         if in_ws and any(_under(path, f"{ws}/{d}") for d in ESCALATE_WORKSPACE_DIRS):
             escalate(path, "protocol spec or SDK bindings")
             continue
-        referrers = {crate for ref, names in refs.items() if _under(path, ref) for crate in names}
         if in_ws:
             owner_dir = next((d for d in owned if _under(path, d)), None)
             if owner_dir is not None:
@@ -339,7 +369,7 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
                 # too, e.g. acpmux embedding cmux-browser-host/js/guide.md. A reference to an
                 # ancestor of the owner (cmux-tui/, cmux-tui/crates/) is a tree walk or a
                 # false positive; counting it would pull that crate into every change.
-                for ref, names in refs.items():
+                for ref, names in get_refs().items():
                     if _under(path, ref) and any(_under(ref, c.dir) for c in owners):
                         direct |= names
                 continue
@@ -355,6 +385,7 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
             # renamed crate's source into a selection of the referring crate.
             escalate(path, "Rust source that no workspace crate owns")
             continue
+        referrers = {crate for ref, names in get_refs().items() if _under(path, ref) for crate in names}
         if referrers:
             direct |= referrers
             continue
@@ -445,14 +476,21 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     root = Path(args.root)
-    if args.base:
-        changed = changed_from_git(root, args.base, args.head)
-    elif args.files:
-        text = sys.stdin.read() if args.files == "-" else Path(args.files).read_text(encoding="utf-8")
-        changed = [line.strip() for line in text.splitlines() if line.strip()]
+    if args.base and not args.metadata:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            changed_fut = pool.submit(changed_from_git, root, args.base, args.head)
+            meta_fut = pool.submit(cargo_metadata, root, WORKSPACE)
+            changed = changed_fut.result()
+            meta = meta_fut.result()
     else:
-        changed = list(args.changed or [])
-    meta = json.loads(Path(args.metadata).read_text(encoding="utf-8")) if args.metadata else cargo_metadata(root, WORKSPACE)
+        if args.base:
+            changed = changed_from_git(root, args.base, args.head)
+        elif args.files:
+            text = sys.stdin.read() if args.files == "-" else Path(args.files).read_text(encoding="utf-8")
+            changed = [line.strip() for line in text.splitlines() if line.strip()]
+        else:
+            changed = list(args.changed or [])
+        meta = json.loads(Path(args.metadata).read_text(encoding="utf-8")) if args.metadata else cargo_metadata(root, WORKSPACE)
     result = plan(root, meta, changed)
     print(summary(result), file=sys.stderr, flush=True)
 

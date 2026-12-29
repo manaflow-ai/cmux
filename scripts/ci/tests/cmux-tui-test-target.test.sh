@@ -145,9 +145,17 @@ restore() { # <run id>
   env -u CARGO_TARGET_DIR GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_RUN_ID="$1" RUNNER_TEMP="$TMP/rt" \
     TMPDIR="$TMP/dl" CMUX_TUI_TEST_TARGET_MIN_FREE_GIB=0 bash "$repo/scripts/ci/cmux-tui-test-target.sh" restore 2>&1
 }
-# A restore keeps only the profile its job builds with.
+# A restore keeps only the profile its job builds with, including when a source manifest is present.
 rm -rf "$TARGET"; : > "$CALLS"; restore 0 > /dev/null
 [[ -d "$TARGET/debug/.fingerprint/acpmux-1" && ! -e "$TARGET/fast-test" ]] || { echo "a restore kept target/fast-test, which no step of this job reads" >&2; exit 1; }
+# Warm restore hit skips environment/key computation altogether (no git rev-parse / compiler probes).
+mkdir -p "$TMP/no-probe-bin"
+printf '#!/bin/bash\necho cc-probed >> "$CALLS"\nexit 0\n' > "$TMP/no-probe-bin/cc"
+chmod +x "$TMP/no-probe-bin/cc"
+: > "$CALLS"
+PATH="$TMP/no-probe-bin:$TMP/bin:$PATH" restore 0 > "$TMP/warm_out"
+grep -q 'already holds a workspace build' "$TMP/warm_out"
+[[ ! -s "$CALLS" ]] || { echo "warm restore unexpectedly ran key probes: $(cat "$CALLS")" >&2; exit 1; }
 rm -rf "$TARGET"; GITHUB_JOB=cmux-next-daemon-tests restore 0 > /dev/null
 [[ -d "$TARGET/fast-test/deps" ]] || { echo "the daemon job's restore lost target/fast-test" >&2; exit 1; }
 nothing_left() {

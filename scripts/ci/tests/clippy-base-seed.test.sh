@@ -150,8 +150,11 @@ for _ in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$port/" && break;
 : > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v4" "$c3" >/dev/null 2>&1
 check "verdict reads the newest at or before the base, not a newer one" \
   'grep -q "^r2 restore $work/v4 cmux-tui-clippy-verdict-v1-$c1 cmux-tui-clippy-verdict-v1-$" "$log"'
-: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v5" "$c4" >/dev/null 2>&1
-check "verdict reads the base's own when it has one" \
+: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" CMUX_CLIPPY_VERDICT_FAST_DEPTH=1 verdict "$work/v4b" "$c3" >/dev/null 2>&1
+check "verdict falls back past CMUX_CLIPPY_VERDICT_FAST_DEPTH when fast window misses" \
+  'grep -q "^r2 restore $work/v4b cmux-tui-clippy-verdict-v1-$c1 cmux-tui-clippy-verdict-v1-$" "$log"'
+: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" CMUX_CLIPPY_VERDICT_FAST_DEPTH=1 verdict "$work/v5" "$c4" >/dev/null 2>&1
+check "verdict reads the base's own when it has one (within fast window)" \
   'grep -q "^r2 restore $work/v5 cmux-tui-clippy-verdict-v1-$c4 " "$log"'
 kill "$srv" 2>/dev/null
 

@@ -189,6 +189,50 @@ class CargoTestVerdictFastPathTest(unittest.TestCase):
             self.assertEqual(idx.rust_under("."), ["sub/a.rs", "top.rs"])
             self.assertEqual(idx.rust_under("sub"), ["sub/a.rs"])
 
+    def test_git_tree_full_clone_skips_rev_list_and_indexes_files_and_symlinks(self) -> None:
+        repo = self.tmp / "gittree-fast"
+        _init_repo(
+            repo,
+            {
+                "cmux-tui/Cargo.toml": '[workspace]\n',
+                "cmux-tui/crates/a/src/lib.rs": "pub fn a() {}\n",
+                "docs/readme.md": "hi\n",
+                "a-extra/file.rs": "pub fn e() {}\n",
+            },
+            symlinks={"cmux-tui/crates/a-link": "a"},
+        )
+        # Full clone has no promisor remote: missing() skips the 90k-OID rev-list scan.
+        with git_tree.GitTree(repo) as tree:
+            real_popen = git_tree.subprocess.Popen
+            rev_list_calls: list[list[str]] = []
+
+            def spy_popen(argv, *args, **kwargs):
+                if "rev-list" in argv:
+                    rev_list_calls.append(list(argv))
+                return real_popen(argv, *args, **kwargs)
+
+            with mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}), \
+                    mock.patch.object(git_tree.subprocess, "Popen", side_effect=spy_popen):
+                self.assertEqual(tree.text("cmux-tui/crates/a/src/lib.rs"), "pub fn a() {}\n")
+                self.assertEqual(tree.text("cmux-tui/crates/a-link/src/lib.rs"), "pub fn a() {}\n")
+                self.assertEqual(tree.text("docs/readme.md"), "hi\n")
+                self.assertIsNone(tree.resolve("docs/does-not-exist.md"))
+                self.assertEqual(tree.files("cmux-tui", ".rs"), ["cmux-tui/crates/a/src/lib.rs"])
+                self.assertEqual(
+                    tree.files("", ".rs"),
+                    ["a-extra/file.rs", "cmux-tui/crates/a/src/lib.rs"],
+                )
+            self.assertEqual(rev_list_calls, [])
+            # Partial clone config must still take the rev-list path.
+            subprocess.run(
+                ["git", "-C", str(repo), "config", "remote.origin.promisor", "true"],
+                check=True,
+                env=_git_env(),
+            )
+            with git_tree.GitTree(repo) as partial_tree:
+                self.assertTrue(partial_tree._has_promisor())
+                self.assertEqual(partial_tree.missing(), set())
+
 
 class CmuxNextRouteFastPathTest(unittest.TestCase):
     def setUp(self) -> None:

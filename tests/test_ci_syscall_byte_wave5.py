@@ -166,6 +166,49 @@ class CargoAffectedAndLockTests(unittest.TestCase):
             refs = mod.crate_references(root, [crate])
             self.assertEqual(refs, {"schemas/spec.json": {"alpha"}})
 
+    def test_parallel_crate_references_and_lazy_plan_skip(self) -> None:
+        mod = _load_script("cargo_affected", "cargo_affected.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "cmux-tui"
+            (root / "schemas").mkdir()
+            (root / "schemas" / "shared.json").write_text("{}\n", encoding="utf-8")
+            crates = []
+            for i in range(6):
+                cdir = ws / "crates" / f"c{i}"
+                (cdir / "src").mkdir(parents=True)
+                (cdir / "Cargo.toml").write_text(f'[package]\nname = "c{i}"\nversion = "0.1.0"\n', encoding="utf-8")
+                if i % 2 == 0:
+                    (cdir / "src" / "lib.rs").write_text(
+                        'const S: &str = include_str!("../../../schemas/shared.json");\n', encoding="utf-8"
+                    )
+                else:
+                    (cdir / "src" / "lib.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
+                crates.append(mod.Crate(f"c{i}", f"cmux-tui/crates/c{i}", [f"cmux-tui/crates/c{i}"], set(), set()))
+            refs = mod.crate_references(root, crates)
+            self.assertEqual(refs, {"schemas/shared.json": {"c0", "c2", "c4"}})
+
+            meta = {
+                "workspace_root": str(ws),
+                "workspace_members": [f"c{i}" for i in range(6)],
+                "packages": [
+                    {
+                        "id": f"c{i}",
+                        "name": f"c{i}",
+                        "manifest_path": str(ws / "crates" / f"c{i}" / "Cargo.toml"),
+                        "targets": [{"kind": ["lib"], "src_path": str(ws / "crates" / f"c{i}" / "src" / "lib.rs")}],
+                        "dependencies": [],
+                    }
+                    for i in range(6)
+                ],
+            }
+            # Empty diff or immediate Cargo.lock escalation must not scan crate_references().
+            with mock.patch.object(mod, "crate_references", side_effect=AssertionError("must not scan")):
+                empty = mod.plan(root, meta, [])
+                self.assertEqual(empty.crates, [])
+                esc = mod.plan(root, meta, ["cmux-tui/Cargo.lock"])
+                self.assertTrue(esc.workspace)
+
     def test_cargo_lock_local_versions_fallback_prunes_target(self) -> None:
         mod = _load_script("cargo_lock_local_versions", "cargo_lock_local_versions.py")
         with tempfile.TemporaryDirectory() as tmp:
