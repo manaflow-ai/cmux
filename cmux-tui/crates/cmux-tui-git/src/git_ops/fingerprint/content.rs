@@ -18,7 +18,7 @@
 //! the work tree, never through a link in a folder's place.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -78,17 +78,32 @@ impl Stamp {
         self.node.mode & 0o100 != 0
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    fn write_stat_token(&self, put: &mut impl FnMut(&[u8])) {
         let modified =
             self.modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
         let Node { changed_seconds, changed_nanoseconds, inode, device, mode } = self.node;
-        format!(
-            "{} {}.{} {changed_seconds}.{changed_nanoseconds} {inode} {device} {mode}",
+        let mut buf = [0u8; 160];
+        let mut cursor = std::io::Cursor::new(&mut buf[..]);
+        if write!(
+            cursor,
+            "stat {} {}.{} {changed_seconds}.{changed_nanoseconds} {inode} {device} {mode}",
             self.size,
             modified.as_secs(),
             modified.subsec_nanos(),
         )
-        .into_bytes()
+        .is_ok()
+        {
+            let len = usize::try_from(cursor.position()).unwrap_or(0);
+            put(buf.get(..len).unwrap_or_default());
+            return;
+        }
+        let fallback = format!(
+            "stat {} {}.{} {changed_seconds}.{changed_nanoseconds} {inode} {device} {mode}",
+            self.size,
+            modified.as_secs(),
+            modified.subsec_nanos(),
+        );
+        put(fallback.as_bytes());
     }
 }
 
@@ -177,6 +192,8 @@ pub struct Reader {
     read: u64,
     files: usize,
     bytes: u64,
+    /// Reusable 64 KiB read buffer allocated lazily on the first cache miss.
+    read_buf: Vec<u8>,
     /// Files this read opened and hashed.
     pub files_read: u64,
     /// Bytes of file content this read hashed.
@@ -187,35 +204,64 @@ impl Reader {
     pub fn new() -> Self {
         let mut cache = cache();
         cache.reads = cache.reads.wrapping_add(1);
-        Self { read: cache.reads, files: 0, bytes: 0, files_read: 0, bytes_read: 0 }
+        Self {
+            read: cache.reads,
+            files: 0,
+            bytes: 0,
+            read_buf: Vec::new(),
+            files_read: 0,
+            bytes_read: 0,
+        }
     }
 
-    /// What stands for the content of `entry`, whose hash is kept by `path`.
-    /// A link is never followed.
-    pub fn token(&mut self, path: &Path, entry: &Entry<'_>) -> Vec<u8> {
-        let Some(stat) = entry.stat() else { return b"none".to_vec() };
+    /// Streams the content token for `entry` into `put` with zero per-file heap
+    /// allocations. A link is never followed.
+    pub fn write_token(&mut self, path: &Path, entry: &Entry<'_>, mut put: impl FnMut(&[u8])) {
+        let Some(stat) = entry.stat() else {
+            put("none".as_bytes());
+            return;
+        };
         let (kind, stamp) = seen(&stat);
         match kind {
             Kind::File => {}
             Kind::Link => {
-                let mut token = b"link ".to_vec();
-                token.extend_from_slice(&Sha256::digest(entry.link_target().unwrap_or_default()));
-                return token;
+                let mut buf = [0u8; 37];
+                if let Some(prefix) = buf.get_mut(..5) {
+                    prefix.copy_from_slice("link ".as_bytes());
+                }
+                if let Some(digest_slot) = buf.get_mut(5..37) {
+                    digest_slot
+                        .copy_from_slice(&Sha256::digest(entry.link_target().unwrap_or_default()));
+                }
+                put(&buf);
+                return;
             }
-            Kind::Folder => return b"folder".to_vec(),
-            Kind::Other => return b"special".to_vec(),
+            Kind::Folder => {
+                put("folder".as_bytes());
+                return;
+            }
+            Kind::Other => {
+                put("special".as_bytes());
+                return;
+            }
         }
         if let Some(hash) =
             self.within_bounds(stamp.size).then(|| self.hash(path, entry, stamp)).flatten()
         {
-            let mut token =
-                if stamp.executable() { b"program ".to_vec() } else { b"file ".to_vec() };
-            token.extend_from_slice(&hash);
-            return token;
+            let prefix: &[u8] =
+                if stamp.executable() { "program ".as_bytes() } else { "file ".as_bytes() };
+            let mut buf = [0u8; 40];
+            let total = prefix.len().saturating_add(32);
+            if let Some(p) = buf.get_mut(..prefix.len()) {
+                p.copy_from_slice(prefix);
+            }
+            if let Some(h) = buf.get_mut(prefix.len()..total) {
+                h.copy_from_slice(&hash);
+            }
+            put(buf.get(..total).unwrap_or_default());
+            return;
         }
-        let mut token = b"stat ".to_vec();
-        token.extend_from_slice(&stamp.bytes());
-        token
+        stamp.write_stat_token(&mut put);
     }
 
     /// Whether one more file of `size` bytes is inside this read's bounds;
@@ -242,7 +288,10 @@ impl Reader {
             return Some(kept.hash);
         }
         let started = SystemTime::now();
-        let (hash, bytes, stamp) = hash_file(entry)?;
+        if self.read_buf.is_empty() {
+            self.read_buf.resize(64 * 1024, 0);
+        }
+        let (hash, bytes, stamp) = hash_file(entry, &mut self.read_buf)?;
         self.files_read = self.files_read.saturating_add(1);
         self.bytes_read = self.bytes_read.saturating_add(bytes);
         let kept = Kept { stamp, hash, settled: stamp.settled_at(started), read: self.read };
@@ -255,15 +304,14 @@ impl Reader {
 /// the open file from before the read. It follows no link and waits on no
 /// FIFO, and reads the file's extent at the open, so appends cannot keep it
 /// running.
-fn hash_file(entry: &Entry<'_>) -> Option<([u8; 32], u64, Stamp)> {
+fn hash_file(entry: &Entry<'_>, buffer: &mut [u8]) -> Option<([u8; 32], u64, Stamp)> {
     let file = entry.open_file().ok()?;
     let (Kind::File, stamp) = seen(&stat_of(&file)?) else { return None };
     let mut file = file.take(stamp.size.min(MAX_FILE_BYTES));
     let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 64 * 1024];
     let mut bytes = 0_u64;
     loop {
-        match file.read(&mut buffer) {
+        match file.read(buffer) {
             Ok(0) => break,
             Ok(count) => {
                 hasher.update(buffer.get(..count)?);

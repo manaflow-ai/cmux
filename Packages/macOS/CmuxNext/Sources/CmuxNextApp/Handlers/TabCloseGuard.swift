@@ -5,7 +5,7 @@ import CmuxNextDaemon
 import CmuxNextFocus
 import CmuxNextSettings
 import CmuxNextTabs
-import CmuxNextWindowRules
+import CmuxNextDaemonService; import CmuxNextWindowRules
 
 /// The one question a user's tab close can ask (#17501, as classic #17430).
 /// A closed terminal ends after the daemon's reap grace, so a close asks

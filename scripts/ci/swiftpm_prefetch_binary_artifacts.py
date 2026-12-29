@@ -64,6 +64,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -74,13 +75,16 @@ from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_ORIG_RUN_BOUNDED = run_bounded
+
 SWIFTPM_VERBS = ("build", "test")
 SWIFTPM_TOOLS = ("swift-build", "swift-test")
 COMMAND_PREFIXES = ("env", "exec", "time", "command", "nice")
 SWIFTPM_INFO = ("-h", "-help", "--version", "--show-bin-path")
 CHECKSUM = re.compile(r"[0-9a-f]{64}")
 MANIFEST = re.compile(r"Package(@swift-[0-9.]+)?\.swift")
-PIN_CACHE_VERSION = 1
+PIN_CACHE_VERSION = 2
 MAC_STORE = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches/cmux-swiftpm-artifact-store"
 SEED_LOCK = ".seed.lock"
 # How long a seed waits for another job's seed on the host before going on without the lock (still safe:
@@ -100,6 +104,10 @@ GIT_HTTP_LOW_SPEED_TIME = "120"
 # the stall floor alone, so a link that is slow but working still finishes.
 DOWNLOAD_FLOOR_BYTES = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_BYTES") or str(1 << 20)
 DOWNLOAD_FLOOR_SECONDS = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_SECONDS") or "30"
+# The optional controller release proxy is on the fleet network and GitHub is the immediate fallback.
+# Fail over quickly when the proxy cannot connect or stalls instead of burning 30-71 s retrying it.
+PROXY_CONNECT_TIMEOUT = os.environ.get("CMUX_SWIFTPM_PROXY_CONNECT_TIMEOUT") or "5"
+PROXY_SPEED_TIME = os.environ.get("CMUX_SWIFTPM_PROXY_SPEED_TIME") or "10"
 # Every try ends well inside the job that runs it, so a retry and the next route still run. The golden compile's
 # job has 1800 s (run 49372187640); the stall-bound last try and the release-proxy try each allowed 1800 s (curl
 # --max-time and the process timeout), so one crawl above the 1 KB/s stall floor used up the job and nothing else
@@ -235,6 +243,237 @@ def binary_artifacts(dump: dict) -> list[tuple[str, str]]:
     return found
 
 
+def _pin_identity(location: str) -> str:
+    """SwiftPM package identity derived from a remote repository URL or path (lowercased, sans .git)."""
+    tail = location.rstrip("/").rsplit("/", 1)[-1]
+    if tail.lower().endswith(".git"):
+        tail = tail[:-4]
+    return tail.lower()
+
+
+def _source_control_url_identities(dump: dict) -> dict[str, set[str]]:
+    """Map declared remote dependency identity (lowercased) -> set of canonical pin identities from its URL."""
+    aliases: dict[str, set[str]] = {}
+    for dependency in dump.get("dependencies") or []:
+        if not isinstance(dependency, dict):
+            continue
+        entries = dependency.get("sourceControl")
+        if not isinstance(entries, list):
+            entries = [dependency] if dependency.get("kind") == "sourceControl" else []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            ident = entry.get("identity")
+            loc = entry.get("location")
+            urls: list[str] = []
+            if isinstance(loc, dict):
+                remote = loc.get("remote")
+                if isinstance(remote, list):
+                    for item in remote:
+                        if isinstance(item, dict) and isinstance(item.get("urlString"), str):
+                            urls.append(item["urlString"])
+                        elif isinstance(item, str):
+                            urls.append(item)
+                elif isinstance(loc.get("urlString"), str):
+                    urls.append(loc["urlString"])
+            elif isinstance(loc, str):
+                urls.append(loc)
+            if isinstance(ident, str) and ident:
+                bucket = aliases.setdefault(ident.lower(), set())
+                bucket.add(ident.lower())
+                for url in urls:
+                    pin_id = _pin_identity(url)
+                    if pin_id:
+                        bucket.add(pin_id)
+    return aliases
+
+
+def _root_allowed_platforms(root_dump: dict, env: dict[str, str] | None = None) -> frozenset[str] | None:
+    """Platforms the root package targets, or None when unconstrained (conservative fallback).
+
+    When CMUX_SWIFTPM_TARGET_LINUX=1, Linux builds only resolve Linux dependencies.
+    Otherwise, if the root manifest declares explicit `platforms` entries (e.g.
+    `Packages/macOS/CmuxNext` declares only `.macOS(.v14)`), return those lowercased
+    platform names so `.when(platforms: [.iOS])` dependencies in shared local packages
+    (such as `CmuxSentryTelemetry`'s static `Sentry` iOS product) are not prefetched.
+    Missing, empty, or unrecognized `platforms` returns None so nothing is ever dropped.
+    """
+    if (env or {}).get("CMUX_SWIFTPM_TARGET_LINUX") == "1":
+        return frozenset({"linux"})
+    platforms = root_dump.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        return None
+    names: set[str] = set()
+    for entry in platforms:
+        if not isinstance(entry, dict):
+            return None
+        name = entry.get("platformName")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        names.add(name.strip().lower())
+    return frozenset(names) if names else None
+
+
+def _condition_matches_platforms(condition: object, allowed_platforms: frozenset[str] | None) -> bool:
+    """Whether a SwiftPM TargetDependencyCondition can be active for `allowed_platforms`.
+
+    Fails open (returns True) on absent, empty, or unrecognized condition shapes so no
+    needed binary artifact is ever skipped.
+    """
+    if allowed_platforms is None or condition is None:
+        return True
+    if not isinstance(condition, dict):
+        return True
+    platform_names = condition.get("platformNames")
+    if not isinstance(platform_names, list) or not platform_names:
+        return True
+    cond_set: set[str] = set()
+    for pname in platform_names:
+        if not isinstance(pname, str) or not pname.strip():
+            return True
+        cond_set.add(pname.strip().lower())
+    return bool(cond_set & allowed_platforms)
+
+
+def _referenced_remote_products(
+    dump: dict,
+    *,
+    allowed_platforms: frozenset[str] | None = None,
+) -> tuple[dict[str, set[str]], set[str], bool, set[str]]:
+    """Extract remote product references from a dump-package JSON.
+
+    Returns (by_package, by_name, opaque, platform_filtered_pkgs):
+    - by_package: lowercased pin/package identity -> set of referenced product names
+    - by_name: unscoped `byName` target dependency names that are not local targets in `dump`
+    - opaque: True if any target dependency has an unrecognized shape (caller must fall back to all artifacts)
+    - platform_filtered_pkgs: lowercased pin/package identities whose product dependency was explicitly
+      excluded because its `.when(platforms:)` condition is disjoint from `allowed_platforms`
+    """
+    local_targets = {
+        t["name"]
+        for t in (dump.get("targets") or [])
+        if isinstance(t, dict) and isinstance(t.get("name"), str)
+    }
+    aliases = _source_control_url_identities(dump)
+    by_package: dict[str, set[str]] = {}
+    by_name: set[str] = set()
+    platform_filtered_pkgs: set[str] = set()
+    opaque = False
+    for target in dump.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        for dep in target.get("dependencies") or []:
+            if not isinstance(dep, dict):
+                opaque = True
+                continue
+            if "product" in dep:
+                prod = dep["product"]
+                prod_name = pkg_name = None
+                cond = None
+                if isinstance(prod, list) and len(prod) >= 2:
+                    prod_name, pkg_name = prod[0], prod[1]
+                    cond = prod[3] if len(prod) >= 4 else None
+                elif isinstance(prod, dict):
+                    prod_name, pkg_name = prod.get("name"), prod.get("package")
+                    cond = prod.get("condition")
+                if isinstance(prod_name, str) and prod_name and isinstance(pkg_name, str) and pkg_name:
+                    key = pkg_name.lower()
+                    if not _condition_matches_platforms(cond, allowed_platforms):
+                        for target_id in aliases.get(key, {key}):
+                            platform_filtered_pkgs.add(target_id)
+                        continue
+                    for target_id in aliases.get(key, {key}):
+                        by_package.setdefault(target_id, set()).add(prod_name)
+                else:
+                    opaque = True
+            elif "target" in dep:
+                continue
+            elif "byName" in dep:
+                bn = dep["byName"]
+                name = None
+                cond = None
+                if isinstance(bn, list) and bn:
+                    name = bn[0]
+                    cond = bn[1] if len(bn) >= 2 else None
+                elif isinstance(bn, dict):
+                    name = bn.get("name")
+                    cond = bn.get("condition")
+                if isinstance(name, str) and name:
+                    if not _condition_matches_platforms(cond, allowed_platforms):
+                        continue
+                    if name not in local_targets:
+                        by_name.add(name)
+                else:
+                    opaque = True
+            else:
+                opaque = True
+    return by_package, by_name, opaque, platform_filtered_pkgs
+
+
+def product_binary_artifacts(dump: dict) -> tuple[dict[str, list[tuple[str, str]]], bool]:
+    """Map each product name in `dump` to the remote zip binary targets transitively reachable from it.
+
+    Returns (product_map, opaque). If any target dependency inside `dump` has an unrecognized shape,
+    `opaque` is True so callers conservatively fall back to all binary targets of the package.
+    """
+    targets_by_name: dict[str, dict] = {}
+    binary_by_name: dict[str, tuple[str, str]] = {}
+    for target in dump.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        name = target.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        targets_by_name[name] = target
+        if target.get("type") == "binary":
+            url, checksum = target.get("url"), (target.get("checksum") or "").lower()
+            if url and url.lower().endswith(".zip") and CHECKSUM.fullmatch(checksum):
+                binary_by_name[name] = (url, checksum)
+
+    opaque = False
+    product_map: dict[str, list[tuple[str, str]]] = {}
+    for product in dump.get("products") or []:
+        if not isinstance(product, dict):
+            continue
+        prod_name = product.get("name")
+        if not isinstance(prod_name, str) or not prod_name:
+            continue
+        seen_targets: set[str] = set()
+        queue = [t for t in (product.get("targets") or []) if isinstance(t, str)]
+        bins: dict[str, str] = {}
+        while queue:
+            tname = queue.pop()
+            if tname in seen_targets:
+                continue
+            seen_targets.add(tname)
+            if tname in binary_by_name:
+                url, checksum = binary_by_name[tname]
+                bins[url] = checksum
+            target = targets_by_name.get(tname)
+            if not target:
+                continue
+            for dep in target.get("dependencies") or []:
+                if not isinstance(dep, dict):
+                    opaque = True
+                    continue
+                if "target" in dep:
+                    td = dep["target"]
+                    dname = td[0] if isinstance(td, list) and td else (td.get("name") if isinstance(td, dict) else None)
+                    if isinstance(dname, str) and dname in targets_by_name:
+                        queue.append(dname)
+                elif "byName" in dep:
+                    bn = dep["byName"]
+                    dname = bn[0] if isinstance(bn, list) and bn else (bn.get("name") if isinstance(bn, dict) else None)
+                    if isinstance(dname, str) and dname in targets_by_name:
+                        queue.append(dname)
+                elif "product" in dep:
+                    continue
+                else:
+                    opaque = True
+        product_map[prod_name] = sorted(bins.items())
+    return product_map, opaque
+
+
 def local_dependencies(dump: dict, package: Path) -> list[Path]:
     """The path dependencies a dump-package JSON declares, as absolute directories. Swift 6.2's dump-package
     writes `{"fileSystem": [{"identity": ..., "path": ...}]}` (PackageDependency's enum coding; run
@@ -270,9 +509,64 @@ def remote_pins(package: Path) -> list[tuple[str, str]]:
     return found
 
 
+# Non-manifest metadata files in package roots that Package.swift does not read (e.g. ci-target-graph.json
+# is generated for CI routing). Skipping them unless a manifest mentions the filename prevents target-graph
+# edits from busting memo_graph_artifacts and memo_dump_package on CmuxNext (10-26 s per miss).
+NON_MANIFEST_METADATA_FILES = frozenset({"ci-target-graph.json", ".DS_Store"})
+
+# Volatile per-job CI variables that vary every run and bust SwiftPM's ~/Library/Caches/org.swift.swiftpm/
+# manifests/manifest.db (which keys on the whole process environment). Stripped during dump-package unless
+# explicitly passed in `env` or referenced by a manifest in `path`.
+_VOLATILE_DUMP_ENV_PREFIXES = (
+    "GITHUB_",
+    "ACTIONS_",
+    "RUNNER_",
+    "BLACKSMITH_",
+    "CMUX_CI_STEP_",
+    "CI_STEP_",
+    "CI_RUN_",
+    "CI_INFRA_",
+)
+_VOLATILE_DUMP_ENV_EXACT = frozenset({"CI_TOOLS", "SHLVL", "OLDPWD"})
+
+
+def _manifest_referenced_env(package: Path) -> set[str] | None:
+    """Literal env names read by Package*.swift in `package`, or None if any manifest uses a dynamic env lookup."""
+    names: set[str] = set()
+    try:
+        entries = list(os.scandir(package))
+    except OSError:
+        return None
+    for entry in entries:
+        if not MANIFEST.fullmatch(entry.name) or not entry.is_file(follow_symlinks=True):
+            continue
+        try:
+            body = Path(entry.path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        literal = [a or b for a, b in ENV_READ.findall(body)]
+        if len(literal) != len(ENV_ANY.findall(body)):
+            return None
+        names.update(literal)
+    return names
+
+
+def _dump_package_env(path: Path, env: dict[str, str] | None = None) -> dict[str, str]:
+    merged = {**os.environ, **(env or {})}
+    explicit = set(env or ())
+    referenced = _manifest_referenced_env(path)
+    if referenced is None:
+        return merged
+    keep = explicit | referenced
+    return {
+        k: v for k, v in merged.items()
+        if k in keep or (k not in _VOLATILE_DUMP_ENV_EXACT and not k.startswith(_VOLATILE_DUMP_ENV_PREFIXES))
+    }
+
+
 def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = None) -> dict:
     done = run_bounded([swift, "package", "dump-package", "--package-path", str(path)],
-                          capture_output=True, text=True, timeout=600, env={**os.environ, **(env or {})})
+                          capture_output=True, text=True, timeout=600, env=_dump_package_env(path, env))
     if done.returncode != 0:
         raise RuntimeError(f"dump-package {path} exited {done.returncode}: {done.stderr.strip()[-400:]}")
     return json.loads(done.stdout)
@@ -284,6 +578,32 @@ def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_t
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
         raise ValueError(f"{ref} has no Package.swift")
+    if len(manifests) > 1 and run_bounded is _ORIG_RUN_BOUNDED:
+        specs = [f"{ref}:{name}" for name in manifests]
+        payload = ("\n".join(specs) + "\n").encode("utf-8")
+        res = run_bounded(
+            git + ["cat-file", "--batch"],
+            input=payload,
+            check=True,
+            env=env,
+            timeout=local_timeout or 300,
+            capture_output=True,
+        )
+        raw = res.stdout
+        out: dict[str, bytes] = {}
+        pos = 0
+        for name in manifests:
+            nl = raw.find(b"\n", pos)
+            if nl < 0:
+                raise ValueError(f"truncated git cat-file --batch output for {ref}:{name}")
+            header = raw[pos:nl].split()
+            pos = nl + 1
+            if len(header) != 3 or header[1] != b"blob":
+                raise ValueError(f"unexpected git cat-file --batch header for {ref}:{name}: {header!r}")
+            size = int(header[2])
+            out[name] = raw[pos:pos + size]
+            pos += size + 1
+        return out
     return {name: run_bounded(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
                                  capture_output=True).stdout for name in manifests}
 
@@ -321,22 +641,78 @@ def pin_manifests(location: str, revision: str, into: Path) -> None:
         (into / name).write_bytes(body)
 
 
-def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift") -> list[tuple[str, str]]:
-    """The pin's binary artifacts, from the store when an earlier run evaluated this location@revision."""
+def pin_metadata(location: str, revision: str, store: Path, swift: str = "swift") -> dict:
+    """The pin's binary artifacts and product->binary map, cached in the store by location@revision."""
     record = store / "pins" / f"{hashlib.sha256(f'{PIN_CACHE_VERSION} {location} {revision}'.encode()).hexdigest()}.json"
     if record.is_file():
         try:
-            return [tuple(item) for item in json.loads(record.read_text())["artifacts"]]
-        except (ValueError, KeyError, TypeError):
+            kept = json.loads(record.read_text())
+            if isinstance(kept.get("artifacts"), list) and isinstance(kept.get("product_artifacts"), dict):
+                return kept
+        except (OSError, ValueError, KeyError, TypeError):
             pass
     with tempfile.TemporaryDirectory(prefix="swiftpm-pin-") as scratch:
         pin_manifests(location, revision, Path(scratch))
-        found = binary_artifacts(dump_package(Path(scratch), swift))
+        dump = dump_package(Path(scratch), swift)
+        found = binary_artifacts(dump)
+        prod_map, prod_opaque = product_binary_artifacts(dump)
+        ref_by_pkg, ref_by_name, ref_opaque, _ = _referenced_remote_products(dump)
+    meta = {
+        "location": location,
+        "revision": revision,
+        "artifacts": found,
+        "product_artifacts": prod_map,
+        "referenced_products": {pkg: sorted(prods) for pkg, prods in ref_by_pkg.items()},
+        "referenced_by_name": sorted(ref_by_name),
+        "opaque": bool(prod_opaque or ref_opaque),
+    }
     record.parent.mkdir(parents=True, exist_ok=True)
-    tmp = record.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"location": location, "revision": revision, "artifacts": found}))
+    tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(meta))
     tmp.replace(record)
-    return found
+    return meta
+
+
+def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift") -> list[tuple[str, str]]:
+    """The pin's binary artifacts, from the store when an earlier run evaluated this location@revision."""
+    return [tuple(item) for item in pin_metadata(location, revision, store, swift)["artifacts"]]
+
+
+_DEFAULT_PIN_ARTIFACTS = pin_artifacts
+
+
+def _select_pin_artifacts(location: str, meta: dict, referenced_by_pkg: dict[str, set[str]],
+                          referenced_by_name: set[str], fallback_all: bool,
+                          platform_filtered_pkgs: set[str] | None = None) -> list[tuple[str, str]]:
+    """Return only the pin's binary artifacts reachable from products referenced by the package graph.
+
+    Falls back conservatively to all binary artifacts of the pin whenever product references are
+    absent, ambiguous, or missing from the pin's product map, guaranteeing zero false negatives.
+    When every reference to `location` was explicitly filtered out by a disjoint `.when(platforms:)`
+    condition (and `fallback_all` is False), returns [] rather than fetching other platforms' archives.
+    """
+    all_artifacts = [tuple(item) for item in meta.get("artifacts") or []]
+    if fallback_all or not all_artifacts or meta.get("opaque"):
+        return all_artifacts
+    prod_map = meta.get("product_artifacts")
+    if not isinstance(prod_map, dict) or not prod_map:
+        return all_artifacts
+    ident = _pin_identity(location)
+    requested = set(referenced_by_pkg.get(ident, ()))
+    for name in referenced_by_name:
+        if name in prod_map:
+            requested.add(name)
+    if not requested:
+        if platform_filtered_pkgs and ident in platform_filtered_pkgs:
+            return []
+        return all_artifacts
+    selected: dict[str, str] = {}
+    for prod_name in requested:
+        if prod_name not in prod_map:
+            return all_artifacts
+        for url, checksum in prod_map[prod_name]:
+            selected[url] = checksum
+    return sorted(selected.items())
 
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
@@ -345,19 +721,36 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
     evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
     `visited` gets every local package evaluated, `problems` every package or pin skipped. With the toolchain's
-    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package)."""
+    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package).
+
+    For remote pins that publish multiple binary-target variants (e.g. sentry-cocoa), only binary targets
+    reachable from products actually referenced by the resolved package graph (and matching the root
+    package's declared platforms when present) are returned; any unknown dependency shape or unmapped
+    product falls back to all binary targets of the pin."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
-    frontier = [root.resolve()]
+    root_resolved = root.resolve()
+    frontier = [root_resolved]
+    merged_env = {**os.environ, **(env or {})}
+    allowed_platforms: frozenset[str] | None = None
+    referenced_by_pkg: dict[str, set[str]] = {}
+    referenced_by_name: set[str] = set()
+    platform_filtered_pkgs: set[str] = set()
+    any_opaque = False
     try:
         resolved = remote_pins(root)
     except (OSError, ValueError, AttributeError) as error:
         warn(f"skipped {root}/Package.resolved: {error}")
         resolved = []
+    use_pin_meta = pin_artifacts is _DEFAULT_PIN_ARTIFACTS
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        pins = {pool.submit(pin_artifacts, location, revision, store, swift): location
-                for location, revision in resolved}
+        if use_pin_meta:
+            pins = {pool.submit(pin_metadata, location, revision, store, swift): location
+                    for location, revision in resolved}
+        else:
+            pins = {pool.submit(pin_artifacts, location, revision, store, swift): location
+                    for location, revision in resolved}
         while frontier:
             batch = [path for path in dict.fromkeys(frontier) if path not in seen]
             seen.update(batch)
@@ -370,14 +763,42 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                     warn(f"skipped {path}: {error}")
                     problems.append(str(path))
                     continue
+                if path == root_resolved:
+                    allowed_platforms = _root_allowed_platforms(dump, merged_env)
                 found.update(binary_artifacts(dump))
+                ref_pkg, ref_name, opaque, filtered_pkgs = _referenced_remote_products(
+                    dump, allowed_platforms=allowed_platforms
+                )
+                for pkg, prods in ref_pkg.items():
+                    referenced_by_pkg.setdefault(pkg, set()).update(prods)
+                referenced_by_name.update(ref_name)
+                platform_filtered_pkgs.update(filtered_pkgs)
+                if opaque:
+                    any_opaque = True
                 frontier.extend(local_dependencies(dump, path))
+        pin_results: list[tuple[str, dict]] = []
         for future, location in pins.items():
             try:
-                found.update(future.result())
+                result = future.result()
             except Exception as error:  # noqa: BLE001
                 warn(f"skipped pin {location}: {error}")
                 problems.append(location)
+                continue
+            if use_pin_meta:
+                pin_results.append((location, result))
+                for pkg, prods in (result.get("referenced_products") or {}).items():
+                    referenced_by_pkg.setdefault(pkg, set()).update(prods)
+                referenced_by_name.update(result.get("referenced_by_name") or ())
+                if result.get("opaque"):
+                    any_opaque = True
+            else:
+                found.update(result)
+        fallback_all = bool(any_opaque or problems)
+        for location, meta in pin_results:
+            found.update(_select_pin_artifacts(
+                location, meta, referenced_by_pkg, referenced_by_name, fallback_all,
+                platform_filtered_pkgs=platform_filtered_pkgs,
+            ))
     if visited is not None:
         visited.extend(sorted(seen))
     return sorted(found.items())
@@ -390,37 +811,128 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
 # the top of each visited package (its manifests, Package.resolved, and the pins they decode, such as CmuxNext's
 # app-ffi-pin.json, which names the CCmuxAppFFI zip), the variables the manifests read, and the toolchain.
 # tests/test_ci_swiftpm_prefetch_shared_cache.py holds every manifest in the repository to reading only such files.
-GRAPH_CACHE_VERSION = "1"
+GRAPH_CACHE_VERSION = "4"
 ENV_READ = re.compile(r'environment\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)')
 ENV_ANY = re.compile(r"environment\s*\[|getenv\s*\(")
 
 
-def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
+def graph_digest(packages: list[Path], env: dict[str, str], *, base: Path | None = None) -> str | None:
     """The digest of what the walk read from `packages`, or None when a manifest reads a variable by a name this
-    cannot see (then the walk runs every time)."""
+    cannot see (then the walk runs every time). When `base` is given, each package is labeled by its path relative
+    to `base` so identical checkouts in different job directories or warm slots share the same digest."""
     digest = hashlib.sha256(GRAPH_CACHE_VERSION.encode())
     names: set[str] = set()
+    base_str = str(base.resolve()) if base is not None else None
     for package in packages:
-        digest.update(f"\0package {package}".encode())
-        files = sorted(path for path in package.iterdir() if path.is_file())
-        for path in files:
-            body = path.read_bytes()
-            digest.update(f"\0{path.name} {len(body)}\0".encode() + body)
-            if MANIFEST.fullmatch(path.name):
+        label = os.path.relpath(str(package.resolve()), base_str) if base_str is not None else str(package)
+        digest.update(f"\0package {label}".encode())
+        files: list[tuple[str, str]] = []
+        with os.scandir(package) as it:
+            for entry in it:
+                if entry.is_file(follow_symlinks=True):
+                    files.append((entry.name, entry.path))
+        files.sort(key=lambda item: item[0])
+        manifest_bodies: dict[str, bytes] = {}
+        manifest_text_parts: list[str] = []
+        for fname, fpath in files:
+            if MANIFEST.fullmatch(fname):
+                with open(fpath, "rb") as fh:
+                    body = fh.read()
+                manifest_bodies[fname] = body
+                manifest_text_parts.append(body.decode("utf-8", "replace"))
+        manifest_text = "\n".join(manifest_text_parts)
+        for fname, fpath in files:
+            if fname not in manifest_bodies and (
+                fname in NON_MANIFEST_METADATA_FILES or fname.lower().endswith(".md")
+            ):
+                if fname not in manifest_text:
+                    continue
+            body = manifest_bodies.get(fname)
+            if body is None:
+                with open(fpath, "rb") as fh:
+                    body = fh.read()
+            digest.update(f"\0{fname} {len(body)}\0".encode())
+            digest.update(body)
+            if fname in manifest_bodies:
                 text = body.decode("utf-8", "replace")
                 literal = [a or b for a, b in ENV_READ.findall(text)]
                 if len(literal) != len(ENV_ANY.findall(text)):
                     return None
                 names.update(literal)
+    if env.get("CMUX_SWIFTPM_TARGET_LINUX") == "1":
+        names.add("CMUX_SWIFTPM_TARGET_LINUX")
     for name in sorted(names):
         digest.update(f"\0env {name}={env.get(name)!r}".encode())
     return digest.hexdigest()
 
 
+def _relativize_dump_paths(dump: dict, package: Path) -> dict:
+    """Normalize absolute fileSystem dependency paths in a dump-package JSON relative to `package` so cached dumps
+    are reusable across ephemeral job directories and warm slots."""
+    deps = dump.get("dependencies")
+    if not isinstance(deps, list):
+        return dump
+    pkg_str = str(package.resolve())
+    changed = False
+    new_deps = []
+    for dep in deps:
+        if not isinstance(dep, dict):
+            new_deps.append(dep)
+            continue
+        entries = dep.get("fileSystem")
+        if isinstance(entries, list):
+            new_entries = []
+            entries_changed = False
+            for entry in entries:
+                if isinstance(entry, dict):
+                    updated = dict(entry)
+                    entry_changed = False
+                    for key in ("path", "location"):
+                        val = updated.get(key)
+                        if isinstance(val, str) and os.path.isabs(val):
+                            updated[key] = os.path.relpath(val, pkg_str)
+                            entry_changed = True
+                    if entry_changed:
+                        entries_changed = True
+                        new_entries.append(updated)
+                    else:
+                        new_entries.append(entry)
+                else:
+                    new_entries.append(entry)
+            if entries_changed:
+                changed = True
+                new_dep = dict(dep)
+                new_dep["fileSystem"] = new_entries
+                new_deps.append(new_dep)
+            else:
+                new_deps.append(dep)
+        elif dep.get("kind") == "fileSystem":
+            updated = dict(dep)
+            dep_changed = False
+            for key in ("path", "location"):
+                val = updated.get(key)
+                if isinstance(val, str) and os.path.isabs(val):
+                    updated[key] = os.path.relpath(val, pkg_str)
+                    dep_changed = True
+            if dep_changed:
+                changed = True
+                new_deps.append(updated)
+            else:
+                new_deps.append(dep)
+        else:
+            new_deps.append(dep)
+    if not changed:
+        return dump
+    out = dict(dump)
+    out["dependencies"] = new_deps
+    return out
+
+
 # A miss of the whole-graph memo re-ran `swift package dump-package` on every local package, 43 s on the NIGHTLY
 # publisher (run 48701561068) when one pin file of one package changed. Each package's dump is kept too, keyed by
-# what that dump reads (graph_digest of the one package), so a miss re-evaluates only the packages that changed.
-DUMP_CACHE_VERSION = "1"
+# what that dump reads (path-relative graph_digest of the one package), so a miss re-evaluates only the packages
+# that changed, even across ephemeral job directories and warm slots.
+DUMP_CACHE_VERSION = "2"
 
 
 def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
@@ -429,8 +941,9 @@ def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[s
     manifests read, or the toolchain changed since a dump of it."""
     if identity is None:
         return dump_package(path, swift, env)
+    resolved_path = path.resolve()
     try:
-        digest = graph_digest([path], {**os.environ, **(env or {})})
+        digest = graph_digest([resolved_path], {**os.environ, **(env or {})}, base=resolved_path)
     except OSError:
         digest = None
     if digest is None:
@@ -441,7 +954,7 @@ def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[s
         return json.loads(record.read_text())
     except (OSError, ValueError):
         pass
-    dump = dump_package(path, swift, env)
+    dump = _relativize_dump_paths(dump_package(path, swift, env), resolved_path)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
@@ -460,50 +973,84 @@ def toolchain_identity(swift: str) -> str:
 
 def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
                          collect=graph_artifacts) -> list[tuple[str, str]]:
-    """graph_artifacts, answered from the store when no input of the last walk of `root` changed."""
+    """graph_artifacts, answered from the store when no input of the last walk of `root` changed.
+    Keyed by `root`'s own content digest and relative visited package paths so identical checkouts across
+    ephemeral job directories and warm slots reuse the cached walk without re-running `dump-package`."""
     merged = {**os.environ, **(env or {})}
     try:
         identity = toolchain_identity(swift)
     except (OSError, subprocess.SubprocessError):
         return collect(root, store, swift, env)
-    key = hashlib.sha256(f"{GRAPH_CACHE_VERSION}\0{root.resolve()}\0{identity}".encode()).hexdigest()
-    record = store / "graphs" / f"{key}.json"
+    root_resolved = root.resolve()
     try:
-        kept = json.loads(record.read_text())
-        packages = [Path(path) for path in kept["packages"]]
-        if packages and graph_digest(packages, merged) == kept["digest"]:
-            say(f"package graph of {root} unchanged since its last walk: {len(kept['artifacts'])} binary artifacts")
-            return [tuple(item) for item in kept["artifacts"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+        root_digest = graph_digest([root_resolved], merged, base=root_resolved)
+    except OSError:
+        root_digest = None
+    if root_digest is not None:
+        graph_key = hashlib.sha256(f"{GRAPH_CACHE_VERSION}\0{root_digest}\0{identity}".encode()).hexdigest()
+        record = store / "graphs" / f"{graph_key}.json"
+    else:
+        record = None
+    if record is not None:
+        try:
+            kept = json.loads(record.read_text())
+            rel_packages = kept["rel_packages"]
+            packages = [(root_resolved / rel).resolve() for rel in rel_packages]
+            if packages and graph_digest(packages, merged, base=root_resolved) == kept["digest"]:
+                say(f"package graph of {root} unchanged since its last walk: {len(kept['artifacts'])} binary artifacts")
+                return [tuple(item) for item in kept["artifacts"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     visited: list[Path] = []
     problems: list[str] = []
     if collect is graph_artifacts:
         found = collect(root, store, swift, env, visited=visited, problems=problems, identity=identity)
     else:
         found = collect(root, store, swift, env, visited=visited, problems=problems)
-    try:
-        digest = graph_digest(visited, merged) if visited and not problems else None
-        if digest:
-            record.parent.mkdir(parents=True, exist_ok=True)
-            tmp = record.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"root": str(root.resolve()), "packages": [str(path) for path in visited],
-                                       "digest": digest, "artifacts": found}))
-            tmp.replace(record)
-    except OSError as error:
-        warn(f"could not keep the package graph of {root}: {error}")
+    if record is not None:
+        try:
+            resolved_visited = [path.resolve() for path in visited]
+            digest = graph_digest(resolved_visited, merged, base=root_resolved) if resolved_visited and not problems else None
+            if digest:
+                rel_packages = [os.path.relpath(str(path), str(root_resolved)) for path in resolved_visited]
+                record.parent.mkdir(parents=True, exist_ok=True)
+                tmp = record.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps({"rel_packages": rel_packages, "digest": digest, "artifacts": found}))
+                tmp.replace(record)
+        except OSError as error:
+            warn(f"could not keep the package graph of {root}: {error}")
     return found
 
 
 def sha256(path: Path) -> str:
+    if _HAS_FILE_DIGEST:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
     digest = hashlib.sha256()
+    buf = bytearray(256 << 10)
+    view = memoryview(buf)
     with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
     return digest.hexdigest()
 
 
 GITHUB_RELEASE_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+/[^/]+)$")
+
+
+def fleet_release_proxy(environ=os.environ) -> str:
+    """The release route of the controller this host names privately (environment, worker env, fleet client,
+    registry), or "": never the public listener, so a host outside the fleet goes straight to GitHub."""
+    with contextlib.suppress(Exception):
+        import fleet_config
+        controller = (fleet_config.from_env(environ) or fleet_config.from_worker_env()
+                      or fleet_config.from_client(environ) or fleet_config.from_registry(environ)).rstrip("/")
+        if controller:
+            return f"{controller}/v1/github-release"
+    return ""
 
 
 def release_proxy_url(url: str, environ=os.environ) -> str | None:
@@ -513,8 +1060,13 @@ def release_proxy_url(url: str, environ=os.environ) -> str | None:
     its worker sets CMUX_CI_GITHUB_RELEASE_PROXY to the controller's release route, which downloads
     https://github.com/OWNER/NAME/releases/download/TAG/FILE once with its own read token and caches it
     (cmuxterm-hq build-fleet/cmd/controller/github_release_proxy.go). The checksum is still checked here.
+    A step that leaves the variable unset (the nightly's Release build) reads the same route from the fleet
+    controller its host already names (fleet_config.py), so a new CCmuxAppFFI zip comes from that cache before
+    GitHub: a slow GitHub download held the nightly's compile for minutes. GitHub stays the fallback.
     """
-    proxy = environ.get("CMUX_CI_GITHUB_RELEASE_PROXY", "").strip().rstrip("/")
+    named = environ.get("CMUX_CI_GITHUB_RELEASE_PROXY")  # set but empty, or "off": no proxy
+    proxy = fleet_release_proxy(environ) if named is None else named.strip().rstrip("/")
+    proxy = "" if proxy == "off" else proxy
     match = GITHUB_RELEASE_URL.match(url)
     if not proxy or not match:
         return None
@@ -527,6 +1079,9 @@ CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retr
 FLOOR_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
                    "--retry-all-errors", "--connect-timeout", "15", "--max-time", str(TRY_MAX_SECONDS),
                    "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", DOWNLOAD_FLOOR_SECONDS]
+PROXY_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "0",
+                   "--connect-timeout", PROXY_CONNECT_TIMEOUT, "--max-time", str(TRY_MAX_SECONDS),
+                   "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", PROXY_SPEED_TIME]
 
 
 def bounded_try(args: list[str], deadline: float) -> tuple[list[str], float]:
@@ -644,10 +1199,10 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
         proxied = release_proxy_url(url, environ)
         if proxied:
             try:
-                # Two retries, not four: GitHub is the fallback.
-                proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
-                              for i, arg in enumerate(CURL_ARGS)]
-                args, timeout = bounded_try(proxy_args + ["--output", str(destination), proxied], deadline)
+                # Use a tight connect/throughput bound with no retry for the optional release proxy:
+                # GitHub is the immediate fallback, so a dead or crawling proxy must not burn 30-71 s
+                # before failing over.
+                args, timeout = bounded_try(PROXY_CURL_ARGS + ["--output", str(destination), proxied], deadline)
                 run(args, check=True, timeout=timeout)
                 return
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
@@ -757,9 +1312,17 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     """Put `blob` at SwiftPM's cache name for `url` (a hard link when the store shares its file system)."""
     cache.mkdir(parents=True, exist_ok=True)
     entry = cache / swiftpm_cache_key(url)
-    if entry.is_file() and not entry.is_symlink() and entry.stat().st_size == blob.stat().st_size \
-            and (os.path.samefile(entry, blob) or sha256(entry) == blob.stem):
-        return entry  # already the right file (SwiftPM's own download of it, too): never swapped under a reader
+    try:
+        st_entry = os.lstat(entry)
+    except OSError:
+        st_entry = None
+    if st_entry is not None and stat.S_ISREG(st_entry.st_mode):
+        st_blob = os.stat(blob)
+        if st_entry.st_size == st_blob.st_size and (
+            (st_entry.st_dev == st_blob.st_dev and st_entry.st_ino == st_blob.st_ino)
+            or sha256(entry) == blob.stem
+        ):
+            return entry  # already the right file (SwiftPM's own download of it, too): never swapped under a reader
     tmp = entry.with_name(f".{entry.name}.{os.getpid()}.tmp")
     tmp.unlink(missing_ok=True)
     try:

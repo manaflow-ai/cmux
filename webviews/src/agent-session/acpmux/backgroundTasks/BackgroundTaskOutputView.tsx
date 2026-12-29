@@ -117,6 +117,11 @@ export function BackgroundTaskOutputView({
   const prevTaskId = useRef(task.id);
   const scroller = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
+  const pendingScrollCleanup = useRef<(() => void) | undefined>(undefined);
+  const clearPendingScroll = () => {
+    pendingScrollCleanup.current?.();
+    pendingScrollCleanup.current = undefined;
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -127,6 +132,8 @@ export function BackgroundTaskOutputView({
       outCleanup.current?.();
       cmdCleanup.current = undefined;
       outCleanup.current = undefined;
+      pendingScrollCleanup.current?.();
+      pendingScrollCleanup.current = undefined;
     };
   }, []);
   useEffect(() => {
@@ -139,6 +146,8 @@ export function BackgroundTaskOutputView({
     cmdCleanup.current = undefined;
     outCleanup.current = undefined;
     stickBottom.current = true;
+    pendingScrollCleanup.current?.();
+    pendingScrollCleanup.current = undefined;
     setCopiedCmd(false);
     setCopiedOut(false);
   }, [task.id]);
@@ -146,13 +155,29 @@ export function BackgroundTaskOutputView({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !running || !stickBottom.current) return;
+    const doc = el.ownerDocument;
+    if (isPageHidden(doc)) {
+      if (!pendingScrollCleanup.current) {
+        const stop = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          pendingScrollCleanup.current = undefined;
+          stop();
+          const node = scroller.current;
+          if (node?.isConnected && stickBottom.current) node.scrollTop = node.scrollHeight;
+        }, doc);
+        pendingScrollCleanup.current = stop;
+      }
+      return;
+    }
+    clearPendingScroll();
     el.scrollTop = el.scrollHeight;
   }, [plainOutput, running]);
 
   const onScroll = () => {
     const el = scroller.current;
-    if (!el) return;
+    if (!el || isPageHidden(el.ownerDocument)) return;
     stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_STICKY_PX;
+    if (!stickBottom.current) clearPendingScroll();
   };
 
   const digits = Math.max(2, String(startLine + visibleLines.length).length);
