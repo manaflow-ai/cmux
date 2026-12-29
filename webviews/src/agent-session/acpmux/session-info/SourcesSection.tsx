@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { useSessionScopedState } from "../useSessionScopedState";
 
@@ -174,7 +174,10 @@ function SourceRow({
   cwd,
 }: RowProps & { label: string }) {
   const t = useT();
-  const sourceScopeKey = `${source.kind ?? ""}\0${source.url ?? ""}\0${source.label ?? ""}\0${source.image?.id ?? ""}\0${source.image?.src ?? ""}`;
+  const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
+  // The same chat and path can move off this Mac and back. The local action disappears
+  // while away, even though the row label and session id stay the same.
+  const sourceScopeKey = `${source.kind ?? ""}\0${source.url ?? ""}\0${source.label ?? ""}\0${source.image?.id ?? ""}\0${source.image?.src ?? ""}\0${onOpenFile ? (path ?? "") : ""}`;
   const [failure, setFailure] = useSessionScopedState<string | undefined>(sourceScopeKey, undefined);
   const mounted = useRef(true);
   const pending = useRef(false);
@@ -187,7 +190,7 @@ function SourceRow({
       pending.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     pending.current = false;
   }, [sourceScopeKey]);
@@ -210,7 +213,6 @@ function SourceRow({
       <span className="acpmux-session-info-source__label">{label || t("image.viewer")}</span>
     </>
   );
-  const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
   const image = source.image;
   let target = content;
   if (image && onOpenImage && (image.src || readImage))

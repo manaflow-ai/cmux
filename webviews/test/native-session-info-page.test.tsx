@@ -246,6 +246,57 @@ test("a refused source open is visible in the next native model", async () => {
   expect(source()).toMatchObject({ tone: "failed", subtitle: "Could not open file" });
 });
 
+for (const when of ["before move", "while away", "after return"]) {
+  test(`native Sources: a local refusal ${when} belongs only to the original location`, async () => {
+    const { chatOnThisMac } = await import("../src/agent-session/acpmux/chatMachine");
+    const calls: string[] = [];
+    let refuse!: (error: Error) => void;
+    const draw = async (peer?: string) => {
+      const summary = { sessionId: "chat", cwd: "/project", hostKind: "local" as const, ...(peer ? { peer } : {}) };
+      const peerKinds = { home: "cloud" as const };
+      await render({
+        ...props(),
+        summary,
+        peerKinds,
+        made: { outputs: [], pullRequests: [], scheduled: [], sources: [{ kind: "file", label: "src/main.ts" }] },
+        onOpenSourceFile: chatOnThisMac(summary, peerKinds)
+          ? async (path) => {
+              calls.push(path);
+              if (calls.length === 1)
+                await new Promise<void>((_, reject) => {
+                  refuse = reject;
+                });
+            }
+          : undefined,
+      });
+      await flushFrame();
+    };
+    const fail = async () => {
+      await act(async () => refuse(new Error("Old local failure")));
+      await flushFrame();
+    };
+    const source = () => model()!.sections.find((section) => section.id === "sources")!.rows[0]!;
+    await draw();
+    await act(async () => runNativeSessionInfoAction(source().action));
+    if (when === "before move") {
+      await fail();
+      expect(source().subtitle).toBe("Old local failure");
+    }
+    await draw("home");
+    if (when === "while away") await fail();
+    expect(source().title).toBe("src/main.ts");
+    expect(source().action).toBeUndefined();
+    expect(source().tone).not.toBe("failed");
+    expect(calls).toHaveLength(1);
+    await draw();
+    await act(async () => runNativeSessionInfoAction(source().action));
+    if (when === "after return") await fail();
+    expect(calls).toEqual(["/project/src/main.ts", "/project/src/main.ts"]);
+    expect(source().tone).not.toBe("failed");
+    expect(source().action).toBeDefined();
+  });
+}
+
 test("native edge reset uses the same saved default width as the web edge", async () => {
   await render(props());
   await flushFrame();
