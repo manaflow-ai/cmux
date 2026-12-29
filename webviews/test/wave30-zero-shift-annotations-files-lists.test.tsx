@@ -369,10 +369,26 @@ describe("Wave 30 zero-shift annotations, markdown file pane, lists, and GoBack"
       loadSeq: 2,
     };
 
+    const editorReady = new Promise<void>((resolve) => {
+      const hasEditor = () => Boolean(mount.querySelector(".fv-outline, .ProseMirror, [contenteditable]"));
+      if (hasEditor()) {
+        resolve();
+        return;
+      }
+      const mo = new win.MutationObserver(() => {
+        if (hasEditor()) {
+          mo.disconnect();
+          resolve();
+        }
+      });
+      mo.observe(mount, { childList: true, subtree: true });
+    });
+
     await act(async () => {
       root!.render(<Spy file={fileA} seq={1} />);
-      // Let dynamic markdown editor module load and mount.
-      await new Promise((r) => setTimeout(r, 80));
+    });
+    await act(async () => {
+      await editorReady;
     });
 
     const scroller = mount.querySelector<HTMLDivElement>(".fv-md-scroll")!;
