@@ -849,10 +849,42 @@ if [[ "$mode" == head-check ]]; then
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
-  step "every Cargo.lock matches its manifests" python3 scripts/cmux-next/cargo-locks.py check --strict --base "$base"
+  # Both checks are read-only and head-check always runs both even on failure: overlap Cargo.lock
+  # validation (~8-18s) behind the foreground `cargo check --workspace` so it adds zero serial wall
+  # time while keeping deterministic step logs, summary row order, and first_rc precedence.
+  hc_locks_dir="$(mktemp -d)"
+  (
+    hc_locks_t0=$SECONDS
+    hc_locks_rc=0
+    python3 scripts/cmux-next/cargo-locks.py check --strict --base "$base" > "$hc_locks_dir/locks.log" 2>&1 || hc_locks_rc=$?
+    printf '%s\n' "$hc_locks_rc" > "$hc_locks_dir/locks.rc"
+    printf '%s\n' "$((SECONDS - hc_locks_t0))" > "$hc_locks_dir/locks.sec"
+  ) &
+  hc_locks_pid=$!
   # cmux-tui.yml's Linux clippy set (cmux-holder-v3 is a frozen fixture); --keep-going: one round finds every red crate.
-  step "cargo check --workspace --all-targets --locked (cmux-tui)" \
-    bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short'
+  hc_check_t0=$SECONDS
+  hc_check_rc=0
+  echo "=== step cargo check --workspace --all-targets --locked (cmux-tui): bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short'"
+  bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short' || hc_check_rc=$?
+  hc_check_sec=$((SECONDS - hc_check_t0))
+  wait "$hc_locks_pid" || true
+  hc_locks_rc="$(cat "$hc_locks_dir/locks.rc" 2>/dev/null || echo 1)"
+  hc_locks_sec="$(cat "$hc_locks_dir/locks.sec" 2>/dev/null || echo 0)"
+  echo "=== step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base $base (overlapped)"
+  [[ -f "$hc_locks_dir/locks.log" ]] && cat "$hc_locks_dir/locks.log"
+  rm -rf "$hc_locks_dir"
+  if [[ "$hc_locks_rc" -eq 0 ]]; then
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"pass"$'\t'"$hc_locks_sec")
+  else
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"FAIL (exit $hc_locks_rc)"$'\t'"$hc_locks_sec")
+    [[ "$first_rc" -ne 0 ]] || first_rc=$hc_locks_rc
+  fi
+  if [[ "$hc_check_rc" -eq 0 ]]; then
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"pass"$'\t'"$hc_check_sec")
+  else
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"FAIL (exit $hc_check_rc)"$'\t'"$hc_check_sec")
+    [[ "$first_rc" -ne 0 ]] || first_rc=$hc_check_rc
+  fi
   if [[ "$first_rc" -ne 0 ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
   fi

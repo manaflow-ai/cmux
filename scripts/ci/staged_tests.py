@@ -169,12 +169,22 @@ def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
     out: dict[str, dict[Path, str]] = {}
     if not base.is_dir():
         return out
-    for rel_tail, p in _scandir_regular_files(base, skip_suffix=BASE_SUFFIX):
+    entries = _scandir_regular_files(base, skip_suffix=BASE_SUFFIX)
+    if not entries:
+        return out
+    paths = [p for _, p in entries]
+    workers = min(8, os.cpu_count() or 4, len(paths))
+    if workers > 1 and len(paths) >= 16:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            digests = list(pool.map(_sha256_file, paths))
+    else:
+        digests = [_sha256_file(p) for p in paths]
+    for (rel_tail, p), digest in zip(entries, digests):
         rel = f"tests/{rel_tail}"
         m = VARIANT.match(rel)
         if m:
             rel = m["base"]
-        out.setdefault(rel, {})[p] = _sha256_file(p)
+        out.setdefault(rel, {})[p] = digest
     return out
 
 
@@ -523,15 +533,13 @@ def keep(root: Path, read, *, inventory=None, read_many=None) -> list[str]:
     return [rel for rel, _ in matches]
 
 
-def overlay(root: Path, tree: Path, base: str | None = None) -> None:
-    """Lay ci-stable into a fresh worktree without consuming the shared staged copies."""
-    if not root.is_absolute() or not all((root / rel).is_dir() for rel in ("scripts/ci", "tests")):
-        raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
-    tree = tree.resolve(strict=True)
+def _excluded_paths(root: Path) -> set[str]:
     private = root / "infra-only.txt"
-    excluded = {line for raw in private.read_text().splitlines()
-                if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
-    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
+    return ({line for raw in private.read_text().splitlines()
+             if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set())
+
+
+def _lay_overlay(root: Path, tree: Path, excluded: set[str], matches: set[str]) -> None:
     counts = {}
     verified_dirs: set[Path] = set()
     copy_jobs: list[tuple[Path, Path]] = []
@@ -567,6 +575,40 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
                 _copy_one(pair)
     print(f"staged_tests: laid ci-stable overlay ({counts['scripts/ci']} scripts, {counts['tests']} test files); "
           f"kept {len(matches - excluded)} staged matches in the worktree")
+
+
+def overlay(root: Path, tree: Path, base: str | None = None) -> None:
+    """Lay ci-stable into a fresh worktree without consuming the shared staged copies."""
+    if not root.is_absolute() or not all((root / rel).is_dir() for rel in ("scripts/ci", "tests")):
+        raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
+    tree = tree.resolve(strict=True)
+    excluded = _excluded_paths(root)
+    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
+    _lay_overlay(root, tree, excluded, matches)
+
+
+def check_and_overlay(root: Path, tree: Path, changed: list[str], pr: str = "PR", base: str | None = None) -> int:
+    """Run check() then overlay() in one pass, sharing staged_copies() and kept() so land-gates
+    never starts two Python processes or hashes staged copies twice. Exits 1 before copying if
+    any changed path would be silently replaced by the overlay."""
+    if not root.is_absolute() or not all((root / rel).is_dir() for rel in ("scripts/ci", "tests")):
+        raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
+    tree = tree.resolve(strict=True)
+    excluded = _excluded_paths(root)
+    read = tree_reader(tree)
+    inventory = staged_copies(root / STAGED)
+    resolved_base = resolve_base(tree, base)
+    matches = {rel for rel, _ in _staged_matches(inventory, read, tree, resolved_base)}
+    relevant = [rel for rel in sorted(set(changed))
+                if (rel.startswith("tests/") or rel.startswith("scripts/ci/")) and rel not in excluded]
+    findings = replaced(root, read, relevant, matches, copies=inventory) if relevant else []
+    if findings:
+        print(f"staged_tests: {len(findings)} changed file(s) the ci-stable overlay replaces with other bytes, so land gates "
+              f"will not run your edit:\n{staging_steps(findings, pr)}")
+        return 1
+    print(f"staged_tests: none of {len(changed)} changed path(s) is replaced by the ci-stable overlay")
+    _lay_overlay(root, tree, excluded, matches)
+    return 0
 
 
 # A base rerun judges a red by running the same file at the merge parent. The head ran with ci-stable laid over its
@@ -624,13 +666,11 @@ def owned_edits(root: Path, tree: Path, changed: list[str], base: str | None = N
     return replaced(root, read, relevant, matches)
 
 
-def replaced(root: Path, read, changed: list[str], matches: set[str]) -> list[tuple[str, str]]:
+def replaced(root: Path, read, changed: list[str], matches: set[str], *,
+             copies: dict[str, dict[Path, str]] | None = None) -> list[tuple[str, str]]:
     """owned_edits for any reader (a tree or a commit), given the staged MATCHES the lay keeps."""
-    private = root / "infra-only.txt"
-    excluded = {line for raw in private.read_text().splitlines()
-                if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
+    excluded = _excluded_paths(root)
     out = []
-    copies = None
     for rel in sorted(set(changed)):
         if not (rel.startswith("tests/") or rel.startswith("scripts/ci/")) or rel in excluded or rel in matches:
             continue
@@ -973,6 +1013,9 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--root", type=Path, required=True)
     o.add_argument("--tree", type=Path, required=True)
     o.add_argument("--base", help="the land's base commit (trusted): staged copies rebased onto it are kept too")
+    o.add_argument("--check-changed-file", type=Path,
+                   help="also check these changed paths before overlaying, exiting 1 without copying on owned edits")
+    o.add_argument("--pr", default=os.environ.get("CMUX_PR_NUMBER") or os.environ.get("PR_NUMBER") or "PR")
     c = sub.add_parser("check")
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--tree", type=Path, required=True)
@@ -996,6 +1039,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-lints", action="store_true", help="skip infra's lints on the promoted copies (not for landing)")
     a = ap.parse_args(argv)
     if a.cmd == "overlay":
+        if a.check_changed_file is not None:
+            changed = [c.strip() for c in a.check_changed_file.read_text().split("\n") if c.strip()]
+            return check_and_overlay(a.root, a.tree, changed, a.pr, a.base)
         overlay(a.root, a.tree, a.base)
         return 0
     if a.cmd == "check":
@@ -1057,3 +1103,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

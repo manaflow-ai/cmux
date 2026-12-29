@@ -644,12 +644,22 @@ def resolve_disk_cache_dir(env: Mapping[str, str] | None = None, *, create: bool
             shared = (source.get("CMUX_CI_SHARED_CACHE_DIR") or "").strip()
         else:
             shared = (source.get("CI_SHARED_CACHE_DIR") or "").strip()
-        if not shared:
-            return None
-        shared_path = Path(shared)
-        if not shared_path.is_dir():
-            return None
-        cache_dir = shared_path / CACHE_SUBDIR
+        if shared:
+            shared_path = Path(shared)
+            if not shared_path.is_dir():
+                return None
+            cache_dir = shared_path / CACHE_SUBDIR
+        else:
+            # L3 fallback for runners without a host shared cache (e.g. pool-step-overflow / Blacksmith):
+            # reuse ci_steps.py's job-scoped NEW_RED_ONLY_BASE_CACHE directory so concurrent steps,
+            # shards, and retries share base verdicts instead of skipping with reason=unconfigured.
+            job_base = (source.get("NEW_RED_ONLY_BASE_CACHE") or "").strip()
+            if not job_base:
+                return None
+            job_base_path = Path(job_base)
+            if job_base_path.is_symlink() or not job_base_path.is_dir():
+                return None
+            cache_dir = job_base_path / "verdict-cache"
     if cache_dir.is_symlink():
         return None
     if create:

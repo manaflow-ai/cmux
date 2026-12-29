@@ -619,6 +619,47 @@ grep -q 'pass (no workspace package)' < <(printf '%s\n' "$out") || fail "clippy-
 out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k NOOP_HAS_PKG=1 /bin/bash "$SCRIPT" compile-rust "$nbase") 2>&1) || fail "compile-rust with changed workspace package failed: $out"
 grep -q '^noop-seed restore' "$TMP/calls" || fail "compile-rust with changed workspace package skipped clippy-base-seed restore: $(calls)"
 grep -q 'full run' < <(printf '%s\n' "$out") || fail "compile-rust with changed workspace package did not run full clippy: $out"
+
+# head-check overlaps `every Cargo.lock matches its manifests` behind `cargo check --workspace`
+# while keeping deterministic summary order and exit=1 on either failure.
+mkdir -p "$NOOP/scripts/cmux-next" "$TMP/hc-barrier"
+cat >"$NOOP/scripts/cmux-next/cargo-locks.py" <<HCL
+import os, pathlib, sys, time
+b = pathlib.Path("$TMP/hc-barrier")
+(b / "locks").write_text("here")
+deadline = time.monotonic() + 3.0
+while not (b / "cargo").exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+if not (b / "cargo").exists():
+    sys.stderr.write("cargo-locks did not overlap with cargo check\n")
+    sys.exit(42)
+print("cargo-locks: ok")
+sys.exit(int(os.environ.get("HC_LOCKS_RC", "0")))
+HCL
+cat >"$TMP/bin/cargo" <<HCC
+#!/bin/bash
+if [[ "\$1" == check ]]; then
+  echo "cargo check \$*" >> "$TMP/calls"
+  touch "$TMP/hc-barrier/cargo"
+  for _ in \$(seq 1 150); do [[ -f "$TMP/hc-barrier/locks" ]] && break; sleep 0.02; done
+  [[ -f "$TMP/hc-barrier/locks" ]] || { echo "cargo check did not overlap with cargo-locks" >&2; exit 43; }
+  exit "\${HC_CARGO_RC:-0}"
+fi
+exit 0
+HCC
+chmod +x "$TMP/bin/cargo"
+: >"$TMP/calls"
+out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" head-check "$nbase") 2>&1) || fail "head-check overlapped green run failed: $out"
+grep -q 'cargo-locks: ok' < <(printf '%s\n' "$out") || fail "head-check missing cargo-locks output: $out"
+grep -q '^every Cargo\.lock matches its manifests *pass' < <(printf '%s\n' "$out") || fail "head-check missing lock summary row: $out"
+grep -q '^cargo check --workspace --all-targets --locked (cmux-tui) *pass' < <(printf '%s\n' "$out") || fail "head-check missing cargo summary row: $out"
+# Failure in cargo-locks exits 1 even when cargo check passes (and still runs cargo check).
+rm -f "$TMP/hc-barrier/"*
+status=0
+out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k HC_LOCKS_RC=2 /bin/bash "$SCRIPT" head-check "$nbase") 2>&1) || status=$?
+[[ "$status" == 1 ]] || fail "head-check lock failure must exit 1, got $status: $out"
+grep -q '^every Cargo\.lock matches its manifests *FAIL (exit 2)' < <(printf '%s\n' "$out") || fail "head-check lock FAIL row missing: $out"
+grep -q '^cargo check --workspace --all-targets --locked (cmux-tui) *pass' < <(printf '%s\n' "$out") || fail "head-check cargo pass row missing on lock failure: $out"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 
 ) >"$BASE_TMP/g4.log" 2>&1 &

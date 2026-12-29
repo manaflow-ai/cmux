@@ -493,6 +493,36 @@ class CacheKeyIsolationTest(unittest.TestCase):
         self.assertIn("base-cache SKIP (reason=unconfigured", proc.stdout)
         self.assertFalse((repo / "reds").exists())
 
+    def test_resolve_disk_cache_dir_falls_back_to_job_new_red_only_base_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nro-job-fallback.") as td:
+            root = Path(td)
+            job_base = root / "job-base"
+            job_base.mkdir()
+            shared = root / "shared"
+            shared.mkdir()
+            explicit = root / "explicit"
+
+            # L3 fallback uses NEW_RED_ONLY_BASE_CACHE/verdict-cache when shared dirs are unset/empty.
+            env_l3 = _clean_env({"NEW_RED_ONLY_BASE_CACHE": str(job_base)})
+            resolved = base_cache.resolve_disk_cache_dir(env_l3, create=True)
+            self.assertEqual(resolved, job_base / "verdict-cache")
+            self.assertTrue((job_base / "verdict-cache").is_dir())
+
+            # Precedence: CMUX_CI_SHARED_CACHE_DIR beats NEW_RED_ONLY_BASE_CACHE; explicit beats all.
+            env_l2 = _clean_env({"CMUX_CI_SHARED_CACHE_DIR": str(shared), "NEW_RED_ONLY_BASE_CACHE": str(job_base)})
+            self.assertEqual(base_cache.resolve_disk_cache_dir(env_l2, create=True), shared / base_cache.CACHE_SUBDIR)
+            env_l1 = _clean_env({
+                "CMUX_NEW_RED_ONLY_BASE_CACHE_DIR": str(explicit),
+                "CMUX_CI_SHARED_CACHE_DIR": str(shared),
+                "NEW_RED_ONLY_BASE_CACHE": str(job_base),
+            })
+            self.assertEqual(base_cache.resolve_disk_cache_dir(env_l1, create=True), explicit)
+
+            # Fail-closed: symlinked NEW_RED_ONLY_BASE_CACHE is refused.
+            sym = root / "job-base-link"
+            sym.symlink_to(job_base)
+            self.assertIsNone(base_cache.resolve_disk_cache_dir(_clean_env({"NEW_RED_ONLY_BASE_CACHE": str(sym)}), create=True))
+
     def test_diff_sensitive_tests_isolate_by_changed_paths_while_bool_head_sha_shares(self) -> None:
         repo, base_sha, head_sha = self._make_repo()
         paths1 = repo / "paths1.txt"
