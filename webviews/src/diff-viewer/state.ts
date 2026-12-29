@@ -234,15 +234,43 @@ export function itemCollapsedFileKey(item: DiffItem, scopeKey: string): string {
 
 // `collapsedFiles` stays an array (it is what viewer prefs persist); a lookup goes through a Set built
 // once per array, so building the items is O(items), not O(items x collapsed) (RFD 0199 section 11).
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const collapsedFileSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+const generatedPathSets = new WeakMap<readonly string[], ReadonlySet<string>>();
 
 export function collapsedFileSet(collapsedFiles: readonly string[]): ReadonlySet<string> {
+  if (collapsedFiles.length === 0) return EMPTY_STRING_SET;
   let set = collapsedFileSets.get(collapsedFiles);
   if (set == null) {
     set = new Set(collapsedFiles);
     collapsedFileSets.set(collapsedFiles, set);
   }
   return set;
+}
+
+function generatedPathSet(paths: readonly string[]): ReadonlySet<string> {
+  if (paths.length === 0) return EMPTY_STRING_SET;
+  let set = generatedPathSets.get(paths);
+  if (set == null) {
+    set = new Set(paths);
+    generatedPathSets.set(paths, set);
+  }
+  return set;
+}
+
+function mapItemsIfChanged(items: DiffItem[], transform: (item: DiffItem) => DiffItem): DiffItem[] {
+  let next: DiffItem[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const updated = transform(item);
+    if (updated !== item) {
+      if (next === undefined) next = items.slice(0, i);
+      next.push(updated);
+    } else if (next !== undefined) {
+      next.push(item);
+    }
+  }
+  return next ?? items;
 }
 
 function isUserCollapsed(item: DiffItem, state: Pick<AppState, "collapsedFiles" | "viewedScopeKey">): boolean {
@@ -269,16 +297,25 @@ export function reducer(state: AppState, action: AppAction): AppState {
     }
     case "begin-viewed-load": {
       const session = beginViewedLoad(action.scopeKey);
-      const scoped = { ...state, viewedScopeKey: session.scopeKey };
+      const scoped = session.scopeKey === state.viewedScopeKey ? state : { ...state, viewedScopeKey: session.scopeKey };
+      const nextItems = mapItemsIfChanged(state.items, (item) =>
+        !item.collapsed && isUserCollapsed(item, scoped)
+          ? { ...item, collapsed: true, version: (item.version ?? 0) + 1 }
+          : item,
+      );
+      if (
+        scoped === state &&
+        nextItems === state.items &&
+        state.viewedByPath.size === 0 &&
+        state.viewedLocalEdits.size === 0
+      ) {
+        return state;
+      }
       return {
         ...scoped,
         // The repository is known now, so caret-collapsed files already
         // streamed for it collapse.
-        items: state.items.map((item) =>
-          !item.collapsed && isUserCollapsed(item, scoped)
-            ? { ...item, collapsed: true, version: (item.version ?? 0) + 1 }
-            : item,
-        ),
+        items: nextItems,
         viewedByPath: session.viewedByPath,
         viewedLocalEdits: session.localEdits,
       };
@@ -287,37 +324,39 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         collapsedFiles: action.collapsedFiles,
-        items: state.items.map((item) =>
+        items: mapItemsIfChanged(state.items, (item) =>
           item.id === action.itemId && Boolean(item.collapsed) !== action.collapsed
             ? { ...item, collapsed: action.collapsed, version: (item.version ?? 0) + 1 }
             : item,
         ),
       };
-    case "hydrate-item":
+    case "hydrate-item": {
+      let targetIndex = -1;
+      for (let i = 0; i < state.items.length; i += 1) {
+        if (state.items[i]!.id === action.itemId) {
+          targetIndex = i;
+          break;
+        }
+      }
       if (
         action.expectedFileDiff !== undefined &&
-        !canApplyDeferredHydration(
-          state.items.find((item) => item.id === action.itemId),
-          action.expectedFileDiff,
-        )
+        !canApplyDeferredHydration(targetIndex >= 0 ? state.items[targetIndex] : undefined, action.expectedFileDiff)
       )
         return state;
-      return {
-        ...state,
-        items: state.items.map((item) =>
-          item.id === action.itemId
-            ? withCommentAnnotations(
-                { ...item, fileDiff: action.fileDiff, version: (item.version ?? 0) + 1 },
-                state.comments,
-                state.draft,
-              )
-            : item,
-        ),
-      };
+      if (targetIndex < 0) return state;
+      const items = state.items.slice();
+      const target = items[targetIndex]!;
+      items[targetIndex] = withCommentAnnotations(
+        { ...target, fileDiff: action.fileDiff, version: (target.version ?? 0) + 1 },
+        state.comments,
+        state.draft,
+      );
+      return { ...state, items };
+    }
     case "expand-item":
       return {
         ...state,
-        items: state.items.map((item) =>
+        items: mapItemsIfChanged(state.items, (item) =>
           item.id === action.itemId ? { ...item, collapsed: false, version: (item.version ?? 0) + 1 } : item,
         ),
       };
@@ -329,7 +368,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
       const { viewedByPath } = session;
       // Files already streamed collapse once their stored mark turns out to
       // still match, the same way a late-arriving batch would.
-      const items = state.items.map((item) => {
+      const items = mapItemsIfChanged(state.items, (item) => {
         const viewed = viewedStateOfItem(item, viewedByPath) === "viewed";
         return viewed && !item.collapsed ? { ...item, collapsed: true, version: (item.version ?? 0) + 1 } : item;
       });
@@ -340,7 +379,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case "set-generated-paths":
       return { ...state, generatedPaths: action.paths };
     case "set-whitespace-hidden":
-      return { ...state, whitespaceHidden: action.hidden };
+      return state.whitespaceHidden === action.hidden ? state : { ...state, whitespaceHidden: action.hidden };
     case "apply-persisted-options": {
       // `hideWhitespace` changes the diff, so only the toolbar (set-option, then a refresh) changes it
       // after boot; first paint takes it from the payload's seeded prefs, as the session opens.
@@ -349,7 +388,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return {
         ...withCollapsed,
         // Files streamed before the stored preferences arrived collapse now.
-        items: state.items.map((item) =>
+        items: mapItemsIfChanged(state.items, (item) =>
           !item.collapsed && isUserCollapsed(item, withCollapsed)
             ? { ...item, collapsed: true, version: (item.version ?? 0) + 1 }
             : item,
@@ -392,15 +431,24 @@ export function reducer(state: AppState, action: AppAction): AppState {
       // as they do while a diff streams in place (`rename-item`).
       let activeItemId = state.activeItemId;
       let draft = state.draft;
-      for (const { oldId, newId } of action.renames ?? []) {
-        if (activeItemId === oldId) activeItemId = newId;
-        if (draft?.itemId === oldId) draft = { ...draft, itemId: newId };
+      if (action.renames) {
+        for (let i = 0; i < action.renames.length; i += 1) {
+          const { oldId, newId } = action.renames[i]!;
+          if (activeItemId === oldId) activeItemId = newId;
+          if (draft?.itemId === oldId) draft = { ...draft, itemId: newId };
+        }
       }
       const next = reducer(
         { ...state, activeItemId: "", draft, items: [], languages: ["text"] },
         { type: "append-items", items: action.items },
       );
-      const kept = next.items.some((item) => item.id === activeItemId);
+      let kept = false;
+      for (let i = 0; i < next.items.length; i += 1) {
+        if (next.items[i]!.id === activeItemId) {
+          kept = true;
+          break;
+        }
+      }
       return {
         ...next,
         activeItemId: kept ? activeItemId : next.activeItemId,
@@ -410,26 +458,50 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "append-items": {
-      const generatedPaths = new Set(state.generatedPaths);
-      const nextItems = action.items.map((item) => {
+      const sourceItems = action.items;
+      if (sourceItems.length === 0) {
+        return state.status.loading ? { ...state, status: createDiffViewerStatus("", { loading: false }) } : state;
+      }
+      const generatedPaths = generatedPathSet(state.generatedPaths);
+      const nextItems: DiffItem[] = [];
+      const preloadLangs: string[] = [];
+      for (let i = 0; i < sourceItems.length; i += 1) {
+        const item = sourceItems[i]!;
         resolveDiffItemLanguage(item);
         const annotated = withCommentAnnotations(item, state.comments, state.draft);
-        return prepareAppendedItem(annotated, state, generatedPaths);
-      });
-      const languages = mergeLanguages(state.languages, nextItems.flatMap(diffItemPreloadLanguages));
+        const prepared = prepareAppendedItem(annotated, state, generatedPaths);
+        nextItems.push(prepared);
+        const langs = diffItemPreloadLanguages(prepared);
+        for (let j = 0; j < langs.length; j += 1) preloadLangs.push(langs[j]!);
+      }
+      const languages = mergeLanguages(state.languages, preloadLangs);
       return {
         ...state,
         activeItemId: state.activeItemId || nextItems[0]?.id || "",
-        items: [...state.items, ...nextItems],
+        items: state.items.length === 0 ? nextItems : [...state.items, ...nextItems],
         languages,
         status: state.status.loading ? createDiffViewerStatus("", { loading: false }) : state.status,
       };
     }
     case "relanguage-items": {
       const items = relanguagedItems(state.items);
-      return items.every((item, index) => item === state.items[index])
-        ? state
-        : { ...state, items, languages: mergeLanguages(state.languages, items.flatMap(diffItemPreloadLanguages)) };
+      if (items === state.items) return state;
+      let changed = items.length !== state.items.length;
+      if (!changed) {
+        for (let i = 0; i < items.length; i += 1) {
+          if (items[i] !== state.items[i]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) return state;
+      const preloadLangs: string[] = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const langs = diffItemPreloadLanguages(items[i]!);
+        for (let j = 0; j < langs.length; j += 1) preloadLangs.push(langs[j]!);
+      }
+      return { ...state, items, languages: mergeLanguages(state.languages, preloadLangs) };
     }
     case "reset-diff":
       return {
@@ -450,7 +522,19 @@ export function reducer(state: AppState, action: AppAction): AppState {
         reconcileFailedGeneration: null,
       };
     case "remove-comment": {
-      const comments = state.comments.filter((comment) => comment.id !== action.id);
+      let removeIndex = -1;
+      for (let i = 0; i < state.comments.length; i += 1) {
+        if (state.comments[i]!.id === action.id) {
+          removeIndex = i;
+          break;
+        }
+      }
+      if (removeIndex < 0) return state;
+      const comments = state.comments.slice(0, removeIndex);
+      for (let i = removeIndex + 1; i < state.comments.length; i += 1) {
+        const comment = state.comments[i]!;
+        if (comment.id !== action.id) comments.push(comment);
+      }
       return {
         ...state,
         comments,
@@ -458,9 +542,15 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "remove-comments": {
+      if (action.ids.length === 0 || state.comments.length === 0) return state;
       // Sent comments leave the page together, in one frame; a draft being written stays.
       const sent = new Set(action.ids);
-      const comments = state.comments.filter((comment) => !sent.has(comment.id));
+      const comments: DiffCommentRecord[] = [];
+      for (let i = 0; i < state.comments.length; i += 1) {
+        const comment = state.comments[i]!;
+        if (!sent.has(comment.id)) comments.push(comment);
+      }
+      if (comments.length === state.comments.length) return state;
       return {
         ...state,
         comments,
@@ -472,18 +562,21 @@ export function reducer(state: AppState, action: AppAction): AppState {
         ...state,
         activeItemId: state.activeItemId === action.oldId ? action.newId : state.activeItemId,
         draft: state.draft?.itemId === action.oldId ? { ...state.draft, itemId: action.newId } : state.draft,
-        items: state.items.map((item) =>
+        items: mapItemsIfChanged(state.items, (item) =>
           item.id === action.oldId || item.id === action.newId
             ? { ...item, id: action.newId, version: (item.version ?? 0) + 1 }
             : item,
         ),
       };
-    case "set-active-item":
+    case "set-active-item": {
+      const nextTreePath = action.treePath ?? state.activeTreePath;
+      if (state.activeItemId === action.itemId && state.activeTreePath === nextTreePath) return state;
       return {
         ...state,
         activeItemId: action.itemId,
-        activeTreePath: action.treePath ?? state.activeTreePath,
+        activeTreePath: nextTreePath,
       };
+    }
     case "replace-comments": {
       const draft = action.preserveDraft ? state.draft : null;
       return {
@@ -494,49 +587,55 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "set-copy-feedback":
-      return { ...state, copyFeedback: action.message };
+      return state.copyFeedback === action.message ? state : { ...state, copyFeedback: action.message };
     case "set-draft":
       return {
         ...state,
         draft: action.draft,
         items: applyCommentAnnotations(state.items, state.comments, action.draft),
       };
-    case "set-file-search-open":
-      return { ...state, fileSearchOpen: action.open, filesVisible: action.open ? true : state.filesVisible };
+    case "set-file-search-open": {
+      const nextVisible = action.open ? true : state.filesVisible;
+      if (state.fileSearchOpen === action.open && state.filesVisible === nextVisible) return state;
+      return { ...state, fileSearchOpen: action.open, filesVisible: nextVisible };
+    }
     case "request-file-search":
       return { ...state, fileSearchOpen: true, fileSearchRequest: state.fileSearchRequest + 1, filesVisible: true };
     case "set-find-open":
       // The query is kept when closing so reopening recovers the last search.
-      return { ...state, findOpen: action.open };
+      return state.findOpen === action.open ? state : { ...state, findOpen: action.open };
     case "set-find-query":
-      return { ...state, findQuery: action.query };
+      return state.findQuery === action.query ? state : { ...state, findQuery: action.query };
     case "request-find":
       return { ...state, findOpen: true, findRequest: state.findRequest + 1 };
     case "set-files-width":
-      return { ...state, filesWidth: action.width };
+      return state.filesWidth === action.width ? state : { ...state, filesWidth: action.width };
     case "set-viewer-width":
       return state.viewerWidth === action.width ? state : { ...state, viewerWidth: action.width };
     case "set-files-visible":
-      return { ...state, filesVisible: action.visible };
+      return state.filesVisible === action.visible ? state : { ...state, filesVisible: action.visible };
     case "set-metrics":
       return { ...state, metrics: action.metrics };
     case "set-stream-complete":
       return state.streamComplete ? state : { ...state, streamComplete: true };
     case "set-option":
       if (action.key === "collapsed") {
+        const collapsed = Boolean(action.value);
         return {
           ...state,
-          options: { ...state.options, collapsed: Boolean(action.value) },
+          options: { ...state.options, collapsed },
           items: state.items.map((item) => ({
             ...item,
-            collapsed: Boolean(action.value),
+            collapsed,
             version: (item.version ?? 0) + 1,
           })),
         };
       }
-      return { ...state, options: { ...state.options, [action.key]: action.value } };
+      return state.options[action.key] === action.value
+        ? state
+        : { ...state, options: { ...state.options, [action.key]: action.value } };
     case "set-options-open":
-      return { ...state, optionsOpen: action.open };
+      return state.optionsOpen === action.open ? state : { ...state, optionsOpen: action.open };
     case "set-status":
       return { ...state, status: action.status };
     case "set-tree-source": {
@@ -551,10 +650,16 @@ export function reducer(state: AppState, action: AppAction): AppState {
       };
     }
     case "upsert-comment": {
-      const exists = state.comments.some((comment) => comment.id === action.comment.id);
-      const comments = exists
-        ? state.comments.map((comment) => (comment.id === action.comment.id ? action.comment : comment))
-        : [...state.comments, action.comment];
+      let existingIndex = -1;
+      for (let i = 0; i < state.comments.length; i += 1) {
+        if (state.comments[i]!.id === action.comment.id) {
+          existingIndex = i;
+          break;
+        }
+      }
+      const comments = state.comments.slice();
+      if (existingIndex >= 0) comments[existingIndex] = action.comment;
+      else comments.push(action.comment);
       return {
         ...state,
         comments,

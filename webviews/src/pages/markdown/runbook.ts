@@ -10,15 +10,29 @@ const SHELL_LANGUAGES = new Set(["sh", "bash", "zsh", "shell", "fish", "ksh", "c
 /** Languages whose lines mix `$ command` prompts and the command's output. */
 const SESSION_LANGUAGES = new Set(["console", "shellsession", "terminal"]);
 
+const CRLF_RE = /\r\n?/g;
+const PROMPT_CONT_RE = /^\s*>\s?(.*)$/;
+const PROMPT_CMD_RE = /^\s*[$%]\s+(.*)$/;
+const LINE_CONT_RE = /\\\r?\n\s*/g;
+const MULTI_WS_RE = /\s+/g;
+const SHELL_WS_RE = /\s/;
+const HEREDOC_BREAK_RE = /[\s;&|<>()]/;
+
 /** The fence info string's language (`bash`, `bash title="x"` and `{bash}` all give `bash`). */
 export function fenceLanguage(info: string): string {
-  return (
-    info
-      .trim()
-      .replace(/^\{\.?/, "")
-      .split(/[\s{},]/)[0]
-      ?.toLowerCase() ?? ""
-  );
+  const trimmed = info.trim();
+  if (!trimmed) return "";
+  let start = 0;
+  if (trimmed.charCodeAt(start) === 123) start += 1;
+  if (trimmed.charCodeAt(start) === 46) start += 1;
+  let end = start;
+  const len = trimmed.length;
+  while (end < len) {
+    const c = trimmed.charCodeAt(end);
+    if (c <= 32 || c === 123 || c === 125 || c === 44) break;
+    end += 1;
+  }
+  return end > start ? trimmed.slice(start, end).toLowerCase() : "";
 }
 
 /** Whether a code block of this fence language gets a Run button. */
@@ -37,17 +51,19 @@ export function isRunnableLanguage(language: string): boolean {
  * nothing runs.
  */
 export function runnableCommand(language: string, text: string): string {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  if (!SESSION_LANGUAGES.has(fenceLanguage(language))) return lines.join("\n").trim();
+  const normalized = text.includes("\r") ? text.replace(CRLF_RE, "\n") : text;
+  if (!SESSION_LANGUAGES.has(fenceLanguage(language))) return normalized.trim();
+  const lines = normalized.split("\n");
   const commands: string[] = [];
   let open = CLOSED;
-  for (const line of lines) {
-    const prompted = /^\s*>\s?(.*)$/.exec(line);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const prompted = PROMPT_CONT_RE.exec(line);
     const reading = open.scopes.length > 0 || open.heredocs.length > 0 || open.escaped || open.pipe || open.depth > 0;
     const continued = reading && (!!prompted || (open.escaped && open.scopes.length === 0));
     // While the shell still reads (an open heredoc, quote, pipe or compound command), a `$ ` line
     // with no `> ` is output too, never a new command: the shell would read it into the open one.
-    const prompt = reading ? null : /^\s*[$%]\s+(.*)$/.exec(line);
+    const prompt = reading ? null : PROMPT_CMD_RE.exec(line);
     if (!prompt && !continued) {
       open = CLOSED;
       continue;
@@ -236,7 +252,7 @@ function shellOpen(line: string, before: ShellOpen): ShellOpen {
         } else at++;
       }
       last = "";
-    } else if (/\s/.test(char)) endWord();
+    } else if (SHELL_WS_RE.test(char)) endWord();
     else if (pattern && "|()".includes(char)) {
       // In a pattern `|` separates alternatives and `)` ends it: a command follows.
       endWord();
@@ -299,7 +315,7 @@ function heredocWord(line: string, from: number): { word: string; end: number } 
       else word += char;
     } else if (char === "'" || char === '"') quote = char;
     else if (char === "\\" && at + 1 < line.length) word += line[++at];
-    else if (/[\s;&|<>()]/.test(char)) break;
+    else if (HEREDOC_BREAK_RE.test(char)) break;
     else word += char;
   }
   return word && !quote ? { word, end: at } : null;
@@ -363,7 +379,7 @@ const QUOTES_RE = /['"]/g;
 const DESTRUCTIVE_HINT =
   /rm|sudo|doas|git|drop|truncate|delete|kubectl|oc|helm|terraform|docker|aws|gsutil|gcloud|dd|mkfs|fdisk|diskutil|shred|shutdown|reboot|halt|kill|chmod|chown|find|curl|wget|publish|release|deploy|wrangler|fly|vercel/i;
 
-function destructive(command: string): boolean {
+function destructive(command: string, simple: readonly string[] = simpleCommands(command)): boolean {
   // Fetched code piped into a shell: a fetch anywhere before any `|` into an interpreter asks, quoted
   // or not and whatever stands between them (`curl 'a|b' | tee log | sh`). It over-asks on purpose.
   if (command.includes("|")) {
@@ -377,7 +393,6 @@ function destructive(command: string): boolean {
       }
     }
   }
-  const simple = simpleCommands(command);
   for (let i = 0; i < simple.length; i += 1) {
     if (simple[i]!.length > SEGMENT_LIMIT) return true;
   }
@@ -418,9 +433,15 @@ function simpleCommands(command: string): string[] {
   return commands;
 }
 
-/** The simple commands the patterns read (a longer one already asks as destructive). */
-function segments(command: string): string[] {
-  return simpleCommands(command).filter((segment) => segment.length <= SEGMENT_LIMIT);
+function hasCredentialRisk(simple: readonly string[]): boolean {
+  for (let i = 0; i < simple.length; i += 1) {
+    const segment = simple[i]!;
+    if (segment.length > SEGMENT_LIMIT) continue;
+    for (let j = 0; j < CREDENTIALS.length; j += 1) {
+      if (CREDENTIALS[j]!.test(segment)) return true;
+    }
+  }
+  return false;
 }
 
 /** Code fetched from the network (`curl … | sh`), run by a shell. */
@@ -444,17 +465,18 @@ const DECISION = /\b(if|unless|otherwise|depending|choose|either|whether|in case
 export function stepRisks(command: string, lead = ""): StepRisk[] {
   const risks: StepRisk[] = [];
   // A `\\` line continuation joins one command (`git push \\` then `--force`): match it as one line.
-  command = command.replace(/\\\r?\n\s*/g, " ");
-  if (destructive(command)) risks.push("destructive");
-  if (segments(command).some((segment) => CREDENTIALS.some((pattern) => pattern.test(segment))))
-    risks.push("credentials");
-  if (DECISION.test(lead)) risks.push("decision");
+  const normalized = command.includes("\\") ? command.replace(LINE_CONT_RE, " ") : command;
+  const simple = simpleCommands(normalized);
+  if (destructive(normalized, simple)) risks.push("destructive");
+  if (hasCredentialRisk(simple)) risks.push("credentials");
+  if (lead && DECISION.test(lead)) risks.push("decision");
   return risks;
 }
 
 /** Whether the Run button asks before it sends this command (destructive commands always ask). */
 export function runAsks(command: string): boolean {
-  return stepRisks(command).includes("destructive");
+  const normalized = command.includes("\\") ? command.replace(LINE_CONT_RE, " ") : command;
+  return destructive(normalized);
 }
 
 /** Whether a block's command was read from several lines of a session block (`console`): reading a
@@ -499,6 +521,8 @@ export function runbookSteps(blocks: Iterable<RunbookBlock>): RunbookStep[] {
     const command = isRunnableLanguage(language) ? runnableCommand(language, block.text) : "";
     if (!command) continue;
     const lead = oneLine(block.lead);
+    const risks = stepRisks(command, lead);
+    if (SESSION_LANGUAGES.has(language) && command.includes("\n")) risks.push("transcript");
     steps.push({
       index: steps.length + 1,
       section: oneLine(block.section),
@@ -506,7 +530,7 @@ export function runbookSteps(blocks: Iterable<RunbookBlock>): RunbookStep[] {
       language,
       command,
       line: block.line,
-      risks: [...stepRisks(command, lead), ...(fromTranscript(language, command) ? (["transcript"] as const) : [])],
+      risks,
     });
   }
   return steps;
@@ -514,7 +538,8 @@ export function runbookSteps(blocks: Iterable<RunbookBlock>): RunbookStep[] {
 
 /** Whitespace folded, cut at `LEAD_LIMIT`. */
 function oneLine(text: string): string {
-  const plain = text.replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const plain = text.replace(MULTI_WS_RE, " ").trim();
   return plain.length > LEAD_LIMIT ? `${plain.slice(0, LEAD_LIMIT - 1)}…` : plain;
 }
 
@@ -539,22 +564,35 @@ export function runbookPrompt(path: string, steps: readonly RunbookStep[]): stri
   const total = steps.length;
   const listed: string[] = [];
   let budget = PROMPT_STEPS_LIMIT;
-  for (const step of steps) {
-    const where = [step.section, `line ${step.line}`].filter(Boolean).join(", ");
-    const asks = step.risks.length ? ` ASK FIRST (${step.risks.map((risk) => RISK_NOTE[risk]).join(", ")})` : "";
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    const where = step.section ? `${step.section}, line ${step.line}` : `line ${step.line}`;
+    let asks = "";
+    if (step.risks.length > 0) {
+      let notes = RISK_NOTE[step.risks[0]!];
+      for (let r = 1; r < step.risks.length; r += 1) {
+        notes += `, ${RISK_NOTE[step.risks[r]!]}`;
+      }
+      asks = ` ASK FIRST (${notes})`;
+    }
     // A backtick fence longer than any backtick run in the command, so no line of it closes the fence.
     let longest = 2;
-    for (const run of step.command.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
+    if (step.command.includes("`")) {
+      let run = 0;
+      for (let c = 0; c < step.command.length; c += 1) {
+        if (step.command.charCodeAt(c) === 96) {
+          run += 1;
+          if (run > longest) longest = run;
+        } else {
+          run = 0;
+        }
+      }
+    }
     const fence = "`".repeat(longest + 1);
-    const entry = [
-      `${step.index}. Step ${step.index} of ${total} (${where})${asks}`,
-      step.lead ? `   The doc says: ${step.lead}` : "",
-      `${fence}${step.language}`,
-      step.command,
-      fence,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const header = `${step.index}. Step ${step.index} of ${total} (${where})${asks}`;
+    const entry = step.lead
+      ? `${header}\n   The doc says: ${step.lead}\n${fence}${step.language}\n${step.command}\n${fence}`
+      : `${header}\n${fence}${step.language}\n${step.command}\n${fence}`;
     // The whole entry counts, so many short steps stay as bounded as a few long ones. A first
     // step too long for the budget is left to the file too.
     const bytes = utf8.encode(entry).length;
