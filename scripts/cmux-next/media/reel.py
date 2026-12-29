@@ -455,15 +455,20 @@ def concat(segments: list[Path], out: Path, work: Path) -> None:
 
 def build_reel(entries: list[dict[str, Any]], out: Path, repo: str) -> bool:
     """reel.mp4 from every entry with a clip; an entry whose clip fails gets "error"."""
-    segments = []
+    segments: list[Path] = []
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        # Prefetch up to MAX_REEL_CLIPS remote clips concurrently while encoding runs in PR order.
-        remote_candidates = [e for e in entries if e["clip"] != NO_CLIP and e["clip"].startswith(("http://", "https://"))][:MAX_REEL_CLIPS]
+        # Prefetch remote clips and pre-render title cards concurrently while make_segment runs in PR order.
+        initial_candidates = [e for e in entries if e["clip"] != NO_CLIP][:MAX_REEL_CLIPS]
+        remote_candidates = [e for e in initial_candidates if e["clip"].startswith(("http://", "https://"))]
         prefetched: dict[int, concurrent.futures.Future[Path]] = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, max(1, len(remote_candidates)))) as pool:
+        card_futures: dict[int, concurrent.futures.Future[Path]] = {}
+        workers = min(6, max(2, len(initial_candidates) + len(remote_candidates)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             for entry in remote_candidates:
                 prefetched[entry["pr"]] = pool.submit(local_clip, entry["pr"], entry["clip"], work, repo)
+            for entry in initial_candidates:
+                card_futures[entry["pr"]] = pool.submit(make_card, entry["pr"], entry["title"], work)
             kept = 0
             for entry in entries:
                 if entry["clip"] == NO_CLIP:
@@ -475,9 +480,14 @@ def build_reel(entries: list[dict[str, Any]], out: Path, repo: str) -> bool:
                     future = prefetched.get(entry["pr"])
                     src = future.result() if future is not None else local_clip(entry["pr"], entry["clip"], work, repo)
                     clip = make_segment(entry["pr"], src, work)
-                    segments += [make_card(entry["pr"], entry["title"], work), clip]
+                    card_fut = card_futures.get(entry["pr"])
+                    card = card_fut.result() if card_fut is not None else make_card(entry["pr"], entry["title"], work)
+                    segments += [card, clip]
                     kept += 1
                 except (OSError, ValueError, RuntimeError) as error:
+                    card_fut = card_futures.get(entry["pr"])
+                    if card_fut is not None:
+                        card_fut.cancel()
                     print(f"warning: #{entry['pr']}: {error}", file=sys.stderr)
                     entry["error"] = str(error)[:300]
         omitted = sum(1 for entry in entries if entry.get("omitted"))
