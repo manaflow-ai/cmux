@@ -14,8 +14,11 @@ public final class ThemedTableRowView: NSTableRowView {
     public override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let rect = bounds.insetBy(dx: Metrics.space1, dy: 1)
-        performWithTheme { Palette.selectionFill }.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: Metrics.itemCornerRadius, yRadius: Metrics.itemCornerRadius).fill() // radius-allow: a table row's selection, not a button
+        guard rect.width > 0, rect.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(Metrics.itemCornerRadius, min(rect.width, rect.height) / 2)) // radius-allow: a table row's selection, not a button
+        ctx.setFillColor(performWithTheme { Palette.selectionFill.cgColor })
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
     }
 }
 
