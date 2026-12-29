@@ -191,25 +191,41 @@ split_spring_configure_build_caches() {
   fi
   if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
     local cargo_root="$CI_SHARED_CACHE_DIR/split-spring-cargo"
-    # Only prune when exclusive (or local/unset) so a concurrent light --build-first step cannot be wiped mid-compile.
-    if [[ -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]; then
-      local cap_gib="${SPLIT_SPRING_CARGO_CAP_GIB:-8}" used_kib=""
-      if [[ "$cap_gib" =~ ^[0-9]+$ ]] && [[ -d "$cargo_root" ]]; then
-        used_kib="$(du -sk "$cargo_root" 2>/dev/null | cut -f1 || true)"
-        if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
-          echo "split-spring: cargo target cache is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
-          rm -rf "$cargo_root"
-        fi
-      fi
-    fi
     if mkdir -p "$cargo_root" 2>/dev/null && [[ -w "$cargo_root" ]]; then
+      # Prune per helper dir (not combined across all workspaces) when exclusive/local so a warm
+      # multi-helper cache does not exceed an 8 GiB combined cap and wipe all helpers cold every run.
+      local cap_gib="${SPLIT_SPRING_CARGO_CAP_GIB:-8}" helper="" target_dir="" used_kib=""
+      for helper in optchat-chief cmux-mobile-host screen-sharing-helper acpmux; do
+        target_dir="$cargo_root/$helper"
+        if [[ ( -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ) && "$cap_gib" =~ ^[0-9]+$ && -d "$target_dir" ]]; then
+          used_kib="$(du -sk "$target_dir" 2>/dev/null | cut -f1 || true)"
+          if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
+            echo "split-spring: cargo target cache $helper is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
+            rm -rf "$target_dir"
+          fi
+        fi
+        mkdir -p "$target_dir" 2>/dev/null || true
+      done
       : "${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:=$cargo_root/optchat-chief}"
       : "${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:=$cargo_root/cmux-mobile-host}"
       : "${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:=$cargo_root/screen-sharing-helper}"
-      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$cargo_root/cmux-tui}"
-      export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR         CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
+      # Reuse the host-wide warm cmux-tui Cargo target dir (flock + .cmux-last-root guarded by build-cmux-tui-client.sh).
+      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$CI_SHARED_CACHE_DIR/cmux-tui-client-target}"
+      : "${CMUX_NEXT_ACPMUX_TARGET_DIR:=$cargo_root/acpmux}"
+      export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR \
+        CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR CMUX_NEXT_ACPMUX_TARGET_DIR
     fi
   fi
+  # Enable Xcode CAS + fleet-cas even for --config bench (reload.sh auto disables CAS when BENCH_HOOKS=1).
+  if [[ -z "${CMUX_RELOAD_COMPILATION_CACHE:-}" ]]; then
+    export CMUX_RELOAD_COMPILATION_CACHE=1
+  fi
+  # split-spring benchmarks macOS Swift split animations, not Rust fat-LTO binary size: when a PR's
+  # cmux-tui tree is unpublished and builds locally, thin LTO + 16 CGUs avoids ~17m single-threaded LTO
+  # (build-cmux-tui-client.sh hashes CARGO_PROFILE_RELEASE_* into its client-local cache key).
+  : "${CARGO_PROFILE_RELEASE_LTO:=thin}"
+  : "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:=16}"
+  export CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS
   if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
     CMUX_RELOAD_XCODEBUILD_SETTINGS="${CMUX_RELOAD_XCODEBUILD_SETTINGS:+$CMUX_RELOAD_XCODEBUILD_SETTINGS }DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
     export CMUX_RELOAD_XCODEBUILD_SETTINGS
