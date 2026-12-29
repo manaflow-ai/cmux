@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52497778377",
+  "recorded_at": "2026-12-29T10:24:49Z",
+  "reason": "cmux-tui 52900bb63fe4 changes the image's cmux-tui (pinned 8e089fd00949)",
+  "dry_run": false,
+  "cmux_tui": "52900bb63fe4ae1816a1b32eb8cbe00e19544d9e",
+  "fixes": [
+    {
+      "sha": "52900bb63fe4ae1816a1b32eb8cbe00e19544d9e",
+      "mergedAt": "2026-12-29T09:48:07Z",
+      "subject": "perf(cmux-launch-image): single-pass cap eviction, zero-alloc key/name parsing, and panic-ratchet burn-down (#91019)"
+    },
+    {
+      "sha": "e5c05c36817533f2f38cf424f1773cffaae91604",
+      "mergedAt": "2026-12-29T09:38:03Z",
+      "subject": "perf(cmux-braid-carrier): O(N) 6-bucket ladder without temp sort allocs, bitmask best(), fast on_443 suffix check, and 1->0 panic-ratchet (#91013)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T10:24:49Z",
+    "snapshot_id": "sh-320df8fbbf654b5abbbd88421f0e72e8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52497778377): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "263e8068d6974d1799ddd2b360b6ed05ee74405e",
+    "image": "cloud-native-auto-52900bb6-52497778377-1",
+    "revision": "ci-52497778377-1",
+    "at": "2026-12-29T10:24:49Z"
+  },
+  "rolled_back": false
+}
