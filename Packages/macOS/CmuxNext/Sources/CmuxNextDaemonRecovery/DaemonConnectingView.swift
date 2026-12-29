@@ -25,7 +25,7 @@ public final class DaemonConnectingView: NSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
-    private var currentState: (any DaemonRecoveryStartupState)?
+    private(set) var currentState: (any DaemonRecoveryStartupState)?
 
     public convenience override init(frame: NSRect) {
         self.init(frame: frame, clock: ContinuousClock())
