@@ -18,6 +18,7 @@
 // than the grow-only list it replaced.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Key, type ReactElement, type RefObject } from "react";
 import {
   FIRST_PAINT_OVERSCAN_ROWS,
@@ -334,14 +335,26 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       const next = { start: clamp(first - over), end: clamp(last + over) };
       return next.end > next.start && (next.start !== at.start || next.end !== at.end) ? next : undefined;
     };
+    const doc = host.ownerDocument;
+    let active = true;
+    let pendingVisibility = false;
     const measure = () => {
       const next = readRange(false);
       if (next) setRange(next);
     };
-    measure();
+    if (isPageHidden(doc)) {
+      pendingVisibility = true;
+    } else {
+      measure();
+    }
     /// A scroll or a resize: from now the window holds the viewports of overscan.
     const moved = () => {
       settled.current = true;
+      if (isPageHidden(doc)) {
+        pendingVisibility = true;
+        return;
+      }
+      pendingVisibility = false;
       measure();
     };
     /// Mounts row `index` in a window of the same size and focuses it once it is there.
@@ -431,17 +444,37 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     let observing = false;
     const stopResize = scrollers[0]
       ? observeElementResize(scrollers[0], () => {
+          if (!active) return;
+          if (isPageHidden(doc)) {
+            pendingVisibility = true;
+            return;
+          }
+          pendingVisibility = false;
           const next = readRange(true);
           if (!next) return;
-          const commit = () => setRange(next);
+          const commit = () => {
+            if (!active) return;
+            setRange(next);
+          };
           return observing ? () => flushSync(commit) : commit;
         })
       : undefined;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pendingVisibility) return;
+      pendingVisibility = false;
+      const next = readRange(true);
+      if (!next) return;
+      flushSync(() => {
+        if (active) setRange(next);
+      });
+    }, doc);
     observing = true;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);
     return () => {
+      active = false;
+      stopVisibility();
       for (const target of scrolled) target.removeEventListener("scroll", moved);
       window.removeEventListener("resize", moved);
       stopResize?.();
