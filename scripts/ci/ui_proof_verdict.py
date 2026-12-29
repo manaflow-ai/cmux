@@ -76,6 +76,7 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import fnmatch
 import hashlib
@@ -1979,11 +1980,26 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
             s["posted"] = post("failure", f"{s['rerun']}: {s['description'][len(POST_REFUSED) + 2:]}"[:140], repo,
                                s["sha"], tokens, os.environ.get("RUN_URL", ""))
         out.append(s)
-    for s in answered_failures(prs):
-        try:
-            at = answered(s["pr"], s["sha"])
-        except Exception as e:  # noqa: BLE001 - unread: the failure stands until the next sweep reads it
-            print(f"#{s['pr']}: records unread ({type(e).__name__})", file=sys.stderr)
+    failures = answered_failures(prs)
+    if len(failures) > 1:
+        def _check_answered(item: dict) -> tuple[dict, str | None, BaseException | None]:
+            try:
+                return item, answered(item["pr"], item["sha"]), None
+            except Exception as err:  # noqa: BLE001 - unread: the failure stands until the next sweep reads it
+                return item, None, err
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(failures))) as pool:
+            checked_failures = list(pool.map(_check_answered, failures))
+    else:
+        checked_failures = []
+        for s in failures:
+            try:
+                checked_failures.append((s, answered(s["pr"], s["sha"]), None))
+            except Exception as err:  # noqa: BLE001 - unread: the failure stands until the next sweep reads it
+                checked_failures.append((s, None, err))
+    for s, at, err in checked_failures:
+        if err is not None:
+            print(f"#{s['pr']}: records unread ({type(err).__name__})", file=sys.stderr)
             continue
         if at and at > s["since"]:
             s["rerun"] = rerun(s["sha"], at)
@@ -2024,7 +2040,9 @@ def _blobs(repo: str, ref: str, files: list[str], token: str, call) -> dict[str,
     dirs: dict[str, list[str]] = {}
     for f in files:
         dirs.setdefault(f.rpartition("/")[0], []).append(f)
-    for d, paths in dirs.items():
+
+    def _read_dir(item: tuple[str, list[str]]) -> dict[str, str | None]:
+        d, paths = item
         try:
             listing = call(f"repos/{repo}/contents/{urllib.parse.quote(d)}?ref={ref}", token) or []
         except urllib.error.HTTPError as e:
@@ -2034,7 +2052,16 @@ def _blobs(repo: str, ref: str, files: list[str], token: str, call) -> dict[str,
         if not isinstance(listing, list):
             raise ValueError(f"{d or '/'} at {ref[:12]} is not a directory")
         have = {e.get("path"): e.get("sha") for e in listing}
-        out.update({p: have.get(p) for p in paths})
+        return {p: have.get(p) for p in paths}
+
+    items = list(dirs.items())
+    if len(items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+            parts = list(pool.map(_read_dir, items))
+    else:
+        parts = [_read_dir(item) for item in items]
+    for part in parts:
+        out.update(part)
     return out
 
 
@@ -2055,7 +2082,10 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
         at = parents[0]
     if len({f.rpartition("/")[0] for f in files}) > CARRY_MAX_DIRS:
         return f"the PR's files span more than {CARRY_MAX_DIRS} directories"
-    then, now = _blobs(repo, older, files, token, call), _blobs(repo, head, files, token, call)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        then_fut = pool.submit(_blobs, repo, older, files, token, call)
+        now_fut = pool.submit(_blobs, repo, head, files, token, call)
+        then, now = then_fut.result(), now_fut.result()
     moved = [f for f in files if then.get(f) != now.get(f)]
     if moved:
         changed = own_patch_changed(repo, older, bases[-1], head, bases[0], moved, token, call)

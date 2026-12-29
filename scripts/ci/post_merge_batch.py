@@ -56,6 +56,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import fnmatch
 import hashlib
 import importlib.util
@@ -610,11 +611,32 @@ def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
 
 
 def _run_jobs_paged(repo: str, run_id: int, api, size: int) -> list[dict]:
-    jobs: list[dict] = []
-    page = 1
+    def _read_page(page: int) -> dict:
+        return api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
+
+    first_data = _read_page(1)
+    first_batch = list(first_data.get("jobs") or [])
+    jobs: list[dict] = list(first_batch)
+    if len(first_batch) < size or len(jobs) >= JOBS_MAX:
+        return jobs[:JOBS_MAX]
+    total_count = first_data.get("total_count")
+    if isinstance(total_count, int) and total_count > size:
+        last_page = min((JOBS_MAX + size - 1) // size, (total_count + size - 1) // size)
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                rest = list(pool.map(_read_page, rest_pages))
+        else:
+            rest = [_read_page(p) for p in rest_pages]
+        for data in rest:
+            batch = list(data.get("jobs") or [])
+            jobs += batch
+            if len(batch) < size or len(jobs) >= JOBS_MAX:
+                return jobs[:JOBS_MAX]
+        return jobs[:JOBS_MAX]
+    page = 2
     while True:
-        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
-        batch = list(data.get("jobs") or [])
+        batch = list(_read_page(page).get("jobs") or [])
         jobs += batch
         if len(batch) < size or len(jobs) >= JOBS_MAX:
             return jobs[:JOBS_MAX]

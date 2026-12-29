@@ -81,6 +81,34 @@ class RecordFailureAnsweredTest(unittest.TestCase):
         prs = [node(2, "FAILURE", FAILED_AT, "Build failed")]
         self.assertEqual(v.answered_failures(prs), [])
 
+    def test_sweep_checks_answered_failures_and_blobs_concurrently(self) -> None:
+        import threading
+        from unittest import mock
+
+        prs = [
+            node(10, "FAILURE", FAILED_AT, "UI proof at this head failed: look", updated="2026-12-14T23:38:00Z"),
+            node(11, "FAILURE", FAILED_AT, "UI proof at this head failed: look", updated="2026-12-14T23:39:00Z"),
+        ]
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def answered(pr_num, sha):
+            barrier.wait()
+            return "2026-12-14T23:38:30Z"
+
+        with mock.patch.object(v, "open_prs", return_value=prs):
+            out = v.sweep("o/r", ["tok"], 6, answered=answered, rerun=lambda sha, after="": f"reran {sha[:4]}")
+        self.assertEqual([item["pr"] for item in out], [10, 11])
+
+        blob_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_call(path, token):
+            blob_barrier.wait()
+            d = path.split("/contents/")[1].split("?")[0]
+            return [{"path": f"{d}/a.swift", "sha": "abc"}]
+
+        got = v._blobs("o/r", "a" * 40, ["dir1/a.swift", "dir2/a.swift"], "tok", fake_call)
+        self.assertEqual(got, {"dir1/a.swift": "abc", "dir2/a.swift": "abc"})
+
 
 if __name__ == "__main__":
     unittest.main()

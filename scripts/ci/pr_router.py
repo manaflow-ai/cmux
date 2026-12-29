@@ -967,10 +967,15 @@ def router_jobs_at(runs: list | None, repo: str, token: str) -> list | None:
     return run_jobs(run, repo, token)
 
 
+_RUN_JOBS_POOL = None
+
+
 def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
     """The latest attempt's jobs of Actions run RUN, or None when they cannot be read whole (three pages of 100)."""
+    global _RUN_JOBS_POOL
     if not run or not re.fullmatch(r"\d+", str(run.get("id") or "")) or not token:
         return None
+    import concurrent.futures
     import urllib.request
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     out: list = []
@@ -978,40 +983,70 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
     seen: set[int] = set()
     try:
         import deadline_http
-        for page in (1, 2, 3):
+        use_pool = (
+            getattr(deadline_http.request, "__module__", "") == deadline_http.__name__
+            and getattr(deadline_http.request, "__name__", "") == "request"
+        )
+        if use_pool and _RUN_JOBS_POOL is None:
+            _RUN_JOBS_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
+        def _fetch_page(page: int):
             req = urllib.request.Request(
                 f"{head_tier.API}/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100&page={page}",
                 headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                          "X-GitHub-Api-Version": "2022-11-28"})
-            status, body, _ = head_tier.read_with_spares(
+            if use_pool:
+                return head_tier.read_with_spares(
+                    req, lambda r: _RUN_JOBS_POOL.request(r, head_tier.VERDICT_SECONDS))
+            return head_tier.read_with_spares(
                 req, lambda r: deadline_http.request(r, head_tier.VERDICT_SECONDS))
+
+        def _ingest(status: int, body: bytes, hdrs) -> bool:
+            nonlocal total
             if status != 200:
                 from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
-                print(f"pr router: this run's jobs unread, everything stays on: HTTP {status} ({refusal(body, _)})",
+                print(f"pr router: this run's jobs unread, everything stays on: HTTP {status} ({refusal(body, hdrs)})",
                       file=sys.stderr)
-                return None
+                return False
             data = json.loads(body)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-                return None
+                return False
             count = data.get("total_count")
             # A missing, shifting or over-budget count cannot prove a whole receipt.
             # In particular a run over 300 jobs cannot fit in our bounded reader:
             # stop after its first response instead of spending two more requests.
             if type(count) is not int or not 0 <= count <= 300:
-                return None
+                return False
             if total is None:
                 total = count
             elif total != count:
-                return None
+                return False
             jobs = data["jobs"]
             if len(jobs) != min(100, total - len(out)):
-                return None
+                return False
             for job in jobs:
                 ident = job.get("id") if isinstance(job, dict) else None
                 if type(ident) is not int or ident <= 0 or ident in seen:
-                    return None
+                    return False
                 seen.add(ident)
             out.extend(jobs)
+            return True
+
+        status1, body1, hdrs1 = _fetch_page(1)
+        if not _ingest(status1, body1, hdrs1):
+            return None
+        if len(out) == total:
+            return out
+        last_page = min(3, (total + 99) // 100)
+        rest_pages = list(range(2, last_page + 1))
+        if len(rest_pages) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(rest_pages)) as pool:
+                rest = list(pool.map(_fetch_page, rest_pages))
+        else:
+            rest = [_fetch_page(p) for p in rest_pages]
+        for status, body, hdrs in rest:
+            if not _ingest(status, body, hdrs):
+                return None
             if len(out) == total:
                 return out
     except Exception:  # fail open: an unread answer keeps everything on

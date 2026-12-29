@@ -22,6 +22,7 @@ PR from the batch.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import fnmatch
 import importlib.util
@@ -773,9 +774,15 @@ def admit_reviewed(eligible: list[PullRequest], gh: "GitHub | None", landing: bo
     A receipt-only batch lands nothing and validates everything."""
     if not landing:
         return eligible, {}
-    admitted = [pr for pr in eligible if reviewed(pr, gh)]
+    if len(eligible) > 1 and gh is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(eligible))) as pool:
+            flags = list(pool.map(lambda pr: reviewed(pr, gh), eligible))
+        admitted = [pr for pr, ok in zip(eligible, flags) if ok]
+    else:
+        admitted = [pr for pr in eligible if reviewed(pr, gh)]
+    admitted_numbers = {pr.number for pr in admitted}
     return admitted, {pr.number: "waiting for an independent review at this head"
-                      for pr in eligible if pr not in admitted}
+                      for pr in eligible if pr.number not in admitted_numbers}
 
 
 def reviewed(pr: PullRequest, gh: "GitHub | None" = None) -> bool:
