@@ -20,6 +20,7 @@ next to it (scripts/blacksmith-testbox-source-mtimes.py) so cargo reuses it on a
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shutil
@@ -46,9 +47,39 @@ def stem(entry: str) -> str:
     return head.replace("-", "_")
 
 
+_PROFILE_LEAF_DIRS = frozenset({".fingerprint", "deps", "build", "incremental", "examples"})
+
+
 def profile_dirs(target: Path) -> list[Path]:
     """target/<profile>, target/<triple>/<profile> and target/groups/<n>/<triple>/<profile>: every directory with a .fingerprint child."""
-    return sorted({p.parent for depth in range(5) for p in target.glob("*/" * depth + ".fingerprint")})
+    found: set[Path] = set()
+    # Bounded os.scandir BFS (depth 0..4, matching */*/*/*/.fingerprint) that prunes Cargo's
+    # leaf artifact subtrees instead of globbing through tens of thousands of build/incremental dirs.
+    stack: list[tuple[str, int]] = [(os.fspath(target), 0)]
+    while stack:
+        current, depth = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                subdirs: list[str] = []
+                has_fp = False
+                for entry in entries:
+                    name = entry.name
+                    if name == ".fingerprint":
+                        has_fp = True
+                        continue
+                    if depth < 4 and name not in _PROFILE_LEAF_DIRS:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                subdirs.append(entry.path)
+                        except OSError:
+                            pass
+                if has_fp:
+                    found.add(Path(current))
+                for sub in subdirs:
+                    stack.append((sub, depth + 1))
+        except OSError:
+            pass
+    return sorted(found)
 
 
 def _dir_size_bytes(root: str) -> int:
@@ -73,32 +104,69 @@ def _dir_size_bytes(root: str) -> int:
     return total
 
 
+def _rmtree_and_size(root: str) -> int:
+    """Single-pass post-order walk: sum bytes and unlink/rmdir without double-walking the tree."""
+    total = 0
+    # Iterative post-order traversal: (path, visited_children).
+    stack: list[tuple[str, bool]] = [(root, False)]
+    while stack:
+        current, visited = stack.pop()
+        if visited:
+            try:
+                os.rmdir(current)
+            except OSError:
+                pass
+            continue
+        stack.append((current, True))
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, False))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                            os.unlink(entry.path)
+                        elif entry.is_symlink():
+                            try:
+                                if entry.is_file(follow_symlinks=True):
+                                    total += entry.stat(follow_symlinks=True).st_size
+                            except OSError:
+                                pass
+                            os.unlink(entry.path)
+                        else:
+                            os.unlink(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
 def remove(path: Path) -> int:
     path_str = os.fspath(path)
     try:
         st = os.lstat(path_str)
     except OSError:
-        st = None
-    if st is None:
-        size = 0
-        is_real_dir = False
-    elif stat.S_ISLNK(st.st_mode):
-        is_real_dir = False
+        return 0
+    if stat.S_ISLNK(st.st_mode):
         try:
             target_st = os.stat(path_str)
             size = _dir_size_bytes(path_str) if stat.S_ISDIR(target_st.st_mode) else target_st.st_size
         except OSError:
             size = 0
-    elif stat.S_ISDIR(st.st_mode):
-        is_real_dir = True
-        size = _dir_size_bytes(path_str)
-    else:
-        is_real_dir = False
-        size = st.st_size
-    if is_real_dir:
-        shutil.rmtree(path_str, ignore_errors=True)
-    else:
-        path.unlink(missing_ok=True)
+        try:
+            os.unlink(path_str)
+        except OSError:
+            pass
+        return size
+    if stat.S_ISDIR(st.st_mode):
+        return _rmtree_and_size(path_str)
+    size = st.st_size
+    try:
+        os.unlink(path_str)
+    except OSError:
+        pass
     return size
 
 
@@ -124,7 +192,7 @@ def is_executable(entry: Path) -> bool:
 def strip(target: Path, crates: set[str], binaries: set[str] | None = None, keep: set[str] | None = None) -> tuple[int, int]:
     crates = crates - (keep or set())
     binaries = (binaries or set()) - crates - (keep or set())
-    removed = freed = 0
+    to_remove: list[Path] = []
     for profile in profile_dirs(target):
         try:
             with os.scandir(profile) as entries:
@@ -135,11 +203,9 @@ def strip(target: Path, crates: set[str], binaries: set[str] | None = None, keep
             is_link = entry.is_symlink()
             if is_link or entry.is_file(follow_symlinks=False):
                 # Top-level outputs (binaries, .d files, rlibs a later build relinks) are workspace products.
-                freed += remove(Path(entry.path))
-                removed += 1
+                to_remove.append(Path(entry.path))
             elif entry.name in {"incremental", "examples"}:
-                freed += remove(Path(entry.path))
-                removed += 1
+                to_remove.append(Path(entry.path))
         for sub in (".fingerprint", "build", "deps"):
             folder = profile / sub
             try:
@@ -156,8 +222,14 @@ def strip(target: Path, crates: set[str], binaries: set[str] | None = None, keep
                     and not entry.is_symlink()
                     and entry.is_file(follow_symlinks=False)
                 ):
-                    freed += remove(Path(entry.path))
-                    removed += 1
+                    to_remove.append(Path(entry.path))
+    removed = len(to_remove)
+    if removed >= 16:
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            freed = sum(pool.map(remove, to_remove))
+    else:
+        freed = sum(remove(p) for p in to_remove)
     return removed, freed
 
 

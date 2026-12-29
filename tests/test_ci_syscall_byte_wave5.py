@@ -94,6 +94,41 @@ class CargoTargetStripTests(unittest.TestCase):
             self.assertFalse((debug / "deps" / "http-aaaa").exists())
             self.assertFalse((debug / "deps" / "libmy_crate-1234.rlib").exists())
 
+    def test_profile_dirs_pruning_and_parallel_strip_exact_bytes(self) -> None:
+        mod = _load_script("cargo_target_strip", "cargo_target_strip.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            p1 = target / "debug"
+            p2 = target / "x86_64-unknown-linux-gnu" / "release"
+            p3 = target / "groups" / "0" / "aarch64-apple-darwin" / "release"
+            for prof in (p1, p2, p3):
+                for sub in (".fingerprint", "build", "deps", "incremental"):
+                    (prof / sub).mkdir(parents=True)
+            # Decoy .fingerprint inside build/ must be pruned and never treated as a profile dir.
+            (p1 / "build" / "nested" / ".fingerprint").mkdir(parents=True)
+            self.assertEqual(mod.profile_dirs(target), sorted([p1, p2, p3]))
+
+            expected_bytes = 0
+            for i in range(24):
+                fp = p1 / ".fingerprint" / f"ws_crate_{i}-abcd"
+                fp.mkdir()
+                (fp / "dep-lib").write_bytes(b"x" * (10 + i))
+                expected_bytes += 10 + i
+                (p1 / "deps" / f"libws_crate_{i}-abcd.rlib").write_bytes(b"y" * (20 + i))
+                expected_bytes += 20 + i
+            (p1 / "deps" / "libserde-9999.rlib").write_bytes(b"z" * 100)
+            (p2 / "incremental" / "s1" / "sub").mkdir(parents=True)
+            (p2 / "incremental" / "s1" / "sub" / "u.o").write_bytes(b"w" * 512)
+            expected_bytes += 512
+
+            crates = {f"ws_crate_{i}" for i in range(24)}
+            removed, freed = mod.strip(target, crates)
+            # 24*2 in p1 + 3 incremental dirs (p1, p2, p3)
+            self.assertEqual(removed, 24 * 2 + 3)
+            self.assertEqual(freed, expected_bytes)
+            self.assertTrue((p1 / "deps" / "libserde-9999.rlib").is_file())
+            self.assertFalse((p2 / "incremental").exists())
+
 
 class CargoAffectedAndLockTests(unittest.TestCase):
     def test_external_crates_and_references_prune_target_and_match_exact(self) -> None:
