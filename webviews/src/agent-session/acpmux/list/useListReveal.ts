@@ -149,24 +149,18 @@ export function useListFind(
       let frames = 0;
       let still = 0;
       let placed: number | undefined;
-      const scheduleTick = () => {
-        if (hold.current !== opened) return;
-        if (isPageHidden(doc)) {
-          if (resumedAt !== undefined) {
-            elapsed += performance.now() - resumedAt;
-            resumedAt = undefined;
-          }
-          if (!visibilityStop.current) {
-            visibilityStop.current = onPageVisibilityChange((hidden) => {
-              if (hidden) return;
-              stopVisibility();
-              if (hold.current !== opened) return;
-              resumedAt = performance.now();
-              frame.current = requestAnimationFrame(tick);
-            }, doc);
-          }
-          return;
+      const pauseHold = () => {
+        if (resumedAt !== undefined) {
+          elapsed += performance.now() - resumedAt;
+          resumedAt = undefined;
         }
+        if (frame.current !== undefined) {
+          cancelAnimationFrame(frame.current);
+          frame.current = undefined;
+        }
+      };
+      const resumeHold = () => {
+        if (hold.current !== opened || isPageHidden(doc) || frame.current !== undefined) return;
         if (resumedAt === undefined) resumedAt = performance.now();
         frame.current = requestAnimationFrame(tick);
       };
@@ -179,7 +173,7 @@ export function useListFind(
           return;
         }
         if (isPageHidden(doc)) {
-          scheduleTick();
+          pauseHold();
           return;
         }
         // A move with no render (a block that grew) is brought back here, not only on a commit.
@@ -195,10 +189,19 @@ export function useListFind(
           stopVisibility();
           revealing.current = undefined;
         } else {
-          scheduleTick();
+          resumeHold();
         }
       };
-      scheduleTick();
+      stopVisibility();
+      visibilityStop.current = onPageVisibilityChange((hidden) => {
+        if (hold.current !== opened) {
+          stopVisibility();
+          return;
+        }
+        if (hidden) pauseHold();
+        else resumeHold();
+      }, doc);
+      if (!isPageHidden(doc)) resumeHold();
     }
     showMatch(current);
     // Rows are immutable snapshots, so their identity changes when streamed text or a revealed fold
