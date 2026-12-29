@@ -16,6 +16,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 R2_CACHE = Path(__file__).resolve().parents[1] / "r2-cache.sh"
 RANGE_RE = re.compile(r"^bytes=(\d+)-(\d+)$")
@@ -94,7 +95,7 @@ class _RangeServer:
         self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._srv.daemon_threads = True
         self.port = self._srv.server_address[1]
-        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self._thread.start()
 
     def close(self) -> None:
