@@ -477,6 +477,8 @@ struct State {
     pgid: Option<i32>,
     /// The harness leader has not been reaped: its group id is still ours.
     leader_alive: Arc<std::sync::atomic::AtomicBool>,
+    /// The harness's own scope (`cmux_process::chat_scope`, Linux), read at its first line.
+    harness_scope: Option<Option<String>>,
     /// Stderr lines not kept while over the buffer cap.
     stderr_dropped: u64,
     /// No daemon can adopt this host any more: end like SIGTERM.
@@ -908,6 +910,7 @@ impl Started {
             codex,
             pgid,
             leader_alive,
+            harness_scope: None,
             stderr_dropped: 0,
             unadoptable: false,
             under: Vec::new(),
@@ -968,6 +971,10 @@ impl Started {
                     // The event loop processes this line before it can
                     // take a controller request. A carry keeps it held.
                     state.interrupt_reader.handled = line.1;
+                    if state.harness_scope.is_none() {
+                        let pid = state.record.harness_pid;
+                        state.harness_scope = Some(pid.and_then(cmux_process::chat_scope::of));
+                    }
                     permit_out = false;
                     drain_gen += 1;
                     drain_armed = false;
@@ -1835,7 +1842,8 @@ fn record_present(spec: &SpawnSpec, nonce: &str) -> bool {
             .is_some_and(|hosts| names_this_host(&record_path(hosts, &spec.session_id), nonce))
 }
 
-/// The file a host notes each SIGTERM it ends on: `agent-host-signals.log` in the acpmux home
+/// The file a host notes each SIGTERM it ends on, and a chat's scope it could not end:
+/// `agent-host-signals.log` in the acpmux home
 /// (the parent of `hosts/`, or of `hosts/pool/` for a pooled host). Hosts write no other log, so
 /// without it nothing said who ended a host (manaflow-ai/cmuxterm-hq#6338).
 pub(crate) fn signals_log(hosts_dir: &Path) -> PathBuf {
@@ -1853,8 +1861,17 @@ pub(crate) const SIGNALS_LOG: &str = "agent-host-signals.log";
 /// Appends one line for a SIGTERM this host ends on: when, which host and session, and its
 /// sender when the kernel named one. Best effort: a failed write changes nothing.
 fn note_term(log: &Path, session: &str, sender: Option<i32>, ignored: bool) {
+    append(log, &crate::term_sender::host_signal_line(session, sender, ignored));
+}
+
+/// Appends `what` this host has to say, with when, which host and session, as [`note_term`] does.
+fn note(log: &Path, session: &str, what: &str) {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    append(log, &format!("{now} agent host {} (session {session}): {what}\n", std::process::id()));
+}
+
+fn append(log: &Path, line: &str) {
     use std::io::Write as _;
-    let line = crate::term_sender::host_signal_line(session, sender, ignored);
     if let Ok(mut file) = crate::home_fs::OpenOptions::new().create(true).append(true).open(log) {
         let _ = file.write_all(line.as_bytes());
     }
