@@ -319,9 +319,8 @@ describe("Wave 45: hidden-tab guards in listDockMotion, PlainEnglishView, and se
     expect(bubble.style.visibility).toBe("hidden");
     expect(env.getPendingRafCount()).toBeGreaterThan(0);
 
-    // Hiding the page mid-flight lands immediately on the next frame, restoring bubble visibility and stopping rAF.
+    // Hiding the page mid-flight lands immediately via visibilitychange without waiting for another rAF.
     env.setHidden(true);
-    env.flushRafs();
     expect(bubble.style.visibility).toBe("");
     expect(env.getPendingRafCount()).toBe(0);
     expect(shell.querySelector("[data-send-morph-ghost]")).toBeNull();
