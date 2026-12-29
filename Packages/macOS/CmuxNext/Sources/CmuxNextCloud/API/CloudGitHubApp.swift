@@ -26,24 +26,26 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     /// The status route's answer: `{configured, app_slug, connection: {status, …} | null}`, else
     /// `{error: {code, message}}`.
     public init(status: Int, body: Data) {
+        self = Self.parseStatus(status: status, body: body).app
+    }
+
+    private static func parseStatus(status: Int, body: Data) -> (app: CloudGitHubApp, object: [String: Any]?) {
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         guard (200..<300).contains(status), let object else {
             let code = (object?["error"] as? [String: Any])?["code"] as? String
-            self = code == "integration.not_found" ? .notConnected : .unknown
-            return
+            return (code == "integration.not_found" ? .notConnected : .unknown, object)
         }
-        guard let configured = object["configured"] as? Bool else { self = .unknown; return }
-        guard configured else { self = .notConfigured; return }
+        guard let configured = object["configured"] as? Bool else { return (.unknown, object) }
+        guard configured else { return (.notConfigured, object) }
         // A configured deployment names its App; an answer that does not is not this route's.
-        guard let slug = object["app_slug"] as? String, !slug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            self = .unknown
-            return
+        guard let slug = object["app_slug"] as? String, !CloudGitHubFastPath.trimWhitespacesAndNewlines(slug).isEmpty else {
+            return (.unknown, object)
         }
         // The team policy disallows GitHub: the App mints nothing, so the helper must not replace
         // the machine's own sign-in. An older Worker that does not say is allowed, as before.
-        guard object["allowed"] as? Bool != false else { self = .unknown; return }
+        guard object["allowed"] as? Bool != false else { return (.unknown, object) }
         let connection = object["connection"] as? [String: Any]
-        self = Self.state(ofConnection: connection?["status"] as? String)
+        return (Self.state(ofConnection: connection?["status"] as? String), object)
     }
 
     /// The state of a connection's server `status`: each of `needs_reauth`, `pending` and `error` is its own, and any
@@ -58,16 +60,20 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
         }
     }
 
+    private static func reauthDetail(from object: [String: Any]) -> String? {
+        guard let connection = object["connection"] as? [String: Any] else { return nil }
+        let raw = (connection["status_detail"] as? String) ?? (connection["detail"] as? String) ?? ""
+        let text = CloudGitHubFastPath.trimWhitespacesAndNewlines(raw)
+        return text.isEmpty ? nil : (text.utf8.count <= 200 ? text : String(text.prefix(200)))
+    }
+
     /// The server's own words for why the connection needs to be linked again (`status_detail`, else `detail`), trimmed
     /// and capped; nil when the body gives none or the connection is not ``needsReauth``. The status route sends none
     /// today; a Worker that adds one shows it.
     public static func reauthDetail(status: Int, body: Data) -> String? {
-        guard CloudGitHubApp(status: status, body: body) == .needsReauth,
-              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-              let connection = object["connection"] as? [String: Any] else { return nil }
-        let raw = (connection["status_detail"] as? String) ?? (connection["detail"] as? String) ?? ""
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : String(text.prefix(200))
+        let parsed = parseStatus(status: status, body: body)
+        guard parsed.app == .needsReauth, let object = parsed.object else { return nil }
+        return reauthDetail(from: object)
     }
 
     /// The route's path for `team` (a `team_…` id); nil for anything else, so no other text reaches the URL.
@@ -82,12 +88,15 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     /// (https://github.com/apps/<slug>/installations/new, or `/new/permissions` preselecting the repository's owner), or,
     /// for a repository whose owner has the App installed already, GitHub's authorize page
     /// (https://github.com/login/oauth/authorize), which comes back with a code and no install step (#55104).
-    private static let installationPathRegex = try? NSRegularExpression(pattern: #"^(/apps/[A-Za-z0-9-]+/installations/new(/permissions)?|/login/oauth/authorize)$"#)
-    private static let configurePathRegex = try? NSRegularExpression(pattern: #"^(/organizations/[A-Za-z0-9-]+)?/settings/installations/[0-9]+$"#)
-    private static let appSlugRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9-]{1,100}$"#)
-
     public static func installationURL(_ raw: String) -> URL? {
-        gitHubPage(raw, pathRegex: installationPathRegex)
+        gitHubPage(raw, validatePath: CloudGitHubFastPath.isValidInstallationPath)
+    }
+
+    private static func configureURL(app: CloudGitHubApp, object: [String: Any]) -> URL? {
+        // An uninstalled App has no settings page left: only a suspension is lifted there.
+        guard app == .ready || (app == .needsReauth && reauthDetail(from: object).map({ !CloudGitHubFastPath.containsASCIIIgnoreCase($0, lowerLiteral: "uninstall") }) ?? true),
+              let raw = (object["connection"] as? [String: Any])?["configure_url"] as? String else { return nil }
+        return gitHubPage(raw, validatePath: CloudGitHubFastPath.isValidConfigurePath)
     }
 
     /// A ready (or suspended, ``needsReauth``) connection's installation settings (`connection.configure_url`), where the
@@ -95,12 +104,9 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     /// /organizations/<org>/settings/installations/N. Nil for any other state, when an older Worker does not say, or for
     /// any other page.
     public static func configureURL(status: Int, body: Data) -> URL? {
-        let app = CloudGitHubApp(status: status, body: body)
-        // An uninstalled App has no settings page left: only a suspension is lifted there.
-        guard app == .ready || (app == .needsReauth && reauthDetail(status: status, body: body)?.lowercased().contains("uninstall") != true),
-              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-              let raw = (object["connection"] as? [String: Any])?["configure_url"] as? String else { return nil }
-        return gitHubPage(raw, pathRegex: configurePathRegex)
+        let parsed = parseStatus(status: status, body: body)
+        guard let object = parsed.object else { return nil }
+        return configureURL(app: parsed.app, object: object)
     }
 
     /// Settings' Reconfigure for a ready connection: its installation settings (``configureURL(status:body:)``), where
@@ -108,33 +114,29 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     /// (https://github.com/apps/<slug>/installations/new, no `state`), which lists each account and org the App is on
     /// with Configure. Nil when not ready, or when the answer names no usable App slug.
     public static func reconfigureURL(status: Int, body: Data) -> URL? {
-        if let page = configureURL(status: status, body: body) { return page }
-        guard CloudGitHubApp(status: status, body: body) == .ready,
-              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+        let parsed = parseStatus(status: status, body: body)
+        guard let object = parsed.object else { return nil }
+        if let page = configureURL(app: parsed.app, object: object) { return page }
+        guard parsed.app == .ready,
               let slug = object["app_slug"] as? String,
-              appSlugRegex?.firstMatch(in: slug, range: NSRange(slug.startIndex..., in: slug)) != nil else { return nil }
+              CloudGitHubFastPath.isValidAppSlug(slug) else { return nil }
         return installationURL("https://github.com/apps/\(slug)/installations/new")
     }
 
     /// The `exp` of the signed `state` an installation page carries; nil when it carries none. Only a cache hint:
     /// the API verifies the state on completion.
     public static func authorizationExpiry(_ url: URL) -> Date? {
-        guard let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value else { return nil }
-        let parts = token.split(separator: ".")
-        guard parts.count == 3 else { return nil }
-        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-        guard let data = Data(base64Encoded: payload), let claims = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let token = CloudGitHubFastPath.queryValue(named: "state", in: url),
+              let claims = CloudGitHubFastPath.decodeJWTClaims(token, omitEmptyParts: true),
               let expires = (claims["exp"] as? NSNumber)?.doubleValue else { return nil }
         return Date(timeIntervalSince1970: expires)
     }
 
-    /// `raw` when it is an https://github.com page whose path matches `pathRegex`, with no user, password or port.
-    static func gitHubPage(_ raw: String, pathRegex: NSRegularExpression?) -> URL? {
+    /// `raw` when it is an https://github.com page whose path matches `validatePath`, with no user, password or port.
+    private static func gitHubPage(_ raw: String, validatePath: (String) -> Bool) -> URL? {
         guard let url = URL(string: raw), url.scheme == "https", url.host == "github.com",
               url.user == nil, url.password == nil, url.port == nil else { return nil }
-        let path = url.path
-        guard pathRegex?.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil else { return nil }
+        guard validatePath(url.path) else { return nil }
         return url
     }
 }
