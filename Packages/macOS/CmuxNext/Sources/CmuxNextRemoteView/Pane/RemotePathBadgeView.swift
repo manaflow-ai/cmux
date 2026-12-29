@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
+import QuartzCore
 
 /// "● direct · 4 ms": the path and its live RTT, in a capsule.
 final class RemotePathBadgeView: NSView {
-    private let dot = CALayer()
+    let dot = CALayer()
     private let label = RemoteChrome.label("", size: 11.5, weight: .medium, mono: true)
     static let height: CGFloat = 22
 
@@ -12,6 +13,7 @@ final class RemotePathBadgeView: NSView {
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
         layer?.cornerRadius = Metrics.capsuleRadius(CGSize(width: Self.height, height: Self.height))
+        dot.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull()]
         dot.cornerRadius = Metrics.capsuleRadius(CGSize(width: 7, height: 7))
         layer?.addSublayer(dot)
         addSubview(label)
