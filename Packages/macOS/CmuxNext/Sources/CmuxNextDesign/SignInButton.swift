@@ -103,12 +103,15 @@ public final class SignInButton: ClickableButton {
 
     public override var intrinsicContentSize: NSSize {
         let metrics = metrics
+        let matchesRendered = renderedTitleKey?.text == signInTitle && renderedTitleKey?.textSize == metrics.textSize
         let width: CGFloat
-        if let cached = cachedTitleWidth, cached.text == signInTitle, cached.textSize == metrics.textSize {
+        if matchesRendered, let cached = cachedTitleWidth, cached.text == signInTitle, cached.textSize == metrics.textSize {
             width = cached.width
         } else {
             width = measureTitleWidth(attributedTitle)
-            cachedTitleWidth = (signInTitle, metrics.textSize, width)
+            if matchesRendered {
+                cachedTitleWidth = (signInTitle, metrics.textSize, width)
+            }
         }
         return NSSize(width: width + metrics.paddingX * 2, height: metrics.height)
     }
@@ -155,11 +158,13 @@ public final class SignInButton: ClickableButton {
             layer?.cornerRadius = metrics.cornerRadius
             CATransaction.commit()
             let titleKey = TitleRenderKey(text: signInTitle, textSize: metrics.textSize, ink: look.title)
-            if renderedTitleKey != titleKey || attributedTitle.string != signInTitle {
+            let titleStringMismatch = attributedTitle.string != signInTitle
+            if renderedTitleKey != titleKey || titleStringMismatch {
+                let previousTitleKey = renderedTitleKey
                 let font = NSFont.systemFont(ofSize: metrics.textSize, weight: .semibold)
                 attributedTitle = makeAttributedTitle(signInTitle, font, look.title.nsColor)
                 renderedTitleKey = titleKey
-                if cachedTitleWidth?.text != signInTitle || cachedTitleWidth?.textSize != metrics.textSize {
+                if titleStringMismatch || previousTitleKey?.text != signInTitle || previousTitleKey?.textSize != metrics.textSize {
                     cachedTitleWidth = nil
                 }
             }

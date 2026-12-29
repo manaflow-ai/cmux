@@ -93,6 +93,9 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
 
     public override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
+        // AppKit reuses a single shared NSTextView field editor per window and mutates its
+        // colors on attach/detach, so force a fresh theme pass when taking focus.
+        if became || currentEditor() != nil { appliedColorKey = nil }
         applyThemeColors()
         if became { onEditingChange?(true) }
         return became
@@ -100,6 +103,7 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
 
     public override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
+        appliedColorKey = nil
         // Return on a field with an action can select the text again inside `super` (editing goes
         // on): report the state after it, not a bare false.
         onEditingChange?(currentEditor() != nil)
@@ -173,6 +177,9 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
 
     public override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
+        // AppKit reuses a single shared NSTextView field editor per window and mutates its
+        // colors on attach/detach, so force a fresh theme pass when taking focus.
+        if became || currentEditor() != nil { appliedColorKey = nil }
         applyThemeColors()
         if became { onEditingChange?(true) }
         return became
@@ -180,6 +187,7 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
 
     public override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
+        appliedColorKey = nil
         // Return on a field with an action can select the text again inside `super` (editing goes
         // on): report the state after it, not a bare false.
         onEditingChange?(currentEditor() != nil)

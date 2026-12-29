@@ -63,7 +63,7 @@ public final class ThemedLabel: ChromeLabel {
 
     /// One of the theme's text colors, when `themeColor` is nil.
     public var ink: ThemeInk = .primary {
-        didSet { if ink != oldValue { applyThemeColor() } }
+        didSet { if ink != oldValue || appliedColorKey == nil { applyThemeColor() } }
     }
 
     override public var textColor: NSColor? {
@@ -114,7 +114,7 @@ public final class ThemedImageView: NSImageView {
 
     /// One of the theme's text colors, when `themeTint` is nil.
     public var ink: ThemeInk? {
-        didSet { if ink != oldValue { applyThemeTint() } }
+        didSet { if ink != oldValue || appliedTintKey == nil { applyThemeTint() } }
     }
 
     override public var contentTintColor: NSColor? {

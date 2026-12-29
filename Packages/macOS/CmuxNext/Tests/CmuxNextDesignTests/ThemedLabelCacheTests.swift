@@ -39,4 +39,36 @@ import Testing
         imageView.ink = .danger
         #expect(tintApplies == 2)
     }
+
+    @Test func freshInkAssignmentAndPostOverrideRestorationApplyThemeColors() {
+        _ = NSApplication.shared
+        let label = ThemedLabel()
+        var labelApplies = 0
+        label.onApplyTextColor = { labelApplies += 1 }
+
+        // Setting ink = .primary on a freshly created label applies theme color once.
+        label.ink = .primary
+        #expect(labelApplies == 1)
+        label.ink = .primary
+        #expect(labelApplies == 1)
+
+        // Direct textColor override clears appliedColorKey so setting the same ink restores theme color.
+        label.textColor = .systemRed
+        label.ink = .primary
+        #expect(labelApplies == 2)
+        #expect(label.textColor != .systemRed)
+
+        let imageView = ThemedImageView()
+        var tintApplies = 0
+        imageView.onApplyTintColor = { tintApplies += 1 }
+
+        imageView.ink = .secondary
+        #expect(tintApplies == 1)
+
+        // Direct contentTintColor override clears appliedTintKey so setting the same ink restores theme tint.
+        imageView.contentTintColor = .systemRed
+        imageView.ink = .secondary
+        #expect(tintApplies == 2)
+        #expect(imageView.contentTintColor != .systemRed)
+    }
 }
