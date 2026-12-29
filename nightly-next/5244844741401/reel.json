@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "build": "5244844741401",
+  "notes": "notes/5244844741401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90804,
+      "title": "perf(macos): cache palette row, button title, menu symbol, and markdown render state (PR #20)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90804/hv-dc2a94e86dfe-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90801,
+      "title": "perf(webviews): cut hot-path flatMap/regex/sort/layout allocations across transcript, palette, and diff-viewer (PR #2bk)",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90801/hv-be287af6a161-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90800,
+      "title": "perf(webviews): cancel diff-viewer panel rAFs and cut observer/storage/list churn (PR #2bj)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90800/hv-e9225a27cc0d-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
