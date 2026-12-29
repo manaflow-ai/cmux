@@ -32,7 +32,19 @@ public nonisolated final class StripClipMaskLayer: CALayer {
     /// background is the mask.
     private var holes: CAShapeLayer?
 
-    public override init() { super.init() }
+    private static var maskActions: [String: any CAAction] {
+        ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull()]
+    }
+
+    private static var holeActions: [String: any CAAction] {
+        ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(),
+         "contentsScale": NSNull(), "fillColor": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+    }
+
+    public override init() {
+        super.init()
+        actions = Self.maskActions
+    }
 
     public override init(layer: Any) {
         super.init(layer: layer)
@@ -42,7 +54,10 @@ public nonisolated final class StripClipMaskLayer: CALayer {
         }
     }
 
-    public required init?(coder: NSCoder) { super.init(coder: coder) }
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        actions = Self.maskActions
+    }
 
     /// Shows the masked layer inside `frame` less `cutouts` (both in the masked layer's
     /// coordinates), as a Chromium page's clip shape does (`CEFClipShape.path`: the union of the
@@ -51,6 +66,9 @@ public nonisolated final class StripClipMaskLayer: CALayer {
         let key = PlacementKey(frame: frame, cutouts: cutouts, scale: scale)
         if appliedPlacement == key { return }
         appliedPlacement = key
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         if self.frame != frame { self.frame = frame }
         self.cutouts = cutouts
         let localBounds = bounds
@@ -70,6 +88,7 @@ public nonisolated final class StripClipMaskLayer: CALayer {
         }
         let shape = holes ?? {
             let shape = CAShapeLayer()
+            shape.actions = Self.holeActions
             shape.fillColor = Self.opaqueBlack
             addSublayer(shape)
             holes = shape

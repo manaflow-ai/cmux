@@ -65,6 +65,13 @@ final class FloatingPaneCardView: NSView {
         wantsLayer = true
         // `render()` puts the two on the card: they do not follow the view's size.
         for view in [shadeView, surfaceView] { addSubview(view) }
+        let noActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(),
+            "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
+            "backgroundColor": NSNull(), "cornerRadius": NSNull(), "shadowPath": NSNull(),
+            "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(), "mask": NSNull(),
+        ]
+        for layer in [shade, shadeMask, ground, tint, rim, grip] { layer.actions = noActions }
         shadeMask.fillRule = .evenOdd
         // Alpha-only coverage of the mask: this colour is never displayed.
         shadeMask.fillColor = NSColor.black.cgColor
