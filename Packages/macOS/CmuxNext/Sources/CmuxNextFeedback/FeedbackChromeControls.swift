@@ -5,6 +5,7 @@ import CmuxNextIcons
 /// A 1-device-pixel horizontal hairline divider (`Palette.separator`).
 final class FeedbackHairlineView: NSView {
     private var heightConstraint: NSLayoutConstraint?
+    private(set) var appliedSeparatorColor: CGColor?
 
     init() {
         super.init(frame: .zero)
@@ -23,8 +24,17 @@ final class FeedbackHairlineView: NSView {
     }
 
     func applyColors() {
-        heightConstraint?.constant = 1 / max(window?.backingScaleFactor ?? 2, 1)
-        performWithTheme { layer?.backgroundColor = Palette.separator.cgColor }
+        let nextHeight = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        if let heightConstraint, heightConstraint.constant != nextHeight {
+            heightConstraint.constant = nextHeight
+        }
+        performWithTheme {
+            guard let hostLayer = layer else { return }
+            let color = Palette.separator.cgColor
+            if appliedSeparatorColor == color, hostLayer.backgroundColor == color { return }
+            hostLayer.backgroundColor = color
+            appliedSeparatorColor = color
+        }
     }
 }
 
@@ -151,8 +161,15 @@ final class FeedbackFoundersButton: ClickableButton {
 
 /// Borderless 28×28 close × button in the modal header.
 final class FeedbackHeaderCloseButton: ClickableButton {
+    struct PaintState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let tintColor: CGColor
+    }
+
     private var isHovering = false { didSet { if isHovering != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedPaintState: PaintState?
 
     init() {
         super.init(frame: .zero)
@@ -189,28 +206,55 @@ final class FeedbackHeaderCloseButton: ClickableButton {
 
     func applyColors() {
         performWithTheme {
-            layer?.cornerRadius = Metrics.buttonCornerRadius
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = (isHighlighted ? Palette.pressedFill : isHovering ? Palette.hoverFill : .clear).cgColor
-            contentTintColor = isHovering ? Palette.textPrimary : Palette.textSecondary
+            let radius = Metrics.buttonCornerRadius
+            let bg = (isHighlighted ? Palette.pressedFill : isHovering ? Palette.hoverFill : .clear).cgColor
+            let tint = isHovering ? Palette.textPrimary : Palette.textSecondary
+            let state = PaintState(cornerRadius: radius, backgroundColor: bg, tintColor: tint.cgColor)
+            if appliedPaintState == state,
+               layer?.cornerRadius == radius,
+               layer?.cornerCurve == .continuous,
+               layer?.backgroundColor == bg,
+               contentTintColor != nil {
+                return
+            }
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            contentTintColor = tint
+            appliedPaintState = state
         }
     }
 }
 
 /// Bottom-left "Attach files" button matching the dialog buttons' height, radius, and proper icon tinting.
 final class FeedbackAttachButton: ClickableButton {
-    private let labelText: String
+    struct PaintState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let borderWidth: CGFloat
+        let tintColor: CGColor
+    }
+
+    struct IntrinsicSizeKey: Equatable {
+        let attributedTitle: NSAttributedString
+        let userScale: CGFloat
+    }
+
+    private let paddedTitle: String
     private var isHovering = false { didSet { if isHovering != oldValue { applyColors() } } }
     private var hasFocus = false { didSet { if hasFocus != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
     private var renderedTitleKey: FeedbackFoundersButton.TitleRenderKey?
     private var sizedFont: NSFont?
+    private(set) var appliedPaintState: PaintState?
+    private(set) var cachedIntrinsicSize: (key: IntrinsicSizeKey, size: NSSize)?
     var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, color in
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
     }
 
     init(title: String) {
-        self.labelText = title
+        self.paddedTitle = " " + title
         super.init(frame: .zero)
         image = NSImage.icon(.composerAttach, size: 13)
         imagePosition = .imageLeading
@@ -245,8 +289,12 @@ final class FeedbackAttachButton: ClickableButton {
     }
 
     override var intrinsicContentSize: NSSize {
+        let key = IntrinsicSizeKey(attributedTitle: attributedTitle, userScale: Typography.userScale)
+        if let cached = cachedIntrinsicSize, cached.key == key { return cached.size }
         let base = super.intrinsicContentSize
-        return NSSize(width: ceil(base.width) + 18 * Typography.userScale, height: 26 * Typography.userScale)
+        let size = NSSize(width: ceil(base.width) + 18 * key.userScale, height: 26 * key.userScale)
+        cachedIntrinsicSize = (key, size)
+        return size
     }
 
     override func updateTrackingAreas() {
@@ -259,8 +307,7 @@ final class FeedbackAttachButton: ClickableButton {
 
     func applyColors() {
         performWithTheme {
-            layer?.cornerRadius = Metrics.buttonCornerRadius
-            layer?.cornerCurve = .continuous
+            let radius = Metrics.buttonCornerRadius
             let bg: NSColor = if !isEnabled {
                 Palette.hoverFill.withAlphaComponent(Palette.hoverFill.alphaComponent * 0.5)
             } else if isHighlighted {
@@ -270,12 +317,27 @@ final class FeedbackAttachButton: ClickableButton {
             } else {
                 Palette.hoverFill
             }
-            layer?.backgroundColor = bg.cgColor
-            layer?.borderColor = (hasFocus ? Palette.focusRing : .clear).cgColor
-            layer?.borderWidth = hasFocus ? (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5) : 0
+            let bgCG = bg.cgColor
+            let borderCG = (hasFocus ? Palette.focusRing : .clear).cgColor
+            let borderWidth: CGFloat = hasFocus ? (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5) : 0
             let ink = isEnabled ? (isHovering ? Palette.textPrimary : Palette.textSecondary) : Palette.textTertiary
-            contentTintColor = ink
-            let text = " " + labelText
+            let paint = PaintState(cornerRadius: radius, backgroundColor: bgCG, borderColor: borderCG, borderWidth: borderWidth, tintColor: ink.cgColor)
+            if appliedPaintState != paint
+                || layer?.cornerRadius != radius
+                || layer?.cornerCurve != .continuous
+                || layer?.backgroundColor != bgCG
+                || layer?.borderColor != borderCG
+                || layer?.borderWidth != borderWidth
+                || contentTintColor == nil {
+                if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+                if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+                if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+                if layer?.borderColor != borderCG { layer?.borderColor = borderCG }
+                if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+                contentTintColor = ink
+                appliedPaintState = paint
+            }
+            let text = paddedTitle
             let font = Typography.cardMessage
             let titleColor = isEnabled ? Palette.textPrimary : Palette.textTertiary
             let key = FeedbackFoundersButton.TitleRenderKey(text: text, font: font, color: titleColor, appearance: effectiveAppearance)
