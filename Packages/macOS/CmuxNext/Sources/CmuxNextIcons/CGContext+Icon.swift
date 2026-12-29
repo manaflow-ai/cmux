@@ -23,6 +23,12 @@ public nonisolated extension CGContext {
         scaleBy(x: rect.width / box.width, y: rect.height / box.height)
         translateBy(x: -box.minX, y: -box.minY)
         let fitted = IconPixelGrid.fit(layers, toDevice: userSpaceToDeviceSpaceTransform)
+        guard !fitted.isEmpty else { return }
+        if fitted.count == 1, !fitted[0].layer.op.clears {
+            let only = fitted[0]
+            drawIconLayer(only, color: only.layer.accent ? (accent ?? ink) : ink)
+            return
+        }
         beginTransparencyLayer(auxiliaryInfo: nil)
         for layer in fitted {
             drawIconLayer(layer, color: layer.layer.accent ? (accent ?? ink) : ink)
@@ -39,7 +45,7 @@ public nonisolated extension CGContext {
         } else {
             setAlpha(layer.alpha)
         }
-        let paint = layer.op.clears ? CGColor(gray: 0, alpha: 1) : color
+        let paint = layer.op.clears ? CGColor.black : color
         addPath(fitted.path)
         if layer.op.strokes {
             setStrokeColor(paint)
