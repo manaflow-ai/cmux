@@ -46,6 +46,7 @@ fn an_unchosen_mode_is_the_persons_saved_claude_default_mode() {
 
 #[test]
 fn catalog_canonical_claude_model_ids() {
+    // Leo, 2026-11-22: Claude Code refused `fable-5.2` (`unrecognized_model`).
     assert_eq!(model_id("fable-5.2"), "claude-fable-5-2");
     assert_eq!(model_id("Fable 5.2"), "claude-fable-5-2");
     assert_eq!(model_id("opus-5.5[1m]"), "claude-opus-5-5[1m]");
