@@ -2,13 +2,40 @@ public import Foundation
 
 /// Bookmark ids: `bm_` and 32 lowercase hex digits, minted by the writer.
 public nonisolated enum BookmarkID {
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     public static func make() -> String {
-        "bm_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let uuid = UUID().uuid
+        var out = [UInt8](repeating: 0, count: 35)
+        out[0] = 0x62 // 'b'
+        out[1] = 0x6D // 'm'
+        out[2] = 0x5F // '_'
+        withUnsafeBytes(of: uuid) { bytes in
+            for i in 0..<16 {
+                let b = bytes[i]
+                out[3 + i * 2] = Self.hexDigits[Int(b >> 4)]
+                out[4 + i * 2] = Self.hexDigits[Int(b & 0x0F)]
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     public static func isValid(_ id: String) -> Bool {
-        guard id.hasPrefix("bm_"), id.count == 35 else { return false }
-        return id.dropFirst(3).allSatisfy { $0.isHexDigit && !$0.isUppercase }
+        let utf8 = id.utf8
+        guard utf8.count == 35 else { return false }
+        var idx = utf8.startIndex
+        guard utf8[idx] == 0x62 else { return false }
+        idx = utf8.index(after: idx)
+        guard utf8[idx] == 0x6D else { return false }
+        idx = utf8.index(after: idx)
+        guard utf8[idx] == 0x5F else { return false }
+        idx = utf8.index(after: idx)
+        while idx < utf8.endIndex {
+            let b = utf8[idx]
+            guard (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66) else { return false }
+            idx = utf8.index(after: idx)
+        }
+        return true
     }
 }
 

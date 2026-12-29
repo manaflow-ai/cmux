@@ -70,7 +70,8 @@ public struct MacName: Sendable {
     /// The host name to show from the names already read: the local host
     /// name, else the kernel's.
     nonisolated static func hostName(localHost: String?, kernel: String) -> String {
-        let local = localHost?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let localHost else { return kernel }
+        let local = trimWhitespaceAndNewlines(localHost)
         return local.isEmpty ? kernel : local
     }
 
@@ -79,16 +80,110 @@ public struct MacName: Sendable {
         #"['’]s Mac(?: \(\d+\))?$"#,
     ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
 
+    @inline(__always)
+    private nonisolated static func isASCIIWordByte(_ b: UInt8) -> Bool {
+        (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x5F
+    }
+
+    @inline(__always)
+    private nonisolated static func lowerASCII(_ b: UInt8) -> UInt8 {
+        (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+    }
+
+    private nonisolated static func matchesASCII(_ bytes: UnsafeBufferPointer<UInt8>, at i: Int, _ lower: StaticString) -> Bool {
+        lower.withUTF8Buffer { target in
+            guard i + target.count <= bytes.count else { return false }
+            for k in 0..<target.count {
+                if lowerASCII(bytes[i + k]) != target[k] { return false }
+            }
+            return true
+        }
+    }
+
     /// Whether `name` looks like a name macOS made up: one that names the
     /// hardware ("Leo's MacBook Pro (3)", "Leos-Mac-mini-2", "iMac").
     nonisolated static func isDefaultName(_ name: String) -> Bool {
+        var copy = name
+        let fastResult: Bool? = copy.withUTF8 { bytes in
+            let n = bytes.count
+            guard n >= 4 else { return false }
+            // Pattern 1: \b(?:MacBook|Mac[ -]?mini|Mac[ -]?Studio|Mac[ -]?Pro|iMac)\b (case-insensitive)
+            var i = 0
+            while i + 4 <= n {
+                let b = lowerASCII(bytes[i])
+                if b == 0x6D || b == 0x69 {
+                    var matchedEnd = -1
+                    if b == 0x6D, matchesASCII(bytes, at: i, "mac") {
+                        let afterMac = i + 3
+                        if matchesASCII(bytes, at: afterMac, "book") {
+                            matchedEnd = afterMac + 4
+                        } else {
+                            let sep = (afterMac < n && (bytes[afterMac] == 0x20 || bytes[afterMac] == 0x2D)) ? 1 : 0
+                            let next = afterMac + sep
+                            if matchesASCII(bytes, at: next, "mini") { matchedEnd = next + 4 }
+                            else if matchesASCII(bytes, at: next, "studio") { matchedEnd = next + 6 }
+                            else if matchesASCII(bytes, at: next, "pro") { matchedEnd = next + 3 }
+                        }
+                    } else if b == 0x69, matchesASCII(bytes, at: i, "imac") {
+                        matchedEnd = i + 4
+                    }
+                    if matchedEnd > i {
+                        let beforeNonASCII = i > 0 && bytes[i - 1] >= 0x80
+                        let afterNonASCII = matchedEnd < n && bytes[matchedEnd] >= 0x80
+                        if beforeNonASCII || afterNonASCII { return nil }
+                        let beforeWord = i > 0 && isASCIIWordByte(bytes[i - 1])
+                        let afterWord = matchedEnd < n && isASCIIWordByte(bytes[matchedEnd])
+                        if !beforeWord && !afterWord { return true }
+                    }
+                }
+                i += 1
+            }
+            // Pattern 2: ['’]s Mac(?: \(\d+\))?$ (ICU $ matches end or before one trailing \n)
+            var end = n
+            if end > 0 && bytes[end - 1] == 0x0A { end -= 1 }
+            if end >= 6, bytes[end - 1] == 0x29 {
+                var p = end - 2
+                var digits = 0
+                while p >= 0 && bytes[p] >= 0x30 && bytes[p] <= 0x39 { digits += 1; p -= 1 }
+                if p >= 0 && bytes[p] >= 0x80 { return nil }
+                if digits > 0 && p >= 1 && bytes[p] == 0x28 && bytes[p - 1] == 0x20 {
+                    end = p - 1
+                }
+            }
+            if end >= 6, matchesASCII(bytes, at: end - 5, "s mac") {
+                let ap = end - 6
+                if bytes[ap] == 0x27 { return true }
+                if ap >= 2 && bytes[ap - 2] == 0xE2 && bytes[ap - 1] == 0x80 && bytes[ap] == 0x99 { return true }
+            }
+            return false
+        }
+        if let fastResult { return fastResult }
         let full = NSRange(name.startIndex..., in: name)
         return defaultNameRegexes.contains { $0.firstMatch(in: name, range: full) != nil }
     }
 
+    private nonisolated static func trimWhitespaceAndNewlines(_ text: String) -> String {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        @inline(__always) func isASCIIWS(_ b: UInt8) -> Bool {
+            b == 0x20 || (b >= 0x09 && b <= 0x0D)
+        }
+        while start < end, isASCIIWS(utf8[start]) { start = utf8.index(after: start) }
+        while end > start {
+            let p = utf8.index(before: end)
+            if isASCIIWS(utf8[p]) { end = p } else { break }
+        }
+        if start < end, utf8[start] >= 0x80 || utf8[utf8.index(before: end)] >= 0x80 {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if start == utf8.startIndex && end == utf8.endIndex { return text }
+        return String(decoding: utf8[start..<end], as: UTF8.self)
+    }
+
     /// Runs `read` off the main actor (it may do IPC) and applies the fallbacks.
     @concurrent private static func resolve(_ read: @Sendable () -> String?) async -> String {
-        if let name = read()?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        if let name = read().map(trimWhitespaceAndNewlines), !name.isEmpty { return name }
         let host = hostName(localHost: readLocalHostName(), kernel: MacName().kernelHostName())
         return host.isEmpty ? "Mac" : host
     }
@@ -137,9 +232,22 @@ public struct MacName: Sendable {
 
     /// `cmux-<host>` for `host`, lowercased, every other character a `-`, at most 40 characters of host.
     nonisolated static func linkDeviceName(host name: String) -> String {
-        let host = name.isEmpty ? "mac" : name
-        let cleaned = host.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
-        return "cmux-" + String(String(cleaned).prefix(40))
+        guard !name.isEmpty else { return "cmux-mac" }
+        var out: [UInt8] = []
+        out.reserveCapacity(5 + min(40, name.utf8.count))
+        out.append(contentsOf: "cmux-".utf8)
+        for b in name.utf8 {
+            if b >= 0x80 {
+                let cleaned = name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+                return "cmux-" + String(String(cleaned).prefix(40))
+            }
+            if out.count < 45 {
+                if b >= 0x41 && b <= 0x5A { out.append(b | 0x20) }
+                else if (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) { out.append(b) }
+                else { out.append(0x2D) }
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// The kernel host name's first label (`gethostname`: a syscall, no DNS).

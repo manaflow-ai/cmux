@@ -60,3 +60,58 @@ struct RemoteGroupHostChoicesTests {
         #expect(RemoteHostChoice.merge(connected: [], tailnet: [], sshAliases: []).isEmpty)
     }
 }
+
+struct ServerRuntimeParityTests {
+    @Test func sshConfigAndMergeEdgeCaseParity() {
+        let cfg = """
+        # comment café
+        \tHOST   Alpha beta *bad ?q !neg  \r
+        HostName 10.0.0.1\r
+          host=GAMMA\tdelta\talpha
+        Include ~/.ssh/conf.d/*  extra/cfg
+        include=more.conf
+        Host café CAFÉ
+        """
+        let parsed = SSHConfigHosts(text: cfg)
+        #expect(parsed.aliases == ["Alpha", "beta", "GAMMA", "delta", "café"])
+        #expect(parsed.includes == ["~/.ssh/conf.d/*", "extra/cfg", "more.conf"])
+
+        // Edge cases for shortName: user@host.domain, trailing @, leading .
+        let peers = [
+            HostCandidate(name: "Box", dnsName: "box.tail.ts.net.", ip: "100.1.1.1", os: "linux", online: true, alreadyPeer: false),
+            HostCandidate(name: "dup", dnsName: "me@ALPHA.tail.ts.net.", ip: "100.1.1.2", os: "macOS", online: true, alreadyPeer: false),
+        ]
+        let merged = RemoteHostChoice.merge(connected: ["user@alpha.example.com", "", "foo@", ".leading.dot"],
+                                            tailnet: peers,
+                                            sshAliases: ["BOX", "foo", "leading", "fresh"])
+        #expect(merged.map(\.destination) == ["user@alpha.example.com", "foo@", ".leading.dot", "box.tail.ts.net", "fresh"])
+    }
+
+    @Test func joinedMachineAndViewedMachineParity() {
+        let now = Date(timeIntervalSince1970: 1_700_000_100)
+        let m1 = JoinedMachine(id: "m1", name: "Studio", state: .online, platform: "macOS", hostname: "studio.local",
+                               meshPeerId: "peer-1", heartbeatAt: now.addingTimeInterval(-10))
+        let m2 = JoinedMachine(id: "m2", name: "Box", state: .online, platform: "Linux", hostname: "box.local",
+                               meshPeerId: nil, heartbeatAt: now.addingTimeInterval(-20))
+        let m3 = JoinedMachine(id: "m3", name: "Box", state: .revoked, platform: "DARWIN", hostname: "box-old",
+                               meshPeerId: nil, heartbeatAt: now.addingTimeInterval(-5))
+        #expect(m1.isMac && !m2.isMac && m3.isMac)
+        #expect(JoinedDialAnswer(refusal: "consent_required", platform: "macOS") == .consentRequired)
+        #expect(JoinedDialAnswer(refusal: "consent_required", platform: "linux") == .unavailable(JoinedDialAnswer.outdated))
+        #expect(JoinedMachine.nextExpiry([m1, m2, m3]) == now.addingTimeInterval(10))
+        #expect(JoinedMachine.linkedMachine("joined:m1", in: [m1, m2]) == "peer-1")
+        #expect(JoinedMachine.linkedMachine("joined:m2", in: [m1, m2]) == "joined:m2")
+        #expect(JoinedMachine.linkedMachine("other", in: [m1, m2]) == "other")
+
+        let routes: [[String: Any]] = [["daemonId": "peer-1", "host": "studio.local"], ["daemonId": "p2", "host": "BOX.LOCAL"]]
+        #expect(m1.route(in: routes)?["daemonId"] as? String == "peer-1")
+        #expect(m2.route(in: routes)?["daemonId"] as? String == "p2")
+        let dupRoutes: [[String: Any]] = [["daemonId": "p2", "host": "BOX.LOCAL"], ["daemonId": "p3", "host": "box"]]
+        #expect(m2.route(in: dupRoutes) == nil)
+
+        #expect(ViewedMachine.match(name: "BOX", machineID: nil, joined: [m1, m2, m3], connected: []) == .joined(m2))
+        #expect(ViewedMachine.match(name: "Studio", machineID: "m1", joined: [m1, m2], connected: [("s1", "Studio")], joinedByMachine: ["s1": "m1"]) == .connected("s1"))
+        #expect(ViewedMachine.match(name: "web", machineID: nil, joined: [m1], connected: [("s1", "Web"), ("s2", "WEB")]) == .unknown)
+        #expect(ViewedMachine.match(name: "web", machineID: nil, joined: [m1], connected: [("s1", "Web")]) == .connected("s1"))
+    }
+}

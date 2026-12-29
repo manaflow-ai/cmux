@@ -57,7 +57,17 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
     /// When the first online row of `machines` goes stale (its heartbeat plus ``onlineWindow``); nil
     /// when no online row has a readable heartbeat (nothing can age).
     public static func nextExpiry(_ machines: [JoinedMachine]) -> Date? {
-        machines.compactMap { $0.state == .online ? $0.heartbeatAt?.addingTimeInterval(onlineWindow) : nil }.min()
+        var earliest: Date?
+        for machine in machines where machine.state == .online {
+            guard let at = machine.heartbeatAt else { continue }
+            let expiry = at.addingTimeInterval(onlineWindow)
+            if let current = earliest {
+                if expiry < current { earliest = expiry }
+            } else {
+                earliest = expiry
+            }
+        }
+        return earliest
     }
 
     /// How fresh a heartbeat must be for the machine to show online: the hub's address-book row TTL
@@ -78,9 +88,30 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
     /// A heartbeat as the platform sends it: RFC 3339 text, or an epoch number (seconds below 1e11,
     /// else milliseconds, the CLI's own `epoch_ms` rule), as a number or a digits-only string.
     static func heartbeat(_ value: Any?) -> Date? {
-        let number: Double? = if let n = value as? NSNumber, !(value is Bool) { n.doubleValue }
-            else if let text = value as? String, !text.isEmpty, text.allSatisfy(\.isNumber) { Double(text) } else { nil }
-        if let number { return Date(timeIntervalSince1970: number < 100_000_000_000 ? number : number / 1000) }
+        if let n = value as? NSNumber, !(value is Bool) {
+            let number = n.doubleValue
+            return Date(timeIntervalSince1970: number < 100_000_000_000 ? number : number / 1000)
+        }
+        if let text = value as? String, !text.isEmpty {
+            let utf8 = text.utf8
+            var allASCII = true
+            var allDigits = true
+            var acc: UInt64 = 0
+            let canAccumulate = utf8.count <= 18
+            for b in utf8 {
+                if b >= 0x80 { allASCII = false; break }
+                if b < 0x30 || b > 0x39 { allDigits = false; break }
+                if canAccumulate { acc = acc &* 10 &+ UInt64(b &- 0x30) }
+            }
+            if allASCII {
+                if allDigits {
+                    let number = canAccumulate ? Double(acc) : Double(text)
+                    if let number { return Date(timeIntervalSince1970: number < 100_000_000_000 ? number : number / 1000) }
+                }
+            } else if text.allSatisfy(\.isNumber), let number = Double(text) {
+                return Date(timeIntervalSince1970: number < 100_000_000_000 ? number : number / 1000)
+            }
+        }
         return JoinLine.date(value)
     }
 
@@ -91,9 +122,13 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
     /// row's id (`joined:<id>`, ``healthID(_:)``) names the daemon of its `meshPeerId` when it has one;
     /// any other id, and a joined machine with no mesh id or none of `machines`, stays as given.
     public static func linkedMachine(_ id: String, in machines: [JoinedMachine]) -> String {
-        guard id.hasPrefix("joined:") else { return id }
-        let machineID = String(id.dropFirst("joined:".count))
-        return machines.first(where: { $0.id == machineID })?.meshPeerId ?? id
+        let utf8 = id.utf8
+        guard utf8.starts(with: "joined:".utf8) else { return id }
+        let tail = utf8[utf8.index(utf8.startIndex, offsetBy: 7)...]
+        for machine in machines where machine.id.utf8.elementsEqual(tail) {
+            return machine.meshPeerId ?? id
+        }
+        return id
     }
 
     /// The joined rows of `cmux machine list --json` (a JSON array of rows of every kind); nil when
@@ -120,7 +155,7 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 
 extension JoinedMachine {
     /// Whether it reported a Mac at join.
-    public var isMac: Bool { ["macos", "darwin"].contains(platform?.lowercased() ?? "") }
+    public var isMac: Bool { isMacPlatform(platform) }
 
     /// Whether New Workspace on its row dials it over the hub (``SignedInMachineDial``): online, any
     /// platform. A Mac signed in on itself answers with its consent card; a Mac or Linux box joined by a
@@ -133,9 +168,16 @@ extension JoinedMachine {
     /// a `meshPeerId` acpmux doesn't list (never another Mac of the same name), or two that name the same host.
     public func route(in routes: [[String: Any]]) -> [String: Any]? {
         if let peer = meshPeerId { return routes.first { $0["daemonId"] as? String == peer } }
-        let names = Set([hostname, name].compactMap { $0?.lowercased() })
-        let named = routes.filter { ($0["host"] as? String).map { names.contains($0.lowercased()) } ?? false }
-        return named.count == 1 ? named.first : nil
+        var matched: [String: Any]?
+        for route in routes {
+            guard let host = route["host"] as? String else { continue }
+            let hit = (hostname.map { equalsCaseInsensitive(host, $0) } ?? false) || equalsCaseInsensitive(host, name)
+            if hit {
+                if matched != nil { return nil }
+                matched = route
+            }
+        }
+        return matched
     }
 }
 
@@ -163,8 +205,7 @@ public nonisolated enum JoinedDialAnswer: Equatable, Sendable {
     /// card that answers `consent_required`; a Linux box whose acpmux still asks predates its join counting
     /// as the consent (#51683), so it reads as `service.outdated`: the row's "Update cmux on …".
     public init(refusal reason: String?, platform: String?) {
-        let mac = ["macos", "darwin"].contains(platform?.lowercased() ?? "")
-        if reason == "consent_required", !mac {
+        if reason == "consent_required", !isMacPlatform(platform) {
             self = .unavailable(Self.outdated)
         } else {
             self.init(refusal: reason)
@@ -201,22 +242,79 @@ public nonisolated enum ViewedMachine: Equatable, Sendable {
     /// machine of that name (case-insensitive). Two of a name match nothing.
     public static func match(name: String, machineID: String?, joined: [JoinedMachine],
                              connected: [(id: String, name: String?)], joinedByMachine: [String: String] = [:]) -> ViewedMachine {
-        let live = joined.filter { $0.state != .revoked }
-        var found = machineID.flatMap { id in live.first { $0.id == id } }
-        if found == nil {
-            let key = name.lowercased()
-            let named = live.filter { [$0.name, $0.hostname].contains { $0?.lowercased() == key } }
-            if named.count == 1 { found = named[0] }
+        var foundByID: JoinedMachine?
+        var foundByName: JoinedMachine?
+        var nameMatches = 0
+        for machine in joined where machine.state != .revoked {
+            if let machineID, foundByID == nil, machine.id == machineID {
+                foundByID = machine
+                break
+            }
+            if nameMatches < 2 {
+                if equalsCaseInsensitive(machine.name, name) || (machine.hostname.map { equalsCaseInsensitive($0, name) } ?? false) {
+                    nameMatches += 1
+                    foundByName = nameMatches == 1 ? machine : nil
+                }
+            }
         }
-        if let found {
+        if let found = foundByID ?? foundByName {
             // Already opened on its route: the server session for it is the way in.
             if let session = joinedByMachine.first(where: { $0.value == found.id })?.key, connected.contains(where: { $0.id == session }) {
                 return .connected(session)
             }
             return .joined(found)
         }
-        let key = name.lowercased()
-        let sessions = connected.filter { $0.name?.lowercased() == key }
-        return sessions.count == 1 ? .connected(sessions[0].id) : .unknown
+        var matchedSession: String?
+        for session in connected {
+            guard let sessionName = session.name, equalsCaseInsensitive(sessionName, name) else { continue }
+            if matchedSession != nil { return .unknown }
+            matchedSession = session.id
+        }
+        return matchedSession.map(ViewedMachine.connected) ?? .unknown
     }
+}
+
+private nonisolated func isMacPlatform(_ platform: String?) -> Bool {
+    guard let platform else { return false }
+    let utf8 = platform.utf8
+    if utf8.count == 5 {
+        return asciiEqualsLower(utf8, "macos")
+    }
+    if utf8.count == 6 {
+        return asciiEqualsLower(utf8, "darwin")
+    }
+    return false
+}
+
+private nonisolated func asciiEqualsLower(_ utf8: String.UTF8View, _ lower: StaticString) -> Bool {
+    lower.withUTF8Buffer { target in
+        guard utf8.count == target.count else { return false }
+        var idx = utf8.startIndex
+        for t in target {
+            let b = utf8[idx]
+            if ((b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b) != t { return false }
+            idx = utf8.index(after: idx)
+        }
+        return true
+    }
+}
+
+private nonisolated func equalsCaseInsensitive(_ a: String, _ b: String) -> Bool {
+    let ua = a.utf8, ub = b.utf8
+    guard ua.count == ub.count else {
+        for byte in ua where byte >= 0x80 { return a.lowercased() == b.lowercased() }
+        for byte in ub where byte >= 0x80 { return a.lowercased() == b.lowercased() }
+        return false
+    }
+    var ia = ua.startIndex, ib = ub.startIndex
+    while ia < ua.endIndex {
+        let ba = ua[ia], bb = ub[ib]
+        if ba >= 0x80 || bb >= 0x80 { return a.lowercased() == b.lowercased() }
+        let fa = (ba >= 0x41 && ba <= 0x5A) ? (ba | 0x20) : ba
+        let fb = (bb >= 0x41 && bb <= 0x5A) ? (bb | 0x20) : bb
+        if fa != fb { return false }
+        ia = ua.index(after: ia)
+        ib = ub.index(after: ib)
+    }
+    return true
 }

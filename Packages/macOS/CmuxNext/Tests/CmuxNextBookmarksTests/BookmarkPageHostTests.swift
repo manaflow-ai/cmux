@@ -114,3 +114,87 @@ struct BookmarkPageHostTests {
         #expect(host.opened == ["https://new.example/"])
     }
 }
+
+@Suite struct BookmarkRuntimeParityTests {
+    @Test func bookmarkURLKeyFaviconDisplayAndParseMatchReference() throws {
+        func refKey(_ url: URL) -> String {
+            guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+            c.scheme = c.scheme?.lowercased()
+            if let h = c.host { c.host = h.lowercased() }
+            if c.host != nil, c.path.isEmpty { c.path = "/" }
+            return c.string ?? url.absoluteString
+        }
+        func refDisplay(_ url: URL) -> String {
+            var text = url.absoluteString
+            for prefix in ["https://", "http://"] where text.lowercased().hasPrefix(prefix) {
+                text.removeFirst(prefix.count)
+                if text.lowercased().hasPrefix("www.") { text.removeFirst(4) }
+                if text.hasSuffix("/"), text.firstIndex(of: "/") == text.index(before: text.endIndex) { text.removeLast() }
+                return text
+            }
+            return text
+        }
+        let rawURLs = [
+            "https://example.com/", "https://EXAMPLE.COM", "HTTPS://EXAMPLE.COM:8443",
+            "https://EXAMPLE.COM?a=1", "https://EXAMPLE.COM#frag", "https://EXAMPLE.COM/Path?Q=1#F",
+            "HTTPS://User@EXAMPLE.COM/a", "http://[::1]:8080/a", "http://www.GitHub.com/",
+            "HTTPS://WWW.GITHUB.COM/manaflow-ai/cmux/", "http://localhost:3000/",
+            "mailto:TEST@Example.com", "file:///Users/Test", "about:blank", "cmux://BOOKMARKS",
+            "cmux://bookmarks/sub?q=1", "https://example.com//a",
+        ]
+        for raw in rawURLs {
+            let u = try #require(URL(string: raw))
+            #expect(BookmarkURL.key(u) == refKey(u), "key mismatch for \(raw)")
+            #expect(BookmarkURL.displayText(u) == refDisplay(u), "displayText mismatch for \(raw)")
+            let refFav: String? = u.scheme.flatMap { s in
+                guard let h = u.host()?.lowercased(), !h.isEmpty else { return nil }
+                return u.port.map { "\(s.lowercased())://\(h):\($0)" } ?? "\(s.lowercased())://\(h)"
+            }
+            #expect(BookmarkURL.faviconKey(for: u) == refFav, "faviconKey mismatch for \(raw)")
+            #expect(u.isBookmarkPage == (u.scheme?.lowercased() == "cmux" && u.host()?.lowercased() == "bookmarks"))
+        }
+        for input in ["", "   ", "has space.com", "example.com", "  localhost:3000  ", "https://cmux.com/a", "custom+scheme://host", "localhost", "not a url"] {
+            let parsed = BookmarkURL.parse(input)
+            if input.trimmingCharacters(in: .whitespacesAndNewlines) == "example.com" {
+                #expect(parsed?.absoluteString == "https://example.com")
+            } else if input.trimmingCharacters(in: .whitespacesAndNewlines) == "localhost:3000" {
+                #expect(parsed?.absoluteString == "http://localhost:3000")
+            }
+        }
+    }
+
+    @Test func bookmarkIDAndTreeFastPaths() throws {
+        for _ in 0..<20 {
+            let id = BookmarkID.make()
+            #expect(BookmarkID.isValid(id))
+            #expect(!BookmarkID.isValid(id.uppercased()))
+        }
+        #expect(!BookmarkID.isValid("bm_short"))
+        #expect(!BookmarkID.isValid("xx_" + String(repeating: "a", count: 32)))
+        #expect(!BookmarkID.isValid("bm_" + String(repeating: "g", count: 32)))
+
+        // Build tree with nested folders + bookmarks + test bookmarks(for:), folderPath, folder(sourceKey:)
+        var f1 = BookmarkNode.folder("Work", in: BookmarkRoot.bar.rawValue, id: "bm_00000000000000000000000000000001")
+        f1.sourceKey = "chrome:bar"
+        let f2 = BookmarkNode.folder("Sub", in: f1.id, id: "bm_00000000000000000000000000000002")
+        let u1 = try #require(URL(string: "https://EXAMPLE.COM"))
+        let u2 = try #require(URL(string: "https://example.com/"))
+        let uMiss = try #require(URL(string: "https://missing.example/"))
+        let b1 = BookmarkNode.bookmark("A", url: u1, in: f2.id, id: "bm_00000000000000000000000000000003")
+        let b2 = BookmarkNode.bookmark("B", url: u2, in: BookmarkRoot.other.rawValue, id: "bm_00000000000000000000000000000004")
+        let tree = BookmarkTree(ordered: [f1, f2, b1, b2])
+        #expect(tree.isBookmarked(u2))
+        #expect(!tree.isBookmarked(uMiss))
+        #expect(tree.bookmarks(for: u2).map(\.id) == [b1.id, b2.id])
+        #expect(tree.bookmarks(for: uMiss).isEmpty)
+        #expect(tree.folderPath(of: b1.id) == ["bar", "Work", "Sub"])
+        #expect(tree.folder(sourceKey: "chrome:bar")?.id == f1.id)
+        #expect(tree.folder(sourceKey: "missing") == nil)
+
+        // Cyclic stored folders still get broken cleanly to Other Bookmarks
+        let c1 = BookmarkNode.folder("C1", in: "bm_000000000000000000000000000000c2", id: "bm_000000000000000000000000000000c1")
+        let c2 = BookmarkNode.folder("C2", in: "bm_000000000000000000000000000000c1", id: "bm_000000000000000000000000000000c2")
+        let cyclic = BookmarkTree(ordered: [c1, c2])
+        #expect(cyclic.depth(of: c1.id) != nil && cyclic.depth(of: c2.id) != nil)
+    }
+}
