@@ -113,21 +113,15 @@ pub fn random<const N: usize>() -> Result<[u8; N]> {
 
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
-const HEX_DECODE: [u8; 256] = {
-    let mut table = [0xffu8; 256];
-    let mut i = 0usize;
-    while i < 10 {
-        table[(b'0' as usize) + i] = i as u8;
-        i += 1;
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(b.wrapping_sub(b'a').wrapping_add(10)),
+        b'A'..=b'F' => Some(b.wrapping_sub(b'A').wrapping_add(10)),
+        _ => None,
     }
-    let mut j = 0usize;
-    while j < 6 {
-        table[(b'a' as usize) + j] = (10 + j) as u8;
-        table[(b'A' as usize) + j] = (10 + j) as u8;
-        j += 1;
-    }
-    table
-};
+}
 
 /// Lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
@@ -147,11 +141,8 @@ pub fn unhex32(s: &str) -> Option<[u8; 32]> {
     }
     let mut out = [0u8; 32];
     for (slot, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        let hi = HEX_DECODE.get(usize::from(chunk.first().copied()?)).copied().unwrap_or(0xff);
-        let lo = HEX_DECODE.get(usize::from(chunk.get(1).copied()?)).copied().unwrap_or(0xff);
-        if (hi | lo) >= 16 {
-            return None;
-        }
+        let hi = hex_nibble(*chunk.first()?)?;
+        let lo = hex_nibble(*chunk.get(1)?)?;
         *slot = (hi << 4) | lo;
     }
     Some(out)
