@@ -12,8 +12,7 @@ final class PresenceDotsView: NSView {
         "backgroundColor": NSNull(), "hidden": NSNull(),
     ]
     private(set) var presence: [SidebarPresence] = []
-    private var dots: [CALayer] = []
-    var dotLayers: [CALayer] { dots }
+    private(set) var dots: [CALayer] = []
     private let overflow = SidebarRowView.label(font: SidebarStyle.subtitleFont)
 
     override init(frame: NSRect) {

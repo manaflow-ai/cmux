@@ -11,10 +11,8 @@ import QuartzCore
 final class DockBackdropView: NSView {
     private let shadowView = NSView()
     private let surface = OverlaySurfaceView()
-    private let fill = CALayer()
-    private let rimMask = CAShapeLayer()
-    var fillLayer: CALayer { fill }
-    var rimMaskLayer: CAShapeLayer { rimMask }
+    let fill = CALayer()
+    let rimMask = CAShapeLayer()
     private var column: CGRect = .zero
     private var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat)?
 

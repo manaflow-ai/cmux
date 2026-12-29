@@ -26,8 +26,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     private(set) var isHovered = false { didSet { updateLine() } }
     private var pointerHover: PointerHover?
     private var startX: CGFloat = 0
-    private let line = CALayer()
-    var lineLayer: CALayer { line }
+    let line = CALayer()
     /// The wallpaper's rim light along the edge (`appearance.wallpaperLighting`, ``WallpaperRimLayer``).
     private lazy var wallpaperRim = WallpaperRimLayer(host: self)
     /// The accent band on the edge while hovered or dragged (`DividerGlowBand`).

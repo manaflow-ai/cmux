@@ -4,8 +4,7 @@ import QuartzCore
 
 /// "● direct · 4 ms": the path and its live RTT, in a capsule.
 final class RemotePathBadgeView: NSView {
-    private let dot = CALayer()
-    var dotLayer: CALayer { dot }
+    let dot = CALayer()
     private let label = RemoteChrome.label("", size: 11.5, weight: .medium, mono: true)
     static let height: CGFloat = 22
 

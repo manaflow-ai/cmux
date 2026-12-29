@@ -31,8 +31,7 @@ final class StripScrollbarView: NSView {
     var onDragEnded: (() -> Void)?
     var onPage: ((CGFloat) -> Void)?
 
-    private let thumb = CALayer()
-    var thumbLayer: CALayer { thumb }
+    let thumb = CALayer()
     private(set) var thumbRect: CGRect?
     private var input: Input?
     /// Set only by the hover owner (`PointerHover`, cx-3wu5): the pointer

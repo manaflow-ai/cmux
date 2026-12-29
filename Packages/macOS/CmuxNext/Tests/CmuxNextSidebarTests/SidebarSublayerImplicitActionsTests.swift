@@ -22,8 +22,8 @@ import Testing
     @Test func presenceDotsDisableImplicitActions() {
         let view = PresenceDotsView(frame: NSRect(x: 0, y: 0, width: 60, height: 16))
         view.configure([SidebarPresence(id: "agent-1", name: "Agent", activity: .thinking)])
-        #expect(view.dotLayers.count == 1)
-        let dot = view.dotLayers[0]
+        #expect(view.dots.count == 1)
+        let dot = view.dots[0]
         for key in ["bounds", "position", "cornerRadius", "backgroundColor", "hidden"] {
             #expect(dot.actions?[key] is NSNull)
             #expect(dot.action(forKey: key) == nil)
@@ -32,7 +32,7 @@ import Testing
 
     @Test func sidebarResizeHandleLineDisablesImplicitActionsButPreservesOpacity() {
         let handle = SidebarResizeHandle(frame: NSRect(x: 0, y: 0, width: 10, height: 200))
-        let line = handle.lineLayer
+        let line = handle.line
         for key in ["bounds", "position", "backgroundColor"] {
             #expect(line.actions?[key] is NSNull)
             #expect(line.action(forKey: key) == nil)
