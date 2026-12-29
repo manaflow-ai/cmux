@@ -28,6 +28,7 @@ final class BackdropAgentGlowView: NSView {
         gradient.opacity = 0
         gradient.frame = bounds
         gradient.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
         layer?.addSublayer(gradient)
         setAccessibilityElement(false)
     }
@@ -55,7 +56,10 @@ final class BackdropAgentGlowView: NSView {
         guard glow != shown else { return }
         shown = glow
         if let color = glow.color {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             gradient.colors = [color.withAlpha(0).cgColor, color.withAlpha(BackdropAgentGlow.edgeAlpha).cgColor]
+            CATransaction.commit()
         }
         let target = glow.opacity
         guard fades, window?.isVisible == true else {

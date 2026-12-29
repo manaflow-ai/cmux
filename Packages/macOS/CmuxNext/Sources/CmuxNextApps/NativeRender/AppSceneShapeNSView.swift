@@ -140,7 +140,11 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         if gradient == nil {
             fill.masksToBounds = false
             fill.cornerRadius = 0
-            mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull()]
+            var fillActions = fill.actions ?? [:]
+            fillActions["hidden"] = NSNull()
+            fill.actions = fillActions
+            mask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeStart": NSNull(), "strokeEnd": NSNull(),
+                            "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
             mask.path = shape.path
             mask.frame = shape.frame
             mask.lineWidth = shape.lineWidth

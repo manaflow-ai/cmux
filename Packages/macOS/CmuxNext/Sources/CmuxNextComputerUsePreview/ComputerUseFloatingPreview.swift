@@ -272,6 +272,7 @@ final class ComputerUseFloatingPreviewView: NSView {
         frameLayer.contentsGravity = .resizeAspect
         frameLayer.cornerRadius = Metrics.panelCornerRadius // radius-allow: the picture's corner follows the panel glass, not a button
         frameLayer.masksToBounds = true
+        frameLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(frameLayer)
         pointerLayer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
         pointerLayer.cornerRadius = 6 // radius-allow: the agent pointer is a 12 pt round dot, not a button
@@ -280,6 +281,7 @@ final class ComputerUseFloatingPreviewView: NSView {
         pointerLayer.borderColor = Palette.windowBackground.cgColor
         pointerLayer.borderWidth = 2
         pointerLayer.isHidden = true
+        pointerLayer.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "borderColor": NSNull()]
         frameLayer.addSublayer(pointerLayer)
         closeButton.target = self
         closeButton.action = #selector(close)
