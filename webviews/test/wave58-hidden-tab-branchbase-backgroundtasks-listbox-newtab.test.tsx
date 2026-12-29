@@ -325,7 +325,15 @@ describe("Wave 58 hidden-tab guards", () => {
   test("NewTabPage skips kind-switch rAF while hidden and cancels in-flight kind-switch transition on hide", async () => {
     const { host, root } = createHost();
     await act(async () => {
-      root.render(<NewTabPage snapshot={noChat() as never} initialKind="agent" onSubmit={() => {}} />);
+      root.render(
+        <NewTabPage
+          snapshot={noChat() as never}
+          initialKind="agent"
+          onSubmit={() => {}}
+          onOpenSession={() => {}}
+          onShowAll={() => {}}
+        />,
+      );
     });
     await flushRafs();
 
