@@ -279,7 +279,7 @@ export function shownBox(
     }
     if (clip) {
       shown = intersect(shown, clip);
-      port ??= clip;
+      if (port === undefined) port = clip;
     }
   }
   return port ? { shown, port } : { shown };

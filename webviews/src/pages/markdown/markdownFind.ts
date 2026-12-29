@@ -7,6 +7,7 @@
 import { foldFind } from "../../find/fold";
 import type { FindRange, FindTarget } from "../editor/editorFind";
 import { clearAdaptiveFind, paintAdaptiveFind, type FindColors } from "../../ui/findPaint";
+import { isPageHidden } from "../../ui/visibleInterval";
 
 /** The highlight names styles.css paints. */
 export const MARKDOWN_FIND_HIGHLIGHT = "cmux-md-find";
@@ -177,6 +178,7 @@ const PILL_CLEARANCE = 56;
 
 /** Scrolls `match` into `scroller`'s view when it is not already in it, a third from the top. */
 function reveal(scroller: HTMLElement, match: Range) {
+  if (isPageHidden(scroller.ownerDocument)) return;
   const rect = match.getBoundingClientRect();
   const box = scroller.getBoundingClientRect();
   if (rect.top < box.top + PILL_CLEARANCE || rect.bottom > box.bottom - 16) {
@@ -300,7 +302,7 @@ export function markdownFindTarget(view: MarkdownFindView): FindTarget {
       }
       // No caret in the document: the search starts at the first block on screen, as a browser's does.
       const scroller = view.scroller();
-      if (scroller) {
+      if (scroller && !isPageHidden(scroller.ownerDocument)) {
         const top = scroller.getBoundingClientRect().top;
         docRuns ??= collectRuns(doc);
         for (let index = 0; index < docRuns.length; index += 1) {
@@ -337,11 +339,16 @@ export function markdownFindTarget(view: MarkdownFindView): FindTarget {
         const start = sourceOffset(match.startLineNumber, match.startColumn);
         source.setSelectionRange(start, start + (match.endColumn - match.startColumn));
         // The text area scrolls itself to its selection only while focused: put the line in view.
-        const lineHeight =
-          parseFloat(source.ownerDocument.defaultView?.getComputedStyle(source).lineHeight ?? "") || 20;
-        const top = (match.startLineNumber - 1) * lineHeight;
-        if (top < source.scrollTop + PILL_CLEARANCE || top > source.scrollTop + source.clientHeight - lineHeight * 2) {
-          source.scrollTop = Math.max(0, top - source.clientHeight / 3);
+        if (!isPageHidden(source.ownerDocument)) {
+          const lineHeight =
+            parseFloat(source.ownerDocument.defaultView?.getComputedStyle(source).lineHeight ?? "") || 20;
+          const top = (match.startLineNumber - 1) * lineHeight;
+          if (
+            top < source.scrollTop + PILL_CLEARANCE ||
+            top > source.scrollTop + source.clientHeight - lineHeight * 2
+          ) {
+            source.scrollTop = Math.max(0, top - source.clientHeight / 3);
+          }
         }
         return;
       }

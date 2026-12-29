@@ -5,7 +5,7 @@
 // "N finished", which opens into the ended commands and the scheduled items whose time has passed
 // (session-info/scheduled.ts), latest first. The lists, their order and their words come from the page's
 // own helpers, so both panels say the same thing.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { formatDuration, spanDuration } from "../../conversation/turns";
 import type { StringKey, Translate } from "../../i18n";
 import type { BackgroundTaskTarget } from "../../backgroundTasks/openBackgroundTasks";
@@ -273,13 +273,15 @@ export function reconcileNativeWorkflowPhases(
 ): NativeWorkflowPhaseChoices {
   const next: Record<string, PhaseChoice> = {};
   let changed = false;
+  let nextCount = 0;
   for (const workflow of workflows) {
     for (const phase of workflow.phases) {
       const key = `${workflow.id}/${phase.id}`;
       const agents = phaseAgents(workflow, phase);
       const started = phaseState(agents) !== "pending";
-      const was = previous[key];
+      const was = Object.hasOwn(previous, key) ? previous[key] : undefined;
       const opens = workflow.state === "running" && tally(agents).running > 0;
+      if (!Object.hasOwn(next, key)) nextCount += 1;
       next[key] = !was
         ? { started, open: opens }
         : was.started !== started
@@ -288,7 +290,12 @@ export function reconcileNativeWorkflowPhases(
       if (next[key] !== was) changed = true;
     }
   }
-  return changed || Object.keys(next).length !== Object.keys(previous).length ? next : previous;
+  if (changed) return next;
+  let prevCount = 0;
+  for (const key in previous) {
+    if (Object.hasOwn(previous, key)) prevCount += 1;
+  }
+  return nextCount !== prevCount ? next : previous;
 }
 
 /// Keep folds in the page; Swift only sends the phase's action id back. Pass no workflows when the
@@ -297,8 +304,15 @@ export function useNativeWorkflowPhases(workflows: readonly WorkflowSummary[]) {
   const [choices, setChoices] = useState<NativeWorkflowPhaseChoices>({});
   const next = reconcileNativeWorkflowPhases(workflows, choices);
   if (next !== choices) setChoices(next);
+  const phases = useMemo(() => {
+    const out: Record<string, boolean> = {};
+    for (const key in next) {
+      if (Object.hasOwn(next, key)) out[key] = next[key]!.open;
+    }
+    return out;
+  }, [next]);
   return {
-    phases: Object.fromEntries(Object.entries(next).map(([key, choice]) => [key, choice.open])),
+    phases,
     onPhase: (key: string, open: boolean) =>
       setChoices((current) => {
         const choice = current[key];

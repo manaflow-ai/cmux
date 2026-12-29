@@ -1,4 +1,5 @@
 import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { FIND_ACTIVE_HIGHLIGHT } from "../conversation/chatFind";
 
 /// Scrolls `scroller` so `range` sits a third of the way down its visible band (below `topInset`
@@ -12,6 +13,7 @@ export function scrollRangeIn(
   topInset = 0,
   by = (delta: number) => writeScrollBy(scroller, delta, "find"),
 ) {
+  if (isPageHidden(scroller.ownerDocument)) return;
   const box = range.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
   const visibleTop = view.top + topInset;
@@ -25,6 +27,7 @@ export function scrollRangeIn(
 /// Scrolls `range` into view in the scrollers between it and `transcript` (a command's capped
 /// output scrolls on its own), innermost first; the transcript itself is left to the caller.
 export function scrollRangeInBoxes(transcript: HTMLElement, range: Range) {
+  if (isPageHidden(transcript.ownerDocument)) return;
   for (let box = range.startContainer.parentElement; box && box !== transcript; box = box.parentElement)
     if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
       scrollRangeIn(box, range, 0, 0, (delta) => writeBoxScrollTop(box, box.scrollTop + delta));
@@ -53,6 +56,7 @@ export function findActiveRange(): Range | undefined {
 
 /// Where the current Find match sits in `scroller`'s content, if it is drawn.
 export function findMatchOffset(scroller: HTMLElement): number | undefined {
+  if (isPageHidden(scroller.ownerDocument)) return undefined;
   const range = findActiveRange();
   if (!range) return undefined;
   return range.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;

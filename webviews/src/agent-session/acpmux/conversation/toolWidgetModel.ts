@@ -27,11 +27,9 @@ export function widgetTool(tool: Tool): ChatWidgetTool {
     ? `mcp__${mcp.server}__${mcp.tool}`
     : (tool.provenance?.claudeCodeToolName ?? tool.provenance?.claudeTool ?? tool.title).trim();
   const input = mcp ? mcp.args : parse(tool.inputSummary);
-  return {
-    name: name.slice(0, 128),
-    ...(tool.title && { title: tool.title }),
-    status: tool.status,
-    ...(input !== undefined && { input }),
-    ...(tool.output && { output: tool.output }),
-  };
+  const out: ChatWidgetTool = { name: name.slice(0, 128), status: tool.status };
+  if (tool.title) out.title = tool.title;
+  if (input !== undefined) out.input = input;
+  if (tool.output) out.output = tool.output;
+  return out;
 }

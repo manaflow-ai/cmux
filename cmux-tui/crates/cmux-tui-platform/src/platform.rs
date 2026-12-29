@@ -1059,11 +1059,10 @@ fn process_name(pid: u32) -> Option<String> {
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: proc_pidpath writes at most `path.len()` bytes and returns
     // the written byte count (0 on failure).
-    let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    if written <= 0 {
-        return None;
-    }
-    let path = std::str::from_utf8(&path[..written as usize]).ok()?;
+    let buf_len = u32::try_from(path.len()).ok()?;
+    let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), buf_len) };
+    let written = usize::try_from(written).ok().filter(|&n| n > 0)?;
+    let path = std::str::from_utf8(path.get(..written)?).ok()?;
     (!path.is_empty()).then(|| path.to_string())
 }
 
@@ -1255,7 +1254,7 @@ fn kitty_shell_cwd_to_local_path(value: &str, allow_hostless: bool) -> Option<Op
     let rest = value
         .get(..SCHEME.len())
         .filter(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
-        .map(|_| &value[SCHEME.len()..])?;
+        .and_then(|_| value.get(SCHEME.len()..))?;
     let Some(slash) = rest.find('/') else { return Some(None) };
     let (host, path) = rest.split_at(slash);
     let host_ok = if host.is_empty() { allow_hostless } else { terminal_pwd_host_is_local(host) };
@@ -1358,7 +1357,7 @@ pub fn local_hostname() -> Option<String> {
         return None;
     }
     let end = hostname.iter().position(|byte| *byte == 0).unwrap_or(hostname.len());
-    decode_local_hostname(&hostname[..end])
+    decode_local_hostname(hostname.get(..end)?)
 }
 
 #[cfg(unix)]
