@@ -13,10 +13,18 @@ export const DEFAULT_FRAME_SECONDS = 1 / 30;
 /// How far a pair's second clip may drift from the first before it is put back on its frame.
 export const PAIR_DRIFT_SECONDS = 0.05;
 
+const BEFORE_RE = /before/i;
+const AFTER_RE = /after/i;
+
 /// The rate one step slower (`-1`) or faster (`1`) than `rate`, held at the ends.
 export function nextRate(rate: number, direction: -1 | 1): PlaybackRate {
-  const at = PLAYBACK_RATES.findIndex((known) => known >= rate - 1e-6);
-  const index = at < 0 ? PLAYBACK_RATES.length - 1 : at;
+  let index = PLAYBACK_RATES.length - 1;
+  for (let i = 0; i < PLAYBACK_RATES.length; i += 1) {
+    if (PLAYBACK_RATES[i]! >= rate - 1e-6) {
+      index = i;
+      break;
+    }
+  }
   const next = Math.min(PLAYBACK_RATES.length - 1, Math.max(0, index + direction));
   return PLAYBACK_RATES[next]!;
 }
@@ -99,14 +107,27 @@ export function playbackKey(event: {
 
 /// A pair's two captions: the labels the reply wrote, else Before and After when the names say so in
 /// that order, else the file names.
+function mediaBaseName(src: string): string {
+  const q = src.indexOf("?");
+  const h = src.indexOf("#");
+  let end = src.length;
+  if (q >= 0 && q < end) end = q;
+  if (h >= 0 && h < end) end = h;
+  while (end > 0 && src.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return src;
+  const slash = src.lastIndexOf("/", end - 1);
+  return slash >= 0 ? src.slice(slash + 1, end) : src.slice(0, end);
+}
+
 export function pairCaptions(
   items: Array<{ src: string; alt: string; label?: string }>,
   names: { before: string; after: string },
 ): [string, string] {
   const name = (item: { src: string; alt: string; label?: string }) =>
-    item.label || item.alt || item.src.split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) || item.src;
-  const [a, b] = [items[0]!, items[1]!];
+    item.label || item.alt || mediaBaseName(item.src) || item.src;
+  const a = items[0]!;
+  const b = items[1]!;
   if (a.label || b.label || a.alt || b.alt) return [name(a), name(b)];
-  const beforeFirst = /before/i.test(a.src) && /after/i.test(b.src);
+  const beforeFirst = BEFORE_RE.test(a.src) && AFTER_RE.test(b.src);
   return beforeFirst ? [names.before, names.after] : [name(a), name(b)];
 }

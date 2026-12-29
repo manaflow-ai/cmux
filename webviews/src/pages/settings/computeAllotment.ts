@@ -48,13 +48,18 @@ export function holdModel(view: AllotmentView): ComputeModel["hold"] {
   };
 }
 
+const WHOLE_USD_OPTS: Intl.NumberFormatOptions = {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+  minimumFractionDigits: 0,
+};
+
 /** "$40", or "$12.50" when there are cents; the spend cap's currency formatting. */
 export function money(micros: number, language: string): string {
   const cents = Math.round(micros / 10_000);
   if (cents % 100 !== 0) return usd(cents / 100, language);
-  return intl
-    .NumberFormat(language, { style: "currency", currency: "USD", maximumFractionDigits: 0, minimumFractionDigits: 0 })
-    .format(cents / 100);
+  return intl.NumberFormat(language, WHOLE_USD_OPTS).format(cents / 100);
 }
 
 /** The commit an action sets: the proposal's `to_commit_micros` in its own direction, one $25 step
@@ -213,17 +218,35 @@ export function proposalSentence(view: AllotmentView, language: string): string 
   return `${why}: ${what}.`;
 }
 
-function rowNote(row: MemberUse, reasons: readonly AllotmentReason[], language: string): string {
-  const notes: string[] = [];
-  if (row.over_share14 > 0) notes.push(`passed allotment ${row.over_share14}x`);
-  for (const reason of reasons) {
-    if (reason.kind === "runaway" && reason.member === row.member)
-      notes.push(`${money(reason.rate_micros_h, language)} an hour now`);
-    if (reason.kind === "tier" && reason.member === row.member)
-      notes.push(`could use ${TIER_NAMES[reason.to]}: +${money(reason.costs_micros, language)}`);
+function indexMemberReasons(reasons: readonly AllotmentReason[]): Map<string, AllotmentReason[]> | undefined {
+  let map: Map<string, AllotmentReason[]> | undefined;
+  for (let i = 0; i < reasons.length; i += 1) {
+    const reason = reasons[i]!;
+    if (reason.kind !== "runaway" && reason.kind !== "tier") continue;
+    if (!map) map = new Map();
+    const list = map.get(reason.member);
+    if (list) list.push(reason);
+    else map.set(reason.member, [reason]);
   }
-  if (row.usd14_micros === 0) notes.push("unused");
-  return notes.join(", ");
+  return map;
+}
+
+function rowNote(row: MemberUse, memberReasons: readonly AllotmentReason[] | undefined, language: string): string {
+  let note = row.over_share14 > 0 ? `passed allotment ${row.over_share14}x` : "";
+  if (memberReasons) {
+    for (let i = 0; i < memberReasons.length; i += 1) {
+      const reason = memberReasons[i]!;
+      const part =
+        reason.kind === "runaway"
+          ? `${money(reason.rate_micros_h, language)} an hour now`
+          : reason.kind === "tier"
+            ? `could use ${TIER_NAMES[reason.to]}: +${money(reason.costs_micros, language)}`
+            : "";
+      if (part) note = note ? `${note}, ${part}` : part;
+    }
+  }
+  if (row.usd14_micros === 0) note = note ? `${note}, unused` : "unused";
+  return note;
 }
 
 const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
@@ -251,17 +274,35 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
   const members = sortedMembers(decision.members);
   const allot = Math.max(decision.allot_micros, 1);
   const name = (member: string) => memberName(view, member);
-  const rows = members.map((row): MemberRow => ({
-    member: row.member,
-    name: name(row.member),
-    detail: `${row.active_days14} of ${DAYS} days${row.tier === "standard" ? "" : `, ${TIER_NAMES[row.tier]}`}`,
-    month: money(row.month_micros, language),
-    share: percent(row.month_micros / allot),
-    note: rowNote(row, decision.reasons, language),
-  }));
-  const used = members.reduce((sum, row) => sum + row.month_micros, 0);
+  const reasonsByMember = indexMemberReasons(decision.reasons);
+  const rows: MemberRow[] = [];
+  let used = 0;
+  for (let i = 0; i < members.length; i += 1) {
+    const row = members[i]!;
+    used += row.month_micros;
+    rows.push({
+      member: row.member,
+      name: name(row.member),
+      detail: `${row.active_days14} of ${DAYS} days${row.tier === "standard" ? "" : `, ${TIER_NAMES[row.tier]}`}`,
+      month: money(row.month_micros, language),
+      share: percent(row.month_micros / allot),
+      note: rowNote(row, reasonsByMember?.get(row.member), language),
+    });
+  }
   const cap = view.hard_cap_micros;
   const scale = Math.max(decision.allot_micros, cap ?? 0, used, 1);
+  const segments: MeterSegment[] = [];
+  for (let i = 0; i < members.length; i += 1) {
+    const row = members[i]!;
+    if (row.month_micros <= 0) continue;
+    const built = rows[i]!;
+    segments.push({
+      member: built.member,
+      name: built.name,
+      fraction: row.month_micros / scale,
+      month: built.month,
+    });
+  }
   return {
     empty,
     sentence: proposalSentence(view, language),
@@ -293,14 +334,7 @@ export function computeModel(view: AllotmentView, language: string): ComputeMode
       };
     }),
     meter: {
-      segments: members
-        .filter((row) => row.month_micros > 0)
-        .map((row) => ({
-          member: row.member,
-          name: name(row.member),
-          fraction: row.month_micros / scale,
-          month: money(row.month_micros, language),
-        })),
+      segments,
       allot: decision.allot_micros / scale,
       cap: cap === null ? null : cap / scale,
       allotLabel: `Allotment ${money(decision.allot_micros, language)}`,

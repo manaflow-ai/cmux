@@ -46,12 +46,11 @@ export function ElevationCard({
   const elevation = ask.elevation;
   if (!elevation) return null;
   const title = t("elevation.ask", { agent, host: elevation.host });
-  const note = [
-    elevation.timeoutSecs ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) }) : "",
-    t("elevation.private"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const privateNote = t("elevation.private");
+  const limitNote = elevation.timeoutSecs
+    ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) })
+    : "";
+  const note = limitNote ? `${limitNote} · ${privateNote}` : privateNote;
   const submitAnswer = (sent?: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -104,14 +103,30 @@ export function ElevationCard({
       <Surface.Inset as="pre" mono scroll className="acpmux-elevation-card-command">
         {/* Lines break only at spaces, never inside a word that fits (not after a flag's `-`). */}
         <code>
-          {commandWords(elevation.argv)
-            .flatMap((word) => word.split(" "))
-            .map((word, index) => (
-              <React.Fragment key={index}>
-                {index > 0 && " "}
-                <span className="acpmux-elevation-card-word">{word}</span>
-              </React.Fragment>
-            ))}
+          {(() => {
+            const words = commandWords(elevation.argv);
+            const nodes: React.ReactNode[] = [];
+            let index = 0;
+            for (let i = 0; i < words.length; i += 1) {
+              const token = words[i]!;
+              let start = 0;
+              while (true) {
+                const space = token.indexOf(" ", start);
+                const end = space < 0 ? token.length : space;
+                const piece = token.slice(start, end);
+                nodes.push(
+                  <React.Fragment key={index}>
+                    {index > 0 && " "}
+                    <span className="acpmux-elevation-card-word">{piece}</span>
+                  </React.Fragment>,
+                );
+                index += 1;
+                if (space < 0) break;
+                start = space + 1;
+              }
+            }
+            return nodes;
+          })()}
         </code>
       </Surface.Inset>
       <p className="acpmux-elevation-card-note">{note}</p>

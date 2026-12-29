@@ -68,14 +68,6 @@ function latestHarnessKey(all: Record<string, StartMode | null>, harness: string
   return latest;
 }
 
-function hasHarnessKey(all: Record<string, StartMode | null>, harness: string): boolean {
-  const prefix = `${harness}\u0000`;
-  for (const other in all) {
-    if (Object.hasOwn(all, other) && other.startsWith(prefix)) return true;
-  }
-  return false;
-}
-
 const keyOf = (harness: string, cwd?: string) => `${harness}\u0000${cwd ?? ""}`;
 
 function load(): Record<string, StartMode | null> {
@@ -141,8 +133,14 @@ export function cachedStartMode(harness: string | undefined, cwd?: string): Kept
 function keptAnswer(harness: string, cwd?: string): KeptStartMode | null | undefined {
   const all = load();
   const key = keyOf(harness, cwd);
-  if (Object.hasOwn(all, key) || hasHarnessKey(all, harness)) return cachedStartMode(harness, cwd) ?? null;
-  return undefined;
+  if (Object.hasOwn(all, key)) {
+    const mode = all[key];
+    return valid(mode) ? mode : null;
+  }
+  const latest = latestHarnessKey(all, harness);
+  if (latest === undefined) return undefined;
+  const mode = all[latest];
+  return valid(mode) ? { ...mode, borrowed: true } : null;
 }
 
 /// acpmux's last answer for `harness` in this very folder; none borrowed from another.
@@ -197,24 +195,20 @@ export function rememberFullAccess(field: unknown, ticket: number = fullAccessTi
   notify();
 }
 
+const getFullAccessManaged = () => fullAccessManaged;
+const getProbeState = () => `${generation}:${failedAsks}`;
+const getStartModeState = () => `${generation}:${version}`;
+
 /// Whether full access is managed off: the mode menu disables its full-access rows.
 export function useFullAccessManaged(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => fullAccessManaged,
-    () => fullAccessManaged,
-  );
+  return useSyncExternalStore(subscribe, getFullAccessManaged, getFullAccessManaged);
 }
 
 /// A shown chat whose menu has a full-access row learns whether full access is managed off: once
 /// per generation (a connect, `_acpmux/start_mode_changed`, a pick), and only when no pending chat
 /// asked in it, so a push costs acpmux one ask, not one per composer (#23322).
 export function useFullAccessProbe(harness: string | undefined, cwd: string | undefined, enabled: boolean): void {
-  const asked = useSyncExternalStore(
-    subscribe,
-    () => `${generation}:${failedAsks}`,
-    () => `${generation}:${failedAsks}`,
-  );
+  const asked = useSyncExternalStore(subscribe, getProbeState, getProbeState);
   useEffect(() => {
     if (!enabled || !harness) return;
     let live = true;
@@ -324,13 +318,9 @@ export function useStartMode(
   cwd: string | undefined,
   enabled: boolean,
 ): KeptStartMode | null | undefined {
-  const state = useSyncExternalStore(
-    subscribe,
-    () => `${generation}:${version}`,
-    () => `${generation}:${version}`,
-  );
+  const state = useSyncExternalStore(subscribe, getStartModeState, getStartModeState);
   const colon = state.indexOf(":");
-  const asked = colon >= 0 ? state.slice(0, colon) : state;
+  const asked = colon < 0 ? state : state.slice(0, colon);
   const key = enabled && harness ? keyOf(harness, cwd) : undefined;
   useEffect(() => {
     if (key && harness) void askStartMode(harness, cwd);

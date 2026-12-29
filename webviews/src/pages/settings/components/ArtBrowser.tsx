@@ -99,6 +99,14 @@ export function ArtBrowser({ onClose }: { onClose: () => void }) {
  * small; its props are strings and flags, so a keystroke in the search field or another tile's
  * download leaves it be.
  */
+function tileCredit(title: string, artist: string, date: string, source: string): string {
+  let meta = artist;
+  if (date) meta = meta ? `${meta} · ${date}` : date;
+  if (source) meta = meta ? `${meta} · ${source}` : source;
+  if (title && meta) return `${title}\n${meta}`;
+  return title || meta;
+}
+
 const ArtTile = memo(function ArtTile({
   artKey,
   title,
@@ -128,12 +136,12 @@ const ArtTile = memo(function ArtTile({
       aria-busy={using}
       disabled={disabled}
       onClick={() => onUse(artKey)}
-      /* tooltip-allow: the credit the one-line tile drops (macOS 15 tester: tile text overlapped) */ title={[
+      /* tooltip-allow: the credit the one-line tile drops (macOS 15 tester: tile text overlapped) */ title={tileCredit(
         title,
-        [artist, date, source].filter(Boolean).join(" · "),
-      ]
-        .filter(Boolean)
-        .join("\n")}
+        artist,
+        date,
+        source,
+      )}
     >
       <img className="backdrop-thumb" alt="" src={`museum/${encodeURIComponent(artKey)}`} />
       <span className="backdrop-title">{title}</span>
