@@ -338,22 +338,26 @@ class LineBoxes {
 
   private readonly onResize = (entries: readonly ResizeObserverEntry[]) => {
     if (!this.connected) return;
-    if (this.node && isPageHidden(this.node.ownerDocument)) {
-      this.hiddenDirty = true;
-      return;
-    }
+    const hidden = this.node !== undefined && isPageHidden(this.node.ownerDocument);
     for (const entry of entries) {
       const box = entry.borderBoxSize?.[0];
-      const size = box
-        ? `${box.inlineSize}x${box.blockSize}`
-        : `${entry.contentRect.width}x${entry.contentRect.height}`;
+      const inlineSize = box ? box.inlineSize : entry.contentRect.width;
+      const blockSize = box ? box.blockSize : entry.contentRect.height;
+      // Ignore hidden-tab 0x0 collapse while keeping real non-zero entry widths up to date.
+      if (hidden && inlineSize <= 0 && blockSize <= 0) continue;
+      const size = `${inlineSize}x${blockSize}`;
       const before = this.boxes.get(entry.target);
       this.boxes.set(entry.target, size);
-      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
+      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = inlineSize;
       // A box's first report is its size when observed, already read in that commit.
       if (before !== undefined && before !== size) this.resized = true;
     }
-    if (this.node) this.countLefts = readLefts(this.node);
+    if (!this.node) return;
+    if (hidden) {
+      this.hiddenDirty = true;
+      return;
+    }
+    this.countLefts = readLefts(this.node);
   };
 
   private watchVisibility(doc: Document | undefined) {

@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixtures.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -141,6 +141,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  jest.useRealTimers();
   await act(async () => {
     root.unmount();
   });
@@ -332,6 +333,7 @@ describe("Wave 35 hidden-tab resize & measurement guards", () => {
   });
 
   test("mountUpdateSurface sends initial size report while hidden, then defers subsequent hidden resizes until visible", async () => {
+    jest.useFakeTimers();
     const surfaceRoot = dom.window.document.createElement("div");
     dom.window.document.body.appendChild(surfaceRoot);
     let rootHeight = 140;
@@ -405,6 +407,91 @@ describe("Wave 35 hidden-tab resize & measurement guards", () => {
     });
     expect(sizeCalls.length).toBe(2);
     expect(sizeCalls[1]!.height).toBe(220);
+    jest.clearAllTimers();
+    surfaceRoot.remove();
+  });
+
+  test("mountUpdateSurface still reports first positive height while hidden after an initial empty resize before get resolves", async () => {
+    jest.useFakeTimers();
+    const surfaceRoot = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(surfaceRoot);
+    let rootHeight = 0;
+    surfaceRoot.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 0,
+        right: 320,
+        bottom: rootHeight,
+        width: 320,
+        height: rootHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const sizeCalls: Array<{ height: number }> = [];
+    let resolveGet: ((data: UpdateHighlights) => void) | undefined;
+    const data: UpdateHighlights = {
+      version: "2.0.0-nightly.102",
+      build: "102",
+      fromVersion: "2.0.0-nightly.101",
+      fromBuild: "101",
+      source: "whatsNew",
+      language: "en",
+      items: [{ id: "i-2", title: "Instant popover", summary: "Opens reliably", category: "fixed" }],
+      rest: [],
+      moreCount: 0,
+      changelog: { from: "2.0.0-nightly.101", to: "2.0.0-nightly.102" },
+    };
+
+    const client: PageClient = {
+      async call<R>(op: string, params?: unknown): Promise<R> {
+        if (op === SurfaceOps.get) {
+          return new Promise<R>((resolve) => {
+            resolveGet = (value) => resolve(value as unknown as R);
+          });
+        }
+        if (op === SurfaceOps.size) {
+          sizeCalls.push(params as { height: number });
+          return {} as R;
+        }
+        throw new Error("no span notes in test");
+      },
+      async subscribe() {
+        return () => {};
+      },
+      handle: () => () => {},
+    };
+
+    hiddenFlag = true;
+    await act(async () => {
+      mountUpdateSurface(surfaceRoot, "ready", client);
+      // Empty root resize fires before SurfaceOps.get resolves, recording a 0-height report.
+      fireResize(surfaceRoot, 320, 0);
+    });
+    expect(sizeCalls.map((c) => c.height)).toEqual([0]);
+
+    // Populated data arrives while still hidden: must still send first positive height so host presents it.
+    await act(async () => {
+      rootHeight = 165;
+      resolveGet!(data);
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(sizeCalls.map((c) => c.height)).toEqual([0, 165]);
+
+    // Subsequent hidden resizes are now deferred until visible.
+    await act(async () => {
+      rootHeight = 210;
+      fireResize(surfaceRoot, 320, 210);
+    });
+    expect(sizeCalls.map((c) => c.height)).toEqual([0, 165]);
+
+    await act(async () => {
+      setVisibility(false);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(sizeCalls.map((c) => c.height)).toEqual([0, 165, 210]);
+    jest.clearAllTimers();
     surfaceRoot.remove();
   });
 });

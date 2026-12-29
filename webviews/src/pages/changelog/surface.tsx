@@ -218,11 +218,13 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   const settled = () => kind === "ready" || spans === null || spans.settled;
   const doc = root.ownerDocument;
   let reported = "";
+  let reportedPositive = false;
   let pendingReport = false;
   const prepareReport = (): (() => void) | undefined => {
-    // Allow the initial report while hidden so the host can size and present the surface, then
-    // defer subsequent hidden-tab measurements until visibility returns.
-    if (reported !== "" && isPageHidden(doc)) {
+    // Keep allowing hidden reports until populated content reports a positive height (an empty
+    // height=0 report before SurfaceOps.get resolves must not block presentation), then defer
+    // subsequent hidden-tab measurements until visibility returns.
+    if (reportedPositive && isPageHidden(doc)) {
       pendingReport = true;
       return;
     }
@@ -247,6 +249,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
       return () => {
         if (key === reported) return;
         reported = key;
+        reportedPositive = latest !== null && height > 0;
         call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
       };
     }
@@ -267,6 +270,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     return () => {
       if (key === reported) return;
       reported = key;
+      reportedPositive = latest !== null && height > 0;
       call(SurfaceOps.size, { height, width });
     };
   };
