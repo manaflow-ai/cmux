@@ -30,13 +30,19 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
             let id = String(key.dropFirst("local:".count))
             return isLocalID(id) ? "v1/local-chiefs/\(id)" : nil
         }
-        let agentID = key.hasPrefix("agent_") && key.count <= 64 && key.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_") }
+        let agentID = key.hasPrefix("agent_") && key.utf8.count <= 64 && key.utf8.allSatisfy { isASCIIAlphaNum($0) || $0 == 0x5F }
         return agentID ? "v1/chiefs/\(key)" : nil
     }
 
     /// What the local route takes as a Chief id (backend LOCAL_CHIEF_ID): 1 to 64 of A-Z a-z 0-9 _ -.
     static func isLocalID(_ id: String) -> Bool {
-        (1...64).contains(id.count) && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
+        let len = id.utf8.count
+        return len >= 1 && len <= 64 && id.utf8.allSatisfy { isASCIIAlphaNum($0) || $0 == 0x5F || $0 == 0x2D }
+    }
+
+    @inline(__always)
+    private static func isASCIIAlphaNum(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
     }
 
     /// The computer's status; nil when signed out, not reached, or not the owner.
@@ -75,19 +81,89 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
     cmux-cua call get_cursor_position '{}' 2>/dev/null || true
     """#
 
+    @inline(__always)
+    private static func isASCIIWhitespace(_ b: UInt8) -> Bool {
+        b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C
+    }
+
+    @inline(__always)
+    private static func isFramePrefix(_ buf: UnsafeBufferPointer<UInt8>, at start: Int, end: Int) -> Bool {
+        end - start >= 6
+            && buf[start] == 0x66      // 'f'
+            && buf[start + 1] == 0x72  // 'r'
+            && buf[start + 2] == 0x61  // 'a'
+            && buf[start + 3] == 0x6D  // 'm'
+            && buf[start + 4] == 0x65  // 'e'
+            && buf[start + 5] == 0x3A  // ':'
+    }
+
+    @inline(__always)
+    private static func findNewline(_ buf: UnsafeBufferPointer<UInt8>, from start: Int) -> Int {
+        let count = buf.count
+        if let base = buf.baseAddress, start < count {
+            if let found = memchr(base.advanced(by: start), 0x0A, count - start) {
+                return base.distance(to: found.assumingMemoryBound(to: UInt8.self))
+            }
+            return count
+        }
+        var idx = start
+        while idx < count, buf[idx] != 0x0A { idx += 1 }
+        return idx
+    }
+
     /// The frame ``machineScreenCommand`` printed inline, as base64; nil when it printed none.
     public static func machineFrame(_ output: String) -> String? {
-        for line in output.split(separator: "\n", omittingEmptySubsequences: true) where line.hasPrefix("frame:") {
-            let value = line.dropFirst("frame:".count).trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
+        var copy = output
+        return copy.withUTF8 { buf in
+            let count = buf.count
+            var lineStart = 0
+            while lineStart < count {
+                let lineEnd = findNewline(buf, from: lineStart)
+                if lineEnd > lineStart, isFramePrefix(buf, at: lineStart, end: lineEnd) {
+                    var s = lineStart + 6
+                    var e = lineEnd
+                    while s < e, isASCIIWhitespace(buf[s]) { s += 1 }
+                    while e > s, isASCIIWhitespace(buf[e - 1]) { e -= 1 }
+                    if s < e, (buf[s] >= 0x80 || buf[e - 1] >= 0x80) {
+                        let raw = String(decoding: buf[(lineStart + 6)..<lineEnd], as: UTF8.self)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        return raw.isEmpty ? nil : raw
+                    }
+                    guard s < e else { return nil }
+                    return String(decoding: buf[s..<e], as: UTF8.self)
+                }
+                lineStart = lineEnd + 1
+            }
+            return nil
         }
-        return nil
     }
 
     /// The pointer in the screen's pixels, from what ``machineScreenCommand`` printed; nil when it did not say.
     public static func machinePointer(_ output: String) -> CGPoint? {
-        let rest = output.split(separator: "\n").filter { !$0.hasPrefix("frame:") }.joined(separator: "\n")
-        guard let start = rest.firstIndex(of: "{"), let data = String(rest[start...]).data(using: .utf8),
+        var copy = output
+        let payload: Data? = copy.withUTF8 { buf in
+            let count = buf.count
+            var tail: [UInt8] = []
+            var braceOffset: Int?
+            var lineStart = 0
+            while lineStart < count {
+                let lineEnd = findNewline(buf, from: lineStart)
+                if lineEnd > lineStart, !isFramePrefix(buf, at: lineStart, end: lineEnd) {
+                    if !tail.isEmpty { tail.append(0x0A) }
+                    if braceOffset == nil {
+                        for i in lineStart..<lineEnd where buf[i] == 0x7B {  // '{'
+                            braceOffset = tail.count + (i - lineStart)
+                            break
+                        }
+                    }
+                    tail.append(contentsOf: buf[lineStart..<lineEnd])
+                }
+                lineStart = lineEnd + 1
+            }
+            guard let start = braceOffset else { return nil }
+            return Data(tail[start...])
+        }
+        guard let data = payload,
               let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let x = (value["x"] as? NSNumber)?.doubleValue, let y = (value["y"] as? NSNumber)?.doubleValue else { return nil }
         return CGPoint(x: x, y: y)

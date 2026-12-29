@@ -209,3 +209,25 @@ async fn a_first_chunk_that_fails_is_an_error() {
     assert_eq!(tail.offset(), 0);
     server.await.unwrap();
 }
+
+#[test]
+fn take_handles_crlf_invalid_utf8_and_swar_newline_positions() {
+    let mut tail = TranscriptTail::new();
+    // Place newlines at every byte position 0..16 modulo 8 to exercise SWAR lane extraction.
+    let mut buf = Vec::new();
+    for len in 1..=16usize {
+        buf.extend(std::iter::repeat_n(b'a', len));
+        buf.extend_from_slice(b"\r\n");
+    }
+    buf.extend_from_slice(b"bad\xffutf8\n");
+    let lines = tail.take(TailRead::Bytes(buf));
+    assert_eq!(lines.len(), 17);
+    assert_eq!(lines[0], "a");
+    assert_eq!(lines[15], "a".repeat(16));
+    assert_eq!(lines[16], "bad\u{fffd}utf8");
+
+    // Partial line completing with invalid UTF-8 and CRLF.
+    assert!(tail.take(TailRead::Bytes(b"part\xff".to_vec())).is_empty());
+    let done = tail.take(TailRead::Bytes(b"end\r\n".to_vec()));
+    assert_eq!(done, vec!["part\u{fffd}end"]);
+}

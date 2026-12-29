@@ -12,6 +12,7 @@
 // selection draws two rows and a scroll draws only the rows it brings in; a caller that keeps
 // unchanged lines' objects (`useTreeLineCache`) has a change to one line draw that row alone. Keys
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
 import {
   memo,
@@ -180,28 +181,32 @@ export function Tree({
   // Where the lines start in the viewport's content: the tree's own top padding, plus what sits
   // above the tree in a scrolling ancestor. It moves only when a box between them resizes.
   const [scrollMargin, setScrollMargin] = useState(0);
+  const lastMarginRef = useRef<number | null>(null);
   const findViewport = useCallback(() => {
     if (!viewport.current && element.current) viewport.current = scrollParentOf(element.current);
     return viewport.current;
   }, []);
-  const measureMargin = useCallback(() => {
+  const readMargin = useCallback((): number | undefined => {
     const scroller = findViewport();
     const tree = element.current;
-    if (!scroller || !tree) return;
+    if (!scroller || !tree) return undefined;
+    if (scroller.clientHeight <= 0 && scroller.clientWidth <= 0) return undefined;
     const padding = parseFloat(tree.ownerDocument.defaultView?.getComputedStyle(tree).paddingTop ?? "") || 0;
-    const next =
-      tree === scroller
-        ? padding
-        : tree.getBoundingClientRect().top -
+    return tree === scroller
+      ? padding
+      : tree.getBoundingClientRect().top -
           scroller.getBoundingClientRect().top +
           scroller.scrollTop -
           scroller.clientTop +
           tree.clientTop +
           padding;
-    setScrollMargin((previous) => (previous === next ? previous : next));
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
+    const initial = readMargin();
+    if (initial !== undefined) {
+      lastMarginRef.current = initial;
+      setScrollMargin((previous) => (previous === initial ? previous : initial));
+    }
     const scroller = findViewport();
     if (!scroller) return;
     const targets: Element[] = [];
@@ -209,8 +214,19 @@ export function Tree({
       targets.push(node);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    let observing = false;
+    const stop = observeElementsResize(targets, () => {
+      const next = readMargin();
+      if (next === undefined || next === lastMarginRef.current) return;
+      const commit = () => {
+        lastMarginRef.current = next;
+        setScrollMargin((previous) => (previous === next ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
+  }, [findViewport, readMargin]);
 
   // One function per `lines`: TanStack measures every line again when it changes.
   const lineKey = useCallback((at: number) => lines[at]!.key, [lines]);

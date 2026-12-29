@@ -59,9 +59,11 @@ export function managedBy(sessionId: string | undefined, sessions: readonly Entr
   const name = parent?.displayTitle?.trim() || parent?.name?.trim();
   if (!name) return undefined;
   // The names its messages sign with (incomingMessage.ts reads the sender by its chat's name).
-  const signs = [parent?.name, parent?.shortName]
-    .map((value) => value?.trim())
-    .filter((value): value is string => !!value);
+  const signs: string[] = [];
+  const pName = parent?.name?.trim();
+  if (pName) signs.push(pName);
+  const pShort = parent?.shortName?.trim();
+  if (pShort) signs.push(pShort);
   return { kind: "agent", name, sessionId: parentId, ...(signs.length ? { signs } : {}) };
 }
 
@@ -82,7 +84,15 @@ function messageFromManager(message: IncomingMessage, manager: ManagedBy): boole
   if (message.sessionId) return message.sessionId === manager.sessionId;
   // A Chief's message names no session; it is never another agent chat's.
   if (message.chief) return false;
-  return message.relation === "parent" || [manager.name, ...(manager.signs ?? [])].includes(message.name.trim());
+  if (message.relation === "parent") return true;
+  const sender = message.name.trim();
+  if (sender === manager.name) return true;
+  if (manager.signs) {
+    for (let i = 0; i < manager.signs.length; i += 1) {
+      if (manager.signs[i] === sender) return true;
+    }
+  }
+  return false;
 }
 
 function sentByManager(row: PromptRow, manager: ManagedBy): boolean {
@@ -164,9 +174,15 @@ export function isTakenOver(sessionId: string | undefined, storage = localStore(
 /** Records that the person took over the chat `sessionId`. */
 export function takeOverManaged(sessionId: string, storage = localStore()): void {
   if (!storage) return;
-  const list = takenOverEntry(storage).list.filter((id) => id !== sessionId);
+  const current = takenOverEntry(storage).list;
+  if (current.length > 0 && current[current.length - 1] === sessionId) return;
+  const list: string[] = [];
+  for (let i = 0; i < current.length; i += 1) {
+    const id = current[i]!;
+    if (id !== sessionId) list.push(id);
+  }
   list.push(sessionId);
-  const kept = list.slice(-TAKEN_OVER_MAX);
+  const kept = list.length > TAKEN_OVER_MAX ? list.slice(list.length - TAKEN_OVER_MAX) : list;
   try {
     const raw = JSON.stringify(kept);
     if (storage.getItem(TAKEN_OVER_KEY) !== raw) storage.setItem(TAKEN_OVER_KEY, raw);

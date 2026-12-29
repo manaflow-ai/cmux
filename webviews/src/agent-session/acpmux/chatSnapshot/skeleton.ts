@@ -177,10 +177,6 @@ const followers = new WeakMap<HTMLElement, { live: () => void; stop: () => void 
 function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy: HTMLElement, caret: string): void {
   let live = false;
   let watched: HTMLElement | null | undefined;
-  const observer =
-    typeof (view as Window & typeof globalThis).ResizeObserver === "function"
-      ? createSharedResizeObserver(() => fit())
-      : undefined;
   const watch = (target: HTMLElement | undefined) => {
     if (target === watched) return;
     watched = target;
@@ -192,18 +188,37 @@ function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy
     const composer = target.closest<HTMLElement>(".acpmux-composer");
     if (composer) observer.observe(composer);
   };
-  const fit = () => {
-    if (!field.isConnected) return stop();
+  const planFit = ():
+    | { disconnected: true }
+    | { disconnected: false; target: HTMLElement | undefined; rect: DOMRect | undefined } => {
+    if (!field.isConnected) return { disconnected: true };
     const target = live || !copy.isConnected ? livePrompt(doc) : copy;
-    watch(target);
     const rect = target?.getBoundingClientRect();
-    if (target && rect && rect.width > 0 && rect.height > 0) {
-      placeField(field, rect);
+    return { disconnected: false, target, rect };
+  };
+  const applyFit = (
+    plan: { disconnected: true } | { disconnected: false; target: HTMLElement | undefined; rect: DOMRect | undefined },
+  ) => {
+    if (plan.disconnected) {
+      stop();
+      return;
+    }
+    watch(plan.target);
+    if (plan.target && plan.rect && plan.rect.width > 0 && plan.rect.height > 0) {
+      placeField(field, plan.rect);
       field.style.caretColor = caret;
     } else {
       field.style.caretColor = "transparent";
     }
   };
+  const fit = () => applyFit(planFit());
+  const observer =
+    typeof (view as Window & typeof globalThis).ResizeObserver === "function"
+      ? createSharedResizeObserver(() => {
+          const plan = planFit();
+          return () => applyFit(plan);
+        })
+      : undefined;
   const stop = () => {
     view.removeEventListener("resize", fit);
     observer?.disconnect();

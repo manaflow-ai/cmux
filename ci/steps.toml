@@ -2129,6 +2129,9 @@ exit "$status"
 job = "linux"
 tier = "push"
 timeout = 300
+# reads_diff = false: pure-tree Rust fmt/clippy/test + TS type generation check on Native/DiffSidecar and cmux-git
+# (never reads HEAD^1, git diff, or CI_PATHS_FILE; feat-cmux-next PRs and pushes take the identical lint branch).
+reads_diff = false
 title = "Diff sidecar checks"
 about = "the diff sidecar's Rust tests and generated protocol types pass, with fmt and clippy reported as warnings on feat-cmux-next"
 needs = ["bun", "rust"]
@@ -4140,6 +4143,12 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
   "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
   "cmux-tui/crates/acpmux/src/hypervisor/*",
+  "cmux-tui/crates/acpmux-rpc/*",
+  "cmux-tui/crates/acpmux-rpc/src/*",
+  "cmux-tui/crates/acpmux-rpc/src/rpc/*",
+  "cmux-tui/crates/acpmux-rpc/src/rpc/method/*",
+  "cmux-tui/crates/acpmux-claude-stdio/*",
+  "cmux-tui/crates/acpmux-claude-stdio/src/*",
   "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/*",
   "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap/*",
   "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/*",
@@ -4199,6 +4208,9 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/person_allow/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
+  "cmux-tui/crates/acpmux/tests/codex_pool_tests/*",
+  "cmux-tui/crates/acpmux/tests/deny_env_tests/*",
+  "cmux-tui/crates/acpmux/tests/deny_keep_tests/*",
   "cmux-tui/crates/acpmux/tests/deny_tests/*",
   "cmux-tui/crates/acpmux/tests/durable_agents/*",
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
@@ -4220,6 +4232,9 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_env_tests/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_git_env_tests/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_keep_tests/*",
   "cmux-tui/crates/acpmux/tests/stand_in_tests/*",
   "cmux-tui/crates/acpmux/tests/support/*",
   "cmux-tui/crates/acpmux/tests/transfer_cli/*",
@@ -5684,6 +5699,10 @@ job = "ios"
 alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit iOS simulator tests (same closed inputs as
+# ios-kit-macos via ios_app_package_paths.py --check; git diff --exit-code checks dirty working tree only;
+# ios_macos_leg.py only fails early on a red macOS leg and never stores a green pass without passing simulator tests).
+reads_diff = false
 title = "CmuxMobileKit tests (iOS simulator)"
 about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and

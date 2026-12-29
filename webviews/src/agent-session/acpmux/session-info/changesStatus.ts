@@ -184,18 +184,27 @@ function statusesOf(key: string): ChangesStatuses {
     return cache.value;
   }
   const statuses: Record<string, SessionInfoPullRequestStatus> = {};
-  urls.forEach((url, index) => {
-    const status = changesStatus(answers[index]);
-    if (status) statuses[url] = status;
-  });
+  let reading = false;
+  let unsettled = false;
+  for (let index = 0; index < urls.length; index += 1) {
+    const answer = answers[index];
+    if (answer === undefined) {
+      unsettled = true;
+    } else if (answer.reading) {
+      reading = true;
+      unsettled = true;
+    }
+    const status = changesStatus(answer);
+    if (status) statuses[urls[index]!] = status;
+  }
   cache = {
     key,
     version,
     answers,
     value: {
       statuses,
-      reading: answers.some((answer) => answer?.reading === true),
-      unsettled: answers.some((answer) => answer === undefined || answer.reading),
+      reading,
+      unsettled,
     },
   };
   return cache.value;
@@ -229,11 +238,15 @@ export function useChangesStatuses(urls: readonly string[], shown: boolean, acti
   // While the host reads, ask it again: a call to the App, which answers from its cache.
   useEffect(() => {
     if (!live || !reading) return;
+    const list = live.split("\n");
     return visibleInterval(
       "changes-reading",
       () => {
         if (hidden()) return;
-        for (const url of live.split("\n")) if (pullRequestAnswer(url)?.reading) askPullRequest(url);
+        for (let i = 0; i < list.length; i += 1) {
+          const url = list[i]!;
+          if (pullRequestAnswer(url)?.reading) askPullRequest(url);
+        }
       },
       WAIT_MS,
     );
@@ -247,8 +260,11 @@ export function withHeader(
   cached: Readonly<Record<string, SessionInfoPullRequestStatus>>,
   header: Readonly<Record<string, SessionInfoPullRequestStatus>>,
 ): Record<string, SessionInfoPullRequestStatus> {
-  const out: Record<string, SessionInfoPullRequestStatus> = { ...cached };
-  for (const [url, live] of Object.entries(header)) {
+  let out: Record<string, SessionInfoPullRequestStatus> | undefined;
+  for (const url in header) {
+    if (!Object.prototype.hasOwnProperty.call(header, url) || url === "__proto__") continue;
+    if (!out) out = { ...cached };
+    const live = header[url]!;
     const base: SessionInfoPullRequestStatus = { ...cached[url] };
     // The header's checks are the live ones: the cache's failing counts are from an older read
     // (before a push), and the header leaves them out when nothing fails.
@@ -258,10 +274,15 @@ export function withHeader(
     }
     // Its conflict state is live too, and absent when GitHub has not said: a cached one is older.
     if ("mergeable" in live) delete base.mergeable;
-    const known = Object.fromEntries(Object.entries(live).filter(([, value]) => value !== undefined));
-    out[url] = { ...base, ...known };
+    const target = base as Record<string, unknown>;
+    for (const field in live) {
+      if (!Object.prototype.hasOwnProperty.call(live, field) || field === "__proto__") continue;
+      const value = (live as Record<string, unknown>)[field];
+      if (value !== undefined) target[field] = value;
+    }
+    out[url] = base;
   }
-  return out;
+  return out ?? { ...cached };
 }
 
 /// Tests start from nothing.

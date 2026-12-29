@@ -62,6 +62,8 @@ cmux-tui/crates/acpmux-book/src/**
 cmux-tui/crates/acpmux-build-id/Cargo.toml
 cmux-tui/crates/acpmux-build-id/build.rs
 cmux-tui/crates/acpmux-build-id/src/**
+cmux-tui/crates/acpmux-claude-stdio/Cargo.toml
+cmux-tui/crates/acpmux-claude-stdio/src/**
 cmux-tui/crates/acpmux-client/Cargo.toml
 cmux-tui/crates/acpmux-client/cbindgen.toml
 cmux-tui/crates/acpmux-client/include/**
@@ -76,6 +78,8 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-rpc/Cargo.toml
+cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml

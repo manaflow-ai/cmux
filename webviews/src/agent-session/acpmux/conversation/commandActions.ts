@@ -324,7 +324,12 @@ function assigned(step: string, vars: Map<string, string[]>, values: Map<string,
     if (inner !== undefined) {
       const first = stages(workingStep(inner).step)[0];
       const args = first ? unwrap(first.words.map((part) => part.text)).slice(1) : [];
-      vars.set(name, args.filter(isPathlike).map(baseName));
+      const paths: string[] = [];
+      for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i]!;
+        if (isPathlike(arg)) paths.push(baseName(arg));
+      }
+      vars.set(name, paths);
     } else {
       const value = word.text.slice(at + 1);
       if (isPathlike(value)) vars.set(name, [baseName(value)]);
@@ -722,9 +727,28 @@ const read = (files: readonly string[]): Act | undefined =>
       ? { key: "command.read", values: { file: baseName(files[0]!) }, files: [...files] }
       : {
           key: "command.readFiles",
-          values: { n: files.length, files: [...new Set(files.map(baseName))].join(", ") },
+          values: { n: files.length, files: uniqueBaseNames(files) },
           files: [...files],
         };
+
+function uniqueBaseNames(files: readonly string[]): string {
+  if (files.length === 0) return "";
+  const first = baseName(files[0]!);
+  if (files.length === 1) return first;
+  if (files.length === 2) {
+    const second = baseName(files[1]!);
+    return second === first ? first : `${first}, ${second}`;
+  }
+  const seen = new Set<string>([first]);
+  let out = first;
+  for (let i = 1; i < files.length; i += 1) {
+    const name = baseName(files[i]!);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out += `, ${name}`;
+  }
+  return out;
+}
 
 const search = (pattern: string | undefined): Act | undefined =>
   pattern
@@ -767,7 +791,9 @@ const GIT: Record<string, Rule> = {
     const { positional, has } = parse(args);
     if (has("-A", "--all", "-u", "--update") || positional.includes(".") || !positional.length)
       return { key: "command.git.addAll" };
-    return { key: "command.git.add", values: { paths: positional.map(baseName).join(", ") } };
+    let paths = baseName(positional[0]!);
+    for (let i = 1; i < positional.length; i += 1) paths += `, ${baseName(positional[i]!)}`;
+    return { key: "command.git.add", values: { paths } };
   },
   commit: (args) => {
     const message = parse(args, ["-m", "--message", "-F", "-C", "-c", "--author", "--date"]).value("-m", "--message");
@@ -1366,6 +1392,8 @@ function readCommandAction(command: string): CommandAction | undefined {
 
 /// `$name` and `${name}` in label text: a name the step could not read, as `expandWord` leaves it.
 const VARIABLE = /\$\{?([A-Za-z_]\w*)\}?/g;
+const BRACE_VAR_RE = /^[#!]?([A-Za-z_]\w*)/;
+const PLAIN_VAR_RE = /^[A-Za-z_]\w*/;
 
 /// A word as the shell reads it: unquoted, with each `$name`/`${name}` outside single quotes and
 /// not after a backslash filled in by `value` (left as `$name` if none). A `${…}` beyond a name
@@ -1400,7 +1428,7 @@ function expandWord(
     } else if (c === "$" && raw[i + 1] === "{") {
       const close = raw.indexOf("}", i + 2);
       const inside = raw.slice(i + 2, close < 0 ? raw.length : close);
-      const name = /^[#!]?([A-Za-z_]\w*)/.exec(inside)?.[1];
+      const name = BRACE_VAR_RE.exec(inside)?.[1];
       if (name) {
         const plain = inside === name;
         (plain ? names : odd).push(name);
@@ -1409,7 +1437,7 @@ function expandWord(
         continue;
       }
     } else if (c === "$") {
-      const name = /^[A-Za-z_]\w*/.exec(raw.slice(i + 1))?.[0];
+      const name = PLAIN_VAR_RE.exec(raw.slice(i + 1))?.[0];
       if (name) {
         names.push(name);
         text += value(name) ?? `$${name}`;
@@ -1465,23 +1493,47 @@ function expanded(
   loops: readonly Loop[],
   values: ReadonlyMap<string, string>,
 ): Act | undefined {
-  const parsed = raws.map((raw) => expandWord(raw));
-  const reads = parsed.map((each) => [...each.names, ...each.odd]);
-  const names = new Set(reads.flat());
+  const names = new Set<string>();
+  let odd: Set<string> | undefined;
+  const hasVarAt: boolean[] = [];
+  for (let i = 0; i < raws.length; i += 1) {
+    const raw = raws[i]!;
+    if (!raw.includes("$")) {
+      hasVarAt.push(false);
+      continue;
+    }
+    const each = expandWord(raw);
+    const hasVars = each.names.length > 0 || each.odd.length > 0;
+    hasVarAt.push(hasVars);
+    for (let j = 0; j < each.names.length; j += 1) names.add(each.names[j]!);
+    if (each.odd.length > 0) {
+      odd ??= new Set();
+      for (let j = 0; j < each.odd.length; j += 1) {
+        const name = each.odd[j]!;
+        names.add(name);
+        odd.add(name);
+      }
+    }
+  }
   if (names.size === 0) return rule(args);
-  const odd = new Set(parsed.flatMap((each) => each.odd));
   const fixed = new Map<string, string>();
   // A name this step cannot read (`H=$(…)`, a glob loop's) is fine where the label never shows it
   // (`--match-head-commit $H`), not where it does ("Read $f").
   const unread = new Set<string>();
   let loop: { name: string; values: string[] } | undefined;
   for (const name of names) {
-    if (odd.has(name)) {
+    if (odd?.has(name)) {
       unread.add(name);
       continue;
     }
     // The innermost loop of that name is the one its step reads.
-    const bound = [...loops].reverse().find((each) => each.name === name);
+    let bound: Loop | undefined;
+    for (let i = loops.length - 1; i >= 0; i -= 1) {
+      if (loops[i]!.name === name) {
+        bound = loops[i];
+        break;
+      }
+    }
     if (bound) {
       if (!bound.values?.length) unread.add(name);
       else if (loop) return undefined;
@@ -1492,10 +1544,14 @@ function expanded(
     if (value !== undefined) fixed.set(name, value);
     else unread.add(name);
   }
-  const fill = (pass?: string) =>
-    args.map((arg, at) =>
-      reads[at]!.length ? expandWord(raws[at]!, (name) => (name === loop?.name ? pass : fixed.get(name))).text : arg,
-    );
+  const fill = (pass?: string) => {
+    const out: string[] = [];
+    const resolve = (name: string) => (name === loop?.name ? pass : fixed.get(name));
+    for (let at = 0; at < args.length; at += 1) {
+      out.push(hasVarAt[at] ? expandWord(raws[at]!, resolve).text : args[at]!);
+    }
+    return out;
+  };
   const hidesValues = (actValues: StringValues | undefined): boolean => {
     if (!actValues) return false;
     for (const key in actValues) {
@@ -1510,23 +1566,47 @@ function expanded(
     }
     return false;
   };
+  const hasUnreadLoopName = (): boolean => {
+    for (const name of unread) {
+      for (let i = 0; i < loops.length; i += 1) {
+        if (loops[i]!.name === name) return true;
+      }
+    }
+    return false;
+  };
   const shown = (act: Act | undefined): Act | undefined => {
     // Only the label matters: `cat "$H/README.md"` still reads "Read README.md".
     if (!act || !unread.size || !hidesValues(act.values)) return act;
     // Reads through an earlier-set name (`cat "$OUT"`) still count ("Read 1 file"). An unreadable loop name (`for f in *.md`) leaves the count unknown, so the row is unnamed.
-    const loopName = [...unread].some((name) => loops.some((each) => each.name === name));
     const reads = act.key === "command.read" || act.key === "command.readFiles";
-    if (loopName || !reads || !act.files?.length) return undefined;
+    if (!reads || !act.files?.length || hasUnreadLoopName()) return undefined;
     return countedRead(act.files);
   };
   if (!loop) return shown(rule(fill()));
-  const acts = loop.values.map((value) => shown(rule(fill(value))));
-  if (acts.some((act) => act === undefined)) return undefined;
-  const all = acts as Act[];
-  if (all.every((act) => act.files?.length)) {
-    const files = [...new Set(all.flatMap((act) => act.files!))];
+  const all: Act[] = [];
+  let allHaveFiles = true;
+  let anyCounted = false;
+  for (let i = 0; i < loop.values.length; i += 1) {
+    const act = shown(rule(fill(loop.values[i])));
+    if (act === undefined) return undefined;
+    all.push(act);
+    if (!act.files?.length) allHaveFiles = false;
+    else if (isCountedRead(act)) anyCounted = true;
+  }
+  if (allHaveFiles) {
+    const seen = new Set<string>();
+    const files: string[] = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const actFiles = all[i]!.files!;
+      for (let j = 0; j < actFiles.length; j += 1) {
+        const file = actFiles[j]!;
+        if (seen.has(file)) continue;
+        seen.add(file);
+        files.push(file);
+      }
+    }
     // A pass reading an unnamable file (`cat "$f" "$OUT"`) keeps the whole loop a count ("Read 3 files (a.md, $OUT, b.md)").
-    return all.some(isCountedRead) ? countedRead(files) : read(files);
+    return anyCounted ? countedRead(files) : read(files);
   }
   // Identical passes (`for i in 1 2 3; do git status; done`) read once.
   const firstAct = all[0]!;

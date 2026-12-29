@@ -19,7 +19,9 @@ import { configureRunElsewhere } from "./conversation/runElsewhereModel";
 export function applyPaneTheme(theme: Record<string, unknown>): void {
   applyAgentTheme(theme as never);
   // The agent chat's scrollbars fade at rest and widen near the pointer (scrollers.ts).
-  document.documentElement.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+  if (!document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)) {
+    document.documentElement.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+  }
   configureToolRunLook(theme.toolRunLook);
   configureSentLook(theme.sentLook);
   configureInboxNoticeLook(theme.inboxNoticeLook);
@@ -56,10 +58,12 @@ export function applyPaneThemeCSS(themeCSS: string): void {
   }
   const sheet = style;
   delete sheet.dataset.refused;
-  sheet.textContent = guardedStylesheet(themeCSS, sheet.textContent ?? "", (why) => {
+  const current = sheet.textContent ?? "";
+  const nextText = guardedStylesheet(themeCSS, current, (why) => {
     sheet.dataset.refused = why;
     console.warn(`agent-pane/theme.css not applied: ${why}; it loads nothing by address (inline images as data: URLs)`);
   });
+  if (nextText !== current) sheet.textContent = nextText;
   if (document.head.lastElementChild !== style) document.head.append(style);
   if (!userThemeKeptLast && typeof MutationObserver !== "undefined") {
     // Fires only when the head's children change (a stylesheet added): moving the sheet back is one

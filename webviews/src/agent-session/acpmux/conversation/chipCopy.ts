@@ -8,6 +8,9 @@
 /// A cmux link's chip, whose words are a title. A Markdown link's chip (`data-cmux-link-label`) shows
 /// the author's own words and copies as them, as its plain anchor did.
 export const LINK_CHIP = "a[data-cmux-link]:not([data-cmux-link-label])";
+const SHADOW_SKIP_TAG_RE = /^(?:STYLE|SCRIPT|LINK)$/;
+const TRAILING_NL_RE = /\n+$/;
+const LEADING_NL_RE = /^\n/;
 
 function elementOf(node: Node): Element | null {
   return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
@@ -48,7 +51,14 @@ export function chipText(selected: Range): string | null {
   const owner = scope?.ownerDocument ?? document;
   const inScope = (element: Element) => range.intersectsNode(element);
   const around = scope?.closest(LINK_CHIP);
-  const chips = around ? [around] : [...(scope?.querySelectorAll(LINK_CHIP) ?? [])].filter(inScope);
+  const chips: Element[] = [];
+  if (around) {
+    chips.push(around);
+  } else if (scope) {
+    for (const chip of scope.querySelectorAll(LINK_CHIP)) {
+      if (inScope(chip)) chips.push(chip);
+    }
+  }
   if (!chips.length) return null;
   const key = `${range.startOffset}:${range.endOffset}:${range.toString()}`;
   if (
@@ -59,10 +69,15 @@ export function chipText(selected: Range): string | null {
   )
     return last.text;
   // Where the text is not the page's selection text: each chip, and each shadow root's host.
-  const breaks = [
-    ...chips,
-    ...[...(scope?.querySelectorAll("*") ?? [])].filter((element) => element.shadowRoot && inScope(element)),
-  ].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const breaks: Element[] = chips.slice();
+  if (scope) {
+    for (const element of scope.querySelectorAll("*")) {
+      if (element.shadowRoot && inScope(element)) breaks.push(element);
+    }
+  }
+  if (breaks.length > 1) {
+    breaks.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  }
   const selection = owner.getSelection();
   // The person's selection as they made it: its anchor and focus, so a backward one stays backward
   // (a Reply placed at its focus, Shift-arrow growing the same end).
@@ -89,10 +104,14 @@ export function chipText(selected: Range): string | null {
         // A block of code: its lines on their own, as the page's copy puts them.
         // From its first drawn element to its last: WebKit reads nothing of a selection set on the
         // shadow root itself.
-        const drawn = [...element.shadowRoot!.children].filter((child) => !/^(STYLE|SCRIPT|LINK)$/.test(child.tagName));
-        const first = drawn[0];
-        const end = drawn[drawn.length - 1];
-        const code = first && end ? read(first, 0, end, end.childNodes.length).replace(/\n+$/, "") : "";
+        let first: Element | undefined;
+        let end: Element | undefined;
+        for (const child of element.shadowRoot!.children) {
+          if (SHADOW_SKIP_TAG_RE.test(child.tagName)) continue;
+          if (!first) first = child;
+          end = child;
+        }
+        const code = first && end ? read(first, 0, end, end.childNodes.length).replace(TRAILING_NL_RE, "") : "";
         if (code) {
           if (text && !text.endsWith("\n")) text += "\n";
           text += `${code}\n`;
@@ -101,7 +120,7 @@ export function chipText(selected: Range): string | null {
       from = [parent, index + 1];
     }
     const tail = read(from[0], from[1], range.endContainer, range.endOffset);
-    text += text.endsWith("\n") ? tail.replace(/^\n/, "") : tail;
+    text += text.endsWith("\n") ? tail.replace(LEADING_NL_RE, "") : tail;
   } finally {
     if (selection) {
       if (kept) selection.setBaseAndExtent(...kept);

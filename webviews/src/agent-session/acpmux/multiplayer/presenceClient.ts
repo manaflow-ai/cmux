@@ -25,6 +25,29 @@ export const STOP_RETRIES = 3;
 type Send = (method: "_acpmux/typing", params: { sessionId: string; on: boolean }) => Promise<unknown> | void;
 
 const rateLimited = (error: unknown) => (error as { reason?: unknown } | null)?.reason === "typing.rate_limited";
+const EMPTY_PRESENCE: ChatPresence = Object.freeze({
+  viewing: Object.freeze([]) as unknown as ChatPresence["viewing"],
+  typing: Object.freeze([]) as unknown as ChatPresence["typing"],
+});
+
+function samePresence(a: ChatPresence, b: ChatPresence): boolean {
+  if (a === b) return true;
+  const av = a.viewing;
+  const bv = b.viewing;
+  if (av.length !== bv.length) return false;
+  const at = a.typing;
+  const bt = b.typing;
+  if (at.length !== bt.length) return false;
+  for (let i = 0; i < av.length; i += 1) {
+    const x = av[i]!;
+    const y = bv[i]!;
+    if (x.id !== y.id || x.name !== y.name) return false;
+  }
+  for (let i = 0; i < at.length; i += 1) {
+    if (at[i]!.id !== bt[i]!.id) return false;
+  }
+  return true;
+}
 
 export class PresenceClient {
   private sessionId: string | undefined;
@@ -32,7 +55,7 @@ export class PresenceClient {
   /// admitted), else the one the pane was made with.
   private self: string;
   private supported = false;
-  private current: ChatPresence = { viewing: [], typing: [] };
+  private current: ChatPresence = EMPTY_PRESENCE;
   private typingOn = false;
   private sentAt = 0;
   private idle: ReturnType<typeof setTimeout> | undefined;
@@ -80,7 +103,7 @@ export class PresenceClient {
     this.supported = presence !== undefined;
     // Always told, even when nobody else is here: the pane then draws this chat's (empty) set,
     // never a presence its snapshot kept from before.
-    this.set(this.supported ? chatPresence(presence, this.self) : { viewing: [], typing: [] }, true);
+    this.set(this.supported ? chatPresence(presence, this.self) : EMPTY_PRESENCE, true);
   }
 
   /// `_acpmux/presence` for any chat; only the open chat's counts, and only when its attach reply
@@ -151,14 +174,11 @@ export class PresenceClient {
     this.cancelStopRetry();
     this.sessionId = undefined;
     this.supported = false;
-    this.set({ viewing: [], typing: [] }, true);
+    this.set(EMPTY_PRESENCE, true);
   }
 
   private set(next: ChatPresence, always = false): void {
-    const same = (a: ChatPresence, b: ChatPresence) =>
-      a.viewing.map((p) => `${p.id}:${p.name}`).join() === b.viewing.map((p) => `${p.id}:${p.name}`).join() &&
-      a.typing.map((p) => p.id).join() === b.typing.map((p) => p.id).join();
-    if (!always && same(this.current, next)) return;
+    if (!always && samePresence(this.current, next)) return;
     this.current = next;
     this.changed();
   }

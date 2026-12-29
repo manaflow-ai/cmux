@@ -193,11 +193,22 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const body = useCallback((node: HTMLDivElement | null) => {
     listBody.current = node;
     if (!node) return;
-    const read = () => setScrollMargin(SCROLL_PAD + node.offsetTop);
-    read();
+    let lastMargin = SCROLL_PAD + node.offsetTop;
+    setScrollMargin(lastMargin);
     const head = node.previousElementSibling;
     if (!head) return;
-    const stopResize = observeElementResize(head, read);
+    let observing = false;
+    const stopResize = observeElementResize(head, () => {
+      if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+      const next = SCROLL_PAD + node.offsetTop;
+      if (next === lastMargin) return;
+      const commit = () => {
+        lastMargin = next;
+        setScrollMargin(next);
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
       stopResize();
       listBody.current = null;

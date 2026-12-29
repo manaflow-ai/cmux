@@ -123,7 +123,22 @@ public nonisolated enum ScreenLayout: Hashable, Sendable {
     /// column navigation read this, so every dock stays reachable.
     public var visualColumns: [LayoutColumn] {
         let parts = DockStripGeometry.docks(columns)
-        return [parts.left, parts.top].compactMap { $0 } + parts.scrolling + [parts.bottom, parts.right].compactMap { $0 }
+        var result: [LayoutColumn] = []
+        result.reserveCapacity(parts.scrolling.count + 4)
+        if let left = parts.left { result.append(left) }
+        if let top = parts.top { result.append(top) }
+        result.append(contentsOf: parts.scrolling)
+        if let bottom = parts.bottom { result.append(bottom) }
+        if let right = parts.right { result.append(right) }
+        return result
+    }
+
+    /// Leaf count without allocating a `[PaneID]` array.
+    var paneCount: Int {
+        switch self {
+        case let .splits(root): root.paneCount
+        case let .columns(columns): columns.reduce(0) { $0 + $1.root.paneCount }
+        }
     }
 
     /// The column that contains `pane`, in columns mode.
@@ -312,9 +327,12 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
 extension LayoutScreen {
     /// What a sync from `old` to this screen springs for, the name of a spring's resize gesture (`ResizeStepTimes`):
     /// `zoom` (zoomed in or out), `split` (more panes), `close` (fewer) or `reflow` (the same panes, new sizes).
+    var paneCount: Int { layout.paneCount + floating.count }
+
     func springCause(from old: LayoutScreen?) -> String {
         guard let old else { return "reflow" }
         if old.zoomed != zoomed { return "zoom" }
-        return panes.count > old.panes.count ? "split" : panes.count < old.panes.count ? "close" : "reflow"
+        let count = paneCount, oldCount = old.paneCount
+        return count > oldCount ? "split" : count < oldCount ? "close" : "reflow"
     }
 }

@@ -101,11 +101,81 @@ pub(crate) fn forbidden(message: impl Into<String>) -> Reject {
     Reject::new(RejectCode::Forbidden, message)
 }
 
+struct Sha256Writer {
+    hasher: Sha256,
+    buf: [u8; 256],
+    len: usize,
+}
+
+impl Sha256Writer {
+    #[inline]
+    fn new() -> Self {
+        Self { hasher: Sha256::new(), buf: [0u8; 256], len: 0 }
+    }
+
+    #[inline]
+    fn finalize(mut self) -> [u8; 32] {
+        if let Some(pending) = self.buf.get(..self.len)
+            && !pending.is_empty()
+        {
+            self.hasher.update(pending);
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256Writer {
+    #[inline]
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() <= self.buf.len().saturating_sub(self.len) {
+            let end = self.len.saturating_add(data.len());
+            if let Some(dst) = self.buf.get_mut(self.len..end) {
+                dst.copy_from_slice(data);
+                self.len = end;
+            }
+            return Ok(data.len());
+        }
+        if let Some(pending) = self.buf.get(..self.len)
+            && !pending.is_empty()
+        {
+            self.hasher.update(pending);
+            self.len = 0;
+        }
+        if data.len() >= self.buf.len() {
+            self.hasher.update(data);
+        } else if let Some(dst) = self.buf.get_mut(..data.len()) {
+            dst.copy_from_slice(data);
+            self.len = data.len();
+        }
+        Ok(data.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Fingerprint of an op for idempotency conflict detection.
 pub fn fingerprint(op: &Op) -> String {
-    let bytes = serde_json::to_vec(op).unwrap_or_default();
-    let digest = Sha256::digest(&bytes);
-    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut writer = Sha256Writer::new();
+    let digest: [u8; 32] = if serde_json::to_writer(&mut writer, op).is_ok() {
+        writer.finalize()
+    } else {
+        Sha256::digest([]).into()
+    };
+    let mut buf = [0u8; 32];
+    for (i, &b) in digest.iter().take(16).enumerate() {
+        let pos = i.saturating_mul(2);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        }
+        if let Some(slot) = buf.get_mut(pos.saturating_add(1)) {
+            *slot = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
 }
 
 /// Ops an ordinary agent may run only with a grant naming the op (D20).
@@ -129,9 +199,9 @@ pub fn reduce(state: &mut State, envelope: &Envelope, ctx: Ctx) -> Result<Commit
     if envelope.key.is_empty() || envelope.key.len() > 200 {
         return Err(invalid("idempotency key must be 1..=200 bytes"));
     }
-    let print = fingerprint(&envelope.op);
     let ledger_id = ledger_key(envelope.actor.id(), &envelope.key);
     if let Some(entry) = state.ledger.get(&ledger_id) {
+        let print = fingerprint(&envelope.op);
         if entry.fingerprint != print {
             return Err(Reject::new(
                 RejectCode::IdempotencyConflict,
@@ -154,6 +224,7 @@ pub fn reduce(state: &mut State, envelope: &Envelope, ctx: Ctx) -> Result<Commit
     let mut tx = Tx { state, actor: &envelope.actor, now: ctx.now, events: Vec::new() };
     let result = tx.apply(&envelope.op)?;
     let Tx { state, events, .. } = tx;
+    let print = fingerprint(&envelope.op);
     state.seq += 1;
     let seq = state.seq;
     prune_ledger(state, ctx.now);

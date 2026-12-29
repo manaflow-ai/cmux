@@ -37,15 +37,19 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         !indicator.isTriggerable && indicator.symbol == "globe" ? previewFavicon : nil
     }
 
+    private struct SymbolKey: Hashable { let symbol: String, side: CGFloat }
+    private static let symbolCacheLimit = 16
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    var resolveSymbol: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
     /// Where the pointer is now (`OmnibarPointer`); no hover while the chip
     /// opens nothing.
     private var hover: PointerHover?
     private var isHovering: Bool { hover?.isHovering ?? false }
     var isPointerHovering: Bool { isHovering }
-    private var isPressed = false { didSet { refreshFill() } }
+    private var isPressed = false { didSet { if isPressed != oldValue { refreshFill() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -92,14 +96,24 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         }
     }
 
+    private func cachedSymbol(_ symbol: String, side: CGFloat) -> NSImage {
+        let key = SymbolKey(symbol: symbol, side: side)
+        if let cached = cachedSymbols[key] { return cached }
+        let image = resolveSymbol(symbol, side)
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[key] = image
+        return image
+    }
+
     private func applyIcon() {
         let side = OmnibarStyle.iconSide
-        icon.image = displayedFavicon.map { image in
+        let nextImage = displayedFavicon.map { image in
             if image.size == NSSize(width: side, height: side) { return image }
             let sized = image.copy() as? NSImage ?? image
             sized.size = NSSize(width: side, height: side)
             return sized
-        } ?? NSImage.icon(symbol: indicator.symbol, size: side)
+        } ?? cachedSymbol(indicator.symbol, side: side)
+        if icon.image !== nextImage { icon.image = nextImage }
         applyTint()
     }
 
@@ -250,7 +264,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         return super.resignFirstResponder()
     }
 
-    private var showsFocus = false { didSet { refreshFill() } }
+    private var showsFocus = false { didSet { if showsFocus != oldValue { refreshFill() } } }
 
     /// The hover fill eases in and clears at once; a press shows at once (`ChromeHover.fade`).
     private func refreshFill(animated: Bool = false) {

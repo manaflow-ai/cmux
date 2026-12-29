@@ -114,20 +114,32 @@ export function useBesideStack(
     const doc = dock.ownerDocument;
     let lastSeeThrough: boolean | undefined;
     let lastMaskRequired: boolean | undefined;
+    let sawVisibleBox = false;
     let dirtyWhileHidden = false;
     let frame = 0;
     const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
-    const paint = () => {
+    type PaintPlan = {
+      seeThrough: boolean;
+      maskRequired: boolean;
+      values: [string | undefined, string | undefined, string | undefined];
+    };
+    const planPaint = (fromObserver = false): PaintPlan | undefined => {
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
       if (isPageHidden(doc)) {
         dirtyWhileHidden = true;
-        return;
+        return undefined;
       }
-      dirtyWhileHidden = false;
       const box = view.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse once a visible scroller box was measured so mask vars do not clear.
+      if (fromObserver && box.width <= 0 && box.height <= 0 && sawVisibleBox) {
+        dirtyWhileHidden = true;
+        return undefined;
+      }
+      if (box.width > 0 && box.height > 0) sawVisibleBox = true;
+      dirtyWhileHidden = false;
       const stack = dock.getBoundingClientRect();
       // A stack in the flow under the view (or with no box) reaches over no row.
       const over = stack.height > 0 && stack.top < box.bottom;
@@ -235,27 +247,37 @@ export function useBesideStack(
         joinMasks(besideMask(placed, box.width, frosts ? { arm, height: box.height } : undefined), band),
         noticeMask,
       );
+      return {
+        seeThrough,
+        maskRequired: seeThrough || frosts,
+        values: [mask?.images, mask?.sizes, mask?.positions],
+      };
+    };
+    const applyPaint = (plan: PaintPlan) => {
+      if (!view.isConnected || !dock.isConnected) return;
       // Apply DOM attribute & CSS variable writes after all layout reads (zero write-then-read thrash).
       // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
-      if (seeThrough !== lastSeeThrough) {
-        lastSeeThrough = seeThrough;
-        dock.toggleAttribute("data-see-through", seeThrough);
+      if (plan.seeThrough !== lastSeeThrough) {
+        lastSeeThrough = plan.seeThrough;
+        dock.toggleAttribute("data-see-through", plan.seeThrough);
       }
-      const maskRequired = seeThrough || frosts;
-      if (maskRequired !== lastMaskRequired) {
-        lastMaskRequired = maskRequired;
-        view.toggleAttribute("data-mask-required", maskRequired);
-        dock.toggleAttribute("data-mask-required", maskRequired);
+      if (plan.maskRequired !== lastMaskRequired) {
+        lastMaskRequired = plan.maskRequired;
+        view.toggleAttribute("data-mask-required", plan.maskRequired);
+        dock.toggleAttribute("data-mask-required", plan.maskRequired);
       }
-      const values = [mask?.images, mask?.sizes, mask?.positions];
       for (let at = 0; at < VARIABLES.length; at += 1) {
-        const value = values[at];
+        const value = plan.values[at];
         if (value === writtenVars[at]) continue;
         writtenVars[at] = value;
         const name = VARIABLES[at]!;
         if (value) view.style.setProperty(name, value);
         else view.style.removeProperty(name);
       }
+    };
+    const paint = () => {
+      const plan = planPaint(false);
+      if (plan) applyPaint(plan);
     };
     const nextFrame = () => {
       if (isPageHidden(doc)) {
@@ -268,7 +290,11 @@ export function useBesideStack(
         paint();
       });
     };
-    const sizes = createSharedResizeObserver(paint);
+    const sizes = createSharedResizeObserver(() => {
+      const plan = planPaint(true);
+      if (!plan) return;
+      return () => applyPaint(plan);
+    });
     const observedParts = new Set<Element>();
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
     // the room it held. Paint synchronously when visible so the floating mask stays lock-step with

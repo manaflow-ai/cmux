@@ -1,27 +1,20 @@
 public import AppKit
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextDesignTokens
-public import CmuxNextUpdater
 import CmuxNextWakeups
+import Foundation
 
-/// The "Updated to Nightly" card, native (Leo 2026-12-08: "swift on the updated to in the sidebar ... this is
-/// mostly in relation to me wanting to get them to resize and move faster and be more responsive when i move
-/// the dividers"). It is the changelog page's card (webviews `pages/changelog/UpdateSurfaces.tsx`,
-/// `updateSurfaces.css`) drawn in AppKit, so its words lay out at the width the sidebar's own layout pass gives
-/// it (``contentHeight(width:)``): no web page lays them out a frame later while the divider moves.
+/// The sidebar's "Updated to Nightly" card, drawn natively in AppKit so it wraps at the sidebar's
+/// live width in the same layout pass as a divider drag and needs no WebKit page.
 ///
-/// The look is the page's (the spec, side-session note `updated-card-spec.md`): the composer's material
-/// (``UpdatedCardMaterial``), the composer's one-line box as the least height, the words 12 in from every side
-/// (trimmed to the title's capitals at the top and the note's baseline at the bottom), the title on one line
-/// clipped short of the host's x, the change line wrapped in full under it with its area in the text color.
-/// The host draws the x on the title line (``titleLineMid``) and runs the drag this view reports (``onDrag``).
+/// The card keeps the React card's words (``UpdatedCardText``), surface (the composer's material)
+/// and hover affordances (clicking the build name copies the version; clicking anywhere else opens
+/// What's New).
 @MainActor
 public final class UpdatedCardIsland: SidebarSurfaceIsland {
-    private weak var updater: UpdaterService?
-    /// cmux relaunched behind another app after an automatic install: the headline says "in the background".
-    private let relaunchedBehind: @MainActor () -> Bool
-    let card = UpdatedCardView()
+    private let source: (any UpdatedCardDataSource)?
+    private let card = UpdatedCardView()
     public var view: NSView { card }
     public var onHeightChange: (() -> Void)?
     public var onAction: (() -> Void)?
@@ -30,12 +23,11 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
         get { card.onDrag }
         set { card.onDrag = newValue }
     }
-    private var task: Task<Void, Never>?
-    private let span: UpdateSpanNotes
-    private var highlights: UpdateHighlights?
     /// Ends the loading line: the page's 1.5 s settle, after which it says what it has.
     private let loadingEnds = DemandTimer(owner: "sidebar.updated-card.loading")
     private var loadingOver = false
+    private var latestText: UpdatedCardText?
+    private var spanLoaded = false
 
     /// At the card's own width; the sidebar asks ``contentHeight(width:)`` at the width it is about to give.
     public var contentHeight: CGFloat { contentHeight(width: card.bounds.width) }
@@ -50,49 +42,32 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     /// The page's CSS px were the interface scale's points; the host's corner and remembered heights read it.
     public var zoom: CGFloat { UpdatedCardView.scale }
 
-    public init(updater: UpdaterService?, relaunchedBehind: @escaping @MainActor () -> Bool) {
-        self.updater = updater
-        self.relaunchedBehind = relaunchedBehind
-        self.span = UpdateSpanNotes(whatsNew: updater?.whatsNew)
+    public init(source: (any UpdatedCardDataSource)?) {
+        self.source = source
         card.onResize = { [weak self] in self?.onHeightChange?() }
-        if let initial = updater?.surfaceHighlights(updated: true) {
-            highlights = initial
-            load(initial)
-            render()
+        source?.start { [weak self] text, loaded in
+            guard let self else { return }
+            self.latestText = text
+            self.spanLoaded = loaded
+            if loaded { self.loadingEnds.cancel() }
+            self.render()
         }
-        if !span.loaded {
+        if !spanLoaded {
             loadingEnds.schedule(after: .milliseconds(1500)) { @MainActor [weak self] in
                 self?.loadingOver = true
                 self?.render()
             }
         }
-        // task-owner: the island's; cancelled in close().
-        // main-hop-allow: the card's words follow the updater's highlights; each change sets the card's text once
-        // (a handful per update), and the observation it awaits fires only when the highlights change.
-        task = Task { @MainActor [weak self] in
-            for await highlights in ObservationStream({ [weak self] in self?.updater?.surfaceHighlights(updated: true) }) {
-                guard let self else { return }
-                self.highlights = highlights
-                if let highlights { load(highlights) }
-                render()
-            }
-        }
-    }
-
-    private func load(_ highlights: UpdateHighlights) {
-        span.load(highlights.changelog, from: updater?.changelogNotes) { [weak self] in self?.render() }
-        if span.loaded { loadingEnds.cancel() }
     }
 
     private func render() {
-        card.loading = highlights != nil && !span.loaded && !loadingOver
-        card.text = highlights.map { UpdatedCardText($0, background: relaunchedBehind(), span: span.notes, spanLoaded: span.loaded) }
+        card.loading = latestText != nil && !spanLoaded && !loadingOver
+        card.text = latestText
         onHeightChange?()
     }
 
     public func close() {
-        task?.cancel()
-        span.cancel()
+        source?.cancel()
         loadingEnds.cancel()
     }
     public func setPlace(_ place: SidebarCardPlace) { card.place = place }

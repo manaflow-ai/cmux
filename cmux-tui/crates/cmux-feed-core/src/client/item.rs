@@ -7,8 +7,11 @@
 //! every member the client does not know (`type`, `answer_schema`, `open`,
 //! `mail`, ...) is kept in `extra` and written back as it came.
 
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Number, Value};
+
+use super::wire_de::LenientFeedItem;
 
 /// Lifecycle (feed.md 3.6). Answered, cancelled and expired are final.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,8 +106,81 @@ pub struct Poster {
     pub extra: Map<String, Value>,
 }
 
-const POSTER_KINDS: [&str; 9] =
-    ["agent", "harness", "app", "server", "vm", "automation", "integration", "system", "user"];
+#[inline]
+pub(super) fn is_poster_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "agent"
+            | "harness"
+            | "app"
+            | "server"
+            | "vm"
+            | "automation"
+            | "integration"
+            | "system"
+            | "user"
+    )
+}
+
+#[inline]
+fn is_poster_known_key(key: &str) -> bool {
+    matches!(key, "kind" | "label" | "harness" | "scope")
+}
+
+#[inline]
+fn is_item_known_key(key: &str) -> bool {
+    matches!(
+        key,
+        "id" | "home"
+            | "type"
+            | "kind"
+            | "title"
+            | "body"
+            | "prompt"
+            | "priority"
+            | "dedupe_key"
+            | "thread"
+            | "context"
+            | "attachments"
+            | "actions"
+            | "expires_at"
+            | "poster"
+            | "state"
+            | "answer"
+            | "cancel"
+            | "read_at"
+            | "seen_at"
+            | "archived_at"
+            | "snoozed_until"
+            | "count"
+            | "revision"
+            | "created_at"
+            | "updated_at"
+            | "closed_at"
+    )
+}
+
+#[inline]
+pub(super) fn is_valid_object_row(row: &Value) -> bool {
+    row.get("id").is_some_and(Value::is_string)
+        && row.get("name").or_else(|| row.get("label")).is_some_and(Value::is_string)
+}
+
+#[inline]
+pub(super) fn is_valid_record(record: &Value) -> bool {
+    record.is_object() && ms(record.get("at")).is_some()
+}
+
+#[inline]
+pub(super) fn is_valid_cancel(record: &Value) -> bool {
+    is_valid_record(record)
+        && record.get("reason").and_then(Value::as_str).is_some_and(|reason| {
+            matches!(
+                reason,
+                "poster" | "declined" | "answered_elsewhere" | "superseded" | "poster_gone"
+            )
+        })
+}
 
 impl Poster {
     pub fn new(kind: &str, label: &str) -> Self {
@@ -112,13 +188,46 @@ impl Poster {
     }
 
     fn from_object(object: &Map<String, Value>) -> Self {
-        let mut extra = object.clone();
-        let mut take = |key: &str| extra.remove(key);
-        let kind = take("kind").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-        let kind = if POSTER_KINDS.contains(&kind.as_str()) { kind } else { "agent".to_owned() };
-        let label = take("label").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-        let harness = take("harness").and_then(|v| v.as_str().map(str::to_owned));
-        let scope = take("scope").and_then(|v| v.as_str().map(str::to_owned));
+        let mut kind = String::new();
+        let mut label = String::new();
+        let mut harness = None;
+        let mut scope = None;
+        let mut extra = Map::new();
+        for (k, v) in object {
+            match k.as_str() {
+                "kind" => {
+                    if let Some(s) = v.as_str()
+                        && is_poster_kind(s)
+                    {
+                        kind = s.to_owned();
+                    }
+                }
+                "label" => {
+                    if let Some(s) = v.as_str() {
+                        label = s.to_owned();
+                    }
+                }
+                "harness" => harness = v.as_str().map(str::to_owned),
+                "scope" => scope = v.as_str().map(str::to_owned),
+                _ => {
+                    extra.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if kind.is_empty() {
+            kind = "agent".to_owned();
+        }
+        Self { kind, label, harness, scope, extra }
+    }
+
+    fn from_owned_object(mut extra: Map<String, Value>) -> Self {
+        let kind = match extra.remove("kind") {
+            Some(Value::String(s)) if is_poster_kind(&s) => s,
+            _ => "agent".to_owned(),
+        };
+        let label = string(extra.remove("label")).unwrap_or_default();
+        let harness = string(extra.remove("harness"));
+        let scope = string(extra.remove("scope"));
         Self { kind, label, harness, scope, extra }
     }
 
@@ -140,8 +249,44 @@ impl Poster {
         match self.harness.as_deref().filter(|harness| !harness.is_empty()) {
             None => self.label.clone(),
             Some(harness) if self.label.is_empty() => harness.to_owned(),
-            Some(harness) => format!("{harness} · {}", self.label),
+            Some(harness) => {
+                let mut out = String::with_capacity(
+                    harness.len().saturating_add(self.label.len()).saturating_add(4),
+                );
+                out.push_str(harness);
+                out.push_str(" · ");
+                out.push_str(&self.label);
+                out
+            }
         }
+    }
+}
+
+struct PosterRef<'a>(&'a Poster);
+
+impl Serialize for PosterRef<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let p = self.0;
+        let extra_len = p.extra.keys().filter(|k| !is_poster_known_key(k)).count();
+        let len = 2usize
+            .saturating_add(usize::from(p.harness.is_some()))
+            .saturating_add(usize::from(p.scope.is_some()))
+            .saturating_add(extra_len);
+        let mut map = serializer.serialize_map(Some(len))?;
+        if let Some(harness) = &p.harness {
+            map.serialize_entry("harness", harness)?;
+        }
+        map.serialize_entry("kind", &p.kind)?;
+        map.serialize_entry("label", &p.label)?;
+        if let Some(scope) = &p.scope {
+            map.serialize_entry("scope", scope)?;
+        }
+        for (k, v) in &p.extra {
+            if !is_poster_known_key(k) {
+                map.serialize_entry(k, v)?;
+            }
+        }
+        map.end()
     }
 }
 
@@ -194,6 +339,7 @@ pub(crate) fn ms(value: Option<&Value>) -> Option<i64> {
     value.as_i64().or_else(|| value.as_f64().and_then(whole_ms))
 }
 
+#[inline]
 fn string(value: Option<Value>) -> Option<String> {
     match value {
         Some(Value::String(text)) => Some(text),
@@ -243,12 +389,86 @@ impl FeedItem {
     /// a `poster` object or a numeric `created_at` (Swift
     /// `FeedWireDecode.item`). Every other part falls back to its default.
     pub fn from_value(value: &Value) -> Option<Self> {
-        let mut object = value.as_object()?.clone();
+        let object = value.as_object()?;
+        let id = object.get("id")?.as_str()?.to_owned();
+        let title = object.get("title")?.as_str()?.to_owned();
+        let poster = Poster::from_object(object.get("poster")?.as_object()?);
+        let created_at = ms(object.get("created_at"))?;
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .map_or_else(|| "notice".to_owned(), str::to_owned);
+        let prompt = match object.get("prompt") {
+            Some(Value::Object(prompt)) => Value::Object(prompt.clone()),
+            _ => Value::Object(Map::new()),
+        };
+        let priority = object
+            .get("priority")
+            .and_then(Value::as_str)
+            .and_then(Priority::parse)
+            .unwrap_or_else(|| Priority::default_for(&kind));
+        let filter_rows = |value: Option<&Value>| match value {
+            Some(Value::Array(rows)) => {
+                rows.iter().filter(|row| is_valid_object_row(row)).cloned().collect()
+            }
+            _ => Vec::new(),
+        };
+        let attachments = filter_rows(object.get("attachments"));
+        let actions = filter_rows(object.get("actions"));
+        let context = object.get("context").and_then(Value::as_object).cloned().unwrap_or_default();
+        let answer = object.get("answer").filter(|r| is_valid_record(r)).cloned();
+        let cancel = object.get("cancel").filter(|r| is_valid_cancel(r)).cloned();
+        let updated_at = ms(object.get("updated_at")).unwrap_or(created_at);
+        let mut extra = Map::new();
+        for (k, v) in object {
+            if !is_item_known_key(k) {
+                extra.insert(k.clone(), v.clone());
+            }
+        }
+        Some(Self {
+            id,
+            home: object
+                .get("home")
+                .and_then(Value::as_str)
+                .map_or_else(|| "cloud".to_owned(), str::to_owned),
+            title,
+            body: object.get("body").and_then(Value::as_str).map(str::to_owned).unwrap_or_default(),
+            prompt,
+            priority,
+            dedupe_key: object.get("dedupe_key").and_then(Value::as_str).map(str::to_owned),
+            thread: object.get("thread").and_then(Value::as_str).map(str::to_owned),
+            context,
+            attachments,
+            actions,
+            expires_at: ms(object.get("expires_at")),
+            poster,
+            state: object.get("state").and_then(Value::as_str).map_or(State::Open, State::parse),
+            answer,
+            cancel,
+            read_at: ms(object.get("read_at")),
+            seen_at: ms(object.get("seen_at")),
+            archived_at: ms(object.get("archived_at")),
+            snoozed_until: ms(object.get("snoozed_until")),
+            count: object.get("count").and_then(Value::as_i64).unwrap_or(1),
+            revision: object.get("revision").and_then(Value::as_i64).unwrap_or(1),
+            created_at,
+            updated_at,
+            closed_at: ms(object.get("closed_at")),
+            kind,
+            extra,
+        })
+    }
+
+    /// Consumes an owned JSON value without cloning its maps or strings.
+    pub(crate) fn from_owned_value(value: Value) -> Option<Self> {
+        let Value::Object(mut object) = value else {
+            return None;
+        };
         let mut take = |key: &str| object.remove(key);
         let id = string(take("id"))?;
         let title = string(take("title"))?;
         let poster = match take("poster") {
-            Some(Value::Object(poster)) => Poster::from_object(&poster),
+            Some(Value::Object(poster)) => Poster::from_owned_object(poster),
             _ => return None,
         };
         let created_at = ms(take("created_at").as_ref())?;
@@ -261,11 +481,7 @@ impl FeedItem {
             .and_then(|p| Priority::parse(&p))
             .unwrap_or_else(|| Priority::default_for(&kind));
         let objects = |value: Option<Value>| match value {
-            Some(Value::Array(rows)) => rows
-                .into_iter()
-                .filter(|row| row.get("id").is_some_and(Value::is_string))
-                .filter(|row| row.get("name").or(row.get("label")).is_some_and(Value::is_string))
-                .collect(),
+            Some(Value::Array(rows)) => rows.into_iter().filter(is_valid_object_row).collect(),
             _ => Vec::new(),
         };
         let attachments = objects(take("attachments"));
@@ -274,51 +490,53 @@ impl FeedItem {
             Some(Value::Object(context)) => context,
             _ => Map::new(),
         };
-        let record = |value: Option<Value>| {
-            value.filter(|record| record.is_object() && ms(record.get("at")).is_some())
-        };
-        let answer = record(take("answer"));
-        let cancel = record(take("cancel")).filter(|record| {
-            record.get("reason").and_then(Value::as_str).is_some_and(|reason| {
-                matches!(
-                    reason,
-                    "poster" | "declined" | "answered_elsewhere" | "superseded" | "poster_gone"
-                )
-            })
-        });
+        let answer = take("answer").filter(is_valid_record);
+        let cancel = take("cancel").filter(is_valid_cancel);
         let updated_at = ms(take("updated_at").as_ref()).unwrap_or(created_at);
-        let item = Self {
+        let home = string(take("home")).unwrap_or_else(|| "cloud".to_owned());
+        let body = string(take("body")).unwrap_or_default();
+        let dedupe_key = string(take("dedupe_key"));
+        let thread = string(take("thread"));
+        let expires_at = ms(take("expires_at").as_ref());
+        let state = string(take("state")).map_or(State::Open, |s| State::parse(&s));
+        let read_at = ms(take("read_at").as_ref());
+        let seen_at = ms(take("seen_at").as_ref());
+        let archived_at = ms(take("archived_at").as_ref());
+        let snoozed_until = ms(take("snoozed_until").as_ref());
+        let count = take("count").and_then(|v| v.as_i64()).unwrap_or(1);
+        let revision = take("revision").and_then(|v| v.as_i64()).unwrap_or(1);
+        let closed_at = ms(take("closed_at").as_ref());
+        // `type` is derived from the kind on the way out.
+        object.remove("type");
+        Some(Self {
             id,
-            home: string(take("home")).unwrap_or_else(|| "cloud".to_owned()),
+            home,
+            kind,
             title,
-            body: string(take("body")).unwrap_or_default(),
+            body,
             prompt,
             priority,
-            dedupe_key: string(take("dedupe_key")),
-            thread: string(take("thread")),
+            dedupe_key,
+            thread,
             context,
             attachments,
             actions,
-            expires_at: ms(take("expires_at").as_ref()),
+            expires_at,
             poster,
-            state: string(take("state")).map_or(State::Open, |s| State::parse(&s)),
+            state,
             answer,
             cancel,
-            read_at: ms(take("read_at").as_ref()),
-            seen_at: ms(take("seen_at").as_ref()),
-            archived_at: ms(take("archived_at").as_ref()),
-            snoozed_until: ms(take("snoozed_until").as_ref()),
-            count: take("count").and_then(|v| v.as_i64()).unwrap_or(1),
-            revision: take("revision").and_then(|v| v.as_i64()).unwrap_or(1),
+            read_at,
+            seen_at,
+            archived_at,
+            snoozed_until,
+            count,
+            revision,
             created_at,
             updated_at,
-            closed_at: ms(take("closed_at").as_ref()),
-            kind,
-            extra: Map::new(),
-        };
-        // `type` is derived from the kind on the way out.
-        object.remove("type");
-        Some(Self { extra: object, ..item })
+            closed_at,
+            extra: object,
+        })
     }
 
     /// The owner's JSON: every member, absent optional ones as `null`.
@@ -403,14 +621,48 @@ impl FeedItem {
 
 impl Serialize for FeedItem {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_value().serialize(serializer)
+        let extra_len = self.extra.keys().filter(|k| !is_item_known_key(k)).count();
+        let len = 27usize.saturating_add(extra_len);
+        let mut map = serializer.serialize_map(Some(len))?;
+        map.serialize_entry("actions", &self.actions)?;
+        map.serialize_entry("answer", &self.answer)?;
+        map.serialize_entry("archived_at", &self.archived_at)?;
+        map.serialize_entry("attachments", &self.attachments)?;
+        map.serialize_entry("body", &self.body)?;
+        map.serialize_entry("cancel", &self.cancel)?;
+        map.serialize_entry("closed_at", &self.closed_at)?;
+        map.serialize_entry("context", &self.context)?;
+        map.serialize_entry("count", &self.count)?;
+        map.serialize_entry("created_at", &self.created_at)?;
+        map.serialize_entry("dedupe_key", &self.dedupe_key)?;
+        map.serialize_entry("expires_at", &self.expires_at)?;
+        map.serialize_entry("home", &self.home)?;
+        map.serialize_entry("id", &self.id)?;
+        map.serialize_entry("kind", &self.kind)?;
+        map.serialize_entry("poster", &PosterRef(&self.poster))?;
+        map.serialize_entry("priority", self.priority.as_str())?;
+        map.serialize_entry("prompt", &self.prompt)?;
+        map.serialize_entry("read_at", &self.read_at)?;
+        map.serialize_entry("revision", &self.revision)?;
+        map.serialize_entry("seen_at", &self.seen_at)?;
+        map.serialize_entry("snoozed_until", &self.snoozed_until)?;
+        map.serialize_entry("state", self.state.as_str())?;
+        map.serialize_entry("thread", &self.thread)?;
+        map.serialize_entry("title", &self.title)?;
+        map.serialize_entry("type", if self.is_request() { "request" } else { "notice" })?;
+        map.serialize_entry("updated_at", &self.updated_at)?;
+        for (k, v) in &self.extra {
+            if !is_item_known_key(k) {
+                map.serialize_entry(k, v)?;
+            }
+        }
+        map.end()
     }
 }
 
 impl<'de> Deserialize<'de> for FeedItem {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        Self::from_value(&value).ok_or_else(|| {
+        LenientFeedItem::deserialize(deserializer)?.0.ok_or_else(|| {
             serde::de::Error::custom(
                 "a feed item needs an id, a title, a poster object and a numeric created_at",
             )
@@ -430,4 +682,31 @@ pub(crate) fn whole_ms(value: f64) -> Option<i64> {
         let whole = floor as i64;
         whole
     })
+}
+
+#[cfg(test)]
+mod serialize_len_tests {
+    use super::*;
+
+    #[test]
+    fn serialize_map_length_excludes_colliding_known_extra_keys() {
+        let mut poster = Poster::new("agent", "bot");
+        poster.extra.insert("kind".to_owned(), Value::String("shadow".to_owned()));
+        poster.extra.insert("custom_p".to_owned(), Value::Bool(true));
+
+        let mut item = FeedItem::notice("fi_1", "Hello", poster, 1_700_000_000_000);
+        item.extra.insert("id".to_owned(), Value::String("shadow".to_owned()));
+        item.extra.insert("custom_i".to_owned(), Value::from(42));
+
+        let val = serde_json::to_value(&item).expect("to_value");
+        let obj = val.as_object().expect("object");
+        assert_eq!(obj.get("id").and_then(Value::as_str), Some("fi_1"));
+        assert_eq!(obj.get("custom_i").and_then(Value::as_i64), Some(42));
+        assert_eq!(obj.len(), 28);
+        let pobj = obj.get("poster").and_then(Value::as_object).expect("poster");
+        assert_eq!(pobj.get("kind").and_then(Value::as_str), Some("agent"));
+        assert_eq!(pobj.get("custom_p").and_then(Value::as_bool), Some(true));
+        assert_eq!(pobj.len(), 3);
+        let _ = item.serialize(serde_json::value::Serializer).expect("serialize");
+    }
 }

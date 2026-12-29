@@ -171,24 +171,47 @@ export function UserBubble({
   // Legacy bands draw `images` and files only when recorded parts do not: an attachment-only row carries both shapes, and drawing both showed every attachment twice.
   const legacyBands = !hasInterleaved && !inlineAttachmentOnly;
   // An attachment-only row whose recorded parts hold fewer images than `images` (one recorded only in the legacy shape beside an inline file) still draws those images.
-  const inlineImages = orderedParts?.filter((part) => part.kind === "image") ?? [];
-  const looseImages =
-    inlineAttachmentOnly && (row.images?.length ?? 0) > inlineImages.length
-      ? row.images!.filter((image) => !inlineImages.some((part) => part.id === image.id))
-      : [];
+  let looseImages: PromptImage[] = [];
+  if (inlineAttachmentOnly && row.images && row.images.length > 0) {
+    let inlineImageIds: Set<string> | undefined;
+    let inlineCount = 0;
+    if (orderedParts) {
+      for (let i = 0; i < orderedParts.length; i += 1) {
+        const part = orderedParts[i]!;
+        if (part.kind === "image") {
+          inlineCount += 1;
+          inlineImageIds ??= new Set();
+          inlineImageIds.add(part.id);
+        }
+      }
+    }
+    if (row.images.length > inlineCount) {
+      if (!inlineImageIds) {
+        looseImages = row.images;
+      } else {
+        for (let i = 0; i < row.images.length; i += 1) {
+          const image = row.images[i]!;
+          if (!inlineImageIds.has(image.id)) looseImages.push(image);
+        }
+      }
+    }
+  }
   // The inline view bands nothing: an attachment left in the composer's strip (unmarked, beside placed ones) draws at the bubble's end (bubbleParts.ts `inlineOrder`).
-  const banded = (part: PromptContentPart) => strip && isStripMedia(part);
   // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`), as the row's estimate measures it (bubbleParts.ts `bubbleLayout`).
-  const stripMedia = withoutRepeatedVideos(orderedParts?.filter(isStripMedia).filter(banded) ?? [], videos);
+  const stripMedia =
+    strip && orderedParts && orderedParts.length > 0
+      ? withoutRepeatedVideos(orderedParts.filter(isStripMedia), videos)
+      : [];
   // These are bubbleParts.ts `bubbleParts` in the pane's view, which Find and the row's estimate read.
-  const shownParts = withoutRepeatedVideos(
-    !orderedParts
+  const shownParts =
+    !orderedParts || orderedParts.length === 0
       ? []
-      : strip
-        ? orderedParts.filter((part) => !banded(part))
-        : inlineOrder(orderedParts, inlineBubbleParts(orderedParts) ?? orderedParts),
-    videos,
-  );
+      : withoutRepeatedVideos(
+          strip
+            ? orderedParts.filter((part) => !isStripMedia(part))
+            : inlineOrder(orderedParts, inlineBubbleParts(orderedParts) ?? orderedParts),
+          videos,
+        );
   const renderImage = useCallback((image: PromptImage) => <SentImage image={image} />, []);
   const renderFile = useCallback(
     (part: Exclude<PromptContentPart, { kind: "text" | "image" }>) => {

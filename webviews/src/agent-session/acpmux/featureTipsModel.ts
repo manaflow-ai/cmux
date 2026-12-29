@@ -1,5 +1,5 @@
 import type { TipAnchor } from "../../ui/featureTips/controller";
-import type { FeatureTipEntry, TipRecords, TipState } from "../../ui/featureTips/policy";
+import type { FeatureTipEntry, TipState } from "../../ui/featureTips/policy";
 import type { TipHost } from "../../ui/featureTips/store";
 import catalog from "../../ui/featureTips/tips.generated.json";
 import { postNative } from "./native";
@@ -31,10 +31,21 @@ function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
 const tipState = (reply: unknown): TipState => {
   const { states, used } = (reply ?? {}) as { states?: unknown; used?: unknown };
   if (!states || typeof states !== "object" || Array.isArray(states)) throw new Error("tips.state.noRecords");
-  const records: TipRecords = Object.fromEntries(
-    Object.entries(states).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
-  return { records, used: new Set(Array.isArray(used) ? used.filter((name) => typeof name === "string") : []) };
+  const records: Record<string, string> = {};
+  const rawStates = states as Record<string, unknown>;
+  for (const key in rawStates) {
+    if (!Object.prototype.hasOwnProperty.call(rawStates, key) || key === "__proto__") continue;
+    const value = rawStates[key];
+    if (typeof value === "string") records[key] = value;
+  }
+  const usedSet = new Set<string>();
+  if (Array.isArray(used)) {
+    for (let i = 0; i < used.length; i += 1) {
+      const name = used[i];
+      if (typeof name === "string") usedSet.add(name);
+    }
+  }
+  return { records, used: usedSet };
 };
 
 /** `tips.state {}` reads the install's records and used features, `{id, state}` keeps one, and
@@ -53,7 +64,9 @@ export const paneTipHost: TipHost = {
 export function composerHasDraft(doc: Document = document): boolean {
   const field = doc.querySelector(".acpmux-composer-box .ProseMirror");
   if (field && (field.textContent ?? "").trim() !== "") return true;
-  return [...doc.querySelectorAll<HTMLTextAreaElement>(".acpmux-composer-box textarea")].some(
-    (area) => area.value.trim() !== "",
-  );
+  const areas = doc.querySelectorAll<HTMLTextAreaElement>(".acpmux-composer-box textarea");
+  for (let i = 0; i < areas.length; i += 1) {
+    if (areas[i]!.value.trim() !== "") return true;
+  }
+  return false;
 }
