@@ -312,7 +312,7 @@ def gif_passes(source: Path, palette: Path, destination: Path, fps: int, width: 
     because a filter graph separates filters with one. stats_mode=diff spends the palette on what moves, which
     is what a UI clip is for.
     """
-    frames = f"fps={fps},scale=w='min({width}\\,iw)':h=-1:flags=lanczos"
+    frames = f"scale=w='min({width}\\,iw)':h=-1:flags=lanczos,fps={fps}"
     head = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-t", str(seconds), "-i", str(source)]
     return [
         [*head, "-filter_complex", f"{frames},palettegen=stats_mode=diff", "-frames:v", "1", "-update", "1",
@@ -631,6 +631,7 @@ class MediaBranch:
         self.lock_path = root / (self.dir.name + ".lock")
         self.tracking = f"refs/remotes/origin/{self.branch}"
         self.tip: str | None = None
+        self._remote_tip: str | None = None
 
     def env(self) -> dict[str, str]:
         return git_env(self.secret_url, self.url)
@@ -661,21 +662,30 @@ class MediaBranch:
             raise MediaError(redact(f"git {args[0]} failed: {said}"))
         return done.stdout
 
-    def ls_remote(self, ref: str) -> str | None:
-        """REF's commit on the remote, or None when the remote has no such ref."""
+    def ls_remotes(self, *refs: str) -> dict[str, str]:
+        """Resolve multiple REFS on the remote in one `git ls-remote` round-trip; absent refs are omitted."""
+        if not refs:
+            return {}
         # Run from the cache dir, not the caller's checkout, so no repository's own config applies.
         self.dir.parent.mkdir(parents=True, exist_ok=True)
-        done = self.git("ls-remote", "--exit-code", self.url, ref, cwd=self.dir.parent, check=False, timeout=120)
-        if done.returncode == 2:  # --exit-code: the remote answered and has no such ref
-            return None
+        done = self.git("ls-remote", self.url, *refs, cwd=self.dir.parent, check=False, timeout=120)
         if done.returncode != 0:
             raise GitTransportError(redact(f"git ls-remote {self.url} failed: "
                                            f"{(done.stderr or done.stdout).strip()}"))
+        wanted = set(refs)
+        found: dict[str, str] = {}
         for line in done.stdout.splitlines():
             sha, _, name = line.partition("\t")
-            if name == ref:
-                return sha
-        return None
+            if name in wanted and sha:
+                found[name] = sha
+        branch_ref = f"refs/heads/{self.branch}"
+        if branch_ref in found:
+            self._remote_tip = found[branch_ref]
+        return found
+
+    def ls_remote(self, ref: str) -> str | None:
+        """REF's commit on the remote, or None when the remote has no such ref."""
+        return self.ls_remotes(ref).get(ref)
 
     @contextlib.contextmanager
     def locked(self):
@@ -710,8 +720,15 @@ class MediaBranch:
             self.git("config", key, value, cwd=staging)
         staging.rename(self.dir)
 
-    def fetch(self) -> str:
-        """Fetch the branch tip (its trees, no blobs) into the cache clone and return it. Caller holds the lock."""
+    def fetch(self, *, known_tip: str | None = None) -> str:
+        """Fetch the branch tip (its trees, no blobs) into the cache clone and return it. Caller holds the lock.
+
+        When KNOWN_TIP (from an earlier ls-remote in this run) is already present locally in the cache clone,
+        reuse it directly without a redundant network fetch."""
+        if known_tip and self.git("rev-parse", "--verify", "--quiet", f"{known_tip}^{{commit}}", check=False).returncode == 0:
+            self.git("update-ref", self.tracking, known_tip)
+            self.tip = known_tip
+            return self.tip
         done = self.git("fetch", "-q", "--no-tags", "--depth", "1", "--filter=blob:none", "origin",
                         f"+refs/heads/{self.branch}:{self.tracking}", check=False)
         if done.returncode != 0:
@@ -730,7 +747,7 @@ class MediaBranch:
         if self.tip is None:
             with self.locked():
                 self.ensure_clone()
-                self.fetch()
+                self.fetch(known_tip=self._remote_tip)
         entry = self.git_bytes("ls-tree", "-z", self.tip, "--", path).split(b"\0")[0]
         meta, _, named = entry.partition(b"\t")
         fields = meta.split()
@@ -830,7 +847,11 @@ class MediaBranch:
                                 objects=objects).stdout.strip()
                  for path, local in files.items()}
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            tip = self.fetch()
+            if attempt == 1 and self.tip is not None and self.git(
+                    "rev-parse", "--verify", "--quiet", f"{self.tip}^{{commit}}", check=False).returncode == 0:
+                tip = self.tip
+            else:
+                tip = self.fetch()
             moved = sorted(path for path, seen in (expect or {}).items() if self.blob_sha(path) != seen)
             if moved:
                 raise MediaConflict(f"{', '.join(moved)} changed on {self.branch} while this run was uploading "
@@ -1128,6 +1149,31 @@ def require_pull_request(pr: int, repo: str, branch: str = BRANCH, store: MediaB
         raise MediaError(f"no pull request {pr} on {repo}; check --pr and --repo")
 
 
+def require_branch_and_pull_request(pr: int, repo: str, branch: str = BRANCH,
+                                    store: MediaBranch | None = None) -> None:
+    """Verify both BRANCH and PR exist in one `git ls-remote` round-trip (falling back to GraphQL API)."""
+    branch_ref = f"refs/heads/{safe_branch(branch)}"
+    pr_ref = f"refs/pull/{pr}/head"
+
+    def by_git(git: MediaBranch) -> tuple[bool, bool]:
+        found = git.ls_remotes(branch_ref, pr_ref)
+        return branch_ref in found, pr_ref in found
+
+    def by_api(api: ApiBranch) -> tuple[bool, bool]:
+        has_branch = api.ref_tip(branch_ref) is not None
+        if not has_branch:
+            return False, False
+        return True, api.has_pull_request(pr)
+
+    has_branch, has_pr = with_fallback(repo, branch, store, by_git, by_api)
+    if not has_branch:
+        raise MediaError(
+            f"no {branch} branch on {repo}. It holds PR media only; create it before uploading."
+        )
+    if not has_pr:
+        raise MediaError(f"no pull request {pr} on {repo}; check --pr and --repo")
+
+
 # ffmpeg parses media a PR made, so it runs without the publish step's environment (the private terms list,
 # GH_TOKEN): only what it needs to find itself, its temp dir, a locale and (for the reel's drawtext cards)
 # fontconfig.
@@ -1235,8 +1281,7 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             report(warnings)
             return 0
 
-        require_branch(args.repo, args.branch)
-        require_pull_request(args.pr, args.repo, args.branch)
+        require_branch_and_pull_request(args.pr, args.repo, args.branch)
         with tempfile.TemporaryDirectory(prefix="pr-media-") as scratch:
             # Convert and measure everything first. A file refused half way
             # through used to leave the earlier ones on the branch with no

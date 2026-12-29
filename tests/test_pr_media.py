@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -381,6 +382,11 @@ class GifCommandTests(unittest.TestCase):
     def passes(self, fps=10, width=900):
         return MODULE.gif_passes(Path("in.mp4"), Path("p.png"), Path("out.gif"), fps, width)
 
+    def test_the_conversion_scales_before_fps_to_avoid_scaling_duplicate_vfr_frames(self):
+        for argv in self.passes(50, 900):
+            chain = argv[argv.index("-filter_complex") + 1]
+            self.assertLess(chain.index("scale="), chain.index("fps=50"), chain)
+
     def test_the_conversion_never_upscales_a_narrow_clip(self):
         for argv in self.passes():
             chain = argv[argv.index("-filter_complex") + 1]
@@ -578,7 +584,8 @@ class ConvertTests(unittest.TestCase):
                 if argv[0] == "ffprobe":
                     return SimpleNamespace(returncode=0, stdout='{"streams":[{"r_frame_rate":"60/1"}]}', stderr="")
                 if argv[-1].endswith(".gif"):
-                    calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0].removeprefix("[0:v]"))
+                    chain = argv[argv.index("-filter_complex") + 1]
+                    calls.append(re.search(r"fps=\d+", chain).group(0))
                 Path(argv[-1]).write_bytes(GIF + (b"0" * 4096 if len(calls) < 3 else b""))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -1325,6 +1332,50 @@ class MainTests(unittest.TestCase):
                 self.assertIn("shot.png", err)
             finally:
                 shot.chmod(0o600)
+
+    def test_main_batches_ls_remote_and_avoids_redundant_fetch_on_upload(self):
+        origin = Origin(self)
+        ls_calls = []
+        fetch_calls = []
+        real_ls = MODULE.MediaBranch.ls_remotes
+        real_fetch = MODULE.MediaBranch.fetch
+
+        def spy_ls(store, *refs):
+            ls_calls.append(refs)
+            return real_ls(store, *refs)
+
+        def spy_fetch(store, **kw):
+            fetch_calls.append(kw)
+            return real_fetch(store, **kw)
+
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(MODULE.MediaBranch, "ls_remotes", spy_ls), \
+                mock.patch.object(MODULE.MediaBranch, "fetch", spy_fetch), \
+                contextlib.redirect_stdout(io.StringIO()):
+            shot = written(scratch, "shot.png", PNG)
+            code = MODULE.main(["--pr", "7", str(shot)])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(ls_calls), 1, f"expected one batched ls_remotes, got {ls_calls}")
+        self.assertEqual(set(ls_calls[0]), {"refs/heads/pr-media", "refs/pull/7/head"})
+        self.assertEqual(len(fetch_calls), 1, f"expected one fetch (reused on _put attempt 1), got {fetch_calls}")
+        self.assertIn("7/shot.png", origin.files())
+
+    def test_fetch_reuses_local_commit_when_known_tip_is_already_cached(self):
+        origin = Origin(self, existing=["7/old.png"])
+        store = MODULE.MediaBranch("o/r", "pr-media")
+        with store.locked():
+            store.ensure_clone()
+            tip = store.fetch()
+            real_git = store.git
+            git_fetches = []
+            def spy_git(*args, **kw):
+                if args and args[0] == "fetch":
+                    git_fetches.append(args)
+                return real_git(*args, **kw)
+            with mock.patch.object(store, "git", spy_git):
+                reused = store.fetch(known_tip=tip)
+        self.assertEqual(reused, tip)
+        self.assertEqual(git_fetches, [], "expected zero git fetch when known_tip is already in cache clone")
 
     def test_an_upload_run_puts_every_file_in_one_commit_and_prints_the_markdown(self):
         origin = Origin(self)
