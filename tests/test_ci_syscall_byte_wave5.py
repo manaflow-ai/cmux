@@ -202,6 +202,8 @@ class IosVerifyBatchObjectIdsTests(unittest.TestCase):
             repo = Path(tmp)
             env = {
                 **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_AUTHOR_NAME": "t",
                 "GIT_AUTHOR_EMAIL": "t@t",
                 "GIT_COMMITTER_NAME": "t",
@@ -209,7 +211,8 @@ class IosVerifyBatchObjectIdsTests(unittest.TestCase):
             }
             def g(*args: str) -> str:
                 return subprocess.run(
-                    ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
+                    check=True, capture_output=True, text=True, env=env,
                 ).stdout.strip()
 
             g("init", "-q", "-b", "base")
@@ -366,6 +369,26 @@ class MigratedHttpPoolTests(unittest.TestCase):
         fake_resp.__enter__.return_value.read.return_value = b"<mocked/>"
         with mock.patch.object(pub_mod.urllib.request, "urlopen", return_value=fake_resp):
             self.assertEqual(pub_mod.read_feed("https://example.invalid/feed.xml"), "<mocked/>")
+
+
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
 
 
 if __name__ == "__main__":

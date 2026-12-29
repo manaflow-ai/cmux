@@ -34,7 +34,11 @@ class TuiRustReferrer(unittest.TestCase):
         # answer is the detector's own rule, the same in any checkout (run 49004504863).
         empty = tempfile.TemporaryDirectory()
         self.addCleanup(empty.cleanup)
-        patch = mock.patch.dict(os.environ, {module.HEAD_TEST_REFERENCE_ROOT_ENV: empty.name})
+        patch = mock.patch.dict(os.environ, {
+            module.HEAD_TEST_REFERENCE_ROOT_ENV: empty.name,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        })
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -45,7 +49,7 @@ class TuiRustReferrer(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text, encoding="utf-8")
             for args in (["init", "-q"], ["add", "-A"]):
-                subprocess.run(["git", "-C", tmp, *args], check=True, env=module._git_env())
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", tmp, *args], check=True, env=module._git_env())
             why: list[str] = []
             with module._helper_walk_scope():
                 areas = module.ci_helper_areas(HELPER, root, None, why=why)

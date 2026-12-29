@@ -27,9 +27,29 @@ def _git_iso_env() -> dict[str, str]:
     return env
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+        ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
         check=True, capture_output=True, text=True, env=_git_iso_env(),
     ).stdout
 
@@ -437,9 +457,13 @@ def _run_parallel_main() -> None:
         unittest.main()
         return
     t0 = _time.monotonic()
-    ctx = mp.get_context("fork")
-    with ctx.Pool(processes=workers) as pool:
-        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
     dt = _time.monotonic() - t0
     total = sum(r[2] for r in rows)
     fails = [f for r in rows for f in r[3]]
