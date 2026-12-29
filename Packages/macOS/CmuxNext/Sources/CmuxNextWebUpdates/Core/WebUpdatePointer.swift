@@ -79,7 +79,7 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
     public static let maximumEnvelopeBytes = 256 * 1024
     private static let maximumSignatures = 32
 
-    static func canonicalBase64Decode(_ text: String) -> Data? {
+    package static func canonicalBase64Decode(_ text: String) -> Data? {
         guard let decoded = Data(base64Encoded: text), decoded.base64EncodedString() == text else { return nil }
         return decoded
     }
@@ -147,21 +147,21 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
         return parts.url
     }
 
-    nonisolated struct Envelope: Decodable {
-        nonisolated struct Signature: Decodable {
-            var keyID: String
-            var alg: String?
-            var sig: String
+    package nonisolated struct Envelope: Decodable {
+        package nonisolated struct Signature: Decodable {
+            package var keyID: String
+            package var alg: String?
+            package var sig: String
             nonisolated enum CodingKeys: String, CodingKey { case keyID = "key_id", alg, sig }
         }
-        var schema: Int
-        var payload: String
-        var signatures: [Signature]
+        package var schema: Int
+        package var payload: String
+        package var signatures: [Signature]
     }
 
 }
 
-/// The ed25519 keys a pointer may be signed with: `Resources/web-update-keys.json` of this module,
+/// The ed25519 keys a pointer may be signed with: `CmuxNextUpdater`'s `Resources/web-update-keys.json`,
 /// the same file CI's verify step reads.
 nonisolated public struct WebUpdateKeys: Sendable {
     var keys: [String: Curve25519.Signing.PublicKey]
@@ -174,8 +174,8 @@ nonisolated public struct WebUpdateKeys: Sendable {
     /// Whether the linked library checks the hybrid rule (``openOp``); a test sets it to stand for an older library.
     var checksPartners = Self.libraryChecksPartners
 
-    static let openOp = "web_updates.open_envelope"
-    static let libraryChecksPartners = UpdaterRust.knows(openOp)
+    package static let openOp = "web_updates.open_envelope"
+    package static let libraryChecksPartners = UpdaterRust.knows(openOp)
 
     /// The keys in `data`; an entry whose id is not the first 16 hex digits of its key's SHA-256
     /// is dropped.
@@ -199,13 +199,13 @@ nonisolated public struct WebUpdateKeys: Sendable {
         self.keys = keys
     }
 
-    static func id(of raw: Data) -> String {
+    package static func id(of raw: Data) -> String {
         HexEncoding.lowercase(SHA256.hash(data: raw).prefix(8))
     }
 
     /// Reads `web-update-keys.json` raw or raw-deflated (`web-update-keys.json.deflate`, packed by
     /// `scripts/cmux-next/pack-webviews-chunks.py`) from a resource bundle.
-    static func loadJSON(from bundle: Bundle) -> Data? {
+    package static func loadJSON(from bundle: Bundle) -> Data? {
         if let url = bundle.url(forResource: "web-update-keys", withExtension: "json"),
            let data = try? Data(contentsOf: url) {
             return data
@@ -217,6 +217,37 @@ nonisolated public struct WebUpdateKeys: Sendable {
         return try? (stored as NSData).decompressed(using: .zlib) as Data
     }
 
+    /// Locates `web-update-keys.json` (or `.deflate`) inside `CmuxNext_CmuxNextUpdater.{bundle,resources}`
+    /// across `.app` resources and SwiftPM test bundles on macOS and Linux.
+    private static func bundledJSON(inApp: Bool) -> Data {
+        let bundleNames = inApp
+            ? ["CmuxNext_CmuxNextUpdater.bundle"]
+            : ["CmuxNext_CmuxNextUpdater.bundle", "CmuxNext_CmuxNextUpdater.resources"]
+        var roots: [URL] = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0 }
+        if !inApp {
+            roots.append(Bundle.main.bundleURL.deletingLastPathComponent())
+            for bundle in Bundle.allBundles {
+                if bundleNames.contains(bundle.bundleURL.lastPathComponent),
+                   let data = loadJSON(from: bundle) {
+                    return data
+                }
+                if let resourceURL = bundle.resourceURL { roots.append(resourceURL) }
+                roots.append(bundle.bundleURL)
+                roots.append(bundle.bundleURL.deletingLastPathComponent())
+            }
+        }
+        var seen: Set<URL> = []
+        for root in roots where seen.insert(root).inserted {
+            for name in bundleNames {
+                if let bundle = Bundle(url: root.appendingPathComponent(name)),
+                   let data = loadJSON(from: bundle) {
+                    return data
+                }
+            }
+        }
+        return Data()
+    }
+
     /// The keys this build trusts.
     public static let bundled: WebUpdateKeys = {
         // Beside the web update store, in this build's own Application Support (BuildStatePaths): a dev
@@ -225,7 +256,7 @@ nonisolated public struct WebUpdateKeys: Sendable {
         let ratchet = !inApp ? nil : BuildStatePaths.current.applicationSupport
             .appending(path: Bundle.main.bundleIdentifier ?? "cmux-next", directoryHint: .isDirectory)
             .appending(path: "web-updates/pq-ratchet.json", directoryHint: .notDirectory)
-        return WebUpdateKeys(json: Self.loadJSON(from: Bundle.module) ?? Data(), ratchet: ratchet)
+        return WebUpdateKeys(json: Self.bundledJSON(inApp: inApp), ratchet: ratchet)
     }()
 }
 
