@@ -42,5 +42,11 @@ import Testing
         #expect(button.cachedIntrinsicWidth == nil)
         let size2 = button.intrinsicContentSize
         #expect(size2.width > size1.width)
+
+        // Repeated effective-appearance callbacks run hover.refresh() first; filled background stays restored.
+        button.viewDidChangeEffectiveAppearance()
+        #expect(button.layer?.backgroundColor != nil)
+        button.viewDidChangeEffectiveAppearance()
+        #expect(button.layer?.backgroundColor != nil)
     }
 }

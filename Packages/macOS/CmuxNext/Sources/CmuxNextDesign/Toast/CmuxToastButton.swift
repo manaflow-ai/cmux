@@ -202,7 +202,9 @@ public final class CmuxToastButton: ClickableButton {
                 setStyledTitle(Typography.bodyEmphasized, color: tint)
             }
             let state = StyleLayerState(writesBackground: writesBackground, cornerRadius: bgRadius, backgroundColor: bgColor, tintColor: tint.cgColor)
-            guard appliedLayerStyle != state else { return }
+            let layerMatches = !writesBackground
+                || (wantsLayer && layer?.backgroundColor == bgColor && (bgRadius == nil || layer?.cornerRadius == bgRadius))
+            guard appliedLayerStyle != state || !layerMatches else { return }
             appliedLayerStyle = state
             if writesBackground {
                 if !wantsLayer { wantsLayer = true }
