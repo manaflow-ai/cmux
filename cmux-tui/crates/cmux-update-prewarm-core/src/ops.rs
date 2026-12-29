@@ -21,7 +21,7 @@ pub enum OpError {
     Invalid,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum StateWord {
     Started,
