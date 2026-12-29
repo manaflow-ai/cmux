@@ -109,7 +109,22 @@ export function sameNewFiles(a: NewFiles, b: NewFiles): boolean {
 
 /// Stable text of params, so the same action's params compare equal.
 function fingerprint(op: GitWriteOp, params: Record<string, unknown>): string {
-  return JSON.stringify([op, Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]);
+  const keys = Object.keys(params);
+  if (keys.length === 0) return op;
+  if (keys.length > 1) keys.sort();
+  let out = op;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    const value = params[key];
+    let encoded: string;
+    if (typeof value === "string") encoded = `s${value.length}:${value}`;
+    else if (typeof value === "boolean") encoded = value ? "b1" : "b0";
+    else if (typeof value === "number") encoded = Number.isFinite(value) ? `n${value}` : "null";
+    else if (value === null || value === undefined) encoded = "null";
+    else encoded = `j${JSON.stringify(value)}`;
+    out += `\u0000${key.length}:${key}=${encoded}`;
+  }
+  return out;
 }
 
 /// One key per user action. The same op with the same params after a failure is the same action

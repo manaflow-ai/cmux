@@ -181,15 +181,25 @@ function sourceField(value: unknown) {
   return source ? { source } : {};
 }
 export function recordedPromptParts(msg: any, known?: readonly PromptContentPart[]): PromptContentPart[] | undefined {
-  if (!Array.isArray(msg?.inlineParts)) return undefined;
-  const parts: PromptContentPart[] = msg.inlineParts.flatMap((part: unknown) => {
-    const normalized = normalizePromptContentPart(part);
-    return normalized ? [normalized] : [];
-  });
+  const rawParts = msg?.inlineParts;
+  if (!Array.isArray(rawParts)) return undefined;
+  const parts: PromptContentPart[] = [];
+  const echoedImages: Extract<PromptContentPart, { kind: "image" }>[] = [];
+  for (let i = 0; i < rawParts.length; i += 1) {
+    const normalized = normalizePromptContentPart(rawParts[i]);
+    if (!normalized) continue;
+    parts.push(normalized);
+    if (isImagePart(normalized)) echoedImages.push(normalized);
+  }
   // Each echoed image's own part in the pane's row, by its identity (imageEntries.ts
   // matchSentImages): never by position, since the echo adds a video's note and frames.
-  const knownImages = (known ?? []).filter(isImagePart);
-  const echoedImages = parts.filter(isImagePart);
+  let knownImages: Extract<PromptContentPart, { kind: "image" }>[] = [];
+  if (echoedImages.length > 0 && known && known.length > 0) {
+    for (let i = 0; i < known.length; i += 1) {
+      const candidate = known[i]!;
+      if (isImagePart(candidate)) knownImages.push(candidate);
+    }
+  }
   const imageMatches = knownImages.length ? matchSentImages(echoedImages, knownImages) : [];
   let imageAt = 0;
   return parts.map((part, index) => {

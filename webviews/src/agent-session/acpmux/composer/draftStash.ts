@@ -75,7 +75,13 @@ export function draftFrom(value: unknown): StashedDraft | undefined {
 /// A list answer's drafts (`{drafts: [...]}`), malformed ones left out.
 export function draftsFrom(value: unknown): StashedDraft[] {
   const list = value && typeof value === "object" ? (value as { drafts?: unknown }).drafts : undefined;
-  return Array.isArray(list) ? list.flatMap((row) => draftFrom(row) ?? []) : [];
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out: StashedDraft[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const draft = draftFrom(list[i]);
+    if (draft) out.push(draft);
+  }
+  return out;
 }
 
 /// Connects the page to acpmux's stash (none: the pane closed). Another connection (a reconnect,
