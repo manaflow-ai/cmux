@@ -33,7 +33,6 @@ import {
 const PART_NAMES = 8;
 /// The "+N" probe at its widest, so a fold that grows to two digits never needs a wider box.
 const MORE_PROBE = "+99";
-const SUMMARY_FORMS = ["named", "long", "short", "count"] as const;
 
 type Kind = { part: TrayHeadPart; forms: TrayHeadForms; named?: string };
 
@@ -78,70 +77,70 @@ export function HeadSummary({
     const probes = probe.current;
     if (!box || !probes) return undefined;
     const doc = box.ownerDocument;
-    let measured: SummaryWidths | undefined;
-    let pendingMeasure = false;
-    let pendingResize = false;
-    const fitWidth = (target: SummaryWidths, width: number) => {
-      const fitted = nextSummaryLevel(target, width, levelRef.current);
+    let active = true;
+    let pending = false;
+    let measured: ReturnType<typeof readWidths> | undefined;
+    const fitWidth = (m: ReturnType<typeof readWidths>, width: number) => {
+      const fitted = nextSummaryLevel(m, width, levelRef.current);
       return countOnly && fitted > 0 ? Math.max(fitted, SUMMARY_COUNT_LEVEL) : fitted;
     };
-    const measureAll = () => {
-      measured = readWidths(probes, kinds.length);
-      setWidths(measured);
-      const initial = fitWidth(measured, box.clientWidth);
-      levelRef.current = initial;
-      setLevel(initial);
+    const ensureMeasured = () => {
+      if (!measured) measured = readWidths(probes, kinds.length);
+      return measured;
     };
-    if (isPageHidden(doc)) pendingMeasure = true;
-    else measureAll();
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const m = ensureMeasured();
+      setWidths(m);
+      if (box.clientWidth > 0) {
+        const initial = fitWidth(m, box.clientWidth);
+        levelRef.current = initial;
+        setLevel(initial);
+      }
+    }
+    let observing = false;
     const stopResize = observeElementResize(box, (entry) => {
       if (isPageHidden(doc)) {
-        pendingResize = true;
+        pending = true;
         return;
       }
+      pending = false;
       const raw = entry?.contentRect?.width;
       const width = raw && raw > 0 ? raw : box.clientWidth;
-      if (!measured) {
-        pendingMeasure = false;
-        pendingResize = false;
-        const nextMeasured = readWidths(probes, kinds.length);
-        measured = nextMeasured;
-        const next = fitWidth(nextMeasured, width);
-        levelRef.current = next;
-        return () => {
-          flushSync(() => {
-            setWidths(nextMeasured);
-            setLevel(next);
-          });
-        };
-      }
       if (width <= 0) return;
-      const next = fitWidth(measured, width);
-      if (next === levelRef.current) return;
+      const hadMeasured = measured !== undefined;
+      const m = ensureMeasured();
+      const next = fitWidth(m, width);
+      if (hadMeasured && next === levelRef.current) return;
       levelRef.current = next;
-      return () => {
-        flushSync(() => setLevel(next));
-      };
-    });
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) return;
-      if (pendingMeasure) {
-        pendingMeasure = false;
-        pendingResize = false;
-        measureAll();
-      } else if (pendingResize && measured) {
-        pendingResize = false;
-        const width = box.clientWidth;
-        if (width <= 0) return;
-        const next = fitWidth(measured, width);
-        if (next === levelRef.current) return;
-        levelRef.current = next;
+      const apply = () => {
+        if (!active) return;
+        if (!hadMeasured) setWidths(m);
         setLevel(next);
-      }
+      };
+      return observing ? () => flushSync(apply) : apply;
+    });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const hadMeasured = measured !== undefined;
+      const m = ensureMeasured();
+      const width = box.clientWidth;
+      const next = width > 0 ? fitWidth(m, width) : undefined;
+      const levelChanged = next !== undefined && next !== levelRef.current;
+      if (hadMeasured && !levelChanged) return;
+      if (levelChanged) levelRef.current = next;
+      flushSync(() => {
+        if (!hadMeasured) setWidths(m);
+        if (levelChanged) setLevel(next);
+      });
     }, doc);
     return () => {
-      stopVisibility();
+      active = false;
       stopResize();
+      stopVisibility();
     };
   }, [kinds, countOnly]);
   const step =
@@ -151,30 +150,16 @@ export function HeadSummary({
           form: (kinds[0]?.named !== undefined ? "named" : countOnly ? "count" : "long") as SummaryForm,
           shown: kinds.length,
         };
-  const drawn = step.shown >= kinds.length ? kinds : kinds.slice(0, step.shown);
-  const foldedLength = Math.max(0, kinds.length - step.shown);
-  let foldedCount = 0;
-  let foldedTitle = "";
-  let foldedAria = "";
-  if (foldedLength > 0) {
-    for (let i = step.shown; i < kinds.length; i += 1) {
-      const kind = kinds[i]!;
-      foldedCount += kind.part.items.length;
-      if (i > step.shown) {
-        foldedTitle += "\n";
-        foldedAria += ", ";
-      }
-      foldedTitle += kind.forms.long;
-      foldedAria += kind.forms.long;
-    }
-  }
+  const drawn = kinds.slice(0, step.shown);
+  const folded = kinds.slice(step.shown);
+  const foldedCount = folded.reduce((total, kind) => total + kind.part.items.length, 0);
   const words = step.form !== "count";
   return (
     <span
       className="acpmux-summary-text acpmux-running-tray__title acpmux-running-tray__kinds acpmux-running-tray__summary"
       data-summary={step.form}
       data-shown={step.shown}
-      data-folded={foldedLength || undefined}
+      data-folded={folded.length || undefined}
     >
       <span ref={line} className="acpmux-running-tray__summary-line">
         {drawn.map((kind, index) => (
@@ -187,12 +172,12 @@ export function HeadSummary({
             <SummaryKind t={t} kind={kind} form={step.form} mark={mark} nameOf={nameOf} />
           </span>
         ))}
-        {foldedLength > 0 && (
+        {folded.length > 0 && (
           <span
             className="acpmux-running-tray__summary-more"
             // tooltip-allow: the folded kinds draw nothing else; the hover names them.
-            title={foldedTitle}
-            aria-label={foldedAria}
+            title={folded.map((kind) => kind.forms.long).join("\n")}
+            aria-label={folded.map((kind) => kind.forms.long).join(", ")}
           >
             {`+${foldedCount}`}
           </span>
@@ -201,7 +186,7 @@ export function HeadSummary({
         <span ref={probe} className="acpmux-running-tray__summary-probe" aria-hidden="true">
           {kinds.map((kind) => (
             <span key={kind.part.key} data-probe-kind="">
-              {SUMMARY_FORMS.map((form) =>
+              {(["named", "long", "short", "count"] as const).map((form) =>
                 form === "named" && kind.named === undefined ? null : (
                   <span key={form} className="acpmux-running-tray__summary-kind" data-form={form}>
                     <span style={{ width: markSize, flex: "none" }} />
@@ -266,19 +251,16 @@ function SummaryKind({
 /// Each kind's width in each form, and the separator, gap and "+N" widths, from the probe.
 function readWidths(probe: HTMLElement, count: number): SummaryWidths {
   const width = (node: Element | null | undefined) => (node ? node.getBoundingClientRect().width : 0);
-  const rows = probe.querySelectorAll(":scope > [data-probe-kind]");
-  const limit = Math.min(rows.length, count);
-  const kinds: SummaryKindWidths[] = [];
-  for (let i = 0; i < limit; i += 1) {
-    const row = rows[i]!;
+  const rows = [...probe.querySelectorAll(":scope > [data-probe-kind]")];
+  const kinds: SummaryKindWidths[] = rows.slice(0, count).map((row) => {
     const named = row.querySelector(':scope > [data-form="named"]');
-    kinds.push({
+    return {
       ...(named ? { named: width(named) } : {}),
       long: width(row.querySelector(':scope > [data-form="long"]')),
       short: width(row.querySelector(':scope > [data-form="short"]')),
       count: width(row.querySelector(':scope > [data-form="count"]')),
-    });
-  }
+    };
+  });
   return {
     kinds,
     separator: width(probe.querySelector(':scope > [data-probe="sep"]')),
