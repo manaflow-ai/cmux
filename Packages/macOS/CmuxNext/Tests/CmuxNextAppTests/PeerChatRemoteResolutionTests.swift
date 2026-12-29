@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextDaemonService
+import CmuxNextHomeEngine
 import CmuxNextPages
 import CmuxNextRemote
 import CmuxNextSettings
