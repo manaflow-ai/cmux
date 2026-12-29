@@ -5,7 +5,7 @@
 // Every move is the engine's (`scrollToRow`, `stay`, `showPart`).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isPageHidden } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   type ChatFind,
   type FindRevealTarget,
@@ -84,6 +84,11 @@ export function useListFind(
   const hold = useRef(0);
   const holds = useRef(0);
   const frame = useRef<number | undefined>(undefined);
+  const visibilityStop = useRef<(() => void) | undefined>(undefined);
+  const stopVisibility = () => {
+    visibilityStop.current?.();
+    visibilityStop.current = undefined;
+  };
   /// Holds until the reader's next input: from then the match is theirs to leave.
   const wanted = useRef<(() => boolean) | undefined>(undefined);
   useLayoutEffect(() => {
@@ -95,6 +100,7 @@ export function useListFind(
   const targetMoves = useCommittedEvent(() => {
     revealing.current = targetKey;
     hold.current = 0;
+    stopVisibility();
     own.current = engine.jumps;
     if (!targetKey || drawnId === undefined || !wanted.current?.()) return;
     // Find chooses the reader's new place: a match in view stops the view following where it is.
@@ -108,7 +114,7 @@ export function useListFind(
   /// the list. Returns where the match lies in the list's content.
   const showMatch = useCommittedEvent((range: Range) => {
     const node = scroller.current;
-    if (!node) return undefined;
+    if (!node || isPageHidden(node.ownerDocument)) return undefined;
     if (range.getBoundingClientRect().height > 0) scrollRangeInBoxes(node, range);
     const at = engine.showPart(range, down(viewHeight));
     own.current = engine.jumps;
@@ -135,16 +141,45 @@ export function useListFind(
     if (taken()) return void (revealing.current = undefined);
     // A match in a closed group is drawn before the group opens (no size) and moves as opened parts
     // measure, so it is kept in view for a while once drawn.
-    if (!hold.current && !isPageHidden(node.ownerDocument)) {
+    if (!hold.current) {
       const opened = (hold.current = ++holds.current);
-      const start = performance.now();
+      const doc = node.ownerDocument;
+      let elapsed = 0;
+      let resumedAt = isPageHidden(doc) ? undefined : performance.now();
       let frames = 0;
       let still = 0;
       let placed: number | undefined;
-      const tick = () => {
+      const scheduleTick = () => {
         if (hold.current !== opened) return;
-        if (!held() || isPageHidden(node.ownerDocument)) {
+        if (isPageHidden(doc)) {
+          if (resumedAt !== undefined) {
+            elapsed += performance.now() - resumedAt;
+            resumedAt = undefined;
+          }
+          if (!visibilityStop.current) {
+            visibilityStop.current = onPageVisibilityChange((hidden) => {
+              if (hidden) return;
+              stopVisibility();
+              if (hold.current !== opened) return;
+              resumedAt = performance.now();
+              frame.current = requestAnimationFrame(tick);
+            }, doc);
+          }
+          return;
+        }
+        if (resumedAt === undefined) resumedAt = performance.now();
+        frame.current = requestAnimationFrame(tick);
+      };
+      const tick = () => {
+        frame.current = undefined;
+        if (hold.current !== opened) return;
+        if (!held()) {
+          stopVisibility();
           revealing.current = undefined;
+          return;
+        }
+        if (isPageHidden(doc)) {
+          scheduleTick();
           return;
         }
         // A move with no render (a block that grew) is brought back here, not only on a commit.
@@ -152,15 +187,18 @@ export function useListFind(
         const at = range && showMatch(range);
         still = at !== undefined && placed !== undefined && Math.abs(at - placed) < 0.5 ? still + 1 : 0;
         placed = at;
+        const totalElapsed = elapsed + (resumedAt === undefined ? 0 : performance.now() - resumedAt);
         const settled =
-          frames >= FIND_REVEAL_FRAMES &&
-          performance.now() - start >= FIND_REVEAL_MS &&
-          still >= FIND_REVEAL_STILL_FRAMES;
+          frames >= FIND_REVEAL_FRAMES && totalElapsed >= FIND_REVEAL_MS && still >= FIND_REVEAL_STILL_FRAMES;
         frames += 1;
-        if (settled || frames >= FIND_REVEAL_MAX_FRAMES) revealing.current = undefined;
-        else frame.current = requestAnimationFrame(tick);
+        if (settled || frames >= FIND_REVEAL_MAX_FRAMES) {
+          stopVisibility();
+          revealing.current = undefined;
+        } else {
+          scheduleTick();
+        }
       };
-      frame.current = requestAnimationFrame(tick);
+      scheduleTick();
     }
     showMatch(current);
     // Rows are immutable snapshots, so their identity changes when streamed text or a revealed fold
@@ -186,6 +224,7 @@ export function useListFind(
     () => () => {
       clearFindHighlights();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+      stopVisibility();
     },
     [],
   );

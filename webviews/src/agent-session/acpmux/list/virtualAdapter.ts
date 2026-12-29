@@ -3,6 +3,7 @@
 // `useListArrivals`) on top of `TanStackTranscript`.
 
 import { cssEscape } from "../../../cssEscape";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import type { AcpmuxRow, PlacedLayout } from "../model";
 import { indexOfRow } from "../transcript/rowIndex";
 import { restingAnchor } from "../transcript/scrollAnchors";
@@ -138,7 +139,8 @@ export class VirtualListAdapter {
     down: number,
   ): number | undefined {
     const s = this.snap;
-    if (!s || !s.scroller || !s.thread || s.released || s.viewHeight <= 0) return undefined;
+    if (!s || !s.scroller || !s.thread || s.released || s.viewHeight <= 0 || isPageHidden(s.scroller.ownerDocument))
+      return undefined;
     const origin = (part.startContainer ?? part) as Node | null;
     const el = origin instanceof Element ? origin : (origin?.parentElement ?? null);
     const rowEl = el?.closest<HTMLElement>(".acpmux-row[data-row-id]");
