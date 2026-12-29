@@ -30,15 +30,15 @@ import Testing
 
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
-        let firstTitle = try #require(view.cachedTitleDraw?.title)
+        let firstTitle = try #require(view.renderCache.cachedTitleDraw?.title)
 
         view.cacheDisplay(in: view.bounds, to: rep)
-        let secondTitle = try #require(view.cachedTitleDraw?.title)
+        let secondTitle = try #require(view.renderCache.cachedTitleDraw?.title)
         #expect(secondTitle === firstTitle)
 
         view.loading = true
         view.cacheDisplay(in: view.bounds, to: rep)
-        #expect(view.cachedTitleDraw?.key.loading == true)
+        #expect(view.renderCache.cachedTitleDraw?.key.loading == true)
 
         view.loading = false
         view.setFrameSize(NSSize(width: 300, height: view.fittingHeight(width: 300)))
@@ -46,6 +46,6 @@ import Testing
         #expect(view.rimTop.mask === topMaskBefore)
         let repWide = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: repWide)
-        #expect(view.cachedTitleDraw?.key.loading == false)
+        #expect(view.renderCache.cachedTitleDraw?.key.loading == false)
     }
 }

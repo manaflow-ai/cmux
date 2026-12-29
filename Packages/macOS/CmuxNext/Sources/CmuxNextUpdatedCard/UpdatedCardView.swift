@@ -19,12 +19,7 @@ final class UpdatedCardView: NSView {
     var place = SidebarCardPlace(anchor: .bottom, above: 0, below: 0)
     private var press: (start: NSPoint, dragging: Bool)?
     let rimTop = CALayer(), rimBottom = CALayer()
-    private let rimTopMask = CAShapeLayer(), rimBottomMask = CAShapeLayer()
-    private var cachedRimMaskKey: UpdatedCardRenderCache.RimMaskKey?
-    private let noteStorage = NSTextStorage()
-    private let noteManager = NSLayoutManager()
-    private let noteContainer = NSTextContainer(size: NSSize(width: 1, height: .greatestFiniteMagnitude))
-    private(set) var cachedTitleDraw: (key: UpdatedCardRenderCache.DrawKey, title: NSAttributedString)?
+    let renderCache = UpdatedCardRenderCache()
 
     var text: UpdatedCardText? {
         didSet { if text != oldValue { changed() } }
@@ -45,17 +40,7 @@ final class UpdatedCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.cornerCurve = .continuous
-        noteContainer.lineFragmentPadding = 0
-        noteManager.addTextContainer(noteContainer)
-        noteStorage.addLayoutManager(noteManager)
-        for (rim, mask) in [(rimTop, rimTopMask), (rimBottom, rimBottomMask)] {
-            rim.cornerCurve = .continuous
-            rim.actions = UpdatedCardRenderCache.noActions
-            mask.fillRule = .evenOdd
-            mask.actions = UpdatedCardRenderCache.noActions
-            rim.mask = mask
-            layer?.addSublayer(rim)
-        }
+        renderCache.attachRimMasks(top: rimTop, bottom: rimBottom, to: layer)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -77,7 +62,7 @@ final class UpdatedCardView: NSView {
 
     private func changed() {
         measured = nil
-        cachedTitleDraw = nil
+        renderCache.invalidateDraw()
         setAccessibilityLabel(text.map { "\($0.headline). \(($0.area.map { "\($0) " } ?? "") + $0.line)" })
         setAccessibilityHelp(text?.copyVersion)
         needsLayout = true
@@ -245,13 +230,8 @@ final class UpdatedCardView: NSView {
         let rimFrame = bounds.insetBy(dx: hair, dy: hair)
         let rimRadius = max(0, radius - hair)
         let rimBounds = NSRect(origin: .zero, size: rimFrame.size)
-        let maskKey = UpdatedCardRenderCache.RimMaskKey(bounds: rimBounds, radius: rimRadius, hair: hair)
-        let needsMasks = (material.rimTop != nil || material.rimBottom != nil) && cachedRimMaskKey != maskKey
-        if needsMasks {
-            cachedRimMaskKey = maskKey
-            UpdatedCardRenderCache.updateRimMask(rimTopMask, bounds: rimBounds, radius: rimRadius, hair: hair, top: true)
-            UpdatedCardRenderCache.updateRimMask(rimBottomMask, bounds: rimBounds, radius: rimRadius, hair: hair, top: false)
-        }
+        renderCache.updateRimMasksIfNeeded(bounds: rimBounds, radius: rimRadius, hair: hair,
+                                           visible: material.rimTop != nil || material.rimBottom != nil)
         for (rim, color) in [(rimTop, material.rimTop), (rimBottom, material.rimBottom)] {
             rim.isHidden = color == nil
             if rim.frame != rimFrame { rim.frame = rimFrame }
@@ -263,14 +243,14 @@ final class UpdatedCardView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        cachedRimMaskKey = nil
+        renderCache.invalidateRimMasks()
         needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         measured = nil
-        cachedTitleDraw = nil
+        renderCache.invalidateDraw()
         needsLayout = true
         needsDisplay = true
     }
@@ -282,20 +262,10 @@ final class UpdatedCardView: NSView {
             text: text, copied: copied, loading: loading,
             titleSize: fonts.title.pointSize, noteSize: fonts.note.pointSize, noteWidth: l.noteWidth
         )
-        let title: NSAttributedString
-        let reuseNote: Bool
-        if let cacheKey, let cachedTitleDraw, cachedTitleDraw.key == cacheKey {
-            title = cachedTitleDraw.title
-            reuseNote = true
-        } else {
-            title = titleString(text)
-            reuseNote = false
-            if let cacheKey {
-                cachedTitleDraw = (cacheKey, title)
-                noteContainer.size = NSSize(width: max(l.noteWidth, 1), height: .greatestFiniteMagnitude)
-                noteStorage.setAttributedString(loading ? NSAttributedString() : noteString(text))
-            }
-        }
+        let (title, usesReusableNote) = renderCache.resolveTitleAndNote(
+            key: cacheKey, loading: loading, noteWidth: l.noteWidth,
+            makeTitle: { titleString(text) }, makeNote: { noteString(text) }
+        )
         // The title: one line, clipped short of the x.
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: l.titleOrigin.x, y: 0, width: l.titleWidth, height: bounds.height).clip()
@@ -313,8 +283,11 @@ final class UpdatedCardView: NSView {
             }
             return
         }
-        if reuseNote || cacheKey != nil {
-            noteManager.drawGlyphs(forGlyphRange: noteManager.glyphRange(for: noteContainer), at: l.noteOrigin)
+        if usesReusableNote {
+            renderCache.noteManager.drawGlyphs(
+                forGlyphRange: renderCache.noteManager.glyphRange(for: renderCache.noteContainer),
+                at: l.noteOrigin
+            )
         } else {
             let (storage, manager, container) = Self.textKit(noteString(text), width: l.noteWidth)
             withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: l.noteOrigin) }
