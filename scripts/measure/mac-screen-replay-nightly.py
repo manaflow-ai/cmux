@@ -41,32 +41,6 @@ FFMPEG = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
 # The movie with no ffmpeg: the same size, rate, codec and bitrate, drawn and encoded by AVFoundation.
 SWIFT_MOVIE = ROOT / "scripts/measure/screen-share-test-movie.swift"
 SWIFT_TEST_MOVIE = "cgpattern-1920x1080-60fps-h264-10s.mp4"
-# Keep Sparkle and cmux NEXT's own updater off for this private launch:
-# - CMUX_DISABLE_AUTO_UPDATE=1 acts as a forced DisableAutoUpdate policy (ManagedUpdatePolicy.environmentKey),
-#   so Sparkle never starts, downloads, or quits/restarts the app mid-replay even when measuring an older build=N.
-# - -SUEnableAutomaticChecks NO / -SUAutomaticallyUpdate NO apply in NSUserDefaults's argument domain for this
-#   process alone (never writing host defaults) as defense-in-depth for older builds.
-SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
-
-
-def launch_values(socket: str, state: Path, config: Path) -> dict[str, str]:
-    """Environment overrides passed via `open --env` for the private NIGHTLY instance."""
-    return {
-        "CMUX_NEXT_SOCKET_PATH": socket,
-        "CMUX_NEXT_STATE_ROOT": str(state),
-        "CMUX_NEXT_CONFIG_FILE": str(config),
-        "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-        "CMUX_NEXT_NO_ACTIVATE": "1",
-        "CMUX_DISABLE_AUTO_UPDATE": "1",
-    }
-
-
-def launch_command(app: Path, values: dict[str, str]) -> list[str]:
-    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
-    command = ["/usr/bin/open", "-W", "-g", "-n"]
-    for key, value in values.items():
-        command += ["--env", f"{key}={value}"]
-    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
 
 
 def module(name: str, path: Path):
@@ -216,6 +190,26 @@ def window_frames(stdout: str) -> list:
     rows = rows.get("screens", rows.get("tabs", [])) if isinstance(rows, dict) else rows
     return [{"tab": r.get("tab"), "window_frame_points": r.get("window_frame_points")}
             for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+# Defense-in-depth alongside CMUX_DISABLE_AUTO_UPDATE=1 for older NIGHTLY builds passed via build=N:
+# NSUserDefaults argument domain turns Sparkle checks off for this launch alone without writing host defaults.
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
+
+
+def launch_values(socket: str, state: Path, config: Path) -> dict[str, str]:
+    """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-replay."""
+    return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
+            "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+            "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
 
 
 def result_line(report: dict, selected: dict, movie: str) -> str:

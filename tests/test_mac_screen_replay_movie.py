@@ -120,8 +120,18 @@ class TabReadTest(unittest.TestCase):
         self.assertNotIn("x", got[0])
 
 
+class LaunchEnvTest(unittest.TestCase):
+    """A private NIGHTLY replay must disable Sparkle auto-update so the updater never quits the app mid-replay."""
+
+    def test_launch_values_disable_auto_update(self) -> None:
+        values = replay.launch_values("/tmp/c.sock", Path("/tmp/state"), Path("/tmp/cmux-next.json"))
+        self.assertEqual(values["CMUX_DISABLE_AUTO_UPDATE"], "1")
+        self.assertEqual(values["CMUX_NEXT_ALLOW_SECOND_INSTANCE"], "1")
+        self.assertEqual(values["CMUX_NEXT_NO_ACTIVATE"], "1")
+
+
 class SparkleSuppressionTest(unittest.TestCase):
-    """Private NIGHTLY launches must disable Sparkle and cmux NEXT auto-update so the app is never replaced mid-run."""
+    """Private NIGHTLY launches must disable Sparkle via both CMUX_DISABLE_AUTO_UPDATE and NSUserDefaults args."""
 
     @staticmethod
     def _load(name: str, rel: str):
@@ -158,8 +168,8 @@ class SparkleSuppressionTest(unittest.TestCase):
     def test_crash_notice_nightly_suppresses_sparkle(self) -> None:
         mod = self._load("crash_notice_nightly", "scripts/measure/crash-notice-nightly.py")
         work = Path("/tmp/w")
-        values = mod.launch_values("/tmp/w/control.sock", work)
-        cmd = mod.launch_command(work / "cmux NIGHTLY.app", values)
+        values = mod.Launch.launch_values("/tmp/w/control.sock", work)
+        cmd = mod.Launch.launch_command(work / "cmux NIGHTLY.app", values)
         self._assert_suppressed(values, cmd)
 
 

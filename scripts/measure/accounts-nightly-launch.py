@@ -81,11 +81,8 @@ def probe_command(app, pid, socket, evidence, cu_host=None, phase=None):
                 ["--cu-host", cu_host] if cu_host else []) + (["--phase", phase] if phase else [])
 
 
-SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
-
-
-def launch_values(socket, state, config, credentials=None):
-    """Environment overrides passed via `open --env` for the private NIGHTLY instance."""
+def launch_values(socket: str, state: Path, config: Path, credentials: Path | None = None) -> dict[str, str]:
+    """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-probe."""
     values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
               "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
               "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1",
@@ -93,6 +90,9 @@ def launch_values(socket, state, config, credentials=None):
     if credentials is not None:
         values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
     return values
+
+
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
 
 
 def launch_command(app, values):
