@@ -34,6 +34,17 @@ test("a Monaco edit records the insertion even when its input area contains the 
   expect(steps).toEqual([{ type: "fix" }]);
 });
 
+test.each(["Home", "End", "PageUp", "PageDown", "F3"])("Monaco keeps %s between insertions", (key) => {
+  for (const shiftKey of [false, true]) {
+    const steps = record((win, editor) => {
+      editor.dispatchEvent(new win.InputEvent("input", { inputType: "insertText", data: "a" }));
+      editor.dispatchEvent(new win.KeyboardEvent("keydown", { key, shiftKey }));
+      editor.dispatchEvent(new win.InputEvent("input", { inputType: "insertText", data: "b" }));
+    });
+    expect(steps).toEqual([{ type: "a" }, { press: shiftKey ? `Shift+${key}` : key }, { type: "b" }]);
+  }
+});
+
 test("Monaco keeps key order and commits composed text once", () => {
   const steps = record((win, editor) => {
     editor.value = "surrounding text";

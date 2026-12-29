@@ -118,6 +118,8 @@
   // Monaco mirrors surrounding code into its textarea. Filling that value on replay would
   // overwrite the candidate's code. A type step without `into` uses the focused editor's keyboard.
   const editorInput = (el) => el instanceof HTMLTextAreaElement && el.matches(".monaco-editor textarea.inputarea");
+  // Moving the caret or selecting a Find match changes where the next insertion goes.
+  const editorKeys = new Set(["Delete", "Home", "End", "PageUp", "PageDown", "F3"]);
   const queueTyping = (el, step) => {
     if (typing && typing.el !== el) flushTyping();
     if (typing && !step.into) typing.step.type += step.type;
@@ -185,7 +187,7 @@
       const chord = event.metaKey || event.ctrlKey || event.altKey;
       const editor = editorInput(event.target);
       if (editor && event.isComposing) return;
-      if (!named.includes(event.key) && !chord && !(editor && event.key === "Delete")) return;
+      if (!named.includes(event.key) && !chord && !(editor && editorKeys.has(event.key))) return;
       flushTyping();
       const mods = [
         event.metaKey && "Meta",
