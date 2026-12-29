@@ -153,9 +153,18 @@ case "$verb" in
     fi
     # From cmux-tui, so rustup takes its rust-toolchain.toml: rustup reads the cwd, not the manifest's
     # folder, and a fleet worker's shared RUSTUP_HOME keeps no default toolchain on purpose
-    # (scripts/build-cmux-cua.sh says why).
-    (cd "$EVAL_ROOT/cmux-tui" && cargo build --release --manifest-path "$crate/Cargo.toml" --bin cmux-rd)
-    cp "$crate/target/release/cmux-rd" "$rd"
+    # (scripts/build-cmux-cua.sh says why). Reuse a shared CARGO_TARGET_DIR when CI_SHARED_CACHE_DIR is
+    # set so cold checkouts and tools-only=1 runs avoid ~2 min full Cargo rebuilds of cmux-rd.
+    target_dir="${CARGO_TARGET_DIR:-}"
+    if [[ -z "$target_dir" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+      shared_target="$CI_SHARED_CACHE_DIR/screen-stream-eval/cmux-rd-target"
+      if mkdir -p "$shared_target" 2>/dev/null && [[ -w "$shared_target" ]]; then
+        target_dir="$shared_target"
+      fi
+    fi
+    target_dir="${target_dir:-$crate/target}"
+    (cd "$EVAL_ROOT/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build --release --manifest-path "$crate/Cargo.toml" --bin cmux-rd)
+    cp "$target_dir/release/cmux-rd" "$rd"
     ;;
   host-start) host_start ;;
   host-stop)
