@@ -18,6 +18,7 @@ import {
 } from "react";
 import { Button } from "../../../ui/Button";
 import { watchPress } from "../../../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Input } from "../../../ui/Input";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { nativeMenu, pickedId } from "../../../ui/nativeMenu";
@@ -160,6 +161,14 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   // A grip's press, followed to its end wherever the page hears it (pressRelease.ts).
   const stopPress = useRef<() => void>(undefined);
   useEffect(() => () => stopPress.current?.(), []);
+  const hasPicker = picker !== null;
+  useEffect(() => {
+    if (!hasPicker) return;
+    const doc = list.current?.ownerDocument ?? document;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) setPicker(null);
+    }, doc);
+  }, [hasPicker]);
 
   // The chosen menu is the route's focus: Customize Menu… opens `?focus=<menu>`, and picking a menu
   // here replaces it, so a later Customize Menu… always changes the route and selects its menu.
@@ -240,6 +249,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   };
   /** Move to…: the app's own menu at the button, else the page's list. */
   const openMoveTo = (path: Path, button: HTMLElement) => {
+    if (isPageHidden(button.ownerDocument)) return;
     const choices = moveChoices(path);
     const host = nativeMenu();
     if (!host) return setPicker({ path });
@@ -253,7 +263,9 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
       point: { x: rect.left, y: rect.bottom },
     })
       .then((reply) => choices.find((choice) => choice.id === pickedId(reply))?.run())
-      .catch(() => setPicker({ path }));
+      .catch(() => {
+        if (!isPageHidden(button.ownerDocument)) setPicker({ path });
+      });
   };
 
   // MARK: Dragging
@@ -267,8 +279,11 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   const follow = (current: Dragging, x: number, y: number): Dragging => {
     const dy = y - current.startY;
     const element = list.current;
-    if ((!current.active && Math.abs(dy) < DRAG_THRESHOLD) || !element) return current;
+    if ((!current.active && Math.abs(dy) < DRAG_THRESHOLD) || !element || isPageHidden(element.ownerDocument)) {
+      return current;
+    }
     const rows = current.active ? current.rows : rowBoxes(element);
+    if (rows.length === 0) return current;
     const { first, last } = current.active ? current : block(rows, current.path);
     // jsdom has no layout: a row is 24 px there, as the page draws it.
     const measured = (rows[last]?.bottom ?? 0) - (rows[first]?.top ?? 0);
@@ -294,7 +309,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   };
   const grip = (path: Path, depth: number) => ({
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
       // Its pointerup drops the row; any other end (cancelled, the window's blur, a release the page
@@ -325,6 +340,7 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
       });
     },
     onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      if (isPageHidden(event.currentTarget.ownerDocument)) return;
       const current = drag.current;
       if (!current || !samePath(current.path, path)) return;
       const next = follow(current, event.clientX, event.clientY);
