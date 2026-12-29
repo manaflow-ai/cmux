@@ -5,6 +5,8 @@
 # name, and its line off that list.
 [step.cmux-tui-green-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo test --locked + crate_results.py over workspace crates; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 alone = true
 pr_scope = false
