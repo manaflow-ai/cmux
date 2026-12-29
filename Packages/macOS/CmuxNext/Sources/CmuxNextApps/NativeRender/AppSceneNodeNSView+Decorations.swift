@@ -60,11 +60,14 @@ extension AppSceneNodeNSView {
             isDecorationHovered = false
         }
         guard let layer else { return }
-        layer.cornerCurve = .continuous
-        layer.cornerRadius = cornerRadius
+        if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+        let radius = cornerRadius
+        if layer.cornerRadius != radius { layer.cornerRadius = radius }
         // A glow is a shadow outside the bounds: a node that glows rounds without clipping.
-        layer.masksToBounds = clipsContent || (cornerRadius > 0 && node.glow == nil)
-        layer.borderWidth = node.props["borderColor"]?.stringValue == nil ? 0 : CGFloat(node.number("borderWidth") ?? 1)
+        let masks = clipsContent || (radius > 0 && node.glow == nil)
+        if layer.masksToBounds != masks { layer.masksToBounds = masks }
+        let nextBorderWidth = node.props["borderColor"]?.stringValue == nil ? 0 : CGFloat(node.number("borderWidth") ?? 1)
+        if layer.borderWidth != nextBorderWidth { layer.borderWidth = nextBorderWidth }
         configureGlass()
         // Painted now too, so a node reads right before its first draw.
         performWithTheme { paintDecorations() }
@@ -77,16 +80,16 @@ extension AppSceneNodeNSView {
         let hover = isDecorationHovered ? node.props["hoverBackground"]?.sceneColor : nil
         // Glass replaces the fill, a gradient one too (the glass view sits over the layer's own fill).
         if glassLevel != nil {
-            decorationGradient?.isHidden = true
-            layer.backgroundColor = nil
+            if decorationGradient?.isHidden == false { decorationGradient?.isHidden = true }
+            if layer.backgroundColor != nil { layer.backgroundColor = nil }
         } else if hover == nil, let gradient = AppSceneGradient(node.props["background"]) {
             let fill = backgroundGradientLayer(in: layer)
-            fill.isHidden = false
-            fill.frame = layer.bounds
+            if fill.isHidden { fill.isHidden = false }
+            if fill.frame != layer.bounds { fill.frame = layer.bounds }
             gradient.apply(to: fill, size: layer.bounds.size, yDown: fill.contentsAreFlipped())
-            layer.backgroundColor = nil
+            if layer.backgroundColor != nil { layer.backgroundColor = nil }
         } else {
-            decorationGradient?.isHidden = true
+            if decorationGradient?.isHidden == false { decorationGradient?.isHidden = true }
             animateColor(layer, \.backgroundColor, "backgroundColor", (hover ?? node.props["background"]?.sceneColor)?.cgColor)
         }
         animateColor(layer, \.borderColor, "borderColor", node.props["borderColor"]?.sceneColor?.cgColor)
@@ -158,6 +161,13 @@ extension AppSceneNodeNSView {
         // A gradient `background`'s points follow the box's shape: repaint it at the new size.
         if let decorationGradient, !decorationGradient.isHidden, decorationGradient.frame != layer.bounds { needsDisplay = true }
         let parts = SceneTransformParts(scale: node.scaleFactor, degrees: node.rotationDegrees, offset: node.offset.turned(by: node.rotationDegrees))
+        if parts.scale == 1, parts.degrees == 0, parts.offset == .zero,
+           appliedTransform == parts,
+           CATransform3DIsIdentity(layer.transform) {
+            layoutGradientBackground()
+            layoutGlowPath()
+            return
+        }
         let space = SceneTransformSpace(layer: layer)
         let target = space.transform(scale: parts.scale, degrees: parts.degrees, offset: parts.offset)
         if !CATransform3DEqualToTransform(layer.transform, target) {

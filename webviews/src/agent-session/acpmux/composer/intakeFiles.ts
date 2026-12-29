@@ -90,7 +90,7 @@ export async function intakeFiles(
   const links: ComposerAttachment[] = [];
   let error: IntakeError | undefined;
   const fail = (index: number, reason: IntakeError) => {
-    error ??= reason;
+    if (error === undefined) error = reason;
     events.failed?.(index, reason);
   };
   const link = (index: number, chip: ComposerAttachment) => {
@@ -110,14 +110,14 @@ export async function intakeFiles(
         }
         imagePaths.add(path.path);
       }
-      link(index, {
+      const chip: ComposerAttachment = {
         ...linkAttachment(path.path, path.folder),
-        ...(!path.folder && linkedImagePath({ path: path.path, mimeType: file.type })
-          ? { [localImagePreview]: previewForFile(file) }
-          : {}),
         mimeType: file.type || "application/octet-stream",
         size: file.size,
-      });
+      };
+      if (!path.folder && linkedImagePath({ path: path.path, mimeType: file.type }))
+        chip[localImagePreview] = previewForFile(file);
+      link(index, chip);
     } else missing.push(index);
   });
   // Clipboard tools may hand the browser two copies of a screenshot. Distinct native paths
@@ -148,7 +148,7 @@ export async function intakeFiles(
       images[index] = image;
       events.ready?.(index, image);
     }
-    return { result, image, ...(videoShape ? { videoShape } : {}) };
+    return videoShape ? { result, image, videoShape } : { result, image };
   });
   /// What each file becomes once its own preview is made (a link, or its failure): never awaited
   /// before the batch's upload starts.
@@ -226,14 +226,15 @@ export async function intakeFiles(
           image.originalPath = path;
           image.originalName = file.name;
           events.original?.(index, path, file.name);
-        } else if (path)
-          link(index, {
+        } else if (path) {
+          const chip: ComposerAttachment = {
             ...savedAttachment(path, file.name),
             mimeType: file.type || "application/octet-stream",
             size: file.size,
-            ...(videoShape ? { videoShape } : {}),
-          });
-        else if (!options.cancelled?.(index)) {
+          };
+          if (videoShape) chip.videoShape = videoShape;
+          link(index, chip);
+        } else if (!options.cancelled?.(index)) {
           const reason: IntakeError =
             sent && "error" in sent
               ? { text: sent.error, final: sent.final }
@@ -245,8 +246,10 @@ export async function intakeFiles(
     );
   }
   await Promise.all([...prepared, ...outcomes]);
-  const attachments = [...images, ...links].filter((chip): chip is ComposerAttachment => Boolean(chip));
-  return { attachments, ...(error ? { error } : {}) };
+  const attachments: ComposerAttachment[] = [];
+  for (let i = 0; i < images.length; i += 1) if (images[i]) attachments.push(images[i]!);
+  for (let i = 0; i < links.length; i += 1) if (links[i]) attachments.push(links[i]!);
+  return error ? { attachments, error } : { attachments };
 }
 
 /// The host's record of where the files of the person's last `kind` (a drop on the page or a paste)
@@ -262,7 +265,10 @@ export async function droppedPaths(
 ): Promise<KnownPaths | undefined> {
   try {
     const names = files.map((file) => file.name);
-    const reply = await call("chat.attach.dropped", { kind, names, ...(gestureAt === undefined ? {} : { gestureAt }) });
+    const reply = await call(
+      "chat.attach.dropped",
+      gestureAt === undefined ? { kind, names } : { kind, names, gestureAt },
+    );
     const items = linkItems(reply);
     if (items.length === 0) return undefined;
     const paths = alignPaths(files, items) as KnownPaths;

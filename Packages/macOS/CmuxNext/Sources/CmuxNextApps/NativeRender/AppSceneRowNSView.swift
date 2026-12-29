@@ -19,8 +19,16 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     let unreadDot = CALayer()
     private var pointerHover: PointerHover?
     private var isHovered = false
+    struct ContentPaintState: Equatable {
+        let primaryColor: CGColor
+        let secondaryColor: CGColor
+        let tintColor: CGColor
+        let tertiaryColor: CGColor
+    }
+
     private var isPressed = false
     private var fadesNextFill = false
+    private(set) var appliedContentPaintState: ContentPaintState?
     /// The detail line's height for the last caption font (one TextKit measure per font change).
     private var detailLine: (font: NSFont, height: CGFloat)?
     private var renderedIcon: (symbol: String, size: CGFloat)?
@@ -179,12 +187,25 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     /// The text, icon and badge colors from the theme in scope: on each configure (so a row reads
     /// right before its first draw) and on each draw (appearance and theme changes).
     private func paintContent() {
-        title.textColor = Palette.textPrimary
-        subtitle.textColor = Palette.textSecondary
-        let tint = node.props["tint"]?.sceneColor ?? (node.flag("selected") ? Palette.textPrimary : Palette.textSecondary)
-        icon.contentTintColor = tint
-        accessory.contentTintColor = Palette.textTertiary
-        unreadDot.backgroundColor = Palette.textPrimary.cgColor
+        let primary = Palette.textPrimary
+        let secondary = Palette.textSecondary
+        let tint = node.props["tint"]?.sceneColor ?? (node.flag("selected") ? primary : secondary)
+        let tertiary = Palette.textTertiary
+        let primaryCG = primary.cgColor
+        let nextState = ContentPaintState(
+            primaryColor: primaryCG,
+            secondaryColor: secondary.cgColor,
+            tintColor: tint.cgColor,
+            tertiaryColor: tertiary.cgColor
+        )
+        if appliedContentPaintState != nextState || unreadDot.backgroundColor != primaryCG {
+            title.textColor = primary
+            subtitle.textColor = secondary
+            icon.contentTintColor = tint
+            accessory.contentTintColor = tertiary
+            if unreadDot.backgroundColor != primaryCG { unreadDot.backgroundColor = primaryCG }
+            appliedContentPaintState = nextState
+        }
         badge.applyColors()
     }
 
@@ -197,6 +218,7 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     }
 
     override func pressChanged(_ pressed: Bool) {
+        guard pressed != isPressed else { return }
         isPressed = pressed
         fadesNextFill = true
         needsDisplay = true
