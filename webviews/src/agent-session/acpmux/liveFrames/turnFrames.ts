@@ -74,11 +74,14 @@ export function readFrames(reply: unknown): TurnFrame[] {
 }
 
 /// The newest frame of a latest-since-seq reply and the seq to ask from next (the reply's own,
-/// else the one asked from).
+/// else the one asked from). An unreadable picture leaves the cursor unchanged so the next poll
+/// can retry the same frame.
 export function readLatest(reply: unknown, asked: number): { frame?: TurnFrame; seq: number } {
   const frames = readFrames(reply);
+  const frame = frames[frames.length - 1];
+  if (!frame) return { frame: undefined, seq: asked };
   const seq = reply && typeof reply === "object" ? num((reply as { seq?: unknown }).seq, asked) : asked;
-  return { frame: frames[frames.length - 1], seq };
+  return { frame, seq };
 }
 
 export const turnFramesParams = (sessionId: string, turnId: string) => ({ sessionId, turnId });
