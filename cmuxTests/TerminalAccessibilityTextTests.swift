@@ -261,15 +261,17 @@ struct TerminalAccessibilityTextTests {
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
     }
 
-    @Test("Repeated reads cannot extend the original write's lifetime")
+    @Test("A new screen observation cannot renew an earlier verification")
     func staleReadCannotSuppressLaterInput() throws {
         let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
         text.insert("words", on: surface, for: NSView(), now: testNow, send: { $0?.accept("words") })
-        _ = text.value(now: testNow + 0.1) { screen }
-        _ = text.value(now: testNow + 0.2) { screen }
-        let later = testNow + TerminalAccessibilityText.snapshotLifetime
-        #expect(text.takePasteRetry(for: key, now: later) == nil)
+        _ = text.value(now: testNow) { screen }
+        _ = text.value(now: testNow) { screen }
+        #expect(text.screenDidChange { screen + "words" })
+        // The command finished and the prompt looks the same again.
+        _ = text.value(now: testNow) { screen }
+        #expect(text.takePasteRetry(for: key, now: testNow) == nil)
     }
 
     @Test("A later client's first read cannot turn an old write into a paste retry")
@@ -277,9 +279,9 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
         text.insert("yes", on: surface, for: NSView(), now: testNow, send: { $0?.accept("yes") })
-        let later = testNow + TerminalAccessibilityText.snapshotLifetime
-        _ = text.value(now: later) { screen }
-        #expect(text.takePasteRetry(for: key, now: later) == nil)
+        #expect(text.screenDidChange { screen + "yes" })
+        _ = text.value(now: testNow) { screen }
+        #expect(text.takePasteRetry(for: key, now: testNow) == nil)
     }
 
     @Test("A shortcut handling a key does not confirm that the terminal received the text")
