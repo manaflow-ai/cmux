@@ -2652,6 +2652,9 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
     outputs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
