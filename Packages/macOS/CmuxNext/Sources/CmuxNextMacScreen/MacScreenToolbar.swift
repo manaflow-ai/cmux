@@ -5,10 +5,7 @@ import CmuxNextDevices
 import CmuxScreenKit
 import Observation
 
-/// The Mac's name, who started the view when an agent did, measured latency and
-/// session controls. Wide panes use one row, medium panes separate status and
-/// controls, and narrow panes put secondary commands in More. Observation
-/// updates the existing views.
+/// Mac name, latency, and session controls; collapses secondary commands into More at narrow widths.
 @MainActor
 final class MacScreenToolbarView: MacScreenThemedView {
     private let model: MacScreenPaneModel
@@ -38,8 +35,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
     private let line = MacScreenFill(\.separator)
     /// Slots shown now (the stats and hint slots exist while their condition holds, whether or not they fit).
     private var statsSlot = false
-    /// The bar's stats line in full and without codec and size (``statsLine(_:)``): the layout shows the full one only
-    /// beside the whole name, so the name and the rate never truncate for the codec. Nil: the stats slot shows one text.
+    /// Full and short stats lines (``statsLine(_:)``); nil when one text fits.
     private var statsLines: (full: String, short: String, room: CGFloat)?
     private var hintSlot = false
     private var starterSlot = false
@@ -47,7 +43,16 @@ final class MacScreenToolbarView: MacScreenThemedView {
     private var accessIsViewOnly: Bool?
     private var reportedHeight: CGFloat?
     private var isFullScreen: Bool?
-    var cachedTextWidths: [MacScreenTextWidthKey: CGFloat] = [:]
+    struct TextWidthKey: Hashable { let text: String; let font: NSFont }
+    var cachedTextWidths: [TextWidthKey: CGFloat] = [:]
+    func cachedRawTextWidth(_ text: String, font: NSFont) -> CGFloat {
+        let key = TextWidthKey(text: text, font: font)
+        if let cached = cachedTextWidths[key] { return cached }
+        let width = NSAttributedString(string: text, attributes: [.font: font]).size().width
+        if cachedTextWidths.count >= 128 { cachedTextWidths.removeAll(keepingCapacity: true) }
+        cachedTextWidths[key] = width
+        return width
+    }
     private var paintedLook: MacScreenViewerLook?
     /// The look's material behind the controls (``MacScreenViewerStyle/makeToolbarSurface``) and the look it was made for.
     private var surface: NSView?
@@ -633,8 +638,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
             }
     }
 
-    /// Reserve each menu's longest localized choice so choosing access or quality never moves
-    /// the responsive breakpoint. Icon allowances are fixed even when the access glyph changes.
+    /// Reserve each menu's longest localized choice so breakpoints stay stable.
     private func controlWidth(_ control: NSView) -> CGFloat {
         let titles: [String]
         if control === access {
@@ -653,9 +657,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
         return ceil(textWidth + Metrics.space6 + Metrics.space2)
     }
 
-    /// The pill's width: its padding, the status dot, the icon, the name (at most a few words wide), room for a
-    /// latency, the keyboard hint while this Mac's keys go to the screen, and its controls. The latency's room is
-    /// fixed so the pill does not move as the number changes.
+    /// Pill width with fixed latency room so the pill does not shift as numbers change.
     private var pillWidth: CGFloat {
         let gap = Metrics.space2
         let nameRoom = min(Self.textWidth(name), ceil(MacScreenType.body.pointSize * 16))
@@ -672,9 +674,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
             + hintRoom + controlsRoom)
     }
 
-    /// A floating bar's width (look A): room for the whole name, the full stats line, the keyboard hint and the
-    /// controls side by side, so the name and stats never truncate beside empty space. The pane caps it at its own
-    /// width; below the full width the layout drops the codec and size first. A pill keeps ``expandedWidth``.
+    /// Floating bar width with room for name, stats, hint, and controls; pills keep ``expandedWidth``.
     var floatingWidth: CGFloat {
         guard !isPill else { return expandedWidth }
         if bar.oneRow { return oneRowWidth }
