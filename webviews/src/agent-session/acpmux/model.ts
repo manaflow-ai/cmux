@@ -2183,6 +2183,8 @@ const noteGap = () => TRANSCRIPT_RUN_GAP * chromeScale;
 /// Prepared texts of notes for estimates; cleared past 256, as a row's are.
 const notePrepared = new Map<string, PreparedText | null>();
 const MODEL_WS_RUN_RE = /\s+/g;
+const MODEL_WS_CHAR_RE = /\s/;
+const LEADING_WORD_RE = /^\s*\S*/;
 const CODESPAN_NON_WS_RE = /\S/g;
 const CODESPAN_SPACE_RE = / /g;
 
@@ -3611,13 +3613,7 @@ export function codeCardHeight(text: string, info: string | undefined, width: nu
   let lang: string | undefined;
   if (info !== undefined) {
     const trimmedInfo = info.trim();
-    let ws = -1;
-    for (let i = 0; i < trimmedInfo.length; i += 1) {
-      if (trimmedInfo.charCodeAt(i) <= 32) {
-        ws = i;
-        break;
-      }
-    }
+    const ws = trimmedInfo.search(MODEL_WS_CHAR_RE);
     lang = ws >= 0 ? trimmedInfo.slice(0, ws) : trimmedInfo;
   }
   const { codeCharWidth, codeLineHeight, blockCodeSize } = metrics();
@@ -4145,10 +4141,7 @@ function flowRun(
   used.add(key);
   if (!prepared.has(key)) prepared.set(key, { text });
   const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
-  let wordLen = 0;
-  while (wordLen < text.length && text.charCodeAt(wordLen) <= 32) wordLen += 1;
-  while (wordLen < text.length && text.charCodeAt(wordLen) > 32) wordLen += 1;
-  const word = wordLen * charWidth;
+  const word = LEADING_WORD_RE.exec(text)![0].length * charWidth;
   const wraps = x > 0 && x + word > width;
   const total = (wraps ? 0 : x) + text.length * charWidth;
   const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);

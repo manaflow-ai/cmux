@@ -61,11 +61,15 @@ describe("Wave 162 120Hz perf regressions", () => {
       ]);
     });
 
-    test("codeCardHeight estimates height with zero split() arrays", () => {
+    test("codeCardHeight estimates height with zero split() arrays and preserves Unicode whitespace info split", () => {
       const h1 = codeCardHeight("const a = 1;\nconst b = 2;", 'ts title="demo"', 400);
       const h2 = codeCardHeight("const a = 1;\nconst b = 2;\nconst c = 3;", "ts", 400);
       expect(h1).toBeGreaterThan(0);
       expect(h2).toBeGreaterThan(h1);
+      // Full-width ideographic space (\u3000) still separates the language token from fence attributes.
+      const asciiInfo = codeCardHeight("a\nb", 'text title="tree"', 400);
+      const unicodeSpaceInfo = codeCardHeight("a\nb", 'text\u3000title="tree"', 400);
+      expect(unicodeSpaceInfo).toBe(asciiInfo);
     });
   });
 
