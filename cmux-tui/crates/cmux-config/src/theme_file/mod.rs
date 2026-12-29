@@ -32,12 +32,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::domains::Domains;
+use crate::keypath::overlaps_dotted;
 use crate::keypath::{dotted, key_path};
 use crate::migrations::Notice;
 use crate::refusal::Refusal;
 use crate::render::compact;
 use crate::schema::{Accepted, DomainKind, Row, Schema, Validation, accepts};
-use crate::value::with_value;
+use crate::value::set_value_in_place;
 
 /// The folder beside cmux-next.json that holds the theme files.
 pub const FOLDER_NAME: &str = "themes";
@@ -455,15 +456,15 @@ impl ThemeFile {
 
     /// `root` with every value set, except keys a managed layer sets (dotted).
     pub fn applied(&self, root: &Value, managed: &BTreeSet<String>) -> Value {
-        self.values.iter().fold(root.clone(), |root, (path, value)| {
+        let mut out = root.clone();
+        for (path, value) in &self.values {
             let id = dotted(path);
-            let is_managed = managed.iter().any(|key| {
-                *key == id
-                    || id.starts_with(&format!("{key}."))
-                    || key.starts_with(&format!("{id}."))
-            });
-            if is_managed { root } else { with_value(&root, value.clone(), path) }
-        })
+            let is_managed = managed.iter().any(|key| overlaps_dotted(key, &id));
+            if !is_managed {
+                set_value_in_place(&mut out, value.clone(), path);
+            }
+        }
+        out
     }
 
     /// The dotted keys the file sets.

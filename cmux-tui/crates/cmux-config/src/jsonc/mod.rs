@@ -8,6 +8,7 @@ mod edit;
 mod lex;
 mod tree;
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::Value;
@@ -45,41 +46,67 @@ impl fmt::Display for JsoncError {
 
 impl std::error::Error for JsoncError {}
 
+/// Strict JSON text for `source`, borrowing `source` without allocation when
+/// it contains no BOM, comments, or trailing commas.
+fn strip_cow(source: &str) -> Result<Cow<'_, str>, JsoncError> {
+    let bytes = source.as_bytes();
+    let start = lex::body_start(bytes);
+    let mut copied = start;
+    let mut output: Option<String> = None;
+    let mut index = start;
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'"' {
+            index = lex::string_end(bytes, index)?;
+        } else if lex::is_comment_start(bytes, index) {
+            let end = lex::comment_end(bytes, index)?;
+            let out = output.get_or_insert_with(|| String::with_capacity(bytes.len()));
+            if let Some(chunk) = source.get(copied..index) {
+                out.push_str(chunk);
+            }
+            if let Some(comment) = bytes.get(index..end) {
+                for &b in comment {
+                    if b == b'\n' {
+                        out.push('\n');
+                    }
+                }
+            }
+            copied = end;
+            index = end;
+        } else if byte == b',' {
+            let next = lex::skip_trivia(bytes, index.saturating_add(1))?;
+            if matches!(bytes.get(next), Some(b'}' | b']')) {
+                let out = output.get_or_insert_with(|| String::with_capacity(bytes.len()));
+                if let Some(chunk) = source.get(copied..index) {
+                    out.push_str(chunk);
+                }
+                copied = index.saturating_add(1);
+            }
+            index = index.saturating_add(1);
+        } else {
+            index = index.saturating_add(1);
+        }
+    }
+    if let Some(mut out) = output {
+        if let Some(tail) = source.get(copied..) {
+            out.push_str(tail);
+        }
+        Ok(Cow::Owned(out))
+    } else {
+        Ok(Cow::Borrowed(source.get(start..).unwrap_or_default()))
+    }
+}
+
 /// Strict JSON text for `source`: comments removed (their newlines kept, so
 /// error positions stay meaningful), trailing commas dropped, a leading BOM
 /// dropped. String contents are untouched.
 pub fn strip(source: &str) -> Result<String, JsoncError> {
-    let bytes = source.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut index = lex::body_start(bytes);
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if byte == b'"' {
-            let end = lex::string_end(bytes, index)?;
-            output.extend_from_slice(&bytes[index..end]);
-            index = end;
-        } else if lex::is_comment_start(bytes, index) {
-            let end = lex::comment_end(bytes, index)?;
-            output.extend(bytes[index..end].iter().filter(|b| **b == b'\n'));
-            index = end;
-        } else if byte == b',' {
-            let next = lex::skip_trivia(bytes, index + 1)?;
-            if !matches!(bytes.get(next), Some(b'}' | b']')) {
-                output.push(byte);
-            }
-            index += 1;
-        } else {
-            output.push(byte);
-            index += 1;
-        }
-    }
-    Ok(String::from_utf8_lossy(&output).into_owned())
+    strip_cow(source).map(Cow::into_owned)
 }
 
 /// Parses JSONC text. An empty or comment-only document is an empty object.
 /// Numbers come back in canonical form (`value::canonical`).
 pub fn parse(source: &str) -> Result<Value, JsoncError> {
-    let strict = strip(source)?;
+    let strict = strip_cow(source)?;
     if strict.trim().is_empty() {
         return Ok(Value::Object(serde_json::Map::new()));
     }

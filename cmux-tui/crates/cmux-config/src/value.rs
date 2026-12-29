@@ -7,14 +7,25 @@ use serde_json::{Map, Number, Value};
 /// it: an exact integer below 1e15 as an integer, anything else as a double.
 /// Every value that enters the crate passes through here, so `==` agrees
 /// with Swift's equality.
-pub fn canonical(value: Value) -> Value {
+pub fn canonical(mut value: Value) -> Value {
+    canonical_in_place(&mut value);
+    value
+}
+
+fn canonical_in_place(value: &mut Value) {
     match value {
-        Value::Number(number) => number_value(number.as_f64().unwrap_or(0.0)),
-        Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
-        Value::Object(members) => {
-            Value::Object(members.into_iter().map(|(key, item)| (key, canonical(item))).collect())
+        Value::Number(number) => *value = number_value(number.as_f64().unwrap_or(0.0)),
+        Value::Array(items) => {
+            for item in items {
+                canonical_in_place(item);
+            }
         }
-        other => other,
+        Value::Object(members) => {
+            for item in members.values_mut() {
+                canonical_in_place(item);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::String(_) => {}
     }
 }
 
@@ -49,16 +60,43 @@ pub fn nest(value: Value, path: &[String]) -> Value {
     })
 }
 
+/// Sets `value` at `path` inside `root` in place, creating objects along the
+/// way and replacing any non-object in the way (same semantics as [`with_value`]).
+pub fn set_value_in_place<S: AsRef<str>>(root: &mut Value, value: Value, path: &[S]) {
+    let Some((head, rest)) = path.split_first() else {
+        *root = value;
+        return;
+    };
+    if !root.is_object() {
+        *root = Value::Object(Map::new());
+    }
+    let Some(members) = root.as_object_mut() else {
+        return;
+    };
+    let key = head.as_ref();
+    if rest.is_empty() {
+        if let Some(slot) = members.get_mut(key) {
+            *slot = value;
+        } else {
+            members.insert(key.to_owned(), value);
+        }
+        return;
+    }
+    if let Some(child) = members.get_mut(key) {
+        set_value_in_place(child, value, rest);
+    } else {
+        let mut child = Value::Object(Map::new());
+        set_value_in_place(&mut child, value, rest);
+        members.insert(key.to_owned(), child);
+    }
+}
+
 /// A copy of `root` with `value` at `path`, creating objects along the way;
 /// a non-object in the way is replaced (Swift `JSONValue.setting`).
 pub fn with_value(root: &Value, value: Value, path: &[String]) -> Value {
-    let Some((head, rest)) = path.split_first() else {
-        return value;
-    };
-    let mut members = root.as_object().cloned().unwrap_or_default();
-    let child = members.get(head).cloned().unwrap_or_else(|| Value::Object(Map::new()));
-    members.insert(head.clone(), with_value(&child, value, rest));
-    Value::Object(members)
+    let mut out = root.clone();
+    set_value_in_place(&mut out, value, path);
+    out
 }
 
 /// Whether `value` is an object with no members.
@@ -69,6 +107,7 @@ pub(crate) fn is_empty_object(value: Option<&Value>) -> bool {
 
 /// Number of characters, as Swift's `String.count` (scalar count; the
 /// settings keys and names this measures are not composed graphemes).
+#[inline]
 pub(crate) fn char_count(text: &str) -> usize {
-    text.chars().count()
+    if text.is_ascii() { text.len() } else { text.chars().count() }
 }

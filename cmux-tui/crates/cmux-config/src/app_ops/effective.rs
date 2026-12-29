@@ -35,11 +35,11 @@ use serde_json::{Map, Value, json};
 use super::{OpError, string};
 use crate::domains::Domains;
 use crate::font_faces;
-use crate::keypath::key_path;
+use crate::keypath::{key_path, set_value_dotted, value_at_dotted};
 use crate::managed::is_setting_key;
 use crate::schema::Schema;
 use crate::sidebar_look::SidebarLook;
-use crate::value::{char_count, value_at, with_value};
+use crate::value::{char_count, set_value_in_place, value_at};
 
 /// The ops this area answers; `None` for an op of another area.
 pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
@@ -113,15 +113,14 @@ fn aliasing_root(root: Value, keys: &MergeKeys) -> Value {
         if value_at(&root, &replaced.row).is_none()
             && let Some(to) = crate::schema::replaced_value(&replaced.row, &root).cloned()
         {
-            root = with_value(&root, to, &replaced.row);
+            set_value_in_place(&mut root, to, &replaced.row);
         }
     }
     for (old, new) in &keys.legacy {
-        let new_path = key_path(new);
-        if value_at(&root, &new_path).is_none()
-            && let Some(value) = value_at(&root, &key_path(old)).cloned()
+        if value_at_dotted(&root, new).is_none()
+            && let Some(value) = value_at_dotted(&root, old).cloned()
         {
-            root = with_value(&root, value, &new_path);
+            set_value_dotted(&mut root, value, new);
         }
     }
     root
@@ -211,19 +210,18 @@ fn merge(request: &Value) -> Result<Value, OpError> {
     // Below the file: fill only absent keys; MDM recommended outranks team default.
     for layer in [&recommended, &team_defaults] {
         for (key, value) in sorted_setting_entries(layer, &keys) {
-            let path = key_path(key);
-            if value_at(&root, &path).is_none() {
-                root = with_value(&root, value.clone(), &path);
+            if value_at_dotted(&root, key).is_none() {
+                set_value_dotted(&mut root, value.clone(), key);
             }
         }
     }
     // Above the file: team enforced, then MDM forced overwrites.
     for (key, value) in sorted_setting_entries(&team_enforced, &keys) {
-        root = with_value(&root, value.clone(), &key_path(key));
+        set_value_dotted(&mut root, value.clone(), key);
         managed_keys.insert(key.clone(), Source::Team(team_name.clone()));
     }
     for (key, value) in sorted_setting_entries(&forced, &keys) {
-        root = with_value(&root, value.clone(), &key_path(key));
+        set_value_dotted(&mut root, value.clone(), key);
         managed_keys.insert(key.clone(), Source::Device);
     }
     for (key, team_value) in &team_enforced {
@@ -239,9 +237,8 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         }
     }
     for key in managed_keys.keys() {
-        let path = key_path(key);
-        if let Some(mine) = value_at(&file, &path)
-            && Some(mine) != value_at(&root, &path)
+        if let Some(mine) = value_at_dotted(&file, key)
+            && Some(mine) != value_at_dotted(&root, key)
         {
             diagnostics.push(json!({
                 "kind": "managedOverride",
@@ -272,11 +269,10 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         let mut all = chat_strings(file_roots);
         all.extend(managed_roots.iter().cloned());
         let all: Vec<Value> = unique(all).into_iter().map(Value::String).collect();
-        root = with_value(&root, Value::Array(all), &roots_path);
+        set_value_in_place(&mut root, Value::Array(all), &roots_path);
     }
     for key in &keys.booleans {
-        let path = key_path(key);
-        let in_file = value_at(&file, &path);
+        let in_file = value_at_dotted(&file, key);
         let user = in_file
             .and_then(Value::as_bool)
             .or_else(|| recommended.get(key).and_then(Value::as_bool))
@@ -285,7 +281,7 @@ fn merge(request: &Value) -> Result<Value, OpError> {
         let device_off = forced.get(key).and_then(Value::as_bool) == Some(false);
         let team_off = team_enforced.get(key).and_then(Value::as_bool) == Some(false);
         if !user || device_off || team_off || in_file.is_some() {
-            root = with_value(&root, Value::Bool(user && !device_off && !team_off), &path);
+            set_value_dotted(&mut root, Value::Bool(user && !device_off && !team_off), key);
         }
         if device_off {
             managed_keys.insert(key.clone(), Source::Device);

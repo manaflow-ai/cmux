@@ -12,22 +12,25 @@ pub(super) fn is_delimiter(byte: u8) -> bool {
     matches!(byte, b',' | b'}' | b']' | b'/' | b' ' | b'\t' | b'\n' | b'\r')
 }
 
+#[inline]
 fn starts_comment(bytes: &[u8], index: usize) -> bool {
-    bytes[index] == b'/' && index + 1 < bytes.len() && matches!(bytes[index + 1], b'/' | b'*')
+    bytes.get(index) == Some(&b'/')
+        && matches!(bytes.get(index.saturating_add(1)), Some(b'/' | b'*'))
 }
 
+#[inline]
 pub(super) fn is_comment_start(bytes: &[u8], index: usize) -> bool {
     starts_comment(bytes, index)
 }
 
 /// Offset just past the string literal that starts at `start`.
 pub(super) fn string_end(bytes: &[u8], start: usize) -> Result<usize, JsoncError> {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => index += 2,
-            b'"' => return Ok(index + 1),
-            _ => index += 1,
+    let mut index = start.saturating_add(1);
+    while let Some(&byte) = bytes.get(index) {
+        match byte {
+            b'\\' => index = index.saturating_add(2),
+            b'"' => return Ok(index.saturating_add(1)),
+            _ => index = index.saturating_add(1),
         }
     }
     Err(JsoncError::UnterminatedString)
@@ -36,19 +39,23 @@ pub(super) fn string_end(bytes: &[u8], start: usize) -> Result<usize, JsoncError
 /// Offset just past the comment that starts at `start` (a line comment ends
 /// before its newline).
 pub(super) fn comment_end(bytes: &[u8], start: usize) -> Result<usize, JsoncError> {
-    if bytes[start + 1] == b'/' {
-        let mut index = start + 2;
-        while index < bytes.len() && bytes[index] != b'\n' {
-            index += 1;
-        }
-        return Ok(index);
+    if bytes.get(start.saturating_add(1)) == Some(&b'/') {
+        let from = start.saturating_add(2);
+        return Ok(bytes
+            .get(from..)
+            .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
+            .map_or(bytes.len(), |rel| from.saturating_add(rel)));
     }
-    let mut index = start + 2;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'*' && bytes[index + 1] == b'/' {
-            return Ok(index + 2);
+    let mut index = start.saturating_add(2);
+    while let Some(rest) = bytes.get(index..) {
+        let Some(rel) = rest.iter().position(|&b| b == b'*') else {
+            break;
+        };
+        let at = index.saturating_add(rel);
+        if bytes.get(at.saturating_add(1)) == Some(&b'/') {
+            return Ok(at.saturating_add(2));
         }
-        index += 1;
+        index = at.saturating_add(1);
     }
     Err(JsoncError::UnterminatedComment)
 }
@@ -56,10 +63,9 @@ pub(super) fn comment_end(bytes: &[u8], start: usize) -> Result<usize, JsoncErro
 /// Offset of the first byte after whitespace and comments.
 pub(super) fn skip_trivia(bytes: &[u8], start: usize) -> Result<usize, JsoncError> {
     let mut index = start;
-    while index < bytes.len() {
-        let byte = bytes[index];
+    while let Some(&byte) = bytes.get(index) {
         if matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
-            index += 1;
+            index = index.saturating_add(1);
         } else if starts_comment(bytes, index) {
             index = comment_end(bytes, index)?;
         } else {
@@ -73,15 +79,15 @@ pub(super) fn skip_trivia(bytes: &[u8], start: usize) -> Result<usize, JsoncErro
 /// `start` itself when no comment follows.
 pub(super) fn same_line_trivia_end(bytes: &[u8], start: usize) -> usize {
     let mut index = start;
-    while index < bytes.len() {
-        let byte = bytes[index];
+    while let Some(&byte) = bytes.get(index) {
         if byte == b' ' || byte == b'\t' {
-            index += 1;
-        } else if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
-            while index < bytes.len() && bytes[index] != b'\n' {
-                index += 1;
-            }
-            return index;
+            index = index.saturating_add(1);
+        } else if byte == b'/' && bytes.get(index.saturating_add(1)) == Some(&b'/') {
+            let from = index.saturating_add(2);
+            return bytes
+                .get(from..)
+                .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
+                .map_or(bytes.len(), |rel| from.saturating_add(rel));
         } else {
             break;
         }
@@ -91,35 +97,42 @@ pub(super) fn same_line_trivia_end(bytes: &[u8], start: usize) -> usize {
 
 /// The spaces and tabs that start the line containing `offset`.
 pub(super) fn line_indent(bytes: &[u8], offset: usize) -> String {
-    let mut line_start = offset;
-    while line_start > 0 && bytes[line_start - 1] != b'\n' {
-        line_start -= 1;
-    }
+    let prefix = bytes.get(..offset).unwrap_or(bytes);
+    let line_start =
+        prefix.iter().rposition(|&b| b == b'\n').map_or(0, |pos| pos.saturating_add(1));
     let mut end = line_start;
-    while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
-        end += 1;
+    while let Some(&b) = bytes.get(end) {
+        if b == b' ' || b == b'\t' {
+            end = end.saturating_add(1);
+        } else {
+            break;
+        }
     }
-    String::from_utf8_lossy(&bytes[line_start..end]).into_owned()
+    String::from_utf8_lossy(bytes.get(line_start..end).unwrap_or_default()).into_owned()
 }
 
 /// The start of `offset`'s line when only blanks precede it there, else `offset`.
 pub(super) fn line_start_if_blank(bytes: &[u8], offset: usize) -> usize {
     let mut index = offset;
-    while index > 0 && (bytes[index - 1] == b' ' || bytes[index - 1] == b'\t') {
-        index -= 1;
+    while index > 0 && matches!(bytes.get(index.saturating_sub(1)), Some(b' ' | b'\t')) {
+        index = index.saturating_sub(1);
     }
-    if index == 0 || bytes[index - 1] == b'\n' { index } else { offset }
+    if index == 0 || bytes.get(index.saturating_sub(1)) == Some(&b'\n') { index } else { offset }
 }
 
 /// Just past the newline when only blanks follow `offset` on its line, the
 /// end of the text when nothing follows, else `offset`.
 pub(super) fn line_end_if_blank(bytes: &[u8], offset: usize) -> usize {
     let mut index = offset;
-    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t' | b'\r') {
-        index += 1;
+    while let Some(&b) = bytes.get(index) {
+        if matches!(b, b' ' | b'\t' | b'\r') {
+            index = index.saturating_add(1);
+        } else {
+            break;
+        }
     }
-    if index < bytes.len() && bytes[index] == b'\n' {
-        return index + 1;
+    if bytes.get(index) == Some(&b'\n') {
+        return index.saturating_add(1);
     }
     if index == bytes.len() { index } else { offset }
 }

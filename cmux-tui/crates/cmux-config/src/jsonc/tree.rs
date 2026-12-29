@@ -47,8 +47,11 @@ fn parse_value(bytes: &[u8], start: usize) -> Result<(Node, usize), JsoncError> 
         b'"' => Ok((Node::Scalar, string_end(bytes, start)?)),
         _ => {
             let mut end = start;
-            while end < bytes.len() && !is_delimiter(bytes[end]) {
-                end += 1;
+            while let Some(&b) = bytes.get(end) {
+                if is_delimiter(b) {
+                    break;
+                }
+                end = end.saturating_add(1);
             }
             if end == start {
                 return Err(JsoncError::Malformed { offset: start });
@@ -92,8 +95,7 @@ fn parse_object(bytes: &[u8], open: usize) -> Result<(Node, usize), JsoncError> 
             Some(_) => return Err(JsoncError::Malformed { offset: index }),
         }
         let key_end = string_end(bytes, index)?;
-        let key_text = String::from_utf8_lossy(&bytes[index..key_end]);
-        let key = serde_json::from_str::<String>(&key_text).unwrap_or_default();
+        let key = decode_json_key(bytes.get(index..key_end).unwrap_or_default());
         let mut cursor = skip_trivia(bytes, key_end)?;
         if bytes.get(cursor) != Some(&b':') {
             return Err(JsoncError::Malformed { offset: cursor });
@@ -120,4 +122,18 @@ fn parse_object(bytes: &[u8], open: usize) -> Result<(Node, usize), JsoncError> 
         }
         members.push(member);
     }
+}
+
+fn decode_json_key(literal: &[u8]) -> String {
+    if literal.len() >= 2
+        && literal.first() == Some(&b'"')
+        && literal.last() == Some(&b'"')
+        && let Some(inner) = literal.get(1..literal.len().saturating_sub(1))
+        && !inner.iter().any(|&b| b == b'\\' || b < 0x20)
+        && let Ok(text) = std::str::from_utf8(inner)
+    {
+        return text.to_owned();
+    }
+    let key_text = String::from_utf8_lossy(literal);
+    serde_json::from_str::<String>(&key_text).unwrap_or_default()
 }

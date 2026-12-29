@@ -241,8 +241,31 @@ fn normalized(value: &Value) -> Option<Value> {
 
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n";
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+fn push_xml_escaped(out: &mut String, text: &str) {
+    let mut start = 0usize;
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        let repl = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => continue,
+        };
+        if let Some(chunk) = text.get(start..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(repl);
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = text.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+#[inline]
+fn push_tabs(out: &mut String, depth: usize) {
+    for _ in 0..depth {
+        out.push('\t');
+    }
 }
 
 /// C's `%.17g`, which CoreFoundation prints reals with.
@@ -267,40 +290,64 @@ fn real_text(value: f64) -> String {
     }
 }
 
-fn write_plist(value: &Plist, depth: usize, out: &mut Vec<String>) {
-    let tabs = "\t".repeat(depth);
+fn write_plist(value: &Plist, depth: usize, out: &mut String) {
+    push_tabs(out, depth);
     match value {
-        Plist::Bool(b) => out.push(format!("{tabs}{}", if *b { "<true/>" } else { "<false/>" })),
-        Plist::Date(d) => out.push(format!("{tabs}<date>{d}</date>")),
-        Plist::Str(s) => out.push(format!("{tabs}<string>{}</string>", escape(s))),
-        Plist::Real(x) => out.push(format!("{tabs}<real>{}</real>", real_text(*x))),
-        Plist::Int(i) => out.push(format!("{tabs}<integer>{i}</integer>")),
-        Plist::Array(items) if items.is_empty() => out.push(format!("{tabs}<array/>")),
-        Plist::Array(items) => {
-            out.push(format!("{tabs}<array>"));
-            for item in items {
-                write_plist(item, depth + 1, out);
-            }
-            out.push(format!("{tabs}</array>"));
+        Plist::Bool(b) => {
+            out.push_str(if *b { "<true/>\n" } else { "<false/>\n" });
         }
-        Plist::Dict(members) if members.is_empty() => out.push(format!("{tabs}<dict/>")),
-        Plist::Dict(members) => {
-            out.push(format!("{tabs}<dict>"));
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-            for key in keys {
-                out.push(format!("{tabs}\t<key>{}</key>", escape(key)));
-                write_plist(&members[key], depth + 1, out);
+        Plist::Date(d) => {
+            out.push_str("<date>");
+            out.push_str(d);
+            out.push_str("</date>\n");
+        }
+        Plist::Str(s) => {
+            out.push_str("<string>");
+            push_xml_escaped(out, s);
+            out.push_str("</string>\n");
+        }
+        Plist::Real(x) => {
+            out.push_str("<real>");
+            out.push_str(&real_text(*x));
+            out.push_str("</real>\n");
+        }
+        Plist::Int(i) => {
+            let _ = write!(out, "<integer>{i}</integer>\n");
+        }
+        Plist::Array(items) if items.is_empty() => out.push_str("<array/>\n"),
+        Plist::Array(items) => {
+            out.push_str("<array>\n");
+            for item in items {
+                write_plist(item, depth.saturating_add(1), out);
             }
-            out.push(format!("{tabs}</dict>"));
+            push_tabs(out, depth);
+            out.push_str("</array>\n");
+        }
+        Plist::Dict(members) if members.is_empty() => out.push_str("<dict/>\n"),
+        Plist::Dict(members) => {
+            out.push_str("<dict>\n");
+            let mut entries: Vec<(&String, &Plist)> = members.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            let child_depth = depth.saturating_add(1);
+            for (key, val) in entries {
+                push_tabs(out, child_depth);
+                out.push_str("<key>");
+                push_xml_escaped(out, key);
+                out.push_str("</key>\n");
+                write_plist(val, child_depth, out);
+            }
+            push_tabs(out, depth);
+            out.push_str("</dict>\n");
         }
     }
 }
 
 fn plist_xml(value: &Plist) -> String {
-    let mut out = Vec::new();
+    let mut out = String::with_capacity(HEADER.len().saturating_add(256));
+    out.push_str(HEADER);
     write_plist(value, 0, &mut out);
-    format!("{HEADER}{}\n</plist>\n", out.join("\n"))
+    out.push_str("</plist>\n");
+    out
 }
 
 // Deterministic JSON (Swift `DeterministicJSON`) --------------------------

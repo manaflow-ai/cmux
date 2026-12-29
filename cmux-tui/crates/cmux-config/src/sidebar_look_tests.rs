@@ -1,6 +1,7 @@
 //! Sidebar looks: every shipped look is public settings on the shared grid,
 //! fills only unset keys, and the default draws cmux's own sidebar.
 
+use crate::value::with_value;
 use std::path::Path;
 
 use serde_json::{Value, json};

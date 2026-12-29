@@ -217,14 +217,17 @@ fn open_of(request: &Value) -> Result<u64, OpError> {
 
 /// Foundation's `CharacterSet.alphanumerics`: letters and digits stay, all else is escaped.
 fn percent_encode(text: &str) -> String {
-    let mut out = String::new();
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch.is_alphanumeric() {
             out.push(ch);
         } else {
             let mut buffer = [0u8; 4];
             for byte in ch.encode_utf8(&mut buffer).bytes() {
-                out.push_str(&format!("%{byte:02X}"));
+                out.push('%');
+                out.push(char::from(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+                out.push(char::from(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
             }
         }
     }
