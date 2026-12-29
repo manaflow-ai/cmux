@@ -24,6 +24,7 @@ public struct PairingQRCode {
         }
     }
 
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     private let context = LazyContext()
     var hasContext: Bool { context.isInitialized }
 
