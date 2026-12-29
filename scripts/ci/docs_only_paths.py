@@ -30,11 +30,13 @@ the tests a filtered workflow runs are checked by tests/test_ci_workflow_paths_c
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -484,7 +486,13 @@ def zero_job_report(runs: list[dict] | None, since: float | None, missing: list[
     return lines
 
 
+_HTTP_POOL = None
+_ORIG_DEADLINE_REQUEST = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
 def _api(path: str) -> object:
+    global _HTTP_POOL, _ORIG_DEADLINE_REQUEST
     request = urllib.request.Request(f"https://api.github.com{path}", headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
@@ -492,8 +500,16 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                _ORIG_DEADLINE_REQUEST = deadline_http.request
+                _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
     try:
-        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _status, body, _headers = _HTTP_POOL.request(request, 30, raise_errors=True)
+        else:
+            _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
     except urllib.error.HTTPError as error:
         from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
         raise RuntimeError(f"GET {path}: {describe(error)}") from error
@@ -525,29 +541,62 @@ def read_runs(repo: str, sha: str, own: str, since: float) -> list[dict]:
     event) or of this event (created since SINCE) that has not started a job (queued): a completed failure with zero
     jobs never started, a queued one with zero has not yet. An in_progress run has a job running and a green one ran, so neither is read:
     a push reads a few jobs lists, not one per run. A job read that fails leaves jobs None (unread), which never calls."""
+    def _runs_page(page: int) -> dict:
+        return _api(f"/repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100&page={page}")
+
+    first = _runs_page(1)
+    raw_runs = list(first["workflow_runs"])
+    if len(raw_runs) >= 100:
+        total_count = first.get("total_count")
+        if isinstance(total_count, int) and total_count > 100:
+            last_page = min(5, (total_count + 99) // 100)
+            rest_pages = list(range(2, last_page + 1))
+            if len(rest_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                    rest = list(pool.map(_runs_page, rest_pages))
+            else:
+                rest = [_runs_page(p) for p in rest_pages]
+            for batch in rest:
+                page_runs = batch["workflow_runs"]
+                raw_runs.extend(page_runs)
+                if len(page_runs) < 100:
+                    break
+        else:
+            for page in range(2, 6):
+                page_runs = _runs_page(page)["workflow_runs"]
+                raw_runs.extend(page_runs)
+                if len(page_runs) < 100:
+                    break
+
     found: list[dict] = []
-    for page in range(1, 6):
-        batch = _api(f"/repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=100&page={page}")
-        for run in batch["workflow_runs"]:
-            if str(run["id"]) == own:
-                continue
-            entry = {"id": run["id"], "path": str(run["path"]).split("@")[0], "created": _epoch(run["created_at"]),
-                     "status": run.get("status"), "conclusion": run.get("conclusion")}
-            this_event = entry["created"] >= since - SAME_EVENT_SLACK_SECONDS
-            if run.get("status") == "in_progress":
-                entry["jobs"] = 1  # a job is running
-            elif (this_event and run.get("status") != "completed") or (
-                    run.get("status") == "completed" and run.get("conclusion") in NEVER_STARTED):
-                # Any event's failed run is read: an earlier event's zero-job failure left unread would count as
-                # started and keep this event's zero-job run of the same workflow from being called (a reopen).
-                try:
-                    entry["jobs"] = int(_api(f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=1")["total_count"])
-                except Exception as error:  # noqa: BLE001 - unread: named, never called
-                    print(f"could not read run {run['id']}'s jobs ({error})", file=sys.stderr)
-                    entry["jobs"] = None
-            found.append(entry)
-        if len(batch["workflow_runs"]) < 100:
-            break
+    need_jobs: list[dict] = []
+    for run in raw_runs:
+        if str(run["id"]) == own:
+            continue
+        entry = {"id": run["id"], "path": str(run["path"]).split("@")[0], "created": _epoch(run["created_at"]),
+                 "status": run.get("status"), "conclusion": run.get("conclusion")}
+        this_event = entry["created"] >= since - SAME_EVENT_SLACK_SECONDS
+        if run.get("status") == "in_progress":
+            entry["jobs"] = 1  # a job is running
+        elif (this_event and run.get("status") != "completed") or (
+                run.get("status") == "completed" and run.get("conclusion") in NEVER_STARTED):
+            # Any event's failed run is read: an earlier event's zero-job failure left unread would count as
+            # started and keep this event's zero-job run of the same workflow from being called (a reopen).
+            need_jobs.append(entry)
+        found.append(entry)
+
+    def _read_job_count(entry: dict) -> None:
+        try:
+            entry["jobs"] = int(_api(f"/repos/{repo}/actions/runs/{entry['id']}/jobs?per_page=1")["total_count"])
+        except Exception as error:  # noqa: BLE001 - unread: named, never called
+            print(f"could not read run {entry['id']}'s jobs ({error})", file=sys.stderr)
+            entry["jobs"] = None
+
+    if len(need_jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(need_jobs))) as pool:
+            list(pool.map(_read_job_count, need_jobs))
+    elif need_jobs:
+        _read_job_count(need_jobs[0])
     return found
 
 
@@ -580,12 +629,37 @@ def fallback_main() -> int:
         if files is None and 0 < total <= FILES_API_LIMIT:
             names: list[str] = []
             renamed_from: list[str] = []  # judged too: a rename out of code is not docs-only
-            for page in range(1, FILES_API_LIMIT // 100 + 1):
-                batch = _api(f"/repos/{repo}/pulls/{pr['number']}/files?per_page=100&page={page}")
-                names += [str(item["filename"]) for item in batch]
-                renamed_from += [str(item["previous_filename"]) for item in batch if item.get("previous_filename")]
-                if len(batch) < 100:
-                    break
+
+            def _files_page(page: int) -> list[dict]:
+                return _api(f"/repos/{repo}/pulls/{pr['number']}/files?per_page=100&page={page}")
+
+            def _append_files(batch: list[dict]) -> None:
+                names.extend(str(item["filename"]) for item in batch)
+                renamed_from.extend(str(item["previous_filename"]) for item in batch if item.get("previous_filename"))
+
+            max_pages = FILES_API_LIMIT // 100
+            first_batch = _files_page(1)
+            _append_files(first_batch)
+            if len(first_batch) >= 100:
+                last_page = min(max_pages, (total + 99) // 100)
+                rest_pages = list(range(2, last_page + 1))
+                if len(rest_pages) > 1:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(rest_pages))) as pool:
+                        rest_batches = list(pool.map(_files_page, rest_pages))
+                else:
+                    rest_batches = [_files_page(p) for p in rest_pages]
+                full = True
+                for batch in rest_batches:
+                    _append_files(batch)
+                    if len(batch) < 100:
+                        full = False
+                        break
+                if full and last_page < max_pages:
+                    for page in range(last_page + 1, max_pages + 1):
+                        batch = _files_page(page)
+                        _append_files(batch)
+                        if len(batch) < 100:
+                            break
             if len(set(names)) >= total:
                 files = names + renamed_from
     except Exception as error:  # noqa: BLE001 - fail open

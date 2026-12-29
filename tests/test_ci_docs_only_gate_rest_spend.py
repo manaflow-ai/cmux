@@ -15,7 +15,9 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -78,6 +80,57 @@ class GateRestSpend(unittest.TestCase):
         self.assertGreaterEqual(reads.count("/repos/o/r/actions/runs"), 4, "the wait polled the head's runs")
         self.assertEqual(reads.count(f"/repos/o/r/actions/runs/{OWN}"), 1,
                          "created_at never changes: one read, not one per pass")
+
+    def test_read_runs_fetches_job_counts_concurrently(self):
+        barrier = threading.Barrier(3, timeout=5.0)
+        since = docs._epoch(CREATED)
+
+        def api(path: str) -> object:
+            if "/jobs" in path:
+                barrier.wait()
+                rid = int(path.split("/actions/runs/")[1].split("/")[0])
+                return {"total_count": 0 if rid == 2 else 1}
+            return {"workflow_runs": [
+                {"id": 1, "path": ".github/workflows/ci.yml", "created_at": CREATED, "status": "queued", "conclusion": None},
+                {"id": 2, "path": ".github/workflows/pr-checks.yml", "created_at": CREATED, "status": "completed", "conclusion": "failure"},
+                {"id": 3, "path": ".github/workflows/web-validation.yml", "created_at": CREATED, "status": "queued", "conclusion": None},
+            ]}
+
+        with mock.patch.object(docs, "_api", api):
+            runs = docs.read_runs("o/r", "a" * 40, OWN, since)
+        self.assertEqual({r["id"]: r["jobs"] for r in runs}, {1: 1, 2: 0, 3: 1})
+
+    def test_fallback_main_fetches_remaining_file_pages_concurrently(self):
+        barrier = threading.Barrier(2, timeout=5.0)
+        pages = {
+            1: [{"filename": f"docs/{i}.md"} for i in range(100)],
+            2: [{"filename": f"docs/{i}.md"} for i in range(100, 200)],
+            3: [{"filename": f"docs/{i}.md"} for i in range(200, 250)],
+        }
+
+        def api(path: str) -> object:
+            if "/pulls/" in path:
+                page = int(urllib.parse.parse_qs(urllib.parse.urlparse(path).query)["page"][0])
+                if page in (2, 3):
+                    barrier.wait()
+                return pages[page]
+            if path.endswith(f"/actions/runs/{OWN}"):
+                return {"created_at": CREATED}
+            return {"workflow_runs": []}
+
+        event = {"action": "synchronize", "pull_request": {
+            "number": 7, "changed_files": 250, "base": {"ref": "feat-cmux-next"}, "head": {"sha": "a" * 40}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            event_path = Path(tmp, "event.json")
+            out_path = Path(tmp, "out")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_PATH": str(event_path), "CALLS": json.dumps(CALLS), "REPOSITORY": "o/r",
+                   "GITHUB_RUN_ID": OWN, "GITHUB_OUTPUT": str(out_path)}
+            with mock.patch.dict(os.environ, env), mock.patch.object(docs, "_api", api), \
+                    mock.patch.object(docs, "merge_files", lambda *_a, **_k: None), \
+                    mock.patch.object(docs, "merge_commit_files", lambda _n: None):
+                docs.fallback_main()
+            self.assertEqual(out_path.read_text().strip(), "missing=[]")
 
 
 if __name__ == "__main__":
