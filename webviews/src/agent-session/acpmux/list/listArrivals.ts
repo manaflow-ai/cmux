@@ -87,9 +87,15 @@ export class ListArrivals {
     this.knownFor = rows;
   }
 
+  private frameKeySet(rows: readonly AcpmuxRow[]): Set<string> {
+    const out = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) out.add(rowFrameKey(rows[i]!));
+    return out;
+  }
+
   /// The first rows of a transcript, or of another chat in it: none is new, except an empty chat's first send.
   private start({ rows, opened, sends, coldOpen }: Arrival, mounting: boolean) {
-    this.known = new Set(rows.map(rowFrameKey));
+    this.known = this.frameKeySet(rows);
     // An empty chat draws no transcript: it mounts with the first prompt just sent (and its thinking
     // line), which enter on the send's clock like later prompts (conversation.css SEND-ENTRANCE). A
     // prompt drawn while its chat still starts (pending, `queued`) is this pane's send too, drawn
@@ -113,8 +119,19 @@ export class ListArrivals {
     while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
     this.rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first row seen before (a date divider moves to the
-    // page's first turn): those rows never take a live entrance.
-    const oldFirst = rows.findIndex((row) => known.has(rowFrameKey(row)));
+    // page's first turn): those rows never take a live entrance. When `from > 0` the prefix is
+    // unchanged, so checking `rows[0]` avoids scanning the whole transcript on every live update.
+    let oldFirst = -1;
+    if (from > 0 && known.has(rowFrameKey(rows[0]!))) {
+      oldFirst = 0;
+    } else {
+      for (let i = 0; i < rows.length; i += 1) {
+        if (known.has(rowFrameKey(rows[i]!))) {
+          oldFirst = i;
+          break;
+        }
+      }
+    }
     const arrived: AcpmuxRow[] = [];
     let olderLate: boolean | undefined;
     // During the reader's scroll history draws settled, so its first frame is whole.
@@ -152,7 +169,7 @@ export class ListArrivals {
       else if (!moving && happenedAfterOpen(row, opened.at, arrival.clockOffset)) arrived.push(row);
     }
     // Rows the client shed leave for good, and their keys with them: built again only past twice the rows held.
-    if (known.size > 2 * rows.length + KNOWN_ROWS_SLACK) this.known = new Set(rows.map(rowFrameKey));
+    if (known.size > 2 * rows.length + KNOWN_ROWS_SLACK) this.known = this.frameKeySet(rows);
     // A row that arrives while the page is away draws in place (shared/pageReveal.ts). Rows a
     // reader-opened "Worked for" reveals fade in with its fold.
     if (!entranceAllowed() || arrival.foldOpening()) return;

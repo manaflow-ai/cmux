@@ -62,8 +62,19 @@ export function setDetail(conversation: string, level: ChatDetail): void {
     const map = { ...storedMap() };
     delete map[conversation];
     map[conversation] = level;
-    const keys = Object.keys(map);
-    for (const key of keys.slice(0, Math.max(0, keys.length - LIMIT))) delete map[key];
+    let count = 0;
+    for (const key in map) {
+      if (Object.prototype.hasOwnProperty.call(map, key)) count += 1;
+    }
+    if (count > LIMIT) {
+      let excess = count - LIMIT;
+      for (const key in map) {
+        if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+        delete map[key];
+        excess -= 1;
+        if (excess === 0) break;
+      }
+    }
     const raw = JSON.stringify(map);
     if (window.localStorage.getItem(STORAGE_KEY) !== raw) window.localStorage.setItem(STORAGE_KEY, raw);
     storedCache = { raw, map };

@@ -21,7 +21,7 @@ import { readLocalViewerPrefs, sanitizeViewerPrefs, type ViewerPrefs } from "../
 import type { DiffViewerStatus } from "../status";
 import type { DiffViewerConfig, DiffViewerPayload } from "../types";
 import { canApplyDeferredHydration } from "./deferredHydration";
-import { diffItemPreloadLanguages, mergeLanguages, relanguagedItems, resolveDiffItemLanguage } from "./item-languages";
+import { mergeItemPreloadLanguages, relanguagedItems, resolveDiffItemLanguage } from "./item-languages";
 
 export type AppState = {
   activeItemId: string;
@@ -416,7 +416,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
         const annotated = withCommentAnnotations(item, state.comments, state.draft);
         return prepareAppendedItem(annotated, state, generatedPaths);
       });
-      const languages = mergeLanguages(state.languages, nextItems.flatMap(diffItemPreloadLanguages));
+      const languages = mergeItemPreloadLanguages(state.languages, nextItems);
       return {
         ...state,
         activeItemId: state.activeItemId || nextItems[0]?.id || "",
@@ -427,9 +427,9 @@ export function reducer(state: AppState, action: AppAction): AppState {
     }
     case "relanguage-items": {
       const items = relanguagedItems(state.items);
-      return items.every((item, index) => item === state.items[index])
+      return items === state.items
         ? state
-        : { ...state, items, languages: mergeLanguages(state.languages, items.flatMap(diffItemPreloadLanguages)) };
+        : { ...state, items, languages: mergeItemPreloadLanguages(state.languages, items) };
     }
     case "reset-diff":
       return {

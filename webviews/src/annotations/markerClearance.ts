@@ -7,19 +7,27 @@ export type TextRect = { top: number; bottom: number; left: number; right: numbe
  *  next to the words it marks. */
 export const MAX_FROM_ANCHOR = 24;
 
-/** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
-export function textLines(root: Element): DOMRect[] {
+function collectTextLines(root: Element, out: DOMRect[]): void {
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT: no global in a bare runtime */);
   const probe = doc.createRange();
-  const out: DOMRect[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.nodeValue?.trim()) continue;
     // The overlay's own numbers and editor are not the words' text.
     if (node.parentElement?.closest('[class*="cv-annotation"]')) continue;
     probe.selectNodeContents(node);
-    for (const rect of Array.from(probe.getClientRects())) if (rect.width > 0 && rect.height > 0) out.push(rect);
+    const rects = probe.getClientRects();
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i]!;
+      if (rect.width > 0 && rect.height > 0) out.push(rect);
+    }
   }
+}
+
+/** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
+export function textLines(root: Element): DOMRect[] {
+  const out: DOMRect[] = [];
+  collectTextLines(root, out);
   return out;
 }
 
@@ -35,15 +43,22 @@ export function textNear(range: Range, scroller: Element, rows?: string): DOMRec
     unit = node;
   }
   if (!unit) return [];
+  const out: DOMRect[] = [];
   const before = unit.previousElementSibling;
-  return [...(before ? textLines(before) : []), ...textLines(unit)];
+  if (before) collectTextLines(before, out);
+  collectTextLines(unit, out);
+  return out;
 }
 
 /** Whether text lies under `slot` (the editor's one-line slot): layout only, read as the editor opens. */
 export function coversText(lines: readonly TextRect[], slot: TextRect): boolean {
-  return lines.some(
-    (rect) => rect.left < slot.right && rect.right > slot.left && rect.top < slot.bottom && rect.bottom > slot.top,
-  );
+  for (let i = 0; i < lines.length; i += 1) {
+    const rect = lines[i]!;
+    if (rect.left < slot.right && rect.right > slot.left && rect.top < slot.bottom && rect.bottom > slot.top) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Where a marker for `selection` (the words' client rects) goes, `end` being the x its words end at and

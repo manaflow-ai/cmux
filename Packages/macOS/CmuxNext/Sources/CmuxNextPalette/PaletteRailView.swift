@@ -77,6 +77,17 @@ final class PaletteRailRowView: NSView {
     private let title = PaletteText.label(Typography.body)
     private let count = PaletteText.label(Typography.caption, tone: .secondary)
     private var isChosen = false
+    private var lastCount: Int?
+    private var lastCountText = ""
+    private struct MetricsKey: Equatable {
+        let countText: String
+        let countFont: NSFont?
+        let titleText: String
+        let titleFont: NSFont?
+        let scale: CGFloat
+    }
+    private var cachedMetrics: (key: MetricsKey, countWidth: CGFloat, countHeight: CGFloat, titleHeight: CGFloat)?
+    private var cachedChosenPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
 
     override var isFlipped: Bool { true }
 
@@ -92,7 +103,14 @@ final class PaletteRailRowView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ entry: PaletteV2RailEntry, isChosen: Bool) {
-        let text = entry.count.formatted()
+        let text: String
+        if lastCount == entry.count {
+            text = lastCountText
+        } else {
+            text = entry.count.formatted()
+            lastCount = entry.count
+            lastCountText = text
+        }
         if title.stringValue != entry.title || count.stringValue != text {
             title.stringValue = entry.title
             count.stringValue = text
@@ -116,23 +134,47 @@ final class PaletteRailRowView: NSView {
         return true
     }
 
+    func chosenPath(radius: CGFloat) -> NSBezierPath {
+        if let cached = cachedChosenPath, cached.bounds == bounds, cached.radius == radius { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedChosenPath = (bounds, radius, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard isChosen else { return }
         performWithTheme {
             Palette.selectionFill.setFill()
-            let radius = PaletteLayout.rowCornerRadius
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            chosenPath(radius: PaletteLayout.rowCornerRadius).fill()
         }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let side = Metrics.space4
-        let countWidth = PaletteText.fittingWidth(count)
-        let countHeight = PaletteText.height(count)
+        let key = MetricsKey(countText: count.stringValue, countFont: count.font,
+                             titleText: title.stringValue, titleFont: title.font,
+                             scale: window?.backingScaleFactor ?? 2)
+        let countWidth: CGFloat
+        let countHeight: CGFloat
+        let titleHeight: CGFloat
+        if let cached = cachedMetrics, cached.key == key {
+            countWidth = cached.countWidth
+            countHeight = cached.countHeight
+            titleHeight = cached.titleHeight
+        } else {
+            countWidth = PaletteText.fittingWidth(count)
+            countHeight = PaletteText.height(count)
+            titleHeight = PaletteText.height(title)
+            cachedMetrics = (key, countWidth, countHeight, titleHeight)
+        }
         count.frame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
                                           width: countWidth, height: countHeight))
-        let titleHeight = PaletteText.height(title)
         title.frame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
                                           width: max(0, count.frame.minX - side - Metrics.space2), height: titleHeight))
     }
