@@ -10,7 +10,6 @@ use std::sync::mpsc::{
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
 use serde_json::{Value, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
@@ -19,7 +18,12 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message, WebSocket, client};
 
 mod locks;
+mod wire;
 use locks::{close_inner, frame_sessions, frame_state_error, pending_calls};
+use wire::{
+    canonical_base64_decoded_len, encode_cdp_request, png_dimensions, push_u64_ascii,
+    write_json_f64, write_json_str,
+};
 /// Maximum number of pending events in each bounded CDP event queue.
 ///
 /// Downstream queue implementations use the same limit so moving an event
@@ -119,7 +123,9 @@ impl FrameEpoch {
         if self.current() >= expected {
             return true;
         }
-        let deadline = Instant::now() + timeout;
+        let Some(deadline) = Instant::now().checked_add(timeout) else {
+            return false;
+        };
         let mut guard = self.wait_lock.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if self.current() >= expected {
@@ -251,52 +257,6 @@ pub struct CdpKeyEvent<'a> {
     pub text: Option<&'a str>,
 }
 
-#[inline]
-fn write_json_str(out: &mut Vec<u8>, value: &str) -> anyhow::Result<()> {
-    let bytes = value.as_bytes();
-    if bytes.iter().all(|&b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\') {
-        out.push(b'"');
-        out.extend_from_slice(bytes);
-        out.push(b'"');
-    } else {
-        serde_json::to_writer(out, value)?;
-    }
-    Ok(())
-}
-
-#[inline]
-fn write_json_f64(out: &mut Vec<u8>, value: f64) -> anyhow::Result<()> {
-    if value.is_finite() {
-        serde_json::to_writer(out, &value)?;
-    } else {
-        out.extend_from_slice(b"null");
-    }
-    Ok(())
-}
-
-fn encode_cdp_request(
-    id: u64,
-    method: &str,
-    session_id: Option<&str>,
-    capacity_hint: usize,
-    write_params: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>,
-) -> anyhow::Result<String> {
-    let mut buf =
-        Vec::with_capacity(64 + method.len() + session_id.map_or(0, str::len) + capacity_hint);
-    buf.extend_from_slice(b"{\"id\":");
-    serde_json::to_writer(&mut buf, &id)?;
-    buf.extend_from_slice(b",\"method\":");
-    write_json_str(&mut buf, method)?;
-    buf.extend_from_slice(b",\"params\":");
-    write_params(&mut buf)?;
-    if let Some(session_id) = session_id {
-        buf.extend_from_slice(b",\"sessionId\":");
-        write_json_str(&mut buf, session_id)?;
-    }
-    buf.push(b'}');
-    Ok(String::from_utf8(buf).unwrap_or_default())
-}
-
 fn cdp_debug() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CMUX_MUX_CDP_DEBUG").is_some())
@@ -412,7 +372,7 @@ impl EventQueue {
             if retained_bytes > CDP_EVENT_QUEUE_MAX_BYTES {
                 return Err(());
             }
-            if index + 1 == state.events.len()
+            if index.saturating_add(1) == state.events.len()
                 && let Some(slot) = state.events.back_mut()
             {
                 *slot = QueuedEvent { event, retained_bytes: event_bytes };
@@ -858,7 +818,7 @@ impl CdpClient {
                 Err(error)
                     if error.is::<MainFrameSnapshotInvalidated>() && remaining_attempts > 1 =>
                 {
-                    remaining_attempts -= 1;
+                    remaining_attempts = remaining_attempts.saturating_sub(1);
                 }
                 Err(error) => return Err(error),
             }
@@ -1058,7 +1018,7 @@ impl CdpClient {
             self.chrome_wall_time_upper_bound(
                 session_id,
                 &frame_id,
-                Some(Instant::now() + SCREENCAST_CLOCK_RECOVERY_BUDGET),
+                Instant::now().checked_add(SCREENCAST_CLOCK_RECOVERY_BUDGET),
             )
             .ok()
             .map(ScreencastBarrier::Timestamp)
@@ -1259,12 +1219,17 @@ impl CdpClient {
         expected_loader_id: &str,
         deadline: Option<Instant>,
     ) -> anyhow::Result<()> {
-        let result = match deadline {
-            Some(deadline) => {
-                self.call_before("Page.getFrameTree", json!({}), Some(session_id), deadline)?
-            }
-            None => self.call("Page.getFrameTree", json!({}), Some(session_id))?,
-        };
+        let result = self.call_with_params(
+            "Page.getFrameTree",
+            Some(session_id),
+            None,
+            deadline,
+            2,
+            |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            },
+        )?;
         let frame = result
             .get("frameTree")
             .and_then(|tree| tree.get("frame"))
@@ -1281,7 +1246,19 @@ impl CdpClient {
     }
 
     pub fn navigate(&self, session_id: &str, url: &str) -> anyhow::Result<NavigationResult> {
-        let result = self.call("Page.navigate", json!({ "url": url }), Some(session_id))?;
+        let result = self.call_with_params(
+            "Page.navigate",
+            Some(session_id),
+            None,
+            None,
+            16usize.saturating_add(url.len()),
+            |buf| {
+                buf.extend_from_slice(b"{\"url\":");
+                write_json_str(buf, url)?;
+                buf.push(b'}');
+                Ok(())
+            },
+        )?;
         let error_text = result
             .get("errorText")
             .and_then(|value| value.as_str())
@@ -1297,16 +1274,30 @@ impl CdpClient {
     }
 
     pub fn stop_loading(&self, session_id: &str) -> anyhow::Result<()> {
-        self.call("Page.stopLoading", json!({}), Some(session_id)).map(|_| ())
+        self.call_with_params("Page.stopLoading", Some(session_id), None, None, 2, |buf| {
+            buf.extend_from_slice(b"{}");
+            Ok(())
+        })
+        .map(|_| ())
     }
 
     pub fn navigation_history(&self, session_id: &str) -> anyhow::Result<NavigationHistory> {
-        let result = self.call("Page.getNavigationHistory", json!({}), Some(session_id))?;
+        let result = self.call_with_params(
+            "Page.getNavigationHistory",
+            Some(session_id),
+            None,
+            None,
+            2,
+            |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            },
+        )?;
         let current_index = result
             .get("currentIndex")
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| anyhow::anyhow!("Page.getNavigationHistory missing currentIndex"))?
-            as usize;
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or_else(|| anyhow::anyhow!("Page.getNavigationHistory missing currentIndex"))?;
         let entries = result
             .get("entries")
             .and_then(|v| v.as_array())
@@ -1337,14 +1328,41 @@ impl CdpClient {
     }
 
     pub fn activate_target(&self, target_id: &str, session_id: &str) -> anyhow::Result<()> {
-        self.call("Target.activateTarget", json!({ "targetId": target_id }), None)?;
-        let _ = self.call("Page.bringToFront", json!({}), Some(session_id));
+        self.call_with_params(
+            "Target.activateTarget",
+            None,
+            None,
+            None,
+            20usize.saturating_add(target_id.len()),
+            |buf| {
+                buf.extend_from_slice(b"{\"targetId\":");
+                write_json_str(buf, target_id)?;
+                buf.push(b'}');
+                Ok(())
+            },
+        )?;
+        let _ =
+            self.call_with_params("Page.bringToFront", Some(session_id), None, None, 2, |buf| {
+                buf.extend_from_slice(b"{}");
+                Ok(())
+            });
         Ok(())
     }
 
     pub fn handle_javascript_dialog(&self, session_id: &str, accept: bool) -> anyhow::Result<()> {
-        self.call("Page.handleJavaScriptDialog", json!({ "accept": accept }), Some(session_id))
-            .map(|_| ())
+        let payload: &[u8] = if accept { b"{\"accept\":true}" } else { b"{\"accept\":false}" };
+        self.call_with_params(
+            "Page.handleJavaScriptDialog",
+            Some(session_id),
+            None,
+            None,
+            payload.len(),
+            |buf| {
+                buf.extend_from_slice(payload);
+                Ok(())
+            },
+        )
+        .map(|_| ())
     }
 
     /// [`Self::handle_javascript_dialog`] without waiting for the answer: an
@@ -1355,13 +1373,18 @@ impl CdpClient {
         accept: bool,
     ) -> anyhow::Result<()> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = json!({
-            "id": id,
-            "method": "Page.handleJavaScriptDialog",
-            "params": { "accept": accept },
-            "sessionId": session_id,
-        });
-        self.send_value(&msg)
+        let payload: &[u8] = if accept { b"{\"accept\":true}" } else { b"{\"accept\":false}" };
+        let text = encode_cdp_request(
+            id,
+            "Page.handleJavaScriptDialog",
+            Some(session_id),
+            payload.len(),
+            |buf| {
+                buf.extend_from_slice(payload);
+                Ok(())
+            },
+        )?;
+        self.send_text(text)
     }
 
     pub fn set_device_metrics(
@@ -1380,9 +1403,9 @@ impl CdpClient {
             72,
             |buf| {
                 buf.extend_from_slice(b"{\"deviceScaleFactor\":1,\"height\":");
-                serde_json::to_writer(&mut *buf, &height)?;
+                push_u64_ascii(buf, u64::from(height));
                 buf.extend_from_slice(b",\"mobile\":false,\"width\":");
-                serde_json::to_writer(&mut *buf, &width)?;
+                push_u64_ascii(buf, u64::from(width));
                 buf.push(b'}');
                 Ok(())
             },
@@ -1408,7 +1431,7 @@ impl CdpClient {
             }
             if let Some(click_count) = click_count {
                 buf.extend_from_slice(b"\"clickCount\":");
-                serde_json::to_writer(&mut *buf, &click_count)?;
+                push_u64_ascii(buf, u64::from(click_count));
                 buf.push(b',');
             }
             buf.extend_from_slice(b"\"type\":");
@@ -1461,10 +1484,10 @@ impl CdpClient {
             buf.extend_from_slice(b"\"key\":");
             write_json_str(buf, event.key)?;
             buf.extend_from_slice(b",\"modifiers\":");
-            serde_json::to_writer(&mut *buf, &event.modifiers)?;
+            push_u64_ascii(buf, u64::from(event.modifiers));
             if event.windows_virtual_key_code != 0 {
                 buf.extend_from_slice(b",\"nativeVirtualKeyCode\":");
-                serde_json::to_writer(&mut *buf, &event.windows_virtual_key_code)?;
+                push_u64_ascii(buf, u64::from(event.windows_virtual_key_code));
             }
             if let Some(text) = event.text {
                 buf.extend_from_slice(b",\"text\":");
@@ -1478,7 +1501,7 @@ impl CdpClient {
             }
             if event.windows_virtual_key_code != 0 {
                 buf.extend_from_slice(b",\"windowsVirtualKeyCode\":");
-                serde_json::to_writer(&mut *buf, &event.windows_virtual_key_code)?;
+                push_u64_ascii(buf, u64::from(event.windows_virtual_key_code));
             }
             buf.push(b'}');
             Ok(())
@@ -1492,7 +1515,7 @@ impl CdpClient {
             Some(session_id),
             None,
             None,
-            16 + text.len(),
+            16usize.saturating_add(text.len()),
             |buf| {
                 buf.extend_from_slice(b"{\"text\":");
                 write_json_str(buf, text)?;
@@ -1789,7 +1812,9 @@ fn handle_text(inner: &Arc<Inner>, text: &str) {
                         Some(TimestamplessCaptureThrottle {
                             frame_epoch,
                             navigation_epoch,
-                            retry_at: now + TIMESTAMPLESS_CAPTURE_INTERVAL,
+                            retry_at: now
+                                .checked_add(TIMESTAMPLESS_CAPTURE_INTERVAL)
+                                .unwrap_or(now),
                         });
                     drop(frame_sessions);
                     dispatch_event(
@@ -2048,116 +2073,6 @@ fn screencast_frame_owned(
     })
 }
 
-fn png_dimensions(data_b64: &str) -> Option<(u32, u32)> {
-    const PNG_HEADER_BYTES: usize = 24;
-    const PNG_HEADER_BASE64_BYTES: usize = 32;
-    const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
-
-    let encoded_header = data_b64.get(..PNG_HEADER_BASE64_BYTES)?;
-    let mut header = [0_u8; PNG_HEADER_BYTES];
-    let decoded =
-        base64::engine::general_purpose::STANDARD.decode_slice(encoded_header, &mut header).ok()?;
-    if decoded != PNG_HEADER_BYTES {
-        return None;
-    }
-    let [
-        s0,
-        s1,
-        s2,
-        s3,
-        s4,
-        s5,
-        s6,
-        s7,
-        l0,
-        l1,
-        l2,
-        l3,
-        t0,
-        t1,
-        t2,
-        t3,
-        w0,
-        w1,
-        w2,
-        w3,
-        h0,
-        h1,
-        h2,
-        h3,
-    ] = header;
-    if [s0, s1, s2, s3, s4, s5, s6, s7] != PNG_SIGNATURE
-        || [l0, l1, l2, l3] != [0, 0, 0, 13]
-        || [t0, t1, t2, t3] != *b"IHDR"
-    {
-        return None;
-    }
-    let width = u32::from_be_bytes([w0, w1, w2, w3]);
-    let height = u32::from_be_bytes([h0, h1, h2, h3]);
-    (width > 0 && height > 0).then_some((width, height))
-}
-
-#[allow(clippy::indexing_slicing, reason = "const table initializer bounded by while i < 256")]
-const B64_BODY_BAD: [u8; 256] = {
-    let mut table = [1u8; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let b = i as u8;
-        if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' {
-            table[i] = 0;
-        }
-        i += 1;
-    }
-    table
-};
-
-#[inline]
-fn b64_body_bad(b: u8) -> u8 {
-    // LLVM eliminates the bounds check because `usize::from(b) < 256 == B64_BODY_BAD.len()`.
-    B64_BODY_BAD.get(usize::from(b)).copied().unwrap_or(1)
-}
-
-/// The decoded length of canonical padded standard base64, or `None`.
-/// Validates every 4-byte body quantum via an 8-way unrolled 256-byte LUT
-/// (avoiding bit-packing and output buffer writes) and uses `base64::STANDARD`
-/// on the final 4-byte quantum for canonical trailing-bit and padding checks.
-fn canonical_base64_decoded_len(input: &str) -> Option<usize> {
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
-        return Some(0);
-    }
-    if len & 3 != 0 {
-        return None;
-    }
-    let body_len = len - 4;
-    let body = bytes.get(..body_len)?;
-    let mut bad = 0u8;
-    let mut chunks = body.chunks_exact(8);
-    for chunk in &mut chunks {
-        if let [b0, b1, b2, b3, b4, b5, b6, b7] = *chunk {
-            bad |= b64_body_bad(b0)
-                | b64_body_bad(b1)
-                | b64_body_bad(b2)
-                | b64_body_bad(b3)
-                | b64_body_bad(b4)
-                | b64_body_bad(b5)
-                | b64_body_bad(b6)
-                | b64_body_bad(b7);
-        }
-    }
-    for &b in chunks.remainder() {
-        bad |= b64_body_bad(b);
-    }
-    if bad != 0 {
-        return None;
-    }
-    let tail = bytes.get(body_len..)?;
-    let mut out = [0_u8; 3];
-    let tail_len = base64::engine::general_purpose::STANDARD.decode_slice(tail, &mut out).ok()?;
-    (body_len / 4).checked_mul(3)?.checked_add(tail_len)
-}
-
 fn take_opt_string(obj: &mut serde_json::Map<String, Value>, key: &str) -> Option<String> {
     match obj.remove(key) {
         Some(Value::String(value)) => Some(value),
@@ -2242,7 +2157,9 @@ fn read_http_response_with_limits(
     max_bytes: usize,
     timeout: Duration,
 ) -> anyhow::Result<String> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| anyhow::anyhow!("CDP discovery timeout overflow"))?;
     let mut bytes = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
