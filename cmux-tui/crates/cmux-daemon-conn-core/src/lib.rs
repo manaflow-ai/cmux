@@ -38,5 +38,8 @@ pub mod idle;
 pub mod latency;
 pub mod offline;
 pub mod ops;
+mod ops_bytes;
+mod ops_de;
+mod ops_scope_bytes;
 pub mod retry;
 pub mod scope;
