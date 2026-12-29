@@ -42,15 +42,14 @@ import { subagentStatus, subagentStateText, SUBSESSION_STATUS } from "./subagent
 import { WindowedRows } from "../session-info/WindowedRows";
 
 const ROW_ICON = rowIconSize(12);
+const NO_SUBSESSIONS: readonly SubsessionRow[] = [];
 const NO_SESSIONS: readonly StartedSession[] = [];
 const NO_STACK: readonly SummarySubagent[] = [];
+const ORDER_RANK = { waiting: 0, running: 1, idle: 1, done: 2, failed: 2, stopped: 2 } as const;
 
 /// Depth-first, attention first; the indexed walk also keeps malformed orphan/cycle records visible.
 function ordered(agents: readonly Subagent[], waiting: ReadonlySet<string>): { agent: Subagent; depth: number }[] {
-  return orderedSubagents(
-    agents,
-    (agent) => ({ waiting: 0, running: 1, idle: 1, done: 2, failed: 2, stopped: 2 })[subagentStatus(agent, waiting)],
-  );
+  return orderedSubagents(agents, (agent) => ORDER_RANK[subagentStatus(agent, waiting)]);
 }
 
 export function SubagentStatusList({
@@ -62,7 +61,7 @@ export function SubagentStatusList({
   onShowAll,
   counts,
   onOpenInPane,
-  subsessions = [],
+  subsessions = NO_SUBSESSIONS,
   onOpenSession,
   sessions = NO_SESSIONS,
   stack = NO_STACK,
@@ -103,10 +102,17 @@ export function SubagentStatusList({
   const chatHarness = useContext(SubagentHarnessContext);
   const now = useNow(agents.some(ticking));
   const title = t("summary.subagents");
-  const live =
-    agents.filter((agent) => subagentStatus(agent, waiting) === "running").length +
-    subsessions.filter((session) => session.state === "working" || sessionRetry(session).kind === "retrying").length +
-    sessions.filter((child) => sessionStatus(child) === "running").length;
+  let live = 0;
+  for (let i = 0; i < agents.length; i += 1) {
+    if (subagentStatus(agents[i]!, waiting) === "running") live += 1;
+  }
+  for (let i = 0; i < subsessions.length; i += 1) {
+    const session = subsessions[i]!;
+    if (session.state === "working" || sessionRetry(session).kind === "retrying") live += 1;
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    if (sessionStatus(sessions[i]!) === "running") live += 1;
+  }
   // Every subagent, drawn only as far as the card's body (a scroller) shows and a few past it, over a box
   // as tall as the rest that its scroll reaches; the rest draw as it scrolls to them (WindowedRows). A
   // coordinator's card drew every subagent its chat ever ran (chat-100k-flat CASES=coordinator: 2,386
@@ -131,9 +137,11 @@ export function SubagentStatusList({
           // Its kind is no subtitle on the line (Leo, 2026-10-31: "a lot of these subtitles
           // are bad"): the tooltip keeps it under its task.
           title={
-            [agent.task, agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind) ? agent.kind : undefined]
-              .filter(Boolean)
-              .join("\n") || undefined
+            agent.kind && agent.kind !== agent.name && !isRepeatedAgentKind(agent.kind)
+              ? agent.task
+                ? `${agent.task}\n${agent.kind}`
+                : agent.kind
+              : agent.task || undefined
           }
           tone={agentTone(agent.id)}
           onOpen={onOpen ? () => onOpen(agent.id) : undefined}

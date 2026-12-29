@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Daemon socket round-trip bench: the time a frontend waits for one control
 //! request to the real cmux-tui server over its local socket, the hop every
 //! app and webview action takes.
@@ -30,7 +29,7 @@
 //! Knobs: `CMUX_RTT_SAMPLES` (default 2000 per call and scenario),
 //! `CMUX_RTT_STREAMS` (default 50), `CMUX_RTT_CLIENTS` (default 8).
 
-mod support;
+use crate::support;
 
 use anyhow::{Context, Result, anyhow, bail};
 use cmux_tui_core::{Mux, SurfaceId, SurfaceOptions, server};

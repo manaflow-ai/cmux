@@ -236,11 +236,6 @@ path = "tests/it/main.rs"
 name = "it_env"
 path = "tests/it_env.rs"
 
-# referenced by --test in CI/scripts
-[[test]]
-name = "attach_mode_bench"
-path = "tests/attach_mode_bench.rs"
-
 # counts process-wide threads (/proc/self/task); must run alone
 [[test]]
 name = "browser_event_lanes"
@@ -251,17 +246,7 @@ path = "tests/browser_event_lanes.rs"
 name = "browser_runtime"
 path = "tests/browser_runtime.rs"
 
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "daemon_socket_rtt"
-path = "tests/daemon_socket_rtt.rs"
-
 # initializes process-global cmux_flow_trace OnceLock before threads read env
 [[test]]
 name = "flow_trace_bind"
 path = "tests/flow_trace_bind.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "pty"
-path = "tests/pty.rs"

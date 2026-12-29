@@ -104,11 +104,23 @@ function useFrameWindow(frames: readonly ActivityEvent[], index: number, session
       setImages((current) => (current.size === 0 ? current : new Map()));
       return;
     }
-    const ids = new Set(wanted.map((entry) => entry.id));
+    const ids = new Set<string>();
+    for (let i = 0; i < wanted.length; i += 1) ids.add(wanted[i]!.id);
     wantedIDs.current = ids;
     setImages((current) => {
-      const kept = new Map([...current].filter(([id]) => ids.has(id)));
-      return kept.size === current.size ? current : kept;
+      let needsPrune = false;
+      for (const id of current.keys()) {
+        if (!ids.has(id)) {
+          needsPrune = true;
+          break;
+        }
+      }
+      if (!needsPrune) return current;
+      const kept = new Map<string, string>();
+      for (const [id, src] of current) {
+        if (ids.has(id)) kept.set(id, src);
+      }
+      return kept;
     });
     for (const { frame, id } of wanted) {
       if (images.has(id) || pending.current.has(id)) continue;

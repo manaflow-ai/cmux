@@ -1,4 +1,4 @@
-public import CmuxNextCompat; public import CmuxNextWakeups
+public import CmuxNextCompat
 public import Foundation
 
 /// Chromium storage paths, keyed by the daemon's profile id
@@ -34,7 +34,7 @@ public nonisolated struct CEFProfileStorage: Hashable, Sendable {
     public static func forApplication(
         bundleIdentifier: String?,
         build: BuildIdentity = BuildStatePaths.current.build,
-        applicationSupport: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        applicationSupport: URL? = NextSupport.applicationSupportDirectory()
     ) -> CEFProfileStorage {
         let support = applicationSupport ?? URL(filePath: NSTemporaryDirectory())
         let bundle = build.stateFolderName(for: bundleIdentifier) ?? "com.cmuxterm.app.next"
