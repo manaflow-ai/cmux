@@ -2,6 +2,7 @@
 // recents, active file document (Monaco, Markdown, or Image), file creation, and hash-checked save.
 import type { PageClient } from "../shared/pageClient";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
+import { onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   CLIPBOARD_WRITE,
   FilesOps,
@@ -388,7 +389,10 @@ export class FilesStore {
           return;
         endDrag();
       };
+      let stopVisibility: (() => void) | undefined;
       const cleanup = () => {
+        stopVisibility?.();
+        stopVisibility = undefined;
         window.removeEventListener("pointerup", endDrag, true);
         window.removeEventListener("pointercancel", endDrag, true);
         window.removeEventListener("pointerdown", endDrag, true);
@@ -397,6 +401,11 @@ export class FilesStore {
         window.removeEventListener("blur", endDrag);
       };
       this.stopDragWatch = cleanup;
+      if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) endDrag();
+        }, document);
+      }
       window.addEventListener("pointerup", endDrag, true);
       window.addEventListener("pointercancel", endDrag, true);
       window.addEventListener("pointerdown", endDrag, true);
