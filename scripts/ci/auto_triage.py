@@ -41,10 +41,12 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -52,19 +54,22 @@ import urllib.request
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _http_pool():
     global _HTTP_POOL
     if _HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _HTTP_POOL
 from pathlib import Path
 from typing import Any, Iterator
@@ -229,18 +234,31 @@ def apply_to_issue(
     if dry_run:
         return additions
 
-    request(
-        "POST",
-        f"{API}/repos/{repo}/issues/{number}/labels",
-        token,
-        {"labels": additions},
-    )
     if comment:
+        comment_body = render_comment(result)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            label_fut = pool.submit(
+                request,
+                "POST",
+                f"{API}/repos/{repo}/issues/{number}/labels",
+                token,
+                {"labels": additions},
+            )
+            comment_fut = pool.submit(
+                request,
+                "POST",
+                f"{API}/repos/{repo}/issues/{number}/comments",
+                token,
+                {"body": comment_body},
+            )
+            label_fut.result()
+            comment_fut.result()
+    else:
         request(
             "POST",
-            f"{API}/repos/{repo}/issues/{number}/comments",
+            f"{API}/repos/{repo}/issues/{number}/labels",
             token,
-            {"body": render_comment(result)},
+            {"labels": additions},
         )
     return additions
 

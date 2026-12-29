@@ -17,6 +17,7 @@ API or a malformed artifact reuses nothing and every selected package runs.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import http.client
 import io
@@ -939,17 +940,34 @@ def recorded_passes(repository: str, branch: str, current_run_id: int,
                     artifacts: Callable[[int], list[dict]],
                     payload: Callable[[int], object]) -> Passes:
     """(package, key) pairs that earlier same-repository runs of `branch` published."""
-    found: Passes = set()
-    for run in runs(branch):
-        if run["id"] == current_run_id or run["head_repository"]["full_name"] != repository:
-            continue
-        for artifact in artifacts(run["id"]):
+    qualifying = [
+        run for run in runs(branch)
+        if run["id"] != current_run_id and run["head_repository"]["full_name"] == repository
+    ]
+    if len(qualifying) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(qualifying))) as pool:
+            artifact_lists = list(pool.map(lambda r: artifacts(r["id"]), qualifying))
+    else:
+        artifact_lists = [artifacts(r["id"]) for r in qualifying]
+
+    artifact_ids: list[int] = []
+    for items in artifact_lists:
+        for artifact in items:
             if artifact.get("expired") or not str(artifact.get("name", "")).startswith(ARTIFACT_PREFIX):
                 continue
-            passed = payload(artifact["id"])
-            if isinstance(passed, dict):
-                found.update((package, key) for package, key in passed.items()
-                             if isinstance(package, str) and isinstance(key, str))
+            artifact_ids.append(artifact["id"])
+
+    if len(artifact_ids) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(artifact_ids))) as pool:
+            payloads = list(pool.map(payload, artifact_ids))
+    else:
+        payloads = [payload(aid) for aid in artifact_ids]
+
+    found: Passes = set()
+    for passed in payloads:
+        if isinstance(passed, dict):
+            found.update((package, key) for package, key in passed.items()
+                         if isinstance(package, str) and isinstance(key, str))
     return found
 
 
