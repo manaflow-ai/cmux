@@ -19,6 +19,8 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/init-submodule.sh",
+  "ghostty-next",
   "tests/test_ci_daemon_pr_member_steps.py",
   "cmux-tui/crates/cmux-tui-git/*",
   "cmux-tui/crates/cmux-tui-git/src/*",
@@ -72,6 +74,9 @@ if [ ! -f "$git_manifest" ]; then
   fi
   echo "::error::extracted cmux-tui-git crate manifest missing without intact legacy modules"
   exit 1
+fi
+if [ -f cmux-tui/crates/cmux-tui-hosts/Cargo.toml ] && [ ! -f ghostty-next/src/shell-integration/zsh/.zshenv ]; then
+  bash scripts/ci/init-submodule.sh ghostty-next
 fi
 source scripts/ci/cargo-mem-env.sh
 cd cmux-tui
