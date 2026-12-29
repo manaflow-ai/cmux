@@ -27,8 +27,14 @@ extension NSImage {
         if let drawn = packOverride(forSymbol: name, pointSize: pointSize) { return drawn }
         let cacheKey = "\(pointSize):\(name)" as NSString
         if let cached = menuSymbolCache.object(forKey: cacheKey) { return cached }
-        let raw = systemSymbol(name, fallback: nil)
-            ?? IconCatalog.bundled.entry(for: IconName(name))?.sf.flatMap { systemSymbol($0, fallback: nil) }
+        let raw: NSImage?
+        if let direct = systemSymbol(name, fallback: nil) {
+            raw = direct
+        } else if let mapped = IconCatalog.bundled.entry(for: IconName(name))?.sf {
+            raw = systemSymbol(mapped, fallback: nil)
+        } else {
+            raw = nil
+        }
         guard let image = raw?.withSymbolConfiguration(menuSymbolConfiguration(pointSize: pointSize)) else { return nil }
         image.isTemplate = true
         menuSymbolCache.setObject(image, forKey: cacheKey)
