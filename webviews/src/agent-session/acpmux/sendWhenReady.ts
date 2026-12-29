@@ -83,12 +83,31 @@ export function heldStartStop(client: {
 /// while any is (Composer.tsx). A page draws one chat's composer, so one count serves it.
 let held = 0;
 const listeners = new Set<() => void>();
-const changed = () => listeners.forEach((listener) => listener());
+let listenersSnapshot: (() => void)[] | null = null;
+function changed(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
+  let snapshotList = listenersSnapshot;
+  if (!snapshotList) {
+    snapshotList = Array.from(listeners);
+    listenersSnapshot = snapshotList;
+  }
+  for (let i = 0; i < snapshotList.length; i += 1) snapshotList[i]!();
+}
 
 export const sendsHeldForHost = {
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   },
   get(): boolean {
     return held > 0;
@@ -125,17 +144,19 @@ export const pageClientLink = {
   /// A client connected and installed the page's actions: the sends that waited go now.
   back(): void {
     clientAway = false;
-    const waiting = [...clientWaiters];
+    if (clientWaiters.size === 0) return;
+    const waiting = Array.from(clientWaiters);
     clientWaiters.clear();
-    for (const waiter of waiting) waiter.back();
+    for (let i = 0; i < waiting.length; i += 1) waiting[i]!.back();
   },
   /// The pane went (unmounted): no client comes, so what waited fails and goes back to its composer.
   ended(): void {
     clientAway = false;
-    const waiting = [...clientWaiters];
+    if (clientWaiters.size === 0) return;
+    const waiting = Array.from(clientWaiters);
     clientWaiters.clear();
     // l10n-allow: never shown; the sender reads only that it failed and puts the prompt back.
-    for (const waiter of waiting) waiter.gone(new Error("pane closed"));
+    for (let i = 0; i < waiting.length; i += 1) waiting[i]!.gone(new Error("pane closed"));
   },
   away(): boolean {
     return clientAway;
@@ -189,5 +210,7 @@ export function untilAcpmuxTakesSends(page: { cmuxAcpmuxActions?: Record<string,
 
 /// The page installed (or replaced) its acpmux actions: the sends waiting for them go.
 export function acpmuxSendsReady(): void {
-  for (const ready of [...connectWaiters]) ready();
+  if (connectWaiters.size === 0) return;
+  const waiting = Array.from(connectWaiters);
+  for (let i = 0; i < waiting.length; i += 1) waiting[i]!();
 }

@@ -19,6 +19,8 @@ const COLORS: Record<string, string> = {
   person: "color-mix(in srgb, var(--agent-text) 30%, var(--agent-muted))",
   model: "var(--agent-muted)",
 };
+const EMPTY_SPANS: readonly AcpmuxTimeSpan[] = [];
+
 const LABEL_KEYS: Record<string, Parameters<ReturnType<typeof useT>>[0]> = {
   read: "timeBreakdown.read",
   edit: "timeBreakdown.edit",
@@ -55,6 +57,19 @@ export const TimeBreakdown = memo(function TimeBreakdown({
   const pages = pageCount(normalized.spans.length);
   const safePage = Math.min(page, pages - 1);
   const spans = useMemo(() => timeSpanPage(normalized.spans, safePage), [normalized.spans, safePage]);
+  const spansByCategory = useMemo(() => {
+    const map = new Map<string, AcpmuxTimeSpan[]>();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      let list = map.get(span.category);
+      if (!list) {
+        list = [];
+        map.set(span.category, list);
+      }
+      list.push(span);
+    }
+    return map;
+  }, [spans]);
   const categories = normalized.categories;
   if (!spans.length && !categories.length) return null;
   const totalMs = normalized.totalMs;
@@ -103,7 +118,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
             <div className="acpmux-time-breakdown__lane" key={category.id}>
               <span>{label(category.id)}</span>
               <div className="acpmux-time-breakdown__lane-bars">
-                {spans.filter((span) => span.category === category.id).map(spanButton)}
+                {(spansByCategory.get(category.id) ?? EMPTY_SPANS).map(spanButton)}
               </div>
             </div>
           ))}
@@ -112,7 +127,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
       {look === "totals" && (
         <div className="acpmux-time-breakdown__totals">
           {categories.map((category) => {
-            const turnId = spans.find((span) => span.category === category.id)?.turnId;
+            const turnId = spansByCategory.get(category.id)?.[0]?.turnId;
             return (
               <button
                 className="acpmux-time-breakdown__total-row"

@@ -153,11 +153,22 @@ export function elapsedSeconds(status: ComputerStatus, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - (status.phase_since_ms ?? nowMs)) / 1000));
 }
 
+const EMPTY_ACTIONS: StatusAction[] = [];
+const CANCEL_ACTION_IDS: readonly StatusActionId[] = ["cancel"];
+const RETRY_ACTION_IDS: readonly StatusActionId[] = ["retry"];
+const SPEND_CAP_ACTION_IDS: readonly StatusActionId[] = ["raise_limit", "run_on_mac"];
+const POOL_SPENT_ACTION_IDS: readonly StatusActionId[] = ["upgrade", "run_on_mac"];
+const SLOTS_FULL_ACTION_IDS: readonly StatusActionId[] = ["pause_one", "upgrade"];
+
 /// No Upgrade or Raise limit while pricing is off by release flag.
-function actions(t: Translate, ids: StatusActionId[]): StatusAction[] {
-  return ids
-    .filter((id) => (id !== "upgrade" && id !== "raise_limit") || releaseFlagOn("pricingRelease"))
-    .map((id) => ({ id, label: t(ACTION_KEY[id]) }));
+function actions(t: Translate, ids: readonly StatusActionId[]): StatusAction[] {
+  const out: StatusAction[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i]!;
+    if ((id === "upgrade" || id === "raise_limit") && !releaseFlagOn("pricingRelease")) continue;
+    out.push({ id, label: t(ACTION_KEY[id]) });
+  }
+  return out.length === 0 ? EMPTY_ACTIONS : out;
 }
 
 /// What the status line says and offers. Undefined while the chat simply runs where it is: the line
@@ -168,34 +179,38 @@ export function statusLine(status: ComputerStatus, nowMs: number, t: Translate):
     case "running":
       return undefined;
     case "preparing":
-      return { text: t("computer.status.preparing", { seconds }), actions: [] };
+      return { text: t("computer.status.preparing", { seconds }), actions: EMPTY_ACTIONS };
     case "moving": {
       const key = status.move?.direction === "to_mac" ? "computer.status.moveToMac" : "computer.status.moveToCloud";
-      return { text: t(key, { seconds }), actions: status.move?.cancellable === false ? [] : actions(t, ["cancel"]) };
+      return {
+        text: t(key, { seconds }),
+        actions: status.move?.cancellable === false ? EMPTY_ACTIONS : actions(t, CANCEL_ACTION_IDS),
+      };
     }
     case "move_failed": {
       const failure = status.move?.failure;
-      const parts = [t("computer.status.moveFailed")];
-      if (failure) parts.push(t(FAILURE_KEY[failure]));
-      parts.push(t("computer.status.stillOn", { place: t(PLACE_KEY[status.home]) }));
-      return { text: parts.join(" · "), actions: actions(t, ["retry"]) };
+      const head = t("computer.status.moveFailed");
+      const tail = t("computer.status.stillOn", { place: t(PLACE_KEY[status.home]) });
+      const text = failure ? `${head} · ${t(FAILURE_KEY[failure])} · ${tail}` : `${head} · ${tail}`;
+      return { text, actions: actions(t, RETRY_ACTION_IDS) };
     }
     case "reconnecting":
-      return { text: t("computer.status.reconnecting"), actions: [] };
+      return { text: t("computer.status.reconnecting"), actions: EMPTY_ACTIONS };
     case "sleeping":
-      return { text: t("computer.status.sleeping"), actions: [] };
+      return { text: t("computer.status.sleeping"), actions: EMPTY_ACTIONS };
     case "paused_spend_cap":
-      return { text: t("computer.status.pausedSpendCap"), actions: actions(t, ["raise_limit", "run_on_mac"]) };
+      return { text: t("computer.status.pausedSpendCap"), actions: actions(t, SPEND_CAP_ACTION_IDS) };
     case "paused_pool_spent":
-      return { text: t("computer.status.pausedPoolSpent"), actions: actions(t, ["upgrade", "run_on_mac"]) };
+      return { text: t("computer.status.pausedPoolSpent"), actions: actions(t, POOL_SPENT_ACTION_IDS) };
     case "staying_local_slots_full":
-      return { text: t("computer.status.slotsFull"), actions: actions(t, ["pause_one", "upgrade"]) };
+      return { text: t("computer.status.slotsFull"), actions: actions(t, SLOTS_FULL_ACTION_IDS) };
   }
 }
 
 /// The compact chip's one-word form: the text up to its first separator, so it never outgrows a pill.
 export function statusChipText(line: StatusLineText): string {
-  return line.text.split(" · ")[0] ?? line.text;
+  const sep = line.text.indexOf(" · ");
+  return sep === -1 ? line.text : line.text.slice(0, sep);
 }
 
 export type SizeRow = {
