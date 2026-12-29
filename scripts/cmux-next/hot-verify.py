@@ -2631,13 +2631,19 @@ LS_REMOTE_SECONDS = 20
 
 
 def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
-    """The commits origin's branches point at. On timeout, use local `refs/remotes/origin/*` and the PR head
-    if GitHub confirms it is on origin. A nonzero `git ls-remote` exit raises Usage."""
+    """The commits origin's branches point at. Checks local `refs/remotes/origin/*` first (instant, fork-safe
+    because only origin refs and same-repo verified branches live there, and survives a PR merging or pushing
+    while a look's before stage runs). Only queries `git ls-remote --heads origin` when HEAD is not already in
+    local origin refs. On timeout, falls back to GitHub PR metadata. A nonzero `git ls-remote` exit raises Usage."""
+    local_tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
+    if head and head in local_tips:
+        return local_tips
     try:
-        return git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
+        remote_tips = git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
+        return remote_tips + [t for t in local_tips if t not in remote_tips]
     except subprocess.TimeoutExpired:
         pass
-    tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
+    tips = list(local_tips)
     if head not in tips and pr and shutil.which("gh"):
         try:
             done = subprocess.run(["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
@@ -4693,12 +4699,15 @@ def change_lines(repo: Path, planned: dict):
 # agent-chat route's `workspace new --focus` answered so, arrive() stopped, and three looks shot Chief Home.
 IN_PROGRESS = (re.compile(r'"code"\s*:\s*"timeout"'), re.compile(r'"state"\s*:\s*"in_progress"'),
                re.compile(r'"not_run"\s*:\s*false'))
+IN_PROGRESS_CLI = (re.compile(r'action\.run did not finish within \d+ ms'),
+                   re.compile(r'The change may still apply\.'))
 IN_PROGRESS_SETTLE = 8.0
 
 
 def still_running(said: str) -> bool:
     """Whether SAID (a step's error reply) says the app took the step and is still running it."""
-    return all(p.search(said or "") for p in IN_PROGRESS)
+    text = said or ""
+    return all(p.search(text) for p in IN_PROGRESS) or all(p.search(text) for p in IN_PROGRESS_CLI)
 
 
 def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
@@ -5022,6 +5031,18 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             look_web_prefetch = LookWebPrefetch(planned, app_abi=hot().app_abi(built_app or the_app))
 
         nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
+        # Info.plist CMUXCommit is typically a 7-char short SHA (e.g. "2f4b198"), while baseline_cache requires
+        # a full 40-char hex SHA. Resolve clean short SHAs from planned["base"] (when uncustomized and prefix-matched)
+        # or git rev-parse so real NIGHTLY looks actually hit the baseline cache instead of 100% invalid-nightly-sha.
+        if re.fullmatch(r"[0-9a-fA-F]{7,39}", nightly_sha_raw):
+            planned_base = str(planned.get("base") or "")
+            if (not planned.get("custom_base") and re.fullmatch(r"[0-9a-fA-F]{40}", planned_base)
+                    and planned_base.lower().startswith(nightly_sha_raw.lower())):
+                nightly_sha_raw = planned_base.lower()
+            else:
+                resolved = git(repo, "rev-parse", "--verify", f"{nightly_sha_raw}^{{commit}}", check=False).strip()
+                if re.fullmatch(r"[0-9a-fA-F]{40}", resolved):
+                    nightly_sha_raw = resolved.lower()
         app_version = str((receipt.get("app") or {}).get("version") or "")
         paired_shot_names = [str(s["shot"]) for s in steps if isinstance(s, dict) and s.get("shot")] if paired else []
         want_flow_video = bool(flow is not None and not args.no_video)

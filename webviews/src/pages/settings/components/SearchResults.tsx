@@ -14,11 +14,17 @@ import { Button } from "../../../ui/Button";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */
-const pageTitles = new Map(
-  sidebarSections.flatMap((section) =>
-    section.title ? section.categories.map((id) => [id, section.title!] as const) : [],
-  ),
-);
+const pageTitles = (() => {
+  const map = new Map<Category["id"], NonNullable<(typeof sidebarSections)[number]["title"]>>();
+  for (let i = 0; i < sidebarSections.length; i += 1) {
+    const section = sidebarSections[i]!;
+    if (!section.title) continue;
+    for (let j = 0; j < section.categories.length; j += 1) {
+      map.set(section.categories[j]!, section.title);
+    }
+  }
+  return map;
+})();
 
 const searchInputs = (state: SettingsState) => ({
   rows: state.rows,
@@ -66,12 +72,33 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
     () => filterNarrowing(query, rows, revision, devBuild, cloudOn),
     [devBuild, query, rows, revision, cloudOn],
   );
-  const shown = useMemo(() => new Set(matches.flatMap((match) => match.rows.map((row) => row.key))), [matches]);
+  const shown = useMemo(() => {
+    const keys = new Set<string>();
+    for (let i = 0; i < matches.length; i += 1) {
+      const matchRows = matches[i]!.rows;
+      for (let j = 0; j < matchRows.length; j += 1) keys.add(matchRows[j]!.key);
+    }
+    return keys;
+  }, [matches]);
   // Each category's matching rows, in the page's order: the filter's own groups, no scan of every row.
-  const byCategory = useMemo(() => new Map(matches.map((match) => [match.category.id, match.rows])), [matches]);
+  const byCategory = useMemo(() => {
+    const map = new Map<Category["id"], (typeof matches)[number]["rows"]>();
+    for (let i = 0; i < matches.length; i += 1) {
+      const match = matches[i]!;
+      map.set(match.category.id, match.rows);
+    }
+    return map;
+  }, [matches]);
   const places = useMemo(() => filterPlaces(query, joinConsentPlaces(join)), [join, query]);
   // One key per line: the same places on the next key are the same prop (ResultCategory).
-  const placeKeys = places.map((place) => place.key).join("\n");
+  let placeKeys = "";
+  let placeCategories: Set<Category["id"]> | undefined;
+  for (let i = 0; i < places.length; i += 1) {
+    const place = places[i]!;
+    placeKeys = i === 0 ? place.key : `${placeKeys}\n${place.key}`;
+    if (!placeCategories) placeCategories = new Set();
+    placeCategories.add(place.category);
+  }
   // Pages the words name (their title, or the words of cards that draw no schema rows, such as
   // Devices' Screen sharing and Control): a link to each, above the rows.
   const modelMatches = modelSettingsMatches(query);
@@ -107,7 +134,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
         {(pages.length > 0 || modelMatches.cloud) && (
           <div className="search-pages" data-search-pages="">
             {pages.map((page) => {
-              const section = sidebarSections.find((run) => run.categories.includes(page.id))?.title;
+              const section = pageTitles.get(page.id);
               return (
                 <Button
                   bare
@@ -143,20 +170,26 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
           </div>
         )}
         {categories.map((category) => {
-          const joinShown = join !== null && places.some((place) => place.category === category.id);
-          const matched = byCategory.get(category.id) ?? [];
+          const joinShown = join !== null && placeCategories?.has(category.id) === true;
+          const matched = byCategory.get(category.id);
           // A category with no match draws nothing: hidden sections cost a one-letter search their
           // groups and slots, and a keystroke that brings one back draws only its boxes (GroupList).
-          if (!joinShown && matched.length === 0) return null;
+          if (!joinShown && (!matched || matched.length === 0)) return null;
+          let matchedKeys = "";
+          let firstKeys = "";
+          if (matched) {
+            for (let i = 0; i < matched.length; i += 1) {
+              const key = matched[i]!.key;
+              matchedKeys = i === 0 ? key : `${matchedKeys}\n${key}`;
+              if (eager.has(key)) firstKeys = firstKeys ? `${firstKeys}\n${key}` : key;
+            }
+          }
           return (
             <ResultCategory
               key={category.id}
               category={category}
-              matched={matched.map((row) => row.key).join("\n")}
-              first={matched
-                .filter((row) => eager.has(row.key))
-                .map((row) => row.key)
-                .join("\n")}
+              matched={matchedKeys}
+              first={firstKeys}
               join={joinShown ? join : null}
               places={joinShown ? placeKeys : null}
             />
@@ -176,7 +209,8 @@ type PriorFilter = {
   matches: ReturnType<typeof filterRows>;
 };
 
-const keySet = (keys: string) => new Set(keys ? keys.split("\n") : []);
+const EMPTY_KEY_SET: ReadonlySet<string> = new Set();
+const keySet = (keys: string): ReadonlySet<string> => (keys ? new Set(keys.split("\n")) : EMPTY_KEY_SET);
 
 /**
  * The last filter's query, inputs and matches: a key that adds text to the query tests only the rows

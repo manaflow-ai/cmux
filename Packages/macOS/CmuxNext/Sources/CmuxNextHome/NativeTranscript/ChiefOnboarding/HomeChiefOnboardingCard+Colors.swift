@@ -69,9 +69,16 @@ extension HomeChiefOnboardingCard {
         nameFieldBox.layer?.borderColor = ink.fieldBorder.cgColor
         nameFieldBox.layer?.borderWidth = hairline
         nameField.textColor = ink.text
-        nameField.placeholderAttributedString = NSAttributedString(string: HomeChiefOnboardingStrings.name, attributes: [
-            .foregroundColor: ink.tertiary, .font: nameField.font ?? NSFont.systemFont(ofSize: TypeScale.Base.body),
-        ])
+        let placeholderText = HomeChiefOnboardingStrings.name
+        let placeholderFont = nameField.font ?? NSFont.systemFont(ofSize: TypeScale.Base.body)
+        if cachedPlaceholderKey?.text != placeholderText
+            || cachedPlaceholderKey?.font != placeholderFont
+            || cachedPlaceholderKey?.color != ink.tertiary {
+            cachedPlaceholderKey = (placeholderText, placeholderFont, ink.tertiary)
+            nameField.placeholderAttributedString = NSAttributedString(string: placeholderText, attributes: [
+                .foregroundColor: ink.tertiary, .font: placeholderFont,
+            ])
+        }
         (nameField.currentEditor() as? NSTextView)?.insertionPointColor = ink.text
         for row in features { row.applyColors(primary: ink.text, secondary: ink.secondary, tile: ink.insetStrong) }
         for tile in tiles { tile.applyInk(ink, accent: ink.blue) }

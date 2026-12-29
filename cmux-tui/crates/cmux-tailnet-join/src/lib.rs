@@ -19,6 +19,7 @@ use std::fmt;
 pub mod handoff;
 
 pub mod mint;
+mod status_parse;
 
 use serde::{Deserialize, Serialize};
 
@@ -245,7 +246,10 @@ fn check_control_url(url: &str, allow_http: bool) -> Result<String, Invalid> {
     let host = rest.split(['/', ':']).next().unwrap_or_default();
     if host.is_empty()
         || url.len() > 2048
-        || !url.chars().all(|c| c.is_ascii_alphanumeric() || "-._~:/%[]".contains(c))
+        || !url.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'.' | b'_' | b'~' | b':' | b'/' | b'%' | b'[' | b']')
+        })
     {
         return invalid("The server URL is not a plain https://host[:port][/path] address.");
     }
@@ -270,18 +274,34 @@ pub fn check_hostname(name: &str) -> Result<String, Invalid> {
 
 /// An ACL tag, `tag:` and a name of letters, digits and dashes starting with a letter.
 pub fn check_tag(tag: &str) -> Result<String, Invalid> {
-    let tag = tag.trim();
-    let tag = if tag.starts_with("tag:") { tag.to_owned() } else { format!("tag:{tag}") };
-    let name = tag.strip_prefix("tag:").unwrap_or_default();
-    let ok = name.len() <= 63
-        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let trimmed = tag.trim();
+    let (has_prefix, name) = match trimmed.strip_prefix("tag:") {
+        Some(rest) => (true, rest),
+        None => (false, trimmed),
+    };
+    let bytes = name.as_bytes();
+    let ok = bytes.len() <= 63
+        && bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-');
     if !ok {
-        return invalid(format!(
-            "\"{tag}\" is not an ACL tag: tag: and a name of letters, digits and dashes."
-        ));
+        return invalid(if has_prefix {
+            format!(
+                "\"{trimmed}\" is not an ACL tag: tag: and a name of letters, digits and dashes."
+            )
+        } else {
+            format!(
+                "\"tag:{trimmed}\" is not an ACL tag: tag: and a name of letters, digits and dashes."
+            )
+        });
     }
-    Ok(tag)
+    if has_prefix {
+        Ok(trimmed.to_owned())
+    } else {
+        let mut out = String::with_capacity(4usize.saturating_add(trimmed.len()));
+        out.push_str("tag:");
+        out.push_str(trimmed);
+        Ok(out)
+    }
 }
 
 impl Checked {
@@ -339,10 +359,13 @@ impl Checked {
 /// `cmux-tailnet: other-tailnet NAME` (refused, nothing changed) and a last line
 /// `cmux-tailnet-joined {json}` that [`parse_joined`] reads.
 pub fn vm_join_script(checked: &Checked) -> String {
+    use std::fmt::Write as _;
+
     let r = &checked.request;
-    let mut s = String::new();
-    s.push_str("#!/bin/sh\n# cmux: join this machine to the user's tailnet (cmux-tailnet-join).\nset -eu\n");
-    s.push_str(&format!("k={KEY_FILE}\ntrap 'rm -f \"$k\" 2>/dev/null || true' EXIT INT TERM\n"));
+    let mut s = String::with_capacity(1536);
+    s.push_str("#!/bin/sh\n# cmux: join this machine to the user's tailnet (cmux-tailnet-join).\nset -eu\nk=");
+    s.push_str(KEY_FILE);
+    s.push_str("\ntrap 'rm -f \"$k\" 2>/dev/null || true' EXIT INT TERM\n");
     s.push_str("if [ -L \"$k\" ] || [ ! -f \"$k\" ]; then echo 'cmux-tailnet: the key file is missing or a symlink' >&2; exit 3; fi\n");
     s.push_str("[ -f \"$k\" ] || { echo 'cmux-tailnet: no key file' >&2; exit 2; }\n");
     s.push_str(
@@ -360,17 +383,14 @@ pub fn vm_join_script(checked: &Checked) -> String {
     if !r.switch_from_other_tailnet {
         s.push_str("if [ \"$state\" = Running ]; then\n");
         s.push_str("  cur=$(tailscale debug prefs 2>/dev/null | sed -n 's/.*\"ControlURL\": *\"\\([^\"]*\\)\".*/\\1/p' | head -n1)\n");
-        let want = r
-            .control_url
-            .clone()
-            .unwrap_or_else(|| "https://controlplane.tailscale.com".to_owned());
-        s.push_str(&format!(
-            "  if [ -n \"$cur\" ] && [ \"${{cur%/}}\" != {} ]; then echo \"cmux-tailnet: other-tailnet $cur\"; exit 4; fi\n",
-            shell_quote(&want)
-        ));
-        s.push_str("fi\n");
+        let want = r.control_url.as_deref().unwrap_or("https://controlplane.tailscale.com");
+        s.push_str("  if [ -n \"$cur\" ] && [ \"${cur%/}\" != ");
+        push_shell_quoted(&mut s, want);
+        s.push_str(" ]; then echo \"cmux-tailnet: other-tailnet $cur\"; exit 4; fi\nfi\n");
     }
-    s.push_str(&format!("tailscale login {} >&2\n", login_args(checked)));
+    s.push_str("tailscale login ");
+    push_login_args(&mut s, r);
+    s.push_str(" >&2\n");
     if r.ssh {
         s.push_str("tailscale set --ssh=true >&2\n");
     }
@@ -379,17 +399,43 @@ pub fn vm_join_script(checked: &Checked) -> String {
     let scheme = if r.control_url.is_none() { "https" } else { "http" };
     for port in &r.serve {
         let verb = if port.funnel { "funnel" } else { "serve" };
-        s.push_str(&format!(
-            "tailscale {verb} --bg --{scheme}={} http://127.0.0.1:{} >&2\n",
+        let _ = writeln!(
+            s,
+            "tailscale {verb} --bg --{scheme}={} http://127.0.0.1:{} >&2",
             port.https_port, port.local_port
-        ));
+        );
     }
     s.push_str("printf 'cmux-tailnet-joined '; tailscale status --json --peers=false | tr -d '\\n'; echo\n");
     s
 }
 
-fn login_args(checked: &Checked) -> String {
-    checked.login_flags().iter().map(|f| shell_quote(f)).collect::<Vec<_>>().join(" ")
+fn push_login_args(out: &mut String, r: &JoinRequest) {
+    use std::fmt::Write as _;
+
+    out.push_str("'--auth-key=file:");
+    push_shell_quoted_inner(out, KEY_FILE);
+    out.push('\'');
+    if let Some(url) = &r.control_url {
+        out.push_str(" '--login-server=");
+        push_shell_quoted_inner(out, url);
+        out.push('\'');
+    }
+    if let Some(name) = &r.hostname {
+        out.push_str(" '--hostname=");
+        push_shell_quoted_inner(out, name);
+        out.push('\'');
+    }
+    if !r.tags.is_empty() {
+        out.push_str(" '--advertise-tags=");
+        for (i, tag) in r.tags.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_shell_quoted_inner(out, tag);
+        }
+        out.push('\'');
+    }
+    let _ = write!(out, " '--timeout={JOIN_TIMEOUT_SECS}s'");
 }
 
 /// The shell script, run as root before a VM is deleted: stop Serve and Funnel and sign out, which
@@ -404,8 +450,28 @@ pub fn vm_leave_script() -> String {
         .to_owned()
 }
 
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
+#[inline]
+fn push_shell_quoted_inner(out: &mut String, text: &str) {
+    if !text.as_bytes().contains(&b'\'') {
+        out.push_str(text);
+        return;
+    }
+    let mut rest = text;
+    while let Some(idx) = rest.find('\'') {
+        if let Some(before) = rest.get(..idx) {
+            out.push_str(before);
+        }
+        out.push_str("'\\''");
+        rest = rest.get(idx.saturating_add(1)..).unwrap_or("");
+    }
+    out.push_str(rest);
+}
+
+#[inline]
+fn push_shell_quoted(out: &mut String, text: &str) {
+    out.push('\'');
+    push_shell_quoted_inner(out, text);
+    out.push('\'');
 }
 
 /// The folder the join's files live in on a VM (tmpfs: gone at reboot).
@@ -424,19 +490,37 @@ const ROOT: &str = r#"root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$
 ///
 /// `user` is the account the file API writes as; the folder is made its own, 0700.
 pub fn prepare_command(user: &str) -> String {
-    format!(
-        "{ROOT}; u={}; if [ -L {RUN_DIR} ]; then echo 'cmux-tailnet: run dir is a symlink' >&2; exit 3; fi; root mkdir -p {RUN_DIR} && root chown -h \"$u\" {RUN_DIR} && root chmod 700 {RUN_DIR} && root rm -f {KEY_FILE} {RUN_DIR}/out {RUN_DIR}/err {RUN_DIR}/rc && echo prepared",
-        shell_quote(user)
-    )
+    let mut out = String::with_capacity(320usize.saturating_add(user.len()));
+    out.push_str(ROOT);
+    out.push_str("; u=");
+    push_shell_quoted(&mut out, user);
+    out.push_str("; if [ -L ");
+    out.push_str(RUN_DIR);
+    out.push_str(
+        " ]; then echo 'cmux-tailnet: run dir is a symlink' >&2; exit 3; fi; root mkdir -p ",
+    );
+    out.push_str(RUN_DIR);
+    out.push_str(" && root chown -h \"$u\" ");
+    out.push_str(RUN_DIR);
+    out.push_str(" && root chmod 700 ");
+    out.push_str(RUN_DIR);
+    out.push_str(" && root rm -f ");
+    out.push_str(KEY_FILE);
+    out.push(' ');
+    out.push_str(RUN_DIR);
+    out.push_str("/out ");
+    out.push_str(RUN_DIR);
+    out.push_str("/err ");
+    out.push_str(RUN_DIR);
+    out.push_str("/rc && echo prepared");
+    out
 }
 
 /// Starts the join detached (under systemd when the machine has it) and answers `started`.
 pub fn start_command() -> String {
-    let body = format!("sh {SCRIPT_FILE} >{RUN_DIR}/out 2>{RUN_DIR}/err; echo $? >{RUN_DIR}/rc");
+    const BODY: &str = "sh /run/cmux-tailnet/join.sh >/run/cmux-tailnet/out 2>/run/cmux-tailnet/err; echo $? >/run/cmux-tailnet/rc";
     format!(
-        "{ROOT}; if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then root systemctl reset-failed {UNIT} >/dev/null 2>&1; root systemd-run --quiet --collect --unit={UNIT} /bin/sh -c {} || exit 1; else root setsid /bin/sh -c {} </dev/null >/dev/null 2>&1 & fi; echo started",
-        shell_quote(&body),
-        shell_quote(&body)
+        "{ROOT}; if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then root systemctl reset-failed {UNIT} >/dev/null 2>&1; root systemd-run --quiet --collect --unit={UNIT} /bin/sh -c '{BODY}' || exit 1; else root setsid /bin/sh -c '{BODY}' </dev/null >/dev/null 2>&1 & fi; echo started",
     )
 }
 
@@ -455,19 +539,11 @@ pub enum Progress {
 }
 
 pub fn read_answer(stdout: &str) -> Progress {
-    let mut lines = stdout.splitn(2, '\n');
-    let rc = lines
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .strip_prefix("rc=")
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let (first_line, rest) = stdout.split_once('\n').unwrap_or((stdout, ""));
+    let rc = first_line.trim().strip_prefix("rc=").unwrap_or_default().trim();
     if rc.is_empty() {
         return Progress::Running;
     }
-    let rest = lines.next().unwrap_or_default();
     let (out, err) = rest.split_once("cmux-tailnet-stderr\n").unwrap_or((rest, ""));
     match parse_joined(out) {
         Outcome::Failed(why) if rc != "0" => {
@@ -511,33 +587,20 @@ pub fn parse_joined(stdout: &str) -> Outcome {
             return Outcome::OtherTailnet { control_url: url.trim().to_owned() };
         }
         let Some(json) = line.strip_prefix("cmux-tailnet-joined ") else { continue };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        let Ok(parsed) = serde_json::from_str::<status_parse::ParsedStatus>(json) else {
             return Outcome::Failed("tailscale status did not answer JSON".to_owned());
         };
-        let state = value.get("BackendState").and_then(serde_json::Value::as_str);
-        if state != Some("Running") {
+        if parsed.backend_state.as_deref() != Some("Running") {
             return Outcome::Failed(format!(
                 "the node is {} after sign-in",
-                state.unwrap_or("in an unknown state")
+                parsed.backend_state.as_deref().unwrap_or("in an unknown state")
             ));
         }
-        let null = serde_json::Value::Null;
-        let me = value.get("Self").unwrap_or(&null);
-        let strings = |v: &serde_json::Value| -> Vec<String> {
-            v.as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default()
-        };
         return Outcome::Joined(Joined {
-            dns_name: me
-                .get("DNSName")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .trim_end_matches('.')
-                .to_owned(),
-            ips: me.get("TailscaleIPs").map(strings).unwrap_or_default(),
-            tags: me.get("Tags").map(strings).unwrap_or_default(),
-            online: me.get("Online").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            dns_name: parsed.me.dns_name,
+            ips: parsed.me.ips,
+            tags: parsed.me.tags,
+            online: parsed.me.online,
         });
     }
     Outcome::Failed("the join script ended without a result".to_owned())

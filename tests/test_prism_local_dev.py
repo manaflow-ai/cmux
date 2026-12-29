@@ -1951,6 +1951,427 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 srv.close()
 
 
+    def test_wave12_periodic_warm_launchagent_warm_all_and_doctor_status(self) -> None:
+        import plistlib as _plistlib
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo1 = root / "repo1"
+            repo2 = root / "repo2"
+            repo1.mkdir()
+            repo2.mkdir()
+            for r in (repo1, repo2):
+                subprocess.run(["git", "init", "-q", str(r)], check=True, timeout=10)
+                (r / "f.txt").write_text(r.name + "\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(r), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(r), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                    check=True, timeout=10,
+                )
+
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root)}
+            warm_plist = root / "com.cmuxterm.hq.prism-warm.plist"
+            store = root / "store"
+
+            # Reject unsafe interval bounds
+            p_bad = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "install-warm-agent",
+                    "--repo", str(repo1), "--interval-s", "10", "--dry-run",
+                ],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertNotEqual(p_bad.returncode, 0)
+
+            # Install valid bounded LaunchAgent plist (--no-launchd)
+            p_ok = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "install-warm-agent",
+                    "--repo", str(repo1), "--repo", str(repo2),
+                    "--store", str(store), "--log-dir", str(root / "logs"),
+                    "--interval-s", "900", "--warm-plist", str(warm_plist),
+                    "--no-launchd",
+                ],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+            self.assertTrue(warm_plist.is_file())
+            parsed = _plistlib.loads(warm_plist.read_bytes())
+            self.assertEqual(parsed["Label"], "com.cmuxterm.hq.prism-warm")
+            self.assertEqual(parsed["StartInterval"], 900)
+            self.assertTrue(parsed["LowPriorityIO"])
+            self.assertEqual(parsed["Nice"], 10)
+            self.assertEqual(parsed["ProcessType"], "Background")
+            self.assertIn("warm-all", parsed["ProgramArguments"])
+            self.assertIn(str(repo1.resolve()), parsed["ProgramArguments"])
+            self.assertIn(str(repo2.resolve()), parsed["ProgramArguments"])
+            self.assertNotIn("token", warm_plist.read_text(encoding="utf-8").lower())
+
+            # warm-all honors CMUX_PRISM_WARM=0 kill switch
+            p_off = subprocess.run(
+                ["bash", str(SETUP_SH), "warm-all", "--repo", str(repo1), "--store", str(store), "--json"],
+                env=dict(env, CMUX_PRISM_WARM="0"), capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_off.returncode, 0, p_off.stderr)
+            self.assertTrue(json.loads(p_off.stdout)["skipped"])
+
+            # warm-all skips missing repos cleanly and warms valid repo with fake prism-bench
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            tree_hex = "c" * 64
+            fake_bench = fake_bin / "prism-bench"
+            fake_bench.write_text(
+                "\n".join([
+                    "#!/bin/sh",
+                    "case \"$1\" in",
+                    "  ingest-commit) echo '{\"tree\":\"" + tree_hex + "\"}' ;;",
+                    "  materialize) mkdir -p \"$4\" && echo ok > \"$4/f.txt\" ;;",
+                    "  gc) echo '{\"ok\":true}' ;;",
+                    "esac",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            os.chmod(fake_bench, 0o755)
+            p_wa = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "warm-all",
+                    "--repo", str(root / "missing-repo"), "--repo", str(repo1),
+                    "--ref", "HEAD", "--store", str(store), "--no-gc", "--json",
+                ],
+                env=dict(env, PATH=f"{fake_bin}:{env['PATH']}", CMUX_PRISM_APFS_TREE_CACHE="0"),
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_wa.returncode, 0, p_wa.stderr)
+            wa_out = json.loads(p_wa.stdout)
+            self.assertTrue(wa_out["ok"], wa_out)
+            self.assertTrue(wa_out["repos"][0]["skipped_missing_repo"])
+            self.assertTrue(wa_out["repos"][1]["ok"])
+
+            # uninstall-warm-agent cleans up plist
+            p_rm = subprocess.run(
+                ["bash", str(SETUP_SH), "uninstall-warm-agent", "--warm-plist", str(warm_plist), "--no-launchd"],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_rm.returncode, 0, p_rm.stderr)
+            self.assertFalse(warm_plist.exists())
+
+
+    def test_wave13_scoped_localization_cloud_handlers_ac_and_warm_all_timeout(self) -> None:
+        import plistlib as _plistlib
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts/cmux-next").mkdir(parents=True)
+            (repo / "plans/cmux-next").mkdir(parents=True)
+            (repo / "Packages/macOS/CmuxNext/Sources").mkdir(parents=True)
+            (repo / "Resources").mkdir(parents=True)
+
+            loc_runs = root / "loc-runs.txt"
+            ch_runs = root / "ch-runs.txt"
+            (repo / "scripts/localization_catalog.py").write_text(
+                f"with open({str(loc_runs)!r}, 'a') as f: f.write('1\\n')\nprint('loc ok')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts/localization-allowed-omissions.json").write_text("{}\n", encoding="utf-8")
+            (repo / "scripts/localization-plurals.json").write_text("{}\n", encoding="utf-8")
+            (repo / "scripts/localization-debt-baseline.json").write_text("{}\n", encoding="utf-8")
+            (repo / "Resources/Localizable.xcstrings").write_text('{"strings":{}}\n', encoding="utf-8")
+
+            (repo / "scripts/cmux-next/check-cloud-action-handlers.py").write_text(
+                f"with open({str(ch_runs)!r}, 'a') as f: f.write('1\\n')\nprint('ch ok')\n",
+                encoding="utf-8",
+            )
+            (repo / "plans/cmux-next/action-catalog.json").write_text('{"actions":[]}\n', encoding="utf-8")
+            (repo / "plans/cmux-next/cloud-actions-without-handler.txt").write_text("# empty\n", encoding="utf-8")
+            (repo / "Packages/macOS/CmuxNext/Sources/Handlers.swift").write_text("// handlers\n", encoding="utf-8")
+            (repo / "README.md").write_text("v1\n", encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c0"],
+                check=True, timeout=10,
+            )
+            (repo / "README.md").write_text("v1b\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True, timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root), "PRISM_DAEMON_SOCKET": sock}
+                cmd = [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "localization", "--only", "cloud-handlers", "--receipt", "-"]
+
+                # Commit 1: cold miss -> runs both
+                p1 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p1.returncode, 0, p1.stderr)
+                self.assertEqual(len(loc_runs.read_text().splitlines()), 1)
+                self.assertEqual(len(ch_runs.read_text().splitlines()), 1)
+
+                # Commit 2 touching ONLY unrelated README.md -> BOTH hit prismd across commits!
+                (repo / "README.md").write_text("v2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2"],
+                    check=True, timeout=10,
+                )
+                p2 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                execs2 = {e["id"]: e for e in json.loads(p2.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs2["localization"].get("cache"), "prismd")
+                self.assertEqual(execs2["cloud-handlers"].get("cache"), "prismd")
+                self.assertEqual(len(loc_runs.read_text().splitlines()), 1)
+                self.assertEqual(len(ch_runs.read_text().splitlines()), 1)
+
+                # Dirty edit to Localizable.xcstrings -> invalidates ONLY localization, cloud-handlers STILL hits!
+                (repo / "Resources/Localizable.xcstrings").write_text('{"strings":{"a":{}}}\n', encoding="utf-8")
+                p3 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p3.returncode, 0, p3.stderr)
+                execs3 = {e["id"]: e for e in json.loads(p3.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs3["localization"].get("cache"))
+                self.assertEqual(execs3["cloud-handlers"].get("cache"), "prismd")
+                self.assertEqual(len(loc_runs.read_text().splitlines()), 2)
+                self.assertEqual(len(ch_runs.read_text().splitlines()), 1)
+
+                # Dirty edit to Packages/macOS/CmuxNext/Sources/Handlers.swift -> invalidates cloud-handlers!
+                (repo / "Packages/macOS/CmuxNext/Sources/Handlers.swift").write_text("// updated\n", encoding="utf-8")
+                p4 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p4.returncode, 0, p4.stderr)
+                execs4 = {e["id"]: e for e in json.loads(p4.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs4["cloud-handlers"].get("cache"))
+                self.assertEqual(len(ch_runs.read_text().splitlines()), 2)
+
+                # Verify install-warm-agent --timeout-s propagates into rendered plist and rejects invalid bounds
+                p_bad = subprocess.run(
+                    ["bash", str(SETUP_SH), "install-warm-agent", "--repo", str(repo), "--timeout-s", "5", "--dry-run"],
+                    env=env, capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertNotEqual(p_bad.returncode, 0)
+                wp = root / "com.cmuxterm.hq.prism-warm.plist"
+                p_wp = subprocess.run(
+                    [
+                        "bash", str(SETUP_SH), "install-warm-agent",
+                        "--repo", str(repo), "--timeout-s", "450",
+                        "--warm-plist", str(wp), "--no-launchd",
+                    ],
+                    env=env, capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertEqual(p_wp.returncode, 0, p_wp.stderr)
+                parsed_wp = _plistlib.loads(wp.read_bytes())
+                self.assertIn("--timeout-s", parsed_wp["ProgramArguments"])
+                self.assertIn("450", parsed_wp["ProgramArguments"])
+            finally:
+                srv.close()
+
+
+    def test_wave14_scoped_feature_flags_backend_migrations_and_partial_clone_warm(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts/ci").mkdir(parents=True)
+            (repo / "web/app/lib").mkdir(parents=True)
+            (repo / "Packages/Shared/Foo").mkdir(parents=True)
+            (repo / "backend/db/migrations").mkdir(parents=True)
+
+            ff_count = root / "ff.count"
+            bm_count = root / "bm.count"
+            (repo / "scripts/ci/cmux_now_epoch.py").write_text("EPOCH = 1\n", encoding="utf-8")
+            (repo / "scripts/retired-feature-flags.txt").write_text("# retired\n", encoding="utf-8")
+            (repo / "web/app/lib/feature-flags.ts").write_text("export const FEATURE_FLAGS = [];\n", encoding="utf-8")
+            (repo / "Packages/Shared/Foo/Flag.swift").write_text("let flag = true\n", encoding="utf-8")
+            (repo / "backend/db/migrations/0001_init.sql").write_text("SELECT 1;\n", encoding="utf-8")
+            (repo / "README.md").write_text("v1\n", encoding="utf-8")
+
+            (repo / "scripts/lint-feature-flags.py").write_text(
+                f"with open({str(ff_count)!r}, 'a') as f: f.write('x\\n')\nprint('flags ok')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts/check-backend-migration-flow.py").write_text(
+                f"with open({str(bm_count)!r}, 'a') as f: f.write('x\\n')\nprint('migrations ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+            c1_sha = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.strip()
+            subprocess.run(
+                ["git", "-C", str(repo), "update-ref", "refs/remotes/origin/feat-cmux-next", c1_sha],
+                check=True, timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_NOW_EPOCH": "1767225600",
+                }
+                # 1. Cold run populates prismd AC for both feature-flags and backend-migrations
+                p1 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "feature-flags", "--only", "backend-migrations", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stderr)
+                self.assertEqual(len(ff_count.read_text().splitlines()), 1)
+                self.assertEqual(len(bm_count.read_text().splitlines()), 1)
+
+                # 2. Unrelated commit hits prismd AC for BOTH checks across commits!
+                (repo / "README.md").write_text("v2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2"],
+                    check=True,
+                    timeout=10,
+                )
+                p2 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "feature-flags", "--only", "backend-migrations", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                execs2 = {e["id"]: e for e in json.loads(p2.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs2["feature-flags"].get("cache"), "prismd")
+                self.assertEqual(execs2["backend-migrations"].get("cache"), "prismd")
+                self.assertEqual(len(ff_count.read_text().splitlines()), 1)
+                self.assertEqual(len(bm_count.read_text().splitlines()), 1)
+
+                # 3. Editing a Swift file under Packages/ invalidates feature-flags only
+                (repo / "Packages/Shared/Foo/Flag.swift").write_text("let flag = false\n", encoding="utf-8")
+                p3 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "feature-flags", "--only", "backend-migrations", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p3.returncode, 0, p3.stderr)
+                execs3 = {e["id"]: e for e in json.loads(p3.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs3["feature-flags"].get("cache"))
+                self.assertEqual(execs3["backend-migrations"].get("cache"), "prismd")
+                self.assertEqual(len(ff_count.read_text().splitlines()), 2)
+                self.assertEqual(len(bm_count.read_text().splitlines()), 1)
+
+                # 4. Changing CMUX_NOW_EPOCH invalidates feature-flags
+                env_later = dict(env, CMUX_NOW_EPOCH="1767312000")
+                p4 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "feature-flags", "--receipt", "-"],
+                    env=env_later, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p4.returncode, 0, p4.stderr)
+                execs4 = {e["id"]: e for e in json.loads(p4.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs4["feature-flags"].get("cache"))
+                self.assertEqual(len(ff_count.read_text().splitlines()), 3)
+
+                # 5. Adding a dirty migration file bypasses backend-migrations cache (live gh PR check)
+                (repo / "backend/db/migrations/0002_new.sql").write_text("SELECT 2;\n", encoding="utf-8")
+                p5 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "backend-migrations", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p5.returncode, 0, p5.stderr)
+                execs5 = {e["id"]: e for e in json.loads(p5.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs5["backend-migrations"].get("cache"))
+                self.assertEqual(len(bm_count.read_text().splitlines()), 2)
+                p6 = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "backend-migrations", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p6.returncode, 0, p6.stderr)
+                execs6 = {e["id"]: e for e in json.loads(p6.stdout)["evidence"]["executions"]}
+                self.assertIsNone(execs6["backend-migrations"].get("cache"))
+                self.assertEqual(len(bm_count.read_text().splitlines()), 3)
+            finally:
+                srv.close()
+
+            # 6. Partial-clone no-lazy-fetch fast-fail in cmux_worktree prism-warm & prism-local-setup.sh warm-all
+            p_repo = root / "partial"
+            p_repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(p_repo)], check=True, timeout=10)
+            (p_repo / "a.txt").write_text("1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(p_repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(p_repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "m1"],
+                check=True, timeout=10,
+            )
+            m1 = subprocess.run(
+                ["git", "-C", str(p_repo), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.strip()
+            subprocess.run(["git", "-C", str(p_repo), "update-ref", "refs/remotes/origin/main", m1], check=True, timeout=10)
+            (p_repo / "b.txt").write_text("2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(p_repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(p_repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "m2"],
+                check=True, timeout=10,
+            )
+            m2 = subprocess.run(
+                ["git", "-C", str(p_repo), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True, timeout=10,
+            ).stdout.strip()
+            subprocess.run(["git", "-C", str(p_repo), "config", "remote.origin.promisor", "true"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(p_repo), "config", "remote.origin.partialclonefilter", "blob:none"], check=True, timeout=10)
+
+            env_log = root / "bench-env.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_bench = bin_dir / "prism-bench"
+            fake_bench.write_text(
+                f"""#!/usr/bin/env python3
+import json, os, sys
+with open({str(env_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(f"{{os.environ.get('GIT_NO_LAZY_FETCH')}}|{{os.environ.get('GIT_TERMINAL_PROMPT')}}|{{sys.argv[1:]}}" + chr(10))
+if sys.argv[1] == "ingest-commit":
+    if sys.argv[3] == {m1!r}:
+        print("prism-bench: git cat-file --batch: unexpected header: a2bd855d794e036f8525d15bbf3a3b6f50a506b0 missing", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({{"tree": "d" * 64}}))
+    sys.exit(0)
+sys.exit(0)
+""",
+                encoding="utf-8",
+            )
+            fake_bench.chmod(0o755)
+            store = root / "store"
+            w_env = {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(root),
+                "CMUX_PRISM_APFS_TREE_CACHE": "0",
+            }
+            p_warm = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "warm-all",
+                    "--store", str(store),
+                    "--repo", str(p_repo),
+                    "--ref", "refs/remotes/origin/main",
+                    "--ref", "HEAD",
+                    "--timeout-s", "30",
+                    "--no-gc",
+                    "--json",
+                ],
+                env=w_env, capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(p_warm.returncode, 0, p_warm.stdout + p_warm.stderr)
+            rep = json.loads(p_warm.stdout)
+            self.assertTrue(rep["ok"], rep)
+            refs = {x["ref"]: x for x in rep["repos"][0]["refs"]}
+            self.assertTrue(refs["refs/remotes/origin/main"].get("skipped"))
+            self.assertEqual(refs["refs/remotes/origin/main"].get("reason"), "partial_clone_missing_blobs")
+            self.assertTrue(refs["HEAD"]["report"]["ingested"])
+            self.assertEqual(refs["HEAD"]["commit"], m2)
+            for line in env_log.read_text(encoding="utf-8").splitlines():
+                self.assertTrue(line.startswith("1|0|"), line)
+
 if __name__ == "__main__":
     unittest.main()
 
