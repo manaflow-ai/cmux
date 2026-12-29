@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 /// Forwards the Settings page's Slack requests without exposing its Cloud bearer to JavaScript.
@@ -69,7 +69,7 @@ public final class SlackPageProvider: PageProvider {
 }
 
 /// A person's Slack app configuration token and the bot name they want. Never persisted or logged.
-public struct SlackOwnBot: Sendable {
+public nonisolated struct SlackOwnBot: Sendable {
     public let configToken: String
     public let name: String?
 
@@ -80,7 +80,7 @@ public struct SlackOwnBot: Sendable {
 }
 
 /// The platform's Allow-page return link, `cmux://slack/connected` (or this build's scheme).
-public struct SlackConnectedLink {
+public nonisolated struct SlackConnectedLink {
     public init() {}
     /// Shows Settings > Accounts with a one-shot hint to re-read the connection, and reports whether `url` was the link.
     /// The link carries nothing the page trusts: the page asks Cloud which workspace is connected.

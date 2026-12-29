@@ -17,6 +17,7 @@ import Foundation
 @MainActor public final class WebKitSetupGate {
     public enum State: Sendable { case unknown, probing, ready, slow }
     public private(set) var state = State.unknown
+    // timeout: intentional 2s UX cap for off-main-thread sandboxd readiness probe before falling back to cold WebKit load (rechecked with backoff)
     public nonisolated static let timeout: Duration = .seconds(2)
     /// How long the first slow mark waits before the setup is asked again.
     public nonisolated static let recheck: Duration = .seconds(30)

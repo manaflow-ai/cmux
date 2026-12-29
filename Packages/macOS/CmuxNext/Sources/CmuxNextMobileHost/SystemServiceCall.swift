@@ -1,5 +1,6 @@
 public import CmuxNextCompat
 import Dispatch
+import CmuxNextWakeups
 
 /// Asks a macOS service that may never answer, off the main thread and with a limit.
 ///
@@ -15,7 +16,7 @@ import Dispatch
 /// let call = SystemServiceCall(owner: "iphone.standbyAgentCall")
 /// guard let status = try await call.ask({ SMAppService.agent(plistName: name).status }) else { return .unknown }
 /// ```
-public final class SystemServiceCall: Sendable {
+public nonisolated final class SystemServiceCall: Sendable {
     /// How long ``ask(_:)`` waits for an answer.
     public let limit: Duration
     private let owner: String
@@ -61,7 +62,7 @@ public final class SystemServiceCall: Sendable {
     }
 
     /// Resumes the caller once, with whichever comes first: the service's answer or the limit.
-    private final class Answer<T: Sendable>: Sendable {
+    private nonisolated final class Answer<T: Sendable>: Sendable {
         // concurrency-allow: the caller's continuation, taken once by the lane thread or the deadline (lock carve-out: resumed outside it).
         private let caller: Mutex<CheckedContinuation<T?, any Error>?>
 
