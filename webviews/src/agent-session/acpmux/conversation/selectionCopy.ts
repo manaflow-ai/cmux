@@ -16,6 +16,7 @@
 // table), whose plain text is then the page's with each chip's words swapped for its link
 // (chipCopy.ts). With math, mathCopy.ts's copy does the same; math it declines keeps the chips'
 // links here.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { copyHref, htmlMarkdown } from "../richClipboard";
 import { safeHref } from "../replyHref";
 import { chipText, chipsAsLinks, withWholeChips } from "./chipCopy";
@@ -31,17 +32,55 @@ const KEEP = new Set(["href", "start", "colspan", "rowspan", "src", "alt"]);
 /// image that opens) is unwrapped, its words and picture kept.
 /// A list's drawn number and bullet are the list's own markers in the copy (`<ol>`, `<ul>`).
 const CHROME = "svg, [aria-hidden='true'], [hidden], .sr-only, .cv-li__num, .cv-li__bullet";
-/// The document the listener is on: once per page, and again for a new one (a test's next DOM).
-let installedOn: Document | undefined;
+const CODE_LANG_RE = /^language-[\w+#-]+$/;
+/// Documents with the visibility-hibernated copy listener installed (once per document).
+const installedDocs = new WeakSet<Document>();
 
 export function installSelectionCopy() {
-  if (typeof document === "undefined" || installedOn === document) return;
-  installedOn = document;
-  document.addEventListener("copy", onCopy);
+  if (typeof document === "undefined") return;
+  const doc = document;
+  if (installedDocs.has(doc)) return;
+  installedDocs.add(doc);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    doc.addEventListener("copy", onCopy);
+    attached = true;
+  };
+  const detach = () => {
+    if (!attached) return;
+    doc.removeEventListener("copy", onCopy);
+    attached = false;
+  };
+  if (!isPageHidden(doc)) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
 }
 
 function elementOf(node: Node): Element | null {
   return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function hasListItem(container: Element): boolean {
+  const children = container.children;
+  for (let i = 0; i < children.length; i += 1) {
+    if (children[i]!.tagName === "LI") return true;
+  }
+  return false;
+}
+
+function firstIntersectedListItemIndex(list: Element, range: Range): number {
+  const children = list.children;
+  let itemIndex = 0;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.tagName !== "LI") continue;
+    if (range.intersectsNode(child)) return itemIndex;
+    itemIndex += 1;
+  }
+  return -1;
 }
 
 /** The selection's HTML, cleaned of the transcript's chrome and attributes; null when it is not one
@@ -72,11 +111,10 @@ export function selectionHtml(selected: Range): string | null {
   // A selection inside one list clones its items without the list: put them back in it, an ordered
   // list numbered from its first selected item.
   const list = elementOf(range.commonAncestorContainer)?.closest("ul, ol");
-  if (list && reply.contains(list) && [...holder.children].some((child) => child.tagName === "LI")) {
+  if (list && reply.contains(list) && hasListItem(holder)) {
     const wrapper = document.createElement(list.tagName.toLowerCase());
     if (list.tagName === "OL") {
-      const items = [...list.children].filter((child) => child.tagName === "LI");
-      const first = items.findIndex((item) => range.intersectsNode(item));
+      const first = firstIntersectedListItemIndex(list, range);
       const start = (Number(list.getAttribute("start") ?? 1) || 1) + Math.max(first, 0);
       if (start !== 1) wrapper.setAttribute("start", String(start));
     }
@@ -93,7 +131,7 @@ function cleanSelectionHtml(holder: HTMLElement): string {
   for (const element of holder.querySelectorAll("*"))
     for (const name of element.getAttributeNames()) {
       // A fenced code language is content metadata, not the transcript's styling.
-      if (name === "class" && element.tagName === "CODE" && /^language-[\w+#-]+$/.test(element.className)) continue;
+      if (name === "class" && element.tagName === "CODE" && CODE_LANG_RE.test(element.className)) continue;
       // Plain prompts rely on pre-wrap for their line ends and indentation. This one safe style
       // is content layout; no transcript colors or fonts travel with it.
       if (name === "style" && element.tagName === "SPAN" && element.getAttribute(name) === "white-space: pre-wrap;")

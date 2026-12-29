@@ -488,6 +488,53 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "keep")
         self.assertFalse((self.root / "src" / "sub" / "ephemeral.o").exists())
 
+    def test_sync_tree_parallel_subtrees_preserve_identical_times_and_prune_excludes(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_tree_mod", ROOT / "scripts/ci/sync_tree.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # Create multiple depth-2 subtrees so parallel dispatch runs across workers.
+        for pkg in ("PkgA", "PkgB", "PkgC", "PkgD"):
+            d = self.workspace / "Packages" / pkg / "Sources"
+            d.mkdir(parents=True)
+            (d / "file.swift").write_text(f"struct {pkg} {{}}\n")
+            (d / "empty.swift").write_text("")
+        excl = self.workspace / "cmux-tui" / "target" / "debug"
+        excl.mkdir(parents=True)
+        (excl / "artifact.o").write_text("skip")
+        dst = self.root / "src"
+        first = mod.sync_tree(
+            self.workspace, dst, identical_times=True, exclude=frozenset({"cmux-tui/target"})
+        )
+        self.assertGreaterEqual(first.copied, 8)
+        self.assertFalse((dst / "cmux-tui" / "target").exists())
+        # Pin old mtimes on dst, advance mtimes on workspace, and edit only PkgB.
+        old_ns = 1_650_000_000_000_000_000
+        new_ns = 1_750_000_000_000_000_000
+        inodes = {}
+        for pkg in ("PkgA", "PkgB", "PkgC", "PkgD"):
+            dst_f = dst / "Packages" / pkg / "Sources" / "file.swift"
+            dst_e = dst / "Packages" / pkg / "Sources" / "empty.swift"
+            os.utime(dst_f, ns=(old_ns, old_ns))
+            os.utime(dst_e, ns=(old_ns, old_ns))
+            inodes[pkg] = dst_f.stat().st_ino
+            os.utime(self.workspace / "Packages" / pkg / "Sources" / "file.swift", ns=(new_ns, new_ns))
+            os.utime(self.workspace / "Packages" / pkg / "Sources" / "empty.swift", ns=(new_ns, new_ns))
+        (self.workspace / "Packages" / "PkgB" / "Sources" / "file.swift").write_text("struct PkgB { let v = 2 }\n")
+        second = mod.sync_tree(
+            self.workspace, dst, identical_times=True, exclude=frozenset({"cmux-tui/target"})
+        )
+        self.assertEqual(second.copied, 1)
+        self.assertGreaterEqual(second.identical, 7)
+        for pkg in ("PkgA", "PkgC", "PkgD"):
+            dst_f = dst / "Packages" / pkg / "Sources" / "file.swift"
+            self.assertEqual(dst_f.stat().st_ino, inodes[pkg])
+            self.assertEqual(dst_f.stat().st_mtime_ns, old_ns)
+        self.assertEqual(
+            (dst / "Packages" / "PkgB" / "Sources" / "file.swift").read_text(),
+            "struct PkgB { let v = 2 }\n",
+        )
+
     def test_it_refuses_inputs_that_would_produce_a_wrong_build(self):
         cases = {
             "root inside the workspace": {"root": self.workspace / "inner"},
