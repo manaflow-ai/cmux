@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -583,7 +584,8 @@ class ConvertTests(unittest.TestCase):
                 if argv[0] == "ffprobe":
                     return SimpleNamespace(returncode=0, stdout='{"streams":[{"r_frame_rate":"60/1"}]}', stderr="")
                 if argv[-1].endswith(".gif"):
-                    calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0].removeprefix("[0:v]"))
+                    chain = argv[argv.index("-filter_complex") + 1]
+                    calls.append(re.search(r"fps=\d+", chain).group(0))
                 Path(argv[-1]).write_bytes(GIF + (b"0" * 4096 if len(calls) < 3 else b""))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
