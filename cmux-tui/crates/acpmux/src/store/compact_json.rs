@@ -54,8 +54,7 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
     let mut stack: [Option<Frame<'_>>; MAX_DEPTH] = [None; MAX_DEPTH];
     let mut depth: usize = 0;
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    while let Some(&b) = bytes.get(i) {
         if b.is_ascii_whitespace() {
             return false;
         }
@@ -64,8 +63,7 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 let start = i + 1;
                 i = start;
                 let mut has_escape = false;
-                while i < bytes.len() {
-                    let c = bytes[i];
+                while let Some(&c) = bytes.get(i) {
                     if c == b'\\' {
                         let Some(&esc) = bytes.get(i + 1) else {
                             return false;
@@ -86,14 +84,16 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                     return false;
                 }
                 let end = i;
-                if depth > 0
-                    && let Some(Frame::Object { expecting_key, prev_key }) = &mut stack[depth - 1]
+                if let Some(Some(Frame::Object { expecting_key, prev_key })) =
+                    depth.checked_sub(1).and_then(|d| stack.get_mut(d))
                     && *expecting_key
                 {
                     if has_escape {
                         return false;
                     }
-                    let key = &bytes[start..end];
+                    let Some(key) = bytes.get(start..end) else {
+                        return false;
+                    };
                     if prev_key.is_some_and(|prev| prev >= key) {
                         return false;
                     }
@@ -102,56 +102,46 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 }
                 i += 1;
             }
-            b'{' => {
-                if depth >= MAX_DEPTH {
+            b'{' | b'[' => {
+                let Some(slot) = stack.get_mut(depth) else {
                     return false;
-                }
-                stack[depth] = Some(Frame::Object { expecting_key: true, prev_key: None });
-                depth += 1;
-                i += 1;
-            }
-            b'[' => {
-                if depth >= MAX_DEPTH {
-                    return false;
-                }
-                stack[depth] = Some(Frame::Array);
+                };
+                *slot = Some(if b == b'{' {
+                    Frame::Object { expecting_key: true, prev_key: None }
+                } else {
+                    Frame::Array
+                });
                 depth += 1;
                 i += 1;
             }
             b'}' | b']' => {
-                if depth == 0 {
+                let Some(next) = depth.checked_sub(1) else {
                     return false;
+                };
+                depth = next;
+                if let Some(slot) = stack.get_mut(depth) {
+                    *slot = None;
                 }
-                depth -= 1;
-                stack[depth] = None;
-                if depth > 0
-                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
+                if let Some(Some(Frame::Object { expecting_key, .. })) =
+                    depth.checked_sub(1).and_then(|d| stack.get_mut(d))
                 {
                     *expecting_key = false;
                 }
                 i += 1;
             }
-            b',' => {
-                if depth > 0
-                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
+            b',' | b':' => {
+                if let Some(Some(Frame::Object { expecting_key, .. })) =
+                    depth.checked_sub(1).and_then(|d| stack.get_mut(d))
                 {
-                    *expecting_key = true;
-                }
-                i += 1;
-            }
-            b':' => {
-                if depth > 0
-                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
-                {
-                    *expecting_key = false;
+                    *expecting_key = b == b',';
                 }
                 i += 1;
             }
             b'-' | b'0'..=b'9' => {
                 let start = i;
                 let mut is_float = false;
-                while i < bytes.len() {
-                    match bytes[i] {
+                while let Some(&c) = bytes.get(i) {
+                    match c {
                         b'0'..=b'9' | b'-' | b'+' => i += 1,
                         b'.' | b'e' | b'E' => {
                             is_float = true;
@@ -160,7 +150,10 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                         _ => break,
                     }
                 }
-                if !is_canonical_number(&text[start..i], is_float) {
+                let Some(num_raw) = text.get(start..i) else {
+                    return false;
+                };
+                if !is_canonical_number(num_raw, is_float) {
                     return false;
                 }
             }
@@ -182,17 +175,20 @@ fn is_canonical_number(raw: &str, is_float: bool) -> bool {
             return false;
         }
         let mut buf = [0u8; 32];
-        let mut cur = std::io::Cursor::new(&mut buf[..]);
+        let mut cur = std::io::Cursor::new(buf.as_mut_slice());
         if serde_json::to_writer(&mut cur, &v).is_err() {
             return false;
         }
-        let len = cur.position() as usize;
-        &buf[..len] == bytes
-    } else if bytes[0] == b'-' {
-        // Integer `-0` canonicalizes to `-0.0` in serde_json; reject `-0`, leading zeros, and i64 overflow.
-        !(bytes.len() > 1 && bytes[1] == b'0') && raw.parse::<i64>().is_ok()
-    } else {
-        !(bytes.len() > 1 && bytes[0] == b'0') && raw.parse::<u64>().is_ok()
+        let pos = cur.position();
+        return usize::try_from(pos).ok().and_then(|len| buf.get(..len)) == Some(bytes);
+    }
+    // Integer `-0` canonicalizes to `-0.0` in serde_json; reject `-0`, leading zeros, and overflow.
+    match bytes {
+        [b'-', b'0', ..] => false,
+        [b'-', ..] => raw.parse::<i64>().is_ok(),
+        [b'0', _, ..] => false,
+        [_, ..] => raw.parse::<u64>().is_ok(),
+        [] => false,
     }
 }
 
