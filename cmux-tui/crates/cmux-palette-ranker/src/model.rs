@@ -14,37 +14,47 @@ use std::collections::{HashMap, HashSet};
 /// The prefix of a model op's `operation`.
 pub const OPERATION_PREFIX: &str = "model.";
 
-/// Runs model op `operation` (with its `model.` prefix) on `request` (the whole request JSON).
-pub fn call(operation: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+/// Runs model op `operation` (with its `model.` prefix) on `request`, serializing the JSON
+/// answer directly into `out` (reusing its capacity across calls).
+pub(crate) fn call_into(operation: &str, request: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
     let op = operation.strip_prefix(OPERATION_PREFIX).unwrap_or(operation);
     fn run<Q: for<'de> Deserialize<'de>, A: Serialize>(
         request: &[u8],
+        out: &mut Vec<u8>,
         answer: impl FnOnce(Q) -> A,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(), String> {
         let parsed: Q = serde_json::from_slice(request).map_err(|error| error.to_string())?;
-        serde_json::to_vec(&answer(parsed)).map_err(|error| error.to_string())
+        out.clear();
+        serde_json::to_writer(out, &answer(parsed)).map_err(|error| error.to_string())
     }
     match op {
         "wordHighlights" => {
-            run(request, |q: WordHighlightsRequest| word_highlights(&q.title, &q.words))
+            run(request, out, |q: WordHighlightsRequest| word_highlights(&q.title, &q.words))
         }
-        "querySections" => run(request, |q: QuerySectionsRequest| query_sections(&q)),
-        "unranked" => run(request, |q: UnrankedRequest| unranked(&q)),
-        "resolveRank" => run(request, |q: ResolveRankRequest| resolve_rank(&q)),
-        "storeEmptyRank" => run(request, |q: StoreEmptyRankRequest| store_empty_rank(&q)),
-        "selectionAfterRemoving" => run(request, |q: SelectionAfterRemovingRequest| {
+        "querySections" => run(request, out, |q: QuerySectionsRequest| query_sections(&q)),
+        "unranked" => run(request, out, |q: UnrankedRequest| unranked(&q)),
+        "resolveRank" => run(request, out, |q: ResolveRankRequest| resolve_rank(&q)),
+        "storeEmptyRank" => run(request, out, |q: StoreEmptyRankRequest| store_empty_rank(&q)),
+        "selectionAfterRemoving" => run(request, out, |q: SelectionAfterRemovingRequest| {
             selection_after_removing(&q.removed, &q.rows)
         }),
-        "moveSelection" => run(request, |q: MoveSelectionRequest| move_selection(&q)),
-        "moveRail" => run(request, |q: MoveRailRequest| move_rail(q.count, q.index, q.delta)),
-        "selectableRows" => run(request, |q: SelectableRowsRequest| {
+        "moveSelection" => run(request, out, |q: MoveSelectionRequest| move_selection(&q)),
+        "moveRail" => run(request, out, |q: MoveRailRequest| move_rail(q.count, q.index, q.delta)),
+        "selectableRows" => run(request, out, |q: SelectableRowsRequest| {
             selectable_rows(&q.shown, q.navigable.as_deref())
         }),
-        "actionsMenuKey" => run(request, |q: ActionsMenuKeyRequest| actions_menu_key(&q)),
-        "prefixHints" => run(request, |q: PrefixHintsRequest| prefix_hints(&q)),
-        "querySelection" => run(request, |q: QuerySelectionRequest| query_selection(&q)),
+        "actionsMenuKey" => run(request, out, |q: ActionsMenuKeyRequest| actions_menu_key(&q)),
+        "prefixHints" => run(request, out, |q: PrefixHintsRequest| prefix_hints(&q)),
+        "querySelection" => run(request, out, |q: QuerySelectionRequest| query_selection(&q)),
         _ => Err(format!("unknown palette model op {operation:?}")),
     }
+}
+
+/// Runs model op `operation` (with its `model.` prefix) on `request` (the whole request JSON).
+pub fn call(operation: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    call_into(operation, request, &mut out)?;
+    Ok(out)
 }
 
 /// Answers `call` as a JSON value (tests and hosts that hold JSON values).
@@ -82,19 +92,19 @@ fn word_highlights_ascii(title: &[u8], words: &[&[u8]]) -> Vec<usize> {
         }
         let first = needle.first().copied().unwrap_or(0).to_ascii_lowercase();
         let mut start = 0usize;
-        while start + nlen <= len {
+        while let Some(end) = start.checked_add(nlen)
+            && end <= len
+        {
             if title.get(start).is_some_and(|b| b.to_ascii_lowercase() == first)
-                && title
-                    .get(start..start + nlen)
-                    .is_some_and(|win| win.eq_ignore_ascii_case(needle))
+                && title.get(start..end).is_some_and(|win| win.eq_ignore_ascii_case(needle))
             {
-                if let Some(span) = marked.get_mut(start..start + nlen) {
+                if let Some(span) = marked.get_mut(start..end) {
                     span.fill(true);
                 }
                 any = true;
-                start += nlen;
+                start = end;
             } else {
-                start += 1;
+                start = start.saturating_add(1);
             }
         }
     }
@@ -124,9 +134,10 @@ fn word_highlights_slices(title: &str, words: &[&str]) -> Vec<usize> {
         if needle.is_empty() || needle.len() > scalars.len() {
             continue;
         }
-        let mut start = 0;
-        while start + needle.len() <= scalars.len() {
-            let end = start + needle.len();
+        let mut start = 0usize;
+        while let Some(end) = start.checked_add(needle.len())
+            && end <= scalars.len()
+        {
             if scalars.get(start..end) == Some(needle.as_slice()) {
                 if let Some(span) = marked.get_mut(start..end) {
                     span.fill(true);
@@ -134,7 +145,7 @@ fn word_highlights_slices(title: &str, words: &[&str]) -> Vec<usize> {
                 any = true;
                 start = end;
             } else {
-                start += 1;
+                start = start.saturating_add(1);
             }
         }
     }
@@ -193,8 +204,9 @@ fn query_sections(request: &QuerySectionsRequest) -> Vec<QuerySection> {
         let title = request.titles.get(index).map(String::as_str).unwrap_or_default();
         let row = QueryRow { index, highlights: word_highlights_slices(title, &words) };
         let at = *slot.entry(section.as_str()).or_insert_with(|| {
+            let pos = order.len();
             order.push(QuerySection { section: section.clone(), rows: Vec::new() });
-            order.len() - 1
+            pos
         });
         if let Some(block) = order.get_mut(at) {
             block.rows.push(row);
@@ -376,7 +388,7 @@ struct SelectionAfterRemovingRequest {
 pub fn selection_after_removing(removed: &str, rows: &[PlacedRow]) -> Option<String> {
     let index = rows.iter().position(|row| row.id == removed)?;
     let section = &rows.get(index)?.section;
-    if let Some(next) = rows.get(index + 1).filter(|row| row.section == *section) {
+    if let Some(next) = rows.get(index.saturating_add(1)).filter(|row| row.section == *section) {
         return Some(next.id.clone());
     }
     index
@@ -406,11 +418,11 @@ fn move_selection(request: &MoveSelectionRequest) -> Option<i64> {
     if request.count <= 0 {
         return None;
     }
-    let next = request.current.unwrap_or(-1) + request.delta;
+    let next = request.current.unwrap_or(-1).saturating_add(request.delta);
     Some(if request.wrap {
         next.rem_euclid(request.count)
     } else {
-        next.clamp(0, request.count - 1)
+        next.clamp(0, request.count.saturating_sub(1))
     })
 }
 
@@ -424,7 +436,7 @@ struct MoveRailRequest {
 
 /// The rail entry `delta` steps from `index`, no wrap. None when no rail shows.
 pub fn move_rail(count: i64, index: i64, delta: i64) -> Option<i64> {
-    (count > 0).then(|| (index + delta).clamp(0, count - 1))
+    (count > 0).then(|| index.saturating_add(delta).clamp(0, count.saturating_sub(1)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -502,12 +514,12 @@ fn actions_menu_key(request: &ActionsMenuKeyRequest) -> ActionsMenuKey {
             }
             let delta = if request.key == "moveUp" { -1 } else { 1 };
             update(
-                (request.selected_index + delta + count).rem_euclid(count),
+                request.selected_index.saturating_add(delta).rem_euclid(count),
                 request.filter.clone(),
             )
         }
         "moveToFirst" | "pageUp" => update(0, request.filter.clone()),
-        "moveToLast" | "pageDown" => update((count - 1).max(0), request.filter.clone()),
+        "moveToLast" | "pageDown" => update(count.saturating_sub(1).max(0), request.filter.clone()),
         "submit" | "submitAlternate" => keep("run"),
         "toggleActions" | "closeActions" | "escape" => keep("close"),
         "back" => keep("pass"),
