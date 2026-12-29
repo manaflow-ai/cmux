@@ -14,13 +14,8 @@ final class SidebarCardTextButton: NSView {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -174,19 +169,17 @@ final class SidebarCardTextButton: NSView {
             let borderWidth = KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) ? Metrics.lineWidth(1.5) : 0
             let ink = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
             let key: LayerKey?
-            if let bgKey = ColorKey(background, in: effectiveAppearance),
-               let borderKey = ColorKey(border, in: effectiveAppearance),
-               let inkKey = ColorKey(ink, in: effectiveAppearance) {
+            if let bgKey = ColorKey(background),
+               let borderKey = ColorKey(border),
+               let inkKey = ColorKey(ink) {
                 key = LayerKey(background: bgKey, border: borderKey, borderWidth: borderWidth, ink: inkKey, scale: scale)
             } else {
                 key = nil
             }
             if let key, appliedLayerKey == key { return }
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.backgroundColor = background.cgColor
-                layer?.borderColor = border.cgColor
-                if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
-            }
+            layer?.backgroundColor = background.cgColor
+            layer?.borderColor = border.cgColor
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
             label.textColor = ink
             appliedLayerKey = key
             onApplyLayer?()
