@@ -162,6 +162,11 @@ def _prism_is_overlay_rel(rel: str) -> bool:
     return False
 
 
+def _prism_is_pycache_rel(rel: str) -> bool:
+    parts = rel.rstrip("/").split("/")
+    return "__pycache__" in parts or parts[-1].endswith((".pyc", ".pyo"))
+
+
 def _prism_repo_overlay_digest(repo: Path) -> str | None:
     """Return '' when clean, a sha256 digest when only ci-stable overlay roots (`scripts/ci`, `tests`)
     are modified/untracked/deleted (regular files only, no symlinks), or None on any other dirty path/error."""
@@ -194,6 +199,8 @@ def _prism_repo_overlay_digest(repo: Path) -> str | None:
         rel = os.fsdecode(rec[3:])
         if not _prism_is_overlay_rel(rel):
             return None
+        if code == "??" and _prism_is_pycache_rel(rel):
+            continue
         records[rel] = code
         if code[0] in ("R", "C") or code[1] in ("R", "C"):
             if idx >= len(tokens) or not tokens[idx]:

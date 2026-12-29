@@ -19,7 +19,7 @@ pub(crate) fn resets_at(message: &str) -> Option<i64> {
 /// "limit reached|1764000000": ten digits that end a word, any case.
 fn epoch_after_limit(message: &str) -> Option<i64> {
     let lower = message.to_ascii_lowercase();
-    let at = lower.find("limit reached|")? + "limit reached|".len();
+    let at = lower.find("limit reached|")?.saturating_add("limit reached|".len());
     ten_digits(message.get(at..)?)
 }
 

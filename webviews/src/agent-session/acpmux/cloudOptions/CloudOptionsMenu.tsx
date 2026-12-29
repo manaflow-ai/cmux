@@ -113,7 +113,7 @@ export function CloudOptionsMenu({
     }
     if (activeTeam === undefined && team.active) activeTeam = team.name;
   }
-  currentTeam ??= activeTeam;
+  if (currentTeam === undefined) currentTeam = activeTeam;
   // The size the chat starts with when it picks none (Settings > Machines > Default Machine Size).
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
@@ -153,7 +153,9 @@ export function CloudOptionsMenu({
   // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
   const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
+    const params: Record<string, unknown> = { id: "openSettings", section };
+    if (environment) params.environment = environment;
+    call("action.run", params).catch(() =>
       openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
     );
   };

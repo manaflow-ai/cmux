@@ -1,7 +1,8 @@
 //! Local SKILL.md discovery and explicit skill context for any ACP harness.
 use anyhow::Result;
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,68 +57,225 @@ fn discover_with_home(cwd: &Path, home: &Path, extra: &[String]) -> Vec<Skill> {
         roots.push(if let Some(p) = s.strip_prefix("~/") { home.join(p) } else { cwd.join(s) });
     }
     let mut found = BTreeMap::new();
+    let mut visited = HashSet::new();
+    let mut read_buf = Vec::with_capacity(4096);
     for root in roots {
-        scan_root(&root, 0, &mut HashSet::new(), &mut found);
+        visited.clear();
+        scan_root(&root, 0, &mut visited, &mut found, &mut read_buf);
     }
     found.into_values().collect()
 }
+
 fn scan_root(
     root: &Path,
     depth: usize,
     visited: &mut HashSet<PathBuf>,
     found: &mut BTreeMap<String, Skill>,
+    read_buf: &mut Vec<u8>,
 ) {
     if depth > 12 {
         return;
     }
+    // Probe with read_dir before canonicalize so non-existent roots incur 1 ENOENT
+    // instead of a multi-component readlink walk.
+    let Ok(entries) = fs::read_dir(root) else { return };
     let Ok(canonical) = fs::canonicalize(root) else { return };
-    if !visited.insert(canonical) {
+    if !visited.insert(canonical.clone()) {
         return;
     }
-    let Ok(entries) = fs::read_dir(root) else { return };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_file()
-            && depth == 0
-            && path.extension().and_then(|e| e.to_str()) == Some("md")
-            && path.file_name().and_then(|n| n.to_str()) != Some("SKILL.md")
-        {
-            if let Some(s) =
-                parse_skill(&path, path.file_stem().and_then(|n| n.to_str()).unwrap_or(""))
-            {
+    let mut items: Vec<(std::ffi::OsString, Option<fs::FileType>)> =
+        entries.flatten().map(|e| (e.file_name(), e.file_type().ok())).collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    for (file_name, ft) in items {
+        let path = canonical.join(&file_name);
+        let (is_file, is_dir, is_symlink) = match ft {
+            Some(t) if t.is_file() => (true, false, false),
+            Some(t) if t.is_dir() => (false, true, false),
+            Some(t) if t.is_symlink() => match fs::metadata(&path) {
+                Ok(m) => (m.is_file(), m.is_dir(), true),
+                Err(_) => (false, false, true),
+            },
+            Some(_) => (false, false, false),
+            None => match fs::metadata(&path) {
+                Ok(m) => (m.is_file(), m.is_dir(), true),
+                Err(_) => (false, false, true),
+            },
+        };
+        if is_file && depth == 0 {
+            let Some(name_str) = file_name.to_str() else { continue };
+            if name_str == "SKILL.md" {
+                continue;
+            }
+            let Some(stem) = name_str.strip_suffix(".md") else { continue };
+            if let Some(s) = parse_skill(&path, stem, !is_symlink, read_buf) {
                 found.insert(s.id.clone(), s);
             }
-        } else if path.is_dir() {
+        } else if is_dir {
             let file = path.join("SKILL.md");
-            if file.is_file() {
-                if let Some(s) =
-                    parse_skill(&file, path.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-                {
-                    found.insert(s.id.clone(), s);
+            let id = file_name.to_str().unwrap_or("");
+            match try_open_skill_in_dir(&file, !is_symlink) {
+                SkillFile::Found(f, len, canonical_file) => {
+                    if let Some(s) = parse_skill_file(f, len, canonical_file, id, read_buf) {
+                        found.insert(s.id.clone(), s);
+                    }
                 }
-            } else {
-                scan_root(&path, depth + 1, visited, found);
+                SkillFile::Missing => {
+                    scan_root(&path, depth.saturating_add(1), visited, found, read_buf);
+                }
+                SkillFile::Invalid => {}
             }
         }
     }
 }
-fn parse_skill(path: &Path, id: &str) -> Option<Skill> {
-    if id.is_empty()
-        || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
+
+enum SkillFile {
+    Found(File, u64, PathBuf),
+    Missing,
+    Invalid,
+}
+
+#[cfg(unix)]
+fn open_nofollow(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+}
+
+#[cfg(unix)]
+fn open_nonblock(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
+}
+
+fn try_open_skill_in_dir(path: &Path, parent_canonical: bool) -> SkillFile {
+    #[cfg(unix)]
+    if parent_canonical {
+        match open_nofollow(path) {
+            Ok(file) => {
+                if let Ok(m) = file.metadata()
+                    && m.is_file()
+                {
+                    return SkillFile::Found(file, m.len(), path.to_path_buf());
+                }
+                return SkillFile::Missing;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SkillFile::Missing,
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+                // SKILL.md itself is a symlink: follow and canonicalize it.
+            }
+            Err(_) => {
+                if !path.is_file() {
+                    return SkillFile::Missing;
+                }
+                return SkillFile::Invalid;
+            }
+        }
+    }
+    #[cfg(unix)]
+    let open_res = open_nonblock(path);
+    #[cfg(not(unix))]
+    let open_res = if path.is_file() {
+        File::open(path)
+    } else {
+        return SkillFile::Missing;
+    };
+    match open_res {
+        Ok(file) => {
+            let Ok(m) = file.metadata() else {
+                return SkillFile::Missing;
+            };
+            if !m.is_file() {
+                return SkillFile::Missing;
+            }
+            let Ok(canon) = fs::canonicalize(path) else {
+                return SkillFile::Invalid;
+            };
+            SkillFile::Found(file, m.len(), canon)
+        }
+        Err(_) => SkillFile::Missing,
+    }
+}
+
+fn valid_skill_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn parse_skill(
+    path: &Path,
+    id: &str,
+    already_canonical: bool,
+    read_buf: &mut Vec<u8>,
+) -> Option<Skill> {
+    if !valid_skill_id(id) {
         return None;
     }
-    if fs::metadata(path).ok()?.len() > MAX_BYTES {
+    #[cfg(unix)]
+    let file = open_nonblock(path).ok()?;
+    #[cfg(not(unix))]
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
         return None;
     }
-    let text = fs::read_to_string(path).ok()?;
-    let (name, description, body) = parse_frontmatter(&text, id);
+    let len = meta.len();
+    let canon = if already_canonical { path.to_path_buf() } else { fs::canonicalize(path).ok()? };
+    parse_skill_file(file, len, canon, id, read_buf)
+}
+
+fn read_bounded(file: &mut File, len: u64, buf: &mut Vec<u8>) -> Option<()> {
+    if len > MAX_BYTES {
+        return None;
+    }
+    let target = usize::try_from(len).unwrap_or(0);
+    buf.clear();
+    // Single-read fast path: size buffer to `len + 1` so one `read(2)` returns the full file
+    // without calling `lseek(2)` or `statx(2)` again inside std::io::Read::read_to_end.
+    let cap = target
+        .saturating_add(1)
+        .min(usize::try_from(MAX_BYTES).unwrap_or(usize::MAX).saturating_add(1));
+    if buf.capacity() < cap {
+        buf.reserve(cap.saturating_sub(buf.len()));
+    }
+    let mut stack = [0u8; 8192];
+    loop {
+        let n = file.read(&mut stack).ok()?;
+        if n == 0 {
+            break;
+        }
+        if buf.len().saturating_add(n) as u64 > MAX_BYTES {
+            return None;
+        }
+        if let Some(chunk) = stack.get(..n) {
+            buf.extend_from_slice(chunk);
+        }
+        // If we already read at least `target` bytes and the read was short of `stack.len()`,
+        // on regular files EOF is reached in a single `read(2)` syscall.
+        if n < stack.len() && buf.len() >= target {
+            break;
+        }
+    }
+    Some(())
+}
+
+fn parse_skill_file(
+    mut file: File,
+    len: u64,
+    canonical_path: PathBuf,
+    id: &str,
+    read_buf: &mut Vec<u8>,
+) -> Option<Skill> {
+    if !valid_skill_id(id) {
+        return None;
+    }
+    read_bounded(&mut file, len, read_buf)?;
+    let text = std::str::from_utf8(read_buf).ok()?;
+    let (name, description, body) = parse_frontmatter(text, id);
     if body.is_empty() {
         return None;
     }
-    Some(Skill { id: id.into(), name, description, body, path: fs::canonicalize(path).ok()? })
+    Some(Skill { id: id.into(), name, description, body, path: canonical_path })
 }
+
 fn parse_frontmatter(text: &str, id: &str) -> (String, String, String) {
     let mut name = id.to_owned();
     let mut desc = String::new();
@@ -129,7 +287,7 @@ fn parse_frontmatter(text: &str, id: &str) -> (String, String, String) {
         let mut offset = first.len();
         let mut folded = false;
         for line in lines {
-            offset += line.len();
+            offset = offset.saturating_add(line.len());
             if line.trim() == "---" {
                 body = text.get(offset..).unwrap_or_default();
                 break;
@@ -156,16 +314,17 @@ fn parse_frontmatter(text: &str, id: &str) -> (String, String, String) {
     }
     (name, desc, body.trim().to_owned())
 }
+
 fn references(text: &str, prefix: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let Some(trigger) = prefix.chars().next() else { return vec![] };
     let mut out = Vec::new();
-    let mut i = 0;
+    let mut i = 0usize;
     let mut code = false;
     while let Some(&ch) = chars.get(i) {
         if ch == '`' {
             code = !code;
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         let boundary = i
@@ -173,15 +332,15 @@ fn references(text: &str, prefix: &str) -> Vec<String> {
             .and_then(|p| chars.get(p))
             .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'));
         if !code && boundary && ch == trigger {
-            let start = i + 1;
+            let start = i.saturating_add(1);
             let mut end = start;
             while chars
                 .get(end)
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
             {
-                end += 1;
+                end = end.saturating_add(1);
             }
-            let id: String = chars.iter().skip(start).take(end - start).collect();
+            let id: String = chars.iter().skip(start).take(end.saturating_sub(start)).collect();
             let id = id.trim_end_matches('.').to_owned();
             // Shell variables and path references remain literal.
             if !id.is_empty()
@@ -193,11 +352,12 @@ fn references(text: &str, prefix: &str) -> Vec<String> {
             }
             i = end;
         } else {
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
     out
 }
+
 /// Preserve the user's compact invocation and attach the selected skill body,
 /// origin, and base directory. No shell expansion or skill execution occurs.
 pub fn expand(text: &str, skills: &[Skill], prefix: &str) -> Result<String> {
@@ -208,8 +368,78 @@ pub fn expand(text: &str, skills: &[Skill], prefix: &str) -> Result<String> {
         let content = fs::read_to_string(&s.path)?;
         anyhow::ensure!(content.len() as u64 <= MAX_BYTES, "Skill {id} is too large");
         let (_, _, body) = parse_frontmatter(&content, &id);
-        let base = s.path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let base = s.path.parent().unwrap_or_else(|| Path::new("."));
         out.push_str(&format!("\n\n<skill name=\"{}\">\nSource: {}\nBase directory: {}\nResolve relative scripts and references against this base directory.\n\n{}\n</skill>", id, s.path.display(), base.display(), body));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn discover_reads_regular_flat_and_nested_skills() {
+        let dir = std::env::temp_dir().join(format!("acpmux_tui_skills_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let root = repo.join(".claude/skills");
+        fs::create_dir_all(root.join("alpha")).unwrap();
+        fs::write(
+            root.join("alpha/SKILL.md"),
+            "---\nname: Alpha\ndescription: First skill\n---\nRun alpha.\n",
+        )
+        .unwrap();
+        fs::write(root.join("beta.md"), "---\nname: Beta\n---\nRun beta.\n").unwrap();
+        #[cfg(unix)]
+        {
+            let target_dir = dir.join("linked_target");
+            fs::create_dir_all(&target_dir).unwrap();
+            fs::write(target_dir.join("SKILL.md"), "---\nname: Gamma\n---\nRun gamma.\n").unwrap();
+            let _ = std::os::unix::fs::symlink(&target_dir, root.join("gamma"));
+        }
+
+        let found = discover_with_home(&repo, &dir.join("empty_home"), &[]);
+        let ids: Vec<&str> = found.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.contains(&"alpha"));
+        assert!(ids.contains(&"beta"));
+        #[cfg(unix)]
+        assert!(ids.contains(&"gamma"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_skips_fifo_skill_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        let dir =
+            std::env::temp_dir().join(format!("acpmux-tui-skills-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        let skills_root = repo.join(".claude").join("skills");
+        let fifo_dir = skills_root.join("fifo-direct");
+        let link_dir = skills_root.join("fifo-symlink");
+        let ok_dir = skills_root.join("regular-skill");
+        fs::create_dir_all(&fifo_dir).unwrap();
+        fs::create_dir_all(&link_dir).unwrap();
+        fs::create_dir_all(&ok_dir).unwrap();
+
+        let fifo_path = fifo_dir.join("SKILL.md");
+        let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        symlink(&fifo_path, link_dir.join("SKILL.md")).unwrap();
+        fs::write(ok_dir.join("SKILL.md"), "---\ndescription: works\n---\nbody\n").unwrap();
+
+        let found = discover_with_home(&repo, &dir.join("empty_home"), &[]);
+        let ids: Vec<&str> = found.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.contains(&"regular-skill"));
+        assert!(!ids.contains(&"fifo-direct"));
+        assert!(!ids.contains(&"fifo-symlink"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

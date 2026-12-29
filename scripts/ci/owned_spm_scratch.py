@@ -42,8 +42,8 @@ slot's workspace is no warmer than nothing in another's, and with 10 to 13
 slots a mini kept one or two of them: about half of fast-tier's jobs started
 cold (an LRU replay of the job logs, 2026-10-30). A shared root is a directory
 STORE/spm-scratch/<fingerprint of root k> whose `src` is a mirror of the job's
-checkout at a path every slot shares. `lease` holds the lowest-numbered root no
-other job holds, exclusively, for the job; mirrors the checkout into it, keeping
+checkout at a path every slot shares. `lease` prefers a free root with a kept
+build, holds it exclusively for the job, mirrors the checkout into it, keeping
 the time of every file whose content the root already has, so SwiftPM rebuilds
 only what differs from the last build there, on any slot; links the root's
 packages as `link` does; and prints `root=<src>` to $GITHUB_OUTPUT, where the job
@@ -101,6 +101,7 @@ copies the file into the job's record in glaeda-cmux-jobs.jsonl as
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -120,6 +121,22 @@ import unicodedata
 from typing import Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+
+_ORIG_RUN_BOUNDED = run_bounded
+_ORIG_OS_WALK = os.walk
+_CLONEFILE_UNSET = object()
+_CLONEFILE: object = _CLONEFILE_UNSET
+
+
+def _get_clonefile():
+    global _CLONEFILE
+    if _CLONEFILE is _CLONEFILE_UNSET:
+        try:
+            import ctypes
+            _CLONEFILE = ctypes.CDLL(None, use_errno=True).clonefile
+        except (OSError, AttributeError):
+            _CLONEFILE = None
+    return _CLONEFILE
 
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
 # glaeda's mini-fleet manifest on the mini (glaeda-cmux-runner installs it) and the keys of its disk
@@ -182,16 +199,28 @@ def bonsplit_commit(workspace: Path) -> str:
 
 def toolchain_parts(workspace: Path) -> tuple[str, str, str]:
     """The Xcode and Swift versions (DEVELOPER_DIR's) and the vendored bonsplit commit."""
-    versions = []
-    for command in (["xcodebuild", "-version"], ["swift", "-version"]):
+    def _probe(command: list[str]) -> str:
         result = run_bounded(command, capture_output=True, text=True, timeout=60, check=True)
-        versions.append(result.stdout + result.stderr)
-    return versions[0], versions[1], bonsplit_commit(workspace)
+        return result.stdout + result.stderr
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        xcode_fut = pool.submit(_probe, ["xcodebuild", "-version"])
+        swift_fut = pool.submit(_probe, ["swift", "-version"])
+        bonsplit_fut = pool.submit(bonsplit_commit, workspace)
+        return xcode_fut.result(), swift_fut.result(), bonsplit_fut.result()
 
 
 def fingerprint(parts: tuple[str, str, str], place: str) -> str:
     xcode, swift, bonsplit = parts
     return hashlib.sha256("\n".join(["spm-scratch-v1", xcode, swift, place, bonsplit]).encode()).hexdigest()[:24]
+
+
+def scratch_identity(parts: tuple[str, str, str], place: str, *, slot: int | None = None) -> dict[str, object]:
+    """Explain the existing key without logging paths, tool output or repository revisions."""
+    xcode, swift, bonsplit = parts
+    fields = {"xcode": xcode, "swift": swift, "bonsplit": bonsplit, "place": place}
+    return {"key": fingerprint(parts, place), "mode": "workspace" if slot is None else "shared",
+            "slot": slot, "inputs": {k: hashlib.sha256(v.encode()).hexdigest()[:24] for k, v in fields.items()}}
 
 
 def toolchain_fingerprint(workspace: Path) -> str:
@@ -207,10 +236,21 @@ def shared_fingerprint(parts: tuple[str, str, str], k: int) -> str:
 
 def tree_bytes(root: Path) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            with contextlib.suppress(OSError):
-                total += Path(base, name).lstat().st_size
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total
 
 
@@ -274,15 +314,20 @@ def drop(entry: Path) -> bool:
 
 def sweep_trash(scratch: Path) -> None:
     with contextlib.suppress(OSError):
-        for path in scratch.iterdir():
-            if path.name.startswith(TRASH):
-                shutil.rmtree(path, ignore_errors=True)
+        with os.scandir(scratch) as it:
+            for entry in it:
+                if entry.name.startswith(TRASH):
+                    shutil.rmtree(entry.path, ignore_errors=True)
 
 
 def entries(scratch: Path) -> list[Path]:
     try:
-        return [path for path in scratch.iterdir()
-                if path.is_dir() and not path.is_symlink() and not path.name.startswith(TRASH)]
+        with os.scandir(scratch) as it:
+            return [
+                Path(entry.path)
+                for entry in it
+                if not entry.name.startswith(TRASH) and entry.is_dir(follow_symlinks=False)
+            ]
     except OSError:
         return []
 
@@ -344,13 +389,35 @@ def scratch_cap(scratch: Path, total: int, room: int = 0) -> int:
     return max(0, total + free_bytes(scratch) - disk_reserve_bytes() - room)
 
 
+def _collect_tree_stats(targets: list[Path]) -> dict[Path, tuple[int, float]]:
+    if len(targets) <= 1:
+        return {entry: tree_stats(entry) for entry in targets}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+        return dict(zip(targets, pool.map(tree_stats, targets)))
+
+
+def _seed_builds_bytes(seed_workspace: Path) -> int:
+    paths = [seed_workspace / build for build in SEED_BUILDS]
+    if len(paths) <= 1:
+        return sum(tree_bytes(path) for path in paths)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(paths)) as pool:
+        return sum(pool.map(tree_bytes, paths))
+
+
 def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | None = None,
-          room: int = 0) -> list[str]:
+          room: int = 0, measure: Path | None = None) -> list[str]:
     """Drop the least recently used directories no job holds until the mini's scratch fits MAX_BYTES
     (default scratch_cap: the free space above glaeda's floor, less ROOM). SIZES, when given, gets every
-    directory's bytes by name (before any drop)."""
+    directory's bytes by name (before any drop), or only MEASURE's when there is headroom."""
     sweep_trash(scratch)
-    stats = {entry: tree_stats(entry) for entry in entries(scratch)}
+    # In scratch_cap the current total cancels on both sides. When free disk
+    # covers the reserve and requested room, only the leased root's receipt
+    # needs a size. Explicit caps and pressure still measure the full LRU.
+    if max_bytes is None and (sizes is None or measure is not None) and free_bytes(scratch) >= disk_reserve_bytes() + room:
+        if sizes is not None and measure is not None:
+            sizes[measure.name] = tree_stats(measure)[0]
+        return []
+    stats = _collect_tree_stats(entries(scratch))
     if sizes is not None:
         sizes.update({entry.name: size for entry, (size, _) in stats.items()})
     total = sum(size for size, _ in stats.values())
@@ -363,6 +430,10 @@ def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | N
         if drop(entry):
             total -= stats[entry][0]
             dropped.append(entry.name)
+            # Only record names produced by fingerprint(), never arbitrary directory names.
+            if re.fullmatch(r"[0-9a-f]{24}", entry.name):
+                print("swiftpm-prune-v1 " + json.dumps({"key": entry.name, "estimated_bytes": stats[entry][0],
+                                                       "room": room, "cap": max_bytes}), file=sys.stderr)
     return dropped
 
 
@@ -377,9 +448,83 @@ def evict(store: Path = DEFAULT_STORE) -> list[str]:
 HOLDERS: list[subprocess.Popen[str]] = []
 
 
+def _proc_parent_and_comm(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, comm) for PID directly from Linux /proc with 0 subprocesses."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    lparen = raw.find(b"(")
+    comm = raw[lparen + 1:rparen].decode("utf-8", "replace") if lparen >= 0 else ""
+    rest = raw[rparen + 2:].split(None, 3)
+    if len(rest) < 2:
+        return None
+    try:
+        ppid = int(rest[1])
+    except ValueError:
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            argv0 = fh.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+        if argv0:
+            comm = argv0
+    except OSError:
+        pass
+    return ppid, comm
+
+
 def job_worker_pid(pid: int | None = None) -> int:
     """The pid of the Runner.Worker this process runs under (its nearest such ancestor), or 0 outside a runner."""
     pid = os.getpid() if pid is None else pid
+    if run_bounded is _ORIG_RUN_BOUNDED:
+        if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+            seen: set[int] = set()
+            cur = pid
+            for _ in range(64):
+                if cur <= 1 or cur in seen:
+                    return 0
+                seen.add(cur)
+                info = _proc_parent_and_comm(cur)
+                if info is None:
+                    return 0
+                ppid, command = info
+                if os.path.basename(command.strip()) == JOB_WORKER:
+                    return cur
+                cur = ppid
+            return 0
+        try:
+            out = run_bounded(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, text=True,
+                              timeout=10, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        table: dict[int, tuple[int, str]] = {}
+        for line in out.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) < 2:
+                continue
+            try:
+                p_id, p_ppid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            table[p_id] = (p_ppid, parts[2].strip() if len(parts) > 2 else "")
+        seen = set()
+        cur = pid
+        for _ in range(64):
+            if cur <= 1 or cur in seen:
+                return 0
+            seen.add(cur)
+            row = table.get(cur)
+            if row is None:
+                return 0
+            ppid, command = row
+            if os.path.basename(command) == JOB_WORKER:
+                return cur
+            cur = ppid
+        return 0
     for _ in range(64):
         try:
             out = run_bounded(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
@@ -466,7 +611,8 @@ def drop_resource_bundles(build: Path) -> list[Path]:
     return dropped
 
 
-def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[str, str] = os.environ) -> Path | None:
+def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[str, str] = os.environ,
+                     *, identity: object = None) -> Path | None:
     """Leave this job's warm-start verdict in $RUNNER_TEMP for glaeda's runner hook (observation only)."""
     temp = environ.get("RUNNER_TEMP", "")
     if not temp:
@@ -474,6 +620,8 @@ def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[
     payload = {"schema": WARM_START_SCHEMA, "run_id": environ.get("GITHUB_RUN_ID", ""),
                "run_attempt": environ.get("GITHUB_RUN_ATTEMPT", ""), "source": "spm_scratch",
                "state": state, "bytes": max(0, int(kept_bytes)), "reason": reason[:200]}
+    if identity is not None:
+        payload["spm_identity"] = identity
     path = Path(temp) / WARM_START_FILE
     with contextlib.suppress(OSError):
         staged = path.with_name(f"{path.name}.{os.getpid()}")
@@ -513,7 +661,12 @@ def owned_runner(runner: str) -> bool:
     workspace (JOBS/ws-<k>) so a kept build matches its path. Before, only glaeda counted, and a scheduler job
     built CmuxNext from nothing: the tip Swift suite ran 95 minutes on one and hit its 135-minute timeout on
     another (runs 46228845392, 46233165323, 2026-11-29); 25-40 minutes on a glaeda runner."""
-    return "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None
+    if "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None:
+        return True
+    if os.environ.get("RUNNER_ENVIRONMENT", "").strip() == "self-hosted" and runner:
+        low = runner.lower()
+        return not low.startswith(("blacksmith-", "github actions")) and "-cv2-" not in low
+    return False
 
 
 def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = None,
@@ -524,6 +677,10 @@ def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = No
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
     scratch.mkdir(parents=True, exist_ok=True)
+    if not fingerprint and verdict is not None:
+        identity = scratch_identity(toolchain_parts(workspace), str(workspace))
+        verdict["spm_identity"] = identity
+        fingerprint = str(identity["key"])
     target_root = scratch / (fingerprint or toolchain_fingerprint(workspace))
     lock_existed = lock_path(target_root).exists()
     sizes: dict[str, int] = {}
@@ -533,7 +690,7 @@ def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = No
         no_link_at(target_root)
         existed, kept = target_root.is_dir(), kept_build(target_root)
         os.utime(lock_path(target_root))  # its last use, for prune's order
-        prune(scratch, sizes=sizes)
+        prune(scratch, sizes=sizes if kept and verdict is not None else None, measure=target_root)
         hold(lock_path(target_root))
     if verdict is not None:
         state, reason = warm_start(scratch_existed, lock_existed, kept, existed)
@@ -566,14 +723,18 @@ def link_packages(workspace: Path, target_root: Path, strict: bool = False) -> l
     return linked
 
 
-def same_file(source: Path, target: Path, size: int) -> bool:
+def same_file(source: Path, target: Path, size: int, target_st: os.stat_result | None = None) -> bool:
     try:
-        if target.lstat().st_size != size or target.is_symlink():
+        st = target_st if target_st is not None else os.lstat(target)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != size:
             return False
+        if size == 0:
+            return True
+        chunk_size = min(size, 256 << 10)
         with open(source, "rb") as left, open(target, "rb") as right:
             while True:
-                block = left.read(1 << 20)
-                if block != right.read(1 << 20):
+                block = left.read(chunk_size)
+                if block != right.read(chunk_size):
                     return False
                 if not block:
                     return True
@@ -590,9 +751,19 @@ def source_files(workspace: Path) -> list[str]:
     # .git's directories too: after pack-refs `.git/refs/heads` and `.git/refs/tags` hold no file, and a
     # .git with no refs/ directory is "not a git repository" (the daemon tests' build-web-bundles.sh
     # `git clean` exited 128 in the root; cmux runs 46314723042, 46331158978, hosted#1705).
-    for base, dirs, files in os.walk(git):
-        for name in dirs + files:
-            names[os.path.relpath(os.path.join(base, name), workspace)] = None
+    if git.is_dir():
+        stack = [(os.fspath(git), ".git")]
+        while stack:
+            cur_abs, cur_rel = stack.pop()
+            try:
+                with os.scandir(cur_abs) as it:
+                    for entry in it:
+                        rel = f"{cur_rel}/{entry.name}"
+                        names[rel] = None
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, rel))
+            except OSError:
+                continue
     return list(names)
 
 
@@ -667,10 +838,8 @@ def clone_into(origin: Path, target: Path, mode: int) -> bool:
     """Replace TARGET with an APFS clone of ORIGIN (mode MODE, its time now, as a copy's), or False where the
     volume or OS has no clonefile (another filesystem, Linux): the caller copies. The clone is made inside a
     directory this call creates (mkdtemp), so no path the checkout may name takes it."""
-    try:
-        import ctypes
-        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
-    except (OSError, AttributeError):
+    clonefile = _get_clonefile()
+    if clonefile is None:
         return False
     staging = tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
     staged = os.path.join(staging, "f")
@@ -713,6 +882,25 @@ def raise_error(error: OSError) -> None:
     raise error
 
 
+_MIRROR_PARALLEL_MIN_FILES = 32
+
+
+def _sync_regular_file(task: tuple[Path, Path, int, int]) -> bool:
+    origin, target, size, mode = task
+    try:
+        target_st = os.lstat(target)
+    except OSError:
+        target_st = None
+    if target_st is not None and same_file(origin, target, size, target_st=target_st):
+        if stat.S_IMODE(target_st.st_mode) != mode:
+            os.chmod(target, mode)
+        return True
+    if target_st is not None and stat.S_ISDIR(target_st.st_mode):
+        shutil.rmtree(target)
+    copy_into(origin, target, mode)
+    return False
+
+
 def mirror(workspace: Path, source: Path) -> dict[str, int]:
     """Make SOURCE hold exactly WORKSPACE's files (source_files). A file whose content SOURCE already has
     keeps its time there, so SwiftPM rebuilds only what changed; every other file is written now, so it
@@ -721,6 +909,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
     copied = removed = kept = 0
     wanted: set[str] = set()
     gitlinks: set[str] = set()
+    reg_tasks: list[tuple[Path, Path, int, int]] = []
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISDIR(source.lstat().st_mode):
             source.unlink()  # a link or a file where the root's source belongs is never followed
@@ -757,40 +946,74 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             target.symlink_to(link_to)
             copied += 1
             continue
-        if same_file(origin, target, info.st_size):
-            if stat.S_IMODE(target.lstat().st_mode) != stat.S_IMODE(info.st_mode):
-                os.chmod(target, stat.S_IMODE(info.st_mode))
-            kept += 1
-            continue
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        copy_into(origin, target, stat.S_IMODE(info.st_mode))
-        copied += 1
+        reg_tasks.append((origin, target, info.st_size, stat.S_IMODE(info.st_mode)))
+    if len(reg_tasks) >= _MIRROR_PARALLEL_MIN_FILES:
+        _get_clonefile()
+        workers = min(8, max(2, os.cpu_count() or 4))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for was_kept in pool.map(_sync_regular_file, reg_tasks):
+                if was_kept:
+                    kept += 1
+                else:
+                    copied += 1
+    else:
+        for task in reg_tasks:
+            if _sync_regular_file(task):
+                kept += 1
+            else:
+                copied += 1
     parents = {str(Path(name).parent) for name in wanted} | gitlinks
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
-    for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
-        relative = os.path.relpath(base, source)
-        relative = "" if relative == "." else relative
-        for name in list(dirs):
-            path = os.path.join(relative, name) if relative else name
-            if name == ".build" and os.path.exists(os.path.join(base, "Package.swift")):
-                dirs.remove(name)  # a package's kept build link
-            elif os.path.islink(os.path.join(base, name)):
-                dirs.remove(name)  # a link to a directory is a file here: never walked into
-                if path not in wanted:
-                    os.unlink(os.path.join(base, name))
+    if os.walk is not _ORIG_OS_WALK:
+        for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
+            relative = os.path.relpath(base, source)
+            relative = "" if relative == "." else relative
+            for name in list(dirs):
+                path = os.path.join(relative, name) if relative else name
+                if name == ".build" and os.path.exists(os.path.join(base, "Package.swift")):
+                    dirs.remove(name)  # a package's kept build link
+                elif os.path.islink(os.path.join(base, name)):
+                    dirs.remove(name)  # a link to a directory is a file here: never walked into
+                    if path not in wanted:
+                        os.unlink(os.path.join(base, name))
+                        removed += 1
+                elif path not in parents:
+                    dirs.remove(name)
+                    full = source / path
+                    full.unlink() if full.is_symlink() else shutil.rmtree(full)
                     removed += 1
-            elif path not in parents:
-                dirs.remove(name)
-                full = source / path
-                full.unlink() if full.is_symlink() else shutil.rmtree(full)
-                removed += 1
-        for name in files:
-            path = os.path.join(relative, name) if relative else name
-            if path not in wanted:
-                (source / path).unlink()
-                removed += 1
+            for name in files:
+                path = os.path.join(relative, name) if relative else name
+                if path not in wanted:
+                    (source / path).unlink()
+                    removed += 1
+        return {"copied": copied, "kept": kept, "removed": removed}
+    cleanup_stack = [(os.fspath(source), "")]
+    while cleanup_stack:
+        base, relative = cleanup_stack.pop()
+        with os.scandir(base) as it:
+            dir_entries = list(it)
+        has_package_swift = any(e.name == "Package.swift" for e in dir_entries)
+        for entry in dir_entries:
+            name = entry.name
+            path = f"{relative}/{name}" if relative else name
+            if entry.is_symlink():
+                if path not in wanted:
+                    os.unlink(entry.path)
+                    removed += 1
+            elif entry.is_dir(follow_symlinks=False):
+                if name == ".build" and has_package_swift:
+                    continue  # a package's kept build link
+                if path not in parents:
+                    shutil.rmtree(entry.path)
+                    removed += 1
+                else:
+                    cleanup_stack.append((entry.path, path))
+            else:
+                if path not in wanted:
+                    os.unlink(entry.path)
+                    removed += 1
     return {"copied": copied, "kept": kept, "removed": removed}
 
 
@@ -816,8 +1039,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     root is free and the disk has no room for another (the caller then links WORKSPACE as before).
 
     A root is held exclusively by its <fingerprint>.lock (a holder keeps it for the job), so two jobs never
-    build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
-    one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
+    build in one root; glaeda-disk and prune see it held. A kept build wins over an empty root. Within
+    each group a job takes the lowest free number, subject to the same disk reserve.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
     if not owned_runner(runner) or not store.is_dir():
         return None
@@ -833,10 +1056,31 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
 
     parts = toolchain_parts(workspace) if fingerprints is None else ("", "", "")
 
+    slots: dict[Path, int] = {}
+
     def root(k: int) -> Path:
         return scratch / (fingerprints[k] if fingerprints is not None else shared_fingerprint(parts, k))
 
-    existing = [root(k) for k in range(count) if root(k).is_dir() and not root(k).is_symlink()]
+    for k in range(count):
+        candidate = root(k)
+        if candidate.is_dir() and not candidate.is_symlink():
+            slots[candidate] = k
+    existing = list(slots)
+
+    def preferred_roots():
+        # A job cancelled before planning leaves an empty low-numbered root.
+        # Look only until we get a lease. This is a hint: take() below still
+        # owns exclusion and we measure the verdict again under that lock.
+        if len(existing) < 2:
+            yield from existing
+            return
+        empty = []
+        for candidate in existing:
+            if kept_build(candidate):
+                yield candidate
+            else:
+                empty.append(candidate)
+        yield from empty
 
     def new_roots():
         # Not bounded by the scan above: another job may take root k (or make it) after the scan and
@@ -846,6 +1090,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
         while fingerprints is None or k < len(fingerprints):
             candidate = root(k)
             if candidate not in existing:
+                slots[candidate] = k
                 yield candidate
             k += 1
 
@@ -854,6 +1099,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     estimate: int | None = None
     made = False
 
+    busy: set[Path] = set()
+
     def take(target: Path) -> int | None:
         """TARGET's lock, exclusively, or None when another job holds it."""
         fd = os.open(lock_path(target), os.O_RDWR | os.O_CREAT, 0o644)
@@ -861,15 +1108,16 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(fd)
+            busy.add(target)
             return None  # another job builds there
         except OSError:
             os.close(fd)
             raise  # locks do not work here: the caller links its own workspace
         return fd
 
-    # Every root that exists, lowest first; then new ones in order while the disk has room for one.
+    # Every root that exists, kept builds first; then new ones in order while the disk has room for one.
     # A root another job holds or is making (its lock taken) is passed over, never waited for.
-    for target in itertools.chain(existing, new_roots()):
+    for target in itertools.chain(preferred_roots(), new_roots()):
         lock_existed = lock_path(target).exists()
         if not target.is_symlink() and target.is_dir():
             fd = take(target)
@@ -887,8 +1135,13 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             if estimate is None:
                 # The largest root measured, and never less than a whole build: a store with no root yet, or
                 # only partly built ones, must not admit roots for zero bytes.
-                estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
-                prune(scratch, sizes=sizes, room=estimate)
+                known_stats = _collect_tree_stats(known)
+                estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in known_stats.values())])
+                # scratch_cap already reserves a job's growth. Charge only the excess
+                # unless a pending peer may still need the full growth allowance.
+                pending_root = any(entry != target and unbuilt_and_held(entry) for entry in entries(scratch))
+                room = estimate if pending_root else max(0, estimate - job_growth_bytes())
+                prune(scratch, room=room)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
             if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
@@ -907,7 +1160,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
         no_link_at(target)
         existed, kept = target.is_dir() and not made, kept_build(target)
         os.utime(lock_path(target))
-        prune(scratch, sizes=sizes)
+        prune(scratch, sizes=sizes if kept and verdict is not None else None, measure=target)
         target.mkdir(exist_ok=True)
         hold(lock_path(target), fd=fd)
     finally:
@@ -919,6 +1172,10 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     if verdict is not None:
         state, reason = warm_start(scratch_existed, lock_existed, kept, existed)
         verdict.update(state=state, reason=reason, bytes=sizes.get(target.name, 0) if kept else 0)
+        if fingerprints is None:
+            slot = slots[target]
+            verdict["spm_identity"] = {**scratch_identity(parts, f"shared-root-{slot}", slot=slot),
+                                       "busy_roots": len(busy), "existing_roots": len(existing)}
     return source
 
 
@@ -1084,7 +1341,7 @@ def make_seed_room(parent: Path, scratch: Path, kept: int, floor_gib: float, gro
     short = free_needed(fits or seed_fits, kept, floor_gib, growth_gib, footprint) - free_bytes(parent)
     if short <= 0:
         return []
-    stats = {entry: tree_stats(entry) for entry in entries(scratch)}
+    stats = _collect_tree_stats(entries(scratch))
     if sum(size for entry, (size, _) in stats.items() if not in_use(entry)) < short:
         return []  # dropping all of it would still leave the seed no room: keep the scratch warm
     sizes: dict[str, int] = {}
@@ -1118,7 +1375,7 @@ def seed_lease(workspace: Path, seed_workspace: Path, runner: str,
         os.close(fd)
         return None
     try:
-        kept = sum(tree_bytes(seed_workspace / build) for build in SEED_BUILDS)
+        kept = _seed_builds_bytes(seed_workspace)
         floor_gib, growth_gib = disk_limits_gib()
         footprint = max(SEED_BYTES_ESTIMATE, kept)
         if not fits(free_bytes(parent), kept, floor_gib, growth_gib, footprint):
@@ -1207,7 +1464,10 @@ def report(verdict: dict[str, object]) -> None:
     kept_bytes = int(verdict["bytes"])  # type: ignore[call-overload]
     print(f"owned SwiftPM scratch: starts {verdict['state']} ({verdict['reason']}, "
           f"{kept_bytes / 1024**3:.1f} GiB kept)")
-    write_warm_start(str(verdict["state"]), kept_bytes, str(verdict["reason"]))
+    identity = verdict.get("spm_identity")
+    if identity is not None:
+        print("swiftpm-scratch-v1 " + json.dumps(verdict, sort_keys=True))
+    write_warm_start(str(verdict["state"]), kept_bytes, str(verdict["reason"]), identity=identity)
 
 
 def main(argv: list[str]) -> int:
@@ -1241,11 +1501,13 @@ def main(argv: list[str]) -> int:
             print("owned SwiftPM scratch: every seed root is busy, unprovisioned or has no room; taking a shared root")
             verdict = {}
         try:
+            fallback = "admission"
             source = lease(workspace, store, runner, verdict=verdict)
         except (OSError, subprocess.SubprocessError) as error:
             release_holders()  # a root half mirrored is never built; the next lease mirrors it again
             print(f"owned SwiftPM scratch: no shared root ({error}); keeping this runner's own build")
             source, verdict = None, {}
+            fallback = "lease_error"
         if source is not None:
             write_output("root", str(source))
             print(f"owned SwiftPM scratch: building in the mini's shared root {source}")
@@ -1259,6 +1521,9 @@ def main(argv: list[str]) -> int:
             return 0
         print(f"owned SwiftPM scratch: {len(linked)} packages keep their .build between jobs")
         if verdict:
+            identity = verdict.get("spm_identity")
+            if isinstance(identity, dict):
+                identity.update(fallback=fallback, workspace_reason=verdict["reason"])
             if verdict["state"] == "cold":
                 verdict["reason"] = "roots busy"
             report(verdict)
@@ -1301,7 +1566,7 @@ def main(argv: list[str]) -> int:
             write_output("kept", "0")
             print("owned SwiftPM scratch: the seed root keeps no build of this prefix; restoring the seed")
             return 0
-        kept_bytes = sum(tree_bytes(root / build) for build in SEED_BUILDS)
+        kept_bytes = _seed_builds_bytes(root)
         write_output("kept", "1")
         write_output("key", key)
         write_warm_start("warm", kept_bytes, "kept seed")

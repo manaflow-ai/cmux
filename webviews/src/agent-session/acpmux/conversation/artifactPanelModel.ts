@@ -11,5 +11,6 @@ const subscribeCovers = (change: () => void) => {
   return () => query?.removeEventListener("change", change);
 };
 const coversNow = () => matchesMedia(ARTIFACT_COVERS_PANE);
+const serverCovers = () => false;
 /// Whether an open side panel would cover the whole pane at its current width.
-export const useArtifactCoversPane = (): boolean => useSyncExternalStore(subscribeCovers, coversNow, () => false);
+export const useArtifactCoversPane = (): boolean => useSyncExternalStore(subscribeCovers, coversNow, serverCovers);

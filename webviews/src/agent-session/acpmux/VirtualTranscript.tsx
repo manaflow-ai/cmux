@@ -6,7 +6,7 @@ import {
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
-import { isPageHidden } from "../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
   startTransition,
@@ -2080,7 +2080,11 @@ function TranscriptView({
     // include it here so frames 2..N (and its final removal frame) never pile 180 ms glides on top of its shrink.
     const trayGhost = () => dock.querySelector(`.${TRAY_GHOST}`);
     let trayGhostPresent = trayGhost() !== null;
-    let ownClockDrawn = [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
+    const dockDoc = dock.ownerDocument;
+    let pendingDockMeasure = false;
+    let ownClockDrawn = isPageHidden(dockDoc)
+      ? [0, 0, 0]
+      : [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
     const ownClockMoved = () => {
       const ghost = trayGhost();
       const ghostNow = ghost !== null;
@@ -2304,18 +2308,35 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
-    const stopDockResize = observeElementResize(dock, resized);
+    const stopDockResize = observeElementResize(dock, () => {
+      if (isPageHidden(dockDoc)) {
+        pendingDockMeasure = true;
+        return;
+      }
+      resized();
+    });
+    const stopDockVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingDockMeasure) return;
+      pendingDockMeasure = false;
+      ownClockDrawn = [tray(over()), trayGhost()?.getBoundingClientRect().height ?? 0, queue()];
+      take();
+    }, dockDoc);
     noteQueue();
-    const space = over();
-    const fullHeight = height();
-    setDockSpace(space);
-    setDockHoles(holes(space));
-    setDockHeight(fullHeight);
-    setDockCard(card(space));
-    setDockTray(tray(space));
-    dockNoticeRef.current = notice(space);
-    setDockNotice(dockNoticeRef.current);
+    if (isPageHidden(dockDoc)) {
+      pendingDockMeasure = true;
+    } else {
+      const space = over();
+      const fullHeight = height();
+      setDockSpace(space);
+      setDockHoles(holes(space));
+      setDockHeight(fullHeight);
+      setDockCard(card(space));
+      setDockTray(tray(space));
+      dockNoticeRef.current = notice(space);
+      setDockNotice(dockNoticeRef.current);
+    }
     return () => {
+      stopDockVisibility();
       stopDockResize();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);

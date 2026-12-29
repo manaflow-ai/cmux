@@ -92,7 +92,10 @@ impl CursorCache {
     /// Adds a shape from the host.
     pub fn add(&mut self, id: &str, geometry: CursorGeometry) -> CursorAdd {
         let mut result = CursorAdd::default();
-        if self.shapes.insert(id.to_owned(), geometry).is_none() {
+        if let Some(existing) = self.shapes.get_mut(id) {
+            *existing = geometry;
+        } else {
+            self.shapes.insert(id.to_owned(), geometry);
             self.order.push_back(id.to_owned());
             if self.order.len() > Self::CAPACITY
                 && let Some(gone) = self.order.pop_front()
@@ -112,10 +115,13 @@ impl CursorCache {
     /// change); true when the current shape changed.
     pub fn select(&mut self, id: Option<&str>) -> bool {
         let Some(id) = id else { return false };
-        self.wanted = Some(id.to_owned());
-        // Named again: newest, as the host's own memory has it.
-        if let Some(index) = self.order.iter().position(|named| named == id)
-            && index != self.order.len() - 1
+        if self.wanted.as_deref() != Some(id) {
+            self.wanted = Some(id.to_owned());
+        }
+        // Named again: newest, as the host's own memory has it. Most telepointer
+        // frames keep the same shape at the back of `order`, avoiding an O(N) scan.
+        if self.order.back().map(String::as_str) != Some(id)
+            && let Some(index) = self.order.iter().rposition(|named| named == id)
             && let Some(named) = self.order.remove(index)
         {
             self.order.push_back(named);
