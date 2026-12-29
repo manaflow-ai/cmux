@@ -30,9 +30,11 @@ export function sameDay<P extends { s: ChangelogSnapshot; builds: IndexEntry[] }
   for (const key in a) if (key !== "s" && !Object.is(a[key], b[key])) return false;
   if (a.s === b.s) return true;
   if (a.s.current !== b.s.current) return false;
-  return a.builds.every(
-    ({ build }) => a.s.loaded[build] === b.s.loaded[build] && a.s.unavailable[build] === b.s.unavailable[build],
-  );
+  for (let i = 0; i < a.builds.length; i += 1) {
+    const { build } = a.builds[i]!;
+    if (a.s.loaded[build] !== b.s.loaded[build] || a.s.unavailable[build] !== b.s.unavailable[build]) return false;
+  }
+  return true;
 }
 
 /** A day's key in the list: its date and newest build. */
@@ -92,46 +94,47 @@ export function useDayWindow(
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const doc = element.ownerDocument;
-    let active = true;
-    let pending = isPageHidden(doc);
     let lastTop = -1;
     const read = (): number | undefined => {
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 && rect.height <= 0) return undefined;
-      return Math.round(rect.top + (doc.defaultView?.scrollY ?? 0));
+      return Math.round(rect.top + (element.ownerDocument.defaultView?.scrollY ?? 0));
     };
-    const applyTop = (next: number) => {
-      if (!active) return;
-      lastTop = next;
-      setTop((was) => (was === next ? was : next));
-    };
-    if (!pending) {
+    const doc = element.ownerDocument;
+    let pending = false;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
       const initial = read();
-      if (initial !== undefined) applyTop(initial);
+      if (initial !== undefined) {
+        lastTop = initial;
+        setTop((was) => (was === initial ? was : initial));
+      }
     }
     let observing = false;
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
-        pending = false;
-        const next = read();
-        if (next !== undefined && next !== lastTop) applyTop(next);
-      }
-    }, doc);
     const stop = observeElementResize(element.closest("main") ?? element, () => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      pending = false;
       const next = read();
       if (next === undefined || next === lastTop) return;
-      const commit = () => applyTop(next);
+      const commit = () => {
+        lastTop = next;
+        setTop((was) => (was === next ? was : next));
+      };
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending) return;
+      pending = false;
+      const next = read();
+      if (next === undefined || next === lastTop) return;
+      lastTop = next;
+      setTop((was) => (was === next ? was : next));
+    }, doc);
     return () => {
-      active = false;
       stopVisibility();
       stop();
     };
@@ -226,7 +229,9 @@ function withMarginBelow(
 export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: boolean) {
   return (el: HTMLElement | null) => {
     if (!el || !pending) return;
-    const load = () => builds.forEach((b) => void store.ensure(b.build));
+    const load = () => {
+      for (let i = 0; i < builds.length; i += 1) void store.ensure(builds[i]!.build);
+    };
     if (!hasIntersectionObserver(el) || nearViewport(el)) return load();
     return observeElementIntersection(
       el,

@@ -21,6 +21,7 @@ final class ImmersiveOnboardingQRCode {
     }
 
     private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     private static let maxEntries = 32
     private var cache: [String: String] = [:]
 
@@ -40,7 +41,7 @@ final class ImmersiveOnboardingQRCode {
             height: side,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceGray(),
+            space: Self.deviceGraySpace,
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         ) else { return nil }
         bitmap.setFillColor(gray: 1, alpha: 1)

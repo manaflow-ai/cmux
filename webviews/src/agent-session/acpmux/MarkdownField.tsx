@@ -1762,7 +1762,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not a user edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
-                pushEcho((echoes.current ??= createEchoRing()), markdown);
+                if (!echoes.current) echoes.current = createEchoRing();
+                pushEcho(echoes.current, markdown);
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();

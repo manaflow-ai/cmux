@@ -512,20 +512,22 @@ function useRowsBelow(
   look: NotesLook,
 ): number {
   const [below, setBelow] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return undefined;
     const view = element.ownerDocument.defaultView;
     let rows: HTMLElement[] = [];
     let frame = 0;
-    const recount = () => {
-      frame = 0;
+    let lastBelow: number | undefined;
+    let observing = false;
+    const readBelow = (): number | undefined => {
+      // Ignore hidden-tab 0x0 collapse once measured so the "+N below" pill does not jump on tab hide.
+      if (element.clientHeight <= 0 && element.clientWidth <= 0 && lastBelow !== undefined) return undefined;
       if (counters.size > 0) {
         const bottom = element.scrollTop + element.clientHeight;
         let hidden = 0;
         for (const rowsBelow of counters.values()) hidden += rowsBelow(bottom);
-        setBelow(hidden);
-        return;
+        return hidden;
       }
       const bottom = element.getBoundingClientRect().bottom;
       let low = 0;
@@ -536,7 +538,18 @@ function useRowsBelow(
         if (rect.top + rect.height / 2 > bottom) high = middle;
         else low = middle + 1;
       }
-      setBelow(rows.length - low);
+      return rows.length - low;
+    };
+    const applyBelow = (next: number | undefined, sync: boolean) => {
+      if (next === undefined || next === lastBelow) return;
+      lastBelow = next;
+      const commit = () => setBelow((prev) => (prev === next ? prev : next));
+      if (sync) flushSync(commit);
+      else commit();
+    };
+    const recount = () => {
+      frame = 0;
+      applyBelow(readBelow(), false);
     };
     const schedule = () => {
       if (frame) return;
@@ -544,14 +557,22 @@ function useRowsBelow(
       else recount();
     };
     // A look's rows change only with a resize (a digest area opening, a chip chosen).
-    const resized = () => {
+    const resized = (): (() => void) | undefined => {
+      if (frame) {
+        view?.cancelAnimationFrame(frame);
+        frame = 0;
+      }
       if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
-      schedule();
+      const next = readBelow();
+      if (next === undefined || next === lastBelow) return undefined;
+      const useSync = observing;
+      return () => applyBelow(next, useSync);
     };
     if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
     recount();
     element.addEventListener("scroll", schedule, { passive: true });
     const stopResize = observeElementsResize([element, element.querySelector(".wn-notes-list")], resized);
+    observing = true;
     return () => {
       element.removeEventListener("scroll", schedule);
       stopResize();

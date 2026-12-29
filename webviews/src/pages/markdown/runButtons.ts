@@ -3,6 +3,7 @@
 // the rest. The button sits in the block's language row, absolutely placed, so mounting it and its
 // confirm state never moves the code. A destructive command asks first, in the same row.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { fromTranscript, runAsks, runnableCommand } from "./runbook";
 
 export type RunLabel = "run" | "runTitle" | "runAsk" | "runAskLines" | "runConfirm" | "runCancel" | "runSent";
@@ -32,6 +33,8 @@ export class NearRunBlocks {
   private root: Element | null = null;
   private readonly mounts = new Map<Element, () => void>();
   private readonly stops = new Map<Element, () => void>();
+  private readonly deferred = new Set<Element>();
+  private stopVisibility: (() => void) | undefined;
 
   constructor(private readonly editor: Element) {}
 
@@ -43,27 +46,66 @@ export class NearRunBlocks {
     return this.root;
   }
 
+  private deferUntilVisible(element: Element): void {
+    const stop = this.stops.get(element);
+    if (stop) {
+      this.stops.delete(element);
+      stop();
+    }
+    this.deferred.add(element);
+    if (this.stopVisibility) return;
+    const doc = element.ownerDocument ?? this.editor.ownerDocument;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      const ready = Array.from(this.deferred);
+      this.deferred.clear();
+      for (let i = 0; i < ready.length; i += 1) {
+        const el = ready[i]!;
+        const fn = this.mounts.get(el);
+        this.forget(el);
+        fn?.();
+      }
+    }, doc);
+  }
+
   watch(element: Element, mount: () => void): void {
-    if (!hasIntersectionObserver(element)) return mount();
-    this.stops.get(element)?.();
-    this.stops.delete(element);
+    this.forget(element);
+    if (!hasIntersectionObserver(element)) {
+      if (isPageHidden(element.ownerDocument)) {
+        this.mounts.set(element, mount);
+        this.deferUntilVisible(element);
+        return;
+      }
+      return mount();
+    }
     this.mounts.set(element, mount);
     const stop = observeElementIntersection(
       element,
       (entry) => {
         if (!entry.isIntersecting) return;
+        if (isPageHidden(element.ownerDocument)) {
+          this.deferUntilVisible(element);
+          return;
+        }
         const fn = this.mounts.get(element);
         this.forget(element);
         fn?.();
       },
       { root: this.resolveRoot(), rootMargin: "100% 0px" },
     );
-    if (this.mounts.has(element)) this.stops.set(element, stop);
+    if (this.mounts.has(element) && !this.deferred.has(element)) this.stops.set(element, stop);
     else stop();
   }
 
   forget(element: Element): void {
     this.mounts.delete(element);
+    this.deferred.delete(element);
+    if (this.deferred.size === 0 && this.stopVisibility) {
+      this.stopVisibility();
+      this.stopVisibility = undefined;
+    }
     const stop = this.stops.get(element);
     if (stop) {
       this.stops.delete(element);
@@ -72,6 +114,9 @@ export class NearRunBlocks {
   }
 
   disconnect(): void {
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.deferred.clear();
     for (const stop of this.stops.values()) stop();
     this.stops.clear();
     this.mounts.clear();

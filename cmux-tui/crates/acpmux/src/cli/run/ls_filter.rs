@@ -138,8 +138,12 @@ pub struct LsArgs {
     #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads"])]
     pub(super) quiet: bool,
     /// Print only the count of matching sessions (`<N>` in text mode, `{"count": N}` with `--json`).
-    #[arg(long, conflicts_with_all = ["fields", "wide", "quiet", "leads"])]
+    #[arg(long, conflicts_with_all = ["fields", "wide", "quiet", "leads", "summary"])]
     pub(super) count: bool,
+    /// Print one-line aggregate counts of matching sessions by status, agent, host, and pending
+    /// permissions (structured JSON object with `--json`).
+    #[arg(long, conflicts_with_all = ["fields", "wide", "quiet", "count", "leads"])]
+    pub(super) summary: bool,
     /// Sort listed sessions by `updated` (default, newest first), `name` (A-Z), `status`, or
     /// `turns` (most first).
     #[arg(
@@ -336,6 +340,92 @@ pub(super) fn sort_sessions(sessions: &mut [Value], sort_by: Option<&str>, rever
         };
         if reverse { ord.reverse() } else { ord }
     });
+}
+
+/// Build aggregate counts for `acpmux ls --summary` (sorted keys via `BTreeMap`).
+pub(super) fn summarize_sessions(sessions: &[Value]) -> Value {
+    let mut by_status: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut by_agent: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut by_host: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut pending_sessions: usize = 0;
+
+    for row in sessions {
+        let status = row
+            .get("status")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .to_ascii_lowercase();
+        *by_status.entry(status).or_default() += 1;
+
+        let agent = row
+            .get("agent")
+            .or_else(|| row.get("harness"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .to_ascii_lowercase();
+        *by_agent.entry(agent).or_default() += 1;
+
+        let host = row
+            .get("peer")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("local")
+            .to_owned();
+        *by_host.entry(host).or_default() += 1;
+
+        if row.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0 {
+            pending_sessions += 1;
+        }
+    }
+
+    serde_json::json!({
+        "total": sessions.len(),
+        "byStatus": by_status,
+        "byAgent": by_agent,
+        "byHost": by_host,
+        "pendingPermissions": pending_sessions,
+    })
+}
+
+/// Format the JSON object from [`summarize_sessions`] as a single scannable line.
+pub(super) fn render_summary(doc: &Value) -> String {
+    let total = doc.get("total").and_then(Value::as_u64).unwrap_or(0);
+    let mut sections = vec![format!("total={total}")];
+
+    let fmt_map = |key: &str| -> Option<String> {
+        let map = doc.get(key)?.as_object()?;
+        if map.is_empty() {
+            return None;
+        }
+        let mut pairs: Vec<(&String, u64)> =
+            map.iter().filter_map(|(k, v)| v.as_u64().filter(|&n| n > 0).map(|n| (k, n))).collect();
+        if pairs.is_empty() {
+            return None;
+        }
+        pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        Some(pairs.into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" "))
+    };
+
+    if let Some(s) = fmt_map("byStatus") {
+        sections.push(format!("status: {s}"));
+    }
+    if let Some(s) = fmt_map("byAgent") {
+        sections.push(format!("agent: {s}"));
+    }
+    if let Some(s) = fmt_map("byHost") {
+        sections.push(format!("host: {s}"));
+    }
+    let pend = doc.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0);
+    if pend > 0 {
+        sections.push(format!("pending={pend}"));
+    }
+    format!("{}\n", sections.join(" | "))
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

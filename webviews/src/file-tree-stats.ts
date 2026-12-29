@@ -70,10 +70,6 @@ function symbolWidthFromParts(parts: { added?: string; deleted?: string } | null
   return Math.ceil(measure(text) * 1.04) + 2;
 }
 
-function symbolWidth(stats: DiffFileStats, measure: MeasureText): number {
-  return symbolWidthFromParts(diffStatParts(stats), measure);
-}
-
 /** The row decoration for a file's counts, or null when it has none. */
 export function fileTreeStatsDecoration(
   stats: DiffFileStats | undefined,
@@ -97,9 +93,24 @@ export function fileTreeStatsDecoration(
   };
 }
 
+const XML_ESCAPE_RE = /[&<>]/g;
+const XML_ESCAPES = new Map<string, string>([
+  ["&", "&amp;"],
+  ["<", "&lt;"],
+  [">", "&gt;"],
+]);
+
 function escapeXML(text: string): string {
   if (!text.includes("&") && !text.includes("<") && !text.includes(">")) return text;
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return text.replace(XML_ESCAPE_RE, (ch) => XML_ESCAPES.get(ch)!);
+}
+
+function statSpans(parts: { added?: string; deleted?: string }): string {
+  const added = parts.added ? `<tspan style="fill: var(--trees-status-added)">${escapeXML(parts.added)}</tspan>` : "";
+  const deleted = parts.deleted
+    ? `<tspan style="fill: var(--trees-status-deleted)">${escapeXML(parts.deleted)}</tspan>`
+    : "";
+  return added && deleted ? `${added} ${deleted}` : added || deleted;
 }
 
 /**
@@ -111,28 +122,22 @@ export function diffStatSpriteSheet(
   measure: MeasureText,
   extraSymbols = "",
 ): string {
-  const symbols = new Map<string, string>();
+  const seen = new Set<string>();
+  let body = "";
   for (const stats of statsList) {
     const parts = diffStatParts(stats);
+    if (parts == null) continue;
     const id = diffStatSymbolId(stats);
-    if (parts == null || symbols.has(id)) {
-      continue;
-    }
-    const width = symbolWidth(stats, measure);
-    const spans = [
-      parts.added ? `<tspan style="fill: var(--trees-status-added)">${escapeXML(parts.added)}</tspan>` : "",
-      parts.added && parts.deleted ? " " : "",
-      parts.deleted ? `<tspan style="fill: var(--trees-status-deleted)">${escapeXML(parts.deleted)}</tspan>` : "",
-    ].join("");
-    symbols.set(
-      id,
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const width = symbolWidthFromParts(parts, measure);
+    body +=
       `<symbol id="${id}" viewBox="0 0 ${width} ${SYMBOL_HEIGHT}">` +
-        `<text x="${width}" y="${BASELINE}" text-anchor="end" xml:space="preserve" ` +
-        `style="font-family: inherit; font-size: ${FILE_TREE_STATS_FONT_SIZE}px; font-variant-numeric: tabular-nums">${spans}</text>` +
-        `</symbol>`,
-    );
+      `<text x="${width}" y="${BASELINE}" text-anchor="end" xml:space="preserve" ` +
+      `style="font-family: inherit; font-size: ${FILE_TREE_STATS_FONT_SIZE}px; font-variant-numeric: tabular-nums">${statSpans(parts)}</text>` +
+      `</symbol>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${Array.from(symbols.values()).join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${body}</svg>`;
 }
 
 /**
@@ -185,8 +190,8 @@ export function diffChangeSymbolId(change: DiffFileChange, stats: DiffFileStats 
   return `cmux-diff-change-${change}-${Math.max(0, stats?.added ?? 0)}-${Math.max(0, stats?.deleted ?? 0)}`;
 }
 
-function changeSymbolWidth(stats: DiffFileStats | undefined, measure: MeasureText): number {
-  return stats && diffStatParts(stats) ? symbolWidth(stats, measure) + SQUARE_GAP + SQUARE_SIZE : SQUARE_SIZE;
+function changeSymbolWidthFromParts(parts: { added?: string; deleted?: string } | null, measure: MeasureText): number {
+  return parts ? symbolWidthFromParts(parts, measure) + SQUARE_GAP + SQUARE_SIZE : SQUARE_SIZE;
 }
 
 /** The square, its left edge at `x`, centered in the 16 px symbol. */
@@ -219,14 +224,12 @@ export function fileTreeChangeDecoration(
   measure: MeasureText,
 ): FileTreeStatsDecoration {
   const parts = diffStatParts(stats);
-  const width = changeSymbolWidth(stats, measure);
-  const title = [
-    titles.change,
-    parts?.added ? `${titles.additions} ${stats!.added}` : null,
-    parts?.deleted ? `${titles.deletions} ${stats!.deleted}` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const width = changeSymbolWidthFromParts(parts, measure);
+  let title = titles.change;
+  if (parts?.added)
+    title = title ? `${title}, ${titles.additions} ${stats!.added}` : `${titles.additions} ${stats!.added}`;
+  if (parts?.deleted)
+    title = title ? `${title}, ${titles.deletions} ${stats!.deleted}` : `${titles.deletions} ${stats!.deleted}`;
   return {
     icon: {
       name: diffChangeSymbolId(change, stats),
@@ -244,30 +247,21 @@ export function diffChangeSpriteSheet(
   measure: MeasureText,
   extraSymbols = "",
 ): string {
-  const symbols = new Map<string, string>();
+  const seen = new Set<string>();
+  let body = "";
   for (const { change, stats } of files) {
     const id = diffChangeSymbolId(change, stats);
-    if (symbols.has(id)) {
-      continue;
-    }
-    const width = changeSymbolWidth(stats, measure);
+    if (seen.has(id)) continue;
+    seen.add(id);
     const parts = diffStatParts(stats);
-    const spans = parts
-      ? [
-          parts.added ? `<tspan style="fill: var(--trees-status-added)">${escapeXML(parts.added)}</tspan>` : "",
-          parts.added && parts.deleted ? " " : "",
-          parts.deleted ? `<tspan style="fill: var(--trees-status-deleted)">${escapeXML(parts.deleted)}</tspan>` : "",
-        ].join("")
-      : "";
+    const width = changeSymbolWidthFromParts(parts, measure);
+    const spans = parts ? statSpans(parts) : "";
     const squareX = width - SQUARE_SIZE;
     const text = spans
       ? `<text x="${squareX - SQUARE_GAP}" y="${BASELINE}" text-anchor="end" xml:space="preserve" ` +
         `style="font-family: inherit; font-size: ${FILE_TREE_STATS_FONT_SIZE}px; font-variant-numeric: tabular-nums">${spans}</text>`
       : "";
-    symbols.set(
-      id,
-      `<symbol id="${id}" viewBox="0 0 ${width} ${SYMBOL_HEIGHT}">${text}${changeSquare(change, squareX)}</symbol>`,
-    );
+    body += `<symbol id="${id}" viewBox="0 0 ${width} ${SYMBOL_HEIGHT}">${text}${changeSquare(change, squareX)}</symbol>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${Array.from(symbols.values()).join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${body}</svg>`;
 }

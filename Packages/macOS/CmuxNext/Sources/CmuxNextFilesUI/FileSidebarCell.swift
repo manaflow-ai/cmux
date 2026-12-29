@@ -10,8 +10,11 @@ final class FileSidebarCell: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
     private let ejectButton = NSButton()
     private static let ejectImage = NSImage(systemSymbolName: "eject", accessibilityDescription: FilesStrings.eject)
+    private static let symbolCacheLimit = 32
     private var currentSymbolName: String?
+    private var cachedSymbols: [String: NSImage] = [:]
     private var onEject: (() -> Void)?
+    var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
 
     init() {
         super.init(frame: .zero)
@@ -46,8 +49,9 @@ final class FileSidebarCell: NSTableCellView {
         switch row {
         case .header(let title):
             symbol.isHidden = true
-            label.stringValue = title
-            label.font = Typography.system(size: TypeScale.caption, weight: .semibold)
+            if label.stringValue != title { label.stringValue = title }
+            let headerFont = Typography.system(size: TypeScale.caption, weight: .semibold)
+            if label.font != headerFont { label.font = headerFont }
             label.textColor = .secondaryLabelColor
         case .favorite(_, let name, let symbolName):
             show(name, symbolName: symbolName)
@@ -60,15 +64,26 @@ final class FileSidebarCell: NSTableCellView {
         }
     }
 
+    private func cachedSymbol(_ name: String) -> NSImage? {
+        if let cached = cachedSymbols[name] { return cached }
+        guard let image = resolveSymbol(name) else { return nil }
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[name] = image
+        return image
+    }
+
     private func show(_ name: String, symbolName: String) {
         symbol.isHidden = false
         if currentSymbolName != symbolName {
             currentSymbolName = symbolName
-            symbol.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            let nextImage = cachedSymbol(symbolName)
+            symbol.image = nextImage
+            if nextImage == nil { currentSymbolName = nil }
         }
         symbol.contentTintColor = .secondaryLabelColor
         if label.stringValue != name { label.stringValue = name }
-        label.font = Typography.system(size: TypeScale.body)
+        let bodyFont = Typography.system(size: TypeScale.body)
+        if label.font != bodyFont { label.font = bodyFont }
         label.textColor = .labelColor
     }
 
