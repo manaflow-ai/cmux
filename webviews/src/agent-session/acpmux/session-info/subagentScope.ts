@@ -60,14 +60,23 @@ const CLAUDE_WORKTREE = /^(\/.*?\/\.claude\/worktrees\/[^/]+)(?:\/|$)/;
 /// The worktree a subagent's tool calls work in, when they name files inside a Claude Code worktree:
 /// a subagent asked for one shows it before its result names it.
 export function worktreeOfRows(rows: readonly AcpmuxRow[]): string | undefined {
-  for (const row of rows) {
-    if (row.kind !== "activity") continue;
-    for (const item of row.items ?? []) {
-      const tool = item.tool;
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const tool = row.items[i]!.tool;
       if (!tool) continue;
-      for (const path of [...(tool.diffs ?? []), ...(tool.locations ?? [])].map((entry) => entry.path)) {
-        const found = CLAUDE_WORKTREE.exec(path)?.[1];
-        if (found) return found;
+      if (tool.diffs) {
+        for (let d = 0; d < tool.diffs.length; d += 1) {
+          const found = CLAUDE_WORKTREE.exec(tool.diffs[d]!.path)?.[1];
+          if (found) return found;
+        }
+      }
+      if (tool.locations) {
+        for (let l = 0; l < tool.locations.length; l += 1) {
+          const found = CLAUDE_WORKTREE.exec(tool.locations[l]!.path)?.[1];
+          if (found) return found;
+        }
       }
     }
   }
@@ -135,18 +144,34 @@ export function subagentProcesses(
 
 /// The subagents `id` spawned, at any depth, from every subagent the chat has.
 export function descendants(all: Iterable<Subagent>, id: string): Subagent[] {
-  const list = [...all];
-  const parentOf = new Map(list.map((agent) => [agent.id, agent.parent] as const));
-  const under = (agent: Subagent) => {
-    const seen = new Set<string>();
-    for (let parent = agent.parent; parent !== null && parent !== undefined; parent = parentOf.get(parent) ?? null) {
-      if (parent === id) return true;
-      if (seen.has(parent)) return false;
+  const list: Subagent[] = [];
+  const parentOf = new Map<string, string | null | undefined>();
+  for (const agent of all) {
+    list.push(agent);
+    parentOf.set(agent.id, agent.parent);
+  }
+  const out: Subagent[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const agent = list[i]!;
+    let parent = agent.parent;
+    if (parent === null || parent === undefined) continue;
+    if (parent === id) {
+      out.push(agent);
+      continue;
+    }
+    const seen = new Set<string>([parent]);
+    while (true) {
+      parent = parentOf.get(parent) ?? null;
+      if (parent === null || parent === undefined) break;
+      if (parent === id) {
+        out.push(agent);
+        break;
+      }
+      if (seen.has(parent)) break;
       seen.add(parent);
     }
-    return false;
-  };
-  return list.filter(under);
+  }
+  return out;
 }
 
 /// The subagent's background commands with how they ended: a subagent's shell ending is noted in
@@ -156,14 +181,32 @@ export function withChatEnds(
   tasks: readonly SummaryBackgroundTask[],
   chatRows: readonly AcpmuxRow[],
 ): readonly SummaryBackgroundTask[] {
-  if (!tasks.some((task) => task.state === "running")) return tasks;
+  let hasRunning = false;
+  for (let i = 0; i < tasks.length; i += 1) {
+    if (tasks[i]!.state === "running") {
+      hasRunning = true;
+      break;
+    }
+  }
+  if (!hasRunning) return tasks;
   const ends = new Map<string, SummaryBackgroundTask["state"]>();
-  for (const row of chatRows) if (row.backgroundTask) ends.set(row.backgroundTask.toolCallId, row.backgroundTask.state);
+  for (let i = 0; i < chatRows.length; i += 1) {
+    const bg = chatRows[i]!.backgroundTask;
+    if (bg) ends.set(bg.toolCallId, bg.state);
+  }
   if (ends.size === 0) return tasks;
-  return tasks.map((task) => {
+  let next: SummaryBackgroundTask[] | undefined;
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
     const state = task.state === "running" ? ends.get(task.id) : undefined;
-    return state ? { ...task, state } : task;
-  });
+    if (state) {
+      next ??= tasks.slice(0, i);
+      next.push({ ...task, state });
+    } else if (next) {
+      next.push(task);
+    }
+  }
+  return next ?? tasks;
 }
 
 /// The folder whose changes a subagent's edited files open in (the Changes viewer beside the chat,

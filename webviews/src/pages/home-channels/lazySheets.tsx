@@ -4,6 +4,7 @@
 // the picture cropper). Each is its own chunk, fetched once the page is idle after its first
 // frame (`preloadSheets`), so the first open normally finds it already loaded.
 import { lazy } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const palette = () => import("./Palette");
 const routeSheets = () => import("./RouteSheets");
@@ -19,15 +20,40 @@ export const lazySheets = {
   ChiefWorkPane: lazy(() => chiefWorkPane().then((module) => ({ default: module.ChiefWorkPane }))),
 };
 
-let preloaded = false;
+const SHEET_CHUNKS = [palette, routeSheets, runSheet, chiefWorkPane] as const;
 
-/** Fetches every chunk above once, when the page is next idle (at most 2 s after the call). */
+let preloaded = false;
+let stopDeferredPreload: (() => void) | undefined;
+
+/** Fetches every chunk above once, when the page is next idle and visible (at most 2 s after reveal). */
 export function preloadSheets(): void {
-  if (preloaded) return;
-  preloaded = true;
-  const load = () => {
-    for (const chunk of [palette, routeSheets, runSheet, chiefWorkPane]) void chunk().catch(() => undefined);
+  if (preloaded || stopDeferredPreload) return;
+  let idleHandle: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clearPending = () => {
+    if (idleHandle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idleHandle);
+    if (timer !== undefined) clearTimeout(timer);
+    idleHandle = undefined;
+    timer = undefined;
   };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
-  else setTimeout(load, 0);
+  const load = () => {
+    idleHandle = undefined;
+    timer = undefined;
+    if (preloaded || isPageHidden()) return;
+    preloaded = true;
+    stopDeferredPreload?.();
+    stopDeferredPreload = undefined;
+    for (let i = 0; i < SHEET_CHUNKS.length; i += 1) void SHEET_CHUNKS[i]!().catch(() => undefined);
+  };
+  const arm = () => {
+    if (preloaded || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
+    if (typeof requestIdleCallback === "function") idleHandle = requestIdleCallback(load, { timeout: 2000 });
+    else timer = setTimeout(load, 0);
+  };
+  stopDeferredPreload = onPageVisibilityChange((hidden) => {
+    if (preloaded) return;
+    if (hidden) clearPending();
+    else arm();
+  });
+  arm();
 }

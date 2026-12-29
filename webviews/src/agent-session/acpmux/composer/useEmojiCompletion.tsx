@@ -1,5 +1,6 @@
 import { useEffect, useInsertionEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { experimentArm } from "../../../experiments/experiment";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { EmojiMenu } from "../EmojiMenu";
 import { emojiShortcodeLook } from "../emojiShortcodeLook.experiment";
 import {
@@ -74,6 +75,16 @@ export function useEmojiCompletion({
   const [data, setData] = useState<EmojiShortcodes | undefined>();
   const dataNow = useRef(data);
   const requested = useRef(false);
+  const mounted = useRef(true);
+  const cancelRequest = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cancelRequest.current?.();
+      cancelRequest.current = undefined;
+    };
+  }, []);
   const [active, setActive] = useState<string | undefined>();
   const [recents, setRecents] = useState(loadRecentEmoji);
   const toneNow = useRef(recents.tone);
@@ -152,13 +163,50 @@ export function useEmojiCompletion({
       request: () => {
         if (requested.current) return;
         requested.current = true;
-        // The table loads in its own chunk at an idle moment, never while a chat opens.
-        const load = () =>
-          void loadEmojiShortcodes().then(setData, () => {
-            requested.current = false;
-          });
-        if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(load, { timeout: 500 });
-        else setTimeout(load, 0);
+        // The table loads in its own chunk at an idle moment, never while a chat opens or is parked.
+        let idleHandle: number | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let stopVisibility: (() => void) | undefined;
+        const clearPending = () => {
+          if (idleHandle !== undefined && typeof globalThis.cancelIdleCallback === "function") {
+            globalThis.cancelIdleCallback(idleHandle);
+          }
+          if (timer !== undefined) clearTimeout(timer);
+          idleHandle = undefined;
+          timer = undefined;
+        };
+        const stopAll = () => {
+          clearPending();
+          stopVisibility?.();
+          stopVisibility = undefined;
+          if (cancelRequest.current === stopAll) cancelRequest.current = undefined;
+        };
+        const load = () => {
+          idleHandle = undefined;
+          timer = undefined;
+          if (!mounted.current || isPageHidden()) return;
+          stopAll();
+          void loadEmojiShortcodes().then(
+            (loaded) => {
+              if (mounted.current) setData(loaded);
+            },
+            () => {
+              requested.current = false;
+            },
+          );
+        };
+        const arm = () => {
+          if (!mounted.current || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
+          if (globalThis.requestIdleCallback) idleHandle = globalThis.requestIdleCallback(load, { timeout: 500 });
+          else timer = setTimeout(load, 0);
+        };
+        cancelRequest.current = stopAll;
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!mounted.current) return;
+          if (hidden) clearPending();
+          else arm();
+        });
+        arm();
       },
     }),
     [],
