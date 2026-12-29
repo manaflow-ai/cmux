@@ -2,7 +2,7 @@
 # Shared build-cache environment configuration for macOS measure scripts that invoke scripts/reload.sh.
 #
 # Fleet steps run under a fresh per-step HOME, so reload.sh misses the host account's pre-warmed
-# host-helper cache (optchat-chief, cmux-mobile-host, cmux-rd-host) and runs cold Cargo + dsymutil
+# host-helper cache (optchat-chief, cmux-mobile-host, screen-sharing-helper) and runs cold Cargo + dsymutil
 # builds (~6-9 min wasted per build). Sourcing this file and calling measure_configure_build_caches
 # before reload.sh reuses persistent host-helper caches, bounds per-helper Cargo target dirs under
 # CI_SHARED_CACHE_DIR, and skips dsymutil on ephemeral bench builds while respecting caller overrides.
@@ -14,8 +14,8 @@
 measure_configure_build_caches() {
   local subdir="${1:-shared}"
   if [[ -z "${CMUX_HOST_HELPER_CACHE_ROOT:-}" ]]; then
-    local account_home=""
-    if command -v dscl >/dev/null 2>&1; then
+    local account_home="${CMUX_MEASURE_ACCOUNT_HOME:-}"
+    if [[ -z "$account_home" && "$(uname -s)" == Darwin ]] && command -v dscl >/dev/null 2>&1; then
       account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
     fi
     [[ -n "$account_home" && -d "$account_home" ]] || account_home="${HOME:-}"
@@ -39,7 +39,7 @@ measure_configure_build_caches() {
         ""|exclusive|isolated) can_prune=1 ;;
       esac
       local helper target_dir used_kib
-      for helper in optchat-chief cmux-mobile-host cmux-rd-host; do
+      for helper in optchat-chief cmux-mobile-host screen-sharing-helper cmux-tui acpmux; do
         target_dir="$cargo_base/$helper"
         if [[ "$can_prune" == 1 && -d "$target_dir" ]]; then
           used_kib="$(du -sk "$target_dir" 2>/dev/null | cut -f1 || true)"
@@ -49,14 +49,18 @@ measure_configure_build_caches() {
         fi
         mkdir -p "$target_dir" 2>/dev/null || true
       done
-      export CMUX_OPTCHAT_CHIEF_CARGO_TARGET_DIR="${CMUX_OPTCHAT_CHIEF_CARGO_TARGET_DIR:-$cargo_base/optchat-chief}"
-      export CMUX_MOBILE_HOST_CARGO_TARGET_DIR="${CMUX_MOBILE_HOST_CARGO_TARGET_DIR:-$cargo_base/cmux-mobile-host}"
-      export CMUX_RD_HOST_CARGO_TARGET_DIR="${CMUX_RD_HOST_CARGO_TARGET_DIR:-$cargo_base/cmux-rd-host}"
+      # Exact env vars read by scripts/cmux-next/build-{optchat-chief,mobile-host,screen-sharing-helper,cmux-tui-client,acpmux}.sh
+      export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$cargo_base/optchat-chief}"
+      export CMUX_NEXT_MOBILE_HOST_TARGET_DIR="${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:-$cargo_base/cmux-mobile-host}"
+      export CMUX_NEXT_SCREEN_HELPER_TARGET_DIR="${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:-$cargo_base/screen-sharing-helper}"
+      export CMUX_TUI_CLIENT_TARGET_DIR="${CMUX_TUI_CLIENT_TARGET_DIR:-$cargo_base/cmux-tui}"
+      export CMUX_NEXT_ACPMUX_TARGET_DIR="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$cargo_base/acpmux}"
     fi
   fi
 
   # Measure builds are ephemeral bench apps and never ship dSYMs; skipping dsymutil saves ~1-2 min/build.
-  if [[ -z "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
-    export CMUX_RELOAD_XCODEBUILD_SETTINGS="DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
+  if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
+    CMUX_RELOAD_XCODEBUILD_SETTINGS="${CMUX_RELOAD_XCODEBUILD_SETTINGS:+$CMUX_RELOAD_XCODEBUILD_SETTINGS }DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
+    export CMUX_RELOAD_XCODEBUILD_SETTINGS
   fi
 }
