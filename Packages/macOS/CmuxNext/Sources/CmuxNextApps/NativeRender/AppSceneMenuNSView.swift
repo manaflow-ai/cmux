@@ -19,7 +19,7 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
-    private var cachedMenuProp: AppSceneValue?
+    private var cachedMenuProp: AppJSON?
     private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
 
     override init(id: String, node: AppSceneNode) {
