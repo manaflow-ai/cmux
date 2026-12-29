@@ -621,6 +621,7 @@ fn a_chats_marks_are_its_own_whatever_the_list_says() {
         ("ACPMUX_HOST_NONCE", "nonce"),
         ("ACPMUX_SESSION_ID", "chat"),
         ("ACPMUX_SESSION_NAME", "name"),
+        ("ACPMUX_SESSION_AGENT", "chat"),
         ("ACPMUX_BG_TASK", "task"),
         ("CMUX_WORKSPACE_ID", "ws"),
     ]));

@@ -1,4 +1,4 @@
-use super::under_in;
+use super::{marked_of_user, under_in};
 
 const TABLE: &str = "  1     0     1 Ss   /sbin/init
  100     1   100 S    claude --print
@@ -224,4 +224,63 @@ fn a_host_snapshot_never_follows_a_recycled_pid_or_a_returned_orphan() {
     table.remove(1);
     assert!(descendants_in(&roots, &table).is_empty());
     assert_eq!(descendants_in(&[(host, None)], &table), table[2..4]);
+}
+
+/// A process list that could not be read is no answer, never "none left".
+#[test]
+fn a_failed_process_list_is_not_an_empty_one() {
+    let row = |pid: u32| {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        format!("{uid} {pid} 1 Fri Dec 25 11:00:00 2026\n").into_bytes()
+    };
+    let (name, value) = ("ACPMUX_TEST_NO_SUCH_MARK", "none");
+    let own = std::process::id();
+    assert_eq!(marked_of_user((true, row(own)), name, value), Some(Vec::new()));
+    assert_eq!(marked_of_user((false, row(own)), name, value), None, "ps failed");
+    assert_eq!(marked_of_user((true, Vec::new()), name, value), None, "ps listed nothing");
+    assert_eq!(marked_of_user((true, row(own + 1)), name, value), None, "ps was cut short");
+}
+
+#[test]
+fn mark_probe_table() {
+    let find = |n: &str| {
+        let o = std::process::Command::new("sh")
+            .args(["-c", &format!("command -v {n}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let mut lines = Vec::new();
+    let py = "import time; time.sleep(20)";
+    let list: Vec<(String, Vec<&str>)> = vec![
+        ("/bin/sleep".into(), vec!["20"]),
+        ("/bin/bash".into(), vec!["-c", "sleep 20; :"]),
+        ("/bin/zsh".into(), vec!["-c", "sleep 20; :"]),
+        ("/usr/bin/python3".into(), vec!["-c", py]),
+        (find("python3"), vec!["-c", py]),
+        (find("node"), vec!["-e", "setTimeout(()=>{},20000)"]),
+        (find("perl"), vec!["-e", "sleep 20"]),
+    ];
+    for (program, args) in list {
+        let Ok(mut child) =
+            std::process::Command::new(&program).args(args).env("ZMARK", "yes").spawn()
+        else {
+            lines.push(format!("{program:?}: not started"));
+            continue;
+        };
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let env = super::environ(child.id());
+        let seen = env.as_ref().map(|e| (e.len(), e.iter().any(|(k, _)| k == "ZMARK")));
+        lines.push(format!(
+            "{program}: exe {:?} env {seen:?} argv {:?}",
+            super::exe(child.id()),
+            super::argv(child.id()).map(|a| a.len())
+        ));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let at = std::time::Instant::now();
+    let found = super::marked_of_this_user("ZMARK", "yes").map(|f| f.len());
+    panic!("PROBE\n{}\nmarked {found:?} in {:?}", lines.join("\n"), at.elapsed());
 }
