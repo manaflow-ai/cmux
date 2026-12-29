@@ -730,6 +730,58 @@ class PrismActionCacheTest(unittest.TestCase):
         self.assertEqual(len(srv.has_calls), has_before)
         self.assertNotIn("cached (prismd)", buf_d.getvalue())
 
+    def test_ci_stable_overlay_under_scripts_ci_and_tests_preserves_prismd_hits(self):
+        repo_dir, tool_dir = self._make_repo({
+            "webviews/package.json": json.dumps({"dependencies": {"react": "19.0.0"}}),
+            "webviews/src/a.tsx": "export const A = () => 1;\n",
+            "scripts/ci/other.py": "# v1\n",
+            "tests/test_other.py": "# v1\n",
+        })
+        self._make_fake_binary_and_node_modules(repo_dir, tool_dir, ["webviews"])
+        srv = self._start_prismd()
+        base_env = {
+            "PRISM_DAEMON_SOCKET": srv.sock_path,
+            "CMUX_PRISMD_DISABLE": "",
+            "CMUX_PRISM_DAEMON": "",
+            "CMUX_REACT_DOCTOR_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        scanned = []
+
+        def fake_scan(_binary, project, out_dir, files=None):
+            scanned.append(project)
+            out_path = os.path.join(out_dir, gate.report_name(project) + ".json")
+            with open(out_path, "w", encoding="utf-8") as handle:
+                json.dump(report(), handle)
+            return out_path
+
+        # Overlay dirty/untracked files under scripts/ci/ and tests/ (as ci-stable does).
+        with open(os.path.join(repo_dir, "scripts", "ci", "other.py"), "w", encoding="utf-8") as handle:
+            handle.write("# overlaid\n")
+        with open(os.path.join(repo_dir, "tests", "test_new_overlay.py"), "w", encoding="utf-8") as handle:
+            handle.write("# overlaid\n")
+
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "scan", side_effect=fake_scan), \
+                mock.patch.dict(os.environ, base_env), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc1 = gate.main(["--strict", "--project", "webviews", "--out-dir", os.path.join(self.td.name, "ov1")])
+        self.assertEqual(rc1, 0)
+        self.assertEqual(scanned, ["webviews"])
+
+        scanned.clear()
+        buf2 = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "scan", side_effect=fake_scan), \
+                mock.patch.dict(os.environ, base_env), \
+                contextlib.redirect_stdout(buf2), contextlib.redirect_stderr(io.StringIO()):
+            rc2 = gate.main(["--strict", "--project", "webviews", "--out-dir", os.path.join(self.td.name, "ov2")])
+        self.assertEqual(rc2, 0)
+        self.assertEqual(scanned, [])
+        self.assertIn("react-doctor: 1/1 project(s) cached (prismd)", buf2.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

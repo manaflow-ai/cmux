@@ -646,5 +646,102 @@ class PrismActionCache(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_bundle_matrix_scoped_cross_commit_and_ci_stable_overlay_support(self) -> None:
+        if not hasattr(socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX required")
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "webviews" / "src").mkdir(parents=True)
+            (repo / "Sources").mkdir(parents=True)
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "scripts" / "cmux-next").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "webviews" / "src" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "Sources" / "App.swift").write_text("let a = 1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "web-bundle-matrix.sh").write_text("#!/bin/sh\necho v1\n", encoding="utf-8")
+            (repo / "scripts" / "ci" / "web_bundle_typecheck.py").write_text("# v1\n", encoding="utf-8")
+            (repo / "scripts" / "cmux-next" / "build-pages-web.sh").write_text("#!/bin/sh\necho b1\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = str(root / "prismd.sock")
+            srv = _FakePrismdWebviewsServer(sock)
+            calls: list[str] = []
+
+            def fake_run(_webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
+                calls.append(check)
+                return 0, f"{check}: ok\n"
+
+            def invoke():
+                buf = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {"PRISM_DAEMON_SOCKET": sock, "WEBVIEWS_CHECKS_JOBS": "2"}, clear=False),
+                    mock.patch.object(checks, "_bun_version", return_value="1.2.3"),
+                    mock.patch.object(checks, "run_check", side_effect=fake_run),
+                    mock.patch.object(checks, "crash_retried", side_effect=lambda w, c, rc, out, f=False: (rc, out, False)),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    rc = checks.main([
+                        "--repo", str(repo), "--no-install",
+                        "--only", "check:fixed-waits",
+                        "--only", "check:bundle-matrix",
+                        "--only", "check:catalog-keys",
+                    ])
+                return rc, buf.getvalue()
+
+            try:
+                # 1. Simulate ci-stable overlay under scripts/ci/ and tests/ -> still populates & warm-hits prismd!
+                (repo / "scripts" / "ci" / "overlaid_unrelated.py").write_text("# ci-stable\n", encoding="utf-8")
+                (repo / "tests" / "overlaid_test.py").write_text("# ci-stable\n", encoding="utf-8")
+
+                rc1, out1 = invoke()
+                self.assertEqual(rc1, 0, out1)
+                self.assertEqual(sorted(calls), ["check:bundle-matrix", "check:catalog-keys", "check:fixed-waits"])
+
+                calls.clear()
+                rc2, out2 = invoke()
+                self.assertEqual(rc2, 0, out2)
+                self.assertEqual(calls, [])
+                self.assertIn("webviews checks: 3/3 cached (prismd)", out2)
+
+                # 2. Unrelated Swift commit keeps BOTH check:fixed-waits AND check:bundle-matrix cached cross-commit!
+                (repo / "Sources" / "App.swift").write_text("let a = 2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "Sources/App.swift"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-swift"],
+                    check=True,
+                    timeout=10,
+                )
+                calls.clear()
+                rc3, out3 = invoke()
+                self.assertEqual(rc3, 0, out3)
+                self.assertEqual(calls, ["check:catalog-keys"])
+                self.assertIn("webviews checks: 2/3 cached (prismd)", out3)
+
+                # 3. Overlaid edit to scripts/ci/web-bundle-matrix.sh invalidates check:bundle-matrix & repo-tree checks,
+                #    keeping pure check:fixed-waits cached!
+                (repo / "scripts" / "ci" / "web-bundle-matrix.sh").write_text("#!/bin/sh\necho v2-overlay\n", encoding="utf-8")
+                calls.clear()
+                rc4, out4 = invoke()
+                self.assertEqual(rc4, 0, out4)
+                self.assertEqual(sorted(calls), ["check:bundle-matrix", "check:catalog-keys"])
+                self.assertIn("webviews checks: 1/3 cached (prismd)", out4)
+
+                # 4. Dirty file outside scripts/ci and tests STILL fails closed!
+                (repo / "Sources" / "App.swift").write_text("let a = 3 // dirty\n", encoding="utf-8")
+                calls.clear()
+                rc5, out5 = invoke()
+                self.assertEqual(rc5, 0, out5)
+                self.assertEqual(sorted(calls), ["check:bundle-matrix", "check:catalog-keys", "check:fixed-waits"])
+                self.assertNotIn("cached (prismd)", out5)
+            finally:
+                srv.close()
+
 if __name__ == "__main__":
     unittest.main()

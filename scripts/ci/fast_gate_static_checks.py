@@ -1018,11 +1018,55 @@ def _prism_git(repo: Path, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def _is_overlay_rel(rel: str) -> bool:
+    for root in OVERLAY_ROOTS:
+        prefix = root.rstrip("/") + "/"
+        if rel == root or rel.startswith(prefix):
+            return True
+    return False
+
+
 def _head_repo_is_clean(repo: Path) -> bool:
+    """True when no dirty/untracked path exists outside OVERLAY_ROOTS (`scripts/ci`, `tests`).
+
+    ci-stable overlays (RFD 0284) modify files under `scripts/ci/` and `tests/` in the working
+    tree without committing them; those files are cryptographically bound into every HEAD cache
+    key via `_overlay_digest(repo)`. Any dirty/untracked path outside OVERLAY_ROOTS fails closed.
+    """
     if not (repo / ".git").exists():
         return False
-    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
-    return status == ""
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=normal"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return False
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _is_overlay_rel(rel):
+            return False
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return False
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _is_overlay_rel(orig):
+                return False
+    return True
 
 
 def _head_ac_get(sock_path: str, digest_hex: str, expected_name: str, repo_str: str) -> tuple[int, str, float] | None:
@@ -1216,6 +1260,7 @@ def _head_cache_context(
     return {
         "sock": sock_path,
         "head_sha": head_sha,
+        "overlay": ov,
         "keys": keys,
     }
 
@@ -1350,15 +1395,21 @@ def _overlay_digest(repo: Path) -> str:
         h.update(b"missing-self")
     listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
                              *OVERLAY_ROOTS], capture_output=True, text=True)
+    deleted = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=D", "HEAD", "--",
+                              *OVERLAY_ROOTS], capture_output=True, text=True)
     untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
                                 *OVERLAY_ROOTS], capture_output=True, text=True)
-    if listed.returncode != 0 or untracked.returncode != 0:
+    if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
         return ""
-    rels = [
-        rel
-        for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
-        if (repo / rel).is_file() and not (repo / rel).is_symlink()
-    ]
+    raw_rels = sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+    del_rels = sorted(set(filter(None, deleted.stdout.split("\0"))))
+    rels: list[str] = []
+    for rel in raw_rels:
+        p = repo / rel
+        if p.is_symlink():
+            return ""
+        if p.is_file():
+            rels.append(rel)
     def _hash_rel(rel: str) -> str | None:
         try:
             return hashlib.sha256((repo / rel).read_bytes()).hexdigest()
@@ -1374,6 +1425,8 @@ def _overlay_digest(repo: Path) -> str:
         if dig is None:
             return ""
         h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
+    for rel in del_rels:
+        h.update(rel.encode("utf-8") + b"\0deleted\n")
     return h.hexdigest()
 
 
@@ -1735,6 +1788,7 @@ def main(argv: list[str] | None = None) -> int:
                 and merge_futs
                 and _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") == head_ctx["head_sha"]
                 and _head_repo_is_clean(repo)
+                and _overlay_digest(repo) == head_ctx["overlay"]
             ):
                 repo_str = str(repo)
                 for name in merge_futs:

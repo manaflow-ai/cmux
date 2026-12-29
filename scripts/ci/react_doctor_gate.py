@@ -670,10 +670,13 @@ def _prism_git(repo, *args):
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
-def _prism_repo_is_clean(repo):
+def _prism_repo_is_clean(repo, pathspecs=()):
     if not os.path.exists(os.path.join(str(repo), ".git")):
         return False
-    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
+    args = ["status", "--porcelain", "--untracked-files=normal"]
+    if pathspecs:
+        args.extend(["--", *pathspecs])
+    status = _prism_git(repo, *args)
     return status == ""
 
 
@@ -841,10 +844,11 @@ def main(argv=None):
     os.makedirs(out_dir, exist_ok=True)
 
     prism_sock = "" if (args.from_json_dir or args.no_prism_cache) else _prism_resolve_socket()
+    prism_clean_scope = ("scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *projects)
     prism_head = ""
     prism_keys = {}
     prism_hit_paths = {}
-    if prism_sock and _prism_repo_is_clean(REPO):
+    if prism_sock and _prism_repo_is_clean(REPO, prism_clean_scope):
         prism_head = _prism_git(REPO, "rev-parse", "--verify", "HEAD") or ""
         if prism_head:
             prism_keys = _prism_build_project_keys(REPO, projects, project_scopes)
@@ -969,7 +973,7 @@ def main(argv=None):
         and prism_sock
         and prism_head
         and _prism_git(REPO, "rev-parse", "--verify", "HEAD") == prism_head
-        and _prism_repo_is_clean(REPO)
+        and _prism_repo_is_clean(REPO, prism_clean_scope)
     ):
         for project, raw_bytes in pending_prism_writes:
             digest, mode = prism_keys[project]

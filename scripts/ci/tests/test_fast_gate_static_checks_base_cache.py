@@ -319,7 +319,11 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
                     return False
                 return True
 
-            env_patch = {"CMUX_STATIC_CHECKS_BASE_CACHE": "0", "CMUX_STATIC_CHECKS_FAST_EXPORT": "0"}
+            env_patch = {
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "0",
+                "CMUX_STATIC_CHECKS_FAST_EXPORT": "0",
+                "PRISM_DAEMON_SOCKET": "",
+            }
             t0 = time.monotonic()
             with mock.patch.object(mod, "GUARDS", guards), \
                     mock.patch.object(mod, "_stream_archive", side_effect=blocking_archive), \
@@ -714,7 +718,7 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
                 self.assertEqual(len(srv.has_calls), has_before)
                 self.assertNotIn("cached (prismd)", out.getvalue())
 
-            # Dirty working tree fails closed for HEAD cache.
+            # Dirty working tree outside OVERLAY_ROOTS fails closed for HEAD cache.
             (root / "x/a.txt").write_text("alpha-dirty\n", encoding="utf-8")
             counter.write_text("")
             out_d = io.StringIO()
@@ -725,6 +729,85 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             self.assertEqual(rc_d, 0, out_d.getvalue())
             self.assertEqual(counter.read_text().splitlines(), ["ran"])
             self.assertNotIn("cached (prismd)", out_d.getvalue())
+
+    def test_head_cache_allows_ci_stable_overlay_and_invalidates_on_overlay_change(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-ov-") as td:
+            root = Path(td) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "tests").mkdir(parents=True)
+            (root / "x").mkdir(parents=True)
+            git(root, "init", "-q")
+            (root / "x/a.txt").write_text("base\n", encoding="utf-8")
+            (root / "scripts/ci/overlaid.py").write_text("v1\n", encoding="utf-8")
+            (root / "tests/test_ov.py").write_text("t1\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            (root / "x/a.txt").write_text("head\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "head")
+
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\n", encoding="utf-8")
+            counter = Path(td) / "runs.log"
+            guards = [("Alpha guard", [sys.executable, "-c", f"open({str(counter)!r}, 'a').write('ran\\n')"], ("x/",))]
+
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+            base_env = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+
+            # Simulate ci-stable overlay modifying scripts/ci/overlaid.py and adding tests/new_ov.py.
+            (root / "scripts/ci/overlaid.py").write_text("v2-overlay\n", encoding="utf-8")
+            (root / "tests/new_ov.py").write_text("extra\n", encoding="utf-8")
+            self.assertTrue(mod._head_repo_is_clean(root))
+
+            # 1. Cold run under overlay populates prismd HEAD cache.
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+
+            # 2. Warm run with the same ci-stable overlay hits prismd HEAD cache!
+            counter.write_text("")
+            out_w = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_w):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), [])
+            self.assertIn("static checks: 1/1 merge guard(s) cached (prismd)", out_w.getvalue())
+
+            # 3. Updating or deleting an overlay file changes _overlay_digest and misses cleanly.
+            (root / "scripts/ci/overlaid.py").write_text("v3-overlay\n", encoding="utf-8")
+            counter.write_text("")
+            out_m = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_m):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+            self.assertNotIn("cached (prismd)", out_m.getvalue())
+
+            (root / "tests/test_ov.py").unlink()
+            counter.write_text("")
+            out_del = io.StringIO()
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, base_env, clear=False), \
+                    contextlib.redirect_stdout(out_del):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+            self.assertEqual(counter.read_text().splitlines(), ["ran"])
+            self.assertNotIn("cached (prismd)", out_del.getvalue())
+
+            # 4. Symlink under OVERLAY_ROOTS fails closed (_overlay_digest returns "").
+            (root / "scripts/ci/link.py").symlink_to("overlaid.py")
+            self.assertEqual(mod._overlay_digest(root), "")
 
 
 if __name__ == "__main__":
