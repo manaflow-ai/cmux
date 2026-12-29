@@ -10,7 +10,13 @@ function patternForQuery(query: string): RegExp | null {
   if (cachedQuery === query) return cachedPattern;
   const terms = queryTerms(query);
   cachedQuery = query;
-  cachedPattern = terms.length === 0 ? null : new RegExp(`(${terms.map(escaped).join("|")})`, "gi");
+  if (terms.length === 0) {
+    cachedPattern = null;
+  } else {
+    let parts = escaped(terms[0]!);
+    for (let i = 1; i < terms.length; i += 1) parts += `|${escaped(terms[i]!)}`;
+    cachedPattern = new RegExp(`(${parts})`, "gi");
+  }
   return cachedPattern;
 }
 
