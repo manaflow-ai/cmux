@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
@@ -202,18 +203,41 @@ export function QuickModelMenu({
       railWidth.current = null;
       const popupNode = node?.closest<HTMLElement>(".ui-popup");
       if (!popupNode || !holdsWidth) return;
+      const doc = popupNode.ownerDocument;
+      let active = true;
+      let pending = false;
       let widest = 0;
       popupNode.style.minWidth = "";
-      railWidth.current = observeElementResize(popupNode, () => {
+      const readMinWidth = () => {
         const width = popupNode.getBoundingClientRect().width;
-        if (width <= widest) return;
+        if (width <= 0 || width <= widest) return undefined;
         widest = width;
-        const nextMinWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        return `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+      };
+      const stopResize = observeElementResize(popupNode, () => {
+        if (isPageHidden(doc)) {
+          pending = true;
+          return;
+        }
+        pending = false;
+        const nextMinWidth = readMinWidth();
+        if (!nextMinWidth) return;
         return () => {
           // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
-          popupNode.style.minWidth = nextMinWidth;
+          if (active && popupNode.isConnected) popupNode.style.minWidth = nextMinWidth;
         };
       });
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden || !pending || !active) return;
+        pending = false;
+        const nextMinWidth = readMinWidth();
+        if (nextMinWidth && popupNode.isConnected) popupNode.style.minWidth = nextMinWidth;
+      }, doc);
+      railWidth.current = () => {
+        active = false;
+        stopResize();
+        stopVisibility();
+      };
     },
     [holdsWidth, railEdges],
   );
