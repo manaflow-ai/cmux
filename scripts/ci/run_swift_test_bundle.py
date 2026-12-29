@@ -85,13 +85,40 @@ def _scratch_roots_for_bundles(bundles: list[Path]) -> list[Path]:
     return roots
 
 
+def _iter_xcframework_info_plists(artifacts: Path) -> list[Path]:
+    """Find `*.xcframework/Info.plist` under `artifacts` without descending into `.xcframework`
+    or `.framework`/`.dSYM` bundle interiors (avoids thousands of stat/readdir syscalls per suite)."""
+    found: list[Path] = []
+    stack: list[Path] = [artifacts]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as entries:
+                for entry in entries:
+                    if not entry.is_dir(follow_symlinks=True):
+                        continue
+                    name = entry.name
+                    if name.endswith(".xcframework"):
+                        plist = Path(entry.path) / "Info.plist"
+                        if plist.is_file():
+                            found.append(plist)
+                        continue
+                    if name.endswith((".framework", ".dSYM", ".app", ".xctest")):
+                        continue
+                    stack.append(Path(entry.path))
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
 def _xcframework_macos_framework_dirs(bundles: list[Path]) -> list[str]:
     """Return macOS `.framework` slice parent dirs from `<scratch>/artifacts/**/*.xcframework`."""
     dirs: list[str] = []
     seen: set[str] = set()
     for scratch in _scratch_roots_for_bundles(bundles):
         artifacts = scratch / "artifacts"
-        for info_plist in sorted(artifacts.rglob("*.xcframework/Info.plist")):
+        for info_plist in _iter_xcframework_info_plists(artifacts):
             try:
                 data = plistlib.loads(info_plist.read_bytes())
             except (OSError, plistlib.InvalidFileException, ValueError):

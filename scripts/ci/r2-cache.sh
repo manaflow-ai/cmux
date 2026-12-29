@@ -259,6 +259,8 @@ unpack() { # <extension> <archive> <into>
       cat > /dev/null
       return "$tar_status"
     }
+  elif command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$2" | tar -xf - --exclude="$not_staging" -C "$3"
   else
     tar -xzf "$2" --exclude="$not_staging" -C "$3"
   fi
@@ -769,6 +771,8 @@ save() {
   if [[ "$status" == 404 ]]; then
     if [[ "$extension" == "tar.zst" ]]; then
       tar -cf - --exclude="$not_staging" -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
+    elif command -v pigz >/dev/null 2>&1; then
+      tar -cf - --exclude="$not_staging" -C "$dir" . | pigz -1 > "$work/archive"
     else
       tar -cf - --exclude="$not_staging" -C "$dir" . | gzip -1 > "$work/archive"
     fi

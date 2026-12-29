@@ -781,7 +781,7 @@ def sha256(path):
 
 def listing(base):
     """Every regular file under base (relative path -> (sha256, size)); a link is refused."""
-    files = {}
+    items = []
     base_str = os.fspath(base)
     stack = [(base_str, "")]
     while stack:
@@ -794,13 +794,26 @@ def listing(base):
                     if entry.is_dir(follow_symlinks=False):
                         stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
                     elif entry.is_file(follow_symlinks=False):
-                        files[f"{rel_prefix}{entry.name}"] = [
-                            sha256(entry.path),
+                        items.append((
+                            f"{rel_prefix}{entry.name}",
+                            entry.path,
                             entry.stat(follow_symlinks=False).st_size,
-                        ]
+                        ))
         except OSError:
             continue
-    return files
+    # Parallelize SHA-256 across the xcframework slices (e.g., two ~122 MiB static archives);
+    # hashlib.file_digest releases the GIL in C, cutting verify/store hashing time ~2x.
+    if len(items) > 1 and sum(sz for _, _, sz in items) >= (4 << 20):
+        import concurrent.futures
+
+        def _hash_one(item):
+            rel, path, size = item
+            return rel, [sha256(path), size]
+
+        workers = min(4, len(items), os.cpu_count() or 2)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            return dict(pool.map(_hash_one, items))
+    return {rel: [sha256(path), size] for rel, path, size in items}
 
 
 def cache_root():
@@ -1058,7 +1071,7 @@ def unpack(tar_path, dest, rooted=False):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(m) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
+                shutil.copyfileobj(src, out, length=1 << 20)
             os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
 
 
