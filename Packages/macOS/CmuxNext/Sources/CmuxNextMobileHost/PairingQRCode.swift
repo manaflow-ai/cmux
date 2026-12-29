@@ -44,7 +44,7 @@ public struct PairingQRCode {
               let modules = context.get().createCGImage(output, from: output.extent) else { return nil }
         let side = modules.width + quiet * 2
         guard let bitmap = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                                     space: Self.deviceGraySpace, bitmapInfo: CGImageAlphaInfo.none.rawValue)
         else { return nil }
         bitmap.setFillColor(gray: 1, alpha: 1)
         bitmap.fill(CGRect(x: 0, y: 0, width: side, height: side))
