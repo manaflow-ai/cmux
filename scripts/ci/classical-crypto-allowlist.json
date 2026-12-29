@@ -101,6 +101,11 @@
    "deadline": "2030-12-31",
    "reason": "hybrid: the classical half beside the ML-DSA-87 signature (cmux-signed-envelope hybrid.rs); classical half may go when CNSA 2.0 requires PQ-only"
   },
+  "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/Core/WebUpdatePointer.swift": {
+   "count": 3,
+   "deadline": "2030-12-31",
+   "reason": "hybrid: the classical half beside the ML-DSA-87 signature (cmux-signed-envelope hybrid.rs); classical half may go when CNSA 2.0 requires PQ-only"
+  },
   "Packages/macOS/CmuxPhonePush/Sources/CmuxPhonePush/PhonePushCrypto.swift": {
    "count": 8,
    "deadline": "2027-12-31",
