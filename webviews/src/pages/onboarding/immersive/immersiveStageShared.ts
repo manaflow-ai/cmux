@@ -1,5 +1,6 @@
-import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useState } from "react";
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { ImmersivePayload } from "./ImmersiveOnboarding";
 
 // What the stage chrome shares with the stages. It is a module of its own so the chrome file exports components only.
@@ -15,7 +16,21 @@ const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }
 
 export function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageIndex: number; label: string }> {
   if (state.activeStages && state.activeStages.length > 0) {
-    return state.activeStages.filter((step) => step.stageIndex !== 8 && step.label !== "Plans");
+    let needsFilter = false;
+    for (let i = 0; i < state.activeStages.length; i += 1) {
+      const step = state.activeStages[i]!;
+      if (step.stageIndex === 8 || step.label === "Plans") {
+        needsFilter = true;
+        break;
+      }
+    }
+    if (!needsFilter) return state.activeStages;
+    const out: Array<{ stageIndex: number; label: string }> = [];
+    for (let i = 0; i < state.activeStages.length; i += 1) {
+      const step = state.activeStages[i]!;
+      if (step.stageIndex !== 8 && step.label !== "Plans") out.push(step);
+    }
+    return out;
   }
   if (!state.featureFlags) return DEFAULT_ACTIVE_STAGES;
   const stages: Array<{ stageIndex: number; label: string }> = [
@@ -66,13 +81,17 @@ export function useIdleCtaShake(enabled: boolean, activityKey: string): boolean 
       }
     };
 
+    const doc = typeof document === "undefined" ? undefined : document;
     const scheduleNext = () => {
+      if (isPageHidden(doc)) return;
       if (waitTimer !== null) window.clearTimeout(waitTimer);
       waitTimer = window.setTimeout(() => {
         waitTimer = null;
+        if (isPageHidden(doc)) return;
         setIdleShaking(false);
         rafId = window.requestAnimationFrame(() => {
           rafId = 0;
+          if (isPageHidden(doc)) return;
           setIdleShaking(true);
           if (pulseTimer !== null) window.clearTimeout(pulseTimer);
           pulseTimer = window.setTimeout(() => {
@@ -87,10 +106,22 @@ export function useIdleCtaShake(enabled: boolean, activityKey: string): boolean 
     const onActivity = () => {
       clearTimers();
       setIdleShaking(false);
-      scheduleNext();
+      if (!isPageHidden(doc)) scheduleNext();
     };
 
-    scheduleNext();
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              clearTimers();
+              setIdleShaking(false);
+            } else {
+              scheduleNext();
+            }
+          }, doc)
+        : () => {};
+
+    if (!isPageHidden(doc)) scheduleNext();
     window.addEventListener("pointerdown", onActivity, true);
     window.addEventListener("keydown", onActivity, true);
     window.addEventListener("wheel", onActivity, { capture: true, passive: true });
@@ -98,6 +129,7 @@ export function useIdleCtaShake(enabled: boolean, activityKey: string): boolean 
     window.addEventListener("change", onActivity, true);
 
     return () => {
+      stopVisibility();
       clearTimers();
       setIdleShaking(false);
       window.removeEventListener("pointerdown", onActivity, true);
