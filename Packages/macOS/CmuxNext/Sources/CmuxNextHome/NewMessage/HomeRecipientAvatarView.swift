@@ -90,16 +90,18 @@ final class HomeRecipientAvatarView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let circle = bounds.insetBy(dx: 0.5, dy: 0.5)
+        guard circle.width > 0, circle.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if let picture {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(ovalIn: circle).addClip()
+            ctx.saveGState()
+            ctx.addEllipse(in: circle)
+            ctx.clip()
             picture.draw(in: circle, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            NSGraphicsContext.restoreGraphicsState()
+            ctx.restoreGState()
             return
         }
         performWithTheme {
-            Palette.hoverFill.setFill()
-            NSBezierPath(ovalIn: circle).fill()
+            ctx.setFillColor(Palette.hoverFill.cgColor)
+            ctx.fillEllipse(in: circle)
             let monogram = text.allSatisfy { $0.isLetter || $0.isNumber }
             let scale: CGFloat = monogram ? (text.count > 1 ? 0.4 : 0.5) : 0.55
             let font = Typography.system(size: circle.height * scale, weight: .semibold)

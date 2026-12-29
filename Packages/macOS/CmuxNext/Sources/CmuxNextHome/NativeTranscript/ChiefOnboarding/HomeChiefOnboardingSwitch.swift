@@ -56,8 +56,9 @@ final class HomeChiefOnboardingSwitch: NSView {
 
     private func layoutKnob() {
         let side = Self.knobSide * scale, inset = Self.knobInset * scale
-        knob.frame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
-        knob.cornerRadius = side / 2
+        let knobFrame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
+        if knob.frame != knobFrame { knob.frame = knobFrame }
+        if knob.cornerRadius != side / 2 { knob.cornerRadius = side / 2 }
         if side <= 0 {
             knob.shadowPath = nil
             cachedKnobShadowSide = nil
@@ -90,7 +91,14 @@ final class HomeChiefOnboardingSwitch: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(bounds.height / 2, min(bounds.width, bounds.height) / 2))
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(bounds)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
