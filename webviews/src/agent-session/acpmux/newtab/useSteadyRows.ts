@@ -3,6 +3,7 @@
 // effect with zero setState on query changes, and a timer wakes the list only when a held row's
 // second is up, so keystrokes never trigger a synchronous second full-screen React render.
 import { useLayoutEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { nextExpiry, type SteadyState, steadyRows } from "./steadyRows";
 
 class SteadyRowsKeeper<T> {
@@ -25,8 +26,19 @@ class SteadyRowsKeeper<T> {
       this.committed = made;
       return undefined;
     }
-    // A row that just went missing is stamped now, not at the last look.
+    let hasNewMissing = false;
+    for (const key of made.missing.keys()) {
+      if (!prev?.missing.has(key)) {
+        hasNewMissing = true;
+        break;
+      }
+    }
     const at = Date.now();
+    if (!hasNewMissing) {
+      this.committed = made;
+      return nextExpiry(made, at);
+    }
+    // A row that just went missing is stamped now, not at the last look.
     const missing = new Map(made.missing);
     for (const key of made.missing.keys()) if (!prev?.missing.has(key)) missing.set(key, at);
     const next: SteadyState<T> = { ...made, missing };
@@ -48,8 +60,43 @@ export function useSteadyRows<T>(
   useLayoutEffect(() => {
     const wait = keeper.commit(made);
     if (wait === undefined) return;
-    const timer = setTimeout(() => setClock(Date.now()), wait + 1);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + wait + 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const tick = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      setClock(Date.now());
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        tick();
+        return;
+      }
+      // timeout: held New Tab row expiry timer; hibernates while hidden.
+      timer = setTimeout(tick, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
   }, [keeper, made]);
   return made.rows;
 }

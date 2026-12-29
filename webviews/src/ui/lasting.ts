@@ -5,6 +5,7 @@
 // retries and state; this only says when the person is told.
 import { useEffect, useRef, useState } from "react";
 import { useExperimentSwitch } from "../experiments/switches";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /// How long a link may stay down or connecting before a page says so: the agent pane's host
 /// deadline (#27541, hostRetry.ts `HOST_ERROR_DEADLINE_MS`: a daemon answered 10 s after an
@@ -29,8 +30,43 @@ export function useLasting(active: boolean, graceMs: number = defaultGrace): boo
       setLasting(false);
       return;
     }
-    const timer = setTimeout(() => setLasting(true), graceMs);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + graceMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        done = true;
+        setLasting(true);
+        return;
+      }
+      // timeout: grace timer before surfacing a lasting state; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        done = true;
+        setLasting(true);
+      }, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [active, graceMs]);
   return active && (lasting || graceMs <= 0);
 }
@@ -94,9 +130,44 @@ export function useConnectionQuietKeys(now: () => number = Date.now): Connection
   const soonest = useRef(Number.POSITIVE_INFINITY);
   soonest.current = Number.POSITIVE_INFINITY;
   useEffect(() => {
-    if (soonest.current === Number.POSITIVE_INFINITY) return;
-    const timer = setTimeout(() => redraw((n) => n + 1), Math.max(0, soonest.current - now()));
-    return () => clearTimeout(timer);
+    const dueAt = soonest.current;
+    if (dueAt === Number.POSITIVE_INFINITY) return;
+    const start = now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        done = true;
+        redraw((n) => n + 1);
+        return;
+      }
+      // timeout: earliest keyed connection-quiet expiry; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        done = true;
+        redraw((n) => n + 1);
+      }, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   });
   return (key, down) => {
     if (!down) {
@@ -128,14 +199,48 @@ export function useConnectionQuietFrom(
   const [, redraw] = useState(0);
   const seen = useRef<number | undefined>(undefined);
   if (!down) seen.current = undefined;
-  else seen.current ??= now();
+  else if (seen.current === undefined) seen.current = now();
   const from = since ?? seen.current;
   const due = down && from !== undefined ? from + grace : undefined;
   const lasted = due === undefined || due <= now();
   useEffect(() => {
     if (lasted || due === undefined) return;
-    const timer = setTimeout(() => redraw((n) => n + 1), Math.max(0, due - now()));
-    return () => clearTimeout(timer);
+    const start = now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = due - at;
+      if (left <= 0) {
+        done = true;
+        redraw((n) => n + 1);
+        return;
+      }
+      // timeout: connection-quiet expiry from known down timestamp; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        done = true;
+        redraw((n) => n + 1);
+      }, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [due, lasted, now]);
   return down && lasted;
 }

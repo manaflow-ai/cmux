@@ -5,6 +5,7 @@
 // sub-agent, or is this literally just a duplicate of you?"
 import { ownLogRetryDelay } from "./subagentPaneKeep";
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AcpmuxRow } from "../model";
 import { SubagentFold, type Event, type Subagent, SUBAGENTS } from "./subagentFold";
 import type { Folds } from "../conversation/viewFolds";
@@ -29,14 +30,22 @@ export function foldOwnLog(id: string, records: readonly OwnLogRecord[], chat: O
   fold.session = chat.session;
   fold.harness = chat.harness;
   fold.chat = chat.thread;
-  const rows: AcpmuxRow[] = [];
-  for (const record of records) {
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
     const update =
       record.dir === "in" && record.msg?.method === "session/update" ? record.msg.params?.update : undefined;
     if (update) fold.reduce(record as Event, update);
   }
-  rows.push(...fold.takeRows());
-  return { rows, views: fold.views(), agent: fold.all().find((agent) => agent.id === id) };
+  const rows = fold.takeRows();
+  const all = fold.all();
+  let found: Subagent | undefined;
+  for (let i = 0; i < all.length; i += 1) {
+    if (all[i]!.id === id) {
+      found = all[i];
+      break;
+    }
+  }
+  return { rows, views: fold.views(), agent: found };
 }
 
 /// The view of a subagent the pane has no rows for once its own records came back with none: the
@@ -46,7 +55,12 @@ export function missingSubagentView(id: string): AcpmuxRow[] {
 }
 
 /// Whether `view` (a `childView`) draws none of the subagent's own rows: only the empty row.
-const drawsNothing = (view: readonly AcpmuxRow[]) => view.some((row) => row.kind === SUBAGENT_EMPTY);
+function drawsNothing(view: readonly AcpmuxRow[]): boolean {
+  for (let i = 0; i < view.length; i += 1) {
+    if (view[i]!.kind === SUBAGENT_EMPTY) return true;
+  }
+  return false;
+}
 
 /// Whether a pane on subagent `id` reads its own records (`useOwnLog`), given the chat's loaded
 /// rows: when they do not hold it, when they hold it but none of its own rows (a chat whose loaded
@@ -75,11 +89,19 @@ export function holdsWholeRun(id: string, chat: { rows: readonly AcpmuxRow[]; wh
   if (chat.wholeHistory) return true;
   let start: number | undefined;
   let earliest = Number.POSITIVE_INFINITY;
-  for (const row of chat.rows) {
+  for (let i = 0; i < chat.rows.length; i += 1) {
+    const row = chat.rows[i]!;
     if (row.seq === undefined) continue;
     if (row.seq < earliest) earliest = row.seq;
-    if (row.kind === SUBAGENTS && row.subagents?.some((agent) => agent.id === id && agent.parent === null))
-      start = row.seq;
+    if (row.kind === SUBAGENTS && row.subagents) {
+      for (let j = 0; j < row.subagents.length; j += 1) {
+        const agent = row.subagents[j]!;
+        if (agent.id === id && agent.parent === null) {
+          start = row.seq;
+          break;
+        }
+      }
+    }
   }
   return start !== undefined && earliest < start;
 }
@@ -157,8 +179,43 @@ export function useOwnLog(
   const failures = state?.key === key && state?.failed ? (state.failures ?? 1) : 0;
   useEffect(() => {
     if (!failures || !connected) return;
-    const timer = setTimeout(() => setRetry((n) => n + 1), ownLogRetryDelay(failures));
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + ownLogRetryDelay(failures);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const trigger = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      setRetry((n) => n + 1);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        trigger();
+        return;
+      }
+      // timeout: subagent own-log retry backoff; hibernates while hidden.
+      timer = setTimeout(trigger, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
   }, [failures, connected]);
   if (!key) return { loading: false };
   const mine = state?.key === key ? state : undefined;
