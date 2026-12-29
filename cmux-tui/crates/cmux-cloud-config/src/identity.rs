@@ -32,7 +32,7 @@ fn write_prefixed_hex<const N: usize>(prefix: &[u8], bytes: &[u8]) -> [u8; N] {
     for &b in prefix {
         if let Some(slot) = buf.get_mut(pos) {
             *slot = b;
-            pos += 1;
+            pos = pos.saturating_add(1);
         }
     }
     for &byte in bytes {
@@ -41,11 +41,11 @@ fn write_prefixed_hex<const N: usize>(prefix: &[u8], bytes: &[u8]) -> [u8; N] {
         {
             if let Some(slot) = buf.get_mut(pos) {
                 *slot = hi;
-                pos += 1;
+                pos = pos.saturating_add(1);
             }
             if let Some(slot) = buf.get_mut(pos) {
                 *slot = lo;
-                pos += 1;
+                pos = pos.saturating_add(1);
             }
         }
     }
@@ -53,7 +53,7 @@ fn write_prefixed_hex<const N: usize>(prefix: &[u8], bytes: &[u8]) -> [u8; N] {
 }
 
 fn format_prefixed_hex(prefix: &str, bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(prefix.len() + bytes.len() * 2);
+    let mut out = String::with_capacity(prefix.len().saturating_add(bytes.len().saturating_mul(2)));
     out.push_str(prefix);
     push_hex_lower(&mut out, bytes);
     out
