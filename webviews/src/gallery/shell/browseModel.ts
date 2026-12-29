@@ -77,8 +77,13 @@ export function writeBrowse(state: BrowseState, params = new URLSearchParams()):
   if (state.mode !== DEFAULT_BROWSE.mode) params.set("browse-mode", state.mode);
   if (state.cycle) params.set("browse-cycle", "1");
   if (state.page !== DEFAULT_BROWSE.page) params.set("browse-page", String(state.page));
-  for (const [entry, variant] of Object.entries(state.picks).sort(([a], [b]) => a.localeCompare(b)))
+  const pickKeys = Object.keys(state.picks);
+  if (pickKeys.length > 1) pickKeys.sort((a, b) => a.localeCompare(b));
+  for (let i = 0; i < pickKeys.length; i += 1) {
+    const entry = pickKeys[i]!;
+    const variant = state.picks[entry];
     if (entry && variant) params.append("browse-pick", `${encodeURIComponent(entry)}=${encodeURIComponent(variant)}`);
+  }
   return params;
 }
 
@@ -107,42 +112,64 @@ export function resolveBrowseVariant(
 
 /** The variant a contact-sheet card starts on: the recorded recommendation, otherwise the first. */
 export function browseVariant(entry: GalleryEntry): string | undefined {
-  const variants = Object.keys(entry.variants);
-  return entry.pick?.recommendedId && variants.includes(entry.pick.recommendedId)
-    ? entry.pick.recommendedId
-    : variants[0];
+  const rec = entry.pick?.recommendedId;
+  if (rec && Object.hasOwn(entry.variants, rec)) return rec;
+  for (const key in entry.variants) {
+    if (Object.hasOwn(entry.variants, key)) return key;
+  }
+  return undefined;
 }
 
 /** Stable card data for ready registry entries. Empty entries cannot produce a useful stage. */
 export function browseItems(entries: readonly GalleryEntry[], mode: BrowseMode = "entries"): BrowseItem[] {
-  return entries.flatMap((entry) => {
-    if (mode === "variants") {
-      return Object.keys(entry.variants).map((variant) => ({ entry, variant }));
+  const out: BrowseItem[] = [];
+  if (mode === "variants") {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      for (const variant in entry.variants) {
+        if (Object.hasOwn(entry.variants, variant)) out.push({ entry, variant });
+      }
     }
+    return out;
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
     const variant = browseVariant(entry);
-    return variant ? [{ entry, variant }] : [];
-  });
+    if (variant) out.push({ entry, variant });
+  }
+  return out;
+}
+
+function browseMatchesNormalized(item: BrowseItem, needle: string, hasSpace: boolean): boolean {
+  if (!needle) return true;
+  const entry = item.entry;
+  if (!hasSpace) {
+    if (
+      entry.area.toLowerCase().includes(needle) ||
+      entry.title.toLowerCase().includes(needle) ||
+      entry.id.toLowerCase().includes(needle) ||
+      item.variant.toLowerCase().includes(needle)
+    ) {
+      return true;
+    }
+    for (const key in entry.variants) {
+      if (Object.hasOwn(entry.variants, key) && key.toLowerCase().includes(needle)) return true;
+    }
+    return false;
+  }
+  const variants = Object.keys(entry.variants).join(" ");
+  return `${entry.area} ${entry.title} ${entry.id} ${variants} ${item.variant}`.toLowerCase().includes(needle);
 }
 
 /** Match the contact sheet's human-facing entry and variant labels. */
 export function browseMatches(item: BrowseItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  const variants = Object.keys(item.entry.variants).join(" ");
-  return `${item.entry.area} ${item.entry.title} ${item.entry.id} ${variants} ${item.variant}`
-    .toLowerCase()
-    .includes(needle);
+  return browseMatchesNormalized(item, needle, needle.includes(" "));
 }
 
-/** Prefer the first variant named by a query so a filtered card shows the state being searched for. */
-function browseMatchedVariant(variants: readonly string[], query: string): string | undefined {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return undefined;
-  return variants.find((variant) => variant.toLowerCase().includes(needle));
-}
-
-function browseKindMatches(item: BrowseItem, kind: BrowseKind): boolean {
-  return kind === "all" || browseItemHasMotion(item) === (kind === "motion");
+function entryVariantMatchesKind(entry: GalleryEntry, variant: string, kind: BrowseKind): boolean {
+  return kind === "all" || Boolean(entry.variants[variant]?.play) === (kind === "motion");
 }
 
 /** Filter contact-sheet cards by text and available motion, without changing the stable
@@ -155,30 +182,56 @@ export function filterBrowseItems(
   picks: Readonly<Record<string, string>> = {},
 ): BrowseItem[] {
   const needle = query.trim().toLowerCase();
-  const variantQuery =
-    mode === "variants" && needle
-      ? new Set(
-          entries.flatMap((entry) =>
-            Object.keys(entry.variants).filter((variant) => variant.toLowerCase().includes(needle)),
-          ),
-        )
-      : undefined;
-  return browseItems(entries, mode)
-    .filter(
-      (item) =>
-        browseMatches(item, query) && (!variantQuery || variantQuery.size === 0 || variantQuery.has(item.variant)),
-    )
-    .flatMap((item) => {
-      if (mode === "variants") return browseKindMatches(item, kind) ? [item] : [];
-      const variants = Object.keys(item.entry.variants).filter((variant) =>
-        browseKindMatches({ entry: item.entry, variant }, kind),
-      );
-      const variant =
-        browseMatchedVariant(variants, query) ??
-        (picks[item.entry.id] && variants.includes(picks[item.entry.id]!) ? picks[item.entry.id] : undefined) ??
-        (variants.includes(item.variant) ? item.variant : variants[0]);
-      return variant ? [{ ...item, variant }] : [];
-    });
+  const hasSpace = needle.includes(" ");
+  let variantQuery: Set<string> | undefined;
+  if (mode === "variants" && needle) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const variants = entries[i]!.variants;
+      for (const variant in variants) {
+        if (Object.hasOwn(variants, variant) && variant.toLowerCase().includes(needle)) {
+          variantQuery ??= new Set();
+          variantQuery.add(variant);
+        }
+      }
+    }
+  }
+  const out: BrowseItem[] = [];
+  if (mode === "variants") {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      for (const variant in entry.variants) {
+        if (!Object.hasOwn(entry.variants, variant)) continue;
+        if (!entryVariantMatchesKind(entry, variant, kind)) continue;
+        if (variantQuery && !variantQuery.has(variant)) continue;
+        const item: BrowseItem = { entry, variant };
+        if (browseMatchesNormalized(item, needle, hasSpace)) out.push(item);
+      }
+    }
+    return out;
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const baseVariant = browseVariant(entry);
+    if (!baseVariant) continue;
+    const baseItem: BrowseItem = { entry, variant: baseVariant };
+    if (!browseMatchesNormalized(baseItem, needle, hasSpace)) continue;
+    const picked = picks[entry.id];
+    let firstKind: string | undefined;
+    let matchedQuery: string | undefined;
+    let hasPicked = false;
+    let hasBase = false;
+    for (const v in entry.variants) {
+      if (!Object.hasOwn(entry.variants, v)) continue;
+      if (!entryVariantMatchesKind(entry, v, kind)) continue;
+      if (firstKind === undefined) firstKind = v;
+      if (needle && matchedQuery === undefined && v.toLowerCase().includes(needle)) matchedQuery = v;
+      if (picked && v === picked) hasPicked = true;
+      if (v === baseVariant) hasBase = true;
+    }
+    const variant = matchedQuery ?? (hasPicked ? picked : undefined) ?? (hasBase ? baseVariant : firstKind);
+    if (variant) out.push({ entry, variant });
+  }
+  return out;
 }
 
 /** A card's external frame link keeps the same env and tunables as its embedded stage. */

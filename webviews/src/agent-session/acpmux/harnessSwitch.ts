@@ -344,6 +344,9 @@ function settledPicks(
   };
 }
 
+type QueuedPromptView = NonNullable<SwitchView["intent"]>["queued"][number];
+const EMPTY_QUEUED_VIEW: readonly never[] = Object.freeze([]);
+
 export class HarnessSwitch {
   private intent?: Intent;
   private modelPick?: SwitchView["model"];
@@ -353,6 +356,7 @@ export class HarnessSwitch {
   private generation = 0;
   private current: SwitchView = {};
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   /// The empty session the pane left for the current intent: switching back reuses it.
   private left?: { sessionId: string; harness?: string };
   /// The permission mode last picked or run on each harness in this pane: switching away and back
@@ -377,7 +381,10 @@ export class HarnessSwitch {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
   readonly view = (): SwitchView => this.current;
 
@@ -1288,6 +1295,18 @@ export class HarnessSwitch {
 
   private changed(): void {
     const intent = this.intent;
+    let queuedView: QueuedPromptView[] | undefined;
+    if (intent) {
+      if (intent.queued.length > 0) {
+        queuedView = [];
+        for (let i = 0; i < intent.queued.length; i += 1) {
+          const item = intent.queued[i]!;
+          queuedView.push({ id: item.id, text: item.text, attachments: item.attachments, at: item.at });
+        }
+      } else {
+        queuedView = EMPTY_QUEUED_VIEW as unknown as QueuedPromptView[];
+      }
+    }
     this.current = {
       ...(intent && {
         intent: {
@@ -1300,7 +1319,7 @@ export class HarnessSwitch {
           code: intent.code,
           ...(intent.signInExpired && { signInExpired: true as const }),
           ...(intent.cause && { cause: intent.cause }),
-          queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
+          queued: queuedView!,
           config: intent.config,
           cwd: intent.cwd,
           ...(intent.pickReason && { pickReason: intent.pickReason }),
@@ -1310,7 +1329,14 @@ export class HarnessSwitch {
       ...(this.configPick && { config: this.configPick }),
       ...(this.settling && { settling: this.settling }),
     };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of this.listeners) snap.push(listener);
+      this.listenersSnapshot = snap;
+    }
+    const snap = this.listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
 }
 

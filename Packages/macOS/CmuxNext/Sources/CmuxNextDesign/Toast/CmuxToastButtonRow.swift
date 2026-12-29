@@ -26,6 +26,7 @@ public nonisolated enum CmuxToastButtonRow: String, Sendable, CaseIterable, Tuna
 @MainActor
 final class CmuxToastDivider: NSView {
     private let reduceTransparency: ReduceTransparency
+    private(set) var appliedBackgroundColor: CGColor?
 
     init(reduceTransparency: ReduceTransparency) {
         self.reduceTransparency = reduceTransparency
@@ -50,7 +51,10 @@ final class CmuxToastDivider: NSView {
 
     override func updateLayer() {
         let ground = reduceTransparency
-        layer?.backgroundColor = performWithTheme { Palette.toastText(.tertiary, reduceTransparency: ground).withAlphaComponent(0.35).cgColor }
+        let bgCG = performWithTheme { Palette.toastText(.tertiary, reduceTransparency: ground).withAlphaComponent(0.35).cgColor }
+        if appliedBackgroundColor == bgCG, layer?.backgroundColor == bgCG { return }
+        layer?.backgroundColor = bgCG
+        appliedBackgroundColor = bgCG
     }
 
     override func viewDidChangeEffectiveAppearance() {

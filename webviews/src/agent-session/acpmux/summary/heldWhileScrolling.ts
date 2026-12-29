@@ -36,6 +36,7 @@ export class ReaderScroll {
   private settle: unknown;
   private stopVisibility: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
 
   constructor(
     private readonly clock: Clock = browserClock,
@@ -44,7 +45,10 @@ export class ReaderScroll {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   readonly read = () => this.scrolling;
@@ -77,7 +81,21 @@ export class ReaderScroll {
   };
 
   private notify() {
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
 
@@ -105,8 +123,10 @@ class HeldScrollValue<T> {
   }
 }
 
+const NOT_SCROLLING = () => false;
+
 export function useHeldWhileScrolling<T>(value: T, key: unknown, flag: ReaderScroll = readerScroll): T {
-  const scrolling = useSyncExternalStore(flag.subscribe, flag.read, () => false);
+  const scrolling = useSyncExternalStore(flag.subscribe, flag.read, NOT_SCROLLING);
   const [held] = useState(() => new HeldScrollValue(value, key));
   useLayoutEffect(() => {
     held.commit(value, key, scrolling);

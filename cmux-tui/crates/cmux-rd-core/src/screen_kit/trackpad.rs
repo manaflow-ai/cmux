@@ -16,6 +16,35 @@ pub enum TrackpadAction {
     Release,
 }
 
+/// Inline stack buffer for the at-most-3 actions a single [`TrackpadGesture`] step emits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TrackpadActions {
+    items: [TrackpadAction; 3],
+    len: u8,
+}
+
+impl TrackpadActions {
+    const fn empty() -> Self {
+        Self { items: [TrackpadAction::Release; 3], len: 0 }
+    }
+
+    const fn one(action: TrackpadAction) -> Self {
+        Self { items: [action, TrackpadAction::Release, TrackpadAction::Release], len: 1 }
+    }
+
+    const fn three(a: TrackpadAction, b: TrackpadAction, c: TrackpadAction) -> Self {
+        Self { items: [a, b, c], len: 3 }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[TrackpadAction] {
+        self.items.get(..usize::from(self.len)).unwrap_or_default()
+    }
+
+    fn into_vec(self) -> Vec<TrackpadAction> {
+        self.as_slice().to_vec()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Touch {
     start: f64,
@@ -120,31 +149,37 @@ impl TrackpadGesture {
         }
     }
 
-    pub fn touch_down(&mut self, time: f64) -> Vec<TrackpadAction> {
-        let mut actions = Vec::new();
+    pub(crate) fn touch_down_inline(&mut self, time: f64) -> TrackpadActions {
+        let mut actions = TrackpadActions::empty();
         let mut after_tap = false;
         match self.state {
             State::TapHeld { until } => {
                 if time <= until {
                     after_tap = true;
                 } else {
-                    actions.push(TrackpadAction::Release);
+                    actions = TrackpadActions::one(TrackpadAction::Release);
                 }
             }
-            State::Touching(touch) if touch.holds() => actions.push(TrackpadAction::Release),
+            State::Touching(touch) if touch.holds() => {
+                actions = TrackpadActions::one(TrackpadAction::Release);
+            }
             _ => {}
         }
         self.state = State::Touching(Touch::new(time, after_tap));
         actions
     }
 
-    pub fn touch_moved(&mut self, dx: f64, dy: f64, time: f64) -> Vec<TrackpadAction> {
-        let State::Touching(mut touch) = self.state else { return Vec::new() };
+    pub fn touch_down(&mut self, time: f64) -> Vec<TrackpadAction> {
+        self.touch_down_inline(time).into_vec()
+    }
+
+    pub(crate) fn touch_moved_inline(&mut self, dx: f64, dy: f64, time: f64) -> TrackpadActions {
+        let State::Touching(mut touch) = self.state else { return TrackpadActions::empty() };
         touch.travel += (dx * dx + dy * dy).sqrt();
         let actions = if touch.moved {
             let dt = time - touch.last_move;
             touch.last_move = time;
-            vec![TrackpadAction::Move { dx, dy, dt }]
+            TrackpadActions::one(TrackpadAction::Move { dx, dy, dt })
         } else {
             touch.pending.0 += dx;
             touch.pending.1 += dy;
@@ -153,62 +188,86 @@ impl TrackpadGesture {
                 touch.moved = true;
                 let dt = time - touch.start;
                 touch.last_move = time;
-                vec![TrackpadAction::Move { dx: touch.pending.0, dy: touch.pending.1, dt }]
+                TrackpadActions::one(TrackpadAction::Move {
+                    dx: touch.pending.0,
+                    dy: touch.pending.1,
+                    dt,
+                })
             } else {
-                Vec::new()
+                TrackpadActions::empty()
             }
         };
         self.state = State::Touching(touch);
         actions
     }
 
-    pub fn touch_up(&mut self, time: f64) -> Vec<TrackpadAction> {
+    pub fn touch_moved(&mut self, dx: f64, dy: f64, time: f64) -> Vec<TrackpadAction> {
+        self.touch_moved_inline(dx, dy, time).into_vec()
+    }
+
+    pub(crate) fn touch_up_inline(&mut self, time: f64) -> TrackpadActions {
         use TrackpadAction::{Press, Release};
-        let State::Touching(touch) = self.state else { return Vec::new() };
+        let State::Touching(touch) = self.state else { return TrackpadActions::empty() };
         let is_tap = !touch.moved && time - touch.start <= self.tap_duration;
         if touch.after_tap {
             self.state = State::Idle;
             // A second tap: finish the first click and click again (a double
             // click); anything else was a drag that ends here.
-            return if is_tap { vec![Release, Press, Release] } else { vec![Release] };
+            return if is_tap {
+                TrackpadActions::three(Release, Press, Release)
+            } else {
+                TrackpadActions::one(Release)
+            };
         }
         if touch.long_pressed {
             self.state = State::Idle;
-            return vec![Release];
+            return TrackpadActions::one(Release);
         }
         if is_tap {
             self.state = State::TapHeld { until: time + self.drag_window };
-            return vec![Press];
+            return TrackpadActions::one(Press);
         }
         self.state = State::Idle;
-        Vec::new()
+        TrackpadActions::empty()
+    }
+
+    pub fn touch_up(&mut self, time: f64) -> Vec<TrackpadAction> {
+        self.touch_up_inline(time).into_vec()
+    }
+
+    pub(crate) fn cancel_inline(&mut self) -> TrackpadActions {
+        let held = self.button_held();
+        self.state = State::Idle;
+        if held { TrackpadActions::one(TrackpadAction::Release) } else { TrackpadActions::empty() }
     }
 
     /// The touch ended without a gesture (a second finger arrived, the
     /// system took it): a held button releases.
     pub fn cancel(&mut self) -> Vec<TrackpadAction> {
-        let held = self.button_held();
-        self.state = State::Idle;
-        if held { vec![TrackpadAction::Release] } else { Vec::new() }
+        self.cancel_inline().into_vec()
     }
 
-    /// Time passed: a still touch becomes a long-press drag, and a tap
-    /// whose window ran out releases its click.
-    pub fn advance(&mut self, time: f64) -> Vec<TrackpadAction> {
+    pub(crate) fn advance_inline(&mut self, time: f64) -> TrackpadActions {
         match self.state {
             State::TapHeld { until } if time >= until => {
                 self.state = State::Idle;
-                vec![TrackpadAction::Release]
+                TrackpadActions::one(TrackpadAction::Release)
             }
             State::Touching(mut touch)
                 if touch.may_long_press() && time - touch.start >= self.long_press_duration =>
             {
                 touch.long_pressed = true;
                 self.state = State::Touching(touch);
-                vec![TrackpadAction::Press]
+                TrackpadActions::one(TrackpadAction::Press)
             }
-            _ => Vec::new(),
+            _ => TrackpadActions::empty(),
         }
+    }
+
+    /// Time passed: a still touch becomes a long-press drag, and a tap
+    /// whose window ran out releases its click.
+    pub fn advance(&mut self, time: f64) -> Vec<TrackpadAction> {
+        self.advance_inline(time).into_vec()
     }
 }
 

@@ -17,7 +17,7 @@ import { CopyButton } from "../conversation/CopyButton";
 import { Slot } from "../../../slots/Slot";
 import { receiveTransitionSlot } from "../../../slots/receiveTransition";
 import { InboxNoticeCard } from "../conversation/InboxNoticeCard";
-import { type InboxMessage } from "../conversation/inboxNotice";
+import { type InboxMessage, type InboxThread } from "../conversation/inboxNotice";
 import { PendingSteer } from "../conversation/PendingSteer";
 import { DeliveryFailure } from "../conversation/PromptDelivery";
 import { resendsItself } from "../conversation/promptDeliveryModel";
@@ -49,32 +49,30 @@ export const MessageRow = memo(
     // Its images show with it, and its action row (age, Retry) at the line's end on hover;
     // a steer's read state does not: the message is the agent's to read.
     if (row.kind === "user" && row.incoming?.kind === "notice") return <IncomingNotice text={row.incoming.text} />;
-    if (row.kind === "user" && row.inboxThread)
+    if (row.kind === "user" && row.inboxThread) {
+      const inbox = row.inboxThread;
+      const thread: InboxThread = {
+        threadId: inbox.threadId,
+        label: inbox.label ?? "",
+        from: [inbox.sender],
+        count: inbox.count,
+        preview: inbox.preview,
+        blocker: false,
+        promptIds: [...inbox.promptIds],
+      };
+      if (inbox.newest !== undefined) thread.newest = inbox.newest;
+      if (inbox.fromSession) thread.fromSession = inbox.fromSession;
+      if (inbox.fromHarness) thread.fromHarness = inbox.fromHarness;
+      if (inbox.unverified) thread.unverified = inbox.unverified;
+      // acpmux's record of who sent it: the chip asks for that chat by it (a label-only
+      // sender by its whole label), never by the bare name the line shows.
+      if (inbox.senderRecord) thread.sender = inbox.senderRecord;
       return (
         <div className="cv-incoming">
           <InboxNoticeCard
             rowId={row.id}
             messageAt={row.at}
-            notice={{
-              threads: [
-                {
-                  threadId: row.inboxThread.threadId,
-                  label: row.inboxThread.label ?? "",
-                  from: [row.inboxThread.sender],
-                  count: row.inboxThread.count,
-                  preview: row.inboxThread.preview,
-                  ...(row.inboxThread.newest !== undefined ? { newest: row.inboxThread.newest } : {}),
-                  blocker: false,
-                  promptIds: [...row.inboxThread.promptIds],
-                  ...(row.inboxThread.fromSession ? { fromSession: row.inboxThread.fromSession } : {}),
-                  ...(row.inboxThread.fromHarness ? { fromHarness: row.inboxThread.fromHarness } : {}),
-                  ...(row.inboxThread.unverified ? { unverified: row.inboxThread.unverified } : {}),
-                  // acpmux's record of who sent it: the chip asks for that chat by it (a label-only
-                  // sender by its whole label), never by the bare name the line shows.
-                  ...(row.inboxThread.senderRecord ? { sender: row.inboxThread.senderRecord } : {}),
-                },
-              ],
-            }}
+            notice={{ threads: [thread] }}
             onOpen={openSenderChat}
             readThread={readInboxThread}
             githubRepository={githubRepository}
@@ -82,6 +80,7 @@ export const MessageRow = memo(
           />
         </div>
       );
+    }
     // acpmux's inbox notice: its threads as received lines, never its text for the agent
     // (conversation/InboxNoticeCard.tsx).
     if (row.kind === "user" && row.incoming?.kind === "inbox")
@@ -266,14 +265,13 @@ const InboxQueueActions = memo(function InboxQueueActions({
 }) {
   const act = useContext(TurnActionsContext).queuedMessages?.();
   const [sentAt, setSentAt] = useState<number>();
-  const fail = () => undefined;
   return (
     <span className="cv-received-actions">
       <MessageFooterRow>
         <WaitingMessageMenu
           sendNow={
             act && !queue.next && sentAt !== version
-              ? () => void act.steer(queue.promptId).then((ok) => ok && setSentAt(version), fail)
+              ? () => void act.steer(queue.promptId).then((ok) => ok && setSentAt(version), noopFail)
               : undefined
           }
         />
@@ -282,4 +280,5 @@ const InboxQueueActions = memo(function InboxQueueActions({
   );
 });
 
+const noopFail = () => undefined;
 const readInboxThread = (threadId: string) => callNative<InboxMessage[]>("chat.inbox.thread", { threadId });

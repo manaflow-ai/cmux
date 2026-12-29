@@ -97,7 +97,7 @@ impl Menu {
     pub fn item_at(&self, x: u16, y: u16) -> Option<usize> {
         self.rects
             .iter()
-            .find(|(r, _)| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            .find(|(r, _)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom())
             .map(|(_, i)| *i)
     }
 }
@@ -109,7 +109,7 @@ fn item(label: impl Into<String>, action: MenuAction) -> MenuItem {
 impl App {
     /// Build and open the menu for whatever is under the pointer.
     pub(super) fn context_menu(&mut self, x: u16, y: u16) {
-        let hit = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        let hit = |r: Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
         // Host chips in the status bar.
         if let Some((_, key)) = self.host_chips.iter().find(|(r, _)| hit(*r)).cloned() {
             let is_local = key.as_deref() == Some("local");
@@ -288,7 +288,7 @@ impl App {
                 if let Some(i) =
                     self.sessions.iter().position(|s| session_route_id(s).as_ref() == Some(&id))
                 {
-                    self.select(i + self.drafts.len());
+                    self.select(i.saturating_add(self.drafts.len()));
                 }
                 match op {
                     SessionOp::Open => self.focus = Focus::Input,
@@ -389,26 +389,39 @@ pub fn draw(
     hover: Option<(u16, u16)>,
     m: &mut Menu,
 ) {
-    let w = (m.items.iter().map(|i| i.label.width()).max().unwrap_or(8).max(m.title.width() + 2)
-        as u16
-        + 4)
+    let w = render::sat_u16(
+        m.items
+            .iter()
+            .map(|i| i.label.width())
+            .max()
+            .unwrap_or(8)
+            .max(m.title.width().saturating_add(2)),
+    )
+    .saturating_add(4)
     .min(area.width.saturating_sub(2));
-    let h = (m.items.len() as u16 + 3).min(area.height.saturating_sub(1));
-    let x = m.at.0.min(area.x + area.width - w);
-    let y = if m.at.1 + h <= area.y + area.height { m.at.1 } else { m.at.1.saturating_sub(h) }
-        .max(area.y);
+    let h = render::sat_u16(m.items.len()).saturating_add(3).min(area.height.saturating_sub(1));
+    let x = m.at.0.min(area.right().saturating_sub(w));
+    let y =
+        if m.at.1.saturating_add(h) <= area.bottom() { m.at.1 } else { m.at.1.saturating_sub(h) }
+            .max(area.y);
     let r = Rect { x, y, width: w, height: h };
     m.rect = r;
     render::fill(buf, r, c.prompt());
     render::border(buf, r, c.prompt_border());
-    buf.set_stringn(r.x + 2, r.y + 1, &m.title, (r.width - 4) as usize, c.prompt_title());
+    buf.set_stringn(
+        r.x.saturating_add(2),
+        r.y.saturating_add(1),
+        &m.title,
+        r.width.saturating_sub(4) as usize,
+        c.prompt_title(),
+    );
     m.rects.clear();
     for (i, it) in m.items.iter().enumerate().take(h.saturating_sub(3) as usize) {
-        let ry = r.y + 2 + i as u16;
-        let rect = Rect { x: r.x + 1, y: ry, width: r.width - 2, height: 1 };
-        let hovered = hover
-            .map(|(hx, hy)| hy == ry && hx >= rect.x && hx < rect.x + rect.width)
-            .unwrap_or(false);
+        let ry = r.y.saturating_add(2).saturating_add(render::sat_u16(i));
+        let rect =
+            Rect { x: r.x.saturating_add(1), y: ry, width: r.width.saturating_sub(2), height: 1 };
+        let hovered =
+            hover.map(|(hx, hy)| hy == ry && hx >= rect.x && hx < rect.right()).unwrap_or(false);
         if hovered {
             m.cursor = i;
         }
@@ -419,13 +432,19 @@ pub fn draw(
             c.prompt()
         };
         if selected {
-            for cx in rect.x..rect.x + rect.width {
+            for cx in rect.x..rect.right() {
                 if let Some(cell) = buf.cell_mut((cx, ry)) {
                     cell.set_style(style);
                 }
             }
         }
-        buf.set_stringn(r.x + 2, ry, &it.label, (r.width - 4) as usize, style);
+        buf.set_stringn(
+            r.x.saturating_add(2),
+            ry,
+            &it.label,
+            r.width.saturating_sub(4) as usize,
+            style,
+        );
         m.rects.push((rect, i));
     }
 }

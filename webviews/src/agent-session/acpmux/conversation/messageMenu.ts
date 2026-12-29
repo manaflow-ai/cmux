@@ -3,6 +3,7 @@
 // the message (text, reply Markdown, fork point, Retry, links) and any selected transcript text, or null.
 // An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
 // A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Lexer, lexer, type Token, walkTokens } from "marked";
 import { fastInlinePlainText, fastPlainText, fastWebLinks, LinearLheadingTokenizer } from "./fastMarkedLex";
 import { turnRows } from "../diff";
@@ -389,9 +390,10 @@ const webkitHandler = () =>
 /// Where reports go: the handler `installMessageMenuReporter` was given.
 let menuHandler: () => Handler | undefined = () => undefined;
 /// The open menu's opener: lit (`data-popup-open`), its row marked (ui/popupWithin.ts) until the host reports the close.
-let openPopup: { id: string; anchor: Element; unmark: () => void } | undefined;
+let openPopup: { id: string; anchor: Element; unmark: () => void; stopVisibility: () => void } | undefined;
 
 function clearMessagePopup() {
+  openPopup?.stopVisibility();
   openPopup?.anchor.removeAttribute("data-popup-open");
   openPopup?.unmark();
   openPopup = undefined;
@@ -415,6 +417,7 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
   const handler = menuHandler();
   if (!handler) return false;
   const at = anchor ?? document.body;
+  if (isPageHidden(at.ownerDocument)) return false;
   // The anchor's position under a trackpad pinch, so the App's menu opens under it.
   const { left, top, right, bottom } = onVisualViewport(at.getBoundingClientRect(), at.ownerDocument.defaultView);
   // Its opener stays lit while the menu is open, as More's does; the host reports the close.
@@ -422,7 +425,10 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
   const popupId = anchor ? crypto.randomUUID() : undefined;
   if (anchor && popupId) {
     anchor.setAttribute("data-popup-open", "");
-    openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearMessagePopup();
+    }, anchor.ownerDocument);
+    openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor), stopVisibility };
   }
   try {
     handler.postMessage({
@@ -438,6 +444,7 @@ export function openForkMenu(throughSeq: number, anchor?: Element): boolean {
 }
 
 export function openMessageMenu(rowId: string, anchor: Element): boolean {
+  if (isPageHidden(anchor.ownerDocument)) return false;
   if (anchor.closest("[data-read-only-transcript]")) return false;
   const message = source?.(rowId);
   const handler = menuHandler();
@@ -451,7 +458,10 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
   clearMessagePopup();
   const popupId = crypto.randomUUID();
   anchor.setAttribute("data-popup-open", "");
-  openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clearMessagePopup();
+  }, anchor.ownerDocument);
+  openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor), stopVisibility };
   try {
     handler.postMessage({ ...message, popUp: { left, top, right, bottom }, popupId } satisfies MessageMenuReport);
   } catch {

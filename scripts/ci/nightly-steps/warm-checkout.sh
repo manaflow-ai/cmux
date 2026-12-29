@@ -222,21 +222,28 @@ if [ "$cold" -eq 1 ]; then
   git_work="$GITHUB_WORKSPACE"
 fi
 git_dir="${GITHUB_WORKSPACE:?}/.git"
-for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
-  git config --local --unset-all "$key" || true
-  if [ -f "$git_dir/config.worktree" ]; then git config --file "$git_dir/config.worktree" --unset-all "$key" || true; fi
-done
-rm -f "${git_dir:?}/info/sparse-checkout"
-hidden=$(git ls-files -t | grep -c '^S ' || true)
-if [ "$hidden" -gt 0 ]; then
-  echo "the kept clone was sparse ($hidden files out of the tree): checking out the whole tree"
-  git ls-files -z | git update-index -z --no-skip-worktree --stdin
+if [ "$cold" -eq 0 ]; then
+  if git config --local --get-regexp '^(core\.sparseCheckout|core\.sparseCheckoutCone|index\.sparse)$' >/dev/null 2>&1 \
+      || [ -f "$git_dir/config.worktree" ]; then
+    for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
+      git config --local --unset-all "$key" || true
+      if [ -f "$git_dir/config.worktree" ]; then git config --file "$git_dir/config.worktree" --unset-all "$key" || true; fi
+    done
+  fi
+  rm -f "${git_dir:?}/info/sparse-checkout"
+  hidden=$(git ls-files -t | grep -c '^S ' || true)
+  if [ "$hidden" -gt 0 ]; then
+    echo "the kept clone was sparse ($hidden files out of the tree): checking out the whole tree"
+    git ls-files -z | git update-index -z --no-skip-worktree --stdin
+  fi
+  git -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
 fi
-git -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
 git update-ref refs/remotes/origin/nightly-warm-base "$BUILD_SHA"
 chmod -R u+w .build/go-path 2>/dev/null || true
 git clean -ffdxq -e /cmux-tui/target/ -e /Native/OptChat/optchat-chief/target/ -e /cmux-next-ios/rust/target/ -e /webviews/node_modules/ -e /.publish-tooling/
-git reset -q --hard "$BUILD_SHA"
+if [ "$cold" -eq 0 ]; then
+  git reset -q --hard "$BUILD_SHA"
+fi
 git submodule sync -q --recursive
 sm_root=${mirror%/*}/submodules
 normurl() { printf '%s' "$1" | sed -E 's#/+$##; s#\.git$##' | tr '[:upper:]' '[:lower:]'; }
@@ -290,8 +297,7 @@ else
   echo "::error title=warm checkout::the submodules need a GitHub fetch and this job minted no release App token; refusing an anonymous fetch: $(tail -c 400 "$RUNNER_TEMP/submodule-local.log")"
   exit 1
 fi
-git submodule foreach -q --recursive 'git clean -ffdxq && git reset -q --hard'
-git submodule foreach -q --recursive git config --local gc.auto 0
+git submodule foreach -q --recursive 'git clean -ffdxq && git reset -q --hard && git config --local gc.auto 0'
 packs=$(find .git/objects/pack -name '*.pack' | wc -l | tr -d ' ')
 if [ "$packs" -gt 40 ]; then
   echo "$packs packs: repacking"
