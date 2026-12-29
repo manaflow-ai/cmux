@@ -202,7 +202,7 @@ describe("Wave 67 hidden-tab guards", () => {
         <HunkHoverActions
           handle={handle}
           viewer={viewerRef}
-          actionsFor={() => ({ revert: () => {}, stage: () => {} })}
+          actionsFor={() => ({ revert: { label: "Revert", run: () => {} }, stage: { label: "Stage", run: () => {} } })}
           busy={false}
           label={(k) => k}
         />,
