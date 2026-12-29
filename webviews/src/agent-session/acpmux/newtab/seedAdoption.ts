@@ -37,35 +37,32 @@ function text(value: unknown): string | undefined {
 export function seedAdoption(detail: unknown): SeedAdoption | undefined {
   if (typeof detail !== "object" || detail === null || Array.isArray(detail)) return undefined;
   const host = detail as Record<string, unknown>;
+  const out: SeedAdoption = { chooseFolder: host.chooseFolder === true };
   const cwd = text(host.cwd);
+  if (cwd) out.cwd = cwd;
   const draft = composerDraft(host.draft);
+  if (draft) out.draft = draft;
   const prompt = composerDraft(host.prompt);
+  if (prompt) out.prompt = prompt;
   const attachments =
     Array.isArray(host.promptAttachments) && host.promptAttachments.length > 0
       ? (host.promptAttachments as ComposerAttachment[])
       : undefined;
+  if (attachments) out.promptAttachments = attachments;
   const ticket = host.promptTicket as { promptId?: unknown; ticket?: unknown } | null | undefined;
   // A ticket belongs to the prompt it was issued for (cx-k21v gap 4): none without one.
-  const promptTicket =
-    (prompt || attachments) && typeof ticket?.promptId === "string" && typeof ticket.ticket === "string"
-      ? { promptId: ticket.promptId, ticket: ticket.ticket }
-      : undefined;
+  if ((prompt || attachments) && typeof ticket?.promptId === "string" && typeof ticket.ticket === "string") {
+    out.promptTicket = { promptId: ticket.promptId, ticket: ticket.ticket };
+  }
   const harness = text(host.harness);
+  if (harness) out.harness = harness;
   const model = text(host.model);
+  if (model) out.model = model;
   const effort = text(host.effort);
+  if (effort) out.effort = effort;
   const githubRepository = text(host.githubRepository);
-  return {
-    ...(cwd ? { cwd } : {}),
-    ...(draft ? { draft } : {}),
-    ...(prompt ? { prompt } : {}),
-    ...(attachments ? { promptAttachments: attachments } : {}),
-    ...(promptTicket ? { promptTicket } : {}),
-    ...(harness ? { harness } : {}),
-    ...(model ? { model } : {}),
-    ...(effort ? { effort } : {}),
-    chooseFolder: host.chooseFolder === true,
-    ...(githubRepository ? { githubRepository } : {}),
-  };
+  if (githubRepository) out.githubRepository = githubRepository;
+  return out;
 }
 
 /// Calls `onAdopt` with each seed adopt event, rendered inside the event so the next frame never
