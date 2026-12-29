@@ -66,20 +66,71 @@ pub fn has_default_route(proc_dir: &Path) -> Option<bool> {
         return None;
     }
     let v4_default = v4.iter().flat_map(|t| t.lines().skip(1)).any(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
         // Iface Destination Gateway Flags …; RTF_UP is 0x1.
-        fields.len() > 3
-            && fields[1] == "00000000"
-            && u32::from_str_radix(fields[3], 16).is_ok_and(|f| f & 1 == 1)
+        let mut fields = line.split_whitespace();
+        let dest = fields.nth(1);
+        let flags = fields.nth(1);
+        dest == Some("00000000")
+            && flags.is_some_and(|s| u32::from_str_radix(s, 16).is_ok_and(|f| f & 1 == 1))
     });
     let v6_default = v6.iter().flat_map(|t| t.lines()).any(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
         // dest dest_len src src_len next_hop metric refcnt use flags iface
-        fields.len() >= 10
-            && fields[0] == "00000000000000000000000000000000"
-            && fields[1] == "00"
-            && fields[9] != "lo"
-            && u32::from_str_radix(fields[8], 16).is_ok_and(|f| f & 1 == 1)
+        let mut fields = line.split_whitespace();
+        let dest = fields.next();
+        let dest_len = fields.next();
+        let flags = fields.nth(6);
+        let iface = fields.next();
+        dest == Some("00000000000000000000000000000000")
+            && dest_len == Some("00")
+            && iface.is_some_and(|name| name != "lo")
+            && flags.is_some_and(|s| u32::from_str_radix(s, 16).is_ok_and(|f| f & 1 == 1))
     });
     Some(v4_default || v6_default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_default_route_parses_v4_and_v6_tables_without_allocating_field_vecs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let net = dir.path().join("net");
+        fs::create_dir_all(&net).expect("mkdir net");
+
+        // Down default route + up non-default route -> false.
+        fs::write(
+            net.join("route"),
+            "Iface\tDestination\tGateway\tFlags\n\
+             eth0\t00000000\t0100A8C0\t0000\n\
+             eth0\t0000A8C0\t00000000\t0001\n",
+        )
+        .expect("write v4");
+        assert_eq!(has_default_route(dir.path()), Some(false));
+
+        // Up v4 default route -> true.
+        fs::write(
+            net.join("route"),
+            "Iface\tDestination\tGateway\tFlags\n\
+             eth0\t00000000\t0100A8C0\t0003\n",
+        )
+        .expect("write v4 up");
+        assert_eq!(has_default_route(dir.path()), Some(true));
+
+        // Clear v4; v6 default on lo is ignored, on eth0 is accepted.
+        fs::remove_file(net.join("route")).expect("rm v4");
+        fs::write(
+            net.join("ipv6_route"),
+            "00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 00000001 00000000 00000000 00000001 lo\n",
+        )
+        .expect("write v6 lo");
+        assert_eq!(has_default_route(dir.path()), Some(false));
+
+        fs::write(
+            net.join("ipv6_route"),
+            "00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 00000001 00000000 00000000 00000003 eth0\n",
+        )
+        .expect("write v6 eth0");
+        assert_eq!(has_default_route(dir.path()), Some(true));
+    }
 }
