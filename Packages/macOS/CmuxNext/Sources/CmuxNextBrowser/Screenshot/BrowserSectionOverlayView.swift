@@ -70,10 +70,15 @@ final class BrowserSectionOverlayView: NSView {
         guard let rect = selection.rect else { return }
         NSColor.clear.setFill()
         rect.fill(using: .copy)
-        NSColor.white.setStroke()
-        let outline = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
-        outline.lineWidth = 1
-        outline.stroke()
+        let inset = rect.insetBy(dx: 0.5, dy: 0.5)
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setLineWidth(1)
+            ctx.stroke(inset)
+        } else {
+            NSColor.white.setStroke()
+            NSBezierPath.stroke(inset)
+        }
     }
 
     private func finish(_ selection: BrowserSectionSelection?) {
