@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,28 @@ expect(status == 1, "the detector fails a delta R2 does not serve")
 
 status, lines = mod.check(feed("").encode(), 250, 1, served.get)
 expect(status == 0 and "notice" in lines[0], "a newer build on the feed owns its deltas: notice, not red")
+
+# Multiple deltas are probed concurrently while keeping output order deterministic.
+_par_barrier = threading.Barrier(2)
+_par_lengths = {
+    f"{R2}cmux-nightly-next-macos-arm64-300-200.delta": 13614990,
+    f"{R2}cmux-nightly-next-macos-arm64-300-100.delta": 16436842,
+}
+
+
+def _par_served(url: str) -> int | None:
+    _par_barrier.wait(timeout=5.0)
+    return _par_lengths.get(url)
+
+
+_par_xml = feed(
+    f"\n            <sparkle:deltas>{delta(R2, 200, 13614990)}{delta(R2, 100, 16436842)}\n            </sparkle:deltas>"
+).encode()
+status, lines = mod.check(_par_xml, 300, 2, _par_served)
+expect(
+    status == 0 and len(lines) == 3 and "from 200:" in lines[1] and "from 100:" in lines[2],
+    f"parallel delta check preserves order: {lines}",
+)
 
 # keep-item: generate_appcast's items for the earlier archives go; the new build's item keeps its deltas.
 with tempfile.TemporaryDirectory() as tmp:

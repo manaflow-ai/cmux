@@ -734,7 +734,7 @@ def link(path: Path, target: Path) -> None:
     path.symlink_to(target, target_is_directory=True)
 
 
-def tree_bytes(path: Path) -> int:
+def tree_bytes(path: Path, *, limit: int | None = None) -> int:
     total = 0
     stack = [os.fspath(path)]
     while stack:
@@ -747,6 +747,8 @@ def tree_bytes(path: Path) -> int:
                             stack.append(entry.path)
                         else:
                             total += entry.stat(follow_symlinks=False).st_size
+                            if limit is not None and total > limit:
+                                return total
                     except OSError:
                         pass
         except OSError:
@@ -757,7 +759,7 @@ def tree_bytes(path: Path) -> int:
 def notices_cache(home: Path, runner: str, *, overlap: bool = False) -> Path:
     """The kept notices crate sources, emptied once they pass the size bound."""
     cache = home / STATE_ROOT / (OVERLAP_STATE if overlap else state_key(runner)) / NOTICES_CACHE
-    if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
+    if cache.is_dir() and tree_bytes(cache, limit=NOTICES_CACHE_MAX_BYTES) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
     # which the notices read as text, and origin-tags/, the stamps

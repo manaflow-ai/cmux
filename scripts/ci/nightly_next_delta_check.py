@@ -50,6 +50,7 @@ usage: nightly_next_delta_check.py newest --feed-url URL --build N   (exit 0 onl
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import http.client
 import re
 import socket
@@ -274,12 +275,16 @@ def check(xml: bytes, build: int, min_deltas: int, served: Callable[[str], int |
     full_length = int(full.get("length") or 0) if full is not None else 0
     deltas = item.findall(f"{S}deltas/enclosure")
     lines.append(f"build {build}: full archive {full_length / 1e6:.1f} MB, {len(deltas)} delta(s)")
+    urls = [delta.get("url") or "" for delta in deltas]
+    if len(urls) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(urls), 6)) as pool:
+            lengths = list(pool.map(served, urls))
+    else:
+        lengths = [served(url) for url in urls]
     failures = 0
-    for delta in deltas:
-        url = delta.get("url") or ""
+    for delta, url, live_length in zip(deltas, urls, lengths):
         source = delta.get(f"{S}deltaFrom") or "?"
         declared = int(delta.get("length") or 0)
-        live_length = served(url)
         share = f", {100 * declared / full_length:.1f}% of the full archive" if full_length else ""
         if live_length != declared or not delta.get(f"{S}edSignature"):
             failures += 1

@@ -172,6 +172,8 @@ class NightlyBuildStateWave8Tests(unittest.TestCase):
             (root / "a/one.bin").write_bytes(b"12345")
             (root / "a/b/two.bin").write_bytes(b"67890123")
             self.assertEqual(nbs.tree_bytes(root), 13)
+            self.assertGreater(nbs.tree_bytes(root, limit=4), 4)
+            self.assertEqual(nbs.tree_bytes(root, limit=13), 13)
 
 
 class PruneMediaDerivedDataWave8Tests(unittest.TestCase):

@@ -923,7 +923,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
         """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
         the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-6'
+        nightly_only = 'test-mac-mini-glaeda-nightly-only-6'
         self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
         derived = self.slots['1'] / 'build-universal'
         self.assertTrue(derived.is_symlink())

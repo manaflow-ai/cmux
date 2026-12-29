@@ -437,7 +437,8 @@ if [ "${#only_suites[@]}" -gt 0 ] \
   && [ "$(uname -s)" != Linux ] \
   && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
   && [ -f "$package_path/Package.swift" ] \
-  && [ -f "$script_dir/swift_static_suites.py" ]; then
+  && [ -f "$script_dir/swift_static_suites.py" ] \
+  && grep -q -- '--exact-suites' "$script_dir/swift_static_suites.py" 2>/dev/null; then
   python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" "${only_suites[@]}" \
     > "$targeted_targets_file" 2>/dev/null < /dev/null &
   targeted_targets_job=$!
@@ -484,7 +485,8 @@ if [ -n "$targeted_targets_job" ]; then
         targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
       fi
       if [ -x "$targeted_xctest_tool" ] && [ -x "$targeted_xctest_helper" ] && [ -x "$targeted_testing_helper" ] \
-        && [ -d "$targeted_platform_path" ]; then
+        && [ -d "$targeted_platform_path" ] \
+        && grep -q -- '"--list"' "$script_dir/run_swift_test_bundle.py" 2>/dev/null; then
         targeted_build=1
       fi
     fi
