@@ -1,4 +1,4 @@
-public import CmuxNextProcessEnvironment
+public import CmuxNextCompat
 public import Foundation
 
 /// One run of the app's bundled `cmux` CLI (``BundledExecutable/cli(resources:work:)``) off the main
@@ -9,8 +9,12 @@ public struct BundledCLIRun {
     /// Runs `cli` with `arguments` for at most `timeout`, keeping the last 64 KiB of each stream;
     /// nil when it could not start or did not finish in time.
     @concurrent public static func run(_ cli: URL, _ arguments: [String], timeout: Duration) async -> ProcessResult? {
-        try? await ProcessRunner.run(executable: cli, arguments: arguments, environment: nil, timeout: timeout,
+        #if canImport(Darwin)
+        return try? await ChildProcessRunner.run(executable: cli, arguments: arguments, environment: nil, timeout: timeout,
                                      outputTailBytes: 64 * 1024, clock: ContinuousClock())
+        #else
+        return nil
+        #endif
     }
 
     /// The last line of `data`, nil when it has none.

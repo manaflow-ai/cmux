@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 public import Foundation
-import CmuxNextCompat
 import Darwin
 import Dispatch
 
@@ -245,3 +245,4 @@ final class ProgressCount: Sendable {
 
     var count: Int { writes.withLock { $0 } }
 }
+#endif
