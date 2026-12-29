@@ -35,12 +35,10 @@ const sameEnv = (a: CloudEnvironmentVariable[], b: CloudEnvironmentVariable[]) =
  * alone leaves the built snapshot fresh, and a teammate's newer edit to another field stays. */
 export function editRun(row: CloudEnvironmentRow, draft: EnvironmentDraft): CloudEnvironmentsRun {
   const env = draft.env.filter((variable) => variable.name);
-  return {
-    action: "save",
-    id: row.id,
-    ...(draft.name !== row.name ? { name: draft.name } : {}),
-    ...(draft.repo !== (row.repo ?? "") ? { repo: draft.repo } : {}),
-    ...(draft.setup_script !== row.setup_script ? { setup_script: draft.setup_script } : {}),
-    ...(sameEnv(env, row.env ?? []) ? {} : { env }),
-  };
+  const run: Extract<CloudEnvironmentsRun, { action: "save" }> = { action: "save", id: row.id };
+  if (draft.name !== row.name) run.name = draft.name;
+  if (draft.repo !== (row.repo ?? "")) run.repo = draft.repo;
+  if (draft.setup_script !== row.setup_script) run.setup_script = draft.setup_script;
+  if (!sameEnv(env, row.env ?? [])) run.env = env;
+  return run;
 }
