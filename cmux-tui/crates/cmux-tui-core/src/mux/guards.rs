@@ -44,45 +44,7 @@ impl Drop for PendingWorkspaceSurface<'_> {
 /// One-shot wakeup shared by a terminal-exit subscription and any
 /// connection-owned cancellation sources. The durable terminal registry
 /// remains authoritative; this only decides when a waiter should query it.
-pub(crate) struct ResourceWaitWake {
-    pub(super) notified: Mutex<bool>,
-    pub(super) changed: Condvar,
-}
-
-impl Default for ResourceWaitWake {
-    fn default() -> Self {
-        Self { notified: Mutex::new(false), changed: Condvar::new() }
-    }
-}
-
-impl ResourceWaitWake {
-    pub(crate) fn notify(&self) {
-        let mut notified = self.notified.lock().unwrap();
-        *notified = true;
-        self.changed.notify_all();
-    }
-
-    /// Returns true for an explicit wake and false when the deadline expires.
-    pub(crate) fn wait_until(&self, deadline: Option<Instant>) -> bool {
-        let mut notified = self.notified.lock().unwrap();
-        while !*notified {
-            match deadline {
-                Some(deadline) => {
-                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                        return false;
-                    };
-                    let (next, timeout) = self.changed.wait_timeout(notified, remaining).unwrap();
-                    notified = next;
-                    if timeout.timed_out() && !*notified {
-                        return false;
-                    }
-                }
-                None => notified = self.changed.wait(notified).unwrap(),
-            }
-        }
-        true
-    }
-}
+pub(crate) use cmux_tui_runtime::resource_wait_wake::ResourceWaitWake;
 
 /// The multiplexer. Shared by frontends and the control socket server.
 #[derive(Default)]
