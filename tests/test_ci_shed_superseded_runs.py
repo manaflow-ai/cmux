@@ -8,8 +8,10 @@ import datetime as dt
 import io
 import os
 import sys
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -481,6 +483,59 @@ class SweepTests(unittest.TestCase):
         cancelled, out = self.sweep([drill, idle, unread], jobs)
         self.assertEqual(cancelled, [idle["id"]])
         self.assertEqual(out.count("kept: a job started since the first read"), 2)
+
+    def test_main_lists_statuses_and_reads_in_progress_jobs_concurrently_with_keepalive_pool(self):
+        r1 = run(status="in_progress")
+        r2 = run(status="in_progress")
+        list_barrier = threading.Barrier(2, timeout=5)
+        jobs_barrier = threading.Barrier(2, timeout=5)
+        first_reads = set()
+        first_lock = threading.Lock()
+        cancelled: list[int] = []
+
+        class ParallelFakeGitHub:
+            calls = 0
+
+            def __init__(self, repo, token):
+                pass
+
+            def branch_tips(self):
+                return dict(TIPS)
+
+            def queued_runs(self, since, until, status="queued"):
+                list_barrier.wait()
+                return ([r1, r2] if status == "in_progress" else [], 0)
+
+            def run_jobs(self, run_id):
+                wait = False
+                with first_lock:
+                    if run_id not in first_reads:
+                        first_reads.add(run_id)
+                        wait = True
+                if wait:
+                    jobs_barrier.wait()
+                return [{"name": "build", "status": "queued", "runner_id": 0, "runner_name": None, "steps": []}]
+
+            def cancel(self, run_id):
+                cancelled.append(run_id)
+
+        real, env = shed.GitHub, dict(os.environ)
+        shed.GitHub = ParallelFakeGitHub
+        os.environ.update({"GH_REPO": REPO, "GH_TOKEN": "x"})
+        os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                shed.main(["--spacing", "0"])
+        finally:
+            shed.GitHub = real
+            os.environ.clear()
+            os.environ.update(env)
+        self.assertEqual(sorted(cancelled), sorted([r1["id"], r2["id"]]))
+
+        gh = shed.GitHub(REPO, "tok")
+        with mock.patch.object(shed._HTTP_POOL, "request", return_value=(200, b'{"ok": true}', {})) as pool_req:
+            self.assertEqual(gh.request("GET", "/repos/manaflow-ai/cmux/actions/runs"), {"ok": True})
+        pool_req.assert_called_once()
 
 
 if __name__ == "__main__":

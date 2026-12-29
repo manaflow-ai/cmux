@@ -54,6 +54,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from shed_superseded_runs import LANE_EVENTS, PROTECTED_BRANCH, PROTECTED_WORKFLOW  # noqa: E402
 
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+
 API = "https://api.github.com"
 ACTIVE = ("queued", "in_progress", "waiting", "pending", "requested")
 # The statuses a pass lists: ACTIVE less `requested`, which no run holds for longer than its creation.
@@ -111,7 +113,7 @@ def call(method: str, url: str, token: str) -> tuple[int, Any, Any]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    status, raw, headers = deadline_http.request(req, 20)
+    status, raw, headers = _HTTP_POOL.request(req, 20)
     try:
         return status, json.loads(raw or b"null"), headers
     except ValueError:

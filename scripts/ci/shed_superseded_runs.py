@@ -47,12 +47,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -63,6 +65,8 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 API = "https://api.github.com"
 LIST_CAP = 1000  # GitHub answers a filtered run listing with at most this many results.
@@ -318,6 +322,7 @@ class GitHub:
         self.repo = repo
         self.token = token
         self.calls = 0
+        self._lock = threading.Lock()
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -328,10 +333,11 @@ class GitHub:
 
     def request(self, method: str, path: str) -> Any:
         for attempt in range(4):
-            self.calls += 1
+            with self._lock:
+                self.calls += 1
             req = urllib.request.Request(API + path, headers=self.headers, method=method)
             try:
-                status, raw, headers = deadline_http.request(req, 30)
+                status, raw, headers = _HTTP_POOL.request(req, 30)
             except (urllib.error.URLError, TimeoutError) as error:
                 if attempt < 3:
                     time.sleep(5)
@@ -355,7 +361,8 @@ class GitHub:
 
     def queued_total(self, lo: dt.datetime, hi: dt.datetime, status: str = "queued") -> int:
         payload = self._page(lo, hi, 1, status)
-        self._totals[f"{status}|{lo}|{hi}"] = payload  # page 1 is reused by queued_runs: bisection costs no read
+        with self._lock:
+            self._totals[f"{status}|{lo}|{hi}"] = payload  # page 1 is reused by queued_runs: bisection costs no read
         return int(payload.get("total_count") or 0)
 
     def queued_runs(self, since: dt.datetime, until: dt.datetime,
@@ -370,7 +377,10 @@ class GitHub:
             print(f"::warning::{error}; skipping this sweep", file=sys.stderr)
             return [], 1
         for lo, hi in pieces:
-            first = self._totals.pop(f"{status}|{lo}|{hi}", None) or self._page(lo, hi, 1, status)
+            with self._lock:
+                first = self._totals.pop(f"{status}|{lo}|{hi}", None)
+            if first is None:
+                first = self._page(lo, hi, 1, status)
             batch = first.get("workflow_runs") or []
             runs += batch
             pages = min(LIST_CAP // 100, (int(first.get("total_count") or 0) + 99) // 100)
@@ -439,16 +449,27 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     tips = gh.branch_tips()
     since = now - dt.timedelta(hours=args.hours)
-    runs, failed_pages = gh.queued_runs(since, now)
     # A started run whose remaining jobs all wait for a runner (a light gate job finished, nothing running) holds
-    # most of a superseded commit's queued jobs: its jobs are read, and it is shed only when nothing of it runs.
-    active, failed_active = gh.queued_runs(since, now, "in_progress")
+    # most of a superseded commit's queued jobs: read queued and in_progress listings concurrently.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        queued_fut = pool.submit(gh.queued_runs, since, now)
+        active_fut = pool.submit(gh.queued_runs, since, now, "in_progress")
+        runs, failed_pages = queued_fut.result()
+        active, failed_active = active_fut.result()
     jobs: dict[int, list[dict[str, Any]]] = {}
     # needs_jobs reads the queued runs too: a queued newer run of a workflow is what supersedes a base run.
-    for run in needs_jobs(runs + active, repo, tips, args.max_job_reads):
-        listed = gh.run_jobs(run["id"])
+    to_inspect = needs_jobs(runs + active, repo, tips, args.max_job_reads)
+    if len(to_inspect) == 1:
+        listed = gh.run_jobs(to_inspect[0]["id"])
         if listed is not None:
-            jobs[run["id"]] = listed
+            jobs[to_inspect[0]["id"]] = listed
+    elif to_inspect:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_inspect))) as pool:
+            futs = [(run["id"], pool.submit(gh.run_jobs, run["id"])) for run in to_inspect]
+            for run_id, fut in futs:
+                listed = fut.result()
+                if listed is not None:
+                    jobs[run_id] = listed
     runs += active
     failed_pages += failed_active
     picks, counts = plan(runs, repo, tips, args.max, jobs, now)

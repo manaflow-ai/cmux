@@ -204,6 +204,14 @@ class TokenPools(unittest.TestCase):
         posts = [t for t, m, _ in sent if m == "POST"]
         self.assertEqual(posts, ["ghs_pool1", "ghs_pool2"])
 
+    def test_call_uses_keepalive_pool(self):
+        from unittest import mock
+        with mock.patch.object(c._HTTP_POOL, "request", return_value=(200, b'{"ok": 1}', {"x-ratelimit-remaining": "99"})) as pool_req:
+            code, body, headers = c.call("GET", "https://api.github.com/rate_limit", "tok")
+        self.assertEqual((code, body), (200, {"ok": 1}))
+        self.assertEqual(headers["x-ratelimit-remaining"], "99")
+        pool_req.assert_called_once()
+
     def test_the_workflow_hands_the_pool_tokens_and_github_token_last(self):
         doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
         env = doc["jobs"]["cancel"]["steps"][-1]["env"]
