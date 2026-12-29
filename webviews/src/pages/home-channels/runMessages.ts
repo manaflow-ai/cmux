@@ -88,9 +88,13 @@ export type RunAgentMessage = { item: AcpmuxActivity; sent: AgentMessage } | { f
 /** One card's classifications. Retain only its current steps; unversioned Cloud steps use
  * object identity, since a replacement at revision zero can contain a new delivery result. */
 export class RunMessageCache {
-  private entries = new Map<string, { step: HomeRunStep; rev: number; message: RunAgentMessage | undefined }>();
+  private entries = new Map<
+    string,
+    { step: HomeRunStep; rev: number; message: RunAgentMessage | undefined; seenSeq: number }
+  >();
 
   private runKey?: string;
+  private classifySeq = 0;
 
   classify(
     steps: readonly HomeRunStep[],
@@ -103,18 +107,52 @@ export class RunMessageCache {
       this.entries.clear();
       this.runKey = runKey;
     }
-    const next: typeof this.entries = new Map();
+    if (steps.length === 0) {
+      if (this.entries.size > 0) this.entries.clear();
+      return { messages: [], work: [] };
+    }
+    const seq = (this.classifySeq += 1);
+    const prev = this.entries;
     const messages: { step: HomeRunStep; message: RunAgentMessage }[] = [];
     const work: HomeRunStep[] = [];
-    for (const step of steps) {
-      const held = this.entries.get(step.id);
-      const cached = held && held.rev === step.rev && (step.rev > 0 || held.step === step);
-      const entry = cached ? held : { step, rev: step.rev, message: stepMessage(step) };
-      next.set(step.id, entry);
+    let uniqueReused = 0;
+    let map: typeof this.entries | undefined = prev.size > 0 ? undefined : prev;
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      const held = prev.get(step.id);
+      const cached = held !== undefined && held.rev === step.rev && (step.rev > 0 || held.step === step);
+      const entry = cached ? held : { step, rev: step.rev, message: stepMessage(step), seenSeq: seq };
+      if (map) {
+        entry.seenSeq = seq;
+        map.set(step.id, entry);
+      } else if (cached) {
+        if (entry.seenSeq !== seq) {
+          entry.seenSeq = seq;
+          uniqueReused += 1;
+        }
+      } else {
+        // Materialize next map lazily only when a step actually misses cache or changes.
+        map = new Map();
+        for (let j = 0; j < i; j += 1) {
+          const prior = steps[j]!;
+          map.set(prior.id, prev.get(prior.id)!);
+        }
+        map.set(step.id, entry);
+      }
       if (entry.message) messages.push({ step, message: entry.message });
       else if (step.kind === "tool") work.push(step);
     }
-    this.entries = next;
+    if (map) {
+      this.entries = map;
+    } else if (uniqueReused !== prev.size) {
+      // Steps shrank without cache misses: retain only current step ids.
+      const trimmed: typeof this.entries = new Map();
+      for (let i = 0; i < steps.length; i += 1) {
+        const id = steps[i]!.id;
+        trimmed.set(id, prev.get(id)!);
+      }
+      this.entries = trimmed;
+    }
     return { messages, work };
   }
 }
