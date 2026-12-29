@@ -4,6 +4,7 @@
 //! Cloud machines mounting the same destination path keep distinct PID, lock, log, and served
 //! records and detach/release/bring-back never orphans one helper or stops another machine's.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -199,7 +200,7 @@ fn matching_scoped_slots(
         let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
         found.push((slot, record, modified));
     }
-    found.sort_by_key(|(_, _, modified)| *modified);
+    found.sort_by_key_erased(|(_, _, modified)| *modified);
     found
 }
 

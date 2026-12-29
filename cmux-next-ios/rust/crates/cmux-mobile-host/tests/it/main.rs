@@ -17,8 +17,12 @@ mod headless_dial_api;
 mod list_first_after_restart;
 #[path = "../machine_id.rs"]
 mod machine_id;
+#[path = "../phone_full_rights.rs"]
+mod phone_full_rights;
 #[path = "../remote_mark.rs"]
 mod remote_mark;
+#[path = "../seeded_secret.rs"]
+mod seeded_secret;
 #[path = "../session_exposure.rs"]
 mod session_exposure;
 #[path = "../side_query_latency.rs"]
@@ -29,6 +33,8 @@ mod slow_link_daemon_lane;
 mod standby;
 #[path = "../state_dependent_queries.rs"]
 mod state_dependent_queries;
+#[path = "../terminal_view_requests.rs"]
+mod terminal_view_requests;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {

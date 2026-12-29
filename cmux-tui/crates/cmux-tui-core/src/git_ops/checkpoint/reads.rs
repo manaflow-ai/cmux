@@ -2,6 +2,7 @@
 //! mutation lock: records and identities are written atomically, so a read
 //! sees a whole file and never waits behind a running capture.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -68,7 +69,7 @@ pub(super) fn list(
         .into_iter()
         .filter(|stored| stored.record.worktree_id == target.worktree_id)
         .collect::<Vec<_>>();
-    records.sort_by_key(|stored| std::cmp::Reverse(stored.order_key()));
+    records.sort_by_key_erased(|stored| std::cmp::Reverse(stored.order_key()));
     let mut page = records
         .into_iter()
         .filter(|stored| after.as_ref().is_none_or(|after| stored.order_key() < *after))
@@ -145,7 +146,7 @@ fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceE
         });
         (path, value)
     }));
-    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    candidates.sort_by_erased(|left, right| left.0.cmp(&right.0));
     let candidates = candidates.into_iter().map(|(_, value)| value).collect();
     Ok((Value::Array(candidates), ignored_total))
 }

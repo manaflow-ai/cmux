@@ -21,6 +21,7 @@ type ScaleHub = {
   dispatch: () => void;
 };
 const scaleHubs = new WeakMap<Window, ScaleHub>();
+const NOOP = () => {};
 
 type ComputedScaleEntry = {
   getComputedStyle: Window["getComputedStyle"];
@@ -104,18 +105,27 @@ export function viewOf(node: { ownerDocument?: Document | null } | null | undefi
 /** Calls `listener` each time the App changes the scale tokens on `view`; returns the unsubscribe. */
 export function onInterfaceScaleChange(listener: () => void, view?: Window | null): () => void {
   const win = view === undefined ? (typeof window === "undefined" ? null : window) : view;
-  if (!win) return () => {};
+  if (!win) return NOOP;
   let hub = scaleHubs.get(win);
   if (!hub) {
     const listeners = new Set<() => void>();
+    const invoke = (fn: () => void) => {
+      try {
+        fn();
+      } catch (error) {
+        console.error("[interfaceScale] scale change listener failed:", error);
+      }
+    };
     const dispatch = () => {
+      const size = listeners.size;
+      if (size === 0) return;
+      if (size === 1) {
+        invoke(listeners.values().next().value!);
+        return;
+      }
       for (const fn of Array.from(listeners)) {
         if (!listeners.has(fn)) continue;
-        try {
-          fn();
-        } catch (error) {
-          console.error("[interfaceScale] scale change listener failed:", error);
-        }
+        invoke(fn);
       }
     };
     hub = { listeners, dispatch };

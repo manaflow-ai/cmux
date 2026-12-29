@@ -30,6 +30,7 @@ type Presence = {
 };
 
 const SEPARATOR = "\u0001";
+const EMPTY_SET: ReadonlySet<string> = new Set();
 
 function reducedMotion(): boolean {
   if (isAgentMotionOff()) return true;
@@ -50,13 +51,11 @@ function leaveMs(): number {
   }
 }
 
-/// `next` with every row of `previous` it lost put back where it stood: after the nearest row that
-/// preceded it and is still listed, else first.
-export function mergeLeavingRows(previous: readonly string[], next: readonly string[]): string[] {
-  const kept = new Set(next);
+function mergeLeavingRowsFallback(previous: readonly string[], next: readonly string[], kept: Set<string>): string[] {
   const merged = [...next];
-  previous.forEach((value, index) => {
-    if (kept.has(value)) return;
+  for (let index = 0; index < previous.length; index += 1) {
+    const value = previous[index]!;
+    if (kept.has(value)) continue;
     let at = 0;
     for (let before = index - 1; before >= 0; before -= 1) {
       const found = merged.indexOf(previous[before]!);
@@ -66,7 +65,49 @@ export function mergeLeavingRows(previous: readonly string[], next: readonly str
       }
     }
     merged.splice(at, 0, value);
-  });
+  }
+  return merged;
+}
+
+/// `next` with every row of `previous` it lost put back where it stood: after the nearest row that
+/// preceded it and is still listed, else first.
+export function mergeLeavingRows(previous: readonly string[], next: readonly string[]): string[] {
+  if (previous.length === 0) return [...next];
+  const kept = new Set(next);
+  if (kept.size !== next.length) return mergeLeavingRowsFallback(previous, next, kept);
+  const seenPrev = new Set<string>();
+  let leading: string[] | undefined;
+  let after: Map<string, string[]> | undefined;
+  let anchor: string | undefined;
+  for (let i = 0; i < previous.length; i += 1) {
+    const value = previous[i]!;
+    if (seenPrev.has(value)) return mergeLeavingRowsFallback(previous, next, kept);
+    seenPrev.add(value);
+    if (kept.has(value)) {
+      anchor = value;
+      continue;
+    }
+    if (anchor === undefined) {
+      if (!leading) leading = [];
+      leading.push(value);
+    } else {
+      if (!after) after = new Map();
+      let bucket = after.get(anchor);
+      if (!bucket) {
+        bucket = [];
+        after.set(anchor, bucket);
+      }
+      bucket.push(value);
+    }
+  }
+  if (!leading && !after) return [...next];
+  const merged: string[] = [];
+  if (leading) for (const value of leading) merged.push(value);
+  for (const value of next) {
+    merged.push(value);
+    const bucket = after?.get(value);
+    if (bucket) for (const lost of bucket) merged.push(lost);
+  }
   return merged;
 }
 
@@ -79,17 +120,24 @@ export function useRowPresence(
   context: string,
   label: (value: string) => string = () => "",
 ): { rows: readonly string[]; motion(value: string): RowMotion | undefined } {
-  const labels = new Map(rows.map((value) => [value, label(value)]));
-  const key = rows.map((value) => `${value}\u0002${labels.get(value)}`).join(SEPARATOR);
+  const labels = new Map<string, string>();
+  let key = "";
+  for (let i = 0; i < rows.length; i += 1) {
+    const value = rows[i]!;
+    const text = label(value);
+    labels.set(value, text);
+    if (i > 0) key += SEPARATOR;
+    key += `${value}\u0002${text}`;
+  }
   const [state, setState] = useState<Presence>(() => ({
     key,
     open,
     context,
     rows: [...rows],
     labels,
-    entering: new Set(),
-    leaving: new Set(),
-    swapped: new Set(),
+    entering: EMPTY_SET,
+    leaving: EMPTY_SET,
+    swapped: EMPTY_SET,
   }));
   let current = state;
   if (state.key !== key || state.open !== open || state.context !== context) {
@@ -102,17 +150,20 @@ export function useRowPresence(
         context,
         rows: [...rows],
         labels,
-        entering: new Set(),
-        leaving: new Set(),
-        swapped: new Set(),
+        entering: EMPTY_SET,
+        leaving: EMPTY_SET,
+        swapped: EMPTY_SET,
       };
     } else {
       const shown = new Set(state.rows);
       const now = new Set(rows);
-      const entering = new Set([...state.entering].filter((value) => now.has(value)));
+      const entering = new Set<string>();
+      for (const value of state.entering) if (now.has(value)) entering.add(value);
       for (const value of rows) if (!shown.has(value) || state.leaving.has(value)) entering.add(value);
-      const leaving = new Set([...state.rows].filter((value) => !now.has(value)));
-      const swapped = new Set([...state.swapped].filter((value) => now.has(value)));
+      const leaving = new Set<string>();
+      for (const value of state.rows) if (!now.has(value)) leaving.add(value);
+      const swapped = new Set<string>();
+      for (const value of state.swapped) if (now.has(value)) swapped.add(value);
       for (const value of rows)
         if (shown.has(value) && !state.leaving.has(value) && state.labels.get(value) !== labels.get(value))
           swapped.add(value);
@@ -140,9 +191,9 @@ export function useRowPresence(
             ? {
                 ...previous,
                 rows: previous.rows.filter((value) => !previous.leaving.has(value)),
-                entering: new Set(),
-                leaving: new Set(),
-                swapped: new Set(),
+                entering: EMPTY_SET,
+                leaving: EMPTY_SET,
+                swapped: EMPTY_SET,
               }
             : previous,
         ),

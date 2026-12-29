@@ -10,6 +10,7 @@
 //! machine-wide counterpart and, like it, is never persisted: a restart forgets every beat and
 //! the clients' next beats (every 10 s) refill it.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Mutex as StdMutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -139,7 +140,7 @@ impl HereTable {
         }));
         // People's beats come sorted; the agents join them in the same order: active (all of
         // them are), people before agents, then by name.
-        here.sort_by(|a, b| {
+        here.sort_by_erased(|a, b| {
             rank(a.status)
                 .cmp(&rank(b.status))
                 .then((a.kind == HereKind::Agent).cmp(&(b.kind == HereKind::Agent)))

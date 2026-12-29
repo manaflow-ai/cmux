@@ -12,6 +12,8 @@ mod agent_cursor_visibility;
 mod close_selection;
 #[path = "../focus_rules/main.rs"]
 mod focus_rules;
+#[path = "../input_router/main.rs"]
+mod input_router;
 #[path = "../restored_pane.rs"]
 mod restored_pane;
 #[path = "../stand_in_address_bar.rs"]

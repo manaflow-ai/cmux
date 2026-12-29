@@ -11,6 +11,7 @@
 //! The unix socket only, as `_acpmux/complete` (`complete::allowed`): it runs a harness CLI with
 //! the user's own login. The patch is never logged.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -158,7 +159,7 @@ impl Cache {
                 (at, e.path())
             })
             .collect();
-        aged.sort_by_key(|(at, _)| *at);
+        aged.sort_by_key_erased(|(at, _)| *at);
         let extra = aged.len().saturating_sub(keep);
         aged.into_iter()
             .take(extra)

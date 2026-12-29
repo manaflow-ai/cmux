@@ -15,6 +15,7 @@
 //! the agent replies of an imported thread that GitHub has not yet got, which
 //! `git.review.post` posts as replies to that thread and `mark_posted` marks.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Map, Value, json};
 
 use super::thread::MAX_REPLIES;
@@ -77,7 +78,9 @@ pub(in super::super) fn import(file: &mut File, comments: &[Value], now: &str) -
         .filter(|comment| comment.get("id").and_then(Value::as_u64).is_some())
         .collect();
     // Oldest first, so a thread is kept before its answers.
-    sorted.sort_by_key(|comment| comment.get("id").and_then(Value::as_u64).unwrap_or_default());
+    sorted.sort_by_key_erased(|comment| {
+        comment.get("id").and_then(Value::as_u64).unwrap_or_default()
+    });
     let mut imported = Imported::default();
     for comment in sorted {
         let Some(id) = comment.get("id").and_then(Value::as_u64) else { continue };

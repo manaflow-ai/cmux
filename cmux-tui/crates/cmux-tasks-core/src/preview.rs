@@ -9,7 +9,8 @@ use crate::{
     AgentClass, AgentFlow, AgentRef, AgentSession, Attention, Ctx, Envelope, Op, Origin, Principal,
     Priority, SessionStatus, State, Status, Task, TeamSettings,
 };
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The confirmed mirror, in the owner's snapshot shape (`snapshot_value`),
@@ -144,7 +145,7 @@ impl MirrorPrincipal {
 impl Mirror {
     fn state(&self) -> State {
         let me = self.me.principal();
-        let defaults = State::new(&self.settings.team, &self.settings.key_prefix).settings;
+        let defaults = TeamSettings::defaults(&self.settings.team, &self.settings.key_prefix);
         let after_last = self.tasks.iter().map(|t| t.number + 1).max().unwrap_or(1);
         let given = &self.settings;
         let settings = TeamSettings {
@@ -265,16 +266,70 @@ pub struct Preview {
     pub rejected: Vec<String>,
 }
 
+/// Zero-clone serde `Deserializer` presenting `{ "op": intent.op, "params": &intent.params }`
+/// directly to `Op::deserialize`, avoiding cloning `intent.params`.
+struct IntentOpDe<'a> {
+    op: &'a str,
+    params: &'a serde_json::Value,
+}
+
+impl<'de> Deserializer<'de> for IntentOpDe<'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        struct Fields<'a> {
+            step: u8,
+            op: &'a str,
+            params: &'a serde_json::Value,
+        }
+        impl<'de> MapAccess<'de> for Fields<'de> {
+            type Error = serde_json::Error;
+
+            fn next_key_seed<K: DeserializeSeed<'de>>(
+                &mut self,
+                seed: K,
+            ) -> Result<Option<K::Value>, Self::Error> {
+                match self.step {
+                    0 => {
+                        self.step = 1;
+                        seed.deserialize("op".into_deserializer()).map(Some)
+                    }
+                    1 => {
+                        self.step = 2;
+                        seed.deserialize("params".into_deserializer()).map(Some)
+                    }
+                    _ => Ok(None),
+                }
+            }
+
+            fn next_value_seed<V: DeserializeSeed<'de>>(
+                &mut self,
+                seed: V,
+            ) -> Result<V::Value, Self::Error> {
+                if self.step == 1 {
+                    seed.deserialize(self.op.into_deserializer())
+                } else {
+                    seed.deserialize(self.params)
+                }
+            }
+        }
+        visitor.visit_map(Fields { step: 0, op: self.op, params: self.params })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
 pub fn respond(request: &Request) -> Preview {
     let mirror = &request.mirror;
     let mut state = mirror.state();
     let actor = mirror.me.principal();
     let mut rejected = Vec::new();
     for intent in &request.intents {
-        let op = serde_json::from_value::<Op>(serde_json::json!({
-            "op": intent.op,
-            "params": intent.params,
-        }));
+        let op = Op::deserialize(IntentOpDe { op: &intent.op, params: &intent.params });
         let applied = op.ok().is_some_and(|op| {
             let envelope = Envelope {
                 actor: actor.clone(),
@@ -289,7 +344,11 @@ pub fn respond(request: &Request) -> Preview {
             rejected.push(intent.key.clone());
         }
     }
-    let mut tasks: Vec<TaskView> = state.tasks.values().map(|t| query::view(&state, t)).collect();
+    let State { settings, statuses, tasks: task_map, .. } = state;
+    let mut tasks: Vec<TaskView> = Vec::with_capacity(task_map.len());
+    for task in task_map.into_values() {
+        tasks.push(query::view_owned(&settings, &statuses, task));
+    }
     tasks.sort_by(|a, b| (&a.task.sort_key, a.task.number).cmp(&(&b.task.sort_key, b.task.number)));
     Preview { tasks, rejected }
 }

@@ -103,8 +103,10 @@ public final class InkCenteredGlyphView: NSImageView {
         return image
     }
 
+    private nonisolated static let deviceRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     private static func context(width: Int, height: Int) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                  space: Self.deviceRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }

@@ -19,8 +19,9 @@ export function softBreaks(text: string, key: string): ReactNode[] {
       continue;
     }
     let at = 0;
-    for (const m of word.matchAll(BREAK_AFTER)) {
-      const end = m.index! + m[0].length;
+    BREAK_AFTER.lastIndex = 0;
+    for (let m = BREAK_AFTER.exec(word); m !== null; m = BREAK_AFTER.exec(word)) {
+      const end = m.index + m[0].length;
       if (end >= word.length) break;
       plain += word.slice(at, end);
       out.push(plain, <wbr key={`${key}-wbr${index++}`} />);
@@ -57,23 +58,35 @@ export function codeBreaks(text: string, key: string): ReactNode[] {
       );
     else out.push(part);
   };
-  for (const word of text.split(SPACE)) {
+  const parts = text.split(SPACE);
+  for (let i = 0; i < parts.length; i += 1) {
+    const word = parts[i]!;
+    if (!word) continue;
     if (!word.includes("-") || SPACE.test(word)) {
-      out.push(...softBreaks(word, `${key}-w${index++}`));
+      if (word.length < LONG_TOKEN || !HAS_LONG_TOKEN.test(word)) {
+        out.push(word);
+      } else {
+        const broken = softBreaks(word, `${key}-w${index++}`);
+        for (let b = 0; b < broken.length; b += 1) {
+          if (broken[b] !== "") out.push(broken[b]);
+        }
+      }
       continue;
     }
     let at = 0;
-    if (word.length >= LONG_TOKEN)
-      for (const m of word.matchAll(CODE_BREAK_AFTER)) {
-        const end = m.index! + m[0].length;
+    if (word.length >= LONG_TOKEN) {
+      CODE_BREAK_AFTER.lastIndex = 0;
+      for (let m = CODE_BREAK_AFTER.exec(word); m !== null; m = CODE_BREAK_AFTER.exec(word)) {
+        const end = m.index + m[0].length;
         if (end >= word.length) break;
         piece(word.slice(at, end));
         out.push(<wbr key={`${key}-wbr${index++}`} />);
         at = end;
       }
+    }
     piece(word.slice(at));
   }
-  return out.filter((node) => node !== "");
+  return out;
 }
 
 /// `nodes` with each string's long tokens given break points (softBreaks).
@@ -87,5 +100,19 @@ export function softBreakNodes(nodes: ReactNode[], key: string): ReactNode[] {
     }
   }
   if (!needsBreaks) return nodes;
-  return nodes.flatMap((node, index) => (typeof node === "string" ? softBreaks(node, `${key}-${index}`) : [node]));
+  const out: ReactNode[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (typeof node === "string") {
+      if (node.length < LONG_TOKEN || !HAS_LONG_TOKEN.test(node)) {
+        out.push(node);
+      } else {
+        const broken = softBreaks(node, `${key}-${i}`);
+        for (let b = 0; b < broken.length; b += 1) out.push(broken[b]);
+      }
+    } else {
+      out.push(node);
+    }
+  }
+  return out;
 }

@@ -23,7 +23,7 @@ pub(crate) fn one_shot(command: &Command) -> bool {
             | Command::Info(..)
             | Command::Last(..)
             | Command::LastMessage { .. }
-            | Command::Pending
+            | Command::Pending(_)
     )
 }
 

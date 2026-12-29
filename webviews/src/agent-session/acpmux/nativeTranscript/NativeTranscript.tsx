@@ -9,6 +9,7 @@
 // what shows once the person scrolls up. Only a real socket has a link a Worker can dial
 // (direct.ts `nativeLink`); over the app's bridge this draws nothing yet.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useRef, useState, memo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import type { NativeTranscriptCommand } from "./worker";
@@ -55,7 +56,15 @@ function NativeTranscriptView({ link, sessionId }: { link: () => Link | undefine
       tally: new URLSearchParams(location.hash.slice(1)).get("nativeTally") === "1",
     };
     worker.postMessage(start, [offscreen]);
+    const doc = scroller.ownerDocument;
+    let pendingPlace = false;
+    let pendingFollow = false;
     const place = () => {
+      if (isPageHidden(doc)) {
+        pendingPlace = true;
+        return;
+      }
+      pendingPlace = false;
       const box = scroller.getBoundingClientRect();
       Object.assign(canvas.style, {
         left: `${box.left}px`,
@@ -71,14 +80,32 @@ function NativeTranscriptView({ link, sessionId }: { link: () => Link | undefine
       };
       worker.postMessage(view);
     };
-    const follow = () =>
+    const follow = () => {
+      if (isPageHidden(doc)) {
+        pendingFollow = true;
+        return;
+      }
+      pendingFollow = false;
       setAtBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= BOTTOM_SLACK_PX);
+    };
     place();
     follow();
     const stopResize = observeElementResize(scroller, place);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (pendingPlace) {
+        pendingPlace = false;
+        place();
+      }
+      if (pendingFollow) {
+        pendingFollow = false;
+        follow();
+      }
+    }, doc);
     scroller.addEventListener("scroll", follow, { passive: true });
     return () => {
       stopResize();
+      stopVisibility();
       scroller.removeEventListener("scroll", follow);
       worker.terminate();
     };

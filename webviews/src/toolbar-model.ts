@@ -99,13 +99,24 @@ export function sourceMenuModel(input: {
   typedTransport: boolean;
   isValidSource: (value: unknown) => value is DiffSource;
 }): SourceMenuModel {
-  const options = Array.isArray(input.sourceOptions)
-    ? (input.sourceOptions as SourceOption[]).filter((option) => option && typeof option === "object")
-    : [];
+  const rawOptions = Array.isArray(input.sourceOptions) ? (input.sourceOptions as SourceOption[]) : null;
   const byValue = new Map<string, SourceOption>();
-  for (const option of options) {
-    if (typeof option.value === "string" && !isCommitOption(option)) {
-      byValue.set(option.value, option);
+  let foundSelected = false;
+  let selectedOptionValue: string | null = null;
+  const commitOptions: SourceOption[] = [];
+  if (rawOptions) {
+    for (let i = 0; i < rawOptions.length; i += 1) {
+      const option = rawOptions[i];
+      if (!option || typeof option !== "object") continue;
+      if (!foundSelected && option.selected === true) {
+        foundSelected = true;
+        selectedOptionValue = typeof option.value === "string" ? option.value : null;
+      }
+      if (isCommitOption(option)) {
+        commitOptions.push(option);
+      } else if (typeof option.value === "string") {
+        byValue.set(option.value, option);
+      }
     }
   }
   const optionTarget = (option: SourceOption | undefined): SourceTarget | null => {
@@ -140,19 +151,22 @@ export function sourceMenuModel(input: {
   };
 
   const activeId = activeSourceMenuId(input.activeSource);
-  const selectedValue =
-    activeId ??
-    (typeof options.find((option) => option.selected === true)?.value === "string"
-      ? (options.find((option) => option.selected === true)?.value as string)
-      : null);
+  const selectedValue = activeId ?? selectedOptionValue;
 
-  const commitChildren: SourceMenuEntry[] = options.filter(isCommitOption).map((option) => ({
-    id: String(option.value ?? option.label ?? ""),
-    text: typeof option.label === "string" ? option.label : String(option.value ?? ""),
-    target: optionTarget(option),
-    checked: option.selected === true && activeId !== "branch" && activeId !== "uncommitted",
-  }));
-  const commitChecked = commitChildren.some((child) => child.checked);
+  const commitChildren: SourceMenuEntry[] = [];
+  let commitChecked = false;
+  const canCheckCommit = activeId !== "branch" && activeId !== "uncommitted";
+  for (let i = 0; i < commitOptions.length; i += 1) {
+    const option = commitOptions[i]!;
+    const checked = option.selected === true && canCheckCommit;
+    if (checked) commitChecked = true;
+    commitChildren.push({
+      id: String(option.value ?? option.label ?? ""),
+      text: typeof option.label === "string" ? option.label : String(option.value ?? ""),
+      target: optionTarget(option),
+      checked,
+    });
+  }
 
   const fixed = (id: Exclude<SourceMenuId, "committed">): SourceMenuEntry => ({
     id,
@@ -471,6 +485,8 @@ export function jumpToFileRows(
     ranked.push({ row: { id: item.id, name, directory }, rank, key: `${lowerName}\u0000${directory.toLowerCase()}` });
   }
   ranked.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  const rows = ranked.slice(0, cap).map((entry) => entry.row);
+  const take = Math.min(cap, ranked.length);
+  const rows: JumpRow[] = [];
+  for (let i = 0; i < take; i += 1) rows.push(ranked[i]!.row);
   return { rows, hidden: ranked.length - rows.length };
 }

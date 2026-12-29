@@ -95,7 +95,8 @@ import {
   PickerOptionList,
 } from "../../ui/PickerPrimitives";
 import { ScrollArea } from "../../ui/ScrollArea";
-import { quantizePickerRail } from "./pickerRailGeometry";
+import { flushSync } from "react-dom";
+import { planQuantizePickerRail } from "./pickerRailGeometry";
 import { CLAUDE_STDIO_KIND, type HarnessChoice, uniqueHarnesses, withoutVendor } from "./modelPickerModel";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
@@ -649,12 +650,19 @@ function ModelRows({
     const scrolled = () => setTop(viewport.scrollTop);
     scrolled();
     viewport.addEventListener("scroll", scrolled, { passive: true });
-    const resized = () =>
-      setView((previous) => {
-        const next = measure();
-        return next && previous && sameView(previous, next) ? previous : next;
-      });
-    const stopResize = observeElementResize(viewport, resized);
+    let lastView: RowsView | undefined;
+    let observing = false;
+    const stopResize = observeElementResize(viewport, () => {
+      if (viewport.clientHeight <= 0 && viewport.clientWidth <= 0) return;
+      const next = measure();
+      if (!next || (lastView && sameView(lastView, next))) return;
+      const commit = () => {
+        lastView = next;
+        setView((previous) => (previous && sameView(previous, next) ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
       viewport.removeEventListener("scroll", scrolled);
       stopResize();
@@ -1302,9 +1310,19 @@ export function ModelPicker(given: ModelPickerProps) {
     const matchMedia = globalThis.matchMedia;
     if (typeof matchMedia !== "function" || typeof globalThis.ResizeObserver !== "function") return;
     const media = matchMedia.call(globalThis, "(max-width: 407px)");
-    const quantize = () => quantizePickerRail(rail, container, viewport, media.matches);
+    let lastWidth: string | null | undefined;
+    const prepareQuantize = (): (() => void) | undefined => {
+      const next = planQuantizePickerRail(container, viewport, media.matches);
+      if (next === undefined || next === lastWidth) return;
+      return () => {
+        lastWidth = next;
+        if (next === null) rail.style.removeProperty("width");
+        else rail.style.setProperty("width", next, "important");
+      };
+    };
+    const quantize = () => prepareQuantize()?.();
     quantize();
-    const observer = createSharedResizeObserver(quantize);
+    const observer = createSharedResizeObserver(prepareQuantize);
     observer.observe(container);
     observer.observe(list);
     media.addEventListener?.("change", quantize);

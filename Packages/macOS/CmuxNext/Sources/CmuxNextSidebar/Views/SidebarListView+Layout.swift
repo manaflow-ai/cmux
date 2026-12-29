@@ -384,11 +384,7 @@ extension SidebarListViewComponents {
         let removeRuns = splice?.removeRuns(in: old) ?? SidebarRowTransition.runTops(of: old, missingFrom: layout)
         let cards = flyingCardFrames
         for (key, view) in rowViews where !keep.contains(key) {
-            if key == hoveredKey {
-                hoveredKey = nil
-                view.clearHoverImmediately()
-                view.layoutSubtreeIfNeeded()
-            }
+            if key == hoveredKey { clearHovered(view); view.layoutSubtreeIfNeeded() }
             rowViews[key] = nil
             let placeholder = switch key { case .emptySection, .emptyGroup: true; default: false }
             let replaced = old.row(for: key).map { returning.contains($0.section) || $0.group.map(emptied.contains) == true } ?? false

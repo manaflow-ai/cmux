@@ -16,6 +16,7 @@ use crate::protocol::composer_status::machine_link_item;
 use crate::protocol::peer_state::{
     Carrier, DialFail, DownCause, LinkTier, MachineLink, OfflineReason, PeerStateChanged,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -127,7 +128,7 @@ impl PeerStates {
     pub fn snapshot(&self) -> Vec<Value> {
         let last = self.last.lock_or_recover();
         let mut notes: Vec<&PeerStateChanged> = last.by_name.values().map(|l| &l.note).collect();
-        notes.sort_by(|a, b| a.peer.cmp(&b.peer));
+        notes.sort_by_erased(|a, b| a.peer.cmp(&b.peer));
         notes.into_iter().map(marked).collect()
     }
 

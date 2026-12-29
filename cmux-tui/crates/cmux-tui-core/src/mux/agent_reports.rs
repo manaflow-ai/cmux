@@ -3,6 +3,7 @@
 use super::agent_roster_fold::ReportEcho;
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 impl Mux {
     pub fn report_agent(
@@ -651,7 +652,9 @@ impl Mux {
                 })
             })
             .collect::<Vec<_>>();
-        records.sort_by(|left, right| left.terminal_id.as_str().cmp(right.terminal_id.as_str()));
+        records.sort_by_erased(|left, right| {
+            left.terminal_id.as_str().cmp(right.terminal_id.as_str())
+        });
         records
             .into_iter()
             .filter(|record| {

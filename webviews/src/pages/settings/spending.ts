@@ -42,8 +42,17 @@ export function shapeKey(shape: Shape): string {
   return `${shape.vcpu}x${shape.memory_gib}`;
 }
 
+const SHAPE_KEY_RE = /^(\d+)x(\d+)$/;
+const LEADING_DOLLAR_WS_RE = /^\$\s*/;
+const COMMAS_RE = /,/g;
+const USD_AMOUNT_RE = /^\d+(\.\d{1,2})?$|^\.\d{1,2}$/;
+const DEFAULT_ASK_OPTIONS: readonly { value: string; label: string }[] = ASK_ABOVE_SHAPES.map((shape) => ({
+  value: shapeKey(shape),
+  label: shapeLabel(shape),
+}));
+
 export function parseShapeKey(key: string): Shape | undefined {
-  const match = /^(\d+)x(\d+)$/.exec(key);
+  const match = SHAPE_KEY_RE.exec(key);
   if (!match) return undefined;
   const vcpu = Number(match[1]);
   const memory = Number(match[2]);
@@ -58,13 +67,9 @@ export type LimitParse = { ok: true; usd: number | null } | { ok: false; error: 
  * refused with a sentence that says what to type.
  */
 export function parseLimitUsd(text: string): LimitParse {
-  const trimmed = text
-    .trim()
-    .replace(/^\$\s*/, "")
-    .replace(/,/g, "")
-    .trim();
+  const trimmed = text.trim().replace(LEADING_DOLLAR_WS_RE, "").replace(COMMAS_RE, "").trim();
   if (trimmed === "") return { ok: true, usd: null };
-  if (!/^\d+(\.\d{1,2})?$|^\.\d{1,2}$/.test(trimmed)) {
+  if (!USD_AMOUNT_RE.test(trimmed)) {
     return trimmed.startsWith("-")
       ? { ok: false, error: "Enter an amount above $0, or leave it empty to turn overage off." }
       : { ok: false, error: "Enter dollars and cents, like 40 or 40.50." };
@@ -114,9 +119,10 @@ export function spendingModel(
   language: string,
 ): SpendingModel {
   const on = settings.overage_limit_usd !== null;
-  const askOptions = ASK_ABOVE_SHAPES.map((shape) => ({ value: shapeKey(shape), label: shapeLabel(shape) }));
-  if (!askOptions.some((option) => option.value === shapeKey(settings.ask_above)))
-    askOptions.push({ value: shapeKey(settings.ask_above), label: shapeLabel(settings.ask_above) });
+  const currentAskKey = shapeKey(settings.ask_above);
+  const askOptions = DEFAULT_ASK_OPTIONS.slice();
+  if (!askOptions.some((option) => option.value === currentAskKey))
+    askOptions.push({ value: currentAskKey, label: shapeLabel(settings.ask_above) });
   const model: SpendingModel = {
     overageOn: on,
     limitText: limitText(settings.overage_limit_usd),

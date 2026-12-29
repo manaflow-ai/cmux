@@ -25,6 +25,7 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, VecDeque};
 
 /// Longest surface id or name, in characters.
@@ -183,7 +184,7 @@ impl Composers {
             let updated_at = d.get("updatedAt").and_then(Value::as_u64).unwrap_or_else(now_ms);
             carried.push((rank, surface, text.to_owned(), images, updated_at));
         }
-        carried.sort_by_key(|(rank, ..)| *rank);
+        carried.sort_by_key_erased(|(rank, ..)| *rank);
         for (_, surface, text, images, updated_at) in carried {
             self.typed = self.typed.saturating_add(1);
             let draft =
@@ -418,7 +419,7 @@ impl Hub {
     pub fn composers_view(&self, session: &Session) -> Value {
         let c = session.composers.lock().unwrap_or_else(|e| e.into_inner());
         let mut drafts: Vec<&Draft> = c.drafts.values().collect();
-        drafts.sort_by_key(|d| std::cmp::Reverse(d.order));
+        drafts.sort_by_key_erased(|d| std::cmp::Reverse(d.order));
         let composers: Vec<Value> = drafts
             .into_iter()
             .map(|d| {

@@ -107,18 +107,20 @@ fn capture_key(
 ) -> Result<String, GitOpError> {
     let scope = (operation == OPERATION)
         .then(|| fields.get("scope").and_then(Value::as_str).unwrap_or("uncommitted"));
-    Ok(json!([
-        repository.root,
+    let paths = pathspecs(fields)?;
+    let ctx = limit(fields, "context_lines", 3).min(MAX_CONTEXT_LINES);
+    Ok(serde_json::to_string(&(
+        &repository.root,
         operation,
-        pathspecs(fields)?,
-        limit(fields, "context_lines", 3).min(MAX_CONTEXT_LINES),
+        &paths,
+        ctx,
         scope,
         fields.get("from"),
         fields.get("to"),
         fields.get("base"),
-        fields.get("head")
-    ])
-    .to_string())
+        fields.get("head"),
+    ))
+    .unwrap_or_default())
 }
 
 fn page_offset(fields: &Map<String, Value>) -> Result<Option<u64>, GitOpError> {
@@ -636,7 +638,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
             return file;
         }
         probe_remaining -= probe;
-        newlines += bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+        newlines = newlines.saturating_add(count_newlines(bytes));
         last = bytes.last().copied();
     }
     if !fits {
@@ -669,14 +671,15 @@ fn pathspecs(fields: &Map<String, Value>) -> Result<Vec<String>, GitOpError> {
                 .components()
                 .all(|component| matches!(component, Component::Normal(_) | Component::CurDir));
             if inside {
-                let normalized = Path::new(raw)
-                    .components()
-                    .filter_map(|part| match part {
-                        Component::Normal(name) => Some(name.to_string_lossy()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
+                let mut normalized = String::with_capacity(raw.len());
+                for part in Path::new(raw).components() {
+                    if let Component::Normal(name) = part {
+                        if !normalized.is_empty() {
+                            normalized.push('/');
+                        }
+                        normalized.push_str(&name.to_string_lossy());
+                    }
+                }
                 Ok(if normalized.is_empty() && !raw.is_empty() {
                     ".".to_owned()
                 } else {
@@ -704,4 +707,57 @@ fn git(
     max_stdout: usize,
 ) -> Result<GitOutput, GitOpError> {
     repository.run(arguments, max_stdout).map_err(|failure| git_failed(operation, &failure))
+}
+
+/// Carry-free 8-byte-at-a-time SWAR newline counter for untracked file line counting.
+/// Each byte lane computes `(x & 0x7f) + 0x7f <= 0xfe`, so zero-byte matches never
+/// borrow or carry across adjacent lanes (e.g., `\n` next to `\x0b`).
+fn count_newlines(bytes: &[u8]) -> u64 {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const MASK7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const NL: u64 = 0x0a0a_0a0a_0a0a_0a0a;
+    let mut total = 0u64;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let x = u64::from_ne_bytes(arr) ^ NL;
+            let mask = !(((x & MASK7F).wrapping_add(MASK7F)) | x) & HI;
+            total = total.saturating_add(u64::from(mask.count_ones()));
+        }
+    }
+    for &b in chunks.remainder() {
+        if b == b'\n' {
+            total = total.saturating_add(1);
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod count_newlines_tests {
+    use super::count_newlines;
+
+    #[test]
+    fn swar_count_newlines_matches_naive_across_alignments() {
+        for len in 0..=40usize {
+            let mut buf = vec![b'x'; len];
+            for pos in (0..len).step_by(3) {
+                buf[pos] = b'\n';
+            }
+            let expected = buf.iter().filter(|&&b| b == b'\n').count() as u64;
+            assert_eq!(count_newlines(&buf), expected, "len={len}");
+        }
+        assert_eq!(count_newlines(b"\n\n\n\n\n\n\n\n\n"), 9);
+        // Adjacent `\n` + `\x0b` (vertical tab) and every byte pair must never borrow across lanes.
+        assert_eq!(count_newlines(b"\n\x0bxxxxxx"), 1);
+        assert_eq!(count_newlines(b"xxxxxx\x0b\n"), 1);
+        assert_eq!(count_newlines(b"\n\x0b\n\x0b\n\x0b\n\x0b"), 4);
+        for a in 0u8..=255 {
+            for b in [0u8, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x7f, 0x80, 0x8a, 0xff] {
+                let word = [a, b, b, a, 0x0a, b, a, 0x0b];
+                let expected = word.iter().filter(|&&x| x == b'\n').count() as u64;
+                assert_eq!(count_newlines(&word), expected, "pair ({a:#x}, {b:#x})");
+            }
+        }
+    }
 }

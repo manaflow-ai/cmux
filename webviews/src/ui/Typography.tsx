@@ -8,12 +8,17 @@
 import { Fragment, type ReactNode } from "react";
 import "./typography.css";
 
+const SIGNED_DIGIT_RE = /\+\d/;
+const SIGNED_SPLIT_RE = /(\+(?=\d))/;
+const CLOCK_UNITS_RE = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/;
+const DIGIT_RE = /\d/g;
+
 /// `text` with every "+" right before a digit drawn as a sign centred on the figures. Translations
 /// without the sign ("ещё 3") come back as they are.
 export function signed(text: string): ReactNode {
-  if (!/\+\d/.test(text)) return text;
+  if (!SIGNED_DIGIT_RE.test(text)) return text;
   return text
-    .split(/(\+(?=\d))/)
+    .split(SIGNED_SPLIT_RE)
     .map((part, index) => (part === "+" ? <Sign key={index} /> : <Fragment key={index}>{part}</Fragment>));
 }
 
@@ -26,8 +31,9 @@ export function Sign(): ReactNode {
 /// with its lower units ("5m" ticks on to "5m 1s", "1h 10m" to "1h 10m 9s"), so the width changes only
 /// when a unit is added.
 export function clockSizer(text: string): string {
-  const units = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(text.trim());
-  if (!units || text.trim() === "") return text.replace(/\d/g, "0");
+  const trimmed = text.trim();
+  const units = trimmed ? CLOCK_UNITS_RE.exec(trimmed) : null;
+  if (!units) return text.replace(DIGIT_RE, "0");
   // Hours keep as many digits as they show past 99 ("123h 4m").
   if (units[1] !== undefined) return `${"0".repeat(Math.max(2, units[1].length))}h 00m 00s`;
   if (units[2] !== undefined) return "00m 00s";

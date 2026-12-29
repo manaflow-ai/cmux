@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 public import CmuxNextActions
 public import CmuxNextDesign
 import Foundation
@@ -33,6 +33,8 @@ public struct PaletteSources {
     /// and with nil when the page is left without choosing. Choosing runs the
     /// action, which commits; no nil follows it.
     public var argumentPreview: PaletteArgumentPreview?
+    /// Highlighted navigation target (open workspace or tab, nil on leave/other rows) for dwell-gated prewarm.
+    public var onHighlightTarget: (@MainActor (ActionTargetRef?, NSWindow?) -> Void)?
     /// Colors for a suggested argument value (a theme's swatch strip, R98),
     /// drawn in its row's icon place; empty draws the action's symbol.
     public var argumentSwatches: PaletteArgumentSwatches?

@@ -23,6 +23,13 @@ final class MacScreenButton: NSButton, MacScreenInked {
     private var colors = MacScreenColors()
     private var hovering = false { didSet { if hovering != oldValue { refresh() } } }
     private var tracking: NSTrackingArea?
+    private var cachedSymbolPointSize: CGFloat?
+    private var cachedSpaceWidth: (font: NSFont, width: CGFloat)?
+    var measureSpaceWidth: @MainActor (NSFont) -> CGFloat = { font in
+        (" " as NSString).size(withAttributes: [.font: font]).width
+    } {
+        didSet { cachedSpaceWidth = nil }
+    }
 
     init(_ title: String, role: Role = .plain, compact: Bool = false, hint: CmuxDialogKeyHint? = nil, symbol: String? = nil,
          id: String? = nil, action: @escaping () -> Void) {
@@ -90,8 +97,8 @@ final class MacScreenButton: NSButton, MacScreenInked {
         return true
     }
 
-    override var isEnabled: Bool { didSet { refresh() } }
-    override var isHighlighted: Bool { didSet { refresh() } }
+    override var isEnabled: Bool { didSet { if isEnabled != oldValue { refresh() } } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { refresh() } } }
 
     /// The key presses this button only while the keyboard is in its tab: Return typed into
     /// another pane of the window never presses a Mac Screen card's button.
@@ -176,7 +183,11 @@ final class MacScreenButton: NSButton, MacScreenInked {
         alphaValue = isEnabled ? 1 : 0.45
         let color = foreground
         if symbol != nil {
-            symbolConfiguration = NSImage.SymbolConfiguration(pointSize: labelFont.pointSize, weight: .regular)
+            let pointSize = labelFont.pointSize
+            if cachedSymbolPointSize != pointSize {
+                symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+                cachedSymbolPointSize = pointSize
+            }
             contentTintColor = color
         } else {
             attributedTitle = title(color: color)
@@ -203,7 +214,14 @@ final class MacScreenButton: NSButton, MacScreenInked {
             NSAttributedString.Key.paragraphStyle: Self.centeredTruncatingStyle,
         ]))
         // The gap between the title and its key: `Metrics.space2`, not a space's width.
-        let space: CGFloat = NSAttributedString(string: " ", attributes: [NSAttributedString.Key.font: caption]).size().width
+        let space: CGFloat
+        if let cached = cachedSpaceWidth, cached.font == caption {
+            space = cached.width
+        } else {
+            let measured = measureSpaceWidth(caption)
+            cachedSpaceWidth = (caption, measured)
+            space = measured
+        }
         let kern: CGFloat = max(0, Metrics.space2 - space)
         label.addAttribute(NSAttributedString.Key.kern, value: NSNumber(value: Double(kern)),
                            range: NSRange(location: (text as NSString).length, length: 1))

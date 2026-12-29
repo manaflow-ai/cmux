@@ -3,6 +3,7 @@ import type { PageClient } from "../../pages/shared/pageClient";
 import { FOCUS_CONTENT_COMMAND, nothingFocused } from "../../pages/shared/pageFocus";
 import { subscribePageStreams } from "../../pages/shared/pageStreams";
 import { stillCaretWhenIdle } from "./idleCaret";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 // The composer takes the keyboard inside the agent pane: it is focused when the pane opens
 // or becomes active (not by a click) with nothing else focused in it, and a printed key typed while focus sits
@@ -68,12 +69,15 @@ const OWNS_KEYS =
 const PRESSABLE =
   'button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], summary';
 
+const NAMED_KEY_RE = /^[A-Za-z0-9]+$/;
+const WS_SPLIT_RE = /\s+/;
+
 /// Whether a key typed with `target` focused should go into the composer.
 export function routesToComposer(event: KeyLike, target: Element | null): boolean {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   // One printed character: named keys (Enter, arrows, Escape, Tab) keep their meaning.
-  if (event.key.length > 1 && /^[A-Za-z0-9]+$/.test(event.key)) return false;
+  if (event.key.length > 1 && NAMED_KEY_RE.test(event.key)) return false;
   if (!target || target === target.ownerDocument?.body) return true;
   if (target.closest(OWNS_KEYS)) return false;
   if (event.key === " " && target.closest(PRESSABLE)) return false;
@@ -96,7 +100,7 @@ export function focusedArea(element: Element | null): string {
     return "composer";
   const id = element.id ? `#${element.id}` : "";
   const className =
-    typeof element.className === "string" && element.className ? `.${element.className.split(/\s+/)[0]}` : "";
+    typeof element.className === "string" && element.className ? `.${element.className.split(WS_SPLIT_RE, 1)[0]}` : "";
   return `${element.tagName.toLowerCase()}${id}${className}`;
 }
 
@@ -173,7 +177,31 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
       document.execCommand("insertText", false, event.key);
     };
     // The page opened (first paint) or its pane became active (the window and web view took focus).
-    const first = requestAnimationFrame(claimIfIdle);
+    let first: number | undefined;
+    let firstDone = false;
+    const scheduleFirst = () => {
+      if (firstDone || first !== undefined || isPageHidden(document)) return;
+      first = requestAnimationFrame(() => {
+        first = undefined;
+        if (firstDone || isPageHidden(document)) return;
+        firstDone = true;
+        claimIfIdle();
+      });
+    };
+    const stopVisibility =
+      typeof document.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (first !== undefined) {
+                cancelAnimationFrame(first);
+                first = undefined;
+              }
+            } else {
+              scheduleFirst();
+            }
+          }, document)
+        : () => {};
+    scheduleFirst();
     window.addEventListener("focus", claimOnActivation);
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener(COMPOSER_READY_EVENT, claimIfIdle);
@@ -196,9 +224,11 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
         .catch(() => undefined);
     return () => {
       ended = true;
+      firstDone = true;
+      stopVisibility();
       stopCaret();
       stopCommands?.();
-      cancelAnimationFrame(first);
+      if (first !== undefined) cancelAnimationFrame(first);
       clearTimeout(settling);
       window.removeEventListener("focus", claimOnActivation);
       window.removeEventListener("blur", onWindowBlur);

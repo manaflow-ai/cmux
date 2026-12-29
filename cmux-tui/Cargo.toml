@@ -33,6 +33,8 @@ members = [
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
+    "crates/acpmux-rpc",
+    "crates/acpmux-claude-stdio",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -72,6 +74,7 @@ members = [
     "crates/cmux-tui-apps",
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
+    "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -273,6 +276,8 @@ default-members = [
     "crates/acpmux-list-types",
     "crates/acpmux-team-space",
     "crates/acpmux-build-id",
+    "crates/acpmux-rpc",
+    "crates/acpmux-claude-stdio",
     "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
@@ -302,6 +307,7 @@ default-members = [
     "crates/cmux-tui-apps",
     "crates/cmux-tui-git",
     "crates/cmux-tui-hosts",
+    "crates/cmux-tui-stores",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -615,7 +621,10 @@ cmux-customize = { path = "crates/cmux-customize" }
 cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
 cmux-tui-apps = { path = "crates/cmux-tui-apps" }
 cmux-tui-git = { path = "crates/cmux-tui-git" }
+acpmux-rpc = { path = "crates/acpmux-rpc" }
+acpmux-claude-stdio = { path = "crates/acpmux-claude-stdio" }
 cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
+cmux-tui-stores = { path = "crates/cmux-tui-stores" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }

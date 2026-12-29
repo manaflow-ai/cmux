@@ -553,5 +553,77 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertEqual(sorted(parsed), [b"alpha.json", b"alpha.request.json"])
         self.assertEqual(zlib.decompress(parsed[b"alpha.json"], -15), b"{\"state\":\"pending\",\"title\":\"Alpha\"}")
 
+
+    def test_pack_app_resources_builds_solid_v2_archive_smaller_than_v1_and_updates_incrementally(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-solid-v2"
+        wv_chunks = res / "markdown-viewer/webviews-app/chunks"
+        wv_chunks.mkdir(parents=True)
+
+        # Six grammar-like chunks sharing a large common vocabulary so solid XZ beats per-entry XZ.
+        shared_vocab = "".join(
+            f"const rule_{i:03d} = {{ match: /\\b(function|return|interface|export|import|async|await)_{i}\\b/, scope: \"keyword.control.{i}\" }};\n"
+            for i in range(450)
+        )
+        raw_map: dict[bytes, bytes] = {}
+        for k in range(6):
+            body = (f"// grammar {k}\n" + shared_vocab + f"export const id = {k};\n").encode()
+            name = f"lang-{k}.mjs"
+            (wv_chunks / name).write_bytes(body)
+            raw_map[name.encode()] = body
+        # Also include a pre-compressed font-like chunk that stays standalone raw-DEFLATE.
+        font_body = b"data:font/woff2;base64," + bytes((i * 73) % 256 for i in range(4096))
+        (wv_chunks / "Geist-latin-wght-ABCD1234.js").write_bytes(font_body)
+        raw_map[b"Geist-latin-wght-ABCD1234.js"] = font_body
+
+        # Compare against a per-entry CMUXPK01 XZ archive.
+        v1_entries = {
+            (k + b".xz" if k != b"Geist-latin-wght-ABCD1234.js" else k): (
+                lzma.compress(v, format=lzma.FORMAT_XZ, preset=6)
+                if k != b"Geist-latin-wght-ABCD1234.js"
+                else self.pack.deflate_raw(v)
+            )
+            for k, v in raw_map.items()
+        }
+        v1_blob = self.pack.build_deflate_archive(v1_entries)
+
+        rc = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc, 0)
+        v2_blob = (wv_chunks / self.pack.ARCHIVE_NAME).read_bytes()
+        self.assertTrue(v2_blob.startswith(self.pack.ARCHIVE_V2_MAGIC))
+        self.assertLess(len(v2_blob), len(v1_blob) // 2)
+
+        decoded = self.pack.read_archive_raw(v2_blob)
+        self.assertEqual(decoded, raw_map)
+
+        # Incremental update replacing one chunk must preserve all other chunks cleanly.
+        updated_body = b"// updated grammar 2\nexport const id = 222;\n"
+        (wv_chunks / "lang-2.mjs").write_bytes(updated_body)
+        raw_map[b"lang-2.mjs"] = updated_body
+        rc2 = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc2, 0)
+        decoded2 = self.pack.read_archive_raw((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        self.assertEqual(decoded2, raw_map)
+
+    def test_noop_rebuild_skips_decompressing_unchanged_v2_archive(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            chunks = Path(tmp) / "chunks"
+            chunks.mkdir()
+            vocab = "".join(f"export function helper_{i}(arg_{i}) {{ return arg_{i} + {i * 17}; }}\n" for i in range(180))
+            for idx in range(6):
+                (chunks / f"c{idx}.js").write_text(vocab + f"export const id = {idx};\n", encoding="utf-8")
+            first = self.pack.pack_deflate_archive(
+                chunks, include_raw_extensions=(".js",), use_xz=True, xz_raw_entries=True
+            )
+            self.assertIsNotNone(first)
+            self.assertTrue((chunks / self.pack.ARCHIVE_NAME).read_bytes().startswith(self.pack.ARCHIVE_V2_MAGIC))
+            with mock.patch.object(self.pack, "_parse_solid_archive", side_effect=AssertionError("should not decode")), \
+                 mock.patch.object(self.pack, "_deflate_cached", side_effect=AssertionError("should not re-deflate")):
+                second = self.pack.pack_deflate_archive(
+                    chunks, include_raw_extensions=(".js",), use_xz=True, xz_raw_entries=True
+                )
+            self.assertIsNone(second)
+
 if __name__ == "__main__":
     unittest.main()

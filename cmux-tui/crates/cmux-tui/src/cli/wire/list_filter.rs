@@ -6,6 +6,7 @@
 //! screens in memory: two requests whatever the number of workspaces, never
 //! one per row.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 
@@ -234,7 +235,7 @@ fn with_trees(snapshot: &Value, rows: Vec<Value>) -> Value {
         }
         let mut tabs =
             text(pane, "id").and_then(|id| tabs_of.get(&id)).cloned().unwrap_or_default();
-        tabs.sort_by_key(|tab| index(tab));
+        tabs.sort_by_key_erased(|tab| index(tab));
         view.insert("tabs".into(), Value::Array(tabs.into_iter().map(tab_view).collect()));
         Value::Object(view)
     };
@@ -246,7 +247,7 @@ fn with_trees(snapshot: &Value, rows: Vec<Value>) -> Value {
                     return row;
                 };
                 let mut panes = panes_of.get(&id).cloned().unwrap_or_default();
-                panes.sort_by_key(|pane| index(pane));
+                panes.sort_by_key_erased(|pane| index(pane));
                 let created_by = row.pointer("/extra/created_by").cloned();
                 if let Some(object) = row.as_object_mut() {
                     object.insert("created_by".into(), created_by.unwrap_or(Value::Null));

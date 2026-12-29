@@ -1,4 +1,5 @@
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useRef } from "react";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { TEXT_ROLL_WIDTH } from "../../../ui/motion/TextRoll";
@@ -33,6 +34,8 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
   const rowRendered = useRef(false);
   const laid = useRef<Placed | undefined>(undefined);
   const observer = useRef<SharedResizeObserverHandle | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const pendingResize = useRef(false);
   const observedChildren = useRef(new Set<Element>());
   const glideChild = useCallback(() => {
     // If the row also rendered, its layout effect runs after its children's and owns this move.
@@ -55,17 +58,36 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
     const first = !easing && laid.current ? stillDrawnAt(laid.current) : undefined;
     laid.current = glideFrom(node, selector, first);
     // Watch every child the row has now, so a child that changes size on its own moves the parts too.
-    if (!observer.current)
+    if (!observer.current) {
+      const doc = node.ownerDocument;
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (!hidden && pendingResize.current) {
+          pendingResize.current = false;
+          const current = rowRef.current;
+          if (current && laid.current) laid.current = glideFrom(current, selector, undefined);
+        }
+      }, doc);
       observer.current = createSharedResizeObserver(() => {
-        const node = rowRef.current;
-        if (!node || !laid.current) return;
+        const current = rowRef.current;
+        if (!current || !laid.current) return;
+        if (isPageHidden(current.ownerDocument)) {
+          pendingResize.current = true;
+          return;
+        }
         // A width ease in the row (Tick slide) carries what follows it; don't glide on top of it. A roll
         // or a crossfade (opacity, transform) moves nothing after it, so it never stops a glide: the
         // subagent icon row widening while the count rolls still glides the kinds after it.
-        const easing = node.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
-        laid.current = glideFrom(node, selector, easing ? undefined : stillDrawnAt(laid.current));
+        const easing = current.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
+        const plan = planGlideFrom(current, selector, easing ? undefined : stillDrawnAt(laid.current), true);
+        if (!plan) return;
+        return () => {
+          if (!current.isConnected) return;
+          laid.current = applyGlidePlan(plan);
+        };
       });
-    const next = new Set<Element>(Array.from(node.children));
+    }
+    const next = new Set<Element>();
+    for (let i = 0; i < node.children.length; i += 1) next.add(node.children[i]!);
     for (const prev of observedChildren.current) {
       if (!next.has(prev)) {
         observer.current.unobserve(prev);
@@ -81,6 +103,8 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
   });
   useLayoutEffect(
     () => () => {
+      stopVisibility.current?.();
+      stopVisibility.current = undefined;
       observer.current?.disconnect();
       observedChildren.current.clear();
     },
@@ -123,23 +147,58 @@ function glideOffset(part: Element): number {
   return Number.parseFloat(translate) || 0;
 }
 
-/// Puts the parts in their places: each glides from where `first` drew it, unless the row changed
-/// width, motion may not run, or there is no `first`, when each lands at once. Returns where they lie.
-function glideFrom(node: HTMLElement, selector: string, first: Placed | undefined): Placed {
+type GlidePlan = {
+  placed: Placed;
+  cancel: Animation[];
+  animate: { part: HTMLElement; delta: number }[];
+  duration: number;
+  easing: string;
+};
+
+/// Reads the row and its gliding parts in one clean Phase-1 pass (no animation cancels or starts).
+function planGlideFrom(
+  node: HTMLElement,
+  selector: string,
+  first: Placed | undefined,
+  fromObserver = false,
+): GlidePlan | undefined {
   const origin = node.getBoundingClientRect();
+  // Ignore hidden-tab 0x0 collapse once a visible row was measured so tab switches do not glide from 0.
+  if (fromObserver && origin.width <= 0 && origin.height <= 0 && first && first.width > 0) return undefined;
   const duration = cssTimeMs(motionToken(node, "--agent-motion-move")) ?? 180;
   const moves =
     first !== undefined && Math.abs(origin.width - first.width) < 0.5 && duration > 0 && motionAllowed(node);
   const easing = motionToken(node, "--agent-ease-out") || "ease-out";
   const at = new Map<Element, number>();
+  const cancel: Animation[] = [];
+  const animate: { part: HTMLElement; delta: number }[] = [];
   for (const part of node.querySelectorAll<HTMLElement>(selector)) {
-    for (const glide of part.getAnimations()) if (glide.id === GLIDE) glide.cancel();
-    const left = part.getBoundingClientRect().left - origin.left;
+    const existing = part.getAnimations().filter((animation) => animation.id === GLIDE);
+    for (const glide of existing) cancel.push(glide);
+    const offset = existing.length > 0 ? glideOffset(part) : 0;
+    const left = part.getBoundingClientRect().left - origin.left - offset;
     at.set(part, left);
     const from = moves ? first.at.get(part) : undefined;
     if (from === undefined || Math.abs(from - left) < 0.5) continue;
-    const glide = part.animate([{ translate: `${from - left}px 0` }, { translate: "0 0" }], { duration, easing });
+    animate.push({ part, delta: from - left });
+  }
+  return { placed: { width: origin.width, at }, cancel, animate, duration, easing };
+}
+
+function applyGlidePlan(plan: GlidePlan): Placed {
+  for (const glide of plan.cancel) glide.cancel();
+  for (const { part, delta } of plan.animate) {
+    const glide = part.animate([{ translate: `${delta}px 0` }, { translate: "0 0" }], {
+      duration: plan.duration,
+      easing: plan.easing,
+    });
     glide.id = GLIDE;
   }
-  return { width: origin.width, at };
+  return plan.placed;
+}
+
+/// Puts the parts in their places: each glides from where `first` drew it, unless the row changed
+/// width, motion may not run, or there is no `first`, when each lands at once. Returns where they lie.
+function glideFrom(node: HTMLElement, selector: string, first: Placed | undefined): Placed {
+  return applyGlidePlan(planGlideFrom(node, selector, first, false)!);
 }

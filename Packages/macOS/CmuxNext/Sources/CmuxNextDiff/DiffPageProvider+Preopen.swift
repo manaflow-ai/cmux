@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 
 /// What the host's own first open of a tab answered: the source it opened, and the answer.
 nonisolated struct DiffPreopened: Sendable {

@@ -54,79 +54,92 @@ pub fn is_valid(key: &str) -> bool {
     }
 }
 
-fn increment_integer(x: &[u8]) -> Option<Vec<u8>> {
-    let head = x[0];
-    let mut digs = x[1..].to_vec();
+fn increment_integer_in_place(buf: &mut Vec<u8>) -> bool {
+    let Some(&head) = buf.first() else { return false };
     let mut carry = true;
-    for d in digs.iter_mut().rev() {
-        if !carry {
-            break;
-        }
-        let next = digit(*d)? + 1;
-        if next == DIGITS.len() {
-            *d = ZERO;
-        } else {
-            *d = DIGITS[next];
-            carry = false;
+    if let Some(digs) = buf.get_mut(1..) {
+        for d in digs.iter_mut().rev() {
+            if !carry {
+                break;
+            }
+            let Some(val) = digit(*d) else { return false };
+            let next = val.saturating_add(1);
+            if next == DIGITS.len() {
+                *d = ZERO;
+            } else if let Some(&ch) = DIGITS.get(next) {
+                *d = ch;
+                carry = false;
+            } else {
+                return false;
+            }
         }
     }
     if !carry {
-        let mut out = Vec::with_capacity(1 + digs.len());
-        out.push(head);
-        out.extend_from_slice(&digs);
-        return Some(out);
+        return true;
     }
     match head {
-        b'Z' => Some(INTEGER_ZERO.as_bytes().to_vec()),
-        b'z' => None,
+        b'Z' => {
+            buf.clear();
+            buf.extend_from_slice(INTEGER_ZERO.as_bytes());
+            true
+        }
+        b'z' => false,
         _ => {
-            let h = head + 1;
-            if h > b'a' {
-                digs.push(ZERO);
-            } else {
-                digs.pop();
+            let h = head.wrapping_add(1);
+            if let Some(first) = buf.first_mut() {
+                *first = h;
             }
-            let mut out = vec![h];
-            out.extend(digs);
-            Some(out)
+            if h > b'a' {
+                buf.push(ZERO);
+            } else {
+                buf.pop();
+            }
+            true
         }
     }
 }
 
+fn increment_integer(x: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(x.len().saturating_add(1));
+    out.extend_from_slice(x);
+    increment_integer_in_place(&mut out).then_some(out)
+}
+
 fn decrement_integer(x: &[u8]) -> Option<Vec<u8>> {
-    let head = x[0];
-    let mut digs = x[1..].to_vec();
+    let head = *x.first()?;
+    let mut out = Vec::with_capacity(x.len().saturating_add(1));
+    out.extend_from_slice(x);
     let mut borrow = true;
-    for d in digs.iter_mut().rev() {
-        if !borrow {
-            break;
-        }
-        match digit(*d)? {
-            0 => *d = LAST,
-            n => {
-                *d = DIGITS[n - 1];
-                borrow = false;
+    if let Some(digs) = out.get_mut(1..) {
+        for d in digs.iter_mut().rev() {
+            if !borrow {
+                break;
+            }
+            match digit(*d)? {
+                0 => *d = LAST,
+                n => {
+                    *d = *DIGITS.get(n.saturating_sub(1))?;
+                    borrow = false;
+                }
             }
         }
     }
     if !borrow {
-        let mut out = Vec::with_capacity(1 + digs.len());
-        out.push(head);
-        out.extend_from_slice(&digs);
         return Some(out);
     }
     match head {
         b'a' => Some(vec![b'Z', LAST]),
         b'A' => None,
         _ => {
-            let h = head - 1;
-            if h < b'Z' {
-                digs.push(LAST);
-            } else {
-                digs.pop();
+            let h = head.wrapping_sub(1);
+            if let Some(first) = out.first_mut() {
+                *first = h;
             }
-            let mut out = vec![h];
-            out.extend(digs);
+            if h < b'Z' {
+                out.push(LAST);
+            } else {
+                out.pop();
+            }
             Some(out)
         }
     }
@@ -214,11 +227,40 @@ pub fn between(a: Option<&str>, b: Option<&str>) -> Option<String> {
 /// `n` evenly growing keys in order (`a0`, `a1`, …): the owner's rebalance.
 pub fn sequence(n: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(n);
-    for _ in 0..n {
-        // Appends never exhaust the integer space at rebalance sizes; should
-        // they, the sequence is shorter and the caller keeps the old keys.
-        let Some(next) = between(out.last().map(String::as_str), None) else { break };
-        out.push(next);
+    if n == 0 {
+        return out;
+    }
+    let mut cur = Vec::with_capacity(8);
+    cur.extend_from_slice(INTEGER_ZERO.as_bytes());
+    if let Ok(s) = std::str::from_utf8(&cur) {
+        out.push(s.to_owned());
+    }
+    for _ in 1..n {
+        if !increment_integer_in_place(&mut cur) || cur.len() > MAX_LEN {
+            break;
+        }
+        if let Ok(s) = std::str::from_utf8(&cur) {
+            out.push(s.to_owned());
+        } else {
+            break;
+        }
     }
     out
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn sequence_matches_repeated_between_across_length_rollover() {
+        let seq = sequence(100);
+        assert_eq!(seq.len(), 100);
+        let mut expected: Vec<String> = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let next = between(expected.last().map(String::as_str), None).expect("between");
+            expected.push(next);
+        }
+        assert_eq!(seq, expected);
+    }
 }

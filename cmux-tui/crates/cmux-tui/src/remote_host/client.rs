@@ -1,6 +1,7 @@
 //! Client side: `cmux host dial` (the stdio bridge the apps use, the same
 //! contract as `cmux link dial`) and `cmux host list` (discovery).
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::sync::mpsc;
@@ -191,7 +192,7 @@ pub(crate) fn probe_all(nodes: Vec<Node>, port: u16) -> Vec<Found> {
     }
     drop(tx);
     let mut found: Vec<Found> = rx.iter().take(count).collect();
-    found.sort_by(|a, b| a.node.dns_name.cmp(&b.node.dns_name));
+    found.sort_by_erased(|a, b| a.node.dns_name.cmp(&b.node.dns_name));
     found
 }
 

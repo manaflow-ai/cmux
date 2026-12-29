@@ -24,12 +24,22 @@ const MAX_ID = 256;
 /// format character (`\p{Cf}`: a bidi override, a zero-width one, a Unicode tag) that could make a
 /// name read as another, and the Mongolian vowel separator, which is no longer a format character.
 const HIDDEN = /[\p{Cc}\p{Cf}\u180E]/gu;
+const WHITESPACE_RUN_RE = /\s+/g;
 
 /// A name as the pane draws it: hidden characters removed, one line, at most 64 characters.
 export function displayName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const shown = Array.from(value.replace(HIDDEN, "").replace(/\s+/g, " ").trim()).slice(0, MAX_NAME).join("");
-  return shown || undefined;
+  const cleaned = value.replace(HIDDEN, "").replace(WHITESPACE_RUN_RE, " ").trim();
+  if (!cleaned) return undefined;
+  if (cleaned.length <= MAX_NAME) return cleaned;
+  let end = 0;
+  let count = 0;
+  while (end < cleaned.length && count < MAX_NAME) {
+    const cp = cleaned.codePointAt(end)!;
+    end += cp > 0xffff ? 2 : 1;
+    count += 1;
+  }
+  return cleaned.slice(0, end);
 }
 
 /// An id kept whole, so two ids that share a prefix stay two people.
@@ -64,7 +74,8 @@ export function participant(id: unknown, name: unknown, avatar?: unknown, links 
   const key = identity(id);
   if (!key) return undefined;
   const shown = picture(avatar, links);
-  return { id: key, name: displayName(name) ?? displayName(key) ?? "?", ...(shown && { avatar: shown }) };
+  const display = displayName(name) ?? displayName(key) ?? "?";
+  return shown ? { id: key, name: display, avatar: shown } : { id: key, name: display };
 }
 
 /// A link guest (`guest:<share>.<guest>`, design/chat-multiplayer.md): their name is the one they
@@ -99,14 +110,18 @@ export function chatPresence(value: unknown, me = "owner"): ChatPresence {
   const list = (value as { participants?: unknown } | undefined)?.participants;
   const viewing: Participant[] = [];
   const typing: Participant[] = [];
-  if (!Array.isArray(list)) return { viewing, typing };
-  const seen = new Set<string>();
-  for (const entry of list) {
+  if (!Array.isArray(list) || list.length === 0) return { viewing, typing };
+  const seen = list.length > 1 ? new Set<string>() : undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
     if (!entry || typeof entry !== "object") continue;
     const raw = entry as Record<string, unknown>;
     const person = participant(raw.id, raw.name, raw.avatar);
-    if (!person || person.id === me || seen.has(person.id)) continue;
-    seen.add(person.id);
+    if (!person || person.id === me) continue;
+    if (seen) {
+      if (seen.has(person.id)) continue;
+      seen.add(person.id);
+    }
     if (raw.viewing === true || raw.typing === true) viewing.push(person);
     if (raw.typing === true) typing.push(person);
   }

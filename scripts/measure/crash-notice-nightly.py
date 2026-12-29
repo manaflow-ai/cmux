@@ -162,14 +162,19 @@ class Launch:
     answered" (each scheduled run from 2026-12-02 07:01Z to 12-06, after #72068 moved control.sock alone).
     `sockets` defaults to `work`."""
 
+    @staticmethod
+    def launch_values(socket: str, work: Path) -> dict[str, str]:
+        """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-run."""
+        return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
+                "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+                "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
+
     def __init__(self, app: Path, work: Path, env: dict, phase: str = "launch", sockets: Path | None = None):
         self.app, self.cli = app, str(app / "Contents/Resources/bin/cmux")
         socket = str((sockets or work) / "control.sock")
         (work / "t").mkdir(exist_ok=True)
         env = {**env, "TMPDIR": f"{work / 't'}/"}
-        self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
-                       "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                       "CMUX_NEXT_NO_ACTIVATE": "1"}
+        self.values = self.launch_values(socket, work)
         self.env = {**env, **self.values, "CMUX_SOCKET_PATH": socket}
         command = ["/usr/bin/open", "-W", "-g", "-n"]
         for key, value in self.values.items():

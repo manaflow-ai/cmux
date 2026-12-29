@@ -18,3 +18,27 @@ fn each_session_says_what_changed() {
              unarchived old daemon\n"
     );
 }
+
+#[test]
+fn parses_archive_and_unarchive_stdin_dash() -> anyhow::Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let parsed = Cli::try_parse_from(["acpmux", "archive", "-"])?;
+    let Some(Command::Archive { sessions }) = parsed.command else {
+        anyhow::bail!("expected Archive");
+    };
+    assert_eq!(sessions, vec!["-"]);
+    let expanded = crate::cli::run::batch_read::expand_session_targets_with(
+        &sessions,
+        "sid-1\nhost-a/sid-2\nsid-1\n".as_bytes(),
+    )?;
+    assert_eq!(expanded, vec!["sid-1", "host-a/sid-2"]);
+
+    let parsed = Cli::try_parse_from(["acpmux", "unarchive", "-"])?;
+    let Some(Command::Unarchive { sessions }) = parsed.command else {
+        anyhow::bail!("expected Unarchive");
+    };
+    assert_eq!(sessions, vec!["-"]);
+    Ok(())
+}

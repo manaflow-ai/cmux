@@ -43,8 +43,25 @@ final class PaletteFooterView: NSView {
     /// the light. (A layer's own border would draw over its sublayers and hide the hairline.)
     private let rim = CALayer()
     private let outerRim = CALayer()
+    private struct ColorKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init(_ c: NSColor) { red = c.redComponent; green = c.greenComponent; blue = c.blueComponent; alpha = c.alphaComponent }
+    }
+    private struct HintsCacheKey: Equatable {
+        let hints: [PaletteFooterHint]
+        let titleFont: NSFont
+        let prefixFont: NSFont
+        let gap4: CGFloat
+        let gap14: CGFloat
+        let secondary: ColorKey
+        let tertiary: ColorKey
+    }
     private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
     private var menuOpen = false
+    private var renderedPageIcon: (symbol: String, size: CGFloat)?
+    private var renderedHintsKey: HintsCacheKey?
+    var resolvePageSymbol: @MainActor (String, CGFloat) -> NSImage? = { PaletteText.symbol($0, size: $1) }
+    var buildHintText: @MainActor ([PaletteFooterHint]) -> NSAttributedString = { PaletteFooterView.hintText($0) }
     /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
     /// (Lucas 2026-12-08: "more like raycast, with the liquid glass"): the pill 14 levels over the card, its rim 30
     /// and its outer pixel 44; the old 4.5 % and 8 % gave 9 and 18.
@@ -97,12 +114,22 @@ final class PaletteFooterView: NSView {
         self.hints = titles.isEmpty ? hints : []
         hintsLabel.isHidden = self.hints.isEmpty
         pageLabel.isHidden = !titles.isEmpty || !self.hints.isEmpty
-        closeLabel.stringValue = closeTitle ?? ""
+        let closeText = closeTitle ?? ""
+        if closeLabel.stringValue != closeText { closeLabel.stringValue = closeText }
         closeButton.isHidden = closeTitle == nil || menuOpen
-        pageIcon.image = pageSymbol.isEmpty ? nil : PaletteText.symbol(pageSymbol, size: Metrics.smallIconSize)
+        let iconSize = Metrics.smallIconSize
+        if pageSymbol.isEmpty {
+            renderedPageIcon = nil
+            if pageIcon.image != nil { pageIcon.image = nil }
+        } else if renderedPageIcon?.symbol != pageSymbol || renderedPageIcon?.size != iconSize || pageIcon.image == nil {
+            let symbol = resolvePageSymbol(pageSymbol, iconSize)
+            pageIcon.image = symbol
+            renderedPageIcon = symbol == nil ? nil : (pageSymbol, iconSize)
+        }
         pageIcon.isHidden = pageSymbol.isEmpty
-        pageLabel.stringValue = pageTitle
-        primaryLabel.stringValue = primaryTitle ?? ""
+        if pageLabel.stringValue != pageTitle { pageLabel.stringValue = pageTitle }
+        let primaryText = primaryTitle ?? ""
+        if primaryLabel.stringValue != primaryText { primaryLabel.stringValue = primaryText }
         primaryLabel.lineBreakMode = .byTruncatingMiddle
         primaryButton.isHidden = primaryTitle == nil || menuOpen
         actionsButton.isHidden = menuOpen
@@ -149,9 +176,25 @@ final class PaletteFooterView: NSView {
             CATransaction.commit()
             if !hints.isEmpty {
                 // Set only on a change: a text field's value set on every pass asks for another one.
-                let font = PaletteLayout.headerFont, text = Self.hintText(hints)
+                let font = PaletteLayout.headerFont, prefixFont = PaletteLayout.emphasized(font.pointSize)
+                var resolvedSecondary: NSColor?, resolvedTertiary: NSColor?
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    resolvedSecondary = Palette.textSecondary.usingColorSpace(.extendedSRGB)
+                    resolvedTertiary = Palette.textTertiary.usingColorSpace(.extendedSRGB)
+                }
+                let key = resolvedSecondary.flatMap { sec in
+                    resolvedTertiary.map { ter in
+                        HintsCacheKey(hints: hints, titleFont: font, prefixFont: prefixFont,
+                                      gap4: PaletteLayout.length(4), gap14: PaletteLayout.length(14),
+                                      secondary: ColorKey(sec), tertiary: ColorKey(ter))
+                    }
+                }
                 if hintsLabel.font != font { hintsLabel.font = font }
-                if !hintsLabel.attributedStringValue.isEqual(to: text) { hintsLabel.attributedStringValue = text }
+                if key == nil || renderedHintsKey != key || hintsLabel.attributedStringValue.length == 0 {
+                    let text = buildHintText(hints)
+                    if !hintsLabel.attributedStringValue.isEqual(to: text) { hintsLabel.attributedStringValue = text }
+                    renderedHintsKey = key
+                }
             }
             // The primary action is strong (the ink); the others the ink at 0.72, as Yab's foot buttons.
             primaryLabel.textColor = Palette.textPrimary

@@ -49,9 +49,6 @@ export type MemoryCardState = {
   error?: string;
 };
 
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-
 /// An offer from a `memory_offer` record's data, or undefined for one the card cannot draw (no id,
 /// no file, no facts).
 export function memoryOfferFromRecord(data: unknown): MemoryOffer | undefined {
@@ -59,9 +56,21 @@ export function memoryOfferFromRecord(data: unknown): MemoryOffer | undefined {
   const record = data as Record<string, unknown>;
   const offerId = typeof record.offerId === "string" ? record.offerId : "";
   const file = typeof record.file === "string" ? record.file.trim() : "";
-  const facts = [...new Set(strings(record.facts).map((fact) => fact.trim()))].filter(Boolean).slice(0, MAX_FACTS);
-  if (!offerId || !file || !facts.length) return undefined;
-  const heading = typeof record.heading === "string" && record.heading.trim() ? record.heading.trim() : null;
+  if (!offerId || !file || !Array.isArray(record.facts)) return undefined;
+  const facts: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < record.facts.length; i += 1) {
+    const item = record.facts[i];
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    facts.push(trimmed);
+    if (facts.length === MAX_FACTS) break;
+  }
+  if (!facts.length) return undefined;
+  const trimmedHeading = typeof record.heading === "string" ? record.heading.trim() : "";
+  const heading = trimmedHeading || null;
   return { offerId, file, facts, heading, created: record.created === true, accepted: [], dismissed: [] };
 }
 
@@ -73,60 +82,109 @@ export function settleMemoryOffer(offer: MemoryOffer, data: unknown): MemoryOffe
   if (!data || typeof data !== "object") return offer;
   const record = data as Record<string, unknown>;
   if (typeof record.offerId === "string" && record.offerId !== offer.offerId) return offer;
-  const open = new Set(offer.facts.filter((fact) => !offer.accepted.includes(fact) && !offer.dismissed.includes(fact)));
-  const accepted = strings(record.accepted).filter((fact) => open.delete(fact));
-  const dismissed = strings(record.dismissed).filter((fact) => open.delete(fact));
+  const prevAccepted = offer.accepted.length ? new Set(offer.accepted) : undefined;
+  const prevDismissed = offer.dismissed.length ? new Set(offer.dismissed) : undefined;
+  const open = new Set<string>();
+  for (let i = 0; i < offer.facts.length; i += 1) {
+    const fact = offer.facts[i]!;
+    if (!prevAccepted?.has(fact) && !prevDismissed?.has(fact)) open.add(fact);
+  }
+  const accepted: string[] = [];
+  if (Array.isArray(record.accepted)) {
+    for (let i = 0; i < record.accepted.length; i += 1) {
+      const fact = record.accepted[i];
+      if (typeof fact === "string" && open.delete(fact)) accepted.push(fact);
+    }
+  }
+  const dismissed: string[] = [];
+  if (Array.isArray(record.dismissed)) {
+    for (let i = 0; i < record.dismissed.length; i += 1) {
+      const fact = record.dismissed[i];
+      if (typeof fact === "string" && open.delete(fact)) dismissed.push(fact);
+    }
+  }
   if (!accepted.length && !dismissed.length) return offer;
-  const settled = new Set([...accepted, ...dismissed]);
-  const busy = offer.busy?.filter((fact) => !settled.has(fact));
+  let busy: string[] | undefined;
+  if (offer.busy?.length) {
+    const settled = new Set<string>(accepted);
+    for (let i = 0; i < dismissed.length; i += 1) settled.add(dismissed[i]!);
+    const nextBusy: string[] = [];
+    for (let i = 0; i < offer.busy.length; i += 1) {
+      const fact = offer.busy[i]!;
+      if (!settled.has(fact)) nextBusy.push(fact);
+    }
+    if (nextBusy.length) busy = nextBusy;
+  }
   return {
     ...offer,
-    accepted: [...offer.accepted, ...accepted],
-    dismissed: [...offer.dismissed, ...dismissed],
-    busy: busy?.length ? busy : undefined,
+    accepted: accepted.length ? [...offer.accepted, ...accepted] : offer.accepted,
+    dismissed: dismissed.length ? [...offer.dismissed, ...dismissed] : offer.dismissed,
+    busy,
     error: undefined,
   };
 }
 
 /// The offer while a request settles `facts`: they wait, and the last error goes.
 export function memoryRequestStarted(offer: MemoryOffer, facts: readonly string[]): MemoryOffer {
-  return { ...offer, busy: [...new Set([...(offer.busy ?? []), ...facts])], error: undefined };
+  const seen = new Set<string>(offer.busy);
+  for (let i = 0; i < facts.length; i += 1) seen.add(facts[i]!);
+  return { ...offer, busy: Array.from(seen), error: undefined };
 }
 
 /// The offer after a request for `facts` failed: they are actionable again, with the daemon's message.
 export function memoryRequestFailed(offer: MemoryOffer, facts: readonly string[], message: string): MemoryOffer {
-  const busy = offer.busy?.filter((fact) => !facts.includes(fact));
-  return { ...offer, busy: busy?.length ? busy : undefined, error: message || undefined };
+  let busy: string[] | undefined;
+  if (offer.busy?.length) {
+    const failed = facts.length > 1 ? new Set(facts) : undefined;
+    const single = facts.length === 1 ? facts[0] : undefined;
+    const nextBusy: string[] = [];
+    for (let i = 0; i < offer.busy.length; i += 1) {
+      const fact = offer.busy[i]!;
+      if (failed ? !failed.has(fact) : fact !== single) nextBusy.push(fact);
+    }
+    if (nextBusy.length) busy = nextBusy;
+  }
+  return { ...offer, busy, error: message || undefined };
 }
 
 /// What the card draws for an offer.
 export function memoryCardState(offer: MemoryOffer): MemoryCardState {
-  const accepted = new Set(offer.accepted);
-  const dismissed = new Set(offer.dismissed);
-  const busy = new Set(offer.busy);
-  const facts = offer.facts.map((text) => ({
-    text,
-    state: (accepted.has(text)
+  const accepted = offer.accepted.length ? new Set(offer.accepted) : undefined;
+  const dismissed = offer.dismissed.length ? new Set(offer.dismissed) : undefined;
+  const busy = offer.busy?.length ? new Set(offer.busy) : undefined;
+  const facts: { text: string; state: MemoryFactState }[] = new Array(offer.facts.length);
+  let pending = 0;
+  for (let i = 0; i < offer.facts.length; i += 1) {
+    const text = offer.facts[i]!;
+    const state: MemoryFactState = accepted?.has(text)
       ? "accepted"
-      : dismissed.has(text)
+      : dismissed?.has(text)
         ? "dismissed"
-        : busy.has(text)
+        : busy?.has(text)
           ? "busy"
-          : "pending") as MemoryFactState,
-  }));
-  const pending = facts.filter((fact) => fact.state === "pending" || fact.state === "busy").length;
+          : "pending";
+    if (state === "pending" || state === "busy") pending += 1;
+    facts[i] = { text, state };
+  }
+  const acceptedCount = accepted ? accepted.size : 0;
   return {
     file: offer.file,
-    created: offer.created && accepted.size === 0,
-    heading: accepted.size ? null : offer.heading,
+    created: offer.created && acceptedCount === 0,
+    heading: acceptedCount ? null : offer.heading,
     facts,
     pending,
-    accepted: accepted.size,
+    accepted: acceptedCount,
     settled: pending === 0,
     error: offer.error,
   };
 }
 
 /// The facts the card can act on now (pending, not busy), in order.
-export const actionableFacts = (state: MemoryCardState) =>
-  state.facts.filter((fact) => fact.state === "pending").map((fact) => fact.text);
+export function actionableFacts(state: MemoryCardState): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < state.facts.length; i += 1) {
+    const fact = state.facts[i]!;
+    if (fact.state === "pending") out.push(fact.text);
+  }
+  return out;
+}

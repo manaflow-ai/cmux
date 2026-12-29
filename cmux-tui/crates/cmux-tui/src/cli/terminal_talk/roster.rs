@@ -3,6 +3,7 @@
 //! program that reports OSC 7501 status), its state, its title and its
 //! workspace. Pure: the caller reads the snapshot.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{HashMap, HashSet};
 
 use cmux_tui_core::AgentStatus;
@@ -265,7 +266,7 @@ pub(in crate::cli) fn agent_rows(snapshot: &Value) -> Vec<AgentRow> {
             row
         })
         .collect();
-    rows.sort_by(|left, right| {
+    rows.sort_by_erased(|left, right| {
         right
             .attention()
             .cmp(&left.attention())

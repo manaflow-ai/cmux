@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// The page scripts behind the media hub (cx-6qwm.2), the same in both

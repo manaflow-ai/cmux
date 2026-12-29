@@ -18,6 +18,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { outlineHeadingKeys, type Outline } from "./outline";
 import { L } from "./strings";
@@ -59,25 +60,58 @@ export const OutlineRail = memo(function OutlineRail({ outline, strings }: { out
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
   const cancelScrollEdgeFrame = useRef<(() => void) | null>(null);
+  const pendingEdgeBox = useRef<HTMLElement | null>(null);
+  const stopEdgeVisibility = useRef<(() => void) | null>(null);
   useEffect(
     () => () => {
+      stopEdgeVisibility.current?.();
+      stopEdgeVisibility.current = null;
       cancelScrollEdgeFrame.current?.();
       cancelScrollEdgeFrame.current = null;
+      pendingEdgeBox.current = null;
     },
     [],
   );
-  const scheduleMarkEdges = (box: HTMLElement) => {
+  const armMarkEdges = (box: HTMLElement) => {
+    const doc = box.ownerDocument;
+    if (isPageHidden(doc)) {
+      pendingEdgeBox.current = box;
+      return;
+    }
     if (cancelScrollEdgeFrame.current) return;
-    const win = box.ownerDocument.defaultView;
+    const win = doc.defaultView;
     if (win?.requestAnimationFrame) {
       const id = win.requestAnimationFrame(() => {
         cancelScrollEdgeFrame.current = null;
+        if (isPageHidden(doc)) {
+          pendingEdgeBox.current = box;
+          return;
+        }
+        pendingEdgeBox.current = null;
         if (box.isConnected) markEdges(box);
       });
       cancelScrollEdgeFrame.current = () => win.cancelAnimationFrame?.(id);
     } else {
+      pendingEdgeBox.current = null;
       markEdges(box);
     }
+  };
+  const scheduleMarkEdges = (box: HTMLElement) => {
+    pendingEdgeBox.current = box;
+    const doc = box.ownerDocument;
+    if (!stopEdgeVisibility.current && typeof doc.addEventListener === "function") {
+      stopEdgeVisibility.current = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (cancelScrollEdgeFrame.current) {
+            cancelScrollEdgeFrame.current();
+            cancelScrollEdgeFrame.current = null;
+          }
+        } else if (pendingEdgeBox.current?.isConnected) {
+          armMarkEdges(pendingEdgeBox.current);
+        }
+      }, doc);
+    }
+    armMarkEdges(box);
   };
   // Leaving the hover panel while a button is held (e.g. dragging a long outline's scrollbar thumb)
   // keeps it open until the pointer releases outside it.

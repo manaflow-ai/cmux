@@ -2,7 +2,6 @@ import {
   createSharedResizeBatchObserver,
   hasResizeObserver,
   observeElementResize,
-  observeElementsResize,
 } from "../../ui/sharedResizeObserver";
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
@@ -92,6 +91,7 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
+import { useClearTop } from "./list/useListView";
 import { heightLook } from "./list/listEstimate";
 import { TanStackTranscript } from "./list/TanStackTranscript";
 import { pageLanes } from "./schedule";
@@ -3644,20 +3644,7 @@ function TranscriptView({
   // (https://github.com/manaflow-ai/cmux/issues/40021). A resizing header or scroller moves the
   // line before paint.
   const overTop = corner !== undefined || (sinceKey !== undefined && onJumpToSince !== undefined);
-  const [clearTop, setClearTop] = useState(topInset);
-  useLayoutEffect(() => {
-    const scroller = ref.current;
-    if (!overTop || !scroller) return;
-    const header = scroller.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-header") ?? null;
-    const measure = () => {
-      const below = header ? header.offsetTop + header.offsetHeight : 0;
-      const line = Math.max(scroller.offsetTop + topInset, below);
-      setClearTop((now) => (now === line ? now : line));
-    };
-    const stopResize = observeElementsResize([scroller, header], () => flushSync(measure));
-    measure();
-    return stopResize;
-  }, [overTop, topInset]);
+  const clearTop = useClearTop(ref, overTop, topInset);
   /// Footer of the turn the pointer is over (a turnSummary row's id).
   const pointedTurn = useRef<string | undefined>(undefined);
   /// Pointerover bubbles from every markdown descendant: moving between spans in the same row does

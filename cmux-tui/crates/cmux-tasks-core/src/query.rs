@@ -3,7 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::Principal;
-use crate::model::{AgentSession, Category, Comment, Priority, Relation, State, Task};
+use std::collections::BTreeMap;
+
+use crate::model::{
+    AgentSession, Category, Comment, Priority, Relation, State, Status, Task, TeamSettings,
+    format_task_key,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,12 +74,20 @@ pub struct TaskDetail {
 }
 
 pub fn view(state: &State, task: &Task) -> TaskView {
-    let status = state.statuses.get(&task.status);
+    view_owned(&state.settings, &state.statuses, task.clone())
+}
+
+pub(crate) fn view_owned(
+    settings: &TeamSettings,
+    statuses: &BTreeMap<String, Status>,
+    task: Task,
+) -> TaskView {
+    let status = statuses.get(&task.status);
     TaskView {
-        key: state.task_key(task),
+        key: format_task_key(&settings.key_prefix, task.number),
         category: status.map_or(Category::Backlog, |s| s.category),
         status_name: status.map_or_else(String::new, |s| s.name.clone()),
-        task: task.clone(),
+        task,
     }
 }
 
@@ -94,7 +107,84 @@ fn is_mine(task: &Task, caller: &Principal) -> bool {
 }
 
 #[inline]
-fn contains_ci(haystack: &str, needle_lower: &str, scratch: &mut String) -> bool {
+fn swar_zero_bytes(x: u64) -> u64 {
+    const MASK7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    !(((x & MASK7F).wrapping_add(MASK7F)) | x) & HI
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let nlen = needle_lower.len();
+    let Some(&first_lo) = needle_lower.first() else {
+        return true;
+    };
+    if haystack.len() < nlen {
+        return false;
+    }
+    let last_idx = nlen.saturating_sub(1);
+    let last_lo = needle_lower.get(last_idx).copied().unwrap_or(first_lo);
+    let end = haystack.len().saturating_sub(nlen).saturating_add(1);
+    let fold_first = if first_lo.is_ascii_lowercase() { 0x20u8 } else { 0u8 };
+    let fold_last = if last_lo.is_ascii_lowercase() { 0x20u8 } else { 0u8 };
+    let fold_mask_first = u64::from_ne_bytes([fold_first; 8]);
+    let splat_first = u64::from_ne_bytes([first_lo; 8]);
+    let fold_mask_last = u64::from_ne_bytes([fold_last; 8]);
+    let splat_last = u64::from_ne_bytes([last_lo; 8]);
+
+    let mut pos = 0usize;
+    while pos.saturating_add(8) <= end {
+        let Some(first_chunk) = haystack.get(pos..pos.saturating_add(8)) else { break };
+        let Some(last_chunk) = haystack
+            .get(pos.saturating_add(last_idx)..pos.saturating_add(last_idx).saturating_add(8))
+        else {
+            break;
+        };
+        let Ok(first_arr) = <[u8; 8]>::try_from(first_chunk) else { break };
+        let Ok(last_arr) = <[u8; 8]>::try_from(last_chunk) else { break };
+        let w_first = u64::from_ne_bytes(first_arr);
+        let w_last = u64::from_ne_bytes(last_arr);
+        let mut hits = swar_zero_bytes((w_first | fold_mask_first) ^ splat_first)
+            & swar_zero_bytes((w_last | fold_mask_last) ^ splat_last);
+        while hits != 0 {
+            #[cfg(target_endian = "little")]
+            let lane = (hits.trailing_zeros() >> 3) as usize;
+            #[cfg(target_endian = "big")]
+            let lane = 7usize.saturating_sub((hits.trailing_zeros() >> 3) as usize);
+            let cand = pos.saturating_add(lane);
+            if nlen <= 2
+                || haystack
+                    .get(cand.saturating_add(1)..cand.saturating_add(last_idx))
+                    .zip(needle_lower.get(1..last_idx))
+                    .is_some_and(|(h, n)| h.eq_ignore_ascii_case(n))
+            {
+                return true;
+            }
+            hits &= hits.wrapping_sub(1);
+        }
+        pos = pos.saturating_add(8);
+    }
+    while pos < end {
+        let f_ok = haystack.get(pos).is_some_and(|&b| (b | fold_first) == first_lo);
+        if f_ok
+            && haystack
+                .get(pos.saturating_add(last_idx))
+                .is_some_and(|&b| (b | fold_last) == last_lo)
+            && (nlen <= 2
+                || haystack
+                    .get(pos.saturating_add(1)..pos.saturating_add(last_idx))
+                    .zip(needle_lower.get(1..last_idx))
+                    .is_some_and(|(h, n)| h.eq_ignore_ascii_case(n)))
+        {
+            return true;
+        }
+        pos = pos.saturating_add(1);
+    }
+    false
+}
+
+#[inline]
+fn contains_ci(haystack: &str, needle_lower: &str) -> bool {
     if needle_lower.is_empty() {
         return true;
     }
@@ -102,10 +192,7 @@ fn contains_ci(haystack: &str, needle_lower: &str, scratch: &mut String) -> bool
         if !needle_lower.is_ascii() || haystack.len() < needle_lower.len() {
             return false;
         }
-        scratch.clear();
-        scratch.push_str(haystack);
-        scratch.make_ascii_lowercase();
-        return scratch.contains(needle_lower);
+        return contains_ascii_ci(haystack.as_bytes(), needle_lower.as_bytes());
     }
     haystack.to_lowercase().contains(needle_lower)
 }
@@ -208,7 +295,6 @@ pub fn list(state: &State, caller: &Principal, filter: &ListFilter) -> Vec<TaskV
     };
     let search = filter.search.as_deref().map(str::to_lowercase);
     let key_prefix_lower = search.as_ref().map(|_| state.settings.key_prefix.to_lowercase());
-    let mut scratch = String::new();
     let mut out: Vec<&Task> = state
         .live_tasks()
         .filter(|t| t.archived == filter.archived)
@@ -230,8 +316,8 @@ pub fn list(state: &State, caller: &Principal, filter: &ListFilter) -> Vec<TaskV
         .filter(|t| match (&search, &key_prefix_lower) {
             (Some(q), Some(kp)) => {
                 task_key_matches(kp, t.number, q)
-                    || contains_ci(&t.title, q, &mut scratch)
-                    || contains_ci(&t.description.text, q, &mut scratch)
+                    || contains_ci(&t.title, q)
+                    || contains_ci(&t.description.text, q)
             }
             _ => true,
         })
@@ -281,4 +367,37 @@ pub fn detail(state: &State, reference: &str) -> Option<TaskDetail> {
             .map(|t| state.task_key(t))
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn contains_ascii_ci_matches_lowercase_contains_across_lengths_and_boundaries() {
+        let hay = "01234567AbCdEfGh89!@#Hello_World-XYZ_tail";
+        for needle in [
+            "",
+            "a",
+            "z",
+            "0",
+            "ab",
+            "gh",
+            "tail",
+            "abcdefgh",
+            "hello_world",
+            "xyz_tail",
+            "7abcdef",
+            "01234567abcdefgh89!@#hello_world-xyz_tail",
+            "notfound",
+            "tail!",
+            "01234567abcdefgh89!@#hello_world-xyz_tail_longer",
+        ] {
+            assert_eq!(
+                contains_ci(hay, needle),
+                hay.to_lowercase().contains(needle),
+                "needle={needle:?}"
+            );
+        }
+    }
 }

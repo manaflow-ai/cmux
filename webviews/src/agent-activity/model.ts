@@ -165,6 +165,19 @@ export function listOrder(a: ActivitySession, b: ActivitySession): number {
   return a.id.localeCompare(b.id);
 }
 
+const EMPTY_SESSIONS: readonly ActivitySession[] = [];
+const sortedSessionsCache = new WeakMap<readonly ActivitySession[], readonly ActivitySession[]>();
+
+function sortedMachineSessions(list: readonly ActivitySession[] | undefined): readonly ActivitySession[] {
+  if (!list || list.length === 0) return EMPTY_SESSIONS;
+  let sorted = sortedSessionsCache.get(list);
+  if (!sorted) {
+    sorted = list.length <= 1 ? list : list.slice().sort(listOrder);
+    sortedSessionsCache.set(list, sorted);
+  }
+  return sorted;
+}
+
 let lastGroups:
   | {
       sessionsByMachine: ActivityState["sessionsByMachine"];
@@ -204,18 +217,39 @@ export function groups(state: ActivityState): ActivityGroup[] {
 
 function projectGroups(state: ActivityState): ActivityGroup[] {
   const needle = normalizeFilter(state.filter);
-  const machines = new Set([...Object.keys(state.sessionsByMachine), ...Object.keys(state.connections)]);
-  return [...machines]
-    .sort((a, b) => {
+  const machineIds: string[] = [];
+  for (const id in state.sessionsByMachine) machineIds.push(id);
+  for (const id in state.connections) {
+    if (!(id in state.sessionsByMachine)) machineIds.push(id);
+  }
+  if (machineIds.length > 1) {
+    machineIds.sort((a, b) => {
       if ((a === "local") !== (b === "local")) return a === "local" ? -1 : 1;
       return (state.machineNames[a] ?? a).localeCompare(state.machineNames[b] ?? b);
-    })
-    .map((id) => ({
+    });
+  }
+  const out: ActivityGroup[] = [];
+  for (let i = 0; i < machineIds.length; i += 1) {
+    const id = machineIds[i]!;
+    const sorted = sortedMachineSessions(state.sessionsByMachine[id]);
+    let sessions: ActivitySession[];
+    if (needle === "") {
+      sessions = sorted.slice();
+    } else {
+      sessions = [];
+      for (let j = 0; j < sorted.length; j += 1) {
+        const s = sorted[j]!;
+        if (matchesNeedle(s, needle)) sessions.push(s);
+      }
+    }
+    out.push({
       id,
       name: state.machineNames[id] ?? (id === "local" ? state.strings.thisMac : id),
       connection: state.connections[id] ?? "connected",
-      sessions: (state.sessionsByMachine[id] ?? []).filter((s) => matchesNeedle(s, needle)).sort(listOrder),
-    }));
+      sessions,
+    });
+  }
+  return out;
 }
 
 const sessionIndexCache = new WeakMap<ActivityState["sessionsByMachine"], Map<string, ActivitySession>>();

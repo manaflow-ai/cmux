@@ -37,8 +37,10 @@ export function chatCut(scroller: Box, panel: Box): string | undefined {
   const top = Math.max(panel.top, scroller.top) - scroller.top;
   const bottom = Math.min(panel.bottom, scroller.bottom) - scroller.top;
   if (right - left < 1 || bottom - top < 1) return undefined;
-  const px = (n: number) => `${Math.round(n * 2) / 2}px`;
-  const [l, r, t, b] = [left, right, top, bottom].map(px);
+  const l = `${Math.round(left * 2) / 2}px`;
+  const r = `${Math.round(right * 2) / 2}px`;
+  const t = `${Math.round(top * 2) / 2}px`;
+  const b = `${Math.round(bottom * 2) / 2}px`;
   return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
 }
 
@@ -62,16 +64,29 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       }
       return cachedScroller;
     };
-    const measure = () => {
+    const prepareMeasure = (): (() => void) | undefined => {
       const scroller = getScroller();
-      write(scroller ? chatCut(scroller.getBoundingClientRect(), panel.getBoundingClientRect()) : undefined);
+      if (!scroller) {
+        if (written === undefined) return;
+        return () => write(undefined);
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      // Ignore 0x0 hidden-tab collapse so hiding a tab preserves --acpmux-session-info-cut.
+      if (scrollerRect.width <= 0 && scrollerRect.height <= 0) return;
+      const next = chatCut(scrollerRect, panel.getBoundingClientRect());
+      if (next === written) return;
+      return () => write(next);
     };
-    measure();
-    // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
-    // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
-    // (buttons, pills, spinners) inside the panel.
+    const measure = () => prepareMeasure()?.();
     const doc = panel.ownerDocument;
     let pending = false;
+    const onResize = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      return prepareMeasure();
+    };
     const onChange = () => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -79,21 +94,32 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       }
       measure();
     };
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
-        pending = false;
-        measure();
-      }
-    }, doc);
+    onChange();
+    // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
+    // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
+    // (buttons, pills, spinners) inside the panel.
     const onTransitionEnd = (event: Event) => {
       if (event.target === panel) onChange();
     };
     panel.addEventListener("transitionend", onTransitionEnd);
     const scroller = getScroller();
-    const stopResize = observeElementsResize([panel, scroller], onChange);
+    const stopResize = observeElementsResize([panel, scroller], onResize);
     // Nodes added or removed in the panel: measured in the same task as the change, before it paints.
     const content = typeof MutationObserver === "function" ? new MutationObserver(onChange) : undefined;
-    content?.observe(panel, { childList: true, subtree: true });
+    const observeContent = () => content?.observe(panel, { childList: true, subtree: true });
+    if (!isPageHidden(doc)) observeContent();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        content?.disconnect();
+        pending = true;
+        return;
+      }
+      observeContent();
+      if (pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
     return () => {
       stopVisibility();
       panel.removeEventListener("transitionend", onTransitionEnd);
