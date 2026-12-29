@@ -104,15 +104,15 @@ const revealOnSelect = (node: HTMLDivElement | null) => {
     node.scrollIntoView?.({ block: "nearest" });
     return;
   }
-  let active = true;
+  let done = false;
   let stop = () => {};
   const cleanup = () => {
-    if (!active) return;
-    active = false;
+    if (done) return;
+    done = true;
     stop();
   };
   const replay = () => {
-    if (!active || isPageHidden(doc)) return;
+    if (done || isPageHidden(doc)) return;
     cleanup();
     if (node.isConnected) node.scrollIntoView?.({ block: "nearest" });
   };

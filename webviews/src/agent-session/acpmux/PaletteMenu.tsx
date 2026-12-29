@@ -170,7 +170,7 @@ export function PaletteMenu({
   }, [rows.length]);
   useEffect(() => {
     if (!open || !rows.length) return;
-    scrollActiveMenuRow(menu.current, `${menuId}-${selected}`);
+    return scrollActiveMenuRow(menu.current, `${menuId}-${selected}`);
   }, [open, rows.length, menuId, selected]);
   const parked = useContext(ChatViewParked);
   useEffect(() => (parked ? undefined : registerPicker(label, openMenu)), [label, openMenu, parked]);

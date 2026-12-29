@@ -144,15 +144,15 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
       apply();
       return;
     }
-    let active = true;
+    let done = false;
     let stop = () => {};
     const cleanup = () => {
-      if (!active) return;
-      active = false;
+      if (done) return;
+      done = true;
       stop();
     };
     const replay = () => {
-      if (!active || isPageHidden(doc)) return;
+      if (done || isPageHidden(doc)) return;
       cleanup();
       apply();
     };

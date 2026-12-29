@@ -73,6 +73,14 @@ describe("Wave 75 hidden-tab deferred scroll/measure/preview guards", () => {
     dispatchVisibility(document, false);
     expect(scrolled).toEqual(["b"]);
 
+    // Returned cleanup cancels a pending hidden scroll so closed menus release listeners immediately.
+    setHidden(document, true);
+    const stopPending = scrollActiveMenuRow(menu, rowA.id);
+    expect(typeof stopPending).toBe("function");
+    stopPending?.();
+    dispatchVisibility(document, false);
+    expect(scrolled).toEqual(["b"]);
+
     // Detached menu does not scroll on visible return.
     setHidden(document, true);
     scrollActiveMenuRow(menu, rowA.id);
