@@ -21,14 +21,21 @@ use crate::{LastGood, Losers, RacePolicy, Won, race_keeping_losers_observed};
 /// is joined by IPv4 after the race's stagger; one with no route fails at once.
 #[must_use]
 pub fn v6_first(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
-    let (mut v6, mut v4): (Vec<_>, Vec<_>) =
-        addresses.iter().copied().partition(SocketAddr::is_ipv6);
-    v6.reverse();
-    v4.reverse();
     let mut out = Vec::with_capacity(addresses.len());
-    while !v6.is_empty() || !v4.is_empty() {
-        out.extend(v6.pop());
-        out.extend(v4.pop());
+    let mut v6 = addresses.iter().copied().filter(SocketAddr::is_ipv6);
+    let mut v4 = addresses.iter().copied().filter(SocketAddr::is_ipv4);
+    loop {
+        let next6 = v6.next();
+        let next4 = v4.next();
+        if next6.is_none() && next4.is_none() {
+            break;
+        }
+        if let Some(addr) = next6 {
+            out.push(addr);
+        }
+        if let Some(addr) = next4 {
+            out.push(addr);
+        }
     }
     out
 }
