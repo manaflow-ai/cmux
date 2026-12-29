@@ -9,12 +9,17 @@ public enum AgentPaneMoveOutcome: Equatable, Sendable {
     case refused(String)
     case notRun
 
-    /// Performs `id` with `invocation` on `registry`, capturing and awaiting any async work its
-    /// handler started, and maps the result to a safe `AgentPaneMoveOutcome`.
+    /// Performs `id` with `invocation` on `registry`, capturing synchronous refusals (while keeping
+    /// user-interactive confirmation dialogs enabled via `reportingRefusal`) and awaiting any async
+    /// work its handler started, mapping the result to a safe `AgentPaneMoveOutcome`.
     @MainActor
     public static func perform(on registry: ActionRegistry, id: ActionID, invocation: ActionInvocation) async -> Self {
         var ran = false
-        let work = registry.capturingWork { ran = registry.perform(id, invocation: invocation) }
+        var work: [ActionWork] = []
+        let refusal = registry.reportingRefusal {
+            work = registry.capturingWork { ran = registry.perform(id, invocation: invocation) }
+        }
+        if let refusal { return .refused(refusal) }
         guard ran else { return .notRun }
         for task in work {
             if let failure = await task.value {

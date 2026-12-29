@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextTestSupport
 import Testing
 @testable import CmuxNextAgentPane
@@ -76,6 +77,52 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         let error = try #require(refused["error"] as? [String: Any])
         let details = try #require(error["details"] as? [String: Any])
         #expect(details["reason"] as? String == "Peer rejected the move.")
+    }
+
+    @Test func synchronousRefusalReturnsRefusedNeverStarted() async throws {
+        let registry = ActionRegistry(catalog: [
+            ActionDescriptor(id: "agent.moveToMachine", title: "Move Chat to Machine", category: .other),
+        ])
+        registry.bindEffect("agent.moveToMachine") { _ in .refused("acpmux is unavailable.") }
+        let outcome = await AgentPaneMoveOutcome.perform(
+            on: registry,
+            id: "agent.moveToMachine",
+            invocation: ActionInvocation(origin: .user),
+        )
+        #expect(outcome == .refused("acpmux is unavailable."))
+
+        // Through AgentPaneModel: synchronous refusal replies ok=false with details.reason (never { ran: true }).
+        let model = AgentPaneModel(host: AgentPaneNoHost())
+        var header = AgentPaneHeaderHooks(
+            run: { _, _ in },
+            tabState: { AgentPaneHeaderState() },
+            moveTargets: { [AgentPaneMoveTarget(id: "peer:cloud-box", label: "cloud-box", status: "Connected", kind: "ssh")] },
+            moveToMachine: { _, _ in true },
+        )
+        header.moveToMachineCompleted = { _, _ in
+            await AgentPaneMoveOutcome.perform(on: registry, id: "agent.moveToMachine", invocation: ActionInvocation(origin: .user))
+        }
+        model.header = header
+        model.transport.gestures.record()
+        let reply = await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
+        #expect(reply["ok"] as? Bool != true)
+        let error = try #require(reply["error"] as? [String: Any])
+        let details = try #require(error["details"] as? [String: Any])
+        #expect(details["reason"] as? String == "acpmux is unavailable.")
+
+        // Async waiting action stays interactive (!isCapturingRefusal) and resolves to .completed.
+        var sawInteractive = false
+        registry.bindEffect("agent.moveToMachine") { _ in
+            sawInteractive = !registry.isCapturingRefusal
+            return .waiting(.externalProcess) { nil }
+        }
+        let completed = await AgentPaneMoveOutcome.perform(
+            on: registry,
+            id: "agent.moveToMachine",
+            invocation: ActionInvocation(origin: .user),
+        )
+        #expect(sawInteractive)
+        #expect(completed == .completed)
     }
 }
 
