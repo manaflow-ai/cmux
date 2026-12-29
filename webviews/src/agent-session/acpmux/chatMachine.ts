@@ -24,10 +24,10 @@ export type ChatPlace = {
 /// The chat's place from the pane's snapshot: its origin and whether it is an owned Cloud machine.
 /// O(1): the peer is the summary's own (direct.ts `attachedDetail` keeps it through an attach).
 export function chatPlace(snapshot: Pick<AcpmuxSnapshot, "origin" | "ownerCloud">): ChatPlace {
-  return {
-    ...(snapshot.origin ? { origin: snapshot.origin } : {}),
-    ...(snapshot.ownerCloud ? { ownerCloud: true } : {}),
-  };
+  const place: ChatPlace = {};
+  if (snapshot.origin) place.origin = snapshot.origin;
+  if (snapshot.ownerCloud) place.ownerCloud = true;
+  return place;
 }
 
 /// Whether the page's own route reaches the person's Cloud machine: a new chat there (Cmd+D beside

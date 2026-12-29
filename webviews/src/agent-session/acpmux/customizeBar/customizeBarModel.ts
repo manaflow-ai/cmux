@@ -78,11 +78,12 @@ export function barState(answer: unknown): CustomizeBarState {
     for (let i = 0; i < status.problems.length; i += 1) {
       const p = record(status.problems[i]);
       if (!p || typeof p.message !== "string") continue;
-      problems.push({
+      const problem: CustomizeProblem = {
         path: typeof p.path === "string" ? p.path : "",
-        ...(typeof p.line === "number" ? { line: p.line } : {}),
         message: p.message,
-      });
+      };
+      if (typeof p.line === "number") problem.line = p.line;
+      problems.push(problem);
     }
   }
   const parts: CustomizePart[] = [];
@@ -91,7 +92,7 @@ export function barState(answer: unknown): CustomizeBarState {
       if ((partMask & (1 << i)) !== 0) parts.push(CUSTOMIZE_PARTS[i]!);
     }
   }
-  return {
+  const preview: Extract<CustomizeBarState, { kind: "preview" }> = {
     kind: "preview",
     wish: typeof last?.text === "string" ? last.text.trim() : "",
     parts,
@@ -99,8 +100,9 @@ export function barState(answer: unknown): CustomizeBarState {
     byHand,
     problems,
     canApply: status.can_apply !== false && problems.length === 0,
-    ...(generation === undefined ? {} : { generation }),
   };
+  if (generation !== undefined) preview.generation = generation;
+  return preview;
 }
 
 /** A profile name the CLI takes (CustomizeChatPage.isProfileName): what a typed name becomes. */

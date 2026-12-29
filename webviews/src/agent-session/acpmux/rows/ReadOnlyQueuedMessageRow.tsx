@@ -21,8 +21,8 @@ export const ReadOnlyQueuedMessageRow = memo(
           images={row.images}
           onOpen={openSenderChat}
           githubRepository={githubRepository}
-          {...(person ? { person } : {})}
-          {...(whole ? { whole: true } : {})}
+          person={person}
+          whole={whole || undefined}
         />
       </div>
     );

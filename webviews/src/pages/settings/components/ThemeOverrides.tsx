@@ -13,6 +13,21 @@ import { locale, t } from "../strings";
 import { intl } from "../../../ui/intl";
 
 const EMPTY_OVERRIDES: ThemeOverride[] = [];
+const EMPTY_SOURCES: string[] = [];
+
+async function runReleaseThemeOverrides(
+  store: ReturnType<typeof useStore>,
+  setBusy: (busy: boolean) => void,
+  setError: (error: string | null) => void,
+): Promise<void> {
+  setBusy(true);
+  try {
+    const reply = await store.releaseThemeOverrides();
+    setError(reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES));
+  } finally {
+    setBusy(false);
+  }
+}
 
 /** "background and foreground" in the page's language. */
 function keyList(overrides: readonly ThemeOverride[]): string {
@@ -57,17 +72,9 @@ export function ThemeOverrides({ disabled }: { disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keysText = useMemo(() => (overrides.length > 0 ? keyList(overrides) : ""), [overrides]);
-  const sourceLines = useMemo(() => (overrides.length > 0 ? sources(overrides) : []), [overrides]);
+  const sourceLines = useMemo(() => (overrides.length > 0 ? sources(overrides) : EMPTY_SOURCES), [overrides]);
   if (overrides.length === 0) return null;
-  const release = async () => {
-    setBusy(true);
-    try {
-      const reply = await store.releaseThemeOverrides();
-      setError(reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const release = () => runReleaseThemeOverrides(store, setBusy, setError);
   return (
     <output className="theme-overrides" data-theme-overrides="">
       <Icon name="warning" />

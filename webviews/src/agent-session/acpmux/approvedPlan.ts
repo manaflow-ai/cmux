@@ -19,13 +19,14 @@ export function approvedPlanOf(raw: unknown): ApprovedPlan | undefined {
   const markdown = typeof value.markdown === "string" ? value.markdown.trim() : "";
   const permissionId = typeof value.permissionId === "string" ? value.permissionId : "";
   if (!markdown || !permissionId) return undefined;
-  return {
+  const plan: ApprovedPlan = {
     markdown,
     edited: value.edited === true,
     permissionId,
-    ...(typeof value.turn === "number" ? { turn: value.turn } : {}),
-    ...(typeof value.at === "number" ? { at: value.at } : {}),
   };
+  if (typeof value.turn === "number") plan.turn = value.turn;
+  if (typeof value.at === "number") plan.at = value.at;
+  return plan;
 }
 
 // The plans the person closed on this device, as `chat:permissionId` (as recapDismissed.ts keeps

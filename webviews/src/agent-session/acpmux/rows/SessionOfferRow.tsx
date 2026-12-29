@@ -9,12 +9,10 @@ const offerActions: OfferActions = {
   // The tickets come from the host, which keeps each for its one pick; they ride back with Start.
   start: async (offerId, choice, tickets) => {
     const [modeTicket, effortTicket] = await Promise.all([tickets.mode, tickets.effort]);
-    return callNative("chat.offer.start", {
-      offerId,
-      ...choice,
-      ...(modeTicket ? { modeTicket } : {}),
-      ...(effortTicket ? { effortTicket } : {}),
-    });
+    const payload: Record<string, unknown> = { offerId, ...choice };
+    if (modeTicket) payload.modeTicket = modeTicket;
+    if (effortTicket) payload.effortTicket = effortTicket;
+    return callNative("chat.offer.start", payload);
   },
   reserve: (intent) => {
     try {

@@ -84,16 +84,17 @@ export function helpRows(
     seen.add(key);
     const skill = command.source === "skill" || command.source === "prompt";
     const tag = tagOf(command, t);
-    (skill ? skills : ran).push({
+    const row: Extract<HelpRow, { kind: "command" }> = {
       kind: "command",
       id: `command:${key}`,
       section: skill ? "skills" : "commands",
       title: `/${name}`,
-      ...(command.hint ? { hint: command.hint } : {}),
       detail: describe(command, t),
-      ...(tag ? { tag } : {}),
       command,
-    });
+    };
+    if (command.hint) row.hint = command.hint;
+    if (tag) row.tag = tag;
+    (skill ? skills : ran).push(row);
   }
   for (const row of skills) ran.push(row);
   for (const key of COMPOSER_KEYS) {

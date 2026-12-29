@@ -83,14 +83,24 @@ export function appendEvents(kept: readonly PerfEvent[], incoming: readonly Perf
 }
 
 export function notesOf(events: readonly PerfEvent[]): PerfNoteEvent[] {
-  return events.filter((event): event is PerfNoteEvent => event.kind === "note").reverse();
+  const out: PerfNoteEvent[] = [];
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (event.kind === "note") out.push(event as PerfNoteEvent);
+  }
+  return out;
 }
 
 export function spansOf(events: readonly PerfEvent[]): PerfSpanEvent[] {
-  return events
-    .filter((event): event is PerfSpanEvent => event.kind === "span")
-    .reverse()
-    .slice(0, SPANS_SHOWN);
+  const out: PerfSpanEvent[] = [];
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (event.kind === "span") {
+      out.push(event as PerfSpanEvent);
+      if (out.length >= SPANS_SHOWN) break;
+    }
+  }
+  return out;
 }
 
 /** The newest meter summary's hot zones. */
@@ -111,17 +121,34 @@ export type Waterfall = { bars: WaterfallBar[]; budgetAt?: number; over: boolean
  * same scale when it falls inside the row.
  */
 export function waterfall(span: Pick<PerfSpanEvent, "ms" | "budgetMs" | "over" | "parts">): Waterfall {
-  const parts = (span.parts ?? []).filter((part) => finite(part.startMs) && finite(part.ms));
-  const scale = Math.max(1, finite(span.ms) ? span.ms : 0, ...parts.map((part) => part.startMs + part.ms));
+  const parts: PerfPartEvent[] = [];
+  let scale = Math.max(1, finite(span.ms) ? span.ms : 0);
+  if (span.parts) {
+    for (let i = 0; i < span.parts.length; i += 1) {
+      const part = span.parts[i]!;
+      if (finite(part.startMs) && finite(part.ms)) {
+        parts.push(part);
+        const end = part.startMs + part.ms;
+        if (end > scale) scale = end;
+      }
+    }
+  }
   const percent = (ms: number) => Math.round((Math.max(0, ms) / scale) * 1000) / 10;
-  const bars = parts.length
-    ? parts.map((part) => ({
+  let bars: WaterfallBar[];
+  if (parts.length > 0) {
+    bars = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      bars.push({
         name: part.name,
         ms: part.ms,
         left: percent(part.startMs),
         width: Math.max(0.5, percent(part.ms)),
-      }))
-    : [{ name: "", ms: span.ms, left: 0, width: percent(span.ms) }];
+      });
+    }
+  } else {
+    bars = [{ name: "", ms: span.ms, left: 0, width: percent(span.ms) }];
+  }
   const budget = finite(span.budgetMs) && span.budgetMs > 0 ? percent(span.budgetMs) : undefined;
   const over = span.over ?? (budget !== undefined && finite(span.budgetMs) && span.ms > span.budgetMs);
   return { bars, budgetAt: budget !== undefined && budget <= 100 ? budget : undefined, over };

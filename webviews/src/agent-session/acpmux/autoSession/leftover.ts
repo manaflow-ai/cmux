@@ -19,7 +19,14 @@ const path = (value: unknown): string | undefined => {
 /// Show's answer: `files` as paths (or `{path}` records) and an optional `patch` text. Anything
 /// else is an answer with nothing to list.
 export function leftoverShown(reply: unknown): LeftoverShown {
-  const answer = (reply && typeof reply === "object" ? reply : {}) as { files?: unknown; patch?: unknown };
-  const files = (Array.isArray(answer.files) ? answer.files : []).flatMap((file) => path(file) ?? []);
-  return { files, ...(typeof answer.patch === "string" && answer.patch ? { patch: answer.patch } : {}) };
+  if (!reply || typeof reply !== "object") return { files: [] };
+  const answer = reply as { files?: unknown; patch?: unknown };
+  const files: string[] = [];
+  if (Array.isArray(answer.files)) {
+    for (let i = 0; i < answer.files.length; i += 1) {
+      const next = path(answer.files[i]);
+      if (next !== undefined) files.push(next);
+    }
+  }
+  return typeof answer.patch === "string" && answer.patch ? { files, patch: answer.patch } : { files };
 }

@@ -27,20 +27,22 @@ export type GrantSources = {
 /// The chat's grants, each with how to take it back: Session Info's Environment rows and the chat
 /// menu's Revoke Granted Access submenu read the same list.
 export function chatAccessGrants(sources: GrantSources, t: Translate = translate): AccessGrant[] {
-  return [
-    ...(sources.trusted
-      ? [{ id: "folder-trust", label: sources.trustLabel ?? t("trust.trustedPrivate"), onRemove: sources.untrust }]
-      : []),
-    ...(sources.chatAllowance
-      ? [
-          {
-            id: "chat-permission",
-            label: t("permission.allowChat"),
-            onRemove: () => (sources.allowanceUnread ? undefined : sources.revokeAllowance()),
-          },
-        ]
-      : []),
-  ];
+  const grants: AccessGrant[] = [];
+  if (sources.trusted) {
+    grants.push({
+      id: "folder-trust",
+      label: sources.trustLabel ?? t("trust.trustedPrivate"),
+      onRemove: sources.untrust,
+    });
+  }
+  if (sources.chatAllowance) {
+    grants.push({
+      id: "chat-permission",
+      label: t("permission.allowChat"),
+      onRemove: () => (sources.allowanceUnread ? undefined : sources.revokeAllowance()),
+    });
+  }
+  return grants;
 }
 
 /// The chat menu's Revoke Granted Access: a submenu naming each grant, whose pick revokes it (the
