@@ -45,9 +45,6 @@ export type ProjectLayout = Readonly<{
   pageCounts: readonly number[];
 }>;
 
-/** 0 pinned, 1 waiting (yellow), 2 unread (blue): the rows that float, in that order. */
-const floatRank = (chat: CapChat) => (chat.pinned ? 0 : chat.state === "waiting" ? 1 : chat.state === "unread" ? 2 : 3);
-
 /** Always shown whatever the cap, and never counted against it. */
 export const isActive = (chat: CapChat) => chat.pinned === true || chat.selected === true || chat.state !== "idle";
 
@@ -58,32 +55,60 @@ export const isActive = (chat: CapChat) => chat.pinned === true || chat.selected
  * of 20, and a last page of one row joins the page before it.
  */
 export function layoutProject(chats: readonly CapChat[]): ProjectLayout {
-  const floated = chats.filter((chat) => floatRank(chat) < 3).sort((a, b) => floatRank(a) - floatRank(b));
-  const quietTotal = chats.filter((chat) => !isActive(chat)).length;
+  const pinned: CapRow[] = [];
+  const waiting: CapRow[] = [];
+  const unread: CapRow[] = [];
+  const rest: CapChat[] = [];
+  let quietTotal = 0;
+  for (let i = 0; i < chats.length; i += 1) {
+    const chat = chats[i]!;
+    if (chat.pinned) {
+      pinned.push({ chat, page: 0 });
+    } else if (chat.state === "waiting") {
+      waiting.push({ chat, page: 0 });
+    } else if (chat.state === "unread") {
+      unread.push({ chat, page: 0 });
+    } else {
+      rest.push(chat);
+      if (chat.selected !== true && chat.state === "idle") quietTotal += 1;
+    }
+  }
   const pageCounts: number[] = [];
-  for (let left = quietTotal - RECENT_CAP; left > 0; left -= PAGE_SIZE) pageCounts.push(Math.min(PAGE_SIZE, left));
+  let hiddenTotal = 0;
+  for (let left = quietTotal - RECENT_CAP; left > 0; left -= PAGE_SIZE) {
+    const count = left < PAGE_SIZE ? left : PAGE_SIZE;
+    pageCounts.push(count);
+    hiddenTotal += count;
+  }
   // One row over a limit shows whole: fold a last page of one into the page before it (or the cap).
   if (pageCounts.length > 0 && pageCounts[pageCounts.length - 1] === 1) {
     pageCounts.pop();
     if (pageCounts.length > 0) pageCounts[pageCounts.length - 1]! += 1;
+    else hiddenTotal -= 1;
   }
-  const pageOf = (quietIndex: number) => {
-    let end = quietTotal - pageCounts.reduce((sum, count) => sum + count, 0);
-    if (quietIndex < end) return 0;
-    for (let page = 0; page < pageCounts.length; page += 1) {
-      end += pageCounts[page]!;
-      if (quietIndex < end) return page + 1;
-    }
-    return pageCounts.length;
-  };
-  const rows: CapRow[] = floated.map((chat) => ({ chat, page: 0 }));
+  const firstPageCap = quietTotal - hiddenTotal;
+  const pages = pageCounts.length;
+  const rows = new Array<CapRow>(chats.length);
+  let out = 0;
+  for (let i = 0; i < pinned.length; i += 1) rows[out++] = pinned[i]!;
+  for (let i = 0; i < waiting.length; i += 1) rows[out++] = waiting[i]!;
+  for (let i = 0; i < unread.length; i += 1) rows[out++] = unread[i]!;
   let quiet = 0;
-  for (const chat of chats) {
-    if (floatRank(chat) < 3) continue;
-    if (isActive(chat)) rows.push({ chat, page: 0 });
-    else rows.push({ chat, page: pageOf(quiet++) });
+  for (let i = 0; i < rest.length; i += 1) {
+    const chat = rest[i]!;
+    if (chat.selected === true || chat.state !== "idle") {
+      rows[out++] = { chat, page: 0 };
+    } else {
+      const q = quiet++;
+      let page = 0;
+      if (q >= firstPageCap) {
+        page = Math.floor((q - firstPageCap) / PAGE_SIZE) + 1;
+        if (page > pages) page = pages;
+      }
+      rows[out++] = { chat, page };
+    }
   }
-  return { rows, pages: pageCounts.length, pageCounts };
+  return { rows, pages, pageCounts };
 }
 
 /**
@@ -96,14 +121,37 @@ export function moreLabel(
 ): { kind: "more"; count: number } | { kind: "less" } | null {
   if (layout.pages === 0) return null;
   if (open >= layout.pages) return { kind: "less" };
-  const hidden = layout.pageCounts.slice(open).reduce((sum, count) => sum + count, 0);
-  return { kind: "more", count: Math.min(PAGE_SIZE, hidden) };
+  const counts = layout.pageCounts;
+  const start = open < 0 ? Math.max(0, counts.length + open) : open;
+  let hidden = 0;
+  for (let i = start; i < counts.length; i += 1) {
+    hidden += counts[i]!;
+    if (hidden >= PAGE_SIZE) return { kind: "more", count: PAGE_SIZE };
+  }
+  return { kind: "more", count: hidden };
 }
 
 /** Needs you: yellow rows first, then blue, across projects in project order; at most 3 shown. */
 export function needsYou(projects: readonly CapProject[]): { shown: CapChat[]; rest: CapChat[]; more: number } {
-  const all = projects.flatMap((project) => project.chats);
-  const ordered = [...all.filter((chat) => chat.state === "waiting"), ...all.filter((chat) => chat.state === "unread")];
-  const rest = ordered.slice(NEEDS_YOU_CAP);
-  return { shown: ordered.slice(0, NEEDS_YOU_CAP), rest, more: rest.length };
+  const waiting: CapChat[] = [];
+  const unread: CapChat[] = [];
+  for (let p = 0; p < projects.length; p += 1) {
+    const chats = projects[p]!.chats;
+    for (let c = 0; c < chats.length; c += 1) {
+      const chat = chats[c]!;
+      if (chat.state === "waiting") waiting.push(chat);
+      else if (chat.state === "unread") unread.push(chat);
+    }
+  }
+  const shown: CapChat[] = [];
+  const rest: CapChat[] = [];
+  for (let i = 0; i < waiting.length; i += 1) {
+    if (shown.length < NEEDS_YOU_CAP) shown.push(waiting[i]!);
+    else rest.push(waiting[i]!);
+  }
+  for (let i = 0; i < unread.length; i += 1) {
+    if (shown.length < NEEDS_YOU_CAP) shown.push(unread[i]!);
+    else rest.push(unread[i]!);
+  }
+  return { shown, rest, more: rest.length };
 }

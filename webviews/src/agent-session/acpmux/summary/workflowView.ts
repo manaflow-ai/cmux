@@ -37,11 +37,12 @@ export function splitAgents(agents: readonly WorkflowAgent[]): {
 } {
   const running: WorkflowAgent[] = [];
   const finished: WorkflowAgent[] = [];
-  for (const agent of agents) {
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     if (agentEnded(agent)) finished.push(agent);
     else running.push(agent);
   }
-  finished.sort((a, b) => endOf(b) - endOf(a) || compareLocale(a.id, b.id));
+  if (finished.length > 1) finished.sort((a, b) => endOf(b) - endOf(a) || compareLocale(a.id, b.id));
   return { running, finished };
 }
 
@@ -56,7 +57,13 @@ export function listNames(names: readonly string[], language?: string): string {
 
 /// The phases with an agent running now, in order: two can run at once.
 export function runningPhases(workflow: WorkflowSummary): WorkflowPhase[] {
-  return workflow.phases.filter((phase) => phaseState(phaseAgents(workflow, phase)) === "running");
+  const out: WorkflowPhase[] = [];
+  const phases = workflow.phases;
+  for (let i = 0; i < phases.length; i += 1) {
+    const phase = phases[i]!;
+    if (phase.agentIds.length > 0 && phaseState(phaseAgents(workflow, phase)) === "running") out.push(phase);
+  }
+  return out;
 }
 
 /// What a phase's row counts: its agents that ended well, of the ones it has.
@@ -75,12 +82,21 @@ export function cardCount(
   const reported = (workflow.counts?.started ?? 0) + (workflow.counts?.queued ?? 0);
   const total = Math.max(counts.total, reported);
   const done = Math.min(total, Math.max(counts.done, workflow.counts?.done ?? 0));
-  const open =
-    workflow.state === "running" &&
-    (workflow.phases.some((phase) => phaseAgents(workflow, phase).length === 0) ||
-      counts.queued > 0 ||
-      counts.running > 0 ||
-      done < total);
+  let open = false;
+  if (workflow.state === "running") {
+    if (counts.queued > 0 || counts.running > 0 || done < total) {
+      open = true;
+    } else {
+      const phases = workflow.phases;
+      for (let i = 0; i < phases.length; i += 1) {
+        const phase = phases[i]!;
+        if (phase.agentIds.length === 0 || phaseAgents(workflow, phase).length === 0) {
+          open = true;
+          break;
+        }
+      }
+    }
+  }
   return open ? { kind: "progress", done, running: counts.running, total } : { kind: "total", done, total };
 }
 
@@ -98,17 +114,73 @@ function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
 }
 
 export function workflowModel(agents: readonly WorkflowAgent[]): string | undefined {
-  const counts = new Map<string, number>();
-  for (const agent of agents) if (agent.model) counts.set(agent.model, (counts.get(agent.model) ?? 0) + 1);
-  return mostFrequent(counts);
+  let first: string | undefined;
+  let firstCount = 0;
+  let counts: Map<string, number> | undefined;
+  for (let i = 0; i < agents.length; i += 1) {
+    const model = agents[i]!.model;
+    if (!model) continue;
+    if (counts !== undefined) {
+      counts.set(model, (counts.get(model) ?? 0) + 1);
+    } else if (first === undefined) {
+      first = model;
+      firstCount = 1;
+    } else if (model === first) {
+      firstCount += 1;
+    } else {
+      counts = new Map<string, number>();
+      counts.set(first, firstCount);
+      counts.set(model, 1);
+    }
+  }
+  return counts !== undefined ? mostFrequent(counts) : first;
 }
 
 /// The workflow's model and effort as its agents mostly run, which each agent row then leaves out.
 export function sharedModel(agents: readonly WorkflowAgent[]): { model?: string; effort?: string } {
-  const model = workflowModel(agents);
-  const efforts = new Map<string, number>();
-  for (const agent of agents) if (agent.effort) efforts.set(agent.effort, (efforts.get(agent.effort) ?? 0) + 1);
-  return { model, effort: mostFrequent(efforts) };
+  let firstModel: string | undefined;
+  let firstModelCount = 0;
+  let models: Map<string, number> | undefined;
+  let firstEffort: string | undefined;
+  let firstEffortCount = 0;
+  let efforts: Map<string, number> | undefined;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    const model = agent.model;
+    if (model) {
+      if (models !== undefined) {
+        models.set(model, (models.get(model) ?? 0) + 1);
+      } else if (firstModel === undefined) {
+        firstModel = model;
+        firstModelCount = 1;
+      } else if (model === firstModel) {
+        firstModelCount += 1;
+      } else {
+        models = new Map<string, number>();
+        models.set(firstModel, firstModelCount);
+        models.set(model, 1);
+      }
+    }
+    const effort = agent.effort;
+    if (effort) {
+      if (efforts !== undefined) {
+        efforts.set(effort, (efforts.get(effort) ?? 0) + 1);
+      } else if (firstEffort === undefined) {
+        firstEffort = effort;
+        firstEffortCount = 1;
+      } else if (effort === firstEffort) {
+        firstEffortCount += 1;
+      } else {
+        efforts = new Map<string, number>();
+        efforts.set(firstEffort, firstEffortCount);
+        efforts.set(effort, 1);
+      }
+    }
+  }
+  return {
+    model: models !== undefined ? mostFrequent(models) : firstModel,
+    effort: efforts !== undefined ? mostFrequent(efforts) : firstEffort,
+  };
 }
 
 /// What an agent's row names besides its name: its model where it is not the workflow's (with its
@@ -154,6 +226,18 @@ const ESC_BS_RE = /\\\\/g;
 const NEWLINE_RE = /\n/g;
 const LIST_PREFIX_RE = /^- /;
 
+function firstToken(line: string): string {
+  for (let i = 0; i < line.length; i += 1) {
+    const code = line.charCodeAt(i);
+    if (code === 32 || (code >= 9 && code <= 13)) return line.slice(0, i);
+    if (code >= 127) {
+      const ws = line.search(WS_SPLIT_RE);
+      return ws < 0 ? line : line.slice(0, ws);
+    }
+  }
+  return line;
+}
+
 /// Whether `text` reads as a shell command (`cd ~/x && …`, `f=~/.claude/…`, `timeout 30 acpmux …`)
 /// rather than words: a program or an assignment first, or shell punctuation.
 export function looksLikeCommand(text: string): boolean {
@@ -166,7 +250,7 @@ export function looksLikeCommand(text: string): boolean {
     let match: RegExpExecArray | null;
     while ((match = SEMI_CMD_RE.exec(line)) !== null) if (PROGRAMS.has(match[1]!)) return true;
   }
-  const first = line.split(WS_SPLIT_RE, 1)[0]!;
+  const first = firstToken(line);
   if (ENV_ASSIGN_RE.test(first)) return true;
   if (PATH_LEAD_RE.test(first)) return true;
   return PROGRAMS.has(first);
@@ -180,7 +264,7 @@ const looksLikeJson = (text: string): boolean => JSON_START_RE.test(text);
 export const firstLine = (text: string | undefined): string | undefined => {
   if (!text) return undefined;
   let line: string | undefined;
-  for (let start = 0, len = text.length; start <= len;) {
+  for (let start = 0, len = text.length; start <= len; ) {
     const nl = text.indexOf("\n", start);
     const part = text.slice(start, nl === -1 ? len : nl).trim();
     if (part) {
@@ -204,10 +288,10 @@ export const firstLine = (text: string | undefined): string | undefined => {
 export function agentLine(agent: WorkflowAgent): string | undefined {
   if (agent.state === "failed") return agent.error ?? firstLine(agent.lastMessage);
   if (agentEnded(agent)) return undefined;
-  for (const text of [agent.lastMessage, agent.doing]) {
-    const line = firstLine(text);
-    if (line && !looksLikeCommand(line) && !looksLikeJson(line)) return line;
-  }
+  const fromLast = firstLine(agent.lastMessage);
+  if (fromLast && !looksLikeCommand(fromLast) && !looksLikeJson(fromLast)) return fromLast;
+  const fromDoing = firstLine(agent.doing);
+  if (fromDoing && !looksLikeCommand(fromDoing) && !looksLikeJson(fromDoing)) return fromDoing;
   return firstLine(agent.prompt);
 }
 
@@ -363,16 +447,44 @@ export function attributeCommands(
 /// active agent that says anything does (`agentLine`); once it ended, the first line of its last
 /// agent's output.
 export function cardLine(workflow: WorkflowSummary): { agent: string; line: string } | undefined {
-  const active = (agent: WorkflowAgent) => agent.lastProgressAt ?? agent.startedAt ?? 0;
-  const live = workflow.agents
-    .filter((agent) => agent.state === "running" || agent.state === "paused")
-    .sort((a, b) => active(b) - active(a));
-  for (const agent of live) {
-    const line = agentLine(agent);
-    if (line) return { agent: agent.name, line };
+  const agents = workflow.agents;
+  let firstLive: WorkflowAgent | undefined;
+  let live: WorkflowAgent[] | undefined;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (agent.state === "running" || agent.state === "paused") {
+      if (live !== undefined) {
+        live.push(agent);
+      } else if (firstLive === undefined) {
+        firstLive = agent;
+      } else {
+        live = [firstLive, agent];
+      }
+    }
+  }
+  if (live !== undefined) {
+    live.sort((a, b) => (b.lastProgressAt ?? b.startedAt ?? 0) - (a.lastProgressAt ?? a.startedAt ?? 0));
+    for (let i = 0; i < live.length; i += 1) {
+      const agent = live[i]!;
+      const line = agentLine(agent);
+      if (line) return { agent: agent.name, line };
+    }
+  } else if (firstLive !== undefined) {
+    const line = agentLine(firstLive);
+    if (line) return { agent: firstLive.name, line };
   }
   if (workflow.state === "running") return undefined;
-  const last = splitAgents(workflow.agents).finished[0];
+  let last: WorkflowAgent | undefined;
+  let lastEnd = -Infinity;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (!agentEnded(agent)) continue;
+    const end = endOf(agent);
+    if (last === undefined || end > lastEnd || (end === lastEnd && compareLocale(agent.id, last.id) < 0)) {
+      last = agent;
+      lastEnd = end;
+    }
+  }
   const line = last && outputLine(last);
   return last && line ? { agent: last.name, line } : undefined;
 }
