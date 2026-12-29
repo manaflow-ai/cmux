@@ -1,4 +1,5 @@
 use super::*;
+use crate::wire::to_latin1;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct PausedWriter {
@@ -126,8 +127,10 @@ fn refresh_retains_its_place_before_later_input() {
         state.pending.push_back(PendingInput::Bytes(later.clone()));
     }
     for expected in [first, message::update_request(false, &Rect::new(0, 0, 640, 480)), later] {
-        let Some(PendingInput::Bytes(actual)) = queue.next() else {
-            panic!("expected queued bytes");
+        let actual = match queue.next() {
+            Some(PendingInput::Bytes(bytes)) => bytes,
+            Some(PendingInput::Inline { len, bytes }) => bytes[..usize::from(len)].to_vec(),
+            _ => panic!("expected queued bytes"),
         };
         assert_eq!(actual, expected);
     }
