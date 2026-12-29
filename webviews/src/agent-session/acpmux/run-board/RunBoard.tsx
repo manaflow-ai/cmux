@@ -205,19 +205,23 @@ export function RunBoard({
     busy: replaying,
   });
 
-  const lastRunId = useRef(snapshot.id);
-  useEffect(() => {
-    if (lastRunId.current === snapshot.id) return;
-    lastRunId.current = snapshot.id;
+  const [prevRunId, setPrevRunId] = useState(snapshot.id);
+  if (prevRunId !== snapshot.id) {
+    setPrevRunId(snapshot.id);
     dispatch({ type: "reset", snapshot, disconnected });
     setApiError(undefined);
     setActionPending(undefined);
     setAttachState("idle");
+    setReplaying(false);
+  }
+  const lastRunId = useRef(snapshot.id);
+  useLayoutEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
     actionSeqRef.current += 1;
     actionPendingRef.current = false;
     replayingRef.current = false;
-    setReplaying(false);
-  }, [snapshot, disconnected]);
+  }, [snapshot.id]);
 
   useEffect(() => {
     // A new client or a different run starts a fresh replay session (its cursor is per run).

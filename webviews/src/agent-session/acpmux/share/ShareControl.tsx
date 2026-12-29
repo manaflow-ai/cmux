@@ -7,7 +7,7 @@
 // chat's shares after each one, so what it shows is what the daemon holds. No timer and no
 // observer: the dialog reads on open and after a step; the toast queue arms its one timeout only
 // while a toast shows (NoticeStack.tsx).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "../../../ui/Dialog";
 import { NoticeStack } from "../../../ui/NoticeStack";
@@ -86,12 +86,23 @@ export function ShareDialogHost({
   const readGeneration = useRef(0);
   const stepGeneration = useRef(0);
   const busyRef = useRef(false);
+  const [prevClientState, setPrevClientState] = useState(client);
+  const [prevOpenState, setPrevOpenState] = useState(open);
+  if (prevClientState !== client) {
+    setPrevClientState(client);
+    setPrevOpenState(open);
+    setBusy(false);
+    setView(initial ?? EMPTY);
+    setLoaded(initial !== undefined);
+    setReadFailed(undefined);
+    setStatus(null);
+    setNotice(null);
+  } else if (prevOpenState !== open) {
+    setPrevOpenState(open);
+    setBusy(false);
+  }
   const prevClient = useRef(client);
-  const latestInitial = useRef(initial);
-  useEffect(() => {
-    latestInitial.current = initial;
-  }, [initial]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     openRef.current = open;
   }, [open]);
   const { stillTrying } = useAutoRetry(open ? readFailed : undefined, () => setReads((count) => count + 1));
@@ -107,22 +118,16 @@ export function ShareDialogHost({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     stepGeneration.current += 1;
     readGeneration.current += 1;
     busyRef.current = false;
-    setBusy(false);
   }, [client, open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevClient.current === client) return;
     prevClient.current = client;
     clientGeneration.current += 1;
-    setView(latestInitial.current ?? EMPTY);
-    setLoaded(latestInitial.current !== undefined);
-    setReadFailed(undefined);
-    setStatus(null);
-    setNotice(null);
   }, [client]);
 
   // The read after a step: one that fails is read again on its own, as the open's is (readFailed).

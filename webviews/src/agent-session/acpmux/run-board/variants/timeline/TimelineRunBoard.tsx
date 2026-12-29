@@ -334,19 +334,23 @@ export function TimelineRunBoard({
   const replayingRef = useRef(false);
   const actionPendingRef = useRef(false);
   const actionSeqRef = useRef(0);
-  const lastRunId = useRef(snapshot.id);
-  useEffect(() => {
-    if (lastRunId.current === snapshot.id) return;
-    lastRunId.current = snapshot.id;
+  const [prevRunId, setPrevRunId] = useState(snapshot.id);
+  if (prevRunId !== snapshot.id) {
+    setPrevRunId(snapshot.id);
     dispatch({ type: "reset", snapshot, disconnected });
     setAttachState("idle");
     setPending(undefined);
     setError(undefined);
+    setReplaying(false);
+  }
+  const lastRunId = useRef(snapshot.id);
+  useLayoutEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
     actionSeqRef.current += 1;
     actionPendingRef.current = false;
     replayingRef.current = false;
-    setReplaying(false);
-  }, [snapshot, disconnected]);
+  }, [snapshot.id]);
 
   useEffect(() => {
     if (!client || (activeClient.current === client && session.current?.runId === snapshot.id)) return;

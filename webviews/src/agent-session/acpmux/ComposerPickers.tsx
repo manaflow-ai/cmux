@@ -1313,9 +1313,9 @@ export function ComposerPickers({
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
-  useEffect(() => {
-    if (!effortAwaited) setHeldPick(undefined);
-  }, [effortAwaited]);
+  if (!effortAwaited && heldPick !== undefined) {
+    setHeldPick(undefined);
+  }
   const reported = effort !== undefined && efforts.length > 1;
   const previousProfile = !reported && effortAwaited ? harnessProfiles.get(chipHarness) : undefined;
   const heldModelId = shown ?? listedModel ?? predictedId;
@@ -2264,9 +2264,9 @@ export function AccessMenu({
     (optimistic.scope !== scope ||
       optimistic.modeId === current ||
       (optimistic.answered === true && current !== optimistic.from));
-  useEffect(() => {
-    if (optimisticSettled) setOptimistic(undefined);
-  }, [optimisticSettled]);
+  if (optimisticSettled) {
+    setOptimistic(undefined);
+  }
   const optimisticMode = optimistic && !optimisticSettled ? optimistic.modeId : undefined;
   // Modes the agent refused this session (e.g. a managed Mac's Claude Code settings disabling bypass):
   // the chip returns to the mode in force and their rows are disabled.
