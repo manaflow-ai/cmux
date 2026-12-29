@@ -303,6 +303,70 @@ print("Build complete! (0.10 sec)")
             self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
             self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 2)
 
+            # 4. Different CMUX_CI_CPU_BUDGET (--jobs N), warm --skip-update (.build/workspace-state.json),
+            #    and CMUX_CI_DISPLAY_ROUTED=1 MUST STILL hit the exact same headless --build-all prismd key!
+            (repo / "Prototypes" / "UiLayerHost" / ".build" / "workspace-state.json").write_text("{}", encoding="utf-8")
+            r4 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env={**env, "CMUX_CI_CPU_BUDGET": "10", "CMUX_CI_DISPLAY_ROUTED": "1"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+            self.assertIn("prismd L1 AC hit", r4.stderr)
+            self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 2)
+
+            # 5. Changing a compile-semantic flag (CMUX_SWIFT_TEST_DEBUG_INFO=dwarf) misses cleanly.
+            r5 = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env={**env, "CMUX_SWIFT_TEST_DEBUG_INFO": "dwarf"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r5.returncode, 0, r5.stdout + r5.stderr)
+            self.assertNotIn("prismd L1 AC hit", r5.stderr)
+            self.assertEqual(len(build_log.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_ui_shell_shoot_does_not_double_seed_when_binary_module_guard_runs(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="uish-seed-") as td:
+            root = Path(td)
+            repo = root / "repo"
+            self._init_swift_repo(repo)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            seed_log = root / "seed.log"
+            out_bin = repo / "Prototypes" / "UiLayerHost" / ".build" / "debug"
+            out_bin.mkdir(parents=True)
+            fake_swift = bin_dir / "swift"
+            fake_swift.write_text(
+                f"#!/usr/bin/env python3\nimport pathlib, sys\n"
+                f"if '--show-bin-path' in sys.argv: print({str(out_bin)!r}); sys.exit(0)\n"
+                f"p = pathlib.Path({str(out_bin)!r}) / 'cmux-ui-layer'\n"
+                f"p.write_text('#!/bin/sh\\nexit 0\\n'); p.chmod(0o755)\n"
+                f"print('Build complete! (0.10 sec)')\n",
+                encoding="utf-8",
+            )
+            fake_swift.chmod(0o755)
+            (repo / "scripts" / "ci" / "swiftpm-binary-module-guard.sh").write_text(
+                f'swiftpm_binary_module_guard() {{ echo "guard" >> "{seed_log}"; swiftpm_seed_binary_artifacts "$@"; }}\n'
+                f'swiftpm_seed_binary_artifacts() {{ echo "seed" >> "{seed_log}"; }}\n',
+                encoding="utf-8",
+            )
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(root),
+                "PRISM_DAEMON_SOCKET": "",
+                "CMUX_UI_SHELL_SKIP_GUARD": "0",
+            }
+            r = subprocess.run(
+                ["bash", str(repo / "scripts" / "ci" / "ui-shell-shoot.sh"), "--build-all"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(seed_log.read_text(encoding="utf-8").splitlines(), ["guard", "seed"])
+
 
 if __name__ == "__main__":
     unittest.main()

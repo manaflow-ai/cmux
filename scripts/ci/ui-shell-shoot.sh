@@ -264,18 +264,34 @@ resolve_bin_dir() {
 ui_prism_state=""
 ui_prism_filter=""
 if [ "$mode" = build ] && [ "$gallery" = 0 ] && [ -f "$script_dir/reuse_package_results.py" ]; then
-  # Pure `--build-all` (no `--gallery`, no shot artifacts) is a compile-verdict gate on
+  # Pure `--build-all` (no `--gallery`, no shot artifacts) is a headless compile-verdict gate on
   # Prototypes/UiLayerHost. Probe local prismd L1 AC before binary artifact prefetch and swift build.
-  ui_prism_filter="$(python3 - "${products[*]}" "${swift_build_args[*]-}" <<'PY' 2>/dev/null || true
+  # Strip slot-dependent scheduling/cache flags (`--jobs N`, `--skip-update`) from the key so warm
+  # and cold slots with different CPU budgets share the same compile-verdict cache entry.
+  ui_prism_filter="$(python3 -I - "${products[*]}" ${swift_build_args[@]+"${swift_build_args[@]}"} <<'PY' 2>/dev/null || true
 import hashlib, sys
-sig = hashlib.sha256((sys.argv[1] + "\0" + sys.argv[2]).encode("utf-8")).hexdigest()[:16]
+prods = sys.argv[1]
+raw_args = sys.argv[2:]
+semantic = []
+i = 0
+while i < len(raw_args):
+    tok = raw_args[i]
+    if tok == "--jobs":
+        i += 2
+        continue
+    if tok.startswith("--jobs=") or tok == "--skip-update":
+        i += 1
+        continue
+    semantic.append(tok)
+    i += 1
+sig = hashlib.sha256((prods + "\0" + " ".join(semantic)).encode("utf-8")).hexdigest()[:16]
 print(f"ui-shell-build-all:{sig}")
 PY
 )"
   if [ -n "$ui_prism_filter" ]; then
     ui_prism_state="$(mktemp -t ui-shell-prism-state.XXXXXX)"
     ui_prism_hits="$(mktemp -t ui-shell-prism-hits.XXXXXX)"
-    python3 -I "$script_dir/reuse_package_results.py" \
+    CMUX_CI_DISPLAY_ROUTED=0 python3 -I "$script_dir/reuse_package_results.py" \
       --repo "$repo" --package Prototypes/UiLayerHost \
       --state "$ui_prism_state" --hits-out "$ui_prism_hits" \
       --filter "$ui_prism_filter" \
@@ -294,14 +310,16 @@ PY
   fi
 fi
 
+seeded_by_guard=0
 if [ "$warm_guard_ready" -eq 1 ] && declare -F swiftpm_binary_module_guard >/dev/null 2>&1; then
   swiftpm_binary_module_guard "$package" "$package/.build" || exit $?
+  seeded_by_guard=1
 fi
 t=$(now)
 if declare -F github_git_auth_env >/dev/null 2>&1; then
   github_git_auth_env
 fi
-if declare -F swiftpm_seed_binary_artifacts >/dev/null 2>&1; then
+if [ "$seeded_by_guard" -eq 0 ] && declare -F swiftpm_seed_binary_artifacts >/dev/null 2>&1; then
   swiftpm_seed_binary_artifacts "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} >&2
 fi
 bin_dir=""
@@ -330,7 +348,7 @@ link_package_frameworks "$bin_dir"
 
 if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
   if [ -n "$ui_prism_state" ] && [ -s "$ui_prism_state" ] && [ -n "$ui_prism_filter" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
-    python3 -I "$script_dir/reuse_package_results.py" \
+    CMUX_CI_DISPLAY_ROUTED=0 python3 -I "$script_dir/reuse_package_results.py" \
       --repo "$repo" --state "$ui_prism_state" --suite-record "$ui_prism_filter" >/dev/null 2>&1 || true
   fi
   [ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"
