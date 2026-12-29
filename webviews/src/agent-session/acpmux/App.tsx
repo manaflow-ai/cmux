@@ -6956,6 +6956,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // reports a place they sit in Remote Control's row.
   const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient, {
     onBridge: isCloudV2Chat(snapshot.summary),
+    remote:
+      !isCloudV2Chat(snapshot.summary) &&
+      chatMachineOf(snapshot.summary, undefined, snapshot.peerKinds, chatPlace(snapshot)).kind !== "local",
     moved: snapshot.summary?.cloudV2?.moved,
   });
   // Sources remove a folder only for a live local chat; the daemon persists the list and restarts the
