@@ -105,7 +105,7 @@ describe("Wave 63 hidden-tab guards", () => {
     dom.window.close();
   });
 
-  test("fitTooltipWidth skips layout reads and style writes while page is hidden", () => {
+  test("fitTooltipWidth defers layout reads until visible and cancels if closed while hidden", async () => {
     const tip = dom.window.document.createElement("div");
     tip.textContent = "Short tooltip text";
     dom.window.document.body.appendChild(tip);
@@ -132,9 +132,20 @@ describe("Wave 63 hidden-tab guards", () => {
     expect(gBcrCalls).toBe(0);
     expect(tip.style.width).toBe("180px");
 
+    // Returning to visible automatically runs the deferred fit so updated text is re-measured.
     setPageHidden(false);
-    fitTooltipWidth(tip, 320);
+    await flushMutations();
     expect(gBcrCalls).toBeGreaterThan(0);
+
+    // If the popup closes (disconnects) before visibility returns, the deferred fit does nothing.
+    const readsAfterVisible = gBcrCalls;
+    setPageHidden(true);
+    await flushMutations();
+    fitTooltipWidth(tip, 320);
+    tip.remove();
+    setPageHidden(false);
+    await flushMutations();
+    expect(gBcrCalls).toBe(readsAfterVisible);
   });
 
   test("LooksGalleryView defers preview intersection observer and reveal scrollIntoView until page is visible", async () => {
