@@ -14,11 +14,13 @@ describe("Wave 161 120Hz perf regressions", () => {
     test("validates rect coordinates without array allocation and toggles host flag cleanly", () => {
       let ran: { id: string; rect?: unknown } | undefined;
       setNativeSessionInfoActions({
+        runs: new Map(),
+        add: () => "",
         run: (id, rect) => {
           ran = { id, rect };
           return true;
         },
-      });
+      } as unknown as Parameters<typeof setNativeSessionInfoActions>[0]);
       runNativeSessionInfoAction({ id: "open-diff", rect: { left: 10, top: 20, right: 50, bottom: 60 } });
       expect(ran).toEqual({ id: "open-diff", rect: { left: 10, top: 20, right: 50, bottom: 60 } });
 
@@ -54,11 +56,11 @@ describe("Wave 161 120Hz perf regressions", () => {
       const rows: ScreenRow[] = [
         { type: "search", text: "  hello  " },
         { type: "search", text: "   " },
-        { type: "ask", text: "keep", ask: { harness: "claude", agent: "Claude" } },
+        { type: "ask", text: "keep", harness: "claude", agent: "Claude" },
       ];
       expect(searchWords(rows, (s) => s)).toEqual([
         { type: "search", text: "hello" },
-        { type: "ask", text: "keep", ask: { harness: "claude", agent: "Claude" } },
+        { type: "ask", text: "keep", harness: "claude", agent: "Claude" },
       ]);
       expect(shortHost("FILE:///Users/dev/notes.md")).toBe("/Users/dev/notes.md");
       expect(shortHost("https://www.example.com/docs/")).toBe("example.com");
