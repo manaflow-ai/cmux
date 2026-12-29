@@ -100,16 +100,20 @@ type CachedThreadHay = {
   preview: string;
   senderLabel: string;
   from: readonly string[];
-  fromLen: number;
-  fromFirst: string | undefined;
+  fromSnapshot: readonly string[];
   hay: string;
 };
 
 const threadHayCache = new WeakMap<HeldThread, CachedThreadHay>();
 
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function threadHaystack(thread: HeldThread): string {
   const senderLabel = thread.sender?.label ?? "";
-  const fromFirst = thread.from.length > 0 ? thread.from[0] : undefined;
   const cached = threadHayCache.get(thread);
   if (
     cached &&
@@ -117,8 +121,7 @@ function threadHaystack(thread: HeldThread): string {
     cached.preview === thread.preview &&
     cached.senderLabel === senderLabel &&
     cached.from === thread.from &&
-    cached.fromLen === thread.from.length &&
-    cached.fromFirst === fromFirst
+    sameStrings(cached.fromSnapshot, thread.from)
   ) {
     return cached.hay;
   }
@@ -131,8 +134,7 @@ function threadHaystack(thread: HeldThread): string {
     preview: thread.preview,
     senderLabel,
     from: thread.from,
-    fromLen: thread.from.length,
-    fromFirst,
+    fromSnapshot: thread.from.slice(),
     hay,
   });
   return hay;

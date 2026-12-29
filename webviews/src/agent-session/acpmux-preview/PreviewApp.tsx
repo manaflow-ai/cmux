@@ -162,10 +162,15 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
     const tick = (now: number) => {
       frameId = undefined;
       if (stopped || isPageHidden(doc)) return;
-      samples[sampleIndex] = now - previousFrame.current;
-      sampleIndex = (sampleIndex + 1) % FPS_WINDOW;
-      if (sampleCount < FPS_WINDOW) sampleCount += 1;
-      previousFrame.current = now;
+      if (Number.isFinite(now)) {
+        const delta = now - previousFrame.current;
+        previousFrame.current = now;
+        if (delta > 0 && Number.isFinite(delta)) {
+          samples[sampleIndex] = delta;
+          sampleIndex = (sampleIndex + 1) % FPS_WINDOW;
+          if (sampleCount < FPS_WINDOW) sampleCount += 1;
+        }
+      }
       if (frame++ % 30 === 0 && sampleCount > 0) {
         let sum = 0;
         for (let i = 0; i < sampleCount; i += 1) sum += samples[i]!;
