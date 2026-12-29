@@ -25,7 +25,8 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     private var machine: SidebarMachine?
     private var selectedIndex = 0
     private var showsKeyboardSelection = false
-    private var pointerHoveredTabID: TabID?
+    private var hoveredRowIndex: Int?
+    private var isReconfiguringRows = false
     private var hoveredTabID: TabID?
     var onSelect: ((TabID) -> Void)?
     /// The tab row currently hovered by pointer or highlighted by keyboard (nil when none).
@@ -60,11 +61,12 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
         let changed = workspaceChanged || self.tabs.map(\.id) != ordered.map(\.id)
         let selected = self.tabs.indices.contains(selectedIndex) ? self.tabs[selectedIndex].id : nil
         if changed { showsKeyboardSelection = false }
+        let retainedHoverIndex = workspaceChanged ? nil : hoveredRowIndex
         if workspaceChanged {
-            pointerHoveredTabID = nil
+            hoveredRowIndex = nil
+            isReconfiguringRows = true
             for row in rowViews { row.isHovered = false }
-        } else if let hovered = pointerHoveredTabID, !ordered.contains(where: { $0.id == hovered }) {
-            pointerHoveredTabID = nil
+            isReconfiguringRows = false
         }
         workspace = title
         self.tabs = ordered
@@ -72,22 +74,32 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
         self.machine = machine
         isHidden = tabs.isEmpty
         selectedIndex = selected.flatMap { id in ordered.firstIndex { $0.id == id } } ?? 0
+        isReconfiguringRows = true
         updateRows()
+        if let index = retainedHoverIndex, index < tabs.count, index < rowViews.count {
+            rowViews[index].isHovered = true
+            hoveredRowIndex = index
+        } else {
+            hoveredRowIndex = nil
+        }
+        isReconfiguringRows = false
         syncHoverTab()
         if changed { scrollView.contentView.scroll(to: .zero) }
     }
 
     /// Clears hover/keyboard prewarm state when the card hides or deactivates.
     func clearHoverPrewarm() {
-        pointerHoveredTabID = nil
+        hoveredRowIndex = nil
         showsKeyboardSelection = false
+        isReconfiguringRows = true
         for row in rowViews { row.isHovered = false }
+        isReconfiguringRows = false
         syncHoverTab()
     }
 
     private func syncHoverTab() {
-        let next: TabID? = if let pointer = pointerHoveredTabID, tabs.contains(where: { $0.id == pointer }) {
-            pointer
+        let next: TabID? = if let index = hoveredRowIndex, tabs.indices.contains(index) {
+            tabs[index].id
         } else if showsKeyboardSelection, tabs.indices.contains(selectedIndex) {
             tabs[selectedIndex].id
         } else {
@@ -182,11 +194,11 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
                 self.onSelect?(self.tabs[index].id)
             }
             row.onHoverChange = { [weak self, weak row] hovering in
-                guard let self, let row, let index = self.rowViews.firstIndex(where: { $0 === row }),
+                guard let self, !self.isReconfiguringRows, let row,
+                      let index = self.rowViews.firstIndex(where: { $0 === row }),
                       index < self.tabs.count else { return }
-                let id = self.tabs[index].id
-                if hovering { self.pointerHoveredTabID = id }
-                else if self.pointerHoveredTabID == id { self.pointerHoveredTabID = nil }
+                if hovering { self.hoveredRowIndex = index }
+                else if self.hoveredRowIndex == index { self.hoveredRowIndex = nil }
                 self.syncHoverTab()
             }
             wireClose(row)
@@ -303,7 +315,7 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     }
 
     private func moveSelection(by delta: Int) {
-        pointerHoveredTabID = nil
+        hoveredRowIndex = nil
         showsKeyboardSelection = true
         selectedIndex = (selectedIndex + delta + tabs.count) % tabs.count
         updateSelection()

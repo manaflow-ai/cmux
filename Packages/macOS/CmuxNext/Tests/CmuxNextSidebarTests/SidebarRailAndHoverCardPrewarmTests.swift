@@ -156,4 +156,96 @@ import Testing
         #expect(hoveredWorkspaces.last == .some(nil))
         #expect(hoveredTabs.last == .some(nil))
     }
+
+    @Test func railRelayoutReHitTestsStationaryPointerWhenWorkspaceAboveRemoved() {
+        _ = NSApplication.shared
+        let tA1 = makeTab(tabA1, title: "Chat A1")
+        let tB1 = makeTab(tabB1, title: "Chat B1")
+        let wA = makeWorkspace(wsA, title: "Alpha", tabs: [tA1], focused: tabA1)
+        let wB = makeWorkspace(wsB, title: "Beta", tabs: [tB1], focused: tabB1)
+        let model = SidebarModel(
+            sections: [SidebarSection(kind: .machine(localMachine), nodes: [.workspace(wA), .workspace(wB)])],
+            activeWorkspaceID: wsA,
+        )
+        model.style = .rail
+        model.isRailOpen = false
+
+        let container = SidebarContainerView(model: model)
+        let window = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 240, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = container
+        container.frame = NSRect(x: 0, y: 0, width: 24, height: 600)
+        window.orderFrontRegardless()
+        container.layoutSubtreeIfNeeded()
+        container.railView.layoutSubtreeIfNeeded()
+
+        var hoveredWorkspaces: [WorkspaceID?] = []
+        container.sidebarView.onHoverWorkspace = { hoveredWorkspaces.append($0) }
+
+        #expect(container.railView.railLayout.ticks.count == 2)
+        let firstTick = container.railView.railLayout.ticks[0]
+        let firstPoint = CGPoint(x: container.railView.bounds.midX, y: firstTick.rowY + container.railView.railLayout.pitch / 2)
+
+        // Hover Alpha at row 0.
+        container.railView.updateHoveredWorkspace(at: firstPoint)
+        #expect(hoveredWorkspaces == [wsA])
+
+        // Reorder [Alpha, Beta] -> [Beta, Alpha] without moving the pointer: relayout re-hit-tests row 0 -> Beta.
+        model.sections = [SidebarSection(kind: .machine(localMachine), nodes: [.workspace(wB), .workspace(wA)])]
+        container.railView.layoutSubtreeIfNeeded()
+        #expect(hoveredWorkspaces == [wsA, wsB])
+    }
+
+    @Test func hoverCardTabReorderReconcilesPrewarmToNewTabAtHoveredRow() throws {
+        _ = NSApplication.shared
+        let tA1 = makeTab(tabA1, title: "Chat A1")
+        let tA2 = makeTab(tabA2, title: "Chat A2")
+        let tB1 = makeTab(tabB1, title: "Chat B1")
+        let wA = makeWorkspace(wsA, title: "Alpha", tabs: [tA1, tA2, tB1], focused: tabA1)
+        let model = SidebarModel(
+            sections: [SidebarSection(kind: .machine(localMachine), nodes: [.workspace(wA)])],
+            activeWorkspaceID: nil,
+        )
+        let list = SidebarListView(model: model)
+        let window = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 240, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = list
+        list.frame = NSRect(x: 0, y: 0, width: 240, height: 600)
+        window.orderFrontRegardless()
+        list.reload(animated: false)
+        list.layoutSubtreeIfNeeded()
+
+        var hoveredTabs: [TabID?] = []
+        list.onHoverTab = { hoveredTabs.append($0) }
+
+        let targetID = WorkspaceHoverCardController.targetID(wsA)
+        let hoverView = try #require(list.hoverCard.hoverCardBody(for: targetID)?.view as? WorkspaceHoverCardView)
+        #expect(hoverView.tabList.rowViews.count >= 3)
+
+        // Hover row 1 (tabA2).
+        hoverView.tabList.rowViews[1].isHovered = true
+        #expect(hoveredTabs == [tabA2])
+
+        // Reorder [tabA1, tabA2, tabB1] -> [tabA2, tabA1, tabB1] while pointer stays on row 1:
+        // row 1 now holds tabA1, so prewarm must update to tabA1 and remain hovered.
+        hoverView.tabList.configure(title: "Alpha", tabs: [tA2, tA1, tB1], machine: localMachine)
+        #expect(hoveredTabs == [tabA2, tabA1])
+        #expect(hoverView.tabList.rowViews[1].isHovered)
+
+        // Leaving row 1 afterwards clears prewarm cleanly.
+        hoverView.tabList.rowViews[1].isHovered = false
+        #expect(hoveredTabs == [tabA2, tabA1, nil])
+    }
 }

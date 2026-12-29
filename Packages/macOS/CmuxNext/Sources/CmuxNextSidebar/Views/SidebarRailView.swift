@@ -16,6 +16,11 @@ public final class SidebarRailView: NSView {
     /// The workspace whose rail mark is under the pointer (nil when leaving, hidden, or over a gap/group).
     var onHoverWorkspace: ((WorkspaceID?) -> Void)?
     private var hoveredWorkspace: WorkspaceID?
+    private var lastPointerLocation: NSPoint?
+
+    override public var isHidden: Bool {
+        didSet { if isHidden { clearHoveredWorkspace() } }
+    }
     private(set) weak var model: SidebarModel?
     private var observation: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
@@ -105,7 +110,9 @@ public final class SidebarRailView: NSView {
         let next = SidebarRailLayout(groups: marks, top: topInset, available: max(0, bounds.height - topInset - Metrics.space4))
         guard next != railLayout else { return }
         railLayout = next
-        if let hovered = hoveredWorkspace, !railLayout.ticks.contains(where: { $0.mark.target == .workspace(hovered) }) {
+        if let point = lastPointerLocation {
+            updateHoveredWorkspace(at: point)
+        } else if hoveredWorkspace != nil {
             clearHoveredWorkspace()
         }
         needsDisplay = true
@@ -163,6 +170,7 @@ public final class SidebarRailView: NSView {
     }
 
     func updateHoveredWorkspace(at point: CGPoint?) {
+        lastPointerLocation = point
         let next: WorkspaceID? = point.flatMap { p in
             guard let tick = tick(at: p), case let .workspace(id) = tick.mark.target else { return nil }
             return id
@@ -170,7 +178,10 @@ public final class SidebarRailView: NSView {
         setHoveredWorkspace(next)
     }
 
-    func clearHoveredWorkspace() { setHoveredWorkspace(nil) }
+    func clearHoveredWorkspace() {
+        lastPointerLocation = nil
+        setHoveredWorkspace(nil)
+    }
 
     private func setHoveredWorkspace(_ next: WorkspaceID?) {
         guard next != hoveredWorkspace else { return }
