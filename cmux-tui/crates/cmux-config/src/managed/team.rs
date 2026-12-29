@@ -126,7 +126,7 @@ impl TeamPolicyLayer {
             defaults,
             enforced,
             team_id: text("team"),
-            version: version.map_or(0, |x| x as i64),
+            version: version.map_or(0, crate::value::f64_to_i64_saturating),
             features,
         };
         Some(layer.limited_to_catalog(schema))

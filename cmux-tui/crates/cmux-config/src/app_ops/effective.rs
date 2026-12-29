@@ -435,8 +435,10 @@ fn fold(path: &str) -> String {
 }
 
 fn joined(resolved: &[String], part: Option<&String>) -> String {
-    let total_len: usize =
-        resolved.iter().map(|s| s.len() + 1).sum::<usize>() + part.map_or(0, |p| p.len() + 1);
+    let total_len: usize = resolved
+        .iter()
+        .fold(0usize, |acc, s| acc.saturating_add(s.len()).saturating_add(1))
+        .saturating_add(part.map_or(0, |p| p.len().saturating_add(1)));
     let mut out = String::with_capacity(total_len.max(1));
     if resolved.is_empty() && part.is_none() {
         out.push('/');

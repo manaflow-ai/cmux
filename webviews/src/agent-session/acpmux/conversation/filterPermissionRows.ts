@@ -34,29 +34,20 @@ export function filterPermissionRows(
   }
 
   let groupedIds: Set<string> | undefined;
-  const groupList = groups.groups ?? [];
-  if (groupList.length > 0) {
+  const groupList = groups.groups;
+  if (groupList && groupList.length > 0) {
     for (let g = 0; g < groupList.length; g += 1) {
       const items = groupList[g]!.items;
       for (let j = 0; j < items.length; j += 1) {
-        (groupedIds ??= new Set()).add(items[j]!.permissionId);
+        if (!groupedIds) groupedIds = new Set();
+        groupedIds.add(items[j]!.permissionId);
       }
     }
   }
 
-  const keep = (row: AcpmuxRow): boolean => {
-    if (row.kind !== "permission") return true;
-    const perm = row.permission;
-    if (!perm) return true;
-    if (perm.groupId) return false;
-    if (groupedIds && perm.permissionId && groupedIds.has(perm.permissionId)) return false;
-    if (individualPermissionId && perm.permissionId === individualPermissionId) return false;
-    return true;
-  };
-
   let firstDrop = -1;
   for (let i = 0; i < rows.length; i += 1) {
-    if (!keep(rows[i]!)) {
+    if (!keepPermissionRow(rows[i]!, groupedIds, individualPermissionId)) {
       firstDrop = i;
       break;
     }
@@ -65,7 +56,21 @@ export function filterPermissionRows(
   const out = rows.slice(0, firstDrop);
   for (let i = firstDrop + 1; i < rows.length; i += 1) {
     const row = rows[i]!;
-    if (keep(row)) out.push(row);
+    if (keepPermissionRow(row, groupedIds, individualPermissionId)) out.push(row);
   }
   return out;
+}
+
+function keepPermissionRow(
+  row: AcpmuxRow,
+  groupedIds: Set<string> | undefined,
+  individualPermissionId: string | undefined,
+): boolean {
+  if (row.kind !== "permission") return true;
+  const perm = row.permission;
+  if (!perm) return true;
+  if (perm.groupId) return false;
+  if (groupedIds && perm.permissionId && groupedIds.has(perm.permissionId)) return false;
+  if (individualPermissionId && perm.permissionId === individualPermissionId) return false;
+  return true;
 }

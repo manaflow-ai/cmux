@@ -231,36 +231,38 @@ fn fnmatch(pattern: &[char], text: &[char]) -> bool {
     reason = "positions come from the value's own length or search, so they are in range"
 )]
 fn class(pattern: &[char], c: char) -> Option<(bool, &[char])> {
-    let mut i = 0;
+    let mut i = 0usize;
     let negate = matches!(pattern.first(), Some('!' | '^'));
     if negate {
-        i += 1;
+        i = i.saturating_add(1);
     }
     let mut hit = false;
     let mut first = true;
     loop {
         let &item = pattern.get(i)?;
         if item == ']' && !first {
-            return Some((hit != negate, &pattern[i + 1..]));
+            return Some((hit != negate, pattern.get(i.saturating_add(1)..)?));
         }
         first = false;
         let low = if item == '\\' {
-            i += 1;
+            i = i.saturating_add(1);
             *pattern.get(i)?
         } else {
             item
         };
-        if pattern.get(i + 1) == Some(&'-') && pattern.get(i + 2).is_some_and(|c| *c != ']') {
-            let high = pattern[i + 2];
+        if pattern.get(i.saturating_add(1)) == Some(&'-')
+            && let Some(&high) = pattern.get(i.saturating_add(2))
+            && high != ']'
+        {
             if low <= c && c <= high {
                 hit = true;
             }
-            i += 3;
+            i = i.saturating_add(3);
         } else {
             if low == c {
                 hit = true;
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
     }
 }

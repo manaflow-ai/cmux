@@ -851,6 +851,17 @@ export function BrokenImageChip({ remove }: { remove: React.ReactNode }) {
   );
 }
 
+function decodeBase64PdfUrl(data: string): string | undefined {
+  try {
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  } catch {
+    return undefined;
+  }
+}
+
 function PdfAttachmentChip({
   attachment,
   remove,
@@ -871,15 +882,10 @@ function PdfAttachmentChip({
       setPdfUrl(undefined);
       return;
     }
-    try {
-      const bytes = Uint8Array.from(atob(attachment.data), (char) => char.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      setPdfUrl(url);
-      return () => URL.revokeObjectURL(url);
-    } catch {
-      setPdfUrl(undefined);
-      return;
-    }
+    const url = decodeBase64PdfUrl(attachment.data);
+    setPdfUrl(url);
+    if (!url) return;
+    return () => URL.revokeObjectURL(url);
   }, [attachment.data, pdfOpen]);
   const pageLabel = attachment.pageCount === undefined ? "PDF" : `${attachment.pageCount}p`;
   const deliveryLabel = codex ? `${pageLabel} · ${t(ATTACHMENT_LABELS.sentAsFileForCodex)}` : pageLabel;
