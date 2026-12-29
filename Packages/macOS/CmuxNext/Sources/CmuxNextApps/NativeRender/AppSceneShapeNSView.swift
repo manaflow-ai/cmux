@@ -18,7 +18,7 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     /// The `gradient`, shown through ``gradientMask`` (the outline's alpha).
     private var gradient: CAGradientLayer?
     private var gradientMask: CAShapeLayer?
-    private struct OutlineKey: Equatable {
+    struct OutlineKey: Equatable {
         let isCircle: Bool
         let path: CGRect
         let radius: CGFloat
@@ -30,9 +30,8 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
     /// The gradient `fill` (``AppSceneGradient``), masked to the outline; made the first time a node asks for one.
     private var fillGradient: CAGradientLayer?
     private let fillGradientMask = CAShapeLayer()
-    private var cachedOutline: (key: OutlineKey, outline: CGPath, shadow: CGPath?)?
+    private(set) var cachedOutline: (key: OutlineKey, outline: CGPath, shadow: CGPath?)?
     private var cachedLinePath: (size: CGSize, path: CGPath)?
-    private(set) var outlineBuildCount = 0
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -99,7 +98,6 @@ final class AppSceneShapeNSView: AppSceneNodeNSView {
         if let cached = cachedOutline, cached.key == key {
             (outline, shadow) = (cached.outline, cached.shadow)
         } else {
-            outlineBuildCount += 1
             outline = key.isCircle
                 ? Self.circle(center: CGPoint(x: path.midX, y: path.midY), radius: max(radius, 0), yDown: key.yDown)
                 : CGPath(roundedRect: path, cornerWidth: min(radius, path.width / 2), cornerHeight: min(radius, path.height / 2), transform: nil)
