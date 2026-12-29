@@ -806,6 +806,77 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             self.assertEqual([c["direction"] for c in receipt["cells"]], ["forward", "forward", "reverse"])
             self.assertEqual([c["remote_build"] for c in receipt["cells"]], ["b0", "b1", "b2"])
 
+    def test_pr_media_privacy_and_workflow_start_lint_parallel(self) -> None:
+        privacy = _load_file("pr_media_privacy_w144", CI / "pr_media_privacy.py")
+        lint = _load_file("workflow_start_lint_w144", CI / "workflow_start_lint.py")
+
+        # 1. pr_media_privacy.check_files scans multiple media files concurrently and preserves order.
+        check_barrier = threading.Barrier(2, timeout=5.0)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img1 = root / "a.png"
+            img2 = root / "b.png"
+            bin1 = root / "c.bin"
+            img1.write_bytes(b"png")
+            img2.write_bytes(b"png")
+            bin1.write_bytes(b"bin")
+
+            def parallel_ocr(local: Path) -> list[str]:
+                check_barrier.wait()
+                return ["cmux@cmux67-Mac-mini ~ %"] if local.name == "b.png" else ["clean"]
+
+            rep = privacy.check_files(
+                [("10/a.png", img1), ("10/c.bin", bin1), ("10/b.png", img2)],
+                list(privacy.GENERIC_PATTERNS),
+                parallel_ocr,
+            )
+            self.assertTrue(rep["refused"])
+            self.assertEqual([f["path"] for f in rep["files"]], ["10/b.png"])
+            self.assertEqual(rep["skipped"], ["10/c.bin"])
+
+        # 2. pr_media_privacy.scan runs ocr_lines concurrently across changed files.
+        scan_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_ocr_lines(_ocr, _repo, _commit, path: str) -> list[str]:
+            scan_barrier.wait()
+            return ["• /Users/cmux"] if path.endswith("bad.png") else ["ok"]
+
+        with mock.patch.object(privacy, "changed_files", return_value=["10/ok.png", "10/bad.png"]), \
+                mock.patch.object(privacy, "ocr_lines", side_effect=fake_ocr_lines), \
+                mock.patch.object(privacy, "git", return_value="100644 blob " + "a" * 40 + "\t10/bad.png\0"):
+            srep = privacy.scan(
+                Path("."), "1" * 40, "2" * 40, "/fake/ocr", list(privacy.GENERIC_PATTERNS),
+                False, frozenset({"bot"}), lambda _nums: {10: "bot"},
+            )
+        self.assertEqual([f["path"] for f in srep["files"]], ["10/bad.png"])
+
+        # 3. workflow_start_lint streams git archive | tar -x cleanly and overlaps head_scope_complete.
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            out_dir = Path(td) / "base"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            }
+            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+            wf_path = repo / lint.WORKFLOWS / "sample.yml"
+            wf_path.parent.mkdir(parents=True, exist_ok=True)
+            wf_path.write_text("name: s\non: push\njobs: {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, env=env, check=True)
+            subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, env=env, check=True)
+            with mock.patch.object(lint, "ROOT", repo):
+                self.assertTrue(lint.head_scope_complete())
+                self.assertTrue(lint.base_tree("HEAD", out_dir, [f"{lint.WORKFLOWS}sample.yml"]))
+            self.assertEqual((out_dir / lint.WORKFLOWS / "sample.yml").read_text(encoding="utf-8"),
+                             "name: s\non: push\njobs: {}\n")
+
+
 
 
 

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -94,12 +95,22 @@ def head_scope_complete() -> bool:
     Every unchanged caller has identical text on both sides. Fall back to scanning
     both trees for local edits or a sparse checkout missing any HEAD workflow.
     """
-    listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", WORKFLOWS],
-                            cwd=ROOT, capture_output=True, check=True).stdout
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_list = pool.submit(
+            subprocess.run,
+            ["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", WORKFLOWS],
+            cwd=ROOT, capture_output=True, check=True,
+        )
+        f_diff = pool.submit(
+            subprocess.run,
+            ["git", "diff", "--quiet", "--no-ext-diff", "HEAD", "--", WORKFLOWS],
+            cwd=ROOT, capture_output=True, check=False,
+        )
+        listed = f_list.result().stdout
+        diff_rc = f_diff.result().returncode
     if any(not (ROOT / p).is_file() for p in os.fsdecode(listed).split("\0") if is_workflow(p)):
         return False
-    return subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", "HEAD", "--", WORKFLOWS],
-                          cwd=ROOT, capture_output=True, check=False).returncode == 0
+    return diff_rc == 0
 
 
 def findings(actionlint: str, tree: Path, files: list[str] | None = None) -> list[dict]:
@@ -181,17 +192,38 @@ def _base_archive_paths(rev: str, listed: set[str], files: list[str] | None) -> 
 def base_tree(rev: str, into: Path, files: list[str] | None = None) -> bool:
     """Write REV's actionlint-relevant .github/ paths under INTO (a git repository, so actionlint finds its project);
     False when REV has none."""
-    subprocess.run(["git", "init", "-q", str(into)], check=True)
-    listed = set(subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", *ACTIONLINT_PATHS], cwd=ROOT,
-                                capture_output=True, text=True, check=True).stdout.split())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_init = pool.submit(subprocess.run, ["git", "init", "-q", str(into)], check=True)
+        f_list = pool.submit(
+            subprocess.run,
+            ["git", "ls-tree", "-r", "--name-only", rev, "--", *ACTIONLINT_PATHS],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        f_init.result()
+        listed = set(f_list.result().stdout.split())
     if not listed:
         return False
     archive_paths = _base_archive_paths(rev, listed, files)
     if not archive_paths:
         return False
-    archive = subprocess.run(["git", "archive", "--format=tar", rev, "--", *archive_paths], cwd=ROOT,
-                             capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
+    archive_cmd = ["git", "archive", "--format=tar", rev, "--", *archive_paths]
+    tar_cmd = ["tar", "-x", "-C", str(into)]
+    archive_proc = subprocess.Popen(archive_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        tar_proc = subprocess.Popen(tar_cmd, stdin=archive_proc.stdout, stderr=subprocess.PIPE)
+        assert archive_proc.stdout is not None
+        archive_proc.stdout.close()
+        _, tar_err = tar_proc.communicate()
+        archive_err = archive_proc.stderr.read() if archive_proc.stderr is not None else b""
+        archive_rc = archive_proc.wait()
+        tar_rc = tar_proc.returncode
+    finally:
+        if archive_proc.stderr is not None:
+            archive_proc.stderr.close()
+    if archive_rc != 0:
+        raise subprocess.CalledProcessError(archive_rc, archive_cmd, stderr=archive_err)
+    if tar_rc != 0:
+        raise subprocess.CalledProcessError(tar_rc, tar_cmd, stderr=tar_err)
     return True
 
 

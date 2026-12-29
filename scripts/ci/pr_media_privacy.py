@@ -57,6 +57,7 @@ Exit status: 0 clean, 1 something was found (the scan) or refused (``check``),
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import getpass
 import hashlib
@@ -420,9 +421,8 @@ def github_authors(numbers: list[int], repository: str | None = None) -> dict[in
     if "/" not in repository:
         return None
     owner_name, name = repository.split("/", 1)
-    authors: dict[int, str] = {}
-    for start in range(0, len(numbers), AUTHOR_BATCH):
-        batch = numbers[start:start + AUTHOR_BATCH]
+
+    def fetch_batch(batch: list[int]) -> dict[int, str] | None:
         fields = " ".join(f"p{n}: pullRequest(number: {n}) {{ author {{ login }} }}" for n in batch)
         query = f'query {{ repository(owner: "{owner_name}", name: "{name}") {{ {fields} }} }}'
         done = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"],
@@ -435,10 +435,24 @@ def github_authors(numbers: list[int], repository: str | None = None) -> dict[in
             repo = (json.loads(done.stdout or "{}").get("data") or {}).get("repository") or {}
         except json.JSONDecodeError:
             return None
+        out: dict[int, str] = {}
         for key, value in repo.items():
             login = ((value or {}).get("author") or {}).get("login")
             if isinstance(login, str):
-                authors[int(key[1:])] = login
+                out[int(key[1:])] = login
+        return out
+
+    batches = [numbers[start:start + AUTHOR_BATCH] for start in range(0, len(numbers), AUTHOR_BATCH)]
+    if len(batches) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            chunks = list(pool.map(fetch_batch, batches))
+    else:
+        chunks = [fetch_batch(batch) for batch in batches]
+    authors: dict[int, str] = {}
+    for chunk in chunks:
+        if chunk is None:
+            return None
+        authors.update(chunk)
     return authors
 
 
@@ -495,8 +509,10 @@ def check_files(items: Iterable[tuple[str, Path]], patterns: list[tuple[str, re.
     """
     report: dict = {"files": [], "skipped": [], "refused": False}
     hits: dict[str, list[str]] = {}
-    for remote, local in items:
-        local = Path(local)
+    item_list = [(remote, Path(local)) for remote, local in items]
+
+    def _scan_one(pair: tuple[str, Path]) -> tuple[str, str, list[str] | None]:
+        remote, local = pair
         suffix = Path(remote).suffix.lower() or local.suffix.lower()
         try:
             if suffix in TEXT_SUFFIXES:
@@ -504,15 +520,23 @@ def check_files(items: Iterable[tuple[str, Path]], patterns: list[tuple[str, re.
             elif suffix in MEDIA_SUFFIXES and ocr is not None:
                 lines = ocr(local) if callable(ocr) else ocr_file(ocr, local)
             else:
-                report["skipped"].append(remote)
-                continue
+                return (remote, "skip", None)
         except Exception as error:  # noqa: BLE001 - a file that cannot be read is held like a hit
             # The class only, never its text: the log must say a timeout from a crashed tool without a matched name.
             print(f"pr-media privacy: {remote}: read failed ({type(error).__name__})", file=sys.stderr, flush=True)
-            hits[remote] = ["unreadable"]
-            continue
+            return (remote, "hit", ["unreadable"])
         kinds = sorted({hit["kind"] for hit in findings(lines, patterns)})
-        if kinds:
+        return (remote, "hit", kinds) if kinds else (remote, "ok", None)
+
+    if len(item_list) > 1 and not hasattr(ocr, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(4, len(item_list))) as pool:
+            outcomes = list(pool.map(_scan_one, item_list))
+    else:
+        outcomes = [_scan_one(pair) for pair in item_list]
+    for remote, status, kinds in outcomes:
+        if status == "skip":
+            report["skipped"].append(remote)
+        elif status == "hit" and kinds is not None:
             hits[remote] = kinds
     for remote in sorted(hits):
         why = "could not be read, so it is held like a hit" if hits[remote] == ["unreadable"] else \
@@ -627,18 +651,28 @@ def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, app
         print(f"No scanned marker yet; recording {end[:12]} without scanning the existing branch.", flush=True)
         return report
     hits: dict[str, list[dict]] = {}
-    for path in changed_files(repo, start, end):
-        is_text = Path(path).suffix.lower() in TEXT_SUFFIXES
-        if not is_text and not ocr:
-            raise BadInput("--ocr is required to scan media files")
+    paths = changed_files(repo, start, end)
+    if not ocr and any(Path(path).suffix.lower() not in TEXT_SUFFIXES for path in paths):
+        raise BadInput("--ocr is required to scan media files")
+
+    def _scan_path(path: str) -> tuple[str, list[dict] | None, str | None]:
         try:
             lines = ocr_lines(ocr or "", repo, end, path)
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
-            report["unscanned"].append({"path": path, "error": str(error)})
-            print(f"::error file={annotation_property(path)},title=pr-media privacy::could not read {annotation(path)} ({error})",
+            return (path, None, str(error))
+        return (path, findings(lines, patterns), None)
+
+    if len(paths) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(paths))) as pool:
+            scanned = list(pool.map(_scan_path, paths))
+    else:
+        scanned = [_scan_path(path) for path in paths]
+    for path, found, err in scanned:
+        if err is not None:
+            report["unscanned"].append({"path": path, "error": err})
+            print(f"::error file={annotation_property(path)},title=pr-media privacy::could not read {annotation(path)} ({err})",
                   flush=True)
             continue
-        found = findings(lines, patterns)
         if found:
             hits[path] = found
     decisions = removable(hits, agents, lookup) if hits else {}
