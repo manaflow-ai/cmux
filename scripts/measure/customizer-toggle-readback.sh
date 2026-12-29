@@ -43,7 +43,7 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ctoggle"
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -66,7 +66,7 @@ eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner'
 python3 scripts/measure/customizer-toggle-readback.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --dmg "$dmg" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "CTR exit=$status"
 exit "$status"

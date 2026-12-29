@@ -52,8 +52,8 @@ mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 seeded_file="" seeded_dir=""
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   # Only what the Classic seed made: its session file, and its folder when the seed created the folder.
   [[ -n "$seeded_file" ]] && rm -f "$seeded_file"
   [[ -n "$seeded_dir" ]] && rm -rf "$seeded_dir"
@@ -180,8 +180,8 @@ for kind, cat in (("ask", ASKS), ("pick", PICKS)):
 if any(l.strip() == "Prompt" for l in lines) or "ask chief anything" in folded:
     print("composer -")
 PY
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   "$side" make "$name" --from "$app" --label "cmux frsw" >"$log" 2>&1 || { echo "FRSW decisions setup failed (make)"; return 3; }
   local copy bid; copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
@@ -246,7 +246,7 @@ PY
   screencapture -x "$out/decisions-end.png" 2>/dev/null || true
   local n=0; [[ -n "$asks" ]] && n="$(tr ',' '\n' < <(printf '%s\n' "$asks") | grep -c .)"
   echo "FRSW decisions_before_composer=$n asks=${asks:-none} picks=${picks:-none} composer=$composer clean=$clean t_ms=$((now - t0)) looks=$i"
-  "$side" stop "$name" >>"$log" 2>&1 || true
+  "$side" stop "$name" --force >>"$log" 2>&1 || true
   [[ -s "$text" ]] || { echo "FRSW decisions read no words from the app"; return 3; }
   (( clean )) || return 3
   (( n <= 1 )) || return 1
@@ -296,8 +296,8 @@ press_through() {
 status=0
 for which in on off; do
   log="$out/$which.log"; text="$out/$which.text"; : >"$text"
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   "$side" make "$name" --from "$app" --label "cmux frsw" >"$log" 2>&1 || { echo "FRSW side=$which setup failed (make)"; status=3; continue; }
   copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
@@ -326,7 +326,7 @@ for which in on off; do
     [[ $title == 1 && "$union" == *agents* && "$union" == *account* && "$union" == *cli* ]] || status=1
     [[ $classic == 0 || "$union" == *classic* ]] || status=1
   else [[ $title == 0 ]] || status=1; fi
-  "$side" stop "$name" >>"$log" 2>&1 || true
+  "$side" stop "$name" --force >>"$log" 2>&1 || true
 done
 sort -u "$out/on.text" 2>/dev/null | head -150 | sed 's/^/FRSW on-text: /'
 sort -u "$out/off.text" 2>/dev/null | head -60 | sed 's/^/FRSW off-text: /'

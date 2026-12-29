@@ -34,8 +34,8 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/swap-binary-proof.XXXXXX")"
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 cleanup() {
   [[ -n "${stream_pid:-}" ]] && kill "$stream_pid" 2>/dev/null # the log stream this script started, by its pid
-  "$side" remove sb-base >/dev/null 2>&1 || true
-  "$side" remove sb-head >/dev/null 2>&1 || true
+  "$side" remove sb-base --force >/dev/null 2>&1 || true
+  "$side" remove sb-head --force >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -123,7 +123,7 @@ PY
 }
 seen=""
 launch sb-base || true
-"$side" stop sb-base >/dev/null 2>&1 || true
+"$side" stop sb-base --force >/dev/null 2>&1 || true
 # The probe's line is written at main(), but the unified log delivers it seconds to tens of seconds later (the
 # persisted store a one-shot `log show` reads, and `log stream` too: cmux_next_pair_e2e.py), so a read taken when the
 # socket answers can miss a line that was written. A `log stream` started before the head launches is waited on for
@@ -156,7 +156,7 @@ if [[ -n "$expect" ]]; then
   [[ -z "$seen" ]] && why=" stream_err=\"$(head -c 200 "$out/log-head-stream.err" | tr '\n"' ' ')\" show_err=\"$(head -c 200 "$out/log-head-show.err" | tr '\n"' ' ')\""
   echo "SB-SEEN expect=\"$expect\" seen=${seen:-0} via=$via$why"
 fi
-"$side" stop sb-head >/dev/null 2>&1 || true
+"$side" stop sb-head --force >/dev/null 2>&1 || true
 tar -czf "$out/overlay-head.tgz" -C "$out/build-head" app build.json
 python3 -I - "$head" "$commit" "$version" "${base_build_s:-}" "$head_build_s" "$place_seal_s" "$edit_to_launchable_s" "${seen:-}" "$expect" <<'PY'
 import json, sys

@@ -65,8 +65,8 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 cleanup() {
   [[ -n "${vdisplay_pid:-}" ]] && kill "$vdisplay_pid" >/dev/null 2>&1
   python3 "$hv" stop --side upl-look --remove >/dev/null 2>&1 || true
-  "$side" remove upl-head >/dev/null 2>&1 || true
-  "$side" remove upl-base >/dev/null 2>&1 || true
+  "$side" remove upl-head --force >/dev/null 2>&1 || true
+  "$side" remove upl-base --force >/dev/null 2>&1 || true
   python3 "$hv" stop --side upl-inert --remove >/dev/null 2>&1 || true
   [[ -d "$work/onto" ]] && git -C "$root" worktree remove --force "$work/onto" >/dev/null 2>&1
   rm -rf "$work"
@@ -322,7 +322,7 @@ if [[ -n "$rec_script" ]]; then
     else
       echo "UPL recording $stage: the copy did not launch ($(tail -c 300 "$out/rec/$stage.launch.log" | tr '\n' ' '))"
     fi
-    "$side" stop "$name" >/dev/null 2>&1 || true
+    "$side" stop "$name" --force >/dev/null 2>&1 || true
   done
   python3 -I "$rec_tool" merge --look "$out/look" --before "$out/rec/before" --after "$out/rec/after" --pr "$pr" \
     --head "$head" --pushed-at "$(git -C "$root" show -s --format=%ct "$head")" ${inert_args[@]+"${inert_args[@]}"} \

@@ -42,7 +42,7 @@ name="authchromium"
 mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -118,7 +118,7 @@ PATH="$work/bin:$PATH" python3 scripts/cmux-next/browser-auth-flows-live.py --so
   --app-pid "$(cat "$CMUX_SIDE_ROOT/$name/pid" 2>/dev/null || echo 0)" --diag-dir "$out" \
   ${only:+--only "$only"} 2>&1 | tee "$out/fixture.log"
 [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
 echo "BROWSER_AUTH_CHROMIUM exit=$status"
 exit "$status"

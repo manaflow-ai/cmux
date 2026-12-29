@@ -32,8 +32,8 @@ home=""
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ssax" mnt=""
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work" ${home:+"$home"}
 }

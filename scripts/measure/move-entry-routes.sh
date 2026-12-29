@@ -74,8 +74,8 @@ cleanup() {
     python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
       --app "$app" --config "$config" --out "${out:-}" >/dev/null 2>&1 || true
   fi
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   if [[ -n "${mnt:-}" ]]; then hdiutil detach "$mnt" >/dev/null 2>&1 || true; fi
   measure_remove_scratch "$work"
 }

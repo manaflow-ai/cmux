@@ -2734,7 +2734,7 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     name = side_name(state["slot"])
     # The slot's own build goes back in place: an earlier rollback is over (the build it put back stays in history).
     state.pop("rolled_back", None)
-    side(p, "stop", name, check=False, timeout=120)
+    side(p, "stop", name, "--force", check=False, timeout=120)
     live = ["--live-code"] if state.get("build") == "live" else []
     # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
     side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
@@ -3272,7 +3272,7 @@ def stop_app(p, state: dict, why: str, lease: dict | None = None) -> dict:
     this slot's copies (its own pid file and bundle), never another app. state["stopped"] says why; leases.jsonl
     keeps the row."""
     out: dict = {"slot": state.get("slot"), "why": why, "stopped": []}
-    res = side(p, "stop", side_name(state["slot"]), check=False, timeout=120)
+    res = side(p, "stop", side_name(state["slot"]), "--force", check=False, timeout=120)
     if res.returncode == 0 and "not running" not in (res.stdout or ""):
         out["stopped"].append(side_name(state["slot"]))
     elif res.returncode:
@@ -3287,7 +3287,7 @@ def stop_app(p, state: dict, why: str, lease: dict | None = None) -> dict:
             (gone if ended else keep).append(r)
         write_copies(p, keep)
     for r in gone:
-        res = side(p, "stop", r["name"], check=False, timeout=120)
+        res = side(p, "stop", r["name"], "--force", check=False, timeout=120)
         if res.returncode == 0 and "not running" not in (res.stdout or ""):
             out["stopped"].append(r["name"])
     web_off(p, state)

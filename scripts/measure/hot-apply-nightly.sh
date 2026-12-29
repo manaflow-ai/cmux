@@ -53,7 +53,7 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 export CMUX_HOT_APPLY_STATE_DIR="$work/state"
 side="$root/scripts/cmux-next/side-instance.sh"
 cleanup() {
-  "$side" remove hotapply >/dev/null 2>&1 || true
+  "$side" remove hotapply --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -78,7 +78,7 @@ python3 scripts/measure/hot-apply-nightly.py --app "$app" --sha "$sha" --pid-fil
 status=${PIPESTATUS[0]}
 cp "$CMUX_HOT_APPLY_STATE_DIR/history.jsonl" "$out/hot-apply-history.jsonl" 2>/dev/null || true
 echo "HAN LAYERS $(python3 scripts/cmux-next/hot-apply.py layers --json --history "$out/hot-apply-history.jsonl" 2>/dev/null)"
-"$side" stop hotapply >&2 || true
+"$side" stop hotapply --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "HAN exit=$status"
 exit "$status"

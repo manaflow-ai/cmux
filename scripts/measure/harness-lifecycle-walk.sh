@@ -38,8 +38,8 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 side="$root/scripts/cmux-next/side-instance.sh"
 name="hlwalk" mnt=""
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -152,7 +152,7 @@ walk() {
 
 walk fresh
 # The existing profile: what the fresh pass left (profiles, tokens, a restarted app), walked again.
-"$side" stop "$name" >>"$out/side.log" 2>&1; "$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1; sleep 8
+"$side" stop "$name" --force >>"$out/side.log" 2>&1; "$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1; sleep 8
 walk existing
 
 if command -v ffmpeg >/dev/null 2>&1 && ls "$out"/shots/*.png >/dev/null 2>&1; then

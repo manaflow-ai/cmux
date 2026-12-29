@@ -41,8 +41,8 @@ name="ssaxwalk"
 mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -82,8 +82,8 @@ results="$out/results.jsonl"
 IFS=, read -r -a probes < <(printf '%s\n' "$only")
 for probe in "${probes[@]}"; do
   log="$out/$probe.log"
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   "$side" make "$name" --from "$app" --label "cmux ssax" >"$log" 2>&1 || { echo "SSAX probe=$probe setup failed (make)"; status=1; continue; }
   copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
@@ -123,7 +123,7 @@ for probe in "${probes[@]}"; do
   screencapture -x "$out/$probe.png" 2>/dev/null || true
   echo "SSAX probe=$probe pass=$pass action_ok=$((1 - act)) ${row:-"{}"}"
   printf '{"probe":"%s","pass":%s,"action_ok":%s,"walk":%s,"ready":%s}\n' "$probe" "$pass" "$((1 - act))" "${row:-null}" "${ready:-null}" >>"$results"
-  "$side" stop "$name" >>"$log" 2>&1 || true
+  "$side" stop "$name" --force >>"$log" 2>&1 || true
 done
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
 echo "SSAX exit=$status"

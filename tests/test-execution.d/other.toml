@@ -1551,6 +1551,11 @@ lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_side_instance_remake_clears_old_identity.py"
 
 [[test]]
+path = "tests/test_side_instance_remove_leftovers.py"
+lane = "manual"
+reason = "Run by the lane that changes side-instance.sh stop or remove (kept with its siblings): python3 tests/test_side_instance_remove_leftovers.py (about 50 s: each case makes a copy and ends real stand-in processes)."
+
+[[test]]
 path = "tests/test_side_instance_stale_default.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_side_instance_stale_default.py"

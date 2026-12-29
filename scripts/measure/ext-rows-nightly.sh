@@ -63,7 +63,7 @@ cleanup() {
     for p in $(pgrep -f "$ddir" || true); do kill "$p" 2>/dev/null || true; done
     rm -rf "$ddir"
   fi
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -133,7 +133,7 @@ python3 scripts/measure/ext-rows-nightly.py --app "$app" --pid-file "$CMUX_SIDE_
   --control-socket "$("$side" socket "$name")" --mcp-config "$config" \
   --customize "$CMUX_SIDE_ROOT/$name/customize" --out "$out" ${cu_host:+--cu-host "$cu_host"} ${rows:+--rows "$rows"} 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "ERW exit=$status"
 exit "$status"

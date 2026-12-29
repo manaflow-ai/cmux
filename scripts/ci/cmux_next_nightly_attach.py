@@ -282,10 +282,10 @@ def main() -> int:
             phone_log.stop()
         run(simctl + ["terminate", a.udid, a.bundle_id])
         try:
-            side("stop", NAME, env=side_env)
+            side("stop", NAME, "--force", env=side_env)
         except Rig:
             pass
-        run([str(SIDE), "remove", NAME], env=side_env, timeout=300)
+        run([str(SIDE), "remove", NAME, "--force"], env=side_env, timeout=300)
         shutil.rmtree(work, ignore_errors=True)
         video = sorted((shots / "mac-video").glob("*")) if (shots / "mac-video").is_dir() else []
         receipt["videos"] = {"phone": "nightly-attach.mp4" if (out / "nightly-attach.mp4").is_file() else None,

@@ -43,7 +43,7 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 side="$root/scripts/cmux-next/side-instance.sh"
 name="extreload"
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -69,7 +69,7 @@ python3 scripts/measure/ext-reload-nightly.py --app "$app" --pid-file "$CMUX_SID
   --customize "$CMUX_SIDE_ROOT/$name/customize" --config "$CMUX_SIDE_ROOT/$name/config/cmux-next.json" \
   --rounds "$rounds" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "ERN exit=$status"
 exit "$status"

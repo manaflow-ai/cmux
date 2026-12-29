@@ -48,7 +48,7 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMU
 side="$root/scripts/cmux-next/side-instance.sh"
 name="lookkeys"
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -74,7 +74,7 @@ python3 scripts/measure/look-keys-readback.py run --app "$app" --pid-file "$CMUX
   --control-socket "$("$side" socket "$name")" --config "$config" --cases "$cases" --only "$only" \
   --dmg "$dmg" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "LKR exit=$status"
 exit "$status"

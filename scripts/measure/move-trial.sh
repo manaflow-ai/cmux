@@ -98,8 +98,8 @@ clean_run() { # RUNDIR: remove everything RUNDIR's run made; returns non-zero wh
     kill_machine "$m" && echo "MT reap $id: deleted Cloud machine $m" || echo "MT reap $id: Cloud machine $m NOT deleted"
   done
   if [[ -d "$dir/side" ]]; then
-    CMUX_SIDE_ROOT="$dir/side" "$side" stop trial >/dev/null 2>&1 || true
-    CMUX_SIDE_ROOT="$dir/side" "$side" remove trial >/dev/null 2>&1 || true
+    CMUX_SIDE_ROOT="$dir/side" "$side" stop trial --force >/dev/null 2>&1 || true
+    CMUX_SIDE_ROOT="$dir/side" "$side" remove trial --force >/dev/null 2>&1 || true
   fi
   if [[ -d "$dir/src" ]]; then
     git -C "$repo" worktree remove --force "$dir/src" >/dev/null 2>&1 || true

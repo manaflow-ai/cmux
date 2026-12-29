@@ -437,7 +437,7 @@ class Cmux:
         return self.sock is not None
 
     def stop(self):
-        subprocess.run([self.side, "stop", self.name], capture_output=True, text=True, timeout=120)
+        subprocess.run([self.side, "stop", self.name, "--force"], capture_output=True, text=True, timeout=120)
         self.sock = None
 
     def rpc(self, method, params=None, timeout=60):

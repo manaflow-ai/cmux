@@ -685,7 +685,7 @@ def side_relaunch(ctx: Ctx, between=None) -> dict:
     before = daemon_pids(ctx.daemon) if ctx.daemon else []
     stops = []
     for _ in range(2):
-        stop = subprocess.run([str(SIDE), "stop", name], capture_output=True, text=True, env=env, timeout=120)
+        stop = subprocess.run([str(SIDE), "stop", name, "--force"], capture_output=True, text=True, env=env, timeout=120)
         stops.append({"exit": stop.returncode, "out": (stop.stdout + stop.stderr)[-400:]})
         if stop.returncode == 0:
             break

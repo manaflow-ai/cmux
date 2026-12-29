@@ -1600,6 +1600,7 @@ class PlanTest(unittest.TestCase):
             self.assertFalse(result["copy_reused"])
             self.assertEqual(result["remade_because"], "another golden app")
             self.assertEqual(calls[0][:2], ("remove", "--keep-sign-in"))
+            self.assertNotIn("--force", calls[0], "a person's try may be refused")
             self.assertEqual(calls[1][:3], ("make", "--from", str(app)))
         else:
             self.assertEqual(calls[0][:3], ("make", "--from", str(app)))
@@ -1659,6 +1660,20 @@ class PlanTest(unittest.TestCase):
             calls.clear()
             self.assertEqual(self.cli("stop", "--side", "try-test")[0], 0)
             self.assertEqual(calls, [])
+
+    @_fork_case("PlanTest")
+    def test_only_a_look_forces_its_copy_to_stop(self):
+        """`cmux app try .` and its --stop are a person's: side-instance.sh may refuse while macOS asks to sign in."""
+        calls = []
+        with unittest.mock.patch.object(hv.Side, "exists", lambda side: True), \
+                unittest.mock.patch.object(hv.Side, "state", lambda side: {}), \
+                unittest.mock.patch.object(hv.Side, "remember", lambda side, **k: None), \
+                unittest.mock.patch.object(hv.Side, "run", lambda side, *a, **k: calls.append(a) or ""):
+            self.assertEqual(self.cli("stop", "--side", "try-test", "--remove")[0], 0)
+            self.assertEqual(calls, [("stop",), ("remove",)])
+            calls.clear()
+            self.assertEqual(hv.Side("look").stop(force=True), [])
+            self.assertEqual(calls, [("stop", "--force")])
 
 
 class PublishOntoTreeTest(unittest.TestCase):
@@ -4150,7 +4165,8 @@ class LookKitErrorTest(unittest.TestCase):
             def remember(self, **fields):
                 pass
 
-            def stop(self):
+            def stop(self, force=False):
+                assert force, "a look ends its copy whatever macOS asks"
                 return []
 
         def shooter(kit):
@@ -4273,7 +4289,8 @@ class LookBeforeCopyTest(unittest.TestCase):
             def remember(self, **fields):
                 pass
 
-            def stop(self):
+            def stop(self, force=False):
+                assert force, "a look ends its copy whatever macOS asks"
                 return []
 
         current_theme = "light"

@@ -347,7 +347,7 @@ class SideApp:
         self.process, self.socket = None, None
         marker = side_marker(name)
         if not side_copy_current(marker, self.installed, bundle_version(self.installed)):
-            self.side("stop", timeout=90)  # make refuses while an earlier run's copy still runs
+            self.side("stop", "--force", timeout=90)  # make refuses while an earlier run's copy still runs
             self.side("make", "--from", self.installed, "--neutral-shell", timeout=900)
             marker = side_marker(name)
         self.app, self.socket = marker["app"], marker["socket"]
@@ -386,7 +386,7 @@ class SideApp:
         if self.process is None:
             return
         try:
-            self.side("stop", timeout=90)
+            self.side("stop", "--force", timeout=90)
         except (RuntimeError, subprocess.TimeoutExpired) as e:  # the bursts' numbers stand; say what still runs
             print(f"terminal-throughput: WARNING: {e}", file=sys.stderr, flush=True)
 

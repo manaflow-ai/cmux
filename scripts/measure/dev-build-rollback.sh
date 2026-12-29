@@ -47,7 +47,7 @@ commit_of() {
 }
 
 if [[ -n "$from" ]]; then
-  quiet "$side" stop "$name" || true
+  quiet "$side" stop "$name" --force || true
   quiet "$side" make "$name" --from "$from" --spare
   eval "$("$side" cli-env "$name")" || exit 3  # the copy's own CLI scope, before it launches
   quiet "$side" launch "$name" --parked -- --skip-onboarding
@@ -59,23 +59,23 @@ label="$(basename "$("$side" path "$name")" .app)"
 fork="$name-fork"
 
 for ((r = 1; r <= rounds; r++)); do
-  t="$(now)"; quiet "$side" stop "$name"
+  t="$(now)"; quiet "$side" stop "$name" --force
   quiet "$side" make "$name" --from "$marker_from" --label "$label" --spare ${live[@]+"${live[@]}"}
   quiet "$side" launch "$name" --parked -- --skip-onboarding; remake="$(since "$t")"
   t="$(now)"; quiet "$side" rollback "$name"; rollback="$(since "$t")"; back_to="$(commit_of "$name")"
   t="$(now)"; quiet "$side" rollback "$name"; rollforward="$(since "$t")"
-  quiet "$side" remove "$fork" 2>/dev/null || true
+  quiet "$side" remove "$fork" --force 2>/dev/null || true
   t="$(now)"; quiet "$side" clone "$name" "$fork"; clone_cold="$(since "$t")"
-  quiet "$side" remove "$fork"
+  quiet "$side" remove "$fork" --force
   t="$(now)"; quiet "$side" spare "$name"; spare_bg="$(since "$t")"
   t="$(now)"; made="$("$side" clone "$name")"; clone="$(since "$t")"
   printf '%s\n' "$made" | grep -q 'from the warm spare' || echo "dev-build-rollback: the clone did not take the spare" >&2
-  quiet "$side" remove "$(printf '%s\n' "$made" | sed -n 's/^clone=//p')"
+  quiet "$side" remove "$(printf '%s\n' "$made" | sed -n 's/^clone=//p')" --force
   quiet "$side" spare "$name"
   t="$(now)"; made="$("$side" clone "$name" --launch --parked)"; clone_launch="$(since "$t")"
   copy="$(printf '%s\n' "$made" | sed -n 's/^clone=//p')"
   own_socket=false; [[ "$("$side" socket "$name")" != "$("$side" socket "$copy")" ]] && own_socket=true
-  quiet "$side" remove "$copy"
+  quiet "$side" remove "$copy" --force
   line="$(printf '{"round": %d, "name": "%s", "commit": "%s", "rolled_back_to": "%s", "remake_s": %s, "rollback_s": %s, "rollforward_s": %s, "clone_cold_s": %s, "clone_s": %s, "clone_launch_s": %s, "spare_bg_s": %s, "clone_own_socket": %s}' \
     "$r" "$name" "$(commit_of "$name")" "$back_to" "$remake" "$rollback" "$rollforward" "$clone_cold" "$clone" "$clone_launch" "$spare_bg" "$own_socket")"
   echo "$line"

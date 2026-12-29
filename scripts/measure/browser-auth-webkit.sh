@@ -42,7 +42,7 @@ name="authflows"
 mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -126,7 +126,7 @@ status=${PIPESTATUS[0]}
 started="$(sed -n 's/^AUTHFLOWS_T0 //p' "$out/run.log.t0" | head -1)"
 log show --style compact --start "$(date -r "${started:-$(( $(date +%s) - 1800 ))}" '+%Y-%m-%d %H:%M:%S')" \
   --predicate 'subsystem BEGINSWITH "com.cmuxterm"' > "$out/app.log" 2>&1 || true
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
 echo "AUTHFLOWS engine=$engine exit=$status"
 exit "$status"

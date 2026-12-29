@@ -41,8 +41,8 @@ name="acctwalk"
 rec_pid=""
 cleanup() {
   [[ -n "$rec_pid" ]] && kill -TERM "$rec_pid" 2>/dev/null && wait "$rec_pid" 2>/dev/null
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -96,7 +96,7 @@ walk() {  # $1: profile (fresh|existing)
     --launched-at "$t0" --out "$out/$profile" 2>&1 | tee "$out/$profile/run.log"
   status=${PIPESTATUS[0]}
   [[ "$profile" == fresh ]] && stop_rec "$out/$profile/video"
-  "$side" stop "$name" >&2 || true
+  "$side" stop "$name" --force >&2 || true
   return "$status"
 }
 

@@ -43,8 +43,8 @@ drop_block() { # $1 begin marker, $2 end marker
 }
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   "$work/remote-ctl" drop >/dev/null 2>&1 || true
   [[ -f "$ssh_config" ]] && grep -qF "$begin" "$ssh_config" && drop_block "$begin" "$end"
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1

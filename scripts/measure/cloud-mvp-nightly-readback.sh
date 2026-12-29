@@ -118,11 +118,11 @@ cleanup() {
     wait "$rec_pid" 2>/dev/null
   fi
   if [[ -n "${app:-}" ]]; then
-    "$side" stop "$name" >/dev/null 2>&1 || cleanup_status=1
+    "$side" stop "$name" --force >/dev/null 2>&1 || cleanup_status=1
     # Restore the step's keychain state before removing the copy that owns it.
     python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
       --config "${config:-$work}" --out "$out" || cleanup_status=1
-    "$side" remove "$name" >/dev/null 2>&1 || cleanup_status=1
+    "$side" remove "$name" --force >/dev/null 2>&1 || cleanup_status=1
   fi
   if [[ -n "${mnt:-}" ]]; then
     hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
@@ -274,7 +274,7 @@ fi
 if [[ "$status" != 0 ]]; then
   while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
 fi
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "CMR exit=$status"
 exit "$status"

@@ -48,7 +48,7 @@ name="authflows"
 mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -131,14 +131,14 @@ if [[ "$skip" != fixture ]]; then
       ${engflag[@]+"${engflag[@]}"} 2>&1 | tee "$out/fixture-$eng.log"
     [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
   done
-  "$side" stop "$name" >&2 || true
+  "$side" stop "$name" --force >&2 || true
 fi
 if [[ "$skip" != sites ]]; then
   python3 scripts/measure/browser-auth-sites.py --side "$side" --name "$name" --work "$work" --out "$out" \
     ${only:+--only "$only"} 2>&1 | tee "$out/run.log"
   [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
 fi
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
 echo "BROWSER_AUTH exit=$status"
 exit "$status"

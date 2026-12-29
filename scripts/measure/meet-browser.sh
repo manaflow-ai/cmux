@@ -54,7 +54,7 @@ name="meetbrowser"
 mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -118,7 +118,7 @@ version="" build=""
 python3 scripts/measure/meet-browser.py --side "$side" --name "$name" --work "$work" --out "$out" \
   --dmg "$dmg" --build-job "$build_job" --version "$version ($build)" --call "$call" ${only:+--only "$only"} ${record:+--record} 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 [[ -f "$out/table.md" ]] && cat "$out/table.md"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . || exit 3
 echo "MEET exit=$status"

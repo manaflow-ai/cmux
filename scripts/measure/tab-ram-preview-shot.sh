@@ -57,7 +57,7 @@ for dir in cmux-next cmux; do
   harness_files+=("$file")
 done
 cleanup() {
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   for file in ${harness_files[@]+"${harness_files[@]}"}; do
     [[ -f "$file" ]] && grep -q "^id = \"$harness\"" "$file" && rm -f "$file"
@@ -89,7 +89,7 @@ python3 scripts/measure/tab-ram-preview-shot.py --app "$app" --pid-file "$CMUX_S
   --control-socket "$("$side" socket "$name")" --harness "$harness" --cwd "$work/chats" --dmg "$dmg" \
   --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "TRP exit=$status"
 exit "$status"
