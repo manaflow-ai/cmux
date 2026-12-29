@@ -67,6 +67,7 @@ pool record | grep -q "kept" || fail "record keeps the tree"
 [[ ! -e "$repo/ws/target" ]] || fail "record moves the tree out of the work directory"
 slot=$(compgen -G "$TMP/home/.cache/cmux-next-ci/pool-cargo/fast-tier-cargo/*/tree-*")
 [[ -f "$slot/.cmux-testbox-source-mtimes.tsv" ]] || fail "the kept tree has its manifest"
+[[ "$(cat "$slot/.pool-warm-source")" == "$(git -C "$repo" rev-parse HEAD)" ]] || fail "the kept tree records its HEAD sha"
 
 # Another runner name on the same VM (the pool re-registers runners): the same tree.
 checkout_again; RUNNER=cmux-runner-pool-test-7 restore

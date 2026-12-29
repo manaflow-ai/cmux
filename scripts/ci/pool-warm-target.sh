@@ -89,9 +89,31 @@ pool_root() {
 toolchain_hash() {
   # What builds the tree that Cargo's fingerprints do not see: the build scripts' C
   # compiler and zig (ghostty-vt-sys), the host and its system libraries.
-  { rustc -vV 2>/dev/null || echo no-rustc; cargo -V 2>/dev/null || echo no-cargo; cat "$repo/cmux-tui/rust-toolchain.toml" 2>/dev/null || true
-    uname -m; clang --version 2>/dev/null | head -n 1 || true; "${CMUX_ZIG:-zig}" version 2>/dev/null || true
-    grep -E '^(ID|VERSION_ID)=' /etc/os-release 2>/dev/null || true; } | sha256sum | cut -c1-16
+  # Run the four independent binary version probes in parallel while preserving exact hash bytes.
+  local probe_dir p_rustc p_cargo p_clang p_zig
+  probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/pool-warm-tc.XXXXXX")"
+  (rustc -vV 2>/dev/null || echo no-rustc) > "$probe_dir/rustc" &
+  p_rustc=$!
+  (cargo -V 2>/dev/null || echo no-cargo) > "$probe_dir/cargo" &
+  p_cargo=$!
+  (clang --version 2>/dev/null | head -n 1 || true) > "$probe_dir/clang" &
+  p_clang=$!
+  ("${CMUX_ZIG:-zig}" version 2>/dev/null || true) > "$probe_dir/zig" &
+  p_zig=$!
+  wait "$p_rustc" || true
+  wait "$p_cargo" || true
+  wait "$p_clang" || true
+  wait "$p_zig" || true
+  local out
+  out="$({
+    cat "$probe_dir/rustc" "$probe_dir/cargo"
+    cat "$repo/cmux-tui/rust-toolchain.toml" 2>/dev/null || true
+    uname -m
+    cat "$probe_dir/clang" "$probe_dir/zig"
+    grep -E '^(ID|VERSION_ID)=' /etc/os-release 2>/dev/null || true
+  } | sha256sum | cut -c1-16)"
+  rm -rf -- "$probe_dir"
+  printf '%s\n' "$out"
 }
 # Moves a tree out of the way: into the job-done hook's trash on the same disk (a rename), else removed.
 discard() {
@@ -124,7 +146,12 @@ restore_pool() {
     echo "pool warm target: moving out $previous"
     discard "$previous"
   done
-  if [[ "$(stat -c %d "$root")" != "$(stat -c %d "$repo")" ]]; then
+  local dev_root="" dev_repo=""
+  {
+    read -r dev_root || true
+    read -r dev_repo || true
+  } < <(stat -c %d "$root" "$repo" 2>/dev/null || true)
+  if [[ -z "$dev_root" || "$dev_root" != "$dev_repo" ]]; then
     echo "pool warm target: miss ($root and $repo are on different disks); R2 restore, nothing kept"
     return 0
   fi
@@ -206,8 +233,12 @@ restore() {
 
 write_manifest() {
   rm -f -- "$1/.pool-warm-source"
-  python3 -I "$mtimes" record "$repo" "$1/$manifest_name"
-  git -C "$repo" rev-parse HEAD > "$1/.pool-warm-source" 2>/dev/null || true
+  local sha_pid="" mtimes_rc=0
+  (git -C "$repo" rev-parse HEAD > "$1/.pool-warm-source" 2>/dev/null || true) &
+  sha_pid=$!
+  python3 -I "$mtimes" record "$repo" "$1/$manifest_name" || mtimes_rc=$?
+  wait "$sha_pid" || true
+  return "$mtimes_rc"
 }
 
 record() {
