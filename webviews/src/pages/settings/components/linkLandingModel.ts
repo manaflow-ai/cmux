@@ -94,33 +94,44 @@ export function useLinkLanding(
     // target slid out of view: Change default size… opened Cloud without Default Machine Size on
     // screen. While the page settles the target is scrolled back each time the page's size changes,
     // until the person wheels, clicks or presses a key, or LINK_HOLD_MS passes.
-    const hold = (element: HTMLElement) => {
-      if (!(root instanceof Element)) return;
-      const doc = root.ownerDocument;
-      const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
-      let sawVisibleSize = root.clientWidth > 0 || root.clientHeight > 0;
-      let pendingScroll = false;
-      const stopResize = observeElementResize(root, () => {
-        if (!element.isConnected) return;
-        if (isPageHidden(doc)) {
-          pendingScroll = true;
-          return;
-        }
-        const rect = root.getBoundingClientRect();
-        const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
-        if (hasSize) sawVisibleSize = true;
-        else if (sawVisibleSize) return;
+    const hold = (element: HTMLElement, initialPending = false, initialBlock?: ScrollLogicalPosition) => {
+      const doc = root instanceof Element ? root.ownerDocument : element.ownerDocument;
+      const block: ScrollLogicalPosition =
+        initialBlock ?? (scroll || !element.hasAttribute("data-row-key") ? "start" : "center");
+      let sawVisibleSize =
+        root instanceof Element && !isPageHidden(doc) && (root.clientWidth > 0 || root.clientHeight > 0);
+      let pendingScroll = initialPending;
+      const stopResize =
+        root instanceof Element
+          ? observeElementResize(root, () => {
+              if (!element.isConnected) return;
+              if (isPageHidden(doc)) {
+                pendingScroll = true;
+                return;
+              }
+              const rect = root.getBoundingClientRect();
+              const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
+              if (hasSize) sawVisibleSize = true;
+              else if (sawVisibleSize) return;
+              pendingScroll = false;
+              return () => {
+                if (element.isConnected) element.scrollIntoView?.({ block });
+              };
+            })
+          : () => {};
+      const replayPending = () => {
+        if (!pendingScroll || isPageHidden(doc)) return;
         pendingScroll = false;
-        return () => {
-          if (element.isConnected) element.scrollIntoView?.({ block });
-        };
-      });
+        if (element.isConnected) element.scrollIntoView?.({ block });
+      };
       const stopVisibility = onPageVisibilityChange((hidden) => {
-        if (!hidden && pendingScroll) {
-          pendingScroll = false;
-          if (element.isConnected) element.scrollIntoView?.({ block });
-        }
+        if (!hidden) replayPending();
       }, doc);
+      if (pendingScroll && !isPageHidden(doc)) replayPending();
+      if (!(root instanceof Element) && !pendingScroll) {
+        stopVisibility();
+        return;
+      }
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
       for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
@@ -141,12 +152,17 @@ export function useLinkLanding(
       // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a newly focused
       // SettingRow (.row[data-row-key]) centers itself via revealRow. Non-SettingRow targets (such
       // as BackgroundShelf) and repeat clicks on an already-focused row scroll here.
-      if (scroll) {
-        element.scrollIntoView?.({ block: "start" });
-      } else if (element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)) {
-        element.scrollIntoView?.({ block: "center" });
+      const initialBlock: ScrollLogicalPosition | undefined = scroll
+        ? "start"
+        : element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)
+          ? "center"
+          : undefined;
+      let deferredInitial = false;
+      if (initialBlock) {
+        if (isPageHidden(element.ownerDocument)) deferredInitial = true;
+        else element.scrollIntoView?.({ block: initialBlock });
       }
-      hold(element);
+      hold(element, deferredInitial, initialBlock);
       element.setAttribute("data-link-target", "");
       spotlightHost?.setAttribute("data-spotlight", "active");
       document.addEventListener("pointerdown", onPointerDown, true);
