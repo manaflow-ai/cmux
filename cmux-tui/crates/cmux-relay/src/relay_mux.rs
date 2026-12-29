@@ -78,10 +78,13 @@ fn frame(kind: u8, stream: u32, payload: &[u8]) -> Message {
 }
 
 fn close_frame(stream: u32, code: u16, reason: &str) -> Message {
-    let mut payload = Vec::with_capacity(reason.len().saturating_add(2));
-    payload.extend_from_slice(&code.to_be_bytes());
-    payload.extend_from_slice(reason.as_bytes());
-    frame(KIND_CLOSE, stream, &payload)
+    let mut bytes =
+        Vec::with_capacity(HEADER_BYTES.saturating_add(2).saturating_add(reason.len()));
+    bytes.push(KIND_CLOSE);
+    bytes.extend_from_slice(&stream.to_be_bytes());
+    bytes.extend_from_slice(&code.to_be_bytes());
+    bytes.extend_from_slice(reason.as_bytes());
+    Message::Binary(Bytes::from(bytes))
 }
 
 /// A stream's outgoing message as its mux frame; `None` for what a stream never forwards
@@ -90,13 +93,10 @@ fn encode(stream: u32, message: Message) -> Option<Message> {
     match message {
         Message::Text(text) => Some(frame(KIND_TEXT, stream, text.as_str().as_bytes())),
         Message::Binary(bytes) => Some(frame(KIND_BINARY, stream, &bytes)),
-        Message::Close(close) => {
-            let (code, reason) = close
-                .map_or((1000, String::new()), |CloseFrame { code, reason }| {
-                    (code, reason.as_str().to_owned())
-                });
-            Some(close_frame(stream, code, &reason))
-        }
+        Message::Close(close) => match close {
+            Some(CloseFrame { code, reason }) => Some(close_frame(stream, code, reason.as_str())),
+            None => Some(close_frame(stream, 1000, "")),
+        },
         Message::Ping(_) | Message::Pong(_) => None,
     }
 }
