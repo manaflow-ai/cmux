@@ -268,6 +268,8 @@ final class MacScreenStatsPanel: MacScreenThemedView {
     private let text = NSTextField(labelWithString: "")
     private var rows: [(label: String, value: String)] = []
     private var strained = false
+    private(set) var cachedStatsParagraphStyle: (labels: [String], font: NSFont, tabGap: CGFloat, lineSpacing: CGFloat, style: NSParagraphStyle)?
+    private(set) var cachedFittingSize: NSSize?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -303,12 +305,36 @@ final class MacScreenStatsPanel: MacScreenThemedView {
         paint()
     }
 
-    private func paint() {
-        let font = MacScreenType.stats
-        let labelWidth = rows.map { ceil(($0.label as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+    private func statsParagraphStyle(for font: NSFont) -> NSParagraphStyle {
+        let tabGap = Metrics.space4
+        let lineSpacing = Metrics.space1
+        if let cached = cachedStatsParagraphStyle,
+           cached.font == font,
+           cached.tabGap == tabGap,
+           cached.lineSpacing == lineSpacing,
+           cached.labels.count == rows.count,
+           zip(cached.labels, rows).allSatisfy({ $0 == $1.label }) {
+            return cached.style
+        }
+        var labelWidth: CGFloat = 0
+        var labels: [String] = []
+        labels.reserveCapacity(rows.count)
+        let measureAttributes: [NSAttributedString.Key: Any] = [.font: font]
+        for row in rows {
+            labels.append(row.label)
+            labelWidth = max(labelWidth, ceil((row.label as NSString).size(withAttributes: measureAttributes).width))
+        }
         let style = NSMutableParagraphStyle()
-        style.tabStops = [NSTextTab(textAlignment: .left, location: labelWidth + Metrics.space4)]
-        style.lineSpacing = Metrics.space1
+        style.tabStops = [NSTextTab(textAlignment: .left, location: labelWidth + tabGap)]
+        style.lineSpacing = lineSpacing
+        cachedStatsParagraphStyle = (labels, font, tabGap, lineSpacing, style)
+        return style
+    }
+
+    private func paint() {
+        cachedFittingSize = nil
+        let font = MacScreenType.stats
+        let style = statsParagraphStyle(for: font)
         let out = NSMutableAttributedString()
         let rateLabel = MacScreenQualityReadout.rateLabel
         for (index, row) in rows.enumerated() {
@@ -322,8 +348,11 @@ final class MacScreenStatsPanel: MacScreenThemedView {
     }
 
     override var fittingSize: NSSize {
+        if let cachedFittingSize { return cachedFittingSize }
         let size = text.attributedStringValue.boundingRect(with: NSSize(width: 1000, height: 1000), options: [.usesLineFragmentOrigin]).size
-        return NSSize(width: ceil(size.width) + Metrics.space4 * 2 + 4, height: ceil(size.height) + Metrics.space3 * 2)
+        let measured = NSSize(width: ceil(size.width) + Metrics.space4 * 2 + 4, height: ceil(size.height) + Metrics.space3 * 2)
+        cachedFittingSize = measured
+        return measured
     }
 
     override func layout() {
