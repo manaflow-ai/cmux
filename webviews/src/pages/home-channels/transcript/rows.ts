@@ -97,11 +97,18 @@ export const STREAM_PREFIX = "stream:";
 const isTextLike = (part: HomePart) => part.type !== "attachment";
 
 /** The other participants' read cursors, by id (HomeMapping reads the first reader by id). */
+const EMPTY_FAILED_KEYS: ReadonlySet<string> = new Set();
+
 export function readersOf(readCursors: Readonly<Record<string, ReadCursor>> | undefined, me: string) {
-  return Object.entries(readCursors ?? {})
-    .filter(([id]) => id !== me)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, cursor]) => ({ id, ...cursor }));
+  const out: ({ id: string } & ReadCursor)[] = [];
+  if (!readCursors) return out;
+  for (const id in readCursors) {
+    if (!Object.prototype.hasOwnProperty.call(readCursors, id) || id === me) continue;
+    const cursor = readCursors[id]!;
+    out.push({ id, seq: cursor.seq, at: cursor.at });
+  }
+  if (out.length > 1) out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return out;
 }
 
 /** My message's delivery (HomeMapping `status`): undefined for others' messages. */
@@ -227,10 +234,25 @@ const INPUT_KEYS = [
 export function transcriptRows(data: TranscriptData, now: number, cache?: RowCache): TranscriptRow[] {
   const { me, conversation } = data;
   cache?.use(me, conversation);
-  const people = new Map(conversation.participants.map((person) => [person.id, person]));
+  const people = new Map<string, HomeParticipant>();
+  for (let i = 0; i < conversation.participants.length; i += 1) {
+    const person = conversation.participants[i]!;
+    people.set(person.id, person);
+  }
   const group = conversation.kind === "group";
   const messages = orderedMessages(data, now);
-  const failed = new Set((data.pending ?? []).filter((entry) => entry.failed).map((entry) => entry.key));
+  let failed: ReadonlySet<string> = EMPTY_FAILED_KEYS;
+  if (data.pending && data.pending.length > 0) {
+    let failedSet: Set<string> | null = null;
+    for (let i = 0; i < data.pending.length; i += 1) {
+      const entry = data.pending[i]!;
+      if (entry.failed) {
+        if (failedSet === null) failedSet = new Set<string>();
+        failedSet.add(entry.key);
+      }
+    }
+    if (failedSet !== null) failed = failedSet;
+  }
   const readers = readersOf(data.readCursors, me);
   const deliveries = new Map<string, Delivery>();
   for (const message of messages) {
