@@ -24,9 +24,16 @@ final class AgentDriveIndicatorView: ClickableButton {
     /// (``SidebarView/driveMenuItem``); nil, or nil for a row, leaves the row out.
     var makeItem: ((SidebarDriveCommand, _ title: String) -> NSMenuItem?)?
 
+    struct NameMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private let fill = CALayer()
     private let glyph = CALayer()
     private let nameLabel = SidebarRowView.label(font: SidebarStyle.subtitleFont)
+    private(set) var cachedNameSize: (key: NameMetricsKey, size: NSSize)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -83,11 +90,24 @@ final class AgentDriveIndicatorView: ClickableButton {
         }
     }
 
+    private func currentNameSize() -> NSSize {
+        let key = NameMetricsKey(text: nameLabel.stringValue, font: nameLabel.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedNameSize, cached.key == key { return cached.size }
+        let size = nameLabel.naturalSize
+        cachedNameSize = (key, size)
+        return size
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     /// The width the indicator takes for its look.
     var preferredWidth: CGFloat {
         guard shown != nil else { return 0 }
         switch variant {
-        case .capsule: return ceil(Metrics.space1 * 1.5 + Self.glyphSide + Metrics.space1 + nameLabel.naturalSize.width + Metrics.space1 * 1.5)
+        case .capsule: return ceil(Metrics.space1 * 1.5 + Self.glyphSide + Metrics.space1 + currentNameSize().width + Metrics.space1 * 1.5)
         case .glyph: return Self.glyphSide + 2
         case .badge: return Self.glyphSide + 6
         case .dot: return SidebarStyle.dotSize
@@ -97,7 +117,7 @@ final class AgentDriveIndicatorView: ClickableButton {
     /// The indicator's height for its look (the capsule is a label tall; the others a glyph).
     var preferredHeight: CGFloat {
         switch variant {
-        case .capsule: max(Self.glyphSide + 5, ceil(nameLabel.naturalSize.height) + 2)
+        case .capsule: max(Self.glyphSide + 5, ceil(currentNameSize().height) + 2)
         case .glyph: Self.glyphSide + 2
         case .badge: Self.glyphSide + 6
         case .dot: SidebarStyle.dotSize
@@ -123,7 +143,7 @@ final class AgentDriveIndicatorView: ClickableButton {
             fill.frame = b
             fill.cornerRadius = b.height / 2 // radius-allow: the agent-drive status capsule, a status mark
             glyph.frame = CGRect(x: Metrics.space1 * 1.5, y: (b.height - g) / 2, width: g, height: g)
-            let size = nameLabel.naturalSize
+            let size = currentNameSize()
             nameLabel.frame = NSRect(x: glyph.frame.maxX + Metrics.space1, y: (b.height - ceil(size.height)) / 2,
                                      width: max(0, b.width - glyph.frame.maxX - Metrics.space1 * 2.5), height: ceil(size.height))
         case .glyph:
