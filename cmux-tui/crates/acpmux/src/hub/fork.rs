@@ -1000,15 +1000,14 @@ impl Hub {
             }),
             // A mode the chat holds for its next agent is the fork's too (`hub/held_mode.rs`).
             mode_held: parent_meta.mode_held.clone(),
-            modes: parent_meta
-                .modes
+            modes: parent_meta.modes.clone().or_else(|| fork_helpers::answered(&res, "modes")),
+            config_options: parent_meta
+                .config_options
                 .clone()
-                .or_else(|| res.get("modes").cloned().filter(|v| !v.is_null()).map(Into::into)),
-            config_options: parent_meta.config_options.clone().or_else(|| {
-                res.get("configOptions").cloned().filter(|v| !v.is_null()).map(Into::into)
-            }),
+                .or_else(|| fork_helpers::answered(&res, "configOptions")),
             models: super::fork_model::for_fork(&parent_meta, res.get("models")),
             permission_policy: parent_meta.permission_policy.clone(),
+            carried_standard: parent_meta.carried_standard,
             policy_source: parent_meta.policy_source.clone(),
             title,
             title_source,

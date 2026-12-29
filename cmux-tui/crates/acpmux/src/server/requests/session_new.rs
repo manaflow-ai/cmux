@@ -327,6 +327,10 @@ pub(super) async fn create(
             super::super::remote_guard::control_of(conn.origin, conn.auth, &params),
             &params,
         ),
+        carried_standard: !remote_start
+            && conn.origin == Origin::Peer
+            && asked_policy
+            && crate::hub::carried_policy::at_standard(&params),
         keep_harness_mode: hub.keeps_harness_mode(agent, &params).await,
         starter: hub.starter_of(conn.origin.web_class(), agent),
         route,

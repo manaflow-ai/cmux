@@ -149,6 +149,8 @@ fn flight(hub: &Arc<Hub>, id: &str) -> Arc<Flight> {
 
 /// Reserve placement under the same gate used by a local child. Concurrent
 /// auto picks may disagree, but only the first persisted destination can run.
+/// Returns the policy the brief carries there (`hub/carried_policy.rs`): `carried` on its first
+/// send, that send's on every later one, so the destination reads one identity.
 pub(super) async fn reserve_remote(
     hub: &Arc<Hub>,
     caller: Option<&str>,
@@ -156,7 +158,8 @@ pub(super) async fn reserve_remote(
     id: &str,
     identity: &Identity,
     host: &str,
-) -> Result<(), RpcError> {
+    carried: Option<(String, bool)>,
+) -> Result<Option<(String, bool)>, RpcError> {
     let flight = flight(hub, id);
     let _gate = flight.gate.lock().await;
     let row = if let Some(row) = hub.briefs.get(id) {
@@ -173,17 +176,26 @@ pub(super) async fn reserve_remote(
     } else {
         let mut row = pending(params, id, identity, host);
         row.set("fromSession", json!(caller));
+        if let Some((policy, standard)) = carried {
+            row.set("carriedPolicy", json!(policy));
+            row.set("carriedStandard", json!(standard));
+        }
         row
     };
+    let standard = row.get("carriedStandard").and_then(Value::as_bool) == Some(true);
+    let carried = row.get("carriedPolicy").and_then(Value::as_str);
+    let carried = carried.map(|policy| (policy.to_owned(), standard));
     hub.briefs.put_durable(row).map_err(|error| RpcError::internal(error.to_string()))?;
-    Ok(())
+    Ok(carried)
 }
 
-/// Reordered replies from concurrent forwards cannot erase a final receipt.
+/// Reordered replies from concurrent forwards cannot erase a final receipt. `sent` is the
+/// identity of the request as it went out, which is what the peer's row pins.
 pub(super) async fn cache_remote(
     hub: &Arc<Hub>,
     id: &str,
     identity: &Identity,
+    sent: &Identity,
     row: Value,
 ) -> Result<Value, RpcError> {
     let flight = flight(hub, id);
@@ -206,7 +218,7 @@ pub(super) async fn cache_remote(
         .with_data(json!({"reason":"dispatch.identity_changed"})));
     }
     check(&previous, identity)?;
-    check(&row, identity)?;
+    check(&row, sent)?;
     // The source daemon owns the durable identity and routing fields. Start
     // with its reservation, then import only peer-owned result fields. This
     // prevents a peer from moving the receipt to another host or caller while

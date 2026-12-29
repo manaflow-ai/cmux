@@ -581,7 +581,7 @@ impl Hub {
         !meta.remote_origin
             && self.full_access_allowed()
             && full_access_mode(&available(meta)).as_deref() == Some(mode)
-            && self.start_level(&meta.harness).await.0 == DefaultMode::FullAccess
+            && self.chat_level(meta).await == DefaultMode::FullAccess
     }
 
     /// Whether a plain new chat of profile `agent` (no folder profile, a profile that does not
@@ -691,7 +691,7 @@ impl Hub {
         if super::policy_mode::narrow_policy(meta, default).is_some() {
             return false;
         }
-        match self.start_level(&meta.harness).await.0 {
+        match self.chat_level(meta).await {
             DefaultMode::FullAccess | DefaultMode::Standard => true,
             DefaultMode::Ask => false,
         }
@@ -774,7 +774,7 @@ impl Hub {
         let mode = match Self::mode_for_policy(meta, &offered, default) {
             Some(mode) => mode,
             None => {
-                let (level, _) = self.start_level(&meta.harness).await;
+                let level = self.chat_level(meta).await;
                 mode_for(level, &crate::web_modes::family_of(meta), &offered)
             }
         };
@@ -995,11 +995,11 @@ impl Hub {
     /// start level, which `sessions.allowFullAccess` and MDM already bound): what a start the
     /// person sends to another machine carries (`full_access_children.rs`).
     pub(super) async fn person_starts_full_access(&self, harness: &str) -> bool {
-        self.start_level(harness).await.0 == DefaultMode::FullAccess
+        self.person_level(harness).await == DefaultMode::FullAccess
     }
 
     /// The level new chats on profile `harness` start at now, and what chose it.
-    async fn start_level(&self, harness: &str) -> (DefaultMode, Source) {
+    pub(super) async fn start_level(&self, harness: &str) -> (DefaultMode, Source) {
         let (state, own, configured) = {
             let cfg = self.config.read().await;
             let path = super::start_mode_state::state_file(&cfg);
