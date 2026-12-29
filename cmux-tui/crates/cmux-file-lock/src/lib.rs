@@ -351,9 +351,7 @@ mod tests {
     #[test]
     fn take_within_handles_zero_and_max_budget_and_busy_io_error() {
         let path = scratch("budgets");
-        // Uncontended with Duration::MAX must not overflow Instant + Duration.
-        let held = FileLock::take_within(open(&path), Kind::Exclusive, Duration::MAX, MIN_STEP)
-            .expect("uncontended lock with max budget");
+        let held = FileLock::take(open(&path), Kind::Exclusive).expect("initial lock");
 
         // Contended with Duration::ZERO fails immediately without sleeping.
         let err = FileLock::take_within(open(&path), Kind::Exclusive, Duration::ZERO, MIN_STEP)
@@ -363,7 +361,17 @@ mod tests {
         assert_eq!(io_err.kind(), io::ErrorKind::WouldBlock);
         assert_eq!(io_err.to_string(), "the file is locked by another holder");
 
-        drop(held);
+        // Contended with Duration::MAX exercises Instant::now().checked_add(Duration::MAX) == None
+        // and polls until the holder releases without panicking on deadline overflow.
+        let taken = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(15));
+                drop(held);
+            });
+            FileLock::take_within(open(&path), Kind::Exclusive, Duration::MAX, MIN_STEP)
+        });
+        assert!(taken.is_ok(), "contended lock with max budget succeeded after release");
+        drop(taken);
         let _ = std::fs::remove_file(&path);
     }
 }
