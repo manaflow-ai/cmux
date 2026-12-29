@@ -500,7 +500,7 @@ mod imp {
                 return Vec::new();
             }
             // Room for children forked between the two calls.
-            let mut children = vec![0 as libc::pid_t; count + 16];
+            let mut children = vec![0 as libc::pid_t; count.saturating_add(16)];
             let Ok(bytes) =
                 c_int::try_from(children.len().saturating_mul(size_of::<libc::pid_t>()))
             else {
@@ -538,9 +538,11 @@ mod imp {
             // field is a plain integer.
             let usage = unsafe { usage.assume_init() };
             // CPU times are Mach absolute units (ticks on Apple silicon).
-            let ticks = u128::from(usage.user_time) + u128::from(usage.system_time);
-            let cpu_ns =
-                ticks * u128::from(self.timebase.numer) / u128::from(self.timebase.denom.max(1));
+            let ticks = u128::from(usage.user_time).saturating_add(u128::from(usage.system_time));
+            let cpu_ns = ticks
+                .saturating_mul(u128::from(self.timebase.numer))
+                .checked_div(u128::from(self.timebase.denom.max(1)))
+                .unwrap_or(0);
             let name = pid_path(pid)
                 .map(|path| executable_basename(&path).to_string())
                 .filter(|name| !name.is_empty())
@@ -582,10 +584,10 @@ mod imp {
         let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         // SAFETY: proc_pidpath writes at most `path.len()` bytes and returns
         // the written byte count (0 or less on failure).
-        let written =
-            unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        let buf_len = u32::try_from(path.len()).ok()?;
+        let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), buf_len) };
         let written = usize::try_from(written).ok().filter(|n| *n > 0)?;
-        let path = std::str::from_utf8(&path[..written.min(path.len())]).ok()?;
+        let path = std::str::from_utf8(path.get(..written.min(path.len()))?).ok()?;
         (!path.is_empty()).then(|| path.to_string())
     }
 
@@ -593,9 +595,10 @@ mod imp {
         let mut name = [0u8; 256];
         // SAFETY: proc_name writes at most `name.len()` bytes and returns the
         // written byte count (0 or less on failure).
-        let written = unsafe { proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        let buf_len = u32::try_from(name.len()).ok()?;
+        let written = unsafe { proc_name(pid, name.as_mut_ptr().cast(), buf_len) };
         let written = usize::try_from(written).ok().filter(|n| *n > 0)?;
-        let name = std::str::from_utf8(&name[..written.min(name.len())]).ok()?;
+        let name = std::str::from_utf8(name.get(..written.min(name.len()))?).ok()?;
         let name = name.trim_end_matches('\0');
         (!name.is_empty()).then(|| name.to_string())
     }

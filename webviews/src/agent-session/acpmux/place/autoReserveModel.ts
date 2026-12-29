@@ -40,5 +40,9 @@ export function poolLevel(pool: number | undefined): PoolLevel {
 /// A keep off the stops snaps down to one, as the Rust setting does.
 export function snapReserve(value: unknown): number {
   const asked = typeof value === "number" && Number.isFinite(value) ? value : DEFAULT_RESERVE;
-  return [...RESERVE_STOPS].reverse().find((stop) => stop <= asked + 1e-9) ?? 0;
+  for (let i = RESERVE_STOPS.length - 1; i >= 0; i -= 1) {
+    const stop = RESERVE_STOPS[i]!;
+    if (stop <= asked + 1e-9) return stop;
+  }
+  return 0;
 }
