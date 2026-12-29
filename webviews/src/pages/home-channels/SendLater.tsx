@@ -14,6 +14,22 @@ export type SendLaterStyle = "clock" | "split";
 const HOUR = 3_600_000;
 /** The morning presets' hour (local time). */
 const MORNING = 9;
+const defaultNow = () => new Date();
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit", weekday: "short" };
+const DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  hour: "numeric",
+  minute: "2-digit",
+  month: "short",
+  day: "numeric",
+};
+const DATE_YEAR_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  hour: "numeric",
+  minute: "2-digit",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+};
 
 /** The presets at `now`: each one's string key and time (ms). */
 export function sendLaterPresets(now: Date): Array<{ key: string; at: number }> {
@@ -25,30 +41,28 @@ export function sendLaterPresets(now: Date): Array<{ key: string; at: number }> 
   };
   // Monday: the next one, a week ahead on a Monday.
   const toMonday = (8 - now.getDay()) % 7 || 7;
-  return [
-    { key: "sendLater.inOneHour", at: now.getTime() + HOUR },
-    { key: "sendLater.inThreeHours", at: now.getTime() + 3 * HOUR },
+  const nowMs = now.getTime();
+  const presets: Array<{ key: string; at: number }> = [
+    { key: "sendLater.inOneHour", at: nowMs + HOUR },
+    { key: "sendLater.inThreeHours", at: nowMs + 3 * HOUR },
     { key: "sendLater.tomorrow", at: morning(1) },
-    ...(toMonday > 1 ? [{ key: "sendLater.monday", at: morning(toMonday) }] : []),
   ];
+  if (toMonday > 1) presets.push({ key: "sendLater.monday", at: morning(toMonday) });
+  return presets;
 }
 
 /** `at` as the person reads it: the time today, the weekday and time this week, else the date. */
 export function sendLaterTime(at: number, now: Date, language: string): string {
   const when = new Date(at);
-  const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
   const days = Math.round((startOfDay(when) - startOfDay(now)) / (24 * HOUR));
   const options: Intl.DateTimeFormatOptions =
     days === 0
-      ? time
+      ? TIME_OPTIONS
       : days > 0 && days < 7
-        ? { ...time, weekday: "short" }
-        : {
-            ...time,
-            month: "short",
-            day: "numeric",
-            ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-          };
+        ? WEEKDAY_TIME_OPTIONS
+        : when.getFullYear() === now.getFullYear()
+          ? DATE_TIME_OPTIONS
+          : DATE_YEAR_TIME_OPTIONS;
   return intl.DateTimeFormat(language, options).format(when);
 }
 
@@ -72,16 +86,10 @@ export interface SendLaterPickerProps {
   onClose(): void;
 }
 
-export function SendLaterPicker({
-  anchor,
-  strings,
-  initial,
-  now = () => new Date(),
-  onPick,
-  onClose,
-}: SendLaterPickerProps) {
+export function SendLaterPicker({ anchor, strings, initial, now = defaultNow, onPick, onClose }: SendLaterPickerProps) {
   const { t, language } = strings;
   const [opened] = useState(now);
+  const [minValue] = useState(() => fieldValue(opened.getTime()));
   const [value, setValue] = useState(() => fieldValue(initial ?? opened.getTime() + HOUR));
   const custom = value ? new Date(value).getTime() : Number.NaN;
   const past = !Number.isFinite(custom) || custom <= now().getTime();
@@ -117,7 +125,7 @@ export function SendLaterPicker({
           className="hc-link-field"
           type="datetime-local"
           value={value}
-          min={fieldValue(opened.getTime())}
+          min={minValue}
           aria-label={t("sendLater.custom")}
           onChange={(event) => setValue(event.target.value)}
         />

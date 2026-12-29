@@ -17,6 +17,10 @@ import {
 import { parentPath } from "./pickerModel";
 import { E } from "./strings";
 
+async function runAsync<T>(work: () => Promise<T>): Promise<T> {
+  return work();
+}
+
 /** The editor's own texts (its string table, pages/editor/strings.ts `EMPTY`). */
 export interface EditorEmptyTexts {
   title: string;
@@ -54,29 +58,27 @@ export function EditorEmptyState({ client, strings, texts, open, now }: EditorEm
       .catch(() => setRecents([]));
   };
 
-  const openPath = async (path: string) => {
+  const openPath = (path: string) => {
     setError(null);
-    try {
-      await open(path);
-    } catch {
+    void runAsync(() => open(path)).catch(() => {
       setError(strings.format(E.errorOpen, baseName(path)));
-    }
+    });
   };
-  const chooseFile = async () => {
+  const chooseFile = () => {
     setError(null);
     const start = recents?.[0] ? parentPath(recents[0].path) : undefined;
-    let value: unknown;
-    try {
-      value = await client.call<unknown>(EDITOR_CHOOSE_FILE_OP, start ? { start } : {});
-    } catch (failure) {
-      console.warn("cmux editor chooseFile failed", failure);
-      return;
-    }
-    const path = parseChosenPath(value);
-    if (path) void openPath(path);
+    const params = start ? { start } : {};
+    void runAsync(() => client.call<unknown>(EDITOR_CHOOSE_FILE_OP, params))
+      .then((value) => {
+        const path = parseChosenPath(value);
+        if (path) openPath(path);
+      })
+      .catch((failure: unknown) => {
+        console.warn("cmux editor chooseFile failed", failure);
+      });
   };
   const onDrop = (item: DroppedItem) => {
-    if (item.path) void openPath(item.path);
+    if (item.path) openPath(item.path);
     else setError(strings.format(E.errorOpen, item.name));
   };
 
@@ -84,11 +86,7 @@ export function EditorEmptyState({ client, strings, texts, open, now }: EditorEm
     <div ref={mountRef} className="ve-root">
       <EmptyState kind="editor" title={texts.title} dropText={texts.drop} onDrop={onDrop} error={error}>
         <div className="ve-actions">
-          <button
-            type="button"
-            className="ve-button ve-button-primary ve-button-large"
-            onClick={() => void chooseFile()}
-          >
+          <button type="button" className="ve-button ve-button-primary ve-button-large" onClick={chooseFile}>
             {texts.choose}
           </button>
         </div>
@@ -100,7 +98,7 @@ export function EditorEmptyState({ client, strings, texts, open, now }: EditorEm
           label={t(E.recentFilesLabel)}
           emptyText={texts.recentsEmpty}
           now={now}
-          onOpen={(item) => void openPath(item.path)}
+          onOpen={(item) => openPath(item.path)}
         />
       </EmptyState>
     </div>

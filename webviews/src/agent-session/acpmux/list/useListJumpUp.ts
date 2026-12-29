@@ -9,6 +9,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { experimentArm } from "../../../experiments/experiment";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { type HeldSpan, SinceTurnHold, sinceCount, sinceNews } from "../conversation/sinceNews";
 import {
   noteUnreadCount,
@@ -53,7 +54,12 @@ export function useListSince(view: {
   const hasNews = sinceRow !== undefined && sinceNews(rows, sinceIndex, held);
   // "157 new messages": counted only when the rows change, never per scroll frame. The spans are new
   // each render; the ones kept per key are what the count reads.
-  const heldKey = held.map((span) => `${span.from}-${span.to}${span.seen ? "s" : ""}`).join(",");
+  let heldKey = "";
+  for (let i = 0; i < held.length; i += 1) {
+    const span = held[i]!;
+    if (i > 0) heldKey += ",";
+    heldKey += `${span.from}-${span.to}${span.seen ? "s" : ""}`;
+  }
   const spans = useHeldPer(heldKey, () => held);
   const messages = useMemo(
     () => (hasNews ? sinceCount(rows, sinceIndex, undefined, spans) : undefined),
@@ -242,8 +248,26 @@ export function useListJumpUp(
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       pressUp();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    let bound = false;
+    const syncVisibility = () => {
+      if (isPageHidden(document)) {
+        if (bound) {
+          window.removeEventListener("keydown", onKey);
+          bound = false;
+        }
+        return;
+      }
+      if (!bound) {
+        window.addEventListener("keydown", onKey);
+        bound = true;
+      }
+    };
+    syncVisibility();
+    const stopVisibility = onPageVisibilityChange(syncVisibility, document);
+    return () => {
+      stopVisibility();
+      if (bound) window.removeEventListener("keydown", onKey);
+    };
   }, [jumpBackHeld, pressUp]);
   // Another chat: its own places (its idle stretch loads with it); nothing held from this one.
   const leftChat = useCommittedEvent(dropBack);

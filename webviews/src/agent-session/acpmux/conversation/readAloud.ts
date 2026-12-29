@@ -7,6 +7,7 @@
 // hibernated mid-message (user, 2026-10-29). The app announces itself with a `readAloud` event
 // (pageHost.ts) and pushes every change; a page without that host keeps the web view's voice.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { postNative } from "../native";
 
 let speaking: string | undefined;
@@ -108,6 +109,8 @@ function subscribe(listener: () => void) {
 /// Escape stops the reading: listened to only while something reads, first in the capture phase, so
 /// the composer's Escape (stop the turn) waits for the next press.
 let escapeOn = false;
+let escapeBound = false;
+let stopEscapeVisibility: (() => void) | undefined;
 function onEscape(event: KeyboardEvent) {
   if (
     event.key !== "Escape" ||
@@ -125,11 +128,29 @@ function onEscape(event: KeyboardEvent) {
   event.stopImmediatePropagation();
   stopReadingAloud();
 }
+function setEscapeBound(bound: boolean) {
+  if (bound === escapeBound || typeof window === "undefined") return;
+  escapeBound = bound;
+  if (bound) window.addEventListener("keydown", onEscape, true);
+  else window.removeEventListener("keydown", onEscape, true);
+}
+function syncEscapeVisibility() {
+  const hidden = typeof document !== "undefined" && isPageHidden(document);
+  setEscapeBound(escapeOn && !hidden);
+}
 function followEscape(on: boolean) {
   if (on === escapeOn || typeof window === "undefined") return;
   escapeOn = on;
-  if (on) window.addEventListener("keydown", onEscape, true);
-  else window.removeEventListener("keydown", onEscape, true);
+  if (on) {
+    syncEscapeVisibility();
+    if (typeof document !== "undefined") {
+      stopEscapeVisibility = onPageVisibilityChange(syncEscapeVisibility, document);
+    }
+  } else {
+    stopEscapeVisibility?.();
+    stopEscapeVisibility = undefined;
+    setEscapeBound(false);
+  }
 }
 
 // Scripts that name their language well enough to pick a voice, tested on letters only (digits and

@@ -95,26 +95,28 @@ function readSubsessionCall(tool: Tool, call: McpCall, name: string): Subsession
   switch (name) {
     case "start_session": {
       const askedName = text(args.name);
-      const asked = {
-        ...(typeof args.prompt === "string" && args.prompt.trim() && { prompt: args.prompt }),
-        ...(text(args.model) && { model: text(args.model) }),
-      };
+      const prompt = typeof args.prompt === "string" && args.prompt.trim() ? args.prompt : undefined;
+      const model = text(args.model);
       const harness = text(result?.value?.harness) ?? text(args.harness);
-      if (running)
-        return { tool: "start", running, ...(askedName && { name: askedName }), ...asked, ...(harness && { harness }) };
+      if (running) {
+        const out: Extract<SubsessionCall, { tool: "start" }> = { tool: "start", running };
+        if (askedName) out.name = askedName;
+        if (prompt) out.prompt = prompt;
+        if (model) out.model = model;
+        if (harness) out.harness = harness;
+        return out;
+      }
       // "Started sub-session tests (sessionId 0199…, depth 1). …", or "Created …" when it waits for a run slot.
       const said = result?.text ? STARTED_SUBSESSION_RE.exec(result.text) : null;
       const sessionId = text(result?.value?.sessionId) ?? said?.[2];
       if (!sessionId) return undefined;
       const resolvedName = text(result?.value?.shortName) ?? text(result?.value?.name) ?? text(said?.[1]) ?? askedName;
-      return {
-        tool: "start",
-        running,
-        sessionId,
-        ...(resolvedName && { name: resolvedName }),
-        ...asked,
-        ...(harness && { harness }),
-      };
+      const out: Extract<SubsessionCall, { tool: "start" }> = { tool: "start", running, sessionId };
+      if (resolvedName) out.name = resolvedName;
+      if (prompt) out.prompt = prompt;
+      if (model) out.model = model;
+      if (harness) out.harness = harness;
+      return out;
     }
     case "send_message": {
       const sessionId = text(args.sessionId);
@@ -123,14 +125,16 @@ function readSubsessionCall(tool: Tool, call: McpCall, name: string): Subsession
       const delivery = result && deliveryOf(result);
       // An ended call that does not say how it was delivered was refused: the generic row shows why.
       if (!running && !delivery) return undefined;
-      return { tool: "send", running, sessionId, text: message, ...(delivery && { delivery }) };
+      const out: Extract<SubsessionCall, { tool: "send" }> = { tool: "send", running, sessionId, text: message };
+      if (delivery) out.delivery = delivery;
+      return out;
     }
     case "list_sessions":
     case "wait_for_sessions": {
       const kind = name === "wait_for_sessions" ? "wait" : "list";
-      const none = { tool: kind, running, timedOut: false, sessions: [] } as SubsessionCall;
-      if (running) return none;
-      if (result?.text.trim() === "None of your sub-sessions is running.") return none;
+      if (running || result?.text.trim() === "None of your sub-sessions is running.") {
+        return { tool: kind, running, timedOut: false, sessions: [] };
+      }
       const rows = result?.value?.sessions;
       if (!Array.isArray(rows)) return undefined;
       const sessions: SubsessionReply[] = [];
@@ -192,7 +196,7 @@ function deliveryOf(result: { value?: Record<string, unknown>; text: string }): 
     case "next_step":
       return { kind: "next_step" };
     case "queued":
-      return { kind: "queued", ...(position !== undefined && { position }) };
+      return position !== undefined ? { kind: "queued", position } : { kind: "queued" };
     case "started":
       return { kind: "started" };
     case "waiting_for_slot":

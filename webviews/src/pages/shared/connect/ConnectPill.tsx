@@ -9,6 +9,12 @@
 import { CONNECT_TONE, type ConnectStatus } from "./connectStatus";
 import "./connectPill.css";
 
+function statusAttr(prefix: string): Record<string, string> {
+  const attr: Record<string, string> = {};
+  attr[`data-${prefix}-status`] = "";
+  return attr;
+}
+
 export function ConnectPill({
   status,
   label,
@@ -29,7 +35,7 @@ export function ConnectPill({
       data-tone={CONNECT_TONE[status]}
       data-connect-pill={status}
       title={hint}
-      {...{ [`data-${dataPrefix}-status`]: "" }}
+      {...statusAttr(dataPrefix)}
     >
       <span className="connect-dot" aria-hidden="true" />
       <span className="connect-pill-text">{label}</span>

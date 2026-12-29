@@ -18,6 +18,10 @@ import {
 import { parentPath } from "./pickerModel";
 import { E } from "./strings";
 
+async function runAsync<T>(work: () => Promise<T>): Promise<T> {
+  return work();
+}
+
 export interface MarkdownEmptyStateProps {
   client: PageClient;
   strings: Strings;
@@ -45,35 +49,36 @@ export function MarkdownEmptyState({ client, strings, open, now }: MarkdownEmpty
       .catch(() => setRecents([]));
   };
 
-  const openPath = async (path: string) => {
+  const openPath = (path: string) => {
     setError(null);
-    if (!isMarkdownName(path)) return setError(strings.format(E.errorNotMarkdown, baseName(path)));
-    try {
-      await open(path);
-    } catch (failure) {
+    if (!isMarkdownName(path)) {
+      setError(strings.format(E.errorNotMarkdown, baseName(path)));
+      return;
+    }
+    void runAsync(() => open(path)).catch((failure: unknown) => {
       setError(
         isPageError(failure) && failure.code === MARKDOWN_NOT_MARKDOWN
           ? strings.format(E.errorNotMarkdown, baseName(path))
           : strings.format(E.errorOpen, baseName(path)),
       );
-    }
+    });
   };
-  const chooseFile = async () => {
+  const chooseFile = () => {
     setError(null);
     const start = recents?.[0] ? parentPath(recents[0].path) : undefined;
-    let value: unknown;
-    try {
-      value = await client.call<unknown>(MARKDOWN_CHOOSE_FILE_OP, start ? { start } : {});
-    } catch (failure) {
-      console.warn("cmux markdown chooseFile failed", failure);
-      return;
-    }
-    const path = parseChosenPath(value);
-    if (path) void openPath(path);
+    const params = start ? { start } : {};
+    void runAsync(() => client.call<unknown>(MARKDOWN_CHOOSE_FILE_OP, params))
+      .then((value) => {
+        const path = parseChosenPath(value);
+        if (path) openPath(path);
+      })
+      .catch((failure: unknown) => {
+        console.warn("cmux markdown chooseFile failed", failure);
+      });
   };
   const onDrop = (item: DroppedItem) => {
     if (!isMarkdownName(item.name)) return setError(strings.format(E.errorNotMarkdown, item.name));
-    if (item.path) void openPath(item.path);
+    if (item.path) openPath(item.path);
     else setError(strings.format(E.errorOpen, item.name));
   };
 
@@ -81,11 +86,7 @@ export function MarkdownEmptyState({ client, strings, open, now }: MarkdownEmpty
     <div ref={mountRef} className="ve-root">
       <EmptyState kind="markdown" title={t(E.markdownTitle)} dropText={t(E.dropFile)} onDrop={onDrop} error={error}>
         <div className="ve-actions">
-          <button
-            type="button"
-            className="ve-button ve-button-primary ve-button-large"
-            onClick={() => void chooseFile()}
-          >
+          <button type="button" className="ve-button ve-button-primary ve-button-large" onClick={chooseFile}>
             {t(E.markdownChoose)}
           </button>
         </div>
@@ -97,7 +98,7 @@ export function MarkdownEmptyState({ client, strings, open, now }: MarkdownEmpty
           label={t(E.recentFilesLabel)}
           emptyText={t(E.recentFilesEmpty)}
           now={now}
-          onOpen={(item) => void openPath(item.path)}
+          onOpen={(item) => openPath(item.path)}
         />
       </EmptyState>
     </div>

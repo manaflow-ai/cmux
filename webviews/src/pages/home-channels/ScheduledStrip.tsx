@@ -20,7 +20,9 @@ export interface ScheduledStripProps {
   now?: () => Date;
 }
 
-export function ScheduledStrip({ entries, book, strings, disabled, now = () => new Date() }: ScheduledStripProps) {
+const defaultNow = () => new Date();
+
+export function ScheduledStrip({ entries, book, strings, disabled, now = defaultNow }: ScheduledStripProps) {
   const { t, format, language } = strings;
   const [editing, setEditing] = useState<string | undefined>();
   const [picking, setPicking] = useState<{ entry: HomeScheduled; anchor: Element } | undefined>();
