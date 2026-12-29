@@ -59,8 +59,16 @@ export function EnvironmentCard({
   // A new row's place is kept for the next render (React's state-from-props update: it renders again at once).
   if (places !== placed) setPlaced(places);
   const local = inPlaces(rows, places);
-  const shown = current ? local.find((project) => project.cwd === current) : undefined;
-  const others = local.filter((project) => project.cwd !== current).slice(0, OTHER_PROJECTS);
+  let shown: Project | undefined;
+  const others: Project[] = [];
+  for (let i = 0; i < local.length; i += 1) {
+    const project = local[i]!;
+    if (current && project.cwd === current) {
+      if (shown === undefined) shown = project;
+    } else if (others.length < OTHER_PROJECTS) {
+      others.push(project);
+    }
+  }
   const where = machineName ?? t("composer.thisMac");
   const head: Project | undefined = shown ?? (current ? { cwd: current, label: labelOf(current) } : undefined);
   return (
@@ -153,8 +161,11 @@ function ProjectRow({
 }
 
 function labelOf(cwd: string): string {
-  const parts = cwd.replace(/\/+$/, "").split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? cwd;
+  let end = cwd.length;
+  while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return cwd;
+  const slash = cwd.lastIndexOf("/", end - 1);
+  return slash >= 0 ? cwd.slice(slash + 1, end) : cwd.slice(0, end);
 }
 
 /// Chats waiting on the user: needs input, failed, or lost its agent.
