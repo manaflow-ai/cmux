@@ -13,6 +13,25 @@ export type ExperimentSwitches = Readonly<Record<string, boolean>>;
 
 let current: ExperimentSwitches = {};
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /// The host's `experiments` object: each `true` value is on, anything else (or a missing key) is off.
 /// A `false` the host sent is kept apart from a missing key (`experimentSwitchOff`), so a switch that is
@@ -43,7 +62,7 @@ export function setExperimentSwitches(value: unknown): void {
   }
   if (same && currentCount === nextCount) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The switches object as it is now. A change swaps in a new object (never mutates this one), so a
@@ -66,7 +85,10 @@ export function experimentSwitchOff(name: string): boolean {
 /// is not a component (ui/hoverLook.ts sets a root attribute from its switch).
 export function subscribeExperimentSwitches(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 const subscribe = subscribeExperimentSwitches;
