@@ -14,6 +14,7 @@
 // find the selection, its parent and a typed name by indexes built once per `lines`, not by a scan.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
@@ -202,12 +203,19 @@ export function Tree({
           padding;
   }, [findViewport]);
   useLayoutEffect(() => {
-    const initial = readMargin();
-    if (initial !== undefined) {
-      lastMarginRef.current = initial;
-      setScrollMargin((previous) => (previous === initial ? previous : initial));
-    }
     const scroller = findViewport();
+    const doc = scroller?.ownerDocument ?? element.current?.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMarginRef.current = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) {
+      const initial = readMargin();
+      if (initial !== undefined) applyMargin(initial);
+    }
     if (!scroller) return;
     const targets: Element[] = [];
     for (let node: HTMLElement | null = element.current; node; node = node.parentElement) {
@@ -215,17 +223,30 @@ export function Tree({
       if (node === scroller) break;
     }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMargin();
+        if (next !== undefined && next !== lastMarginRef.current) applyMargin(next);
+      }
+    }, doc);
     const stop = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readMargin();
       if (next === undefined || next === lastMarginRef.current) return;
-      const commit = () => {
-        lastMarginRef.current = next;
-        setScrollMargin((previous) => (previous === next ? previous : next));
-      };
+      const commit = () => applyMargin(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [findViewport, readMargin]);
 
   // One function per `lines`: TanStack measures every line again when it changes.

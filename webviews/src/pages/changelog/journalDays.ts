@@ -4,6 +4,7 @@ import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   useCallback,
   useLayoutEffect,
@@ -91,29 +92,49 @@ export function useDayWindow(
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
     let lastTop = -1;
     const read = (): number | undefined => {
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 && rect.height <= 0) return undefined;
-      return Math.round(rect.top + (element.ownerDocument.defaultView?.scrollY ?? 0));
+      return Math.round(rect.top + (doc.defaultView?.scrollY ?? 0));
     };
-    const initial = read();
-    if (initial !== undefined) {
-      lastTop = initial;
-      setTop((was) => (was === initial ? was : initial));
+    const applyTop = (next: number) => {
+      if (!active) return;
+      lastTop = next;
+      setTop((was) => (was === next ? was : next));
+    };
+    if (!pending) {
+      const initial = read();
+      if (initial !== undefined) applyTop(initial);
     }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = read();
+        if (next !== undefined && next !== lastTop) applyTop(next);
+      }
+    }, doc);
     const stop = observeElementResize(element.closest("main") ?? element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = read();
       if (next === undefined || next === lastTop) return;
-      const commit = () => {
-        lastTop = next;
-        setTop((was) => (was === next ? was : next));
-      };
+      const commit = () => applyTop(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {
