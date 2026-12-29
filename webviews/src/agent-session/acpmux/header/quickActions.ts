@@ -44,10 +44,12 @@ export interface QuickAction {
 }
 
 const ids: readonly QuickActionId[] = ["changes", "preview", "terminal", "splitDown", "browser", "files", "newTab"];
+const ID_RANK = new Map<QuickActionId, number>(ids.map((id, index) => [id, index]));
 /// Not shown until a person adds them (in the chat menu meanwhile).
 /// Preview too (Leo 2026-10-20, "these buttons are kind of weird"): the chat's page is a "..." row.
 const OFF_BY_DEFAULT: ReadonlySet<QuickActionId> = new Set(["preview", "newTab", "files", "splitDown"]);
-const isId = (value: unknown): value is QuickActionId => ids.includes(value as QuickActionId);
+const isId = (value: unknown): value is QuickActionId =>
+  typeof value === "string" && ID_RANK.has(value as QuickActionId);
 const isMode = (value: unknown): value is QuickActionMode => value === "toggle" || value === "open";
 
 export const QUICK_ACTION_DEFAULTS: readonly QuickAction[] = ids
@@ -59,9 +61,18 @@ export function readQuickActions(layout: Record<string, unknown> | undefined): r
   const list = layout?.quickActions;
   if (!Array.isArray(list)) return QUICK_ACTION_DEFAULTS;
   const actions: QuickAction[] = [];
-  for (const entry of list) {
-    const raw = typeof entry === "string" ? { id: entry } : (entry as { id?: unknown; mode?: unknown } | null);
-    if (!raw || !isId(raw.id) || actions.some((action) => action.id === raw.id)) continue;
+  const seen = new Set<QuickActionId>();
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (typeof entry === "string") {
+      if (!isId(entry) || seen.has(entry)) continue;
+      seen.add(entry);
+      actions.push({ id: entry, mode: "toggle" });
+      continue;
+    }
+    const raw = entry as { id?: unknown; mode?: unknown } | null;
+    if (!raw || !isId(raw.id) || seen.has(raw.id)) continue;
+    seen.add(raw.id);
     actions.push({ id: raw.id, mode: isMode(raw.mode) ? raw.mode : "toggle" });
   }
   return actions;
@@ -106,11 +117,15 @@ export const QUICK_ACTION_IDS: readonly QuickActionId[] = ids;
 /// in its default mode.
 export function withShown(list: readonly QuickAction[], id: QuickActionId, shown: boolean): readonly QuickAction[] {
   if (!shown) return list.filter((action) => action.id !== id);
-  if (list.some((action) => action.id === id)) return list;
-  const rank = ids.indexOf(id);
-  const at = list.findIndex((action) => ids.indexOf(action.id) > rank);
+  const rank = ID_RANK.get(id) ?? -1;
+  let at = list.length;
+  for (let i = 0; i < list.length; i += 1) {
+    const action = list[i]!;
+    if (action.id === id) return list;
+    if (at === list.length && (ID_RANK.get(action.id) ?? -1) > rank) at = i;
+  }
   const next = [...list];
-  next.splice(at < 0 ? next.length : at, 0, { id, mode: "toggle" });
+  next.splice(at, 0, { id, mode: "toggle" });
   return next;
 }
 
@@ -130,5 +145,13 @@ export function withMode(
   id: QuickActionId,
   mode: QuickActionMode,
 ): readonly QuickAction[] {
-  return list.map((action) => (action.id === id ? { id, mode } : action));
+  let next: QuickAction[] | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const action = list[i]!;
+    if (action.id === id && action.mode !== mode) {
+      next ??= [...list];
+      next[i] = { id, mode };
+    }
+  }
+  return next ?? list;
 }
