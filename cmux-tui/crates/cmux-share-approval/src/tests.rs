@@ -92,3 +92,34 @@ fn a_control_approval_signs_its_own_first_line() {
     assert_ne!(share.canonical(), control.canonical(), "one tap signs one grant");
     assert_eq!(ask("cmux.other.v1").unwrap_err().code, "share.bad_version");
 }
+
+#[test]
+fn confirmed_at_visitor_handles_json_strings_numbers_extremes_and_rejects_invalid() {
+    let base = asked_like(&vectors()[0]);
+    for ts in [0_u64, 1, 1_794_700_000, u64::MAX] {
+        let mut a = base.clone();
+        a.confirmed_at = ts;
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(json.contains(&format!("\"confirmed_at\":\"{ts}\"")), "{json}");
+        let from_str_back: ShareApproval = serde_json::from_str(&json).unwrap();
+        assert_eq!(from_str_back, a);
+        assert_eq!(a.wire()["confirmed_at"], ts.to_string());
+        let canonical = a.canonical();
+        assert!(canonical.contains(&format!("\nconfirmed_at={ts}\n")), "{canonical}");
+    }
+
+    // Raw JSON integer number (not wrapped in serde_json::Value)
+    let raw_num = format!(
+        r#"{{"v":"{VERSION}","target":"m","asker":"p","confirmed_by":"u","confirmed_at":1794700000,"nonce":"n","signature":""}}"#
+    );
+    let parsed: ShareApproval = serde_json::from_str(&raw_num).unwrap();
+    assert_eq!(parsed.confirmed_at, 1_794_700_000);
+
+    // Invalid types and negative / float numbers must be rejected.
+    for bad in ["-1", "1.5", "true", "null", "\"-5\"", "\"abc\"", "\"18446744073709551616\""] {
+        let raw = format!(
+            r#"{{"v":"{VERSION}","target":"m","asker":"p","confirmed_by":"u","confirmed_at":{bad},"nonce":"n","signature":""}}"#
+        );
+        assert!(serde_json::from_str::<ShareApproval>(&raw).is_err(), "accepted {bad}");
+    }
+}

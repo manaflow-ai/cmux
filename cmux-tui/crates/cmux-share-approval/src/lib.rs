@@ -9,7 +9,8 @@
 //! (in acpmux) holds every side to one canonical string.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use std::fmt;
 
 /// The approval format; the first line of [`ShareApproval::canonical`].
 pub const VERSION: &str = "cmux.share-approval.v1";
@@ -47,13 +48,62 @@ pub struct ShareApproval {
     pub signature: String,
 }
 
-fn unix_seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
-    match Value::deserialize(deserializer)? {
-        Value::Number(number) => number.as_u64(),
-        Value::String(text) => text.parse().ok(),
-        _ => None,
+const DEC_PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+#[inline]
+fn format_u64_stack(mut value: u64, buf: &mut [u8; 20]) -> &str {
+    let mut pos = buf.len();
+    while value >= 100 {
+        let pair = (value.checked_rem(100).unwrap_or(0) as usize).saturating_mul(2);
+        value = value.checked_div(100).unwrap_or(0);
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
+        }
     }
-    .ok_or_else(|| serde::de::Error::custom("confirmed_at must be whole Unix seconds"))
+    if value >= 10 {
+        let pair = (value as usize).saturating_mul(2);
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
+        }
+    } else {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(value as u8);
+        }
+    }
+    buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("0")
+}
+
+fn unix_seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    struct UnixSecondsVisitor;
+
+    impl serde::de::Visitor<'_> for UnixSecondsVisitor {
+        type Value = u64;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("confirmed_at must be whole Unix seconds")
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            u64::try_from(value).map_err(|_| E::custom("confirmed_at must be whole Unix seconds"))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            value.parse::<u64>().map_err(|_| E::custom("confirmed_at must be whole Unix seconds"))
+        }
+    }
+
+    deserializer.deserialize_any(UnixSecondsVisitor)
 }
 
 fn decimal<S: serde::Serializer>(secs: &u64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -151,15 +201,47 @@ impl ShareApproval {
     /// (`CmuxRemoteShareApproval.canonical`); `share_approval_vectors.json`
     /// holds both sides to it.
     pub fn canonical(&self) -> String {
-        format!(
-            "{}\ntarget={}\nasker={}\nconfirmed_by={}\nconfirmed_at={}\nnonce={}",
-            self.v, self.target, self.asker, self.confirmed_by, self.confirmed_at, self.nonce
-        )
+        let mut secs_buf = [0_u8; 20];
+        let secs = format_u64_stack(self.confirmed_at, &mut secs_buf);
+        // Fixed labels: "\ntarget=" (8) + "\nasker=" (7) + "\nconfirmed_by=" (14)
+        // + "\nconfirmed_at=" (14) + "\nnonce=" (7) = 50 bytes.
+        let cap = 50usize
+            .saturating_add(self.v.len())
+            .saturating_add(self.target.len())
+            .saturating_add(self.asker.len())
+            .saturating_add(self.confirmed_by.len())
+            .saturating_add(secs.len())
+            .saturating_add(self.nonce.len());
+        let mut out = String::with_capacity(cap);
+        out.push_str(&self.v);
+        out.push_str("\ntarget=");
+        out.push_str(&self.target);
+        out.push_str("\nasker=");
+        out.push_str(&self.asker);
+        out.push_str("\nconfirmed_by=");
+        out.push_str(&self.confirmed_by);
+        out.push_str("\nconfirmed_at=");
+        out.push_str(secs);
+        out.push_str("\nnonce=");
+        out.push_str(&self.nonce);
+        out
     }
 
     /// The approval as it travels: the JSON object the target reads back.
     pub fn wire(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
+        let mut secs_buf = [0_u8; 20];
+        let secs = format_u64_stack(self.confirmed_at, &mut secs_buf);
+        let mut map = Map::with_capacity(9);
+        map.insert("v".to_owned(), Value::String(self.v.clone()));
+        map.insert("target".to_owned(), Value::String(self.target.clone()));
+        map.insert("target_name".to_owned(), Value::String(self.target_name.clone()));
+        map.insert("asker".to_owned(), Value::String(self.asker.clone()));
+        map.insert("asker_name".to_owned(), Value::String(self.asker_name.clone()));
+        map.insert("confirmed_by".to_owned(), Value::String(self.confirmed_by.clone()));
+        map.insert("confirmed_at".to_owned(), Value::String(secs.to_owned()));
+        map.insert("nonce".to_owned(), Value::String(self.nonce.clone()));
+        map.insert("signature".to_owned(), Value::String(self.signature.clone()));
+        Value::Object(map)
     }
 
     pub fn display_target(&self) -> &str {
