@@ -50,7 +50,7 @@ describe("Wave 130 120Hz perf regressions", () => {
       artist: "Band",
       playing: true,
       position: 10,
-      duration: 120,
+      duration: 185,
       source: "  Spotify  ",
       artwork: "data:image/png;base64,AA",
       positionDate: 1000,
@@ -60,7 +60,7 @@ describe("Wave 130 120Hz perf regressions", () => {
       artist: "Band",
       playing: true,
       position: 10,
-      duration: 120,
+      duration: 185,
       source: "Spotify",
       artwork: "data:image/png;base64,AA",
     });
