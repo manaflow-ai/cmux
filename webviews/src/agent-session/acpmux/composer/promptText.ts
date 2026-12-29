@@ -37,33 +37,22 @@ export type PromptFacts = {
 /// Whether the prompt as typed still shows a prompt ↑ recalled.
 export type RecallProbe = (text: string) => boolean;
 
+const WHITESPACE_CHAR_RE = /\s/;
+
 const isWhitespace = (text: string, index: number): boolean => {
   const code = text.charCodeAt(index);
-  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && /\s/.test(text[index]!);
+  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && WHITESPACE_CHAR_RE.test(text[index]!);
 };
 
-/// Scans only leading whitespace (and, when starting with `/`, the leading command token) instead
-/// of calling `text.trim()` twice over the whole draft on every keystroke.
-function leadingPromptShape(text: string): { empty: boolean; command: string | undefined } {
-  const length = text.length;
-  let start = 0;
-  while (start < length && isWhitespace(text, start)) start += 1;
-  if (start === length) return { empty: true, command: undefined };
-  if (text.charCodeAt(start) !== 47) return { empty: false, command: undefined };
-  let end = start + 1;
-  while (end < length && !isWhitespace(text, end)) end += 1;
-  return { empty: false, command: end > start + 1 ? text.slice(start, end) : undefined };
+function notifyListeners(set: Set<() => void>): void {
+  const size = set.size;
+  if (size === 0) return;
+  if (size === 1) {
+    set.values().next().value!();
+    return;
+  }
+  for (const listener of Array.from(set)) listener();
 }
-
-const sameFacts = (left: PromptFacts, right: PromptFacts) =>
-  left.blank === right.blank &&
-  left.empty === right.empty &&
-  left.command === right.command &&
-  left.mention?.start === right.mention?.start &&
-  left.mention?.query === right.mention?.query &&
-  left.recalling === right.recalling &&
-  left.slashDismissed === right.slashDismissed &&
-  left.mentionDismissed === right.mentionDismissed;
 
 export class PromptText {
   #text: string;
@@ -108,7 +97,7 @@ export class PromptText {
       this.#dismissed.clear();
       this.#dismissedVersion += 1;
     }
-    if (changed) for (const listener of Array.from(this.#textListeners)) listener();
+    if (changed) notifyListeners(this.#textListeners);
     if (changed || moved || cleared) this.#notify();
   }
 
@@ -169,24 +158,61 @@ export class PromptText {
       cached.probe === probe
     )
       return this.#facts;
-    this.#factsFor = { text, caret, mention: this.#mention, dismissed, probe };
-    const { empty, command } = leadingPromptShape(text);
-    const next: PromptFacts = {
+    const mention = this.#mention;
+    if (cached) {
+      cached.text = text;
+      cached.caret = caret;
+      cached.mention = mention;
+      cached.dismissed = dismissed;
+      cached.probe = probe;
+    } else {
+      this.#factsFor = { text, caret, mention, dismissed, probe };
+    }
+    const length = text.length;
+    const blank = length === 0;
+    let start = 0;
+    while (start < length && isWhitespace(text, start)) start += 1;
+    const empty = start === length;
+    let command: string | undefined;
+    if (!empty && text.charCodeAt(start) === 47) {
+      let end = start + 1;
+      while (end < length && !isWhitespace(text, end)) end += 1;
+      if (end > start + 1) command = text.slice(start, end);
+    }
+    const recalling = probe(text);
+    const slashDismissed = this.#dismissed.has("slash");
+    const mentionDismissed = this.#dismissed.has("mention");
+    const prev = this.#facts;
+    if (
+      prev &&
+      prev.blank === blank &&
+      prev.empty === empty &&
+      prev.command === command &&
+      prev.mention?.start === mention?.start &&
+      prev.mention?.query === mention?.query &&
+      prev.recalling === recalling &&
+      prev.slashDismissed === slashDismissed &&
+      prev.mentionDismissed === mentionDismissed
+    ) {
+      if (this.#unshown && (prev.text !== text || prev.caret !== caret)) {
+        const updated = { ...prev, text, caret };
+        this.#facts = updated;
+        return updated;
+      }
+      return prev;
+    }
+    this.#facts = {
       text,
       caret,
-      blank: text === "",
+      blank,
       empty,
       command,
-      mention: this.#mention,
-      recalling: probe(text),
-      slashDismissed: this.#dismissed.has("slash"),
-      mentionDismissed: this.#dismissed.has("mention"),
+      mention,
+      recalling,
+      slashDismissed,
+      mentionDismissed,
     };
-    if (!this.#facts || !sameFacts(this.#facts, next)) {
-      this.#facts = next;
-      this.#unshown = true;
-    } else if (this.#unshown && (this.#facts.text !== text || this.#facts.caret !== caret))
-      this.#facts = { ...this.#facts, text, caret };
+    this.#unshown = true;
     return this.#facts;
   }
 
@@ -197,7 +223,7 @@ export class PromptText {
   }
 
   #notify() {
-    for (const listener of Array.from(this.#listeners)) listener();
+    notifyListeners(this.#listeners);
   }
 
   /// The frame draws the current prompt, including text that changed without changing its controls.

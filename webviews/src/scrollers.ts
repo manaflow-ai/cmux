@@ -1409,22 +1409,33 @@ export function markSidewaysEdges(box: Element): void {
 export function installScrollEdges(element: HTMLElement): () => void {
   let lastAbove = element.hasAttribute(MORE_ABOVE_ATTRIBUTE);
   let lastBelow = element.hasAttribute(MORE_BELOW_ATTRIBUTE);
-  const update = () => {
+  const prepareUpdate = (fromObserver: boolean): (() => void) | undefined => {
+    // Preserve fade attributes across hidden-tab 0x0 collapse during ResizeObserver callbacks.
+    if (fromObserver && element.clientHeight <= 0 && element.scrollHeight <= 0 && (lastAbove || lastBelow)) {
+      return undefined;
+    }
     const edges = scrollEdges(element);
-    if (edges.above !== lastAbove) {
-      lastAbove = edges.above;
-      element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
-    }
-    if (edges.below !== lastBelow) {
-      lastBelow = edges.below;
-      element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
-    }
+    if (edges.above === lastAbove && edges.below === lastBelow) return undefined;
+    return () => {
+      if (edges.above !== lastAbove) {
+        lastAbove = edges.above;
+        element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
+      }
+      if (edges.below !== lastBelow) {
+        lastBelow = edges.below;
+        element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+      }
+    };
   };
+  const update = () => {
+    prepareUpdate(false)?.();
+  };
+  const onResize = (): (() => void) | undefined => prepareUpdate(true);
   update();
   element.addEventListener("scroll", update, { passive: true });
   const targets: Element[] = [element];
   for (const child of element.children) targets.push(child);
-  const stopResize = observeElementsResize(targets, update);
+  const stopResize = observeElementsResize(targets, onResize);
   return () => {
     element.removeEventListener("scroll", update);
     stopResize();

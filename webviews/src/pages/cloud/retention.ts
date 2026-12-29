@@ -165,22 +165,37 @@ export function capOffer(error: unknown, machines: readonly CloudMachine[]): Cap
  */
 function pauseOffer(busy: unknown, machines: readonly CloudMachine[]): CapOffer | undefined {
   if (!Array.isArray(busy)) return undefined;
-  const named = busy
-    .filter((b): b is { machine: string; name?: unknown; last_active_at?: unknown } => typeof b?.machine === "string")
-    .map((b) => ({ ...b, used: typeof b.last_active_at === "number" ? b.last_active_at : 0 }))
-    .sort((a, b) => a.used - b.used)[0];
-  if (!named) return undefined;
-  const known = machines.find((machine) => machine.id === named.machine);
-  const name = typeof named.name === "string" && named.name ? named.name : known?.name || named.machine;
-  return { kind: "pause", machine: named.machine, name };
+  let best: { machine: string; name?: unknown } | undefined;
+  let bestUsed = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < busy.length; i += 1) {
+    const entry = busy[i] as { machine?: unknown; name?: unknown; last_active_at?: unknown } | null | undefined;
+    if (typeof entry?.machine !== "string") continue;
+    const used = typeof entry.last_active_at === "number" ? entry.last_active_at : 0;
+    if (!best || used < bestUsed) {
+      best = { machine: entry.machine, name: entry.name };
+      bestUsed = used;
+    }
+  }
+  if (!best) return undefined;
+  const known = machines.find((machine) => machine.id === best.machine);
+  const name = typeof best.name === "string" && best.name ? best.name : known?.name || best.machine;
+  return { kind: "pause", machine: best.machine, name };
 }
 
 /** The paused machine used longest ago that nobody kept: the one "Archive and delete" frees first. */
 export function oldestPaused(machines: readonly CloudMachine[]): CloudMachine | undefined {
-  const used = (machine: CloudMachine) => machine.last_active_at ?? machine.created_at;
-  return machines
-    .filter((machine) => canArchive(machine) && machine.status === "paused")
-    .sort((a, b) => used(a) - used(b) || a.created_at - b.created_at)[0];
+  let best: CloudMachine | undefined;
+  let bestUsed = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    if (machine.status !== "paused" || !canArchive(machine)) continue;
+    const used = machine.last_active_at ?? machine.created_at;
+    if (!best || used < bestUsed || (used === bestUsed && machine.created_at < best.created_at)) {
+      best = machine;
+      bestUsed = used;
+    }
+  }
+  return best;
 }
 
 /** The archive snapshots (`archive_of`), newest first. */
