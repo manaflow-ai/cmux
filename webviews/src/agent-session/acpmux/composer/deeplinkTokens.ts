@@ -1,6 +1,7 @@
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
-import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
+import { Decoration, type DecorationSet } from "@milkdown/kit/prose/view";
+import { textblockDecorations } from "./textblockDecorations";
 import { deeplinks } from "./deeplinks";
 import { toolWords } from "../toolMentions";
 
@@ -50,46 +51,11 @@ function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: n
   ]);
 }
 
-/// Runs `visit` on each textblock (not code) that `from...to` touches.
-function eachTextblock(doc: ProseNode, from: number, to: number, visit: (block: ProseNode, pos: number) => void) {
-  const size = doc.content.size;
-  doc.nodesBetween(Math.max(0, Math.min(from, size)), Math.max(0, Math.min(to, size)), (node, pos) => {
-    if (!node.isTextblock) return true;
-    if (!node.type.spec.code) visit(node, pos);
-    return false;
-  });
-}
-
 /// Marks each cmux deeplink in the draft, drawing nothing itself.
 export function deeplinkTokensPlugin(): Plugin {
-  const decorateAll = (doc: ProseNode) => {
-    let set = DecorationSet.empty;
-    doc.descendants((node, pos) => {
-      if (!node.isTextblock) return true;
-      if (!node.type.spec.code) set = redecorate(set, doc, node, pos);
-      return false;
-    });
-    return set;
-  };
   return new Plugin({
     key,
-    state: {
-      init: (_config, state) => decorateAll(state.doc),
-      apply: (tr, value, _old, state) => {
-        if (!tr.docChanged) return value;
-        const { doc } = state;
-        let set = value.map(tr.mapping, doc);
-        tr.mapping.maps.forEach((map, index) => {
-          const later = tr.mapping.slice(index + 1);
-          map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-            eachTextblock(doc, later.map(newFrom, -1), later.map(newTo, 1), (block, pos) => {
-              set = redecorate(set, doc, block, pos);
-            });
-          });
-        });
-        return set;
-      },
-    },
+    state: textblockDecorations(redecorate),
     props: {
       decorations: (state) => key.getState(state),
     },
