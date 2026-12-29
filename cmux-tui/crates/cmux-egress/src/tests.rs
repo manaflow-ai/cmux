@@ -389,3 +389,16 @@ fn http_and_ws_deps_are_gated_behind_features() {
         );
     }
 }
+
+#[test]
+fn stripped_hosts_match_source_hosts_txt() {
+    let from_source: Vec<&str> = include_str!("../hosts.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let from_stripped: Vec<&str> = HOSTS_TXT.lines().collect();
+    assert_eq!(from_stripped, from_source);
+    assert!(!HOSTS_TXT.contains('#'));
+    assert!(HOSTS_TXT.len() < include_str!("../hosts.txt").len() / 5);
+}

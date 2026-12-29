@@ -37,6 +37,7 @@ cmux-tui/crates/cmux-braid-path/src/**
 cmux-tui/crates/cmux-build-space/Cargo.toml
 cmux-tui/crates/cmux-build-space/src/**
 cmux-tui/crates/cmux-egress/Cargo.toml
+cmux-tui/crates/cmux-egress/build.rs
 cmux-tui/crates/cmux-egress/hosts.txt
 cmux-tui/crates/cmux-egress/src/**
 cmux-tui/crates/cmux-embed-macros/Cargo.toml

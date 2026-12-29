@@ -68,7 +68,7 @@ describe("manifest", () => {
     const errors = new SchemaValidator(manifestSchema()).validate(manifest)
     expect(errors).toEqual([])
     expect(manifest.implements["cmux.widget/1"].options).toMatchObject({ sizes: ["small", "medium", "large"], places: ["newtab", "sidebar"], refresh: { everySeconds: 900 } })
-    expect(built).toContain("renderWeather: () => renderWeather")
+    expect(built).toMatch(/renderWeather:\s*\(\)\s*=>\s*renderWeather/)
     expect(() => readFileSync(join(dir, "BUNDLED"))).toThrow()
     readFileSync(join(dir, "STORE"))
     readFileSync(join(dir, manifest.icon))
