@@ -3,11 +3,11 @@ import Testing
 @testable import CmuxMobileModel
 
 @Suite struct WorkspaceListLoadTests {
-    /// Virtual attempt clock with no wall-clock drift.
+    /// A recorder whose origin is a deterministic fake clock with no wall-clock drift.
     private final class Origin: @unchecked Sendable {
         let start = ContinuousClock.now
-        var ms: Double { 0 }
         var now: ContinuousClock.Instant { start }
+        var ms: Double { 0 }
     }
 
     private func recorder(_ origin: Origin, network: String? = "cellular") -> WorkspaceListLoadRecorder {

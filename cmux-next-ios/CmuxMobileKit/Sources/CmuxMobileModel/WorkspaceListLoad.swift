@@ -220,14 +220,14 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     private var observers: [@Sendable (WorkspaceListLoad) -> Void] = []
     private let elapsed: @Sendable () -> (attempt: String, ms: Double)
     private let network: @Sendable () -> String?
-    private let clockNow: @Sendable () -> ContinuousClock.Instant
+    private let now: @Sendable () -> ContinuousClock.Instant
 
     public init(elapsed: (@Sendable () -> (attempt: String, ms: Double))? = nil,
                 network: (@Sendable () -> String?)? = nil,
                 now: (@Sendable () -> ContinuousClock.Instant)? = nil) {
         self.elapsed = elapsed ?? { (ConnectTimeline.shared.attemptName, ConnectTimeline.shared.elapsedMillis) }
         self.network = network ?? { LatencyRecorder.shared.network?.rawValue }
-        self.clockNow = now ?? { .now }
+        self.now = now ?? { .now }
     }
 
     /// Calls `observer` with each load when it ends, and again when "Updating…" clears after it
@@ -239,7 +239,7 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     /// The link to `macID` came up: its path, transport and dial steps, for the next load.
     public func noteLink(macID: String, path: String?, transport: String?, dialSteps: [(String, Double)] = [],
                          at: ContinuousClock.Instant? = nil) {
-        let at = at ?? clockNow()
+        let at = at ?? self.now()
         let steps = dialSteps.map { WorkspaceListLoad.DialStep(name: $0.0, ms: $0.1) }
         lock.withLock {
             var facts = links[macID] ?? LinkFacts(at: at, path: path, transport: transport, dialSteps: [])
@@ -261,11 +261,11 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     @discardableResult
     public func begin(macID: String, kind explicitKind: WorkspaceListLoad.Kind? = nil,
                       at now: ContinuousClock.Instant? = nil) -> UUID {
-        let currentNow = clockNow()
-        let now = now ?? currentNow
+        let current = self.now()
+        let now = now ?? current
         let (attempt, sinceNow) = elapsed()
         // `now` may be a moment ago (the setup batch's write): the origin offset is taken back by as much.
-        let sinceOrigin = max(0, sinceNow - Self.ms(currentNow - now))
+        let sinceOrigin = max(0, sinceNow - Self.ms(current - now))
         var ended: WorkspaceListLoad?
         let load: WorkspaceListLoad = lock.withLock {
             if var old = active.removeValue(forKey: macID) {
@@ -301,7 +301,7 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     /// One request's reply arrived (or the setup batch's).
     public func request(macID: String, cmd: String, sent: ContinuousClock.Instant, firstByte: ContinuousClock.Instant?,
                         lastByte: ContinuousClock.Instant? = nil, wireBytes: Int, bytes: Int, rows: Int? = nil) {
-        let lastByte = lastByte ?? clockNow()
+        let lastByte = lastByte ?? self.now()
         lock.withLock {
             guard var current = active[macID] else { return }
             current.load.requests.append(.init(
@@ -324,7 +324,7 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     public enum Mark: Sendable { case firstRows, applyStart, applyEnd, live }
 
     public func mark(macID: String, _ mark: Mark, at: ContinuousClock.Instant? = nil) {
-        let at = at ?? clockNow()
+        let at = at ?? self.now()
         lock.withLock {
             guard var current = active[macID] else { return }
             let ms = offset(current, at)
@@ -341,7 +341,7 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     /// The load ended: the list is live (`complete`), or it never will be.
     public func finish(macID: String, outcome: WorkspaceListLoad.Outcome, rows: Int? = nil, reason: String? = nil,
                        at: ContinuousClock.Instant? = nil) {
-        let at = at ?? clockNow()
+        let at = at ?? self.now()
         let done: WorkspaceListLoad? = lock.withLock {
             guard var current = active.removeValue(forKey: macID) else { return nil }
             if outcome == .complete, current.load.liveMs == nil { current.load.liveMs = offset(current, at) }
@@ -364,9 +364,9 @@ public final class WorkspaceListLoadRecorder: @unchecked Sendable {
     /// The top "Updating…" went away: the latest load of each Mac that ended within the last
     /// minute and has not had it yet gets this time.
     public func updatingCleared(at now: ContinuousClock.Instant? = nil) {
-        let currentNow = clockNow()
-        let now = now ?? currentNow
-        let sinceOrigin = max(0, elapsed().ms - Self.ms(currentNow - now))
+        let current = self.now()
+        let now = now ?? current
+        let sinceOrigin = max(0, elapsed().ms - Self.ms(current - now))
         let amended: [WorkspaceListLoad] = lock.withLock {
             var out: [WorkspaceListLoad] = []
             for (mac, loads) in history {

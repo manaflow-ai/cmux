@@ -45,17 +45,31 @@ public nonisolated struct GlassMenuMaterial {
     ///
     /// A theme whose own text reads under 4.5:1 on its surface asks only what the surface gives, less 0.05.
     public static func veil(for tokens: ThemeTokens) -> CGFloat {
-        let pages = [tokens.windowBackground.withAlpha(1), ThemeRGB(red: 1, green: 1, blue: 1), ThemeRGB(red: 0, green: 0, blue: 0)]
         let surface = tokens.surfaceBackground.withAlpha(1)
         let primary = tokens.textPrimary.composited(over: surface)
         let secondary = tokens.textSecondary.composited(over: surface)
-        let wants = (primary: min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05),
-                     secondary: min(3.0 + contrastHeadroom, secondary.contrast(with: surface) - 0.05))
+        let surfaceLum = surface.relativeLuminance
+        let primaryLum = primary.relativeLuminance
+        let secondaryLum = secondary.relativeLuminance
+        let wantPrimary = min(4.5 + contrastHeadroom, contrastRatio(primaryLum, surfaceLum) - 0.05)
+        let wantSecondary = min(3.0 + contrastHeadroom, contrastRatio(secondaryLum, surfaceLum) - 0.05)
+        let tint = tokens.glassTint.withAlpha(min(1, tokens.glassTint.alpha * level.tintStrength))
+        let tintedWindow = tint.composited(over: tokens.windowBackground.withAlpha(1))
+        let tintedWhite = tint.composited(over: ThemeRGB(red: 1, green: 1, blue: 1))
+        let tintedBlack = tint.composited(over: ThemeRGB(red: 0, green: 0, blue: 0))
+        let rawSurface = tokens.surfaceBackground
         var share = veil
         while share < maximumVeil {
-            let grounds = pages.map { glass(tokens, veil: share, over: $0) }
-            if grounds.allSatisfy({ primary.contrast(with: $0) >= wants.primary && secondary.contrast(with: $0) >= wants.secondary }) {
-                break
+            let over = rawSurface.withAlpha(Double(share))
+            let g0Lum = over.composited(over: tintedWindow).relativeLuminance
+            if contrastRatio(primaryLum, g0Lum) >= wantPrimary && contrastRatio(secondaryLum, g0Lum) >= wantSecondary {
+                let g1Lum = over.composited(over: tintedWhite).relativeLuminance
+                if contrastRatio(primaryLum, g1Lum) >= wantPrimary && contrastRatio(secondaryLum, g1Lum) >= wantSecondary {
+                    let g2Lum = over.composited(over: tintedBlack).relativeLuminance
+                    if contrastRatio(primaryLum, g2Lum) >= wantPrimary && contrastRatio(secondaryLum, g2Lum) >= wantSecondary {
+                        break
+                    }
+                }
             }
             share = min(maximumVeil, share + 0.02)
         }
@@ -93,14 +107,26 @@ public nonisolated struct GlassMenuMaterial {
         let base = (tokens.isDark ? material.webTintDark : material.webTint) / 100
         let surface = tokens.surfaceBackground.withAlpha(1)
         let primary = tokens.textPrimary.withAlpha(1)
-        let wants = min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05)
+        let primaryLum = primary.relativeLuminance
+        let wants = min(4.5 + contrastHeadroom, contrastRatio(primaryLum, surface.relativeLuminance) - 0.05)
+        let wantSecondary = 3 + contrastHeadroom
         let floor = (1 - Double(maximumVeil)) / (1 - Double(veil))
+        let secondaryInk = primary.withAlpha(webSecondaryInkShare)
+        let white = ThemeRGB(red: 1, green: 1, blue: 1)
+        let black = ThemeRGB(red: 0, green: 0, blue: 0)
+        let oneMinusBase = 1 - base
+        @inline(__always)
         func reads(_ clear: Double) -> Bool {
-            [ThemeRGB(red: 1, green: 1, blue: 1), ThemeRGB(red: 0, green: 0, blue: 0)].allSatisfy { page in
-                let ground = surface.withAlpha(1 - (1 - base) * clear).composited(over: page)
-                let secondary = primary.withAlpha(webSecondaryInkShare).composited(over: ground)
-                return primary.contrast(with: ground) >= wants && secondary.contrast(with: ground) >= 3 + contrastHeadroom
-            }
+            let tinted = surface.withAlpha(1 - oneMinusBase * clear)
+            let gWhite = tinted.composited(over: white)
+            let gWhiteLum = gWhite.relativeLuminance
+            guard contrastRatio(primaryLum, gWhiteLum) >= wants,
+                  contrastRatio(secondaryInk.composited(over: gWhite).relativeLuminance, gWhiteLum) >= wantSecondary
+            else { return false }
+            let gBlack = tinted.composited(over: black)
+            let gBlackLum = gBlack.relativeLuminance
+            return contrastRatio(primaryLum, gBlackLum) >= wants
+                && contrastRatio(secondaryInk.composited(over: gBlack).relativeLuminance, gBlackLum) >= wantSecondary
         }
         var clear = (1 - Double(veil(for: tokens))) / (1 - Double(veil))
         while clear > floor, !reads(clear) { clear = max(floor, clear - 0.02) }
@@ -114,10 +140,11 @@ public nonisolated struct GlassMenuMaterial {
     /// webviews src/gallery/theme/overlays.ts `glassSecondaryInk`; the Rust one is cmux-design-core `web_secondary_ink`.
     public static func webSecondaryInk(for tokens: ThemeTokens) -> Double {
         let surface = tokens.surfaceBackground.withAlpha(1)
+        let surfaceLum = surface.relativeLuminance
         let primary = tokens.textPrimary.withAlpha(1)
-        let wants = min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05)
+        let wants = min(4.5 + contrastHeadroom, contrastRatio(primary.relativeLuminance, surfaceLum) - 0.05)
         var share = webSecondaryInkShare
-        while share < 1, primary.withAlpha(share).composited(over: surface).contrast(with: surface) < wants {
+        while share < 1, contrastRatio(primary.withAlpha(share).composited(over: surface).relativeLuminance, surfaceLum) < wants {
             share = min(1, share + 0.02)
         }
         return (share * 100).rounded() / 100

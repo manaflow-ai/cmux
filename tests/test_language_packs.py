@@ -281,13 +281,17 @@ class LanguagePacksTests(unittest.TestCase):
             for lang in ("de", "ja"):
                 self.assertEqual((out1 / f"{lang}.tar.zst").read_bytes(), (out5 / f"{lang}.tar.zst").read_bytes())
 
-    def test_sign_cmux_bundle_runs_language_packs_in_parallel_before_wait(self) -> None:
+    def test_sign_cmux_bundle_overlaps_language_packs_and_tool_packs_before_wait(self) -> None:
         sign = (ROOT / "scripts/sign-cmux-bundle.sh").read_text(encoding="utf-8")
+        helpers_idx = sign.index('sign-cmux-bundle-helpers.sh"')
+        tp_idx = sign.index('tool-packs.py" split')
         lp_idx = sign.index('cmux_codesign_parallel_run "language-packs"')
         wait_idx = sign.index("cmux_codesign_parallel_wait")
-        tp_idx = sign.index('tool-packs.py" split')
+        mv_idx = sign.index('mv "$tool_packs_stage" "$tool_packs_dest"')
+        self.assertLess(helpers_idx, tp_idx, "tool-packs must run after sign-cmux-bundle-helpers.sh signs the helpers")
+        self.assertLess(tp_idx, wait_idx, "tool-packs should overlap with CEF/framework signing before parallel_wait")
         self.assertLess(lp_idx, wait_idx, "language-packs should overlap with inner signing before parallel_wait")
-        self.assertGreater(tp_idx, wait_idx, "tool-packs must stay after parallel_wait because it packs signed helpers")
+        self.assertGreater(mv_idx, wait_idx, "tool-packs output must move under language-packs out only after wait")
 
 
 if __name__ == "__main__":

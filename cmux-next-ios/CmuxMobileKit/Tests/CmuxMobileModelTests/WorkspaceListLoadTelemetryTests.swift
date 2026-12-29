@@ -37,17 +37,12 @@ import Testing
         return try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url.appending(path: path)))
     }
 
-    /// Virtual attempt clock; `ahead` moves "now" forward deterministically with no wall-clock drift.
+    /// The attempt's fake clock; `ahead` moves "now" deterministically with no wall-clock drift.
     private final class Origin: @unchecked Sendable {
-        private let lock = NSLock()
         let start = ContinuousClock.now
-        private var offsetMs: Double = 0
-        var ahead: Double {
-            get { lock.withLock { offsetMs } }
-            set { lock.withLock { offsetMs = newValue } }
-        }
+        var ahead: Double = 0
+        var now: ContinuousClock.Instant { start + .milliseconds(ahead) }
         var ms: Double { ahead }
-        var now: ContinuousClock.Instant { start + .milliseconds(Int64(ahead.rounded())) }
     }
 
     /// A cold load over TURN on cellular: link up at 900 ms, setup sent at 1 s, three slim
