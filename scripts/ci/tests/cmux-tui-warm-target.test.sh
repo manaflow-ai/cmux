@@ -77,10 +77,16 @@ with lock_path.open("r+b") as fh:
 ' "$warm/.cargo-lock" "$TMP/lock.ready" "$TMP/lock.stop" </dev/null >/dev/null 2>&1 &
 lock_pid=$!
 for _ in $(seq 1 100); do [[ -f "$TMP/lock.ready" ]] && break; sleep 0.02; done
-locked_out=$(run env RUNNER_NAME=ultra1-glaeda-12 STUB_SDK=25C300 2>"$TMP/locked.err")
+# Also verify a locked sibling is skipped BEFORE invoking `du -sk` over its tree.
+mkdir -p "$TMP/du-spy"
+real_du="$(command -v du)"
+printf '#!/bin/bash\nif [[ "$*" == *"%s"* ]]; then echo "du-called" >> "%s/du.log"; fi\nexec "%s" "$@"\n' "$warm" "$TMP" "$real_du" > "$TMP/du-spy/du"
+chmod +x "$TMP/du-spy/du"
+locked_out=$(PATH="$TMP/du-spy:$TMP/bin:$PATH" HOME="$TMP/home" env RUNNER_NAME=ultra1-glaeda-12 STUB_SDK=25C300 "$HELPER" 2>"$TMP/locked.err")
 touch "$TMP/lock.stop"
 wait "$lock_pid"
 [[ ! -e "$locked_out/debug/deps/libdemo.rlib" ]] || fail "locked sibling must not be cloned"
+[[ ! -s "$TMP/du.log" ]] || fail "locked sibling must be skipped before running du -sk"
 
 # A different toolchain/SDK never seeds from an incompatible sibling.
 diff_sdk=$(run env RUNNER_NAME=ultra1-glaeda-13 STUB_SDK=25D400)

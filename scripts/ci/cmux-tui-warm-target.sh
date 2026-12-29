@@ -38,9 +38,28 @@ worker_key="$(printf '%s\n' "${RUNNER_NAME:?}" "$repo_root" | shasum -a 256 | cu
 # Keyed by the pinned toolchain file, not `rustc -vV`, so the job can pick the target
 # before the toolchain is installed. The selected Xcode (its path, version and SDK build)
 # covers the C compiler and SDK that build scripts use, which Cargo's fingerprints do not see.
-developer_dir="${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || echo none)}"
-xcode_version="$(xcodebuild -version 2>/dev/null || echo none)"
-sdk_build="$(xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo none)"
+# Probe Xcode/SDK metadata in parallel to cut serial macOS subprocess latency.
+probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-warm-probe.XXXXXX")"
+trap 'rm -rf -- "$probe_dir"' EXIT
+if [[ -n "${DEVELOPER_DIR:-}" ]]; then
+  printf '%s' "$DEVELOPER_DIR" > "$probe_dir/dev"
+  p_dev=""
+else
+  (xcode-select -p 2>/dev/null || echo none) > "$probe_dir/dev" &
+  p_dev=$!
+fi
+(xcodebuild -version 2>/dev/null || echo none) > "$probe_dir/xcode" &
+p_xcode=$!
+(xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo none) > "$probe_dir/sdk" &
+p_sdk=$!
+[[ -z "$p_dev" ]] || wait "$p_dev" || true
+wait "$p_xcode" || true
+wait "$p_sdk" || true
+developer_dir="$(cat "$probe_dir/dev")"
+xcode_version="$(cat "$probe_dir/xcode")"
+sdk_build="$(cat "$probe_dir/sdk")"
+rm -rf -- "$probe_dir"
+trap - EXIT
 toolchain_key="$( { cat "$repo_root/cmux-tui/rust-toolchain.toml"; uname -m; echo "$developer_dir";
   echo "$xcode_version"; echo "$sdk_build"; } | shasum -a 256 | cut -c1-16)"
 cargo_root="${HOME:?}/Library/Caches/cmux-next-ci/cmux-tui-cargo"
@@ -48,10 +67,13 @@ worker_root="$cargo_root/$worker_key"
 target="$worker_root/rust-$toolchain_key"
 mkdir -p "$worker_root"
 
+# Remove stale toolchain targets in parallel while checking current target size.
+rm_pids=()
 for previous in "$worker_root"/rust-*; do
   [[ "$previous" != "$target" && -d "$previous" && ! -L "$previous" ]] || continue
   echo "removing another toolchain's cmux-tui target: $previous" >&2
-  rm -rf -- "$previous"
+  rm -rf -- "$previous" &
+  rm_pids+=($!)
 done
 
 limit_gib="${CMUX_TUI_WARM_TARGET_MAX_GIB:-24}"
@@ -64,6 +86,9 @@ if [[ -d "$target" ]]; then
     was_oversized=1
   fi
 fi
+for pid in "${rm_pids[@]+"${rm_pids[@]}"}"; do
+  wait "$pid" || true
+done
 
 # When a runner slot has no warm target yet (fresh slot or evicted after 12h idle),
 # seed it from the newest unlocked sibling slot with the exact same toolchain key on
@@ -112,25 +137,26 @@ is_darwin = platform.system() == "Darwin"
 stage = worker_root / f".seed-tmp.{os.getpid()}"
 
 for _, cand in candidates:
-    try:
-        du = subprocess.run(["du", "-sk", str(cand)], capture_output=True, text=True, check=False)
-        if du.returncode != 0:
-            continue
-        size_kib = int(du.stdout.split()[0])
-        if size_kib > limit_kib:
-            continue
-    except (OSError, ValueError, IndexError):
-        continue
-
     lock_file = cand / ".cargo-lock"
     lock_fd = None
     try:
+        # Acquire non-blocking shared flock BEFORE walking the candidate with `du -sk`,
+        # so an actively-building sibling is skipped in <1 ms instead of scanning tens of GiB.
         if lock_file.exists() and not lock_file.is_symlink():
             lock_fd = os.open(lock_file, os.O_RDONLY)
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
+        try:
+            du = subprocess.run(["du", "-sk", str(cand)], capture_output=True, text=True, check=False)
+            if du.returncode != 0:
+                continue
+            size_kib = int(du.stdout.split()[0])
+            if size_kib > limit_kib:
+                continue
+        except (OSError, ValueError, IndexError):
+            continue
         if stage.exists():
             shutil.rmtree(stage, ignore_errors=True)
         cmd = ["cp", "-c", "-R", "-p", str(cand), str(stage)] if is_darwin else ["cp", "--reflink=auto", "-a", str(cand), str(stage)]

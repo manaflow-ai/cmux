@@ -125,6 +125,37 @@ class DeclaredStepTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compile_key.job_files(bad)
 
+    def test_package_dirs_warms_verdict_manifest_index_and_deduplicates_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = lambda *a: subprocess.run(  # noqa: E731
+                ["git", "-C", tmp, "-c", "maintenance.auto=false", "-c", "gc.auto=0", *a],
+                check=True, capture_output=True,
+            )
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "t")
+            (root / "cmux-tui/crates/alpha/src").mkdir(parents=True)
+            (root / "cmux-tui/crates/beta/src").mkdir(parents=True)
+            (root / "cmux-tui/Cargo.toml").write_text('[workspace]\nmembers = ["crates/alpha", "crates/beta"]\n')
+            (root / "cmux-tui/crates/alpha/Cargo.toml").write_text(
+                '[package]\nname = "alpha"\nversion = "0.1.0"\n[dependencies]\nbeta = { path = "../beta" }\n'
+            )
+            (root / "cmux-tui/crates/alpha/src/lib.rs").write_text("pub fn a() {}\n")
+            (root / "cmux-tui/crates/beta/Cargo.toml").write_text('[package]\nname = "beta"\nversion = "0.1.0"\n')
+            (root / "cmux-tui/crates/beta/src/lib.rs").write_text("pub fn b() {}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            with git_tree.GitTree(root) as tree:
+                dirs = compile_key.package_dirs(tree)
+                self.assertEqual(dirs, {"alpha": "cmux-tui/crates/alpha", "beta": "cmux-tui/crates/beta"})
+                idx = compile_key.cargo_test_verdict._index(tree)
+                self.assertIn("cmux-tui/crates/alpha", idx.manifests)
+                self.assertIn("cmux-tui/crates/beta", idx.manifests)
+                k1 = compile_key.key(tree, ["alpha"], [], declared=[])
+                k2 = compile_key.key(tree, ["alpha", "alpha"], [], declared=[])
+                self.assertEqual(k1, k2)
+
 
 class MovedCallersTest(unittest.TestCase):
     """Per-crate keys and the app input digest key through result_key too (RFD 0217 part 2)."""

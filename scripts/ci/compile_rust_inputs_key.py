@@ -34,7 +34,6 @@ import json
 import os
 import posixpath
 import sys
-import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -85,13 +84,20 @@ def job_files(table: Path = ci_steps.TABLE) -> list[str]:
 
 def package_dirs(tree: git_tree.GitTree) -> dict[str, str]:
     """{package name: its directory} of every Cargo.toml with a [package] under the workspace at TREE."""
+    manifests = [
+        path for path in tree.files(WORKSPACE, "Cargo.toml") if posixpath.basename(path) == "Cargo.toml"
+    ]
+    index = cargo_test_verdict._index(tree)
+    index.prefetch_blobs(manifests)
     found: dict[str, str] = {}
-    for path in tree.files(WORKSPACE, "Cargo.toml"):
-        if posixpath.basename(path) != "Cargo.toml":
+    for path in manifests:
+        crate_dir = posixpath.dirname(path)
+        manifest = index.manifest(crate_dir, wrap_toml_error=False)
+        if not manifest:
             continue
-        name = tomllib.loads(tree.text(path)).get("package", {}).get("name")
+        name = manifest.get("package", {}).get("name")
         if isinstance(name, str):
-            found.setdefault(name, posixpath.dirname(path))
+            found.setdefault(name, crate_dir)
     return found
 
 
@@ -104,7 +110,8 @@ def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]
     # Every submodule's commit: a build script that reads one (ghostty-vt-sys, ghostty-next) reads files the tree
     # lists only as the gitlink, so a bump of any submodule is a new key.
     found |= {path for path, (mode, _oid) in tree.entries().items() if mode == git_tree.SUBMODULE}
-    for name in [*names, *([HACK] if HACK in dirs and HACK not in names else [])]:
+    ordered = list(dict.fromkeys([*names, *([HACK] if HACK in dirs and HACK not in names else [])]))
+    for name in ordered:
         found |= set(cargo_test_verdict.tested_crate_inputs(tree, dirs[name]))
     return sorted(found)
 
