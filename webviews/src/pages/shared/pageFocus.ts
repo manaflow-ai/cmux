@@ -6,6 +6,8 @@
 // comes before the input exists (a lazy editor) is kept until focus takes: at mount, on the next
 // frame, and on each `retry()` (the page shows its document).
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /** Something that takes the keyboard: the page's primary input (`MonacoView`, a text field). */
 export interface Focusable {
   focus(): void;
@@ -45,7 +47,9 @@ export function contentFocus(
   let pending = false;
   let disposed = false;
   let frameId: number | undefined;
+  let deferredFrame = false;
   const cancelQueued = () => {
+    deferredFrame = false;
     if (frameId !== undefined) {
       win.cancelAnimationFrame?.(frameId);
       frameId = undefined;
@@ -70,6 +74,34 @@ export function contentFocus(
     frameId = undefined;
     retry();
   };
+  const scheduleRetryFrame = () => {
+    if (nextFrame) {
+      nextFrame(retry);
+      return;
+    }
+    if (isPageHidden(doc)) {
+      deferredFrame = true;
+      return;
+    }
+    deferredFrame = false;
+    frameId = win.requestAnimationFrame?.(onFrame);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (disposed) return;
+    if (hidden) {
+      if (frameId !== undefined) {
+        win.cancelAnimationFrame?.(frameId);
+        frameId = undefined;
+        deferredFrame = true;
+      }
+      return;
+    }
+    if (deferredFrame && pending && target) {
+      deferredFrame = false;
+      retry();
+      if (pending && !disposed && frameId === undefined) scheduleRetryFrame();
+    }
+  }, doc);
   const onFocus = () => request();
   win.addEventListener("focus", onFocus);
   return {
@@ -80,13 +112,7 @@ export function contentFocus(
       cancelQueued();
       if (!next) return;
       retry();
-      if (pending) {
-        if (nextFrame) {
-          nextFrame(retry);
-        } else {
-          frameId = win.requestAnimationFrame?.(onFrame);
-        }
-      }
+      if (pending) scheduleRetryFrame();
     },
     retry,
     dispose() {
@@ -94,6 +120,7 @@ export function contentFocus(
       target = null;
       pending = false;
       cancelQueued();
+      stopVisibility();
       win.removeEventListener("focus", onFocus);
     },
   };
