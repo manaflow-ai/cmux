@@ -61,7 +61,32 @@ export function latestLocalUrl(texts: readonly (string | undefined)[]): string |
   return undefined;
 }
 
+// Fast path for clean ASCII loopback dev-server URLs without allocating `new URL()`.
+// Omits `%`, dot-segments, backslashes, and non-ASCII so WHATWG normalization falls back to `new URL()`.
+const FAST_LOOPBACK_URL_RE =
+  /^(https?):\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(?::(\d{1,5}))?(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(\?[A-Za-z0-9\-._~!$&'()*+,;=:@/?]*)?(#[A-Za-z0-9\-._~!$&'()*+,;=:@/?]*)?)?$/i;
+
 function parsePageUrl(text: string): string | undefined {
+  const fast = FAST_LOOPBACK_URL_RE.exec(text);
+  if (fast) {
+    const rawPath = fast[4] ?? "";
+    if (!rawPath.includes("/.")) {
+      const scheme = fast[1]!.toLowerCase();
+      const rawHost = fast[2]!.toLowerCase();
+      const host = rawHost === "0.0.0.0" ? "localhost" : rawHost;
+      const portStr = fast[3];
+      let portPart = "";
+      if (portStr !== undefined) {
+        const port = Number(portStr);
+        if (port < 1 || port > 65_535) return undefined;
+        const isDefault = (scheme === "http" && port === 80) || (scheme === "https" && port === 443);
+        portPart = isDefault ? "" : `:${port}`;
+      }
+      const path = rawPath.length > 0 ? rawPath : "/";
+      if (API_PATH.test(path)) return undefined;
+      return `${scheme}://${host}${portPart}${path}${fast[5] ?? ""}${fast[6] ?? ""}`;
+    }
+  }
   try {
     const url = new URL(text);
     if (url.hostname === "0.0.0.0") url.hostname = "localhost";

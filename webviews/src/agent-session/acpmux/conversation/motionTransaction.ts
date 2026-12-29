@@ -30,6 +30,7 @@
 //                                   share of the way done follows the rows' share, landing as they land
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { compoundMotion } from "./compoundMotion.experiment";
 import { cssTimeMs, foldMotion, foldMs } from "./fold";
@@ -44,6 +45,7 @@ const MOVE_FLOOR = 0.5;
 export const EXPECT_BOUND_MS = MOTION_MS.standard;
 /// A rider's animation is retimed to this many ms on a linear curve, so its current time is its share done.
 const RIDE_SPAN = 1000;
+const CAMEL_CASE_RE = /[A-Z]/g;
 
 export type MotionPlan = {
   /// The offset at `start`, px (the rows are drawn `amount` px from their layout and go home).
@@ -102,7 +104,6 @@ export const transactionOn = (thread: Element): boolean =>
   (thread.closest(`[${COMPOUND_MOTION_ATTR}]`)?.getAttribute(COMPOUND_MOTION_ATTR) ?? experimentArm(compoundMotion)) ===
   "transaction";
 
-/// A keyframe's style alone: its own offset, easing and composite go.
 const keyframeStyle = ({
   offset: _o,
   computedOffset: _c,
@@ -135,33 +136,34 @@ export function threadTransaction(thread: HTMLElement): ThreadTransaction {
 function makeTransaction(thread: HTMLElement): ThreadTransaction {
   let plan: MotionPlan | undefined;
   let drawn: Animation | undefined;
-  /// The open holds: source -> when it lapses (timers' clock, ms).
-  const holds = new Map<string, number>();
-  /// The shift held while a hold is open, px: drawn still at `held` from layout.
-  let held = 0;
-  /// The open hold is a send's: its shift plays on the rise's clock when the pop is on (`sendRise`).
-  let sending = false;
-  /// Where the thread was drawn as the hold began (its box's top), px.
+  const holds = new Map<string, number>(); // source -> lapse timestamp (ms)
+  let held = 0; // px held while holds are open
+  let sending = false; // send hold plays on sendRise clock when pop is on
   let holdTop = 0;
   let moved: string[] = [];
-  /// The animations riding the plan: `share` done drawn now, `from` the share and `base` the offset (px)
-  /// when the plan drawing now started; the share goes from `from` to 1 as the offset goes from `base` to 0.
   let riders: { animation: Animation; share: number; from: number; base: number }[] = [];
-  /// The frame loop that draws the plan and lapses holds, while either is open.
   let frame: number | undefined;
-  const now = () => {
-    const time = thread.ownerDocument.timeline?.currentTime;
-    return typeof time === "number" ? time : performance.now();
+  let stopVis: (() => void) | undefined;
+  const cancelFrame = () => {
+    if (frame !== undefined) {
+      thread.ownerDocument.defaultView?.cancelAnimationFrame?.(frame);
+      frame = undefined;
+    }
   };
-  // A hold's bound is on the timers' clock (performance.now): the clock the page's frames and its
-  // own timers read on any host (frameClock.ts moves it with drawn frames).
+  const stopLoop = () => {
+    cancelFrame();
+    stopVis?.();
+    stopVis = undefined;
+  };
+  const now = () => {
+    const t = thread.ownerDocument.timeline?.currentTime;
+    return typeof t === "number" ? t : performance.now();
+  };
   const clock = () => performance.now();
   const progress = () => {
-    const value = drawn?.effect?.getComputedTiming().progress;
     if (!plan) return 1;
-    if (typeof value === "number") return value;
-    // Not playing yet or done: before the start draws the whole amount, after the end none.
-    return now() < plan.start ? 0 : 1;
+    const value = drawn?.effect?.getComputedTiming().progress;
+    return typeof value === "number" ? value : now() < plan.start ? 0 : 1;
   };
   const clear = () => {
     drawn?.cancel();
@@ -204,7 +206,7 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
       const drawnStyle = getComputedStyle(effect.target);
       const from: Keyframe = {};
       for (const key of Object.keys(last))
-        from[key] = drawnStyle.getPropertyValue(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+        from[key] = drawnStyle.getPropertyValue(key.replace(CAMEL_CASE_RE, (c) => `-${c.toLowerCase()}`));
       setEffectKeyframes(effect, [from, last]);
       effect.updateTiming({ duration: ms, easing: easing ?? foldMotion.easing(thread) });
       animation.currentTime = 0;
@@ -213,8 +215,10 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
   };
   /// Each rider at the plan's share done: the rows' offset gone from `base` toward 0. While held, still.
   const drawRiders = () => {
-    // One its owner cancelled (a new edit retargeted the field) rides no more.
-    riders = riders.filter((rider) => rider.animation.playState !== "idle");
+    let keep = 0;
+    for (let i = 0; i < riders.length; i += 1)
+      if (riders[i]!.animation.playState !== "idle") riders[keep++] = riders[i]!;
+    riders.length = keep;
     if (holds.size > 0) return;
     const at = planOffset(plan, progress());
     for (const rider of riders) {
@@ -236,6 +240,7 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
     plan = undefined;
     moved = [];
     landRiders();
+    if (!holds.size) stopLoop();
   };
   /// Sets the plan's animation to the time since its start; past its end the plan is done.
   const drawTime = () => {
@@ -291,15 +296,21 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
     for (const [source, until] of holds) if (until <= at) holds.delete(source);
     if (holds.size === 0) play();
   };
-  /// One callback a frame while a hold is open or a plan draws; it stops with both.
   const step = () => {
     frame = undefined;
     lapse();
     drawTime();
     if (holds.size > 0 || plan) loop();
+    else stopLoop();
   };
   const loop = () => {
-    if (frame === undefined) frame = thread.ownerDocument.defaultView?.requestAnimationFrame(step);
+    if (!holds.size && !plan) return;
+    stopVis ??= onPageVisibilityChange((h) => {
+      if (h) cancelFrame();
+      else if (holds.size || plan) step();
+    }, thread.ownerDocument);
+    if (!isPageHidden(thread.ownerDocument) && frame === undefined)
+      frame = thread.ownerDocument.defaultView?.requestAnimationFrame(step);
   };
   const tx: ThreadTransaction = {
     move(delta, source) {
@@ -377,6 +388,7 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
       sending = false;
       plan = undefined;
       moved = [];
+      stopLoop();
       clear();
       landRiders();
     },

@@ -2,6 +2,7 @@
 // bottom stack reaches over it, and the chat's Retry target.
 
 import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
@@ -29,42 +30,67 @@ function drawNow(update: () => void, fromObserver: boolean) {
   else update();
 }
 
+function observeVisibleResize<T>(
+  doc: Document,
+  observe: (cb: () => (() => void) | undefined) => () => void,
+  read: () => T | undefined,
+  same: (a: T, b: T) => boolean,
+  commit: (value: T) => void,
+): () => void {
+  let pending = false;
+  let last: T | undefined;
+  const apply = (next: T | undefined) => {
+    if (next === undefined || (last !== undefined && same(last, next))) return;
+    last = next;
+    commit(next);
+  };
+  if (isPageHidden(doc)) pending = true;
+  else apply(read());
+  let observing = false;
+  const stop = observe(() => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    const next = read();
+    if (next === undefined || (last !== undefined && same(last, next))) return;
+    return observing ? () => flushSync(() => apply(next)) : () => apply(next);
+  });
+  observing = true;
+  const stopVis = onPageVisibilityChange((hidden) => {
+    if (hidden || !pending) return;
+    pending = false;
+    apply(read());
+  }, doc);
+  return () => {
+    stopVis();
+    stop();
+  };
+}
+
 /// The scroller's box, measured before paint and on every resize.
 export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
   const [box, setBox] = useState(() => lastBox);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    // This list's own last box: `lastBox` is the last one of any list, and another pane's is no measure
-    // of whether this one changed.
-    let own: ListBox | undefined;
     const readBox = (): ListBox | undefined => {
-      // No box (a hidden view): keep the last box, or every row would be measured again on show.
       if (node.clientHeight <= 0) return undefined;
       const lane = Math.max(0, node.offsetWidth - node.clientWidth);
       const width = node.clientWidth + lane;
       const shell = node.closest<HTMLElement>(".acpmux-shell")?.clientWidth;
       return { height: node.clientHeight, width, lane, paneWidth: shell && shell > 0 ? shell : width };
     };
-    const initial = readBox();
-    if (initial) {
-      own = initial;
-      lastBox = initial;
-      setBox((before) => (sameBox(before, initial) ? before : initial));
-    }
-    let observing = false;
-    const stop = observeElementResize(node, () => {
-      const next = readBox();
-      if (!next || (own && sameBox(own, next))) return;
-      const commit = () => {
-        own = next;
+    return observeVisibleResize(
+      node.ownerDocument,
+      (cb) => observeElementResize(node, cb),
+      readBox,
+      sameBox,
+      (next) => {
         lastBox = next;
         setBox((before) => (sameBox(before, next) ? before : next));
-      };
-      return observing ? () => flushSync(commit) : commit;
-    });
-    observing = true;
-    return stop;
+      },
+    );
   }, [ref]);
   return box;
 }
@@ -114,11 +140,15 @@ const sameDock = (a: ListDock, b: ListDock) =>
 /// The prompts that wait in `dock`'s queue: a card each (composer/ComposerQueue.tsx), and the ones its
 /// fold hides (`data-folded-ids`), which are still queued.
 function dockQueued(dock: HTMLElement): string {
-  const ids: string[] = [];
-  for (const card of dock.querySelectorAll<HTMLElement>(".acpmux-queued")) ids.push(card.dataset.promptId ?? "");
-  for (const list of dock.querySelectorAll<HTMLElement>("[data-folded-ids]")) ids.push(list.dataset.foldedIds ?? "");
-  return ids.filter(Boolean).join(" ");
+  let out = "";
+  const append = (value: string | undefined) => {
+    if (value) out = out ? `${out} ${value}` : value;
+  };
+  for (const card of dock.querySelectorAll<HTMLElement>(".acpmux-queued")) append(card.dataset.promptId);
+  for (const list of dock.querySelectorAll<HTMLElement>("[data-folded-ids]")) append(list.dataset.foldedIds);
+  return out;
 }
+const EMPTY_QUEUED: readonly string[] = [];
 
 /// The prompts that wait in chat `chat`'s queue: the ones the stack draws (`ListDock.queued`) and the
 /// ones the queue's snapshot lists (`queueIds`: a prompt can be queued with no card). The same array
@@ -131,7 +161,28 @@ export function useQueued(
   listed: readonly string[] | undefined,
 ): readonly string[] {
   const drawn = stack.chat === chat ? stack.queued : "";
-  return useMemo(() => [...new Set([...drawn.split(" ").filter(Boolean), ...(listed ?? [])])], [drawn, listed]);
+  return useMemo(() => {
+    const listedLen = listed?.length ?? 0;
+    if (!drawn && listedLen === 0) return EMPTY_QUEUED;
+    if (!drawn && listedLen === 1) return [listed![0]!];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const add = (id: string) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    };
+    for (let start = 0; start < drawn.length;) {
+      const space = drawn.indexOf(" ", start);
+      const end = space < 0 ? drawn.length : space;
+      if (end > start) add(start === 0 && end === drawn.length ? drawn : drawn.slice(start, end));
+      if (space < 0) break;
+      start = space + 1;
+    }
+    for (let i = 0; i < listedLen; i += 1) add(listed![i]!);
+    return out.length ? out : EMPTY_QUEUED;
+  }, [drawn, listed]);
 }
 
 /// The running tray in `dock`, at its drawn height while what it opens plays. Not a leaving tray's copy
@@ -236,17 +287,34 @@ export function useListDock(
       const next = last;
       drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
     };
-    measure(false);
+    const doc = view.ownerDocument;
+    let pendingMeasure = false;
+    let pendingSettle = false;
+    if (isPageHidden(doc)) pendingMeasure = true;
+    else measure(false);
     let toGrow = () => 0;
     let settle = () => {};
-    // Two queries and no layout while the queue is as read.
     shown.queue = () => {
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        return;
+      }
       if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
         settle();
         measure(false, toGrow());
       }
     };
+    const stopVis = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingMeasure) return;
+      pendingMeasure = false;
+      if (pendingSettle) {
+        pendingSettle = false;
+        settle();
+      }
+      measure(false, toGrow());
+    }, doc);
     const unmounted = () => {
+      stopVis();
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
@@ -254,11 +322,18 @@ export function useListDock(
     freezeRef.current = motion.freeze;
     toGrow = motion.toGrow;
     settle = motion.settle;
-    const stopStack = observeElementResize(targetDock, motion.resized);
-    // The view's own resize moves the stack's reach with no motion of the stack's.
+    const stopStack = observeElementResize(targetDock, () => {
+      if (isPageHidden(doc)) pendingMeasure = true;
+      else motion.resized();
+    });
     const stopView = observeElementResize(view, () => {
-      motion.settle();
-      measure(true, motion.toGrow());
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        pendingSettle = true;
+      } else {
+        motion.settle();
+        measure(true, motion.toGrow());
+      }
     });
     return () => {
       stopStack();
@@ -312,20 +387,13 @@ export function useClearTop(ref: React.RefObject<HTMLElement | null>, floats: bo
       const below = header ? header.offsetTop + header.offsetHeight : 0;
       return Math.max(scroller.offsetTop + topInset, below);
     };
-    let lastLine = readLine();
-    if (lastLine !== undefined) setClearTop((now) => (now === lastLine ? now : lastLine!));
-    let observing = false;
-    const stop = observeElementsResize([scroller, header], () => {
-      const line = readLine();
-      if (line === undefined || line === lastLine) return;
-      const commit = () => {
-        lastLine = line;
-        setClearTop((now) => (now === line ? now : line));
-      };
-      return observing ? () => flushSync(commit) : commit;
-    });
-    observing = true;
-    return stop;
+    return observeVisibleResize(
+      scroller.ownerDocument,
+      (cb) => observeElementsResize([scroller, header], cb),
+      readLine,
+      Object.is,
+      (line) => setClearTop((now) => (now === line ? now : line)),
+    );
   }, [ref, floats, topInset]);
   return clearTop;
 }
