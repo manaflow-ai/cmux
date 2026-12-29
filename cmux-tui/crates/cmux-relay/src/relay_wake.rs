@@ -202,3 +202,34 @@ pub(super) enum WakeDecision {
     Waiting,
     Send,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_body_matches_json_dom_bytes_and_lowercase_hex_hmac() {
+        let (body, signature) = signed_body(
+            b"0123456789abcdef0123456789abcdef",
+            "slot/\"a\"",
+            "v2.payload.sig",
+            "cmux-relay",
+        );
+        let expected_body = serde_json::to_vec(&serde_json::json!({
+            "slot": "slot/\"a\"",
+            "ticket": "v2.payload.sig",
+            "issuer": "cmux-relay",
+        }))
+        .unwrap();
+        assert_eq!(body, expected_body);
+        assert_eq!(signature.len(), 64);
+        assert!(signature.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+
+        let mut mac =
+            <Hmac<Sha256> as Mac>::new_from_slice(b"0123456789abcdef0123456789abcdef").unwrap();
+        mac.update(&expected_body);
+        let expected_sig: String =
+            mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(signature, expected_sig);
+    }
+}

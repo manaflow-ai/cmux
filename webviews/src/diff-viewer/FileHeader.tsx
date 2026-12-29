@@ -12,7 +12,7 @@ import {
 import { FileIcon } from "../file-icons";
 import { diffStatParts } from "../file-tree-stats";
 import { Icon } from "../icons";
-import { FileMenuButton } from "../DiffToolbar";
+import { FileMenuButton, type FileMenuItem } from "../DiffToolbar";
 import { type FileKind } from "../fileKinds";
 import { type ViewedFileState } from "../viewed-files";
 import { revealControls } from "../ui/revealCover";
@@ -21,6 +21,8 @@ import type { DiffViewerLabelKey, DiffViewerLabelResolver } from "../labels";
 import { opensFile, type DiffFileOpen } from "./openFile";
 
 /** The kinds' names in the viewer's table (diffViewer.fileKind.*). */
+const EMPTY_FILE_DIFF: Record<string, unknown> = {};
+
 const FILE_KIND_LABELS: Record<FileKind, DiffViewerLabelKey> = {
   code: "fileKind.code",
   tests: "fileKind.tests",
@@ -71,7 +73,7 @@ export function FileHeader({
   stage?: { label: string; run: (path: string) => void; offers?: (path: string) => boolean };
   viewedState: ViewedFileState;
 }) {
-  const fileDiff = item.fileDiff ?? {};
+  const fileDiff = item.fileDiff ?? EMPTY_FILE_DIFF;
   const path = fileName(fileDiff, label("untitled"));
   const slash = path.lastIndexOf("/");
   const directory = slash >= 0 ? path.slice(0, slash + 1) : "";
@@ -115,54 +117,42 @@ export function FileHeader({
       ) : null}
       <FileMenuButton
         label={label("fileActions").replace("{file}", baseName)}
-        items={[
-          ...(open
-            ? [
-                { id: "open", icon: "document" as const, label: label("openFile"), onChoose: () => open() },
-                {
-                  id: "open-editor",
-                  icon: "external" as const,
-                  label: label("openInEditor"),
-                  onChoose: () => open("editor"),
-                },
-                {
-                  id: "reveal",
-                  icon: "files" as const,
-                  label: label("revealInFinder"),
-                  onChoose: () => open("finder"),
-                },
-              ]
-            : []),
-          ...(stage
-            ? [{ id: "stage", icon: "check" as const, label: stage.label, onChoose: () => stage.run(path) }]
-            : []),
-          ...(revert
-            ? [
-                {
-                  id: "revert",
-                  icon: "revert" as const,
-                  label: revert.label,
-                  onChoose: () => revert.run(path, previousPath),
-                },
-              ]
-            : []),
-          {
+        items={(() => {
+          const menuItems: FileMenuItem[] = [];
+          if (open) {
+            menuItems.push(
+              { id: "open", icon: "document", label: label("openFile"), onChoose: () => open() },
+              { id: "open-editor", icon: "external", label: label("openInEditor"), onChoose: () => open("editor") },
+              { id: "reveal", icon: "files", label: label("revealInFinder"), onChoose: () => open("finder") },
+            );
+          }
+          if (stage) {
+            menuItems.push({ id: "stage", icon: "check", label: stage.label, onChoose: () => stage.run(path) });
+          }
+          if (revert) {
+            menuItems.push({
+              id: "revert",
+              icon: "revert",
+              label: revert.label,
+              onChoose: () => revert.run(path, previousPath),
+            });
+          }
+          menuItems.push({
             id: "viewed",
             icon: viewedState === "viewed" ? "eyeClosed" : "eye",
             label: viewedState === "viewed" ? label("markNotViewed") : label("markViewed"),
             onChoose: onToggleViewed,
-          },
-          ...(onCopyPath
-            ? [
-                {
-                  id: "copy-path",
-                  icon: "clipboard" as const,
-                  label: label("copyFilePath"),
-                  onChoose: () => onCopyPath(path),
-                },
-              ]
-            : []),
-        ]}
+          });
+          if (onCopyPath) {
+            menuItems.push({
+              id: "copy-path",
+              icon: "clipboard",
+              label: label("copyFilePath"),
+              onChoose: () => onCopyPath(path),
+            });
+          }
+          return menuItems;
+        })()}
       />
       <ViewedButton label={label} onToggleViewed={onToggleViewed} viewedState={viewedState} />
     </>

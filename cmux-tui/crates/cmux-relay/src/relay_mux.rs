@@ -34,14 +34,14 @@
 //! would, so `/healthz` headroom reads the same; `/healthz` also reports `mux_sockets` and
 //! `mux_streams`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::http::header::{ORIGIN, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -92,10 +92,12 @@ fn encode(stream: u32, message: Message) -> Option<Message> {
     match message {
         Message::Text(text) => Some(frame(KIND_TEXT, stream, text.as_str().as_bytes())),
         Message::Binary(bytes) => Some(frame(KIND_BINARY, stream, &bytes)),
-        Message::Close(close) => match close {
-            Some(CloseFrame { code, reason }) => Some(close_frame(stream, code, reason.as_str())),
-            None => Some(close_frame(stream, 1000, "")),
-        },
+        Message::Close(close) => {
+            let (code, reason) = close
+                .as_ref()
+                .map_or((1000, ""), |CloseFrame { code, reason }| (*code, reason.as_str()));
+            Some(close_frame(stream, code, reason))
+        }
         Message::Ping(_) | Message::Pong(_) => None,
     }
 }
@@ -181,11 +183,10 @@ impl Relay {
             let _ = socket_writer.send(Message::Close(None)).await;
         });
 
-        let mut hello = Vec::with_capacity(8);
-        hello.extend_from_slice(&u32::try_from(window).unwrap_or(u32::MAX).to_be_bytes());
-        hello.extend_from_slice(
-            &u32::try_from(MAX_STREAMS_PER_SOCKET).unwrap_or(u32::MAX).to_be_bytes(),
-        );
+        let [w0, w1, w2, w3] = u32::try_from(window).unwrap_or(u32::MAX).to_be_bytes();
+        let [m0, m1, m2, m3] =
+            u32::try_from(MAX_STREAMS_PER_SOCKET).unwrap_or(u32::MAX).to_be_bytes();
+        let hello = [w0, w1, w2, w3, m0, m1, m2, m3];
         if outbound.send(frame(KIND_HELLO, 0, &hello)).await.is_err() {
             return;
         }
@@ -227,9 +228,10 @@ impl Relay {
                     }
                     match kind {
                         KIND_TEXT | KIND_BINARY => {
+                            let payload_len = payload.len();
                             let message = if kind == KIND_TEXT {
-                                match std::str::from_utf8(&payload) {
-                                    Ok(text) => Message::Text(text.to_owned().into()),
+                                match Utf8Bytes::try_from(payload) {
+                                    Ok(text) => Message::Text(text),
                                     Err(_) => {
                                         streams.remove(&stream);
                                         let _ = outbound.try_send(close_frame(stream, 1007, "mux-text-not-utf8"));
@@ -237,23 +239,31 @@ impl Relay {
                                     }
                                 }
                             } else {
-                                Message::Binary(payload.clone())
+                                Message::Binary(payload)
                             };
-                            if !streams.contains_key(&stream) {
-                                if kind != KIND_TEXT || stream <= newest_opened {
-                                    continue; // a late frame for a stream that already ended
-                                }
-                                newest_opened = stream;
-                                match self.open_stream(scope, stream, window, &outbound, &done_sender, streams.len()) {
-                                    Some(opened) => {
-                                        streams.insert(stream, opened);
+                            let open_now = streams.len();
+                            let open = match streams.entry(stream) {
+                                Entry::Occupied(entry) => entry.into_mut(),
+                                Entry::Vacant(entry) => {
+                                    if kind != KIND_TEXT || stream <= newest_opened {
+                                        continue; // a late frame for a stream that already ended
                                     }
-                                    None => continue,
+                                    newest_opened = stream;
+                                    let Some(opened) = self.open_stream(
+                                        scope,
+                                        stream,
+                                        window,
+                                        &outbound,
+                                        &done_sender,
+                                        open_now,
+                                    ) else {
+                                        continue;
+                                    };
+                                    entry.insert(opened)
                                 }
-                            }
-                            let Some(open) = streams.get(&stream) else { continue };
+                            };
                             let unread =
-                                open.unread.fetch_add(payload.len(), Ordering::AcqRel).saturating_add(payload.len());
+                                open.unread.fetch_add(payload_len, Ordering::AcqRel).saturating_add(payload_len);
                             if unread > window || open.sender.send(message).is_err() {
                                 streams.remove(&stream);
                                 if unread > window {
@@ -343,5 +353,33 @@ impl Relay {
             let _ = done.send(stream);
         });
         Some(StreamIn { sender, unread })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_frame_and_encode_preserve_exact_wire_format() {
+        let Some(Message::Binary(encoded)) = encode(
+            42,
+            Message::Close(Some(CloseFrame { code: 1008, reason: "mux-credit-exceeded".into() })),
+        ) else {
+            panic!("expected binary mux frame");
+        };
+        let mut expected = vec![KIND_CLOSE];
+        expected.extend_from_slice(&42_u32.to_be_bytes());
+        expected.extend_from_slice(&1008_u16.to_be_bytes());
+        expected.extend_from_slice(b"mux-credit-exceeded");
+        assert_eq!(encoded.as_ref(), expected.as_slice());
+
+        let Some(Message::Binary(default_close)) = encode(7, Message::Close(None)) else {
+            panic!("expected binary mux frame");
+        };
+        assert_eq!(default_close.as_ref(), &[KIND_CLOSE, 0, 0, 0, 7, 0x03, 0xe8]);
+
+        assert!(encode(1, Message::Ping(Bytes::from_static(b"hi"))).is_none());
+        assert!(encode(1, Message::Pong(Bytes::from_static(b"hi"))).is_none());
     }
 }

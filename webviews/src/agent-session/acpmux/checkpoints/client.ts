@@ -96,6 +96,9 @@ function stable(value: unknown): string {
     }
     return `${out}}`;
   }
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "null";
   return JSON.stringify(value) ?? "null";
 }
 function requestError(error: unknown): CheckpointRpcError {
@@ -142,6 +145,7 @@ export class CheckpointClient {
   private mutationActive = false;
   private capabilityGeneration = 0;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   constructor(
     request: Request,
     persistenceOrOptions: CheckpointPersistence | CheckpointClientOptions = defaultPersistence,
@@ -159,14 +163,31 @@ export class CheckpointClient {
   private onChange?: () => void;
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
   getSnapshot(): CheckpointClientState {
     return this.state;
   }
   private changed(): void {
     this.onChange?.();
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
   select(target?: CheckpointTarget): void {
     this.generation += 1;
@@ -305,7 +326,8 @@ export class CheckpointClient {
   async recoverPending(): Promise<void> {
     const target = this.requireReady();
     const generation = this.generation;
-    const value = await this.persistence.get(this.mutationStorageKey(target));
+    const storageKey = this.mutationStorageKey(target);
+    const value = await this.persistence.get(storageKey);
     if (generation !== this.generation || !value || typeof value !== "object") return;
     const pending = value as StoredMutation;
     if (
@@ -321,7 +343,7 @@ export class CheckpointClient {
         ? await this.reconcile(pending.operation, target, pending.body, pending.idempotency_key, generation)
         : undefined;
       if (result) {
-        await this.persistence.delete(this.mutationStorageKey(target));
+        await this.persistence.delete(storageKey);
         if (generation === this.generation) this.state = { ...this.state, pending: undefined, record: result.result };
       }
     } catch (error) {

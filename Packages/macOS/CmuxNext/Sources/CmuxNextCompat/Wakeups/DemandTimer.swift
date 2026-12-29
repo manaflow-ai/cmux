@@ -1,5 +1,5 @@
+import Dispatch
 import Foundation
-import CmuxNextCompat
 
 /// A one-shot deadline: debounce, timeout, delayed show/hide. The only timer
 /// CmuxNext may use outside animation frames (plans/cmux-next/idle-wakeups.md).
@@ -90,6 +90,7 @@ public final class DemandTimer: Sendable {
             let generation = state.generation
             if let systemClock {
                 // The handler only claims the fire and starts its action: a shared system queue, no thread of its own.
+                // wakeup-allow: DemandTimer primitive itself (moved from CmuxNextWakeups)
                 let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
                 let nanos = Int(clamping: Self.nanoseconds(delay))
                 switch systemClock {
@@ -109,6 +110,7 @@ public final class DemandTimer: Sendable {
                 // test clock that moves before the task starts must still fire it (ClaimDuringReconnectTests).
                 let sleep = Self.sleep(on: clock, for: delay)
                 state.task = Task { [weak self] in
+                    // wakeup-allow: DemandTimer primitive itself (moved from CmuxNextWakeups)
                     do { try await sleep() } catch { return }
                     guard let self, self.take(generation) else { return }
                     self.recordFire(reason: reason)
@@ -147,6 +149,7 @@ public final class DemandTimer: Sendable {
     /// A sleep until `delay` after the clock's present instant, read at this call.
     private static func sleep<C: Clock<Duration>>(on clock: C, for delay: Duration) -> @Sendable () async throws -> Void {
         let deadline = clock.now.advanced(by: delay)
+        // wakeup-allow: DemandTimer primitive itself (moved from CmuxNextWakeups)
         return { try await clock.sleep(until: deadline, tolerance: nil) }
     }
 

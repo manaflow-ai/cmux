@@ -1,5 +1,5 @@
+public import Dispatch
 public import Foundation
-import CmuxNextCompat
 
 /// Counts every wakeup the sanctioned primitives perform, per owner and
 /// reason (plans/cmux-next/idle-wakeups.md). An idle app records nothing:
@@ -82,7 +82,13 @@ public final class WakeupLedger: Sendable {
     }
 
     /// Monotonic nanoseconds (CLOCK_UPTIME_RAW).
-    public static let systemUptime: @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+    public static let systemUptime: @Sendable () -> UInt64 = {
+        #if canImport(Darwin)
+            clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        #else
+            DispatchTime.now().uptimeNanoseconds
+        #endif
+    }
 
     /// Records one wakeup. Cheap enough for a 120 Hz frame tick.
     public func record(_ owner: String, reason: String = "wake", count: UInt32 = 1) {
