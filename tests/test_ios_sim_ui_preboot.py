@@ -166,6 +166,90 @@ cat "$calls"
         self.assertIn("CLEANUP ui_udid=", run.stdout)
         self.assertIn("sim_delete_named:cmux-next-ios-sim-ui-step-42", run.stdout)
 
+    def test_kit_run_defers_ui_preboot_until_after_kit_simulator_deleted(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        launch_join = src.index('if [[ -n "${launch_boot_pid:-}" ]]; then', src.index("# --- Simulator ---"))
+        launch_install = src.index('simctl install "$udid" "$app"', launch_join)
+        launch_block = src[launch_join:launch_install]
+        self.assertIn("if [[ $run_kit -eq 0 && $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0", launch_block)
+
+        kit_section = src.index("# --- Tests ---")
+        ui_section = src.index("# --- UI tests (test ui=...) ---")
+        kit_block = src[kit_section:ui_section]
+        del_kit = kit_block.index('xcrun simctl delete "$test_udid"')
+        deferred_preboot = kit_block.index('sim_preboot_ui_start "cmux-next-ios-sim-ui-', del_kit)
+        kit_logs = kit_block.index('keep_test_logs "$work/test.log" "$work/kit.xcresult" kit', deferred_preboot)
+        self.assertLess(del_kit, deferred_preboot)
+        self.assertLess(deferred_preboot, kit_logs)
+
+    def test_keep_test_logs_runs_xcresulttool_queries_concurrently(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("keep_test_logs() {")
+        end = src.index("\n}\n", start) + 3
+        fn_src = src[start:end]
+
+        with tempfile.TemporaryDirectory(prefix="ios-sim-keep-logs-") as td:
+            root = Path(td)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            out_dir = root / "out"
+            out_dir.mkdir()
+            barrier_dir = root / "barrier"
+            barrier_dir.mkdir()
+            summary = root / "summary.md"
+            summary.write_text("", encoding="utf-8")
+            log_file = root / "test.log"
+            log_file.write_text("attach first frame: 12ms\n", encoding="utf-8")
+
+            # Deterministic 4-way barrier: all 4 xcresulttool subcommands must enter before any exits.
+            fake_xcrun = bin_dir / "xcrun"
+            fake_xcrun.write_text(
+                f"""#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+kind = args[2] if len(args) > 2 else "unknown"
+if kind == "test-results" and len(args) > 3:
+    kind = args[3]
+bdir = pathlib.Path({str(barrier_dir)!r})
+(bdir / f"{{kind}}.entered").write_text("1", encoding="utf-8")
+deadline = time.monotonic() + 8.0
+while len(list(bdir.glob("*.entered"))) < 4 and time.monotonic() < deadline:
+    time.sleep(0.02)
+if len(list(bdir.glob("*.entered"))) < 4:
+    sys.stderr.write(f"barrier timeout for {{kind}}: {{sorted(p.name for p in bdir.glob('*.entered'))}}\\n")
+    sys.exit(2)
+if kind == "log":
+    print("attach first frame: 12ms")
+elif kind == "tests":
+    print(json.dumps({{"testNodes": [{{"name": "Suite", "nodeType": "Test Suite", "children": [
+        {{"name": "testBoom", "nodeType": "Test Case", "result": "Failed", "children": [
+            {{"nodeType": "Failure Message", "name": "boom"}}
+        ]}}
+    ]}}]}}))
+elif kind == "summary":
+    print(json.dumps({{"passedTests": 3, "failedTests": 1, "skippedTests": 0}}))
+elif kind == "attachments":
+    idx = args.index("--output-path") + 1
+    pathlib.Path(args[idx]).joinpath("manifest.json").write_text("[]", encoding="utf-8")
+""",
+                encoding="utf-8",
+            )
+            fake_xcrun.chmod(0o755)
+            harness = (
+                "set -euo pipefail\n"
+                f"out={str(out_dir)!r}\n"
+                f"summary={str(summary)!r}\n"
+                + fn_src
+                + f"\nkeep_test_logs {str(log_file)!r} {str(root / 'fake.xcresult')!r} kit\n"
+            )
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+            res = subprocess.run(["bash", "-c", harness], env=env, capture_output=True, text=True, timeout=15, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(len(list(barrier_dir.glob("*.entered"))), 4)
+            self.assertEqual((out_dir / "kit-tests-counts.txt").read_text(encoding="utf-8").strip(), "passed 3, failed 1, skipped 0")
+            self.assertIn("FAILED: Suite / testBoom", (out_dir / "kit-tests-failures.txt").read_text(encoding="utf-8"))
+            self.assertTrue((out_dir / "kit-attachments" / "manifest.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2142,8 +2142,10 @@ else
 fi
 # Launch simulator has finished booting and released the host boot lock; overlap the UI test
 # simulator's create+slim+boot (45-60 s on SIMWARM_MISS) with launch install/settle/screenshot
-# and any kit/logic tests.
-if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
+# when no kit tests run. When kit tests DO run (run_kit=1), defer UI preboot until right after
+# test_udid is deleted (before kit keep_test_logs) so kit tests do not race ui_udid for the
+# host's warm simulator pool or run alongside 95 idle simulator processes (~1-3 GB RAM).
+if [[ $run_kit -eq 0 && $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
   sim_preboot_ui_start "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime" "$work"
 fi
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
@@ -2334,23 +2336,32 @@ fi
 keep_test_logs() {
   local log=$1 bundle=$2 name=$3
   cp "$log" "$out/$name-test.log" 2>/dev/null || true
-  xcrun xcresulttool get log --type console --path "$bundle" > "$out/$name-console.txt" 2> "$out/$name-console-error.txt" || true
+  mkdir -p "$out/$name-attachments"
+  # All four xcresulttool queries read the immutable .xcresult bundle and write disjoint files;
+  # run them concurrently so kit/ui result export does not serialize four xcresulttool passes.
+  local p_log p_tests p_att p_sum
+  (xcrun xcresulttool get log --type console --path "$bundle" > "$out/$name-console.txt" 2> "$out/$name-console-error.txt" || true) &
+  p_log=$!
+  (xcrun xcresulttool get test-results tests --path "$bundle" --compact > "$out/$name-tests.json" 2>/dev/null || true) &
+  p_tests=$!
+  (xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/$name-attachments" > "$out/$name-attachments-export.log" 2>&1 || true) &
+  p_att=$!
+  (
+    xcrun xcresulttool get test-results summary --path "$bundle" --compact 2>/dev/null | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print("passed %s, failed %s, skipped %s" % (d.get("passedTests"), d.get("failedTests"), d.get("skippedTests")))
+' > "$out/$name-tests-counts.txt" 2>/dev/null || rm -f "$out/$name-tests-counts.txt"
+  ) &
+  p_sum=$!
+  wait "$p_log" || true
   # A bench test's own result lines go in the step log: a failed step uploads no
   # artifact, and a run that missed its bound in one cell (heavy duress) is the
   # number most worth reading (2026-11-26: an idle+heavy attach run on cmux9
   # failed under heavy and left nothing readable for 4 h of queue and build).
   grep -hoE 'attach first frame( median \(warm\))?: .*' "$log" "$out/$name-console.txt" 2>/dev/null |
     awk '!seen[$0]++' | head -80 | sed "s/^/- $name: /" | tee -a "$summary" || true
-  xcrun xcresulttool get test-results tests --path "$bundle" --compact > "$out/$name-tests.json" 2>/dev/null || true
-  # XCTAttachments (UI tests' keepAlways screenshots) as files, with the
-  # manifest.json that maps each one to its test.
-  mkdir -p "$out/$name-attachments"
-  xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/$name-attachments" > "$out/$name-attachments-export.log" 2>&1 || true
-  xcrun xcresulttool get test-results summary --path "$bundle" --compact 2>/dev/null | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-print("passed %s, failed %s, skipped %s" % (d.get("passedTests"), d.get("failedTests"), d.get("skippedTests")))
-' > "$out/$name-tests-counts.txt" 2>/dev/null || rm -f "$out/$name-tests-counts.txt"
+  wait "$p_tests" || true
   python3 -c '
 import json, sys
 def walk(node, path):
@@ -2364,6 +2375,8 @@ def walk(node, path):
 for root in json.load(open(sys.argv[1])).get("testNodes", []):
     walk(root, [root.get("name", "")])
 ' "$out/$name-tests.json" > "$out/$name-tests-failures.txt" 2>/dev/null || true
+  wait "$p_att" || true
+  wait "$p_sum" || true
 }
 
 # --- Tests ------------------------------------------------------------------
@@ -2452,6 +2465,10 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true
   xcrun simctl delete "$test_udid" >/dev/null 2>&1 || true
   test_udid=""
+  # Now that the kit simulator is deleted, overlap UI simulator preboot with kit xcresult export.
+  if [[ -z "${ui_boot_pid:-}" && -z "${ui_udid:-}" && $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
+    sim_preboot_ui_start "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime" "$work"
+  fi
   counts="$(xcrun xcresulttool get test-results summary --path "$work/kit.xcresult" --compact 2>/dev/null | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
