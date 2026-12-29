@@ -731,6 +731,82 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
         got_batched = notes_mod._batched([1, 2, 3, 4], 2, fake_read)
         self.assertEqual(got_batched, {1: 10, 2: None, 3: 30, 4: 40})
 
+    def test_mac_cloud_pairs_parallel_feeds_resolves_and_cells(self) -> None:
+        import io
+        import types
+
+        if "git_batch" not in sys.modules:
+            sys.modules["git_batch"] = types.ModuleType("git_batch")
+        pairs = _load_file("mac_cloud_pairs_w142", CI / "mac_cloud_pairs.py")
+
+        # 1. shipped_window fetches nightly + stable feeds concurrently and preserves order.
+        feed_barrier = threading.Barrier(2, timeout=5.0)
+        sha1, sha2, sha_head = "1" * 40, "2" * 40, "a" * 40
+
+        def fake_shipped_builds(feed: str, _notes):
+            feed_barrier.wait()
+            if feed == "https://nightly":
+                return [(101, sha1)]
+            return [(100, sha2)]
+
+        with mock.patch.object(pairs.skew, "shipped_builds", side_effect=fake_shipped_builds):
+            sides, unread = pairs.shipped_window("https://nightly", "https://stable", "https://notes")
+        self.assertEqual(unread, [])
+        self.assertEqual([s.commit for s in sides], [sha1, sha2])
+
+        # 2. main() overlaps startup, resolves shipped binaries in parallel, and runs cells concurrently.
+        startup_barrier = threading.Barrier(2, timeout=5.0)
+        resolve_barrier = threading.Barrier(2, timeout=5.0)
+        cell_barrier = threading.Barrier(3, timeout=5.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            fake_bin = work / "acpmux"
+            fake_bin.write_bytes(b"#!/bin/sh\n")
+            fake_bin.chmod(0o755)
+            out_file = work / "verdict.txt"
+            json_file = work / "receipt.json"
+
+            def fake_window(_nf, _sf, _sn):
+                startup_barrier.wait()
+                return [pairs.Side(f"nightly {sha1[:11]}", sha1), pairs.Side(f"stable {sha2[:11]}", sha2)], []
+
+            def fake_channel(_url, _work):
+                startup_barrier.wait()
+                return pairs.Side("channel " + "3" * 11, "3" * 40, binary=str(fake_bin))
+
+            def fake_resolve(side, name, _work, url=None, sha256=None):
+                if side.binary or side.problem:
+                    return side
+                if side.commit in (sha1, sha2):
+                    resolve_barrier.wait()
+                side.binary = str(fake_bin)
+                return side
+
+            def fake_run_cell(cell, _work, index):
+                cell_barrier.wait()
+                cell.ok = True
+                cell.link_ms = 10 + index
+                cell.remote_build = f"b{index}"
+                return cell
+
+            with mock.patch.object(pairs, "shipped_window", side_effect=fake_window), \
+                    mock.patch.object(pairs, "channel_side", side_effect=fake_channel), \
+                    mock.patch.object(pairs, "resolve", side_effect=fake_resolve), \
+                    mock.patch.object(pairs, "run_cell", side_effect=fake_run_cell), \
+                    mock.patch("sys.stdout", io.StringIO()):
+                rc = pairs.main([
+                    "--head", sha_head, "--work", str(work / "run"),
+                    "--head-server", str(fake_bin), "--head-client", str(fake_bin),
+                    "--out", str(out_file), "--json", str(json_file),
+                ])
+            self.assertEqual(rc, 0)
+            receipt = json.loads(json_file.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["rc"], 0)
+            self.assertEqual([c["direction"] for c in receipt["cells"]], ["forward", "forward", "reverse"])
+            self.assertEqual([c["remote_build"] for c in receipt["cells"]], ["b0", "b1", "b2"])
+
+
 
 
 

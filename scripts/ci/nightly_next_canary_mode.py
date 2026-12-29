@@ -74,29 +74,35 @@ wait a day. The advisory verdict job reads the gate for a bounded time:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
+import math
 import os
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _http_pool():
     global _HTTP_POOL
     if _HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _HTTP_POOL
 from typing import Any, Callable, Iterable, Mapping
 
@@ -245,20 +251,32 @@ def github_entries(repo: str, token: str, issue_title: str = ISSUE_TITLE, author
         read_json = fetch or get
         result = read_json("search/issues", {
             "q": f'repo:{repo} is:issue in:title "{issue_title}"', "per_page": "20"})
-        entries: list[tuple[dt.datetime, str]] = []
-        for issue in result.get("items", []):  # type: ignore[union-attr]
-            if issue.get("title") != issue_title or (issue.get("user") or {}).get("login") != author:
-                continue
-            entries.append((stamp(issue["created_at"]), issue.get("body") or ""))
+        matched = [
+            issue for issue in result.get("items", [])  # type: ignore[union-attr]
+            if issue.get("title") == issue_title and (issue.get("user") or {}).get("login") == author
+        ]
+        since_iso = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def _issue_entries(issue: dict[str, Any]) -> list[tuple[dt.datetime, str]]:
+            items: list[tuple[dt.datetime, str]] = [(stamp(issue["created_at"]), issue.get("body") or "")]
             page = 1
             while page <= 10:
                 comments = read_json(f"repos/{repo}/issues/{issue['number']}/comments", {
-                    "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "per_page": "100", "page": str(page)})
-                entries.extend((stamp(c["created_at"]), c.get("body") or "") for c in comments  # type: ignore[union-attr]
-                               if (c.get("user") or {}).get("login") == author)
+                    "since": since_iso, "per_page": "100", "page": str(page)})
+                items.extend((stamp(c["created_at"]), c.get("body") or "") for c in comments  # type: ignore[union-attr]
+                             if (c.get("user") or {}).get("login") == author)
                 if len(comments) < 100:  # type: ignore[arg-type]
                     break
                 page += 1
+            return items
+
+        entries: list[tuple[dt.datetime, str]] = []
+        if len(matched) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(matched))) as pool:
+                for chunk in pool.map(_issue_entries, matched):
+                    entries.extend(chunk)
+        elif matched:
+            entries.extend(_issue_entries(matched[0]))
         return entries
 
     return read
@@ -405,14 +423,32 @@ def github_jobs(repo: str, token: str, run_id: str, attempt: str,
     def jobs() -> list[Mapping[str, Any]]:
         if not token:
             raise RuntimeError("no GH_TOKEN")
-        found: list[Mapping[str, Any]] = []
-        for page in range(1, 6):
-            data = (get or read)(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"
-                                 f"/jobs?per_page=100&page={page}")
+        reader = get or read
+        base = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+
+        def _fetch_page(page: int) -> tuple[list[Mapping[str, Any]], int | None]:
+            data = reader(f"{base}&page={page}")
             batch = data.get("jobs") if isinstance(data, dict) else None
             if not isinstance(batch, list):
                 raise RuntimeError("the jobs response has no `jobs` list")
-            found.extend(job for job in batch if isinstance(job, dict))
+            total = data.get("total_count") if isinstance(data, dict) else None
+            return [job for job in batch if isinstance(job, dict)], (total if isinstance(total, int) else None)
+
+        first_batch, total_count = _fetch_page(1)
+        found: list[Mapping[str, Any]] = list(first_batch)
+        if len(first_batch) < 100:
+            return found
+        if total_count is not None and total_count > 100:
+            last_page = min(5, math.ceil(total_count / 100))
+            pages = list(range(2, last_page + 1))
+            if pages:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                    for batch, _ in pool.map(_fetch_page, pages):
+                        found.extend(batch)
+            return found
+        for page in range(2, 6):
+            batch, _ = _fetch_page(page)
+            found.extend(batch)
             if len(batch) < 100:
                 break
         return found

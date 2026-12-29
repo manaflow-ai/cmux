@@ -3,31 +3,36 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import pathlib
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _http_pool():
     global _HTTP_POOL
     if _HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _HTTP_POOL
 from collections import Counter
 from typing import Any
@@ -483,16 +488,22 @@ def main() -> int:
     github = GitHub(token, repo)
     now = dt.datetime.now(dt.timezone.utc)
     try:
-        issues = github.search(
-            f"repo:{repo} is:issue is:open created:>={cutoff_query(now, issue_hours)}",
-            sort="created",
-        )
-        prs = github.search(
-            f"repo:{repo} is:pr is:open draft:false review:approved status:success "
-            f"updated:>={cutoff_query(now, pr_hours)}",
-            sort="updated",
-        )
-        radar = github.issue(radar_issue)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            issues_fut = pool.submit(
+                github.search,
+                f"repo:{repo} is:issue is:open created:>={cutoff_query(now, issue_hours)}",
+                sort="created",
+            )
+            prs_fut = pool.submit(
+                github.search,
+                f"repo:{repo} is:pr is:open draft:false review:approved status:success "
+                f"updated:>={cutoff_query(now, pr_hours)}",
+                sort="updated",
+            )
+            radar_fut = pool.submit(github.issue, radar_issue)
+            issues = issues_fut.result()
+            prs = prs_fut.result()
+            radar = radar_fut.result()
         if not str(radar.get("title") or "").startswith(RADAR_TITLE_PREFIX):
             raise RuntimeError(
                 f"configured issue #{radar_issue} is not a {RADAR_TITLE_PREFIX} issue"

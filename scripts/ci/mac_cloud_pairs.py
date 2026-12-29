@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import hashlib
 import json
@@ -53,6 +54,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -60,7 +62,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
 import protocol_skew_check as skew  # noqa: E402  (the shipped window and the channel's commit, one reader)
 
-_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_PORT_LOCK = threading.Lock()
+_ALLOCATED_PORTS: set[int] = set()
 
 FILES = "https://files.cmux.com/cmux-tui"
 CHANNEL = "https://files.cmux.com/cmux-tui/channels/cloud-machine.json"
@@ -116,21 +121,27 @@ def fetch_bytes(url: str) -> bytes | None:
 
 
 def sha256_file(path: str) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as f:
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def download(url: str, sha256: str, dest: str) -> str | None:
     """dest when its bytes match sha256 (kept across cells and reruns), else a reason."""
     if os.path.exists(dest) and sha256_file(dest) == sha256:
         return None
-    tmp = dest + ".part"
+    tmp = f"{dest}.{os.getpid()}.{threading.get_ident()}.part"
     run = subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "600", "-o", tmp, url],
                          capture_output=True, text=True)
     if run.returncode != 0:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
         return f"{url} could not be downloaded (curl {run.returncode})"
     if sha256_file(tmp) != sha256:
         os.remove(tmp)
@@ -423,6 +434,14 @@ def kill_recorded(recorded: dict[int, str]) -> None:
 
 
 def free_port() -> int:
+    with _PORT_LOCK:
+        for _ in range(32):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            if port not in _ALLOCATED_PORTS:
+                _ALLOCATED_PORTS.add(port)
+                return port
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -623,13 +642,19 @@ def run_terminal_cell(cell: Cell, work: str, index: int) -> Cell:
 
 def shipped_window(nightly_feed: str, stable_feed: str, stable_notes: str) -> tuple[list[Side], list[str]]:
     """Every shipped Mac build as a Side, one per commit, and the feeds that could not be read."""
+    sources = [(name, feed, notes) for name, feed, notes in (
+        ("nightly", nightly_feed, None),
+        ("stable", stable_feed, stable_notes),
+    ) if feed]
+    if len(sources) > 1:
+        with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+            fetched = list(pool.map(lambda item: skew.shipped_builds(item[1], item[2]), sources))
+    else:
+        fetched = [skew.shipped_builds(item[1], item[2]) for item in sources]
     sides: list[Side] = []
     unread: list[str] = []
     seen: set[str] = set()
-    for name, feed, notes in (("nightly", nightly_feed, None), ("stable", stable_feed, stable_notes)):
-        if not feed:
-            continue
-        builds = skew.shipped_builds(feed, notes)
+    for (name, feed, _notes), builds in zip(sources, fetched):
         if not builds:
             unread.append(f"no {name} build could be read from {feed}")
             continue
@@ -672,23 +697,59 @@ def main(argv: list[str] | None = None) -> int:
     head_client = Side(f"HEAD {head[:11]}", head)
     if args.head_client:
         head_client.binary = args.head_client
-    resolve(head_server, SERVER_NAME, work)
-    resolve(head_client, CLIENT_NAME, work)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_head_srv = pool.submit(resolve, head_server, SERVER_NAME, work)
+        f_head_cli = pool.submit(resolve, head_client, CLIENT_NAME, work)
+        f_shipped = pool.submit(shipped_window, args.nightly_feed, args.stable_feed, args.stable_notes)
+        f_channel = pool.submit(channel_side, args.channel, work) if args.channel else None
+        f_head_srv.result()
+        f_head_cli.result()
+        shipped, unread = f_shipped.result()
+        channel = f_channel.result() if f_channel is not None else None
 
-    shipped, unread = shipped_window(args.nightly_feed, args.stable_feed, args.stable_notes)
-    channel = channel_side(args.channel, work) if args.channel else None
+    # Resolve all needed shipped binaries in parallel, deduplicated by (commit, binary_name) so
+    # two cells sharing an artifact never race on the same download path.
+    wanted_names: list[str] = []
+    if "acpmux" in kinds:
+        wanted_names.append(CLIENT_NAME)
+    if "terminal" in kinds:
+        wanted_names.append(SERVER_NAME)
+    resolved_shipped: dict[tuple[int, str], Side] = {}
+    unique_jobs: dict[tuple[str, str], Side] = {}
+    for idx, side in enumerate(shipped):
+        for bin_name in wanted_names:
+            if side.commit and not side.problem and not side.binary:
+                key = (side.commit, bin_name)
+                if key not in unique_jobs:
+                    unique_jobs[key] = dataclasses.replace(side)
+            else:
+                resolved_shipped[(idx, bin_name)] = resolve(dataclasses.replace(side), bin_name, work)
+    if unique_jobs:
+        if len(unique_jobs) > 1:
+            with ThreadPoolExecutor(max_workers=min(6, len(unique_jobs))) as pool:
+                futs = {key: pool.submit(resolve, side, key[1], work) for key, side in unique_jobs.items()}
+                unique_done = {key: fut.result() for key, fut in futs.items()}
+        else:
+            unique_done = {key: resolve(side, key[1], work) for key, side in unique_jobs.items()}
+        for idx, side in enumerate(shipped):
+            for bin_name in wanted_names:
+                if (idx, bin_name) not in resolved_shipped:
+                    src = unique_done[(side.commit, bin_name)]
+                    resolved_shipped[(idx, bin_name)] = dataclasses.replace(
+                        side, binary=src.binary, problem=src.problem
+                    )
+
     cells: list[Cell] = []
     if "acpmux" in kinds:
-        for side in shipped:
-            cells.append(Cell("forward", resolve(dataclasses.replace(side), CLIENT_NAME, work), head_server))
+        for idx, _side in enumerate(shipped):
+            cells.append(Cell("forward", resolved_shipped[(idx, CLIENT_NAME)], head_server))
         if channel:
             cells.append(Cell("reverse", head_client, dataclasses.replace(channel)))
     if "terminal" in kinds:
         # The Mac's cmux-tui is the client here: each side is the commit's cmux-tui, run under its own name.
         head_tui = dataclasses.replace(head_server)
-        for side in shipped:
-            cells.append(Cell("forward", resolve(dataclasses.replace(side), SERVER_NAME, work), head_tui,
-                              kind="terminal"))
+        for idx, _side in enumerate(shipped):
+            cells.append(Cell("forward", resolved_shipped[(idx, SERVER_NAME)], head_tui, kind="terminal"))
         if channel:
             cells.append(Cell("reverse", head_tui, dataclasses.replace(channel), kind="terminal"))
 
@@ -704,12 +765,19 @@ def main(argv: list[str] | None = None) -> int:
                         else named(side.binary, work, side.label + key[0][-8:] + "-tui", name)
                 side.binary = linked[key]
 
-    for index, cell in enumerate(cells):
+    def _run_one_cell(item: tuple[int, Cell]) -> None:
+        index, cell = item
         try:
             run_cell(cell, work, index)
         except Exception as error:  # one broken cell is a red cell with its reason, not a runner with no verdict
             cell.ok, cell.unjudged = False, True
             cell.reason = f"this pair has no result: the runner failed on it: {type(error).__name__}: {error}"
+
+    if len(cells) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(cells))) as pool:
+            list(pool.map(_run_one_cell, enumerate(cells)))
+    elif cells:
+        _run_one_cell((0, cells[0]))
 
     red = [cell for cell in cells if not cell.ok and not cell.unjudged]
     unjudged = [cell for cell in cells if cell.unjudged]
