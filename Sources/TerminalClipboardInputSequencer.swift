@@ -205,6 +205,9 @@ final class TerminalClipboardInputSequencer<Event, RequestID: Hashable & Sendabl
         hasRequestInFlight(for: epoch)
     }
 
+    /// Replayed actions were admitted before the clipboard read finished.
+    var isReplayingInput: Bool { !replayingEpochs.isEmpty }
+
     /// Cancels a request whose native surface lifetime ended. Deferred input
     /// from that epoch is discarded without touching replacement-surface input.
     func cancelRequest(

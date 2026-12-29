@@ -153,6 +153,13 @@ final class TerminalAccessibilityText {
         return GhosttyNSView.isKeyEventPostedByAnotherProcess(key)
     }
 
+    /// The surface reports the AX write itself through the same input hook as
+    /// socket text, named keys and ordinary typing.
+    func receiveExplicitInput() {
+        if case .writing = pending { return }
+        beginInput()
+    }
+
     /// Spend verification on the next input or loss of focus, before any
     /// deferral. Only an injected Paste can carry the write into the queue.
     @discardableResult

@@ -50,7 +50,6 @@ extension GhosttyNSView {
         guard let text = multiLineClipboardPlainText else { return }
         let joined = TerminalPasteLineJoin(text).joined
         guard !joined.isEmpty else { return }
-        terminalAccessibilityText.beginInput()
         _ = terminalSurface?.sendTextResult(joined)
     }
 }

@@ -5847,8 +5847,12 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         }
         return true
     }
+    func willReceiveTerminalInput() {
+        guard !replayingPendingInput, !terminalClipboardInputSequencer.isReplayingInput else { return }
+        terminalAccessibilityText.receiveExplicitInput()
+    }
     func performBindingAction(_ action: String) -> Bool {
-        terminalAccessibilityText.beginInput()
+        willReceiveTerminalInput()
         return performBindingAction(action, pasteRetry: nil)
     }
 
@@ -14487,7 +14491,6 @@ extension GhosttyNSView: NSTextInputClient {
     /// automation payloads remain byte-for-byte stable.
     fileprivate func sendTextToSurface(_ chars: String, preserveLiteralEscape: Bool, insertion: TerminalAccessibilityText.Insertion?) {
         guard !chars.isEmpty else { return }
-        if insertion == nil { terminalAccessibilityText.beginInput() }
         terminalSurface?.didReceiveExplicitInput()
         recordDirectAgentHibernationTerminalInput()
         sendTextToSurfaceAfterInputNotification(
