@@ -165,6 +165,7 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
         outputEnd: String(output.length),
       },
       output,
+      read: true,
     });
 
     await act(async () => {
