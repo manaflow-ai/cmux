@@ -245,6 +245,12 @@ final class PaletteScopeChipView: NSView {
                             width: Metrics.dividerThickness, height: ruleHeight)
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsLayout = true
+        needsDisplay = true
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsLayout = true

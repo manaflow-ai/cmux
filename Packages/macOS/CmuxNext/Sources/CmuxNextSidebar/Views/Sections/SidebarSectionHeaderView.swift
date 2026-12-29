@@ -45,7 +45,7 @@ final class SidebarSectionHeaderView: NSView {
     private var pointerHover: PointerHover?
     private var configuredTitle: String?
     private var configuredCollapsed: Bool?
-    private var appliedChevronCollapsed: Bool?
+    private var appliedChevron: (collapsed: Bool, size: CGFloat)?
     private var cachedTitleHeight: (text: String, font: NSFont, height: CGFloat)?
     private var appliedInkKey: InkKey?
     var resolveChevron: @MainActor (Bool) -> NSImage? = { SidebarStyle.chevron(collapsed: $0) }
@@ -97,11 +97,16 @@ final class SidebarSectionHeaderView: NSView {
         }
     }
 
-    private func updateChevron() {
-        if appliedChevronCollapsed != collapsed || chevron.image == nil {
-            chevron.image = resolveChevron(collapsed)
-            appliedChevronCollapsed = collapsed
+    private func syncChevronImage(size: CGFloat) {
+        if let applied = appliedChevron, applied.collapsed == collapsed, applied.size == size, chevron.image != nil {
+            return
         }
+        chevron.image = resolveChevron(collapsed)
+        appliedChevron = (collapsed, size)
+    }
+
+    private func updateChevron() {
+        syncChevronImage(size: Metrics.smallIconSize)
         // Fades in place: the chevron stays mounted (stability rule).
         let alpha: CGFloat = collapsed || isHovered ? 1 : 0
         guard chevron.alphaValue != alpha else { return }
@@ -151,6 +156,7 @@ final class SidebarSectionHeaderView: NSView {
             cachedTitleHeight = (name.stringValue, font, th)
         }
         let chevronSide = Metrics.smallIconSize
+        if chevron.image != nil { syncChevronImage(size: chevronSide) }
         // Its chevron centers on the trailing column its item rows' marks share (Leo 2026-10-28: "the alignment"): an
         // item's fill is inset by `horizontalInset` in a frame `trailingTrim` wider than this header's.
         let rowWidth = b.width - trailingTrim - SidebarStyle.horizontalInset
@@ -158,6 +164,11 @@ final class SidebarSectionHeaderView: NSView {
         // The label cell draws inside its frame: the text starts at the inset, with workspace titles.
         let nameX = inset - SidebarStyle.labelCellPadding
         name.frame = NSRect(x: nameX, y: SidebarStyle.textY(name, centerY: b.midY), width: max(0, chevron.frame.minX - Metrics.space2 - nameX), height: th)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -69,11 +69,14 @@ import Testing
             #expect(inkApplies == 2)
         }
 
-        // Density/font change invalidates cached title height.
+        // Density/font change invalidates cached title height and chevron glyph size.
         let beforeRoomy = heightMeasures
+        let beforeRoomyChevron = chevronLookups
         DensityTokens.$scoped.withValue(roomy) {
+            header.layout()
             header.layout()
         }
         #expect(heightMeasures == beforeRoomy + 1)
+        #expect(chevronLookups == beforeRoomyChevron + 1)
     }
 }
