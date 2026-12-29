@@ -61,7 +61,7 @@ final class SidebarTreeRollUpView: NSView {
     private var hasConfigured = false
     private var appliedTintKey: TintKey?
     private var appliedLayoutKey: LayoutKey?
-    var measureChipSize: @MainActor (NSTextField) -> NSSize = { $0.intrinsicContentSize }
+    var measureChipSize: @MainActor (ChromeLabel) -> NSSize = { $0.intrinsicContentSize }
     var onConfigureWrite: (@MainActor () -> Void)?
     var onTint: (@MainActor () -> Void)?
     var onLayoutPass: (@MainActor () -> Void)?
