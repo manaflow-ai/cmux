@@ -12,7 +12,14 @@ import { errorMessage } from "./transportErrors";
 import { peerLinkFailure, peerLinkLine } from "./hostLine";
 
 /// The causes the failure card names in its own words, with their own way out.
-export type SendCause = "trust-pending" | "trust-untrusted" | "pane" | "too-large" | "host-away" | "other";
+export type SendCause =
+  | "trust-pending"
+  | "trust-untrusted"
+  | "pane"
+  | "too-large"
+  | "host-away"
+  | "attachment"
+  | "other";
 
 type CauseFields = { code?: unknown; reason?: unknown } | null | undefined;
 
@@ -21,6 +28,7 @@ const text = (value: unknown) => (typeof value === "string" && value ? value : u
 /// The cause of a refusal, or of a failed prompt's delivery record.
 export function sendCause(fields: CauseFields): SendCause {
   const reason = text(fields?.reason);
+  if (reason === "attachment.failed") return "attachment";
   // The reasons acpmux's trust gate writes (trust_gate.rs), as isTrustRefusal reads them.
   if (reason === "trust.pending") return "trust-pending";
   if (reason === "trust.untrusted") return "trust-untrusted";
@@ -38,9 +46,9 @@ export function sendCause(fields: CauseFields): SendCause {
 /// A trust cause: Trust folder fixes it, and Retry waits while the folder's question is open.
 export const isTrustCause = (cause: SendCause) => cause === "trust-pending" || cause === "trust-untrusted";
 
-/// Whether Retry can help: a prompt too large to send is refused the same way again, so its way
+/// A failed upload needs replacement. A prompt too large to send is refused again, so its way
 /// out is Edit (Leo, 2026-10-31: "this is completely hardlocked bc of message size").
-export const retryHelps = (cause: SendCause) => cause !== "too-large";
+export const retryHelps = (cause: SendCause) => cause !== "too-large" && cause !== "attachment";
 
 /// Whether a send that did not get there goes again by itself, its row keeping the pending look
 /// (PendingSteer.tsx) with no Not sent line, until it does (Leo, 2026-11-24: "i dont ever want to see these, it should

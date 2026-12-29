@@ -526,3 +526,55 @@ test("breaker: a send lost to restarts and long not-nows is never lost, never do
     }
   }
 }, 300_000);
+
+for (const leave of [false, true]) {
+  test(`a failed file stays with the original prompt through Retry and relaunch (leave=${leave})`, async () => {
+    const { sendBehind } = await import("./composer/sendBehind");
+    const { retryHelps, sendCause, sendRetriesItself } = await import("./sendFailure");
+    const host = hostStore();
+    const requests: string[] = [];
+    const first = await pane(host.store, undefined, requests);
+    let fail!: (result: { error: string }) => void;
+    const upload = new Promise<{ error: string }>((resolve) => (fail = resolve));
+    const file = {
+      id: crypto.randomUUID(),
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      size: 3,
+      kind: "link" as const,
+    };
+    const ready = { ...file, id: crypto.randomUUID(), name: "notes.pdf", path: "/tmp/notes.pdf" };
+    const session = first.client.selectedSession!;
+    const error = "socket closed";
+    try {
+      sendBehind(file.id, upload);
+      const sent = first.client.send("Compare both files", [ready, file]);
+      if (leave) first.client.leave();
+      fail({ error });
+      await sent;
+      const saved = await host.store.read(session);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.attachments.map((chip) => chip.id)).toEqual([ready.id, file.id]);
+      expect(saved[0]?.error).toBe(error);
+      expect(unanswered(saved[0]!)).toBe(false);
+      expect(sendRetriesItself(saved[0]?.failure)).toBe(false);
+      expect(retryHelps(sendCause(saved[0]?.failure))).toBe(false);
+    } finally {
+      fail({ error });
+      first.client.close();
+    }
+    const next = await pane(host.store, undefined, requests);
+    try {
+      await settle();
+      const row = next.rows().find((entry) => entry.failed && entry.error === error);
+      expect(row).toBeDefined();
+      await next.client.retryPrompt(row!.id);
+      await settle();
+      expect(requests).toEqual([]);
+      const edit = next.client.takeFailedPrompt(row!.id);
+      expect(edit?.attachments.map((chip) => chip.id)).toEqual([ready.id, file.id]);
+    } finally {
+      next.client.close();
+    }
+  });
+}
