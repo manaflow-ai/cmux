@@ -46,9 +46,14 @@ export function useDraftStash(chat: string, composer: StashedComposer, leftovers
     shownChat.current = chat;
   });
   const mounted = useRef(true);
+  const cancelPendingFrame = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
-    return () => void (mounted.current = false);
+    return () => {
+      mounted.current = false;
+      cancelPendingFrame.current?.();
+      cancelPendingFrame.current = undefined;
+    };
   }, []);
   const showing = (on: string) => mounted.current && shownChat.current === on;
   // Still the draft `held` (a stash waits on acpmux's answer): what was typed since stays.
@@ -93,8 +98,21 @@ export function useDraftStash(chat: string, composer: StashedComposer, leftovers
       io.current.restore(entry.text, entry.attachments);
       io.current.takeKeys();
       // Dropped once the composer has drawn it back, and only while it still shows the chat: one
-      // closed or switched away first keeps the stashed copy.
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      // closed or switched away first keeps the stashed copy. Cancel on unmount to avoid leaking rAF.
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cancelPendingFrame.current = undefined;
+          resolve();
+        };
+        const id = requestAnimationFrame(finish);
+        cancelPendingFrame.current = () => {
+          cancelAnimationFrame(id);
+          finish();
+        };
+      });
       if (showing(on)) await dropStashed(from, entry.id);
     })().finally(() => {
       busy.current = false;

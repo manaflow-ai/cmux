@@ -2,6 +2,14 @@
 // has been dogfooded): no hero; each release a date heading and a dense, ruled list with a
 // category column and a small thumbnail where a change has media.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
+const PARAGRAPH_BREAK_RE = /\n{2,}/;
+
+function firstParagraph(summary: string): string {
+  const cut = summary.search(PARAGRAPH_BREAK_RE);
+  return cut < 0 ? summary : summary.slice(0, cut);
+}
 import type { Strings } from "../shared/i18n";
 import { formatReleaseDate, releaseView, type ReleaseItem } from "./model";
 import { categoryLabel, ChangesFold, Media, NotesUnavailable, RowActions, type PartsContext } from "./ReleaseParts";
@@ -41,19 +49,52 @@ function DigestRelease({
   const notes = s.loaded[entry.build];
   const near = (el: HTMLElement | null) => {
     if (!el || notes || s.unavailable[entry.build]) return;
-    if (!hasIntersectionObserver(el)) return void store.ensure(entry.build);
-    return observeElementIntersection(
+    const doc = el.ownerDocument;
+    let pendingLoad = false;
+    const triggerLoad = () => {
+      if (isPageHidden(doc)) {
+        pendingLoad = true;
+        return;
+      }
+      pendingLoad = false;
+      void store.ensure(entry.build);
+    };
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (!hidden && pendingLoad) {
+              pendingLoad = false;
+              void store.ensure(entry.build);
+            }
+          }, doc)
+        : () => {};
+    if (!hasIntersectionObserver(el)) {
+      triggerLoad();
+      return stopVisibility;
+    }
+    const stopIntersection = observeElementIntersection(
       el,
       (record, stop) => {
         if (!record.isIntersecting) return;
         stop();
-        void store.ensure(entry.build);
+        triggerLoad();
       },
       { rootMargin: "800px 0px" },
     );
+    return () => {
+      stopVisibility();
+      stopIntersection();
+    };
   };
   const view = notes ? releaseView(notes, ctx.strings.language) : undefined;
-  const items: ReleaseItem[] = view ? [...(view.hero ? [view.hero] : []), ...view.groups.flatMap((g) => g.items)] : [];
+  const items: ReleaseItem[] = [];
+  if (view) {
+    if (view.hero) items.push(view.hero);
+    for (let i = 0; i < view.groups.length; i += 1) {
+      const groupItems = view.groups[i]!.items;
+      for (let j = 0; j < groupItems.length; j += 1) items.push(groupItems[j]!);
+    }
+  }
   return (
     <section className="cld-release" ref={near} aria-label={entry.shortVersion}>
       <header className="cld-head">
@@ -75,7 +116,7 @@ function DigestRelease({
             ) : (
               <span className="cl-row-title">{item.title}</span>
             )}
-            {item.summary && <span className="cl-row-summary">{item.summary.split(/\n{2,}/)[0]}</span>}
+            {item.summary && <span className="cl-row-summary">{firstParagraph(item.summary)}</span>}
             <RowActions item={item} ctx={ctx} />
           </div>
           {item.media ? <Media media={item.media} className="cld-thumb" strings={ctx.strings} /> : <span />}
