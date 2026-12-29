@@ -463,7 +463,7 @@ describe("Wave 21 zero-shift Combobox resize, ChannelsCard scroll, NewTabPage, a
           onShowAll={() => {}}
         />,
       );
-      await new Promise((r) => setTimeout(r, 40));
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
     });
 
     const input =
@@ -483,6 +483,22 @@ describe("Wave 21 zero-shift Combobox resize, ChannelsCard scroll, NewTabPage, a
     expect(omniItems.length).toBeGreaterThan(0);
 
     scrolledIds.length = 0;
+    let scrolledBeforePassiveEffect = false;
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      flushSync(() => {
+        input!.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+        );
+      });
+      // flushSync flushes useLayoutEffect synchronously before paint and BEFORE passive useEffect runs.
+      scrolledBeforePassiveEffect = scrolledIds.some((id) => id.startsWith("acpmux-omni-"));
+    } finally {
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    }
+    expect(scrolledBeforePassiveEffect).toBe(true);
+    expect(scrolledIds[scrolledIds.length - 1]).toBe("acpmux-omni-0");
+    scrolledIds.length = 0;
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
     try {
       flushSync(() => {
@@ -493,7 +509,7 @@ describe("Wave 21 zero-shift Combobox resize, ChannelsCard scroll, NewTabPage, a
     } finally {
       (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     }
-    expect(scrolledIds.some((id) => id.startsWith("acpmux-omni-"))).toBe(true);
+    expect(scrolledIds[scrolledIds.length - 1]).toBe("acpmux-omni-1");
   });
 
   test("MarkdownFilePane resets scrollTop and reloads document synchronously in useLayoutEffect before paint", async () => {
@@ -555,9 +571,9 @@ describe("Wave 21 zero-shift Combobox resize, ChannelsCard scroll, NewTabPage, a
     });
 
     // Wait for async Milkdown editor mount (createMarkdownEditor) to attach editorRef.current.
-    for (let i = 0; i < 40 && !mount.querySelector(".ProseMirror"); i += 1) {
+    for (let i = 0; i < 200 && !mount.querySelector(".ProseMirror"); i += 1) {
       await act(async () => {
-        await new Promise((r) => setTimeout(r, 25));
+        await new Promise<void>((resolve) => queueMicrotask(resolve));
       });
     }
     expect(mount.querySelector(".ProseMirror")).not.toBeNull();
