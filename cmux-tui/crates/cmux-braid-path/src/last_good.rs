@@ -56,10 +56,12 @@ struct Broken<A> {
 /// Which network the process is on now (`None`: not known, one shared bucket).
 type NetworkProbe = Arc<dyn Fn() -> Option<Fingerprint> + Send + Sync>;
 
+type NetworkEntries<K, A> = (Option<Fingerprint>, HashMap<K, Remembered<A>>);
+
 struct State<K, A> {
     /// The network the last call saw; a different one clears `broken`.
     network: Option<Fingerprint>,
-    entries: HashMap<(Option<Fingerprint>, K), Remembered<A>>,
+    entries: Vec<NetworkEntries<K, A>>,
     broken: HashMap<K, Vec<Broken<A>>>,
 }
 
@@ -103,7 +105,7 @@ impl<K: Eq + Hash + Clone, A: Clone + PartialEq> LastGood<K, A> {
             probe: Arc::new(|| None),
             state: Mutex::new(State {
                 network: None,
-                entries: HashMap::new(),
+                entries: Vec::new(),
                 broken: HashMap::new(),
             }),
         }
@@ -175,31 +177,67 @@ impl<K: Eq + Hash + Clone, A: Clone + PartialEq> LastGood<K, A> {
         }
         let now = tokio::time::Instant::now();
         let (mut state, network) = self.state();
-        let broken: Vec<A> = state
-            .broken
-            .get(key)
-            .map(|marks| {
-                marks
-                    .iter()
-                    .filter(|mark| mark.until > now)
-                    .map(|mark| mark.target.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let winner = fresh(&mut state, network, key, self.ttl)
-            .filter(|winner| !broken.contains(&winner.target));
+        let winner = fresh(&mut state, network, key, self.ttl);
+        let marks = state.broken.get(key);
+        let is_target_broken = |target: &A| {
+            marks.is_some_and(|list| list.iter().any(|m| m.until > now && m.target == *target))
+        };
+        let winner = winner.filter(|w| !is_target_broken(&w.target));
+        let has_any_broken = marks.is_some_and(|list| list.iter().any(|m| m.until > now));
+        let (broken_small, broken_large) = if !has_any_broken {
+            (0u64, Vec::new())
+        } else if candidates.len() <= 64 {
+            let mut mask = 0u64;
+            for (idx, candidate) in candidates.iter().enumerate() {
+                if is_target_broken(candidate)
+                    && let Ok(shift) = u32::try_from(idx)
+                {
+                    mask |= 1u64.wrapping_shl(shift);
+                }
+            }
+            (mask, Vec::new())
+        } else {
+            let flags: Vec<bool> = candidates.iter().map(is_target_broken).collect();
+            (0u64, flags)
+        };
         drop(state);
-        let (late, mut ordered): (Vec<A>, Vec<A>) =
-            candidates.iter().cloned().partition(|candidate| broken.contains(candidate));
+
+        let is_idx_broken = |idx: usize| -> bool {
+            if !has_any_broken {
+                false
+            } else if broken_large.is_empty() {
+                u32::try_from(idx).is_ok_and(|shift| (broken_small & 1u64.wrapping_shl(shift)) != 0)
+            } else {
+                broken_large.get(idx).copied().unwrap_or(false)
+            }
+        };
+
+        let mut ordered = Vec::with_capacity(candidates.len());
         let mut lead = None;
-        if let Some(winner) = winner
-            && let Some(position) = ordered.iter().position(|candidate| *candidate == winner.target)
+        let mut winner_idx = None;
+        if let Some(ref w) = winner
+            && let Some(pos) = candidates
+                .iter()
+                .enumerate()
+                .find_map(|(i, c)| (!is_idx_broken(i) && *c == w.target).then_some(i))
+            && let Some(first) = candidates.get(pos)
         {
-            let first = ordered.remove(position);
-            ordered.insert(0, first);
-            lead = Some(winner.connect);
+            ordered.push(first.clone());
+            winner_idx = Some(pos);
+            lead = Some(w.connect);
         }
-        ordered.extend(late);
+        for (idx, candidate) in candidates.iter().enumerate() {
+            if Some(idx) != winner_idx && !is_idx_broken(idx) {
+                ordered.push(candidate.clone());
+            }
+        }
+        if has_any_broken {
+            for (idx, candidate) in candidates.iter().enumerate() {
+                if is_idx_broken(idx) {
+                    ordered.push(candidate.clone());
+                }
+            }
+        }
         (ordered, lead)
     }
 
@@ -233,7 +271,14 @@ impl<K: Eq + Hash + Clone, A: Clone + PartialEq> LastGood<K, A> {
         if let Some(marks) = state.broken.get_mut(&key) {
             marks.retain(|mark| mark.target != target);
         }
-        state.entries.insert((network, key), Remembered { target, connect, at: Instant::now() });
+        let remembered = Remembered { target, connect, at: Instant::now() };
+        if let Some((_, net_entries)) = state.entries.iter_mut().find(|(net, _)| *net == network) {
+            net_entries.insert(key, remembered);
+        } else {
+            let mut net_entries = HashMap::new();
+            net_entries.insert(key, remembered);
+            state.entries.push((network, net_entries));
+        }
     }
 
     /// `target` failed for `key` on this network (refused, timed out, unreachable): it is
@@ -245,28 +290,27 @@ impl<K: Eq + Hash + Clone, A: Clone + PartialEq> LastGood<K, A> {
         }
         let now = tokio::time::Instant::now();
         let (mut state, network) = self.state();
-        let winner_key = (network, key.clone());
-        if state.entries.get(&winner_key).is_some_and(|winner| winner.target == *target) {
-            state.entries.remove(&winner_key);
+        if let Some((_, net_entries)) = state.entries.iter_mut().find(|(net, _)| *net == network)
+            && net_entries.get(key).is_some_and(|winner| winner.target == *target)
+        {
+            net_entries.remove(key);
         }
-        let marks = state.broken.entry(key.clone()).or_default();
-        let strikes = match marks.iter_mut().find(|mark| mark.target == *target) {
-            Some(mark) => {
-                // A failure while still marked (another dial's attempt already in flight)
-                // does not double the backoff again.
-                if mark.until <= now {
-                    mark.strikes = mark.strikes.saturating_add(1);
-                }
-                mark.strikes
-            }
-            None => {
-                marks.push(Broken { target: target.clone(), strikes: 1, until: now });
-                1
-            }
+        let marks = if let Some(marks) = state.broken.get_mut(key) {
+            marks
+        } else {
+            state.broken.entry(key.clone()).or_default()
         };
-        let backoff = broken_for(strikes);
         if let Some(mark) = marks.iter_mut().find(|mark| mark.target == *target) {
+            // A failure while still marked (another dial's attempt already in flight)
+            // does not double the backoff again.
+            if mark.until <= now {
+                mark.strikes = mark.strikes.saturating_add(1);
+            }
+            let backoff = broken_for(mark.strikes);
             mark.until = mark.until.max(now + backoff);
+        } else {
+            let backoff = broken_for(1);
+            marks.push(Broken { target: target.clone(), strikes: 1, until: now + backoff });
         }
     }
 
@@ -274,7 +318,9 @@ impl<K: Eq + Hash + Clone, A: Clone + PartialEq> LastGood<K, A> {
     /// than any other).
     pub fn forget(&self, key: &K) {
         let (mut state, network) = self.state();
-        state.entries.remove(&(network, key.clone()));
+        if let Some((_, net_entries)) = state.entries.iter_mut().find(|(net, _)| *net == network) {
+            net_entries.remove(key);
+        }
     }
 }
 
@@ -291,13 +337,13 @@ fn fresh<K: Eq + Hash + Clone, A: Clone>(
     key: &K,
     ttl: Duration,
 ) -> Option<Remembered<A>> {
-    let entry_key = (network, key.clone());
-    let fresh = state.entries.get(&entry_key).is_some_and(|entry| entry.at.elapsed() < ttl);
-    if !fresh {
-        state.entries.remove(&entry_key);
-        return None;
+    let (_, net_entries) = state.entries.iter_mut().find(|(net, _)| *net == network)?;
+    let entry = net_entries.get(key)?;
+    if entry.at.elapsed() < ttl {
+        return Some(entry.clone());
     }
-    state.entries.get(&entry_key).cloned()
+    net_entries.remove(key);
+    None
 }
 
 #[cfg(test)]

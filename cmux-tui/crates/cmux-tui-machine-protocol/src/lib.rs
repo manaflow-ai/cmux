@@ -29,6 +29,7 @@ pub use machine_metadata::{
 #[cfg(feature = "operations")]
 pub mod operations;
 mod version_range;
+mod wire_serde;
 #[cfg(feature = "operations")]
 pub use operations::{
     CreateMachineSpec, ExecOutput, ExecRequest, ExposedPort, ForkLatencyClass,
@@ -113,8 +114,24 @@ impl<'de> Deserialize<'de> for OpaqueId {
     where
         D: Deserializer<'de>,
     {
-        let value = String::deserialize(deserializer)?;
-        Self::new(value).map_err(D::Error::custom)
+        struct OpaqueVisitor;
+        impl serde::de::Visitor<'_> for OpaqueVisitor {
+            type Value = OpaqueId;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("opaque identifier string")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                if validate_opaque(value) {
+                    Ok(OpaqueId(value.to_owned()))
+                } else {
+                    Err(E::custom(InvalidOpaqueId))
+                }
+            }
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                OpaqueId::new(value).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_str(OpaqueVisitor)
     }
 }
 
@@ -267,14 +284,28 @@ impl<'de> Deserialize<'de> for BearerToken {
 }
 
 fn validate_opaque(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_OPAQUE_ID_BYTES && !value.chars().any(char::is_control)
+    if value.is_empty() || value.len() > MAX_OPAQUE_ID_BYTES {
+        return false;
+    }
+    if value.is_ascii() {
+        !value.bytes().any(|b| b < 0x20 || b == 0x7f)
+    } else {
+        !value.chars().any(char::is_control)
+    }
 }
 
 fn valid_external_machine_specifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_EXTERNAL_MACHINE_SPECIFIER_BYTES
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    if value.is_empty() || value.len() > MAX_EXTERNAL_MACHINE_SPECIFIER_BYTES {
+        return false;
+    }
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        bytes.first() != Some(&b' ')
+            && bytes.last() != Some(&b' ')
+            && !bytes.iter().any(|&b| b < 0x20 || b == 0x7f)
+    } else {
+        value.trim() == value && !value.chars().any(char::is_control)
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -294,19 +325,7 @@ impl Serialize for Protocol {
     }
 }
 
-impl<'de> Deserialize<'de> for Protocol {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        if value == PROTOCOL_NAME {
-            Ok(Self)
-        } else {
-            Err(D::Error::custom(format!("unsupported protocol {value:?}")))
-        }
-    }
-}
+
 
 /// Serializes as [`PROTOCOL_VERSION`] and reads any version in [`ProtocolRange::OURS`]. A frame
 /// from outside the range fails here; a reader that wants the typed refusal checks
@@ -340,12 +359,11 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestEnvelope {
     pub protocol: Protocol,
     pub version: Version,
     pub id: OpaqueId,
-    #[serde(flatten)]
     pub request: ProviderRequest,
 }
 
@@ -507,13 +525,11 @@ pub enum ProviderResponse<T> {
     Failure(ProviderError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEnvelope {
     pub protocol: Protocol,
     pub version: Version,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<NoticeDelivery>,
-    #[serde(flatten)]
     pub event: ProviderEvent,
 }
 
@@ -540,56 +556,7 @@ pub enum ProviderEvent {
     Unknown,
 }
 
-const KNOWN_EVENTS: [&str; 5] = [
-    "snapshot_changed",
-    "connection_closed",
-    "connection_progress",
-    "notice",
-    "lane_vm_move_progress",
-];
 
-/// `{"event": NAME, "params": ...}`; a NAME this build doesn't know reads as [`ProviderEvent::Unknown`]
-/// whatever its params (`#[serde(other)]` takes only a variant with no content).
-impl<'de> Deserialize<'de> for ProviderEvent {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(tag = "event", content = "params", rename_all = "snake_case")]
-        enum Known {
-            SnapshotChanged(SnapshotChangedEvent),
-            ConnectionClosed(ConnectionClosedEvent),
-            ConnectionProgress(ConnectionProgressEvent),
-            Notice(ProviderNotice),
-            LaneVmMoveProgress(LaneVmMoveProgressEvent),
-        }
-        /// Any other name; its params are skipped unread.
-        #[derive(Deserialize)]
-        struct Other {
-            event: String,
-            #[serde(default, rename = "params")]
-            _params: serde::de::IgnoredAny,
-        }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Frame {
-            Known(Known),
-            Other(Other),
-        }
-        Ok(match Frame::deserialize(deserializer)? {
-            Frame::Known(Known::SnapshotChanged(event)) => Self::SnapshotChanged(event),
-            Frame::Known(Known::ConnectionClosed(event)) => Self::ConnectionClosed(event),
-            Frame::Known(Known::ConnectionProgress(event)) => Self::ConnectionProgress(event),
-            Frame::Known(Known::Notice(event)) => Self::Notice(event),
-            Frame::Known(Known::LaneVmMoveProgress(event)) => Self::LaneVmMoveProgress(event),
-            // A known name whose params don't read is a broken frame, not a newer event.
-            Frame::Other(Other { event, .. }) if KNOWN_EVENTS.contains(&event.as_str()) => {
-                return Err(D::Error::custom(format!(
-                    "invalid params for provider event `{event}`"
-                )));
-            }
-            Frame::Other(_) => Self::Unknown,
-        })
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientDescriptor {
@@ -669,16 +636,25 @@ impl SnapshotResult {
     /// before every snapshot-shaped response,
     /// using the capabilities accepted for that control generation.
     pub fn retain_actions_for_client_capabilities(&mut self, capabilities: &[String]) {
-        if !capabilities.iter().any(|capability| capability == MACHINE_METADATA_CLIENT_CAPABILITY) {
+        let mut has_metadata = false;
+        let mut has_action_targets = false;
+        for capability in capabilities {
+            if capability == MACHINE_METADATA_CLIENT_CAPABILITY {
+                has_metadata = true;
+            } else if capability == PROVIDER_ACTION_TARGETS_CLIENT_CAPABILITY {
+                has_action_targets = true;
+            }
+            if has_metadata && has_action_targets {
+                return;
+            }
+        }
+        if !has_metadata {
             for machine in &mut self.machines {
                 machine.platform = None;
                 machine.capabilities.clear();
             }
         }
-        if !capabilities
-            .iter()
-            .any(|capability| capability == PROVIDER_ACTION_TARGETS_CLIENT_CAPABILITY)
-        {
+        if !has_action_targets {
             self.actions.retain(|action| action.target == ProviderActionTarget::Scope);
         }
     }
@@ -1027,7 +1003,7 @@ pub struct WorkspaceMutationResult {
     pub notice: Option<ProviderNotice>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ActionValue {
     Text(String),
@@ -1190,30 +1166,7 @@ impl Serialize for ProviderErrorCode {
     }
 }
 
-impl<'de> Deserialize<'de> for ProviderErrorCode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        let code = match value.as_str() {
-            "invalid_input" => Self::InvalidInput,
-            "permission_denied" => Self::PermissionDenied,
-            "not_found" => Self::NotFound,
-            "conflict" => Self::Conflict,
-            "unavailable" => Self::Unavailable,
-            "timeout" => Self::Timeout,
-            "unsupported_version" => Self::UnsupportedVersion,
-            "version.incompatible" => Self::VersionIncompatible,
-            "internal" => Self::Internal,
-            _ if valid_error_code(&value) => Self::Other(value),
-            _ => return Err(D::Error::custom("provider error code is invalid")),
-        };
-        Ok(code)
-    }
-}
-
-fn valid_error_code(value: &str) -> bool {
+pub(crate) fn valid_error_code(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_ERROR_CODE_BYTES
         && value.bytes().all(|byte| {

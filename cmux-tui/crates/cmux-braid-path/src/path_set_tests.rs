@@ -202,3 +202,29 @@ async fn reclassify_reports_only_changed_media() {
     });
     assert_eq!(changed, vec![set.id_of(&WAN).unwrap()]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn retain_and_large_poll_where_spill_behave_identically() {
+    let mut set: PathSet<u16, ()> =
+        PathSet::new(SelectorConfig::default(), ProbeConfig::default());
+    let start = Instant::now();
+    for route in 0..12u16 {
+        set.insert(route, PathKind::DirectLan, Medium::Lan, (), start).unwrap();
+    }
+    // Poll once to send pings on all 12 paths, then advance past probe timeout so all 12 lose
+    // (exercising SmallPathIds::Heap spill past 8 inline slots).
+    let due = set.poll(start);
+    assert_eq!(due.pings.len(), 12);
+    let after_timeout = start + ProbeConfig::default().timeout + Duration::from_millis(1);
+    let _ = set.poll(after_timeout);
+    for path in set.iter() {
+        assert_eq!(path.stats().lost, 1);
+    }
+    // Retain only even routes and verify selector stays in sync.
+    set.retain(|p| p.route() % 2 == 0);
+    assert_eq!(set.len(), 6);
+    for path in set.iter() {
+        assert_eq!(path.route() % 2, 0);
+        assert!(set.view(path.id()).is_some());
+    }
+}

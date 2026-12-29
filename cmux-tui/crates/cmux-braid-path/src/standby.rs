@@ -128,8 +128,12 @@ impl<K: PartialEq, P: PartialEq, T> Standby<K, P, T> {
     }
 
     fn prune(&self, held: &mut VecDeque<Held<K, P, T>>) {
+        if held.is_empty() {
+            return;
+        }
+        let now = Instant::now();
         let ttl = self.ttl;
-        held.retain(|h| h.at.elapsed() < ttl);
+        held.retain(|h| now.saturating_duration_since(h.at) < ttl);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Held<K, P, T>>> {

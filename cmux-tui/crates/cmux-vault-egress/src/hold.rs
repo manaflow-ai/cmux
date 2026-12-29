@@ -194,23 +194,57 @@ fn full(bytes: Bytes) -> Body {
     Full::new(bytes).map_err(|never| match never {}).boxed()
 }
 
+#[derive(serde::Serialize)]
+struct OverloadedInner<'a> {
+    message: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct OverloadedEnvelope<'a> {
+    error: OverloadedInner<'a>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
 fn overloaded(message: &str) -> Bytes {
-    Bytes::from(
-        serde_json::json!({"type": "error", "error": {"type": "overloaded_error", "message": message}})
-            .to_string(),
-    )
+    let payload = OverloadedEnvelope {
+        error: OverloadedInner { message, kind: "overloaded_error" },
+        kind: "error",
+    };
+    let mut out = Vec::with_capacity(64usize.saturating_add(message.len()));
+    let _ = serde_json::to_writer(&mut out, &payload);
+    Bytes::from(out)
 }
 
 /// An error answer as the SSE `error` event Claude reads on a stream already answered 200.
 fn sse_error(body: &[u8]) -> Bytes {
-    let data = serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("error").cloned())
-        .map(|error| Bytes::from(serde_json::json!({"type": "error", "error": error}).to_string()))
-        .unwrap_or_else(|| overloaded("the hub refused the request"));
-    let mut out = b"event: error\ndata: ".to_vec();
-    out.extend_from_slice(&data);
-    out.extend_from_slice(b"\n\n");
+    const PREFIX: &[u8] = b"event: error\ndata: ";
+    const SUFFIX: &[u8] = b"\n\n";
+    const FALLBACK: &[u8] = b"event: error\ndata: {\"error\":{\"message\":\"the hub refused the request\",\"type\":\"overloaded_error\"},\"type\":\"error\"}\n\n";
+
+    #[derive(serde::Deserialize)]
+    struct ErrorOnly {
+        #[serde(default)]
+        error: Option<serde_json::Value>,
+    }
+    #[derive(serde::Serialize)]
+    struct SseErrorEnvelope<'a> {
+        error: &'a serde_json::Value,
+        #[serde(rename = "type")]
+        kind: &'static str,
+    }
+
+    let Some(error) = serde_json::from_slice::<ErrorOnly>(body).ok().and_then(|v| v.error) else {
+        return Bytes::from_static(FALLBACK);
+    };
+    let mut out = Vec::with_capacity(PREFIX.len().saturating_add(body.len()).saturating_add(32));
+    out.extend_from_slice(PREFIX);
+    if serde_json::to_writer(&mut out, &SseErrorEnvelope { error: &error, kind: "error" }).is_err() {
+        return Bytes::from_static(FALLBACK);
+    }
+    out.extend_from_slice(SUFFIX);
     Bytes::from(out)
 }
 

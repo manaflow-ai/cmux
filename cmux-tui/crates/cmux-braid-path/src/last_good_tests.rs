@@ -109,3 +109,23 @@ fn a_network_change_clears_every_broken_mark() {
     network.store(1, std::sync::atomic::Ordering::SeqCst);
     assert!(!memory.is_broken(&"peer", &"quic"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn order_handles_over_64_candidates_and_broken_winner_parity() {
+    let memory = LastGood::new(Duration::from_secs(600));
+    let candidates: Vec<usize> = (0..80).collect();
+    memory.record("peer", 75, Duration::from_millis(25));
+    memory.failed(&"peer", &2);
+    memory.failed(&"peer", &70);
+
+    let (ordered, lead) = memory.order(&"peer", &candidates);
+    assert_eq!(lead, Some(Duration::from_millis(25)));
+    assert_eq!(ordered.len(), 80);
+    assert_eq!(ordered.first(), Some(&75));
+    assert_eq!(ordered.get(78..80), Some(&[2, 70][..]));
+    // Non-broken non-winner items keep their relative order.
+    let middle: Vec<usize> = ordered[1..78].to_vec();
+    let expected_middle: Vec<usize> =
+        (0..80).filter(|&x| x != 75 && x != 2 && x != 70).collect();
+    assert_eq!(middle, expected_middle);
+}
