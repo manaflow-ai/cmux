@@ -8,11 +8,8 @@
 //! Each case starts a real daemon, starts a chat with the stand-in agent,
 //! reads the `mcpServers` the agent got, then runs that command the way the
 //! agent would and lists and calls its tools.
-#![cfg(unix)]
 
-#[path = "../../acpmux/tests/support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+use crate::daemon_env;
 
 use std::ffi::OsStr;
 use std::fs;

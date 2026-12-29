@@ -7,11 +7,8 @@
 //!
 //! Each case starts a real daemon from the cmux-tui binary, starts a chat with the stand-in
 //! agent, reads the `ACPMUX_BIN` its agent got, and runs `"$ACPMUX_BIN" send --help`.
-#![cfg(unix)]
 
-#[path = "../../acpmux/tests/support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+use crate::daemon_env;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};

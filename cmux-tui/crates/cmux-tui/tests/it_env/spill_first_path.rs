@@ -6,7 +6,6 @@
 //! the machines it may spill to. This machine's budget is forced by the meter's own override
 //! file (`ACPMUX_HOST_BUDGET`), and the far machine's room by a fake `nproc` and `cat` first on
 //! the daemons' PATH, which the room probe runs. No network, no account.
-#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -138,11 +137,11 @@ async fn spill(fixture: &Path, client: &str, endpoint: &str, budget: &Path) -> R
 /// One test: the fake tools live on this process's PATH, which the daemons' commands inherit.
 #[tokio::test(flavor = "current_thread")]
 async fn an_over_budget_command_spills_streams_back_and_keeps_its_exit_code() {
+    let _env = crate::env_guard::lock().await;
     let fixture = tempfile::tempdir_in("/tmp").unwrap();
     let bin = fake_probe_tools(fixture.path());
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    // SAFETY: the only test in this binary, set before any daemon or thread starts.
-    unsafe { std::env::set_var("PATH", path) };
+    crate::env_guard::set("PATH", path);
     let over = here_budget(fixture.path(), true);
     let within = here_budget(fixture.path(), false);
     LocalSet::new()

@@ -1,10 +1,7 @@
 //! Real product CLI -> daemon -> supervised QuickJS runner -> ACP child -> exact reply.
 //! Linux uses inotify condition waits; no status polling or live harness credentials.
-#![cfg(target_os = "linux")]
 
-#[path = "../../acpmux/tests/support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+use crate::daemon_env;
 
 use acpmux::workflow_runs::{Child, RunRecord, State, Store};
 use serde_json::{Value, json};
