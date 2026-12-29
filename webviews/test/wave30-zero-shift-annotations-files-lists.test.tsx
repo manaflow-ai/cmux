@@ -316,9 +316,109 @@ describe("Wave 30 zero-shift annotations, markdown file pane, lists, and GoBack"
     act(() => {
       setVisibility(false);
     });
-    expect(marker()!.style.top).not.toBe(movedTop);
+    const afterRestoreTop = marker()!.style.top;
+    expect(afterRestoreTop).not.toBe(movedTop);
+
+    // P2 #1: Hiding while a window resize rAF is queued must mark pending so returning reconciles markers.
+    rangeRects = [makeRect(100, 420, 80, 20)];
+    act(() => {
+      win.dispatchEvent(new win.Event("resize"));
+    });
+    expect(pendingRafs.length).toBeGreaterThan(0);
+    act(() => {
+      setVisibility(true);
+    });
+    expect(pendingRafs.length).toBe(0);
+    expect(marker()!.style.top).toBe(afterRestoreTop);
+    act(() => {
+      setVisibility(false);
+    });
+    expect(marker()!.style.top).not.toBe(afterRestoreTop);
 
     stopProbe();
+  });
+
+  test("AnnotationOverlay reconciles selection toolbar after hiding with a queued or hidden selectionchange", async () => {
+    const win = installDom();
+    const { AnnotationOverlay } = await import("../src/annotations/AnnotationOverlay");
+
+    const scroller = win.document.createElement("div");
+    scroller.style.position = "relative";
+    const text = win.document.createTextNode("Selectable annotated text");
+    scroller.appendChild(text);
+    const mount = win.document.getElementById("root")!;
+    win.document.body.insertBefore(scroller, mount);
+    scroller.getBoundingClientRect = () => makeRect(0, 0, 800, 600);
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, get: () => 800 });
+
+    let currentCandidate: { rect: DOMRect } | undefined = { rect: makeRect(100, 120, 90, 20) };
+    const surface = {
+      candidate: () => currentCandidate,
+      range: () => undefined,
+      clip: () => ({ top: 0, bottom: 600 }),
+      bounds: () => ({ left: 0, right: 800 }),
+      watched: () => ({ root: scroller }),
+      keeps: () => false,
+      scroller: () => scroller,
+    };
+    const store = {
+      draft: { annotations: [] },
+      add: () => {},
+      edit: () => {},
+      close: () => {},
+      save: () => {},
+      remove: () => {},
+    };
+    const labels = {
+      addToChat: "Add",
+      marker: (n: number) => `Annotation ${n}`,
+      note: "Note",
+      placeholder: "Comment",
+      send: "Send",
+      comment: "Comment",
+      add: "Add",
+      delete: "Delete",
+      cancel: "Cancel",
+      save: "Save",
+    };
+
+    root = createRoot(mount);
+    await act(async () => {
+      root!.render(
+        <AnnotationOverlay doc={win.document} enabled surface={surface} store={store as never} labels={labels} />,
+      );
+    });
+    pendingRafs = [];
+
+    // Queue selection update while visible, then hide before the rAF fires: returning must show toolbar.
+    act(() => {
+      win.document.dispatchEvent(new win.Event("selectionchange"));
+    });
+    expect(pendingRafs.length).toBe(1);
+    act(() => {
+      setVisibility(true);
+    });
+    expect(pendingRafs.length).toBe(0);
+    expect(win.document.querySelector(".cv-annotation-toolbar")).toBeNull();
+
+    act(() => {
+      setVisibility(false);
+    });
+    expect(win.document.querySelector(".cv-annotation-toolbar")).not.toBeNull();
+
+    // Clearing selection while hidden must clear the stale toolbar when returning.
+    act(() => {
+      setVisibility(true);
+    });
+    currentCandidate = undefined;
+    act(() => {
+      win.document.dispatchEvent(new win.Event("selectionchange"));
+    });
+    expect(pendingRafs.length).toBe(0);
+    act(() => {
+      setVisibility(false);
+    });
+    expect(win.document.querySelector(".cv-annotation-toolbar")).toBeNull();
   });
 
   test("MarkdownFilePane resets scrollTop synchronously in useLayoutEffect on file switch and pauses scrollspy while hidden", async () => {

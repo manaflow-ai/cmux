@@ -415,7 +415,10 @@ function useSurfaceChanges(
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
-        cancelFrame();
+        if (frame) {
+          pending = true;
+          cancelFrame();
+        }
         return;
       }
       if (pending) {
@@ -532,11 +535,17 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     if (!view) return;
     let down = false;
     let frame = 0;
+    let pending = false;
     const isToolbarTarget = (target: EventTarget | null) =>
       Boolean(annotationElementOf(target as Node | null)?.closest(".cv-annotation-toolbar"));
     const update = () => {
       frame = 0;
-      if (down || isPageHidden(doc)) return;
+      if (down) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const candidate = latest.current.read(doc);
       if (!candidate) return setShown(undefined);
       const selection = doc.getSelection();
@@ -561,7 +570,11 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       });
     };
     const schedule = () => {
-      if (isPageHidden(doc)) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (!frame) frame = view.requestAnimationFrame(update);
     };
     const pointerDown = (event: PointerEvent) => {
@@ -593,9 +606,17 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden && frame) {
-        view.cancelAnimationFrame(frame);
-        frame = 0;
+      if (hidden) {
+        if (frame) {
+          pending = true;
+          view.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        update();
       }
     }, doc);
     view.addEventListener("resize", schedule, { passive: true });
