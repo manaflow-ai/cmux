@@ -194,13 +194,8 @@ private final class GlassMenuStepperDivider: NSView {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -236,11 +231,9 @@ private final class GlassMenuStepperDivider: NSView {
         let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let color = Palette.separator
-            let key = ColorKey(color, in: effectiveAppearance).map { AppliedColorKey(color: $0, scale: scale) }
+            let key = ColorKey(color).map { AppliedColorKey(color: $0, scale: scale) }
             if let key, appliedColorKey == key { return }
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.backgroundColor = color.cgColor
-            }
+            layer?.backgroundColor = color.cgColor
             appliedColorKey = key
             onUpdateLayer?()
         }

@@ -12,13 +12,8 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -104,9 +99,9 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
             let fillColor = Palette.hoverFill
             let borderColor = Palette.separator
             let key: PaintKey?
-            if let tKey = ColorKey(textColor, in: effectiveAppearance),
-               let fKey = ColorKey(fillColor, in: effectiveAppearance),
-               let bKey = ColorKey(borderColor, in: effectiveAppearance) {
+            if let tKey = ColorKey(textColor),
+               let fKey = ColorKey(fillColor),
+               let bKey = ColorKey(borderColor) {
                 key = PaintKey(text: tKey, fill: fKey, border: bKey, scale: scale)
             } else {
                 key = nil
@@ -114,10 +109,8 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
             if let key, appliedPaintKey == key { return }
             title.textColor = textColor
             // An inline card on the sidebar: a translucent tint over the sidebar, never an opaque fill.
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                card.backgroundColor = fillColor.cgColor
-                card.borderColor = borderColor.cgColor
-            }
+            card.backgroundColor = fillColor.cgColor
+            card.borderColor = borderColor.cgColor
             appliedPaintKey = key
             onPaint?()
         }

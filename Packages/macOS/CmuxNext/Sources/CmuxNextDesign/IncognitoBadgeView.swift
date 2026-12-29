@@ -17,13 +17,8 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -163,13 +158,11 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
-        needsDisplay = true
     }
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
-        needsDisplay = true
     }
 
     /// Theme tokens only: secondary ink; the chip on the hover gray, the icon on nothing.
@@ -180,8 +173,8 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
             let ink = Palette.textSecondary
             let fill = Palette.hoverFill
             let key: AppliedColorKey?
-            if let inkKey = ColorKey(ink, in: effectiveAppearance),
-               let fillKey = ColorKey(fill, in: effectiveAppearance) {
+            if let inkKey = ColorKey(ink),
+               let fillKey = ColorKey(fill) {
                 key = AppliedColorKey(ink: inkKey, fill: fillKey, scale: scale)
             } else {
                 key = nil
@@ -196,9 +189,7 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
             chipIcon.contentTintColor = ink
             compactIcon.contentTintColor = ink
             label.textColor = ink
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                chipFill = fill.cgColor
-            }
+            chipFill = fill.cgColor
             layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
             appliedColorKey = key
             appliedCompactBackground = compact

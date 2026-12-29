@@ -13,13 +13,8 @@ final class TerminalCopyModeBadge: NSView {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -84,32 +79,28 @@ final class TerminalCopyModeBadge: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyThemeColors()
-        needsDisplay = true
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyThemeColors()
-        needsDisplay = true
     }
 
     private func applyThemeColors() {
         let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            let background = Palette.elevatedBackground
+            let elevatedBackground = Palette.elevatedBackground
             let border = Palette.separator
             let key: ThemeKey?
-            if let bgKey = ColorKey(background, in: effectiveAppearance),
-               let borderKey = ColorKey(border, in: effectiveAppearance) {
+            if let bgKey = ColorKey(elevatedBackground),
+               let borderKey = ColorKey(border) {
                 key = ThemeKey(background: bgKey, border: borderKey, scale: scale)
             } else {
                 key = nil
             }
             if let key, appliedThemeKey == key { return }
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.backgroundColor = Palette.elevatedBackground.cgColor
-                layer?.borderColor = Palette.separator.cgColor
-            }
+            layer?.backgroundColor = elevatedBackground.cgColor
+            layer?.borderColor = border.cgColor
             appliedThemeKey = key
             onApplyThemeColors?()
         }

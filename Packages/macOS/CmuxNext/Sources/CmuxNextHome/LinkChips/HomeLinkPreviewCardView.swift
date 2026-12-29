@@ -30,13 +30,8 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -128,10 +123,19 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func configure(_ preview: HomeLinkPreview) {
+        let style = HoverCardStyle.shared
         let nextLinesFont = preview.monospaced
             ? Typography.system(.monospaced, size: Typography.caption.pointSize, weight: .regular)
-            : HoverCardStyle.shared.secondaryFont
-        if self.preview == preview, icon.image != nil, linesLabel.font == nextLinesFont {
+            : style.secondaryFont
+        let nextRowGap: CGFloat = preview.lines.isEmpty ? 0 : style.rowGap
+        let nextTitleGap: CGFloat = preview.lines.isEmpty ? 0 : style.titleGap
+        let nextMediaGap: CGFloat = preview.thumbnail == nil ? 0 : style.mediaGap
+        if self.preview == preview,
+           icon.image != nil,
+           linesLabel.font == nextLinesFont,
+           linesUnderPlace?.constant == nextRowGap,
+           linesUnderTitle?.constant == nextTitleGap,
+           thumbnailTop?.constant == nextMediaGap {
             applyColors()
             return
         }
@@ -154,17 +158,16 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
         if linesLabel.isHidden != preview.lines.isEmpty { linesLabel.isHidden = preview.lines.isEmpty }
         linesCollapsed?.isActive = preview.lines.isEmpty
         // Deactivate before activating, so the two tops never both hold.
-        let style = HoverCardStyle.shared
         if placeRow.isHidden { linesUnderPlace?.isActive = false } else { linesUnderTitle?.isActive = false }
-        linesUnderPlace?.constant = preview.lines.isEmpty ? 0 : style.rowGap
-        linesUnderTitle?.constant = preview.lines.isEmpty ? 0 : style.titleGap
+        linesUnderPlace?.constant = nextRowGap
+        linesUnderTitle?.constant = nextTitleGap
         linesUnderPlace?.isActive = !placeRow.isHidden
         linesUnderTitle?.isActive = placeRow.isHidden
         thumbnail.layer?.contents = preview.thumbnail
         let nextThumbHidden = preview.thumbnail == nil
         if thumbnail.isHidden != nextThumbHidden { thumbnail.isHidden = nextThumbHidden }
         thumbnailHeight?.constant = nextThumbHidden ? 0 : Self.thumbnailHeight
-        thumbnailTop?.constant = nextThumbHidden ? 0 : HoverCardStyle.shared.mediaGap
+        thumbnailTop?.constant = nextMediaGap
         onConfigureBody?()
         applyColors()
     }
@@ -172,13 +175,11 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
-        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
-        needsDisplay = true
     }
 
     /// Colors in the card's theme scope (the transcript's); the panel runs it on adopt and on
@@ -191,10 +192,10 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
             let status = (preview?.statusTone ?? .secondary).color
             let fill = Palette.hoverFill
             let key: AppliedColorKey?
-            if let pKey = ColorKey(primary, in: effectiveAppearance),
-               let sKey = ColorKey(secondary, in: effectiveAppearance),
-               let stKey = ColorKey(status, in: effectiveAppearance),
-               let fKey = ColorKey(fill, in: effectiveAppearance) {
+            if let pKey = ColorKey(primary),
+               let sKey = ColorKey(secondary),
+               let stKey = ColorKey(status),
+               let fKey = ColorKey(fill) {
                 key = AppliedColorKey(primary: pKey, secondary: sKey, status: stKey, fill: fKey, scale: scale)
             } else {
                 key = nil
@@ -204,9 +205,7 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
             titleLabel.textColor = primary
             statusLabel.textColor = status
             linesLabel.textColor = secondary
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
-            }
+            thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
             appliedColorKey = key
             onApplyColors?()
         }

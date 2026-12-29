@@ -23,13 +23,8 @@ final class HomeChiefFormGroup: NSStackView {
         let blue: CGFloat
         let alpha: CGFloat
 
-        @MainActor
-        init?(_ color: NSColor, in appearance: NSAppearance) {
-            var resolved: NSColor?
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.extendedSRGB)
-            }
-            guard let resolved else { return nil }
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
             red = resolved.redComponent
             green = resolved.greenComponent
             blue = resolved.blueComponent
@@ -40,6 +35,7 @@ final class HomeChiefFormGroup: NSStackView {
     private struct ThemeKey: Equatable {
         let fill: ColorKey
         let stroke: ColorKey
+        let separator: ColorKey
         let scale: CGFloat
         let borderWidth: CGFloat
     }
@@ -109,13 +105,11 @@ final class HomeChiefFormGroup: NSStackView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyTheme()
-        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyTheme()
-        needsDisplay = true
     }
 
     /// A hairline in the middle of each gap between two shown rows, inset as the rows are.
@@ -125,32 +119,31 @@ final class HomeChiefFormGroup: NSStackView {
             above.frame.midY < below.frame.midY ? (above.frame.maxY + below.frame.minY) / 2 : (above.frame.minY + below.frame.maxY) / 2
         }
         let thickness = 1 / (window?.backingScaleFactor ?? 2)
-        let sepColor = performWithTheme { Palette.separator }
-        let key = ColorKey(sepColor, in: effectiveAppearance).map {
-            HairlineKey(gaps: gaps, width: bounds.width, thickness: thickness, color: $0)
+        performWithTheme {
+            let sepColor = Palette.separator
+            let key = ColorKey(sepColor).map {
+                HairlineKey(gaps: gaps, width: bounds.width, thickness: thickness, color: $0)
+            }
+            if let key, appliedHairlineKey == key { return }
+            while hairlines.count < gaps.count {
+                let line = CALayer()
+                layer?.addSublayer(line)
+                hairlines.append(line)
+            }
+            let cgColor = sepColor.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (index, line) in hairlines.enumerated() {
+                line.isHidden = index >= gaps.count
+                guard index < gaps.count else { continue }
+                line.backgroundColor = cgColor
+                line.frame = CGRect(x: hairlineInset, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * hairlineInset,
+                                    height: thickness)
+            }
+            CATransaction.commit()
+            appliedHairlineKey = key
+            onPlaceHairlines?()
         }
-        if let key, appliedHairlineKey == key { return }
-        while hairlines.count < gaps.count {
-            let line = CALayer()
-            layer?.addSublayer(line)
-            hairlines.append(line)
-        }
-        var cgColor: CGColor?
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            cgColor = sepColor.cgColor
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (index, line) in hairlines.enumerated() {
-            line.isHidden = index >= gaps.count
-            guard index < gaps.count else { continue }
-            line.backgroundColor = cgColor
-            line.frame = CGRect(x: hairlineInset, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * hairlineInset,
-                                height: thickness)
-        }
-        CATransaction.commit()
-        appliedHairlineKey = key
-        onPlaceHairlines?()
     }
 
     private func applyTheme() {
@@ -159,18 +152,18 @@ final class HomeChiefFormGroup: NSStackView {
         performWithTheme {
             let fill = Palette.groupFill
             let stroke = Palette.groupStroke
+            let separator = Palette.separator
             let key: ThemeKey?
-            if let fillKey = ColorKey(fill, in: effectiveAppearance),
-               let strokeKey = ColorKey(stroke, in: effectiveAppearance) {
-                key = ThemeKey(fill: fillKey, stroke: strokeKey, scale: scale, borderWidth: borderWidth)
+            if let fillKey = ColorKey(fill),
+               let strokeKey = ColorKey(stroke),
+               let separatorKey = ColorKey(separator) {
+                key = ThemeKey(fill: fillKey, stroke: strokeKey, separator: separatorKey, scale: scale, borderWidth: borderWidth)
             } else {
                 key = nil
             }
             if let key, appliedThemeKey == key { return }
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.backgroundColor = fill.cgColor
-                layer?.borderColor = stroke.cgColor
-            }
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = stroke.cgColor
             if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
             appliedThemeKey = key
             needsLayout = true
