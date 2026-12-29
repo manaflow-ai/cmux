@@ -61,7 +61,7 @@ pub(super) fn between_segments(id: &str) {
     }
 }
 
-/// Tests only: the chats whose reads of their kept records (`parked.json`, `Store::kept_parked`)
+/// Tests only: the chats whose reads of their kept records (`parked.json`, `StoreOps::kept_parked`)
 /// fail, as a transient read error does, until [`kept_reads_again`] (review of #37284 at
 /// 23e76b07, F2). Per chat: tests run at once.
 static FAIL_KEPT_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());

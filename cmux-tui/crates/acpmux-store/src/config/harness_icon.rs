@@ -19,7 +19,6 @@ use std::path::Path;
 use base64::Engine as _;
 use serde::Serialize;
 
-
 /// Largest icon file accepted, in bytes. The image travels inline (base64) in
 /// every `_acpmux/harnesses` reply, so it is kept small.
 pub const MAX_ICON_BYTES: u64 = 256 * 1024;
@@ -332,4 +331,3 @@ pub fn is_emoji(text: &str) -> bool {
 fn is_flag(text: &str) -> bool {
     text.chars().all(|c| (0x1F1E6..=0x1F1FF).contains(&(c as u32)))
 }
-

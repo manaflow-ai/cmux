@@ -231,3 +231,6 @@ impl LocalStore {
     }
 }
 
+#[cfg(test)]
+#[path = "text_index_tests.rs"]
+mod tests;

@@ -145,4 +145,3 @@ fn push_capped(to: &mut String, text: &str) {
     }
     to.push_str(text.get(..end).unwrap_or_default());
 }
-

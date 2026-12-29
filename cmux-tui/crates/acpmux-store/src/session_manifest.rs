@@ -55,4 +55,3 @@ pub struct CodexRecord {
     pub key: String,
     pub entry: RecordedEntry,
 }
-

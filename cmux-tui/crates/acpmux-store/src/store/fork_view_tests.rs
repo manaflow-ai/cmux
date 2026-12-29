@@ -106,6 +106,11 @@ fn a_dropped_reference_stays_dropped() {
 /// A store whose save of a meta naming a reference takes a while, as a slow disk's may.
 struct SlowSave(LocalStore);
 
+impl StoreOps for SlowSave {
+    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        self.0.history_writer(id)
+    }
+}
 impl Store for SlowSave {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.0.list()
@@ -127,9 +132,6 @@ impl Store for SlowSave {
     }
     fn delete(&self, id: &str) -> Result<()> {
         self.0.delete(id)
-    }
-    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
-        self.0.history_writer(id)
     }
 }
 
@@ -225,6 +227,11 @@ fn a_fork_of_a_fork_read_before_any_list_shows_both_histories() {
 /// replaced).
 struct FailingLoad(LocalStore, &'static str, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+impl StoreOps for FailingLoad {
+    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        self.0.history_writer(id)
+    }
+}
 impl Store for FailingLoad {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.0.list()
@@ -249,9 +256,6 @@ impl Store for FailingLoad {
     }
     fn session_dir(&self, id: &str) -> Option<PathBuf> {
         self.0.session_dir(id)
-    }
-    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
-        self.0.history_writer(id)
     }
 }
 
@@ -339,6 +343,11 @@ fn a_fork_reserved_before_its_meta_keeps_the_history_of_a_chat_deleted_meanwhile
 /// A store whose saves of a meta that names no reference fail while `failing` is set.
 struct FailingSave(LocalStore, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+impl StoreOps for FailingSave {
+    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        self.0.history_writer(id)
+    }
+}
 impl Store for FailingSave {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.0.list()
@@ -363,9 +372,6 @@ impl Store for FailingSave {
     }
     fn session_dir(&self, id: &str) -> Option<PathBuf> {
         self.0.session_dir(id)
-    }
-    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
-        self.0.history_writer(id)
     }
 }
 
@@ -482,6 +488,11 @@ fn a_forks_own_records_never_go_into_its_history_segment() {
 /// A store whose first scan of the chat stalls before it reads, as a slow disk's may.
 struct SlowScan(LocalStore, std::sync::atomic::AtomicBool);
 
+impl StoreOps for SlowScan {
+    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        self.0.history_writer(id)
+    }
+}
 impl Store for SlowScan {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.0.list()
@@ -506,9 +517,6 @@ impl Store for SlowScan {
     }
     fn delete(&self, id: &str) -> Result<()> {
         self.0.delete(id)
-    }
-    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
-        self.0.history_writer(id)
     }
 }
 
@@ -845,10 +853,15 @@ fn the_fork_view_forwards_every_store_method() {
         let names = body.lines().filter_map(|l| l.strip_prefix("    fn "));
         names.filter_map(|l| l.split(['(', '<']).next()).map(str::to_owned).collect()
     };
-    let store = std::fs::read_to_string(format!("{root}/store.rs")).unwrap();
-    let view = std::fs::read_to_string(format!("{root}/store/fork_view.rs")).unwrap();
-    let methods = fns(&store, "pub trait Store: Send + Sync {");
-    let forwarded = fns(&view, "impl Store for ForkView {");
+    let store_def = std::fs::read_to_string(format!("{root}/store/trait_def.rs")).unwrap();
+    let store_ops = std::fs::read_to_string(format!("{root}/store/trait_ops.rs")).unwrap();
+    let view_def =
+        std::fs::read_to_string(format!("{root}/store/fork_view/store_impl.rs")).unwrap();
+    let view_ops = std::fs::read_to_string(format!("{root}/store/fork_view/ops_impl.rs")).unwrap();
+    let mut methods = fns(&store_def, "pub trait Store: StoreOps {");
+    methods.extend(fns(&store_ops, "pub trait StoreOps: Send + Sync {"));
+    let mut forwarded = fns(&view_def, "impl Store for ForkView {");
+    forwarded.extend(fns(&view_ops, "impl StoreOps for ForkView {"));
     assert!(methods.len() > 20 && !forwarded.is_empty(), "the scan read no methods");
     let missing: Vec<&String> = methods.iter().filter(|m| !forwarded.contains(m)).collect();
     assert!(missing.is_empty(), "ForkView does not forward: {missing:?}");

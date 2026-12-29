@@ -803,7 +803,7 @@ fn with_the_setting_off_every_reader_reads_the_plain_files_as_before() {
     // The hook goes in before the first record: the chat's every roll-over calls it.
     let sealed = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let seen = sealed.clone();
-    Store::on_segment_sealed(
+    StoreOps::on_segment_sealed(
         &store,
         std::sync::Arc::new(move |_: &str| {
             seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

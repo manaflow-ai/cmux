@@ -362,11 +362,7 @@ impl Inner {
     /// which never waits (one lock and a copy of the `frozen` record into the journal's queue).
     /// Not counted: a wait before them (a settle's wait for its record) or a fallback marker after
     /// them. So a checkpoint's wait is bounded by disk work on the store's own files.
-    pub fn counted_sync<T>(
-        &self,
-        what: &str,
-        sync: impl FnOnce() -> Result<T>,
-    ) -> Result<T> {
+    pub fn counted_sync<T>(&self, what: &str, sync: impl FnOnce() -> Result<T>) -> Result<T> {
         let under_way = UnderWay { inner: self, ticket: self.syncs.begin() };
         #[cfg(any(test, feature = "test-support"))]
         super::hold_in_sync();

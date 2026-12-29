@@ -3,7 +3,7 @@
 use super::*;
 
 /// `id`'s forks hold its history themselves, and no fork references it until this is dropped:
-/// held over a move that replaces the chat's folder, and over its delete ([`Store::release_history`]).
+/// held over a move that replaces the chat's folder, and over its delete ([`StoreOps::release_history`]).
 pub struct HistoryFence<'a> {
     store: &'a dyn Store,
     id: String,

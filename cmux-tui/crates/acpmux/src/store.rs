@@ -65,42 +65,46 @@ pub fn claude_store(meta: &SessionMeta, env: &BTreeMap<String, String>) -> PathB
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "store"]
 mod cold_tests_wrap {
     #[allow(unused_imports)]
     use super::cold::*;
     #[allow(unused_imports)]
     use super::*;
-    #[path = "../cold_tests.rs"]
+    #[path = "cold_tests.rs"]
     mod tests;
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "store"]
 mod deferred_tests_wrap {
     #[allow(unused_imports)]
     use super::deferred::*;
     #[allow(unused_imports)]
     use super::*;
-    #[path = "../deferred_tests.rs"]
+    #[path = "deferred_tests.rs"]
     mod tests;
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "store"]
 mod shared_value_tests_wrap {
     #[allow(unused_imports)]
     use super::shared_value::*;
     #[allow(unused_imports)]
     use super::*;
-    #[path = "../shared_value_tests.rs"]
+    #[path = "shared_value_tests.rs"]
     mod tests;
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "store"]
 mod text_index_tests_wrap {
     #[allow(unused_imports)]
     use super::text_index::*;
     #[allow(unused_imports)]
     use super::*;
-    #[path = "../text_index_tests.rs"]
+    #[path = "text_index_tests.rs"]
     mod tests;
 }
 

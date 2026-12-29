@@ -1,4 +1,3 @@
-
 //! An append's own closes (an eviction, a full segment's rotation) sync after the writers' lock
 //! (`store/segment_writer.rs`, `Closing`): another chat's append never waits on that sync.
 

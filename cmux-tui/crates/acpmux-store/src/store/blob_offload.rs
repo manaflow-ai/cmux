@@ -19,7 +19,7 @@
 //!   single SIMD `memmem` check with zero allocations or blob I/O.
 //! - Lazy preview reads (`Store::scan_preview`, `Store::events_preview`, `Store::scan_heads`)
 //!   read only the compact JSONL lines without decompressing any blobs, then callers can hydrate
-//!   individual records or blobs on demand (`Store::hydrate_record`, `Store::read_blob`).
+//!   individual records or blobs on demand (`StoreOps::hydrate_record`, `StoreOps::read_blob`).
 //! - Transparent full reads (`Store::scan`, `Store::events`, `Store::scan_back`, `Store::read_log`,
 //!   `Store::scan_raw`, `RecordHead::record`) expand blob references back to their exact original
 //!   UTF-8 strings, verifying both byte length and BLAKE3 digest on every decompression.

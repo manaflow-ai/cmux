@@ -94,7 +94,7 @@ const SCHEMA: &str = "acpmux.cold-seg.v1";
 pub const DEFAULT_LEVEL: i32 = 3;
 
 /// Whether segment `000000` (a fork's or a moved chat's history, written whole by
-/// `Store::history_writer`, never appended to) goes cold with the others:
+/// `StoreOps::history_writer`, never appended to) goes cold with the others:
 /// `agents.chats.coldSegmentsHistory`, on unless set false. Forked and moved chats keep most of
 /// their bytes there.
 /// Written again (a failed meta save, a move received again), the new one is the log: see
@@ -114,7 +114,7 @@ fn history_goes_cold() -> bool {
     HISTORY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// A `000000` just renamed into `events` (`Store::history_writer`'s commit, under the writers'
+/// A `000000` just renamed into `events` (`StoreOps::history_writer`'s commit, under the writers'
 /// lock, so a move's commit, which checks and removes the segment under it too, never removes the
 /// new one) supersedes a cold archive of the old one: its index goes aside, so the next settle
 /// removes the archive as never committed. A crash before this leaves both; the settle then sets
@@ -943,7 +943,7 @@ impl LocalStore {
     }
 }
 
-/// [`Store::on_segment_sealed`]'s hook.
+/// [`StoreOps::on_segment_sealed`]'s hook.
 pub type SealHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// `ACPMUX_COLD_SEGMENTS_KEEP=<dir>` (`scripts/measure/chat-cold-segments.py`'s equality check

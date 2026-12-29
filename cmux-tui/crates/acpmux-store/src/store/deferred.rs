@@ -610,3 +610,6 @@ fn without_content(msg: &Value) -> Option<Value> {
     Some(Value::Object(stub))
 }
 
+#[cfg(test)]
+#[path = "deferred_tests.rs"]
+mod tests;

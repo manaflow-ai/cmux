@@ -332,7 +332,7 @@ fn the_grow_hook_is_called_at_every_mark_of_the_whole_log() {
         let store = LocalStore::new(home.0.join("sessions"), segment).unwrap();
         let calls = std::sync::Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
-        Store::on_log_grown(
+        StoreOps::on_log_grown(
             &store,
             std::sync::Arc::new(move |_: &str| {
                 counted.fetch_add(1, Ordering::SeqCst);
@@ -377,7 +377,7 @@ fn forget_evicted_releases_per_session_log_and_segment_caches() {
     assert_eq!(store.segment_starts.reads.load(Ordering::Relaxed), reads_before);
 
     // Evict evict-a: its log/segment caches are dropped while evict-b stays warm.
-    Store::forget_evicted(&store, "evict-a");
+    StoreOps::forget_evicted(&store, "evict-a");
     let _ = store.segment_starts.first_seq("evict-b", segs_b[0].0, &segs_b[0].1).unwrap();
     assert_eq!(
         store.segment_starts.reads.load(Ordering::Relaxed),
@@ -420,9 +420,21 @@ fn append_log_fixture(
     };
     for turn in 0..turns {
         put("user_message", "in", serde_json::json!({"text": format!("prompt {turn}")}))?;
-        put("tool_call", "in", serde_json::json!({"params": {"update": {"sessionUpdate": "tool_call", "toolCallId": format!("t{turn}"), "title": "run"}}}))?;
-        put("tool_call_update", "in", serde_json::json!({"params": {"update": {"sessionUpdate": "tool_call_update", "toolCallId": format!("t{turn}"), "status": "completed", "rawOutput": output}}}))?;
-        put("agent_message_chunk", "in", serde_json::json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("reply {turn}")}}}}))?;
+        put(
+            "tool_call",
+            "in",
+            serde_json::json!({"params": {"update": {"sessionUpdate": "tool_call", "toolCallId": format!("t{turn}"), "title": "run"}}}),
+        )?;
+        put(
+            "tool_call_update",
+            "in",
+            serde_json::json!({"params": {"update": {"sessionUpdate": "tool_call_update", "toolCallId": format!("t{turn}"), "status": "completed", "rawOutput": output}}}),
+        )?;
+        put(
+            "agent_message_chunk",
+            "in",
+            serde_json::json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("reply {turn}")}}}}),
+        )?;
     }
     Ok((written, seq))
 }

@@ -141,7 +141,7 @@ impl LocalStore {
     }
 
     /// The digest of `id`'s compaction marker as it is now (`none` without one): every pass
-    /// writes a new one. A fold saved beside the log (`Store::save_adoption_checkpoint`) is tied
+    /// writes a new one. A fold saved beside the log (`StoreOps::save_adoption_checkpoint`) is tied
     /// to it.
     pub(super) fn compaction_digest(&self, id: &str) -> String {
         match held_file_bytes(&self.marker(id)) {
@@ -781,16 +781,20 @@ struct FallbackReadBack {
 
 impl ReadBackFolder for FallbackReadBack {
     fn fold(&mut self, line: &[u8]) {
-        if let Ok(record) = serde_json::from_slice::<EventRecord>(line) {
-            if matches!(
+        if let Ok(record) = serde_json::from_slice::<EventRecord>(line)
+            && matches!(
                 record.kind.as_str(),
-                "user_message" | "agent_message_chunk" | "tool_call" | "tool_call_update" | "turn_result"
-            ) {
-                self.rows += 1;
-                for &b in line {
-                    self.digest ^= u64::from(b);
-                    self.digest = self.digest.wrapping_mul(0x0100_0000_01b3);
-                }
+                "user_message"
+                    | "agent_message_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "turn_result"
+            )
+        {
+            self.rows += 1;
+            for &b in line {
+                self.digest ^= u64::from(b);
+                self.digest = self.digest.wrapping_mul(0x0100_0000_01b3);
             }
         }
     }

@@ -54,7 +54,13 @@ impl HarnessSandbox {
 
     /// A mux record of `kind` appended at `at`, redacting any error text through `redact`;
     /// every other kind changes nothing.
-    pub fn observe_with(&mut self, kind: &str, msg: &Value, at: u64, redact: impl FnOnce(&str) -> String) {
+    pub fn observe_with(
+        &mut self,
+        kind: &str,
+        msg: &Value,
+        at: u64,
+        redact: impl FnOnce(&str) -> String,
+    ) {
         let first = msg.get("firstAt").and_then(Value::as_u64);
         match kind {
             Self::FAILED => {
@@ -163,7 +169,11 @@ impl HarnessFailures {
     /// failures have happened.
     pub fn stuck(&self) -> Option<(StuckReason, u64, &str)> {
         (self.attempts >= FAILED_ATTEMPTS).then(|| {
-            (self.reason.unwrap_or(StuckReason::HarnessUnavailable), self.since, self.error.as_str())
+            (
+                self.reason.unwrap_or(StuckReason::HarnessUnavailable),
+                self.since,
+                self.error.as_str(),
+            )
         })
     }
 }

@@ -21,6 +21,7 @@ impl SegmentFile {
     }
 
     /// The segment's length in raw bytes.
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> std::io::Result<u64> {
         match self {
             Self::Local(file) => Ok(file.metadata()?.len()),

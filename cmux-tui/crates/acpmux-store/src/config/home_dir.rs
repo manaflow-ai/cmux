@@ -233,4 +233,3 @@ pub fn refuse_lost_home(path: &Path) -> Result<()> {
     seams::checked(path, checked.is_ok());
     checked
 }
-

@@ -1,6 +1,9 @@
 //! Storage engine, event log, journal store, cold archive, and private-home filesystem
 //! primitives extracted from `acpmux`.
 
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::result_large_err)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+
 pub mod artifacts_fs;
 pub mod cache_rebuild;
 pub mod chats;
@@ -44,7 +47,13 @@ pub mod worker_lock;
 
 #[cfg(test)]
 pub(crate) fn manifest_dir() -> &'static str {
-    env!("CARGO_MANIFEST_DIR")
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) if !dir.is_empty() => dir,
+        _ => std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned()),
+    })
 }
 
 #[cfg(test)]

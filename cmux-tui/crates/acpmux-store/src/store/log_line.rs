@@ -24,10 +24,8 @@ impl Needle {
 pub static MSG_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"msg\":"));
 pub static HOST_SEQ_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"hostSeq\""));
 pub static SPAWN_AGENT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"spawnAgent\""));
-pub static SUBAGENT_OBJECT: LazyLock<Needle> =
-    LazyLock::new(|| Needle::new(b"\"subagent\":{"));
-pub static SUBAGENTS_ARRAY: LazyLock<Needle> =
-    LazyLock::new(|| Needle::new(b"\"subagents\":["));
+pub static SUBAGENT_OBJECT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"subagent\":{"));
+pub static SUBAGENTS_ARRAY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"subagents\":["));
 
 /// Whether a tool-call log line may name a subagent (`kind_index::names_subagent`).
 pub fn line_names_subagent(line: &[u8]) -> bool {
@@ -308,10 +306,7 @@ pub fn record_dir(line: &[u8]) -> Option<&[u8]> {
 /// order) ends the search at the file's length, which reads the segment from its end as before.
 /// The caller reads back from the offset through the same `file`: log retention may rename a
 /// compacted segment over the path meanwhile (`store/compact.rs`).
-pub fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
-    file: &mut F,
-    before: u64,
-) -> Result<u64> {
+pub fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(file: &mut F, before: u64) -> Result<u64> {
     offset_of_seq_between(file, before, 0, u64::MAX)
 }
 
@@ -417,10 +412,7 @@ pub const FORWARD_SEEK_BYTES: u64 = 256 * 1024;
 /// forward from its view's `lastSeq`, near the log's end: from the start of the segment that
 /// holds it, that read cost the whole segment being written, up to 8 MiB, on every open (the
 /// size ladder's 100 MB chat attached in 5.5 ms where its 1 MB and 1 GB ones took 3 ms).
-pub fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
-    file: &mut F,
-    from: u64,
-) -> Result<u64> {
+pub fn start_of_seq<F: Read + std::io::Seek + ?Sized>(file: &mut F, from: u64) -> Result<u64> {
     start_of_seq_between(file, from, 0, u64::MAX)
 }
 

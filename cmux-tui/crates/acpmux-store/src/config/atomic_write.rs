@@ -128,4 +128,3 @@ fn write_then_rename(
     crate::home_fs::rename(tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
 }
-

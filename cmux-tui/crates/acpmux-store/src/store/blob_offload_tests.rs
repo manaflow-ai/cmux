@@ -2,6 +2,7 @@
 //! for content-addressed zstd blob offload (`store/blob_offload.rs`).
 
 use super::*;
+use crate::store::StoreOps;
 use crate::store::{
     ForkView, HistoryRef, LocalStore, LogFilter, LogMarks, META_SCHEMA, SessionMeta, Store,
     open_with_journal,

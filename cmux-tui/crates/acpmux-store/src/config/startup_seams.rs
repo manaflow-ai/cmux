@@ -1,5 +1,6 @@
 //! Counts work for one scratch tree, including its list workers. Other tests' trees are separate.
 
+use crate::no_panic::LockExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +24,7 @@ pub struct Count(Arc<AtomicUsize>);
 impl Count {
     fn new(root: &Path, kind: Kind) -> Self {
         let count = Arc::new(AtomicUsize::new(0));
-        COUNTERS.lock().unwrap().push(Counter {
+        COUNTERS.lock_or_recover().push(Counter {
             root: root.to_path_buf(),
             kind,
             count: count.clone(),
@@ -46,12 +47,12 @@ impl Count {
 
 impl Drop for Count {
     fn drop(&mut self) {
-        COUNTERS.lock().unwrap().retain(|counter| !Arc::ptr_eq(&counter.count, &self.0));
+        COUNTERS.lock_or_recover().retain(|counter| !Arc::ptr_eq(&counter.count, &self.0));
     }
 }
 
 fn note(path: &Path, kind: Kind) {
-    for counter in COUNTERS.lock().unwrap().iter() {
+    for counter in COUNTERS.lock_or_recover().iter() {
         if counter.kind == kind && path.starts_with(&counter.root) {
             counter.count.fetch_add(1, Ordering::Relaxed);
         }
@@ -65,7 +66,7 @@ pub fn ancestor_check(path: &Path) {
 pub fn sync(path: &Path) {
     note(path, Kind::Sync);
     let slow =
-        SLOW_SYNCS.lock().unwrap().iter().find(|(root, _)| path.starts_with(root)).map(|s| s.1);
+        SLOW_SYNCS.lock_or_recover().iter().find(|(root, _)| path.starts_with(root)).map(|s| s.1);
     if let Some(by) = slow {
         std::thread::sleep(by);
     }
@@ -75,7 +76,7 @@ static SLOW_SYNCS: Mutex<Vec<(PathBuf, std::time::Duration)>> = Mutex::new(Vec::
 
 /// Every sync of a file under `root` takes `by` longer (a slow disk), until the guard drops.
 pub fn slow_syncs(root: &Path, by: std::time::Duration) -> SlowSyncGuard {
-    SLOW_SYNCS.lock().unwrap().push((root.to_path_buf(), by));
+    SLOW_SYNCS.lock_or_recover().push((root.to_path_buf(), by));
     SlowSyncGuard(root.to_path_buf())
 }
 
@@ -84,7 +85,7 @@ pub struct SlowSyncGuard(PathBuf);
 
 impl Drop for SlowSyncGuard {
     fn drop(&mut self) {
-        SLOW_SYNCS.lock().unwrap().retain(|(root, _)| root != &self.0);
+        SLOW_SYNCS.lock_or_recover().retain(|(root, _)| root != &self.0);
     }
 }
 
@@ -142,7 +143,7 @@ static ENTRY_STAT_ERRORS: Mutex<Vec<(PathBuf, i32)>> = Mutex::new(Vec::new());
 
 /// Fails one entry's stat in either the listing thread or a worker for this scratch tree.
 pub fn on_entry_stat_error(path: &Path, code: i32) -> EntryStatErrorGuard {
-    ENTRY_STAT_ERRORS.lock().unwrap().push((path.to_path_buf(), code));
+    ENTRY_STAT_ERRORS.lock_or_recover().push((path.to_path_buf(), code));
     EntryStatErrorGuard(path.to_path_buf())
 }
 
@@ -151,12 +152,12 @@ pub struct EntryStatErrorGuard(PathBuf);
 
 impl Drop for EntryStatErrorGuard {
     fn drop(&mut self) {
-        ENTRY_STAT_ERRORS.lock().unwrap().retain(|(path, _)| path != &self.0);
+        ENTRY_STAT_ERRORS.lock_or_recover().retain(|(path, _)| path != &self.0);
     }
 }
 
 pub fn entry_stat_error(path: &Path) -> std::io::Result<()> {
-    match ENTRY_STAT_ERRORS.lock().unwrap().iter().find(|(entry, _)| entry == path) {
+    match ENTRY_STAT_ERRORS.lock_or_recover().iter().find(|(entry, _)| entry == path) {
         Some((_, code)) => Err(std::io::Error::from_raw_os_error(*code)),
         None => Ok(()),
     }

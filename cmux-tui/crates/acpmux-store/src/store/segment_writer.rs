@@ -38,7 +38,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-/// How many bytes of a chat's log [`super::Store::on_log_grown`]'s hook is called after: each time a
+/// How many bytes of a chat's log [`super::StoreOps::on_log_grown`]'s hook is called after: each time a
 /// segment's length passes a multiple of it. The session pack's segment (`cmux_session_pack::Params`'s
 /// 4 MiB), so a pack's open segment never holds much more than one: a log segment is 8 MiB, a
 /// multiple of it.

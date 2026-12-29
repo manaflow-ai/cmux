@@ -1,6 +1,8 @@
 //! A chat's cold archive (`store/cold.rs`).
 
 use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
 use serde_json::json;
 
 /// How long a test waits for a thread to reach its hold before it fails instead of hanging.
@@ -490,6 +492,8 @@ fn an_append_during_another_rehydrate_goes_on_in_the_last_segment() {
 #[cfg(unix)]
 mod lost_home {
     use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
     use crate::lost_home_race_tests::{copy_tree, forced, isolated, replace, tree};
 
     /// A chat archived beside its log (a crash before the commit moved the log aside), so a
@@ -638,6 +642,8 @@ mod lost_home {
 #[cfg(windows)]
 mod lost_home_windows {
     use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
     use crate::lost_home_race_tests::{copy_tree, isolated, replace, tree};
 
     #[test]

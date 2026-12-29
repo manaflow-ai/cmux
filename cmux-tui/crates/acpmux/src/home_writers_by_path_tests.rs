@@ -2115,12 +2115,15 @@ fn every_open_in_home_fs_names_its_mode() {
             }
         }
     }
-    let path = PathBuf::from(crate::manifest_dir()).join("src/home_fs.rs");
-    let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let mut opens = Opens(Vec::new());
-    opens.visit_file(&file);
-    let rows: Vec<String> =
-        opens.0.iter().map(|(line, chain)| format!("  src/home_fs.rs:{line} {chain}")).collect();
+    let store_home_fs = PathBuf::from(crate::manifest_dir()).join("../acpmux-store/src/home_fs");
+    let mut rows: Vec<String> = Vec::new();
+    for rel in ["mod.rs", "ops.rs", "unix.rs"] {
+        let path = store_home_fs.join(rel);
+        let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut opens = Opens(Vec::new());
+        opens.visit_file(&file);
+        rows.extend(opens.0.iter().map(|(line, chain)| format!("  home_fs/{rel}:{line} {chain}")));
+    }
     assert!(
         rows.is_empty(),
         "{} OpenOptions chain(s) in home_fs.rs name no mode: give each `.mode(..)` (0600, or the \

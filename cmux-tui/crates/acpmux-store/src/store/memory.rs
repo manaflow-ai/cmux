@@ -18,6 +18,19 @@ pub struct MemoryStore {
     held: Mutex<HashMap<String, BTreeMap<String, Vec<u8>>>>,
 }
 
+impl StoreOps for MemoryStore {
+    fn writes_history(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if COPY_FORKS.with(std::cell::Cell::get) {
+            return false;
+        }
+        true
+    }
+    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        Ok(Some(Box::new(MemoryHistory { store: self, id: id.to_owned(), records: Vec::new() })))
+    }
+}
+
 impl Store for MemoryStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         Ok(self.inner.lock_or_recover().values().map(|(m, _)| m.clone()).collect())
@@ -103,16 +116,6 @@ impl Store for MemoryStore {
             }
             before = lowest;
         }
-    }
-    fn writes_history(&self) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        if COPY_FORKS.with(std::cell::Cell::get) {
-            return false;
-        }
-        true
-    }
-    fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
-        Ok(Some(Box::new(MemoryHistory { store: self, id: id.to_owned(), records: Vec::new() })))
     }
     /// Kept while the store is: a hub opened again on the same store (a restart, in a test) reads
     /// them. Never for a chat the store does not hold, as a deleted chat's folder is not made again.

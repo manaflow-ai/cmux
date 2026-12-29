@@ -91,7 +91,7 @@ fn a_context_parts_text_reads_and_writes_as_the_string_it_was() {
     assert_eq!(serde_json::to_string(&part).unwrap_or_else(|e| panic!("{e}")), none);
     // Equal texts compare equal whether or not they are one copy.
     let mut pool = Interner::<str>::default();
-    let apart = SharedText(pool.insert(Arc::from("words"), 0));
+    let apart = SharedText::from_arc(pool.insert(Arc::from("words"), 0));
     assert_eq!(apart, SharedText::from("words".to_owned()));
     assert_ne!(apart, SharedText::from("other"));
 }

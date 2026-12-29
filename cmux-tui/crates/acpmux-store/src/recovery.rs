@@ -16,7 +16,6 @@ fn io_out_of_space(error: &std::io::Error) -> bool {
     false
 }
 
-
 /// One disk's space, as `statvfs` reports it for the nearest folder that exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Space {
@@ -54,4 +53,3 @@ fn statvfs(path: &Path) -> Option<(u64, u64)> {
 fn statvfs(_path: &Path) -> Option<(u64, u64)> {
     None
 }
-

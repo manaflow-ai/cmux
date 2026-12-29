@@ -207,6 +207,11 @@ impl<'de> Deserialize<'de> for SharedRows {
 pub struct SharedText(Arc<str>);
 
 impl SharedText {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_arc(arc: Arc<str>) -> Self {
+        Self(arc)
+    }
+
     /// Whether both are the one copy.
     #[cfg(any(test, feature = "test-support"))]
     pub fn shares(&self, other: &Self) -> bool {
@@ -395,4 +400,3 @@ impl<'de> Deserialize<'de> for CompactJson {
         Value::deserialize(deserializer).map(Self::from)
     }
 }
-

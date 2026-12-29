@@ -101,12 +101,7 @@ impl Inner {
     /// Keeps a replayed image aside: a whole one as [`Self::keep_aside_meta`] does, the changes
     /// of one that does not rebuild as `<id>.<lsn>.session-changes.ndjson`, one JSON body per
     /// line, oldest first.
-    pub fn keep_aside_image(
-        &self,
-        id: &str,
-        lsn: Lsn,
-        image: &meta::Image,
-    ) -> Result<PathBuf> {
+    pub fn keep_aside_image(&self, id: &str, lsn: Lsn, image: &meta::Image) -> Result<PathBuf> {
         match image {
             meta::Image::Whole(image) => self.keep_aside_meta(id, lsn, image),
             _ => self.write_kept(
@@ -152,12 +147,7 @@ pub fn saw_file(dir: &Path) -> Option<meta::FileStamp> {
 /// `session.json` for `meta`, written as `LocalStore::save` writes it (its large fields in the
 /// parts file, `parts` their fingerprint: `store/meta_parts.rs`), with the image's LSN and its
 /// journal's id.
-pub fn session_json(
-    meta: &SessionMeta,
-    parts: &str,
-    lsn: Lsn,
-    journal: u64,
-) -> Result<Vec<u8>> {
+pub fn session_json(meta: &SessionMeta, parts: &str, lsn: Lsn, journal: u64) -> Result<Vec<u8>> {
     let mut text = super::meta_parts::to_string_pretty(meta, parts)?;
     // The struct's field order kept: the keys go before the closing brace of a non-empty object.
     let Some(close) = text.rfind('}') else { anyhow::bail!("a chat's metadata is not an object") };

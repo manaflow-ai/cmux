@@ -388,7 +388,7 @@ struct RefusingStore {
     fail: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl crate::store::Store for RefusingStore {
+impl crate::store::StoreOps for RefusingStore {} impl crate::store::Store for RefusingStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()
     }
@@ -773,7 +773,7 @@ impl CrashingStore {
     }
 }
 
-impl crate::store::Store for CrashingStore {
+impl crate::store::StoreOps for CrashingStore {} impl crate::store::Store for CrashingStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()
     }

@@ -5,10 +5,10 @@ use std::path::Path;
 
 use anyhow::Result;
 
-#[cfg(unix)]
-use super::{SyncFailed, log_sync};
 #[cfg(all(any(test, feature = "test-support"), unix))]
 use super::sync_model;
+#[cfg(unix)]
+use super::{SyncFailed, log_sync};
 
 /// `path`'s bytes, read in the held home (`None` when it is missing or unreadable).
 pub(super) fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {

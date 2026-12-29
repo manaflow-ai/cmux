@@ -6,6 +6,7 @@ struct FailingPromptStopStore {
     failure: Arc<std::sync::atomic::AtomicU8>,
 }
 
+impl crate::store::StoreOps for FailingPromptStopStore {}
 impl crate::store::Store for FailingPromptStopStore {
     fn list(&self) -> anyhow::Result<Vec<crate::store::SessionMeta>> {
         self.inner.list()

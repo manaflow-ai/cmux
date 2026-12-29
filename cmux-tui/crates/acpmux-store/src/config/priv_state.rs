@@ -7,7 +7,6 @@ use super::startup_seams;
 #[cfg(unix)]
 use super::state_ancestor;
 
-
 /// Make one acpmux state directory owner-only, including an existing directory
 /// created by an older build under a permissive umask. Refuse links and a
 /// directory owned by another user before changing its permissions.
@@ -388,4 +387,3 @@ pub fn private_state_create_new(path: &Path) -> Result<std::fs::File> {
 pub fn private_state_append(path: &Path) -> Result<std::fs::File> {
     Ok(crate::owner_only::open_append(path)?)
 }
-

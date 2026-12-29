@@ -301,7 +301,7 @@ impl LocalStore {
         Ok(())
     }
 
-    /// `Store::bump_log_stamp`.
+    /// `StoreOps::bump_log_stamp`.
     pub fn bump_stamp(&self, id: &str, by: u64) -> Result<()> {
         let mut writers = self.lock_writers();
         self.bump_stamp_locked(id, &mut writers, by)

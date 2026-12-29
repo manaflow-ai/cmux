@@ -2,6 +2,7 @@
 //! save's bytes do not grow with them, they read back whole, and older files read as before.
 
 use super::*;
+use crate::store::StoreOps;
 use crate::store::{LocalStore, META_SCHEMA, SessionMeta, Store, ToolRow};
 use serde_json::{Value, json};
 use std::path::Path;

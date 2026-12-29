@@ -57,4 +57,3 @@ pub fn redact(raw: &Value) -> Value {
         other => other.clone(),
     }
 }
-

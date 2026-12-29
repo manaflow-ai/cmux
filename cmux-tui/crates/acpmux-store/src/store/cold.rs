@@ -57,10 +57,10 @@ pub const CLOUD_STUB: &str = "cold.zst.cloud";
 /// r2 if we really want to keep the session histories and whatnot".
 pub const SEARCH_COPY: &str = "cold-search.zst";
 /// The folder a rehydrate decodes into, renamed to `events/` once every file is on the disk.
-const THAW_DIR: &str = "cold-thaw.tmp";
+pub const THAW_DIR: &str = "cold-thaw.tmp";
 /// Where a commit renames `events/` before removing it, and a rehydrate any `events/` without a
 /// segment that was there.
-const DROP_DIR: &str = "events.cold-drop";
+pub const DROP_DIR: &str = "events.cold-drop";
 /// Where a commit renames `cold-segments/` (`store/cold_segments.rs`) before removing it.
 const COLD_SEGMENTS_DROP_DIR: &str = "cold-segments.cold-drop";
 /// The header's schema.
@@ -77,7 +77,7 @@ const LEVEL: i32 = 9;
 /// The longest header or trailer line read back.
 const LINE_MAX: u64 = 4 * 1024 * 1024;
 
-/// [`Store::on_rehydrate`]'s hook.
+/// [`StoreOps::on_rehydrate`]'s hook.
 pub type RehydrateHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Tests: run under chat `id`'s cold lock as it is rehydrated, on whichever thread does it, by
@@ -326,11 +326,7 @@ fn remove_dir_if_there(path: &Path) -> Result<()> {
 
 impl LocalStore {
     /// Read the search projector's records out of a cold chat, preserving the archive.
-    pub fn cold_search_records(
-        &self,
-        id: &str,
-        visit: &mut dyn FnMut(EventRecord),
-    ) -> Result<()> {
+    pub fn cold_search_records(&self, id: &str, visit: &mut dyn FnMut(EventRecord)) -> Result<()> {
         if !crate::home_fs::try_exists_nofollow(self.cold_path(id))?
             && crate::home_fs::try_exists_nofollow(self.cloud_stub_path(id))?
         {
@@ -412,7 +408,7 @@ impl LocalStore {
         cmux_session_cloud::Cloud::get_in(state)
     }
 
-    /// See [`Store::offload_cold`]. The upload runs with no lock held; the stub's write and the
+    /// See [`StoreOps::offload_cold`]. The upload runs with no lock held; the stub's write and the
     /// archive's removal run under the cold lock, and only when the archive still holds the bytes
     /// uploaded and the chat still has no segment. A crash between the stub and the removal
     /// leaves both: the archive is read, and the stub goes with it at the thaw.
@@ -482,18 +478,18 @@ impl LocalStore {
         Ok(bytes.len() as u64)
     }
 
-    /// See [`Store::cloud_configured`]. A config that does not read counts as not set up.
+    /// See [`StoreOps::cloud_configured`]. A config that does not read counts as not set up.
     pub fn cloud_configured(&self) -> bool {
         self.cloud().is_ok_and(|cloud| cloud.is_some())
     }
 
-    /// See [`Store::offloaded`].
+    /// See [`StoreOps::offloaded`].
     pub fn offloaded(&self, id: &str) -> bool {
         crate::home_fs::try_exists_nofollow(self.cloud_stub_path(id)).unwrap_or(false)
             && !crate::home_fs::try_exists_nofollow(self.cold_path(id)).unwrap_or(true)
     }
 
-    /// See [`Store::register_cloud_root`]. Reads every chat folder's stub (one small file each),
+    /// See [`StoreOps::register_cloud_root`]. Reads every chat folder's stub (one small file each),
     /// so it runs once per batch. A stub that cannot be read is left out, and logged.
     pub fn register_cloud_root(&self) -> Result<Option<usize>> {
         let Some(cloud) = self.cloud()? else { return Ok(None) };
@@ -929,4 +925,3 @@ impl LocalStore {
         Ok(true)
     }
 }
-

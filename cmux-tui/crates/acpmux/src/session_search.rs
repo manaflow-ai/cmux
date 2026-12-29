@@ -11,11 +11,11 @@
 //! copy beside the log (`store/text_index.rs`), so a search reads those and only the log bytes
 //! appended since, never the whole log again.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::chats::search::{Needle, flatten, snippet};
-use crate::store::{EventRecord, Store};
+use crate::store::Store;
 
 pub use acpmux_store::session_search::{
     DEFAULT_LIMIT, Entry, KINDS, MAX_LIMIT, MAX_TEXT, Projector, Role, project_records,

@@ -125,11 +125,9 @@ pub fn os_crash(sessions: &Path) {
                 kept.lost_from.map_or(kept.durable, |from| from.min(kept.durable))
             });
             let len = len.min(meta.len());
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
-            file.set_len(len).unwrap_or_else(|e| panic!("cut {}: {e}", path.display()));
+            if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                let _ = file.set_len(len);
+            }
             files.insert(real, Kept { ino: meta.ino(), durable: len, lost_from: None });
         }
     }
@@ -165,8 +163,7 @@ pub fn os_crash_folders(sessions: &Path) {
     for chat in chats.flatten() {
         let name = chat.file_name().to_string_lossy().into_owned();
         if !folder_keeps(sessions, &name) {
-            std::fs::remove_dir_all(chat.path())
-                .unwrap_or_else(|e| panic!("remove {}: {e}", chat.path().display()));
+            let _ = std::fs::remove_dir_all(chat.path());
         }
     }
 }

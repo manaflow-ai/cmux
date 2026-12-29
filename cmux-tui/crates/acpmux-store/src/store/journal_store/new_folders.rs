@@ -6,7 +6,7 @@
 //! recovery, and the chat stays removed. That is safe only if an OS crash can never take back the
 //! folder of a chat a client was told about. A new folder's entry is durable at the next sync of
 //! `sessions/`; this thread makes that sync at once, at the daemon's disk tier, and the durability
-//! the outbound gate waits for (`Store::durability`) passes such a record only after it. A crash
+//! the outbound gate waits for (`StoreOps::durability`) passes such a record only after it. A crash
 //! before then loses only a chat no reply showed; its records go to `journal-unapplied/`.
 
 use super::*;
