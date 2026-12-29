@@ -4,7 +4,7 @@
 // Settings > Appearance > Agent Chat and cmux.json). A change shows at once and is written through
 // the host. The font, code font and code size read "Same as Markdown Viewer" until set; Reset
 // removes every key.
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Popover, type UiAnchor } from "../../ui/Popover";
 import { Switch } from "../../ui/Switch";
 import { type StringKey, useT } from "./i18n";
@@ -74,7 +74,7 @@ export function ChatDisplayRows() {
     typeof own[CHAT_DISPLAY.codeFamily.key] === "string" ? (own[CHAT_DISPLAY.codeFamily.key] as string) : "";
   const [codeFamilyDraft, setCodeFamilyDraft] = useState(codeFamily);
   const editingCodeFamily = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editingCodeFamily.current) setCodeFamilyDraft(codeFamily);
   }, [codeFamily]);
   const listId = useId();
