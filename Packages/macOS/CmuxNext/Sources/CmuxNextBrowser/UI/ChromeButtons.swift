@@ -173,12 +173,27 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private var ringTrack: CAShapeLayer?
     private var ringArc: CAShapeLayer?
 
+    private var fillGlyph: InkCenteredGlyphView?
+
     private func updateProgressRing() {
         guard let layer, let progress else {
             ringTrack?.isHidden = true
             ringArc?.isHidden = true
+            setFillGlyph(nil)
+            glyphView.alphaValue = 1
             return
         }
+        let look = ProgressLook.current
+        // The ink of the neighbours' glyphs: 14.4 of the 24-unit grid.
+        let glyph = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : bounds.width)
+        let fraction = progress < 0 ? 0.3 : CGFloat(max(0.02, min(1, progress)))
+        if look == .fill {
+            ringTrack?.isHidden = true
+            ringArc?.isHidden = true
+            setFillGlyph(fraction)
+            return
+        }
+        setFillGlyph(nil)
         let track = ringTrack ?? makeRingLayer(in: layer)
         let arc = ringArc ?? makeRingLayer(in: layer)
         ringTrack = track
@@ -186,17 +201,24 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         // No implicit animation: the ring follows the bytes in steps (motion: allow, it never animates).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let inset: CGFloat = 2.5
-        let rect = bounds.insetBy(dx: inset, dy: inset)
         let path = CGMutablePath()
-        // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
-        // so the top is -90° and a growing angle turns clockwise.
-        let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
-                    startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+        let width = max(1.5, glyph / 14)
+        if look == .ring {
+            let radius = (glyph * 0.7 - width) / 2
+            let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
+            path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
+                        startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+        } else {
+            // A bar under the arrow, as wide as the glyph's ink (0.6 of its box).
+            let ink = glyph * 0.6
+            let y = isFlipped ? bounds.midY + ink / 2 + 2.5 : bounds.midY - ink / 2 - 2.5
+            path.move(to: CGPoint(x: bounds.midX - ink / 2, y: y))
+            path.addLine(to: CGPoint(x: bounds.midX + ink / 2, y: y))
+        }
         for ring in [track, arc] {
             ring.frame = layer.bounds
             ring.path = path
+            ring.lineWidth = width
             ring.isHidden = false
         }
         performWithTheme {
@@ -204,18 +226,31 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             arc.strokeColor = Palette.textPrimary.cgColor
         }
         arc.strokeStart = 0
-        arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
+        arc.strokeEnd = fraction
+        glyphView.alphaValue = 1
+        glyphView.frame = bounds
         CATransaction.commit()
     }
 
-    private func makeRingLayer(in layer: CALayer) -> CAShapeLayer {
-        let ring = CAShapeLayer()
-        ring.fillColor = nil
-        ring.lineWidth = 2
-        ring.lineCap = .round
-        ring.actions = ["strokeEnd": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
-        layer.addSublayer(ring)
-        return ring
+    /// The arrow filled from the bottom up to `fraction` (nil: not drawn, the arrow whole).
+    private func setFillGlyph(_ fraction: CGFloat?) {
+        guard let fraction else {
+            fillGlyph?.removeFromSuperview()
+            fillGlyph = nil
+            return
+        }
+        glyphView.frame = bounds
+        glyphView.alphaValue = 0.35
+        let overlay = fillGlyph ?? InkCenteredGlyphView(frame: bounds)
+        if fillGlyph == nil { overlay.wantsLayer = true; addSubview(overlay); fillGlyph = overlay }
+        overlay.frame = bounds
+        overlay.glyph = glyphView.glyph
+        overlay.contentTintColor = glyphView.contentTintColor
+        let mask = CALayer()
+        mask.backgroundColor = NSColor.black.cgColor
+        let h = bounds.height * fraction
+        mask.frame = CGRect(x: 0, y: isFlipped ? bounds.height - h : 0, width: bounds.width, height: h)
+        overlay.layer?.mask = mask
     }
 
     override func layout() {
@@ -353,99 +388,5 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
         if progress != nil { updateProgressRing() }
-    }
-}
-
-/// Text button for prompts and error pages. `prominent` uses a stronger
-/// gray fill instead of the system accent.
-class ChromeTextButton: ClickableButton {
-    private let density = DensityBinding()
-    private let prominent: Bool
-    private var hover: PointerHover?
-    private var isHovering: Bool { hover?.isHovering ?? false }
-    private var titleText = ""
-
-    init(title: String, prominent: Bool, action: Selector?, target: AnyObject?) {
-        self.prominent = prominent
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        isBordered = false
-        bezelStyle = .regularSquare
-        self.action = action
-        self.target = target
-        wantsLayer = true
-        density.bind(heightAnchor.constraint(equalToConstant: 0)) { BrowserMetrics.controlHeight }.isActive = true
-        titleText = title
-        density.update { [weak self] in
-            guard let self else { return }
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: BrowserMetrics.controlHeight)
-            applyTitle()
-            invalidateIntrinsicContentSize()
-        }
-        density.start()
-        hover = PointerHover(self) { [weak self] _ in self?.updateFill(animated: true) }
-        updateFill()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isHighlighted: Bool { didSet { updateFill() } }
-
-    /// The themed title: a plain `title` write would be replaced by the old
-    /// text at the next repaint (hover, appearance change).
-    override var title: String {
-        get { titleText }
-        set {
-            titleText = newValue
-            applyTitle()
-            invalidateIntrinsicContentSize()
-        }
-    }
-
-    override var intrinsicContentSize: NSSize {
-        let size = attributedTitle.size()
-        return NSSize(width: ceil(size.width) + BrowserMetrics.overlayPadding * 2, height: BrowserMetrics.controlHeight)
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        hover?.refresh()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        hover?.refresh()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateFill()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        hover?.refresh()
-        updateFill()
-    }
-
-    private func applyTitle() {
-        performWithTheme {
-            attributedTitle = NSAttributedString(string: titleText, attributes: [
-                .foregroundColor: Palette.textPrimary,
-                .font: prominent ? BrowserMetrics.emphasizedFont : BrowserMetrics.bodyFont,
-            ])
-        }
-    }
-
-    private func updateFill(animated: Bool = false) {
-        performWithTheme {
-            var color = prominent ? Palette.selectionFill : Palette.hoverFill
-            if isHighlighted || isHovering {
-                color = prominent ? Palette.focusRing.withAlphaComponent(0.35) : Palette.selectionFill
-            }
-            if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
-        }
-        applyTitle()
     }
 }
