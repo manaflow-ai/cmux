@@ -33,7 +33,7 @@ def catalogs(root: str) -> list[str]:
     return sorted(p for p in out.decode().split("\0") if p)
 
 
-def repeated_keys(text: str) -> list[str]:
+def repeated_keys(text: str | bytes) -> list[str]:
     repeated: list[str] = []
 
     def pairs(items: list[tuple[str, object]]) -> None:
@@ -43,6 +43,13 @@ def repeated_keys(text: str) -> list[str]:
         if n == 2:
             if items[0][0] == items[1][0]:
                 repeated.append(items[0][0])
+            return None
+        if n == 3:
+            k0, k1, k2 = items[0][0], items[1][0], items[2][0]
+            if k0 == k1:
+                repeated.append(k1)
+            if k2 == k0 or k2 == k1:
+                repeated.append(k2)
             return None
         if len(dict(items)) != n:
             seen: set[str] = set()
@@ -63,19 +70,22 @@ def _check_catalog_chunk(rels: list[str]) -> list[str]:
     out: list[str] = []
     root = _XC_ROOT
     for rel in rels:
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            text = f.read()
+        with open(os.path.join(root, rel), "rb") as f:
+            raw = f.read()
         try:
-            keys = repeated_keys(text)
+            keys = repeated_keys(raw)
         except json.JSONDecodeError as error:
             out.append(f"{rel}:{error.lineno}: not valid JSON: {error.msg}")
             continue
-        for key in dict.fromkeys(keys):
-            pattern = re.compile(r'^\s*' + re.escape(json.dumps(key)) + r'\s*:')
-            lines = [str(n) for n, line in enumerate(text.splitlines(), 1) if pattern.match(line)]
-            out.append(f"{rel}:{lines[0] if lines else 1}: key {json.dumps(key)} appears "
-                       f"more than once in one object (lines {', '.join(lines) or '?'}); "
-                       "give each text its own key")
+        if keys:
+            text = raw.decode("utf-8")
+            text_lines = text.splitlines()
+            for key in dict.fromkeys(keys):
+                pattern = re.compile(r'^\s*' + re.escape(json.dumps(key)) + r'\s*:')
+                lines = [str(n) for n, line in enumerate(text_lines, 1) if pattern.match(line)]
+                out.append(f"{rel}:{lines[0] if lines else 1}: key {json.dumps(key)} appears "
+                           f"more than once in one object (lines {', '.join(lines) or '?'}); "
+                           "give each text its own key")
     return out
 
 
@@ -88,14 +98,18 @@ def main() -> int:
     _XC_ROOT = root
     workers = min(os.cpu_count() or 1, 16)
     try:
-        if (len(paths) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+        if (len(paths) >= 128 and workers >= 2 and sys.platform != "win32"
                 and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_check_catalog_chunk", None) is _check_catalog_chunk):
             import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-            chunks = [paths[i:i + 128] for i in range(0, len(paths), 128)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                findings = [item for group in pool.map(_check_catalog_chunk, chunks) for item in group]
+            chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+            chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    findings = [item for group in pool.map(_check_catalog_chunk, chunks) for item in group]
+            except (OSError, ValueError):
+                findings = _check_catalog_chunk(paths)
         else:
             findings = _check_catalog_chunk(paths)
     finally:
