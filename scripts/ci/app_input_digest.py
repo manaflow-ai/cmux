@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import os
 import re
@@ -122,12 +123,21 @@ def denied(path: str) -> bool:
     return deny_root(path) is not None
 
 
-def listed(path: str, keeps: set[str], root: str = "") -> bool:
+def listed(path: str, keeps: set[str] | frozenset[str], root: str = "") -> bool:
     """True when the product key lists `path` or a directory holding it at or below `root`, the tree it
     would drop it from: `workers/cmux-vm/cli` keeps its files out of a denied `workers/`, while
     `Packages` never keeps `Packages/*/Tests` (the same rule as job_input_fingerprint.product_inputs)."""
-    parts = path.split("/")
-    return any("/".join(parts[:i]) in keeps and i >= len(root.split("/")) for i in range(1, len(parts) + 1))
+    if not keeps:
+        return False
+    min_depth = root.count("/") + 1 if root else 1
+    depth = 1
+    idx = path.find("/")
+    while idx >= 0:
+        if depth >= min_depth and path[:idx] in keeps:
+            return True
+        depth += 1
+        idx = path.find("/", idx + 1)
+    return depth >= min_depth and path in keeps
 
 
 def digest_reads(path: str, keeps: set[str], ci: set[str]) -> bool:
@@ -149,6 +159,9 @@ def read_blob(oid: str) -> bytes | None:
         return _read_blob_locked(oid)
 
 
+_DEFAULT_READ_BLOB = read_blob
+
+
 def _read_blob_locked(oid: str) -> bytes | None:
     global _BATCH
     if _BATCH is None:
@@ -168,16 +181,68 @@ def _read_blob_locked(oid: str) -> bytes | None:
     return data if size <= 2_000_000 else None
 
 
-@functools.lru_cache(maxsize=None)
-def blob_refs(oid: str) -> tuple[frozenset[str], frozenset[str]]:
-    """(paths named, bare script basenames named) by one blob; empty for big or binary blobs."""
-    data = read_blob(oid)
+def _parse_blob_refs(data: bytes | None) -> tuple[frozenset[str], frozenset[str]]:
     if data is None or b"\0" in data[:4096]:
         return frozenset(), frozenset()
     paths = frozenset(m.decode().rstrip(".") for m in REF_RE.findall(data))
     bare = frozenset(m.decode() for m in BARE_RE.findall(data))
     bare |= frozenset(m.decode() + ".py" for m in IMPORT_RE.findall(data))
     return paths, bare
+
+
+_BLOB_REFS_CACHE: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+
+
+def blob_refs(oid: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(paths named, bare script basenames named) by one blob; empty for big or binary blobs."""
+    cached = _BLOB_REFS_CACHE.get(oid)
+    if cached is not None:
+        return cached
+    res = _parse_blob_refs(read_blob(oid))
+    _BLOB_REFS_CACHE[oid] = res
+    return res
+
+
+def _prefetch_blob_refs(oids: list[str]) -> None:
+    """Pipeline uncached blob reads in bounded batches through the single `git cat-file --batch` process."""
+    global _BATCH
+    if read_blob is not _DEFAULT_READ_BLOB:
+        return
+    missing = list(dict.fromkeys(oid for oid in oids if oid not in _BLOB_REFS_CACHE))
+    if len(missing) <= 1:
+        return
+    with _BATCH_LOCK:
+        missing = [oid for oid in missing if oid not in _BLOB_REFS_CACHE]
+        if not missing:
+            return
+        chunk_size = 64
+        for start in range(0, len(missing), chunk_size):
+            chunk = missing[start:start + chunk_size]
+            if _BATCH is None:
+                _BATCH = subprocess.Popen(
+                    ["git", "cat-file", "--batch"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
+                )
+            try:
+                _BATCH.stdin.write(("".join(f"{oid}\n" for oid in chunk)).encode())
+                _BATCH.stdin.flush()
+            except BrokenPipeError:
+                _BATCH = None
+                for oid in chunk:
+                    _BLOB_REFS_CACHE[oid] = _parse_blob_refs(_read_blob_locked(oid))
+                continue
+            for idx_in_chunk, oid in enumerate(chunk):
+                header = _BATCH.stdout.readline().split()
+                if len(header) < 3:
+                    _BATCH = None
+                    _BLOB_REFS_CACHE[oid] = (frozenset(), frozenset())
+                    for rest_oid in chunk[idx_in_chunk + 1:]:
+                        _BLOB_REFS_CACHE[rest_oid] = _parse_blob_refs(_read_blob_locked(rest_oid))
+                    break
+                size = int(header[2])
+                data = _BATCH.stdout.read(size)
+                _BATCH.stdout.read(1)
+                _BLOB_REFS_CACHE[oid] = _parse_blob_refs(data if size <= 2_000_000 else None)
 
 
 def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
@@ -190,33 +255,41 @@ def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
     included: set[str] = {p for p in ci_files if p.startswith(ALWAYS_PREFIXES)}
     if WORKFLOW in entries:
         included.add(WORKFLOW)
-    queue = list(included)
+    frontier = list(included)
     scanned: set[str] = set()
-    while queue:
-        path = queue.pop()
-        if path in scanned:
-            continue
-        scanned.add(path)
-        entry = entries.get(path)
-        if not entry or entry[1] != "blob":
-            continue
-        paths, bare = blob_refs(entry[2])
-        found: set[str] = set()
-        for ref in paths:
-            if ref in entries:
-                found.add(ref)
-            else:
-                pre = ref.rstrip("/") + "/"
-                at = bisect.bisect_left(ci_files, pre)
-                while at < len(ci_files) and ci_files[at].startswith(pre):
-                    found.add(ci_files[at])
-                    at += 1
-        for name in bare:
-            found.update(by_base.get(name, ()))
-        for f in found:
-            if f.startswith((".github/", "scripts/ci/")) and f not in included:
-                included.add(f)
-                queue.append(f)
+    while frontier:
+        batch_paths = [p for p in frontier if p not in scanned]
+        frontier = []
+        if not batch_paths:
+            break
+        batch_oids = []
+        for path in batch_paths:
+            scanned.add(path)
+            entry = entries.get(path)
+            if entry and entry[1] == "blob":
+                batch_oids.append(entry[2])
+        _prefetch_blob_refs(batch_oids)
+        for path in batch_paths:
+            entry = entries.get(path)
+            if not entry or entry[1] != "blob":
+                continue
+            paths, bare = blob_refs(entry[2])
+            found: set[str] = set()
+            for ref in paths:
+                if ref in entries:
+                    found.add(ref)
+                else:
+                    pre = ref.rstrip("/") + "/"
+                    at = bisect.bisect_left(ci_files, pre)
+                    while at < len(ci_files) and ci_files[at].startswith(pre):
+                        found.add(ci_files[at])
+                        at += 1
+            for name in bare:
+                found.update(by_base.get(name, ()))
+            for f in found:
+                if f.startswith((".github/", "scripts/ci/")) and f not in included:
+                    included.add(f)
+                    frontier.append(f)
     return included
 
 
@@ -252,10 +325,12 @@ def closure_for(entries: dict[str, tuple[str, str, str]]) -> tuple[frozenset, fr
     return key, _CLOSURES[key]
 
 
-def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
+def digest_for(rev: str, fixed_ci: set[str] | None = None, *,
+               entries: dict[str, tuple[str, str, str]] | None = None) -> str:
     """fixed_ci: replay passes the newest commit's CI closure, so an old commit's workflow and scripts need
     not be readable (a partial clone lacks old blobs); always-in prefixes are still taken from its own tree."""
-    entries = tree_entries(rev)
+    if entries is None:
+        entries = tree_entries(rev)
     if fixed_ci is None:
         ci_key, ci = closure_for(entries)
     else:
@@ -281,8 +356,14 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
 def replay(ref: str, n: int) -> int:
     # n+1 so the oldest counted commit has a parent to compare with.
     revs = git("rev-list", "--first-parent", f"--max-count={n + 1}", ref).split()
-    ci = ci_closure(tree_entries(revs[0]))
-    digests = [digest_for(r, ci) for r in revs]
+    if len(revs) > 2:
+        workers = min(8, os.cpu_count() or 4, len(revs))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            all_entries = list(pool.map(tree_entries, revs))
+    else:
+        all_entries = [tree_entries(r) for r in revs]
+    ci = ci_closure(all_entries[0])
+    digests = [digest_for(r, ci, entries=ent) for r, ent in zip(revs, all_entries)]
     commits = len(revs) - 1 if len(revs) > 1 else len(revs)
     same = sum(1 for i in range(commits) if i + 1 < len(revs) and digests[i] == digests[i + 1])
     print(f"ref: {ref}")

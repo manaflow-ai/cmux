@@ -190,6 +190,12 @@ class MovedCallersTest(unittest.TestCase):
         want = result_key.result_key("app-build", [["Sources/a.swift", "100644", "3" * 40],
                                                    ["ghostty", "160000", "5" * 40]], version=app.SCHEMA)
         self.assertEqual(got, want)  # docs/ is denied: not an input
+        # Passing pre-fetched entries produces the exact same digest without calling tree_entries again.
+        self.assertEqual(app.digest_for("HEAD", fixed_ci=set(), entries=entries), want)
+        # Fast listed() helper matches exact root-depth semantics.
+        self.assertTrue(app.listed("workers/cmux-vm/cli/main.rs", {"workers/cmux-vm/cli"}, "workers"))
+        self.assertFalse(app.listed("Packages/macOS/Foo/Tests/A.swift", {"Packages"}, "Packages/macOS/Foo/Tests"))
+        self.assertFalse(app.listed("docs/a.md", set(), "docs"))
 
 
 class SizeColumnTest(unittest.TestCase):

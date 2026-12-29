@@ -347,17 +347,19 @@ class EarlyBaseOverlapTests(unittest.TestCase):
     def test_fast_failure_overlaps_base_setup_and_rerun_with_slow_merge_check(self):
         selected = ["check:catalog-unused", "check:bundle-matrix"]
         base_root = Path("/tmp/fake-overlap-base/webviews")
-        events: list[tuple[str, float]] = []
-        t0 = time.monotonic()
+        events: list[str] = []
+        base_prep_started = threading.Event()
+        base_rerun_started = threading.Event()
+        overlapped: list[bool] = []
 
         class FakeBase:
             def __init__(self, repo, base):
                 pass
 
             def webviews(self):
-                events.append(("base_prep_start", time.monotonic() - t0))
-                time.sleep(0.15)
-                events.append(("base_prep_end", time.monotonic() - t0))
+                events.append("base_prep_start")
+                base_prep_started.set()
+                events.append("base_prep_end")
                 return base_root
 
             def close(self):
@@ -370,15 +372,15 @@ class EarlyBaseOverlapTests(unittest.TestCase):
                     getattr(checks._SUBPROCESS_ENV_DROP, "keys", ()),
                     "base reruns overlapping merge checks must drop CHANGED_FILES_ENV per thread",
                 )
-                events.append((f"base_{check}_start", time.monotonic() - t0))
-                time.sleep(0.15)
-                events.append((f"base_{check}_end", time.monotonic() - t0))
+                events.append(f"base_{check}_start")
+                base_rerun_started.set()
+                events.append(f"base_{check}_end")
                 return (1, "webviews/a.xcstrings: unused key foo\n")
             if check == "check:bundle-matrix":
-                time.sleep(0.35)
-                events.append(("merge_bundle_end", time.monotonic() - t0))
+                # Deterministic barrier: block until base setup AND base rerun start concurrently.
+                overlapped.append(base_rerun_started.wait(timeout=10.0))
+                events.append("merge_bundle_end")
                 return (0, "web bundle matrix: green\n")
-            time.sleep(0.02)
             return (1, "webviews/a.xcstrings: unused key foo\n")
 
         buf = io.StringIO()
@@ -390,14 +392,11 @@ class EarlyBaseOverlapTests(unittest.TestCase):
                 contextlib.redirect_stdout(buf):
             rc = checks.main(["--base", "deadbeefcafe0123456789", "--no-install",
                               *[arg for c in selected for arg in ("--only", c)]])
-        elapsed = time.monotonic() - t0
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertIn("webviews checks: check:catalog-unused fails on the base", buf.getvalue())
         self.assertIn("web bundle matrix: green", buf.getvalue())
-        ev = dict(events)
-        self.assertLess(ev["base_prep_start"], ev["merge_bundle_end"],
-                        f"base prep must start before slow merge check finishes: {events}")
-        self.assertLess(elapsed, 0.55, f"expected overlap to finish near 0.35s, took {elapsed:.3f}s ({events})")
+        self.assertTrue(base_prep_started.is_set(), f"base prep never started: {events}")
+        self.assertEqual(overlapped, [True], f"base setup/rerun must overlap with slow merge check: {events}")
 
 
 

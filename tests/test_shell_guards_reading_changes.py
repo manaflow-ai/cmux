@@ -233,7 +233,6 @@ class SelectTests(unittest.TestCase):
 
 class ParallelExecutionTests(unittest.TestCase):
     def test_parallel_runs_guards_concurrently_with_deterministic_ordered_output(self) -> None:
-        import time
         wf = (
             "jobs:\n  g:\n    steps:\n"
             "      - run: bash tests/test_a.sh\n"
@@ -241,23 +240,35 @@ class ParallelExecutionTests(unittest.TestCase):
             "      - run: bash tests/test_c.sh\n"
             "      - run: bash tests/test_d.sh\n"
         )
+        # Deterministic 3-way rendezvous barrier: each concurrent guard marks arrival and waits
+        # for all 3 siblings before exiting. Serial execution deadlocks until timeout (exit 99),
+        # while parallel execution completes immediately with zero wall-clock flakiness under load.
+        barrier_snippet = (
+            'mkdir -p .barrier && : > ".barrier/$1"\n'
+            'i=0\n'
+            'while [ ! -f .barrier/a ] || [ ! -f .barrier/c ] || [ ! -f .barrier/d ]; do\n'
+            '  i=$((i + 1))\n'
+            '  [ "$i" -lt 200 ] || { echo "barrier timeout for $1" >&2; exit 99; }\n'
+            '  sleep 0.05\n'
+            'done\n'
+        )
         root = tree({
             ".github/workflows/ci-guards.yml": wf,
             "docs/x.md": "x\n",
-            "tests/test_a.sh": "cat docs/x.md >/dev/null\nsleep 0.35\necho A-out\n",
+            "tests/barrier.sh": barrier_snippet,
+            "tests/test_a.sh": "cat docs/x.md >/dev/null\nbash tests/barrier.sh a || exit 99\necho A-out\n",
             "tests/test_b.sh": "cat docs/x.md >/dev/null\necho B-err >&2\nexit 2\n",
-            "tests/test_c.sh": "cat docs/x.md >/dev/null\nsleep 0.25\necho C-out\n",
-            "tests/test_d.sh": "cat docs/x.md >/dev/null\nsleep 0.35\necho D-out\n",
+            "tests/test_c.sh": "cat docs/x.md >/dev/null\nbash tests/barrier.sh c || exit 99\necho C-out\n",
+            "tests/test_d.sh": "cat docs/x.md >/dev/null\nbash tests/barrier.sh d || exit 99\necho D-out\n",
         })
         buf = io.StringIO()
-        t0 = time.monotonic()
-        with mock.patch.object(step, "ROOT", root),                 mock.patch.object(step, "changed_paths", return_value=["docs/x.md"]),                 contextlib.redirect_stdout(buf):
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.object(step, "changed_paths", return_value=["docs/x.md"]), \
+                contextlib.redirect_stdout(buf):
             rc = step.main(["--jobs", "4"])
-        elapsed = time.monotonic() - t0
         out = buf.getvalue()
         self.assertEqual(rc, 1)
-        # Sequential sleeps alone are 0.95s; 4 parallel workers should finish well under 0.85s.
-        self.assertLess(elapsed, 0.85, f"expected parallel execution, took {elapsed:.2f}s")
+        self.assertNotIn("barrier timeout", out)
         # Output blocks must appear in deterministic guard order without interleaving.
         groups = [line for line in out.splitlines() if line.startswith("::group::")]
         self.assertEqual(groups, [

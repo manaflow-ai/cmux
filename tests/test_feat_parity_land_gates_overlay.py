@@ -226,23 +226,30 @@ raise SystemExit(1)
         )
         (self.work / "scripts" / "ci" / "new_red_only.sh").chmod(0o755)
         (self.work / "tests").mkdir(exist_ok=True)
-        for tname in ("test_outbound_hosts", "test_network_allowlist", "test_egress_gate", "test_egress_seeded"):
+        barrier_dir = self.work / ".egress-barrier"
+        barrier_dir.mkdir(exist_ok=True)
+        names = ("test_outbound_hosts", "test_network_allowlist", "test_egress_gate", "test_egress_seeded")
+        # Deterministic 4-way rendezvous barrier proves true concurrent execution without wall-clock flakes.
+        for tname in names:
             (self.work / "tests" / f"{tname}.py").write_text(
-                "import os, time\n"
-                "time.sleep(0.2)\n"
+                "import os, pathlib, sys, time\n"
+                f"b = pathlib.Path({str(barrier_dir)!r})\n"
+                f"(b / {tname!r}).write_text('ready')\n"
+                f"want = {list(names)!r}\n"
+                "deadline = time.monotonic() + 10.0\n"
+                "while not all((b / n).exists() for n in want):\n"
+                "    if time.monotonic() >= deadline:\n"
+                "        sys.exit(f'barrier timeout: {[p.name for p in b.iterdir()]}')\n"
+                "    time.sleep(0.02)\n"
                 f"print('{tname}: base=' + os.environ.get('CMUX_GUARDS_BASE_SHA', '') + ' head=' + os.environ.get('CMUX_GUARDS_HEAD_SHA', ''))\n"
             )
         head_sha = git(self.work, "rev-parse", "HEAD")
         env = dict(without_gate_env(os.environ), CMUX_LAND_GATE_WORKTREE=str(self.work))
         env.pop("CMUX_GUARDS_BASE_SHA", None)
         env.pop("CMUX_GUARDS_HEAD_SHA", None)
-        import time
-        t0 = time.monotonic()
         res = subprocess.run(["bash", "scripts/ci/egress_scan_guards.sh"], cwd=self.work, env=env,
                              capture_output=True, text=True, timeout=30)
-        elapsed = time.monotonic() - t0
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertLess(elapsed, 0.65, f"expected parallel egress guards, took {elapsed:.2f}s")
         order = [line for line in res.stdout.splitlines() if line.startswith("::group::")]
         self.assertEqual(order, [
             "::group::test_outbound_hosts",
