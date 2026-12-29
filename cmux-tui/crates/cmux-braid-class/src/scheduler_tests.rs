@@ -136,3 +136,19 @@ fn offer_handles_usize_max_len_without_overflow() {
     assert_eq!(s.offer(Class::Ordered, 0, usize::MAX, "huge"), Offer::Refused("huge"));
     assert_eq!(s.queued_bytes(Class::Ordered), 10);
 }
+
+#[test]
+fn state_replacement_past_usize_max_keeps_exact_queued_bytes_after_pop() {
+    let mut s = Scheduler::new([1024, 2, 1024, 1024]);
+    assert_eq!(s.offer(Class::State, 1, 1, "first"), Offer::Queued);
+    assert_eq!(s.offer(Class::State, 2, 1, "second"), Offer::Queued);
+    assert_eq!(s.offer(Class::State, 1, usize::MAX, "giant"), Offer::Replaced("first"));
+    assert_eq!(s.queued_bytes(Class::State), usize::MAX);
+
+    assert_eq!(s.pop(), Some((Class::State, "giant")));
+    assert_eq!(s.queued_bytes(Class::State), 1);
+    assert_eq!(s.offer(Class::State, 3, 2, "too-big"), Offer::Refused("too-big"));
+    assert_eq!(s.pop(), Some((Class::State, "second")));
+    assert_eq!(s.queued_bytes(Class::State), 0);
+    assert!(s.is_empty());
+}

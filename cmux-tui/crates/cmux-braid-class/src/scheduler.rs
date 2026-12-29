@@ -69,8 +69,15 @@ impl Hasher for StreamHasher {
 
 struct Queue<T> {
     items: VecDeque<(u64, usize, T)>,
-    bytes: usize,
-    limit: usize,
+    /// Exact byte total across all queued items (`u128` prevents saturation drift if a
+    /// `LatestWins` replacement grows an item past `usize::MAX - bytes`).
+    bytes: u128,
+    limit: u128,
+}
+
+#[inline]
+fn to_u128(value: usize) -> u128 {
+    u128::try_from(value).unwrap_or(u128::MAX)
 }
 
 /// Items of type `T` queued by [`Class`]. `stream` keys latest-wins for [`Class::State`];
@@ -97,7 +104,11 @@ impl<T> Scheduler<T> {
     /// `limits` are the byte bounds per class, in [`Class::ALL`] order.
     pub fn new(limits: [usize; 4]) -> Self {
         Self {
-            queues: limits.map(|limit| Queue { items: VecDeque::new(), bytes: 0, limit }),
+            queues: limits.map(|limit| Queue {
+                items: VecDeque::new(),
+                bytes: 0,
+                limit: to_u128(limit),
+            }),
             non_empty_mask: 0,
             state_head_seq: 0,
             state_index: HashMap::with_hasher(StreamBuildHasher::new()),
@@ -141,21 +152,22 @@ impl<T> Scheduler<T> {
                 && let Some(slot) = queue.items.get_mut(idx)
             {
                 let (_, old_len, old) = std::mem::replace(slot, (stream, len, item));
-                queue.bytes = queue.bytes.saturating_sub(old_len).saturating_add(len);
+                queue.bytes =
+                    queue.bytes.saturating_sub(to_u128(old_len)).saturating_add(to_u128(len));
                 return Offer::Replaced(old);
             }
         } else if let Some(slot) = queue.items.iter_mut().find(|(s, _, _)| *s == stream) {
             let (_, old_len, old) = std::mem::replace(slot, (stream, len, item));
-            queue.bytes = queue.bytes.saturating_sub(old_len).saturating_add(len);
+            queue.bytes = queue.bytes.saturating_sub(to_u128(old_len)).saturating_add(to_u128(len));
             return Offer::Replaced(old);
         }
 
-        if queue.bytes.saturating_add(len) > queue.limit && !queue.items.is_empty() {
+        if queue.bytes.saturating_add(to_u128(len)) > queue.limit && !queue.items.is_empty() {
             return Offer::Refused(item);
         }
 
         let pos = queue.items.len();
-        queue.bytes = queue.bytes.saturating_add(len);
+        queue.bytes = queue.bytes.saturating_add(to_u128(len));
         queue.items.push_back((stream, len, item));
         self.non_empty_mask |= Self::class_bit(Class::State);
 
@@ -182,10 +194,11 @@ impl<T> Scheduler<T> {
             DropRule::LatestWins => self.offer_state(stream, len, item),
             DropRule::RefuseNewest => {
                 let queue = self.queue_mut(class);
-                if queue.bytes.saturating_add(len) > queue.limit && !queue.items.is_empty() {
+                if queue.bytes.saturating_add(to_u128(len)) > queue.limit && !queue.items.is_empty()
+                {
                     return Offer::Refused(item);
                 }
-                queue.bytes = queue.bytes.saturating_add(len);
+                queue.bytes = queue.bytes.saturating_add(to_u128(len));
                 queue.items.push_back((stream, len, item));
                 self.non_empty_mask |= Self::class_bit(class);
                 Offer::Queued
@@ -193,13 +206,13 @@ impl<T> Scheduler<T> {
             DropRule::DropOldest => {
                 let queue = self.queue_mut(class);
                 let mut dropped = Vec::new();
-                while queue.bytes.saturating_add(len) > queue.limit
+                while queue.bytes.saturating_add(to_u128(len)) > queue.limit
                     && let Some((_, old_len, old)) = queue.items.pop_front()
                 {
-                    queue.bytes = queue.bytes.saturating_sub(old_len);
+                    queue.bytes = queue.bytes.saturating_sub(to_u128(old_len));
                     dropped.push(old);
                 }
-                queue.bytes = queue.bytes.saturating_add(len);
+                queue.bytes = queue.bytes.saturating_add(to_u128(len));
                 queue.items.push_back((stream, len, item));
                 self.non_empty_mask |= Self::class_bit(class);
                 if dropped.is_empty() { Offer::Queued } else { Offer::DroppedOldest(dropped) }
@@ -220,7 +233,7 @@ impl<T> Scheduler<T> {
         };
         let queue = self.queue_mut(class);
         let (stream, len, item) = queue.items.pop_front()?;
-        queue.bytes = queue.bytes.saturating_sub(len);
+        queue.bytes = queue.bytes.saturating_sub(to_u128(len));
         let became_empty = queue.items.is_empty();
         if became_empty {
             self.non_empty_mask &= !Self::class_bit(class);
@@ -238,7 +251,7 @@ impl<T> Scheduler<T> {
     }
 
     pub fn queued_bytes(&self, class: Class) -> usize {
-        self.queue(class).bytes
+        usize::try_from(self.queue(class).bytes).unwrap_or(usize::MAX)
     }
 
     pub fn is_empty(&self) -> bool {
