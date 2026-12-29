@@ -214,6 +214,10 @@ class UnrelatedPrefixesSafetyTests(unittest.TestCase):
             self.assertEqual(changed_pkg, {"Loner"})
             self.assertEqual(selector.select(root, names, ["Packages/macOS/Loner/Sources/Loner.swift"]), ["Loner"])
 
+    def test_global_inputs_include_swift_test_product_and_are_unique(self):
+        self.assertIn("scripts/ci/swift_test_product.py", selector.GLOBAL_INPUTS)
+        self.assertEqual(len(selector.GLOBAL_INPUTS), len(set(selector.GLOBAL_INPUTS)))
+
 
 if __name__ == "__main__":
     unittest.main()

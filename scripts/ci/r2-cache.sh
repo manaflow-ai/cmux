@@ -187,9 +187,19 @@ host_fetch() { # <relative object path> <destination file>
     echo "r2-cache: host store hit ${1##*/}"
   fi
   touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
-  host_materialize "$path" "$2" || return 1
+  host_materialize_readonly "$path" "$2" || return 1
   host_prune
   return 0
+}
+# Materialize an immutable host-store object for read-only unpack() with zero bytes
+# copied: hardlink on same filesystem, else symlink across filesystems (avoids copying
+# 4.87-21 GiB archives into $TMPDIR before streaming into zstd/tar).
+host_materialize_readonly() { # <source> <dest>
+  ln -f "$1" "$2" 2>/dev/null && return 0
+  ln -sf "$1" "$2" 2>/dev/null && return 0
+  cp --reflink=auto -f "$1" "$2" 2>/dev/null && return 0
+  cp -c -f "$1" "$2" 2>/dev/null && return 0
+  cp -f "$1" "$2"
 }
 # Materialize an immutable host-store object with zero-copy hardlink or CoW clone when supported,
 # falling back to a plain copy across filesystems that support neither.
@@ -842,15 +852,34 @@ save() {
 
   # One pointer per dash-terminated prefix, so any restore prefix finds the
   # newest key. Pointers go last: a reader never sees one without its object.
+  # Publish all prefixes concurrently (each in its own temp subdir) instead of
+  # paying 2 serial HTTPS round-trips (HEAD + PUT) per dash segment.
   local prefix="" part rest="$key" missed=""
+  local -a prefixes=() ptr_pids=()
+  local idx=0 ptr_dir
   printf '%s\n' "$key" > "$work/pointer"
   while [[ "$rest" == *-* ]]; do
     part="${rest%%-*}"
     rest="${rest#*-}"
     prefix="$prefix$part-"
-    publish_pointer "$prefix" "$work" "$generation" \
-      || missed="$missed $prefix"
+    prefixes+=("$prefix")
   done
+  if (( ${#prefixes[@]} <= 1 )); then
+    for prefix in ${prefixes[@]+"${prefixes[@]}"}; do
+      publish_pointer "$prefix" "$work" "$generation" || missed="$missed $prefix"
+    done
+  else
+    for ((idx = 0; idx < ${#prefixes[@]}; idx++)); do
+      ptr_dir="$work/ptr-$idx"
+      mkdir -p "$ptr_dir"
+      cp "$work/pointer" "$ptr_dir/pointer"
+      publish_pointer "${prefixes[$idx]}" "$ptr_dir" "$generation" &
+      ptr_pids+=("$!")
+    done
+    for ((idx = 0; idx < ${#prefixes[@]}; idx++)); do
+      wait "${ptr_pids[$idx]}" || missed="$missed ${prefixes[$idx]}"
+    done
+  fi
   if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
     host_put "$namespace/objects/$key.$extension" "$work/archive" || true
   fi

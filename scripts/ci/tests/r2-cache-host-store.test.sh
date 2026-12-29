@@ -179,6 +179,13 @@ command -v zstd >/dev/null 2>&1 && save_ext="tar.zst"
   # 10. A save that loses a 412 race does NOT seed its un-published archive into the host store.
   FAKE_FORCE_412=1 bash "$script" save "$tmp/save-src" k10-race > "$tmp/out10" 2>&1 || true
   [[ ! -e "$tmp/save-store/pub.example/v1/Linux-X64/objects/k10-race.$save_ext" ]] || fail "412 race should not seed host store"
+
+  # 11. Multi-prefix save publishes every dash-terminated pointer concurrently.
+  bash "$script" save "$tmp/save-src" alpha-beta-gamma-leaf > "$tmp/out11" 2>&1 || { cat "$tmp/out11"; fail "multi-prefix save"; }
+  for pfx in alpha- alpha-beta- alpha-beta-gamma-; do
+    [[ -f "$tmp/r2-bucket/$pfx" ]] || fail "missing published pointer $pfx"
+    [[ "$(tr -d '[:space:]' < "$tmp/r2-bucket/$pfx")" == "alpha-beta-gamma-leaf" ]] || fail "wrong pointer content for $pfx"
+  done
 )
 
 echo PASS

@@ -26,8 +26,6 @@ GLOBAL_INPUTS = (
     ".github/workflows/ci-macos.yml",
     "scripts/build-ghostty-cli-helper.sh",
     "cmux-next-ios/rust/scripts/build-xcframework.sh",
-    "scripts/ci/fleet-test-products.py",
-    "scripts/ci/ios_ffi_cache.py",
     "scripts/build-xcframework.sh",
     "scripts/ci/git-seed.sh",
     "scripts/ci/release-build-archs.sh",
@@ -49,6 +47,7 @@ GLOBAL_INPUTS = (
     "scripts/ci/swift_package_submodules.py",
     "scripts/ci/swift_static_suites.py",
     "scripts/ci/swift_suite_names_precheck.py",
+    "scripts/ci/swift_test_product.py",
     "scripts/ci/swift-test-debug-info.sh",
     "scripts/ci/swiftpm-binary-module-guard.sh",
     "scripts/ci/github-egress-direct.sh",
@@ -70,7 +69,6 @@ GLOBAL_INPUTS = (
     "scripts/select-ci-xcode.sh",
     "scripts/ci/xcode-pins.txt",
     ".xcode-version",
-    "cmux-next-ios/rust/scripts/build-xcframework.sh",
     "ghostty",
 )
 _GLOBAL_INPUTS_SET = frozenset(GLOBAL_INPUTS)
