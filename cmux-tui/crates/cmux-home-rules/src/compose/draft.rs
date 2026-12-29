@@ -46,8 +46,20 @@ impl Draft {
         self.tokens.iter().any(|t| t.recipient.as_ref() == Some(recipient))
     }
 
-    fn chosen(&self) -> HashSet<Recipient> {
-        self.recipients().into_iter().collect()
+    fn chosen_contact_ids(&self) -> HashSet<&str> {
+        let mut ids = HashSet::with_capacity(self.tokens.len());
+        for token in &self.tokens {
+            if let Some(Recipient::Contact { contact }) = &token.recipient {
+                ids.insert(contact.id.as_str());
+            }
+        }
+        ids
+    }
+
+    fn has_chosen_address(&self, address: &text::Address) -> bool {
+        self.tokens.iter().any(|token| {
+            matches!(&token.recipient, Some(Recipient::Address { address: chosen }) if chosen == address)
+        })
     }
 
     pub fn state(&self) -> DraftState {
@@ -108,44 +120,51 @@ impl Draft {
     /// with the text, then those whose name holds it; chosen ones left out.
     pub fn suggestions(&self, contacts: &[Contact], limit: usize) -> Vec<Recipient> {
         let typed = trim_separators(&self.query);
-        if typed.is_empty() {
+        if typed.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let chosen = self.chosen();
-        let mut result = Vec::new();
-        if let Some(address) = text::address(typed) {
-            let recipient = Recipient::Address { address };
-            if !chosen.contains(&recipient) {
-                result.push(recipient);
+        let chosen_ids = self.chosen_contact_ids();
+        let mut result = Vec::with_capacity(limit.min(contacts.len().saturating_add(1)));
+        if let Some(address) = text::address(typed)
+            && !self.has_chosen_address(&address)
+        {
+            result.push(Recipient::Address { address });
+            if result.len() >= limit {
+                return result;
             }
         }
-        let word_start: Vec<&Contact> = contacts
-            .iter()
-            .filter(|c| {
-                c.name
-                    .split(char::is_whitespace)
-                    .any(|word| !word.is_empty() && text::folded_prefix(word, typed))
-            })
-            .collect();
-        let inside = contacts
-            .iter()
-            .filter(|c| text::folded_contains(&c.name, typed) && !word_start.contains(c));
-        for contact in word_start.iter().copied().chain(inside) {
-            let recipient = Recipient::contact(contact);
-            if !chosen.contains(&recipient) {
-                result.push(recipient);
+        let needle = text::FoldedNeedle::new(typed);
+        let mut inside: Vec<&Contact> = Vec::new();
+        for contact in contacts {
+            if chosen_ids.contains(contact.id.as_str()) {
+                continue;
+            }
+            let starts = contact
+                .name
+                .split(char::is_whitespace)
+                .any(|word| !word.is_empty() && needle.is_prefix_of(word));
+            if starts {
+                result.push(Recipient::contact(contact));
+                if result.len() >= limit {
+                    return result;
+                }
+            } else if inside.len() < limit.saturating_sub(result.len())
+                && needle.is_in(&contact.name)
+            {
+                inside.push(contact);
             }
         }
-        result.truncate(limit);
+        let remaining = limit.saturating_sub(result.len());
+        result.extend(inside.into_iter().take(remaining).map(Recipient::contact));
         result
     }
 
     /// `chiefShortcuts(contacts:limit:)`: Chiefs not yet chosen.
     pub fn chief_shortcuts(&self, contacts: &[Contact], limit: usize) -> Vec<Contact> {
-        let chosen = self.chosen();
+        let chosen = self.chosen_contact_ids();
         contacts
             .iter()
-            .filter(|c| c.source == Source::Agent && !chosen.contains(&Recipient::contact(c)))
+            .filter(|c| c.source == Source::Agent && !chosen.contains(c.id.as_str()))
             .take(limit)
             .cloned()
             .collect()
@@ -153,12 +172,17 @@ impl Draft {
 
     /// `idleSuggestions(contacts:chiefLimit:)`: the Chief shortcuts, then the team.
     pub fn idle_suggestions(&self, contacts: &[Contact], chief_limit: usize) -> Vec<Contact> {
-        let chosen = self.chosen();
-        let mut result = self.chief_shortcuts(contacts, chief_limit);
+        let chosen = self.chosen_contact_ids();
+        let mut result: Vec<Contact> = contacts
+            .iter()
+            .filter(|c| c.source == Source::Agent && !chosen.contains(c.id.as_str()))
+            .take(chief_limit)
+            .cloned()
+            .collect();
         result.extend(
             contacts
                 .iter()
-                .filter(|c| c.source == Source::Team && !chosen.contains(&Recipient::contact(c)))
+                .filter(|c| c.source == Source::Team && !chosen.contains(c.id.as_str()))
                 .cloned(),
         );
         result
@@ -166,21 +190,92 @@ impl Draft {
 
     /// `existingConversation(in:me:)`: the first row (in the order given) with exactly these people.
     pub fn existing_conversation<'a>(&self, rows: &'a [Row], me: Option<&str>) -> Option<&'a str> {
-        let recipients = self.recipients();
-        if recipients.is_empty() || self.has_invalid_tokens() {
+        if self.has_invalid_tokens() {
             return None;
         }
-        let wanted: HashSet<String> = recipients.iter().map(Recipient::key).collect();
-        let one = recipients.len() == 1;
+        let mut wanted: Vec<WantedKey<'_>> = Vec::with_capacity(self.tokens.len());
+        for token in &self.tokens {
+            let Some(recipient) = &token.recipient else {
+                continue;
+            };
+            let key = match recipient {
+                Recipient::Contact { contact } => WantedKey::Id(contact.id.as_str()),
+                Recipient::Address { address } => WantedKey::Address(address.value.as_str()),
+            };
+            if !wanted.contains(&key) {
+                wanted.push(key);
+            }
+        }
+        if wanted.is_empty() {
+            return None;
+        }
+        let one = wanted.len() == 1;
+        if let [single] = wanted.as_slice() {
+            return rows
+                .iter()
+                .find(|row| {
+                    if row.kind == RowKind::Group {
+                        return false;
+                    }
+                    let mut count = 0usize;
+                    let mut matched = false;
+                    for p in &row.participants {
+                        if Some(p.id.as_str()) == me {
+                            continue;
+                        }
+                        count = count.saturating_add(1);
+                        if count > 1 {
+                            return false;
+                        }
+                        matched = participant_matches_key(p, *single);
+                    }
+                    count == 1 && matched
+                })
+                .map(|row| row.id.as_str());
+        }
+        let mut seen_fallback: HashSet<usize> = HashSet::new();
         rows.iter()
             .find(|row| {
                 if one == (row.kind == RowKind::Group) {
                     return false;
                 }
-                let others: Vec<&Participant> =
-                    row.participants.iter().filter(|p| Some(p.id.as_str()) != me).collect();
-                others.len() == wanted.len()
-                    && others.iter().map(|p| participant_key(p)).collect::<HashSet<_>>() == wanted
+                let mut count = 0usize;
+                if wanted.len() <= 64 {
+                    let mut mask = 0u64;
+                    for p in &row.participants {
+                        if Some(p.id.as_str()) == me {
+                            continue;
+                        }
+                        count = count.saturating_add(1);
+                        if count > wanted.len() {
+                            return false;
+                        }
+                        let Some(idx) = wanted.iter().position(|k| participant_matches_key(p, *k))
+                        else {
+                            return false;
+                        };
+                        let bit = 1u64.checked_shl(u32::try_from(idx).unwrap_or(64)).unwrap_or(0);
+                        mask |= bit;
+                    }
+                    count == wanted.len() && mask.count_ones() as usize == wanted.len()
+                } else {
+                    seen_fallback.clear();
+                    for p in &row.participants {
+                        if Some(p.id.as_str()) == me {
+                            continue;
+                        }
+                        count = count.saturating_add(1);
+                        if count > wanted.len() {
+                            return false;
+                        }
+                        let Some(idx) = wanted.iter().position(|k| participant_matches_key(p, *k))
+                        else {
+                            return false;
+                        };
+                        seen_fallback.insert(idx);
+                    }
+                    count == wanted.len() && seen_fallback.len() == wanted.len()
+                }
             })
             .map(|row| row.id.as_str())
     }
@@ -190,17 +285,24 @@ impl Draft {
         if let Some(invalid) = self.tokens.iter().find(|t| t.recipient.is_none()) {
             return Some(SendBlocker::UnknownRecipient { text: invalid.text.clone() });
         }
-        self.recipients().is_empty().then_some(SendBlocker::NeedsRecipient)
+        self.tokens.iter().all(|t| t.recipient.is_none()).then_some(SendBlocker::NeedsRecipient)
     }
 }
 
-fn participant_key(participant: &Participant) -> String {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WantedKey<'a> {
+    Id(&'a str),
+    Address(&'a str),
+}
+
+#[inline]
+fn participant_matches_key(participant: &Participant, wanted: WantedKey<'_>) -> bool {
     if participant.membership == Membership::Invited
         && let Some(address) = participant.invited_contact.as_deref().and_then(text::address)
     {
-        return format!("address:{}", address.value);
+        return matches!(wanted, WantedKey::Address(v) if v == address.value);
     }
-    format!("id:{}", participant.id)
+    matches!(wanted, WantedKey::Id(id) if id == participant.id)
 }
 
 /// `HomeNewMessageDraft.resolve(_:contacts:)`: an address, else a contact by id or whole name, else the
@@ -213,17 +315,22 @@ pub fn resolve(raw: &str, contacts: &[Contact]) -> Option<Recipient> {
     if let Some(address) = text::address(typed) {
         return Some(Recipient::Address { address });
     }
-    if let Some(contact) =
-        contacts.iter().find(|c| c.id == typed || text::folded_equal(&c.name, typed))
-    {
-        return Some(Recipient::contact(contact));
+    let needle = text::FoldedNeedle::new(typed);
+    let mut first_prefix: Option<&Contact> = None;
+    let mut ambiguous_prefix = false;
+    for contact in contacts {
+        if contact.id == typed || needle.is_equal(&contact.name) {
+            return Some(Recipient::contact(contact));
+        }
+        if !ambiguous_prefix && needle.is_prefix_of(&contact.name) {
+            if first_prefix.is_some() {
+                ambiguous_prefix = true;
+            } else {
+                first_prefix = Some(contact);
+            }
+        }
     }
-    let starts: Vec<&Contact> =
-        contacts.iter().filter(|c| text::folded_prefix(&c.name, typed)).collect();
-    match starts.as_slice() {
-        [only] => Some(Recipient::contact(only)),
-        _ => None,
-    }
+    if ambiguous_prefix { None } else { first_prefix.map(Recipient::contact) }
 }
 
 // MARK: Requests
