@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
 
@@ -53,9 +54,31 @@ if __name__ == "__main__":
 """
 
 
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+
+
+def setUpModule():
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule():
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
+
+
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    extra = () if "push" in args else ("-c", "core.hooksPath=/dev/null")
+    return subprocess.run(["git", "-C", str(cwd), *extra, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
 class LandGatesCarryTheOverlay(unittest.TestCase):
@@ -78,7 +101,8 @@ class LandGatesCarryTheOverlay(unittest.TestCase):
         git(self.work, "commit", "-qm", "the pull request")
 
     def gates(self):
-        env = dict(without_gate_env(os.environ), CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
+        env = dict(without_gate_env(os.environ), CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="",
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         env.pop("CMUX_CI_STABLE_ROOT", None)
         return subprocess.run(["bash", str(SCRIPT), "land-gates", self.base], cwd=self.work, env=env,
                               capture_output=True, text=True, timeout=120)
