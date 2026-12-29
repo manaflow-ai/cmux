@@ -244,9 +244,7 @@ describe("Wave 62 hidden-tab guards", () => {
       setPageHidden(true);
       await flushMutations();
       await act(async () => {
-        root.render(
-          <CmuxLinkChip href="cmux://session/abc" look="pill" fallback={<a href="cmux://session/abc">Beta</a>} />,
-        );
+        root.render(<CmuxLinkChip href="cmux://session/abc" fallback={<a href="cmux://session/abc">Beta</a>} />);
       });
       expect(dom.window.document.activeElement).toBe(other);
     } finally {
@@ -258,7 +256,7 @@ describe("Wave 62 hidden-tab guards", () => {
     setPageHidden(true);
     const { host, root } = createHost();
     await act(async () => {
-      root.render(<UrlChip href="https://example.com/docs" />);
+      root.render(<UrlChip href="https://example.com/docs">Docs</UrlChip>);
     });
     const anchor = host.querySelector<HTMLAnchorElement>("a[href]");
     expect(anchor).not.toBeNull();
@@ -278,7 +276,7 @@ describe("Wave 62 hidden-tab guards", () => {
       } as DOMRect;
     };
     await act(async () => {
-      root.render(<UrlChip href="https://example.com/docs" />);
+      root.render(<UrlChip href="https://example.com/docs">Docs</UrlChip>);
     });
     expect(reads).toBe(0);
   });
