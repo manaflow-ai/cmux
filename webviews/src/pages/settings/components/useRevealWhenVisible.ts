@@ -7,8 +7,10 @@ export function useRevealWhenVisible(
   target: RefObject<HTMLElement | null>,
   ready: boolean,
   block: ScrollLogicalPosition = "start",
+  trigger?: unknown,
 ): void {
   useLayoutEffect(() => {
+    void trigger;
     if (!ready) return;
     const el = target.current;
     if (!el) return;
@@ -33,5 +35,5 @@ export function useRevealWhenVisible(
       done = true;
       stop();
     };
-  }, [target, ready, block]);
+  }, [target, ready, block, trigger]);
 }
