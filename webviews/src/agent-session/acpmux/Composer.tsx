@@ -3069,6 +3069,9 @@ function ComposerFrame({
       {...(snapshot.peerGroups ? { peerGroups: snapshot.peerGroups } : {})}
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
+      {...(onReconnectMachine
+        ? { onReconnectPeer: (peer: string) => onReconnectMachine({ machine: peer, link: "offline" }) }
+        : {})}
       {...(runMode ? { runMode } : {})}
       cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}

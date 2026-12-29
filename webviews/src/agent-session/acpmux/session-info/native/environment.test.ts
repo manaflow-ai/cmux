@@ -75,6 +75,16 @@ test("a Cloud chat's card: the size and state, its meters, and Wake machine when
   });
   expect(asleep.find((row) => row.id === "machine-card-wake")?.title).toBe(translate("machineCard.wake"));
   expect(asleep.some((row) => row.id === "machine-card-load")).toBe(false);
+  const disconnected = rows({
+    summary: CLOUD_SUMMARY,
+    machineCard: {
+      model: { name: "swift-otter", status: "awake", needsReconnect: true, usage: { kind: "asleep" } },
+      reconnect: () => undefined,
+    },
+  });
+  expect(disconnected.find((row) => row.id === "machine-card-reconnect")?.title).toBe(
+    translate("machineCard.reconnect"),
+  );
 });
 
 test("the machine row's choices alone keep Remote Control's row", () => {

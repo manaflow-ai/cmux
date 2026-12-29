@@ -1634,6 +1634,7 @@ export function drawPaneBody({
                     unavailable={cloudUnavailable}
                     onResumeMachine={cloudRecovery.resume}
                     resuming={cloudRecovery.resuming}
+                    wakeStage={cloudRecovery.wakeStage}
                     resumeLong={cloudRecovery.slow}
                     error={cloudRecovery.error}
                     {...(machineName ? { machine: machineName } : {})}
@@ -1721,6 +1722,7 @@ export function drawPaneBody({
                     unavailable={cloudUnavailable}
                     onResumeMachine={cloudRecovery.resume}
                     resuming={cloudRecovery.resuming}
+                    wakeStage={cloudRecovery.wakeStage}
                     resumeLong={cloudRecovery.slow}
                     error={cloudRecovery.error}
                     {...(snapshot.missingSession ? { session: snapshot.missingSession } : {})}

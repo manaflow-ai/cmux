@@ -439,7 +439,13 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(machineTitle ? { machineTitle } : {}),
           ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
           ...(machineCard.model
-            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
+            ? {
+                machineCard: {
+                  model: machineCard.model,
+                  ...(machineCard.wake ? { wake: machineCard.wake } : {}),
+                  ...(machineCard.reconnect ? { reconnect: machineCard.reconnect } : {}),
+                },
+              }
             : {}),
           // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
           cloudRepositoryAvailable: props.cloudRepositoryAvailable && releaseFlagOn("cloudRelease"),

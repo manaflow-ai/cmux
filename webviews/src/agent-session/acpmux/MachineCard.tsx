@@ -12,6 +12,8 @@
 // and its status dot together at the top) and claude/live/sidebar-project-groups-status-dots (a
 // dot, words only where there is something to read).
 import { WaitSpinner } from "./conversation/WaitSpinner";
+import { Icon } from "./icons/Icon";
+import { useConnectionQuiet } from "../../ui/lasting";
 import { useT } from "./i18n";
 import type { MachineCardModel } from "./machineCardModel";
 import { formatNumber, machineSpecsText, machineStatusWord } from "./machineCardText";
@@ -24,8 +26,14 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
   const t = useT();
   const specs = machineSpecsText(model.specs, t);
   const { usage } = model;
+  const showLinkDisconnected = useConnectionQuiet(Boolean(model.needsReconnect));
   return (
-    <section className="acpmux-machine-card" aria-label={t("machineCard.label")} data-status={model.status}>
+    <section
+      className="acpmux-machine-card"
+      aria-label={t("machineCard.label")}
+      data-status={model.status}
+      data-disconnected={model.needsReconnect ? "" : undefined}
+    >
       <div className="acpmux-machine-card-head">
         <div className="acpmux-machine-card-title">
           <span className="acpmux-machine-card-name">{model.name}</span>
@@ -72,6 +80,7 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
           )}
         </ul>
       )}
+      {showLinkDisconnected && <p className="acpmux-machine-card-note">{t("machineCard.linkDisconnected")}</p>}
       {usage.kind === "unread" && <p className="acpmux-machine-card-note">{t("machineCard.usageUnread")}</p>}
     </section>
   );
@@ -114,5 +123,12 @@ export function WakeIcon() {
     >
       <path d="M5 3.5v9l7.5-4.5z" />
     </svg>
+  );
+}
+
+/// The Reconnect row's mark: a clockwise reload arrow from the shared icon pack.
+export function ReconnectIcon() {
+  return (
+    <Icon name="action.reload" size={14} className="acpmux-icon acpmux-location-icon acpmux-env-icon ui-ghost-icon" />
   );
 }

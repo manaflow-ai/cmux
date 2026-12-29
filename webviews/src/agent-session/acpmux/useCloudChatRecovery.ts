@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
-import { cloudChatState, type CloudChatIdentity, type CloudChatState } from "./cloudChatRecovery";
+import {
+  cloudChatMachineStage,
+  cloudChatState,
+  type CloudChatIdentity,
+  type CloudChatState,
+} from "./cloudChatRecovery";
+import { cloudWakeStage, cloudWakeStageKey } from "./cloudWake";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
 import { useT } from "./i18n";
@@ -28,7 +34,7 @@ function cloudIdentityKey(cloud: CloudChatIdentity): string {
   return out;
 }
 
-export const RESUME_SLOW_MS = 60_000;
+export const RESUME_SLOW_MS = 20_000;
 
 /// One read of the loop (the account's machine list, then the chat's recheck) shares this one
 /// deadline. A read that has not answered by then is let go and the next read starts a second
@@ -77,6 +83,7 @@ export function useCloudChatRecovery({
 }: Props) {
   const t = useT();
   const [state, setState] = useState<CloudChatState>();
+  const [machineStage, setMachineStage] = useState<string>();
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
@@ -94,6 +101,7 @@ export function useCloudChatRecovery({
     resumeAttempt.current += 1;
     resumeInFlight.current = false;
     setResuming(false);
+    setMachineStage(undefined);
     setError(false);
     return () => {
       resumeAttempt.current += 1;
@@ -105,6 +113,7 @@ export function useCloudChatRecovery({
       resumeInFlight.current = false;
       setResuming(false);
       setState(undefined);
+      setMachineStage(undefined);
     }
   }, [active]);
   useEffect(() => {
@@ -120,7 +129,10 @@ export function useCloudChatRecovery({
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const left = new AbortController();
-    if (!resuming) setState(undefined);
+    if (!resuming) {
+      setState(undefined);
+      setMachineStage(undefined);
+    }
     const finishResume = (failed = false) => {
       // Late attach failures no longer own the card after recovery stops.
       resumeAttempt.current += 1;
@@ -163,7 +175,11 @@ export function useCloudChatRecovery({
           }
           const reply = replyResult.value;
           const next = cloudChatState(cloudRef.current!, reply);
-          if (next !== undefined || !resuming) setState(next);
+          const nextStage = cloudChatMachineStage(cloudRef.current!, reply);
+          if (next !== undefined || !resuming) {
+            setState(next);
+            setMachineStage(nextStage);
+          }
           if (resuming && next !== "deleted" && next !== undefined) {
             const rechecked = await beforeDeadline(recheck(), deadline, left.signal);
             if (disposed) return;
@@ -219,11 +235,22 @@ export function useCloudChatRecovery({
       }
     });
   };
+  const wakeStage = active
+    ? cloudWakeStage({
+        resuming,
+        machineStage,
+        recovery: state,
+      })
+    : undefined;
   return {
     state: active ? state : undefined,
     resume,
     refresh: () => setReadRevision((value) => value + 1),
     resuming,
+    /// Current wake progress stage while resuming (`wakingVm` -> `connectingLink`).
+    wakeStage,
+    /// Localized progress label for the current wake stage (`Waking VM…` -> `Connecting peer link…`).
+    wakeStatus: wakeStage ? t(cloudWakeStageKey(wakeStage)) : undefined,
     /// The resume has run past RESUME_SLOW_MS: the card says so and Resume machine works again.
     slow: resuming && slow,
     error: error ? t("unavailable.resumeFailed") : undefined,

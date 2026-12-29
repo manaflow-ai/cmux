@@ -759,3 +759,125 @@ test("beforeDeadline answers late past its deadline and drops a late refusal", a
   refuse(new Error("late"));
   await expect(beforeDeadline(Promise.reject(new Error("now")), performance.now() + 1_000)).rejects.toThrow("now");
 });
+
+test.serial(
+  "wake progress stages move from Waking VM… to Connecting peer link… and surface slow retry feedback at 20 s",
+  async () => {
+    const { RESUME_SLOW_MS, useCloudChatRecovery } = await import("../src/agent-session/acpmux/useCloudChatRecovery");
+    const { ChatUnavailableState } = await import("../src/agent-session/acpmux/ChatUnavailableState");
+    const { cloudChatUnavailable } = await import("../src/agent-session/acpmux/cloudChatRecovery");
+    expect(RESUME_SLOW_MS).toBe(20_000);
+    let stage = "paused";
+    let listReads = 0;
+    Object.assign(dom.window, {
+      webkit: {
+        messageHandlers: {
+          agentSession: {
+            postMessage: ({ method }: { method: string }) => {
+              if (method === "cloudMachine.attach") {
+                stage = "booting";
+                return { ok: true, value: {} };
+              }
+              if (method === "cloudMachine.list") listReads += 1;
+              return {
+                ok: true,
+                value: {
+                  signedIn: true,
+                  loaded: true,
+                  complete: true,
+                  account: ["user", null],
+                  machines: [{ id: "vm-demo", name: "Demo machine", stage }],
+                },
+              };
+            },
+          },
+        },
+      },
+    });
+    const recheck = async () => {};
+    const noop = () => {};
+    function Recovery() {
+      const recovery = useCloudChatRecovery({
+        cloud: { id: "vm-demo", account: ["user", null] },
+        session: "chat-demo",
+        active: true,
+        recheck,
+      });
+      return (
+        <>
+          <ChatUnavailableState
+            unavailable={cloudChatUnavailable({ reason: "offline" }, recovery.state, "Demo machine", recovery.resuming)}
+            onResumeMachine={recovery.resume}
+            noteDelayMs={0}
+            onRemove={noop}
+            onReconnect={recovery.refresh}
+            resuming={recovery.resuming}
+            wakeStage={recovery.wakeStage}
+            resumeLong={recovery.slow}
+          />
+          <span data-action="stage-state">
+            {JSON.stringify({
+              resuming: recovery.resuming,
+              wakeStage: recovery.wakeStage,
+              wakeStatus: recovery.wakeStatus,
+              slow: recovery.slow,
+            })}
+          </span>
+        </>
+      );
+    }
+    jest.useFakeTimers({ now: 0 });
+    try {
+      await act(async () => root.render(<Recovery />));
+      const button = () => mount.querySelector<HTMLButtonElement>('[data-action="resumeMachine"]')!;
+      const state = () => JSON.parse(mount.querySelector('[data-action="stage-state"]')!.textContent!);
+      expect(state()).toEqual({ resuming: false, slow: false });
+      // Click Resume -> VM is booting -> Waking VM…
+      await act(async () => button().click());
+      expect(state()).toEqual({
+        resuming: true,
+        wakeStage: "wakingVm",
+        wakeStatus: "Waking VM…",
+        slow: false,
+      });
+      expect(mount.querySelector('[data-wake-stage="wakingVm"]')?.textContent).toBe("Waking VM…");
+      expect(button().disabled).toBe(true);
+      // VM reaches ready/running -> Connecting peer link…
+      stage = "ready";
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+      });
+      expect(state()).toEqual({
+        resuming: true,
+        wakeStage: "connectingLink",
+        wakeStatus: "Connecting peer link…",
+        slow: false,
+      });
+      expect(mount.querySelector('[data-wake-stage="connectingLink"]')?.textContent).toBe("Connecting peer link…");
+      // Just before 20 s: still not slow.
+      for (let i = 0; i < 18; i += 1) {
+        await act(async () => {
+          jest.advanceTimersByTime(1_000);
+        });
+      }
+      expect(state().slow).toBe(false);
+      expect(button().disabled).toBe(true);
+      // At 20 s: slow retry feedback surfaces and Resume machine is clickable again, while polling keeps going.
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+      });
+      expect(state().slow).toBe(true);
+      expect(state().resuming).toBe(true);
+      expect(button().disabled).toBe(false);
+      expect(mount.textContent).toContain("taking longer than usual");
+      const readsAtSlow = listReads;
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+      });
+      expect(listReads).toBeGreaterThan(readsAtSlow);
+    } finally {
+      jest.useRealTimers();
+      await act(async () => root.render(null));
+    }
+  },
+);

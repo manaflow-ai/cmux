@@ -69,8 +69,8 @@ export type EnvironmentInput = {
   machineTitle?: string;
   /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
   machineHelp?: string;
-  /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
-  machineCard?: { model: MachineCardModel; wake?: () => void };
+  /// A Cloud chat's machine card (useMachineCard's `model`, `wake`, and `reconnect`), the composer chip's own data.
+  machineCard?: { model: MachineCardModel; wake?: () => void; reconnect?: () => void };
 };
 
 /// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
@@ -184,6 +184,14 @@ function machineAreaRows(
         title: t("machineCard.wake"),
         indent: 1,
         action: actions.add("environment.machineWake", card.wake),
+      });
+    if (card.reconnect)
+      rows.push({
+        id: "machine-card-reconnect",
+        symbol: "arrow.clockwise",
+        title: t("machineCard.reconnect"),
+        indent: 1,
+        action: actions.add("environment.machineReconnect", card.reconnect),
       });
   }
   return rows;

@@ -30,6 +30,30 @@ export function cloudChatState(identity: CloudChatIdentity, reply: unknown): Clo
   return machine.stage === "paused" || machine.stage === "failed" ? "paused" : "live";
 }
 
+/// The raw `CloudMachineStage` string for `identity` in a matching, loaded `cloudMachine.list`
+/// reply, or undefined when unavailable. Lets wake progress distinguish VM boot (`paused`,
+/// `booting`, `resuming`) from peer link attach (`connecting`, `ready`, `running`).
+export function cloudChatMachineStage(identity: CloudChatIdentity, reply: unknown): string | undefined {
+  const value = reply as {
+    signedIn?: unknown;
+    loaded?: unknown;
+    account?: unknown;
+    machines?: unknown;
+  } | null;
+  if (
+    value?.signedIn !== true ||
+    value.loaded !== true ||
+    !Array.isArray(value.machines) ||
+    !sameAccount(value.account, identity.account)
+  )
+    return undefined;
+  if (!identity.account[0]) return undefined;
+  const machine = value.machines.find((row: unknown) => (row as { id?: unknown })?.id === identity.id) as
+    | { stage?: unknown }
+    | undefined;
+  return typeof machine?.stage === "string" ? machine.stage : undefined;
+}
+
 export function cloudChatUnavailable(
   unavailable: ChatUnavailable,
   state: CloudChatState | undefined,

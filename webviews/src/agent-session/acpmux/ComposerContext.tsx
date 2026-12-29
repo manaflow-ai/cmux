@@ -210,6 +210,7 @@ export function ComposerContext({
   onMoveTo,
   saved,
   onRefreshMachines: onRefreshPeers,
+  onReconnectPeer,
   onComputer,
   cloudMachines,
   onCloudMachine = defaultRunCloudMachine,
@@ -310,6 +311,8 @@ export function ComposerContext({
   saved?: SavedEnvironmentRows;
   /// Called when the machine list opens, and every few seconds while open: re-read machines and status.
   onRefreshMachines?(): void;
+  /// Reconnects a running machine whose peer link dropped (`_acpmux/peer_reconnect`).
+  onReconnectPeer?(peer: string): Promise<unknown> | void;
   /// A new chat's machine was picked (`local` for this Mac) with no known folder; with one, the pick is `onProject(folder, peer)`.
   onComputer?(computer: string): void;
   /// The account's Cloud machines (cloudMachines.ts); default the app's list, re-read as the list opens. New chats only.
@@ -1012,7 +1015,12 @@ export function ComposerContext({
   const layout: StripLayout = readOnly || moves ? "combined" : stripLayout;
   // A started chat on a Cloud machine: the chip's popover opens on its machine card and carries the machine's dot (MachineCard.tsx).
   const machineCardShown = started && environmentsShown && layout === "combined" && !waiting && !savedPick;
-  const { card: machineCardRows, dot: machineDot } = useMachineCard(currentPickerComputer, Boolean(machineCardShown));
+  const { card: machineCardRows, dot: machineDot } = useMachineCard(
+    currentPickerComputer,
+    Boolean(machineCardShown),
+    undefined,
+    onReconnectPeer,
+  );
   // The machine chip's live dot stays filled while the link comes up or back on its own, for the shared bound
   // (ui/lasting.ts CONNECTION_QUIET_MS, schemas/notice-timing): a blip draws no ring or "Not connected"
   // (Leo, 2026-11-14: "i also want all our connectivity stuff

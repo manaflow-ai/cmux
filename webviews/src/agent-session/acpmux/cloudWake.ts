@@ -53,3 +53,38 @@ export function cloudWakeStillPaused(
   if (recovery !== "paused") return false;
   return !(connected && link?.link === "connected");
 }
+
+/// The user-facing stage of a Cloud machine wake (useCloudChatRecovery.ts, ChatUnavailableState.tsx):
+/// - `wakingVm`: the VM is paused, requesting, creating, resuming, or booting.
+/// - `connectingLink`: the VM is awake (`ready`, `running`, `connecting`) and the pane is
+///   reconnecting its peer link to reopen the chat.
+export type CloudWakeStage = "wakingVm" | "connectingLink";
+
+const VM_WAKING_STAGES = new Set(["paused", "failed", "requesting", "creating", "booting", "resuming"]);
+const LINK_CONNECTING_STAGES = new Set(["connecting", "ready", "running"]);
+
+/// The wake progress stage while a Cloud machine resume is in flight (`resuming` true), or
+/// undefined when no wake is running.
+export function cloudWakeStage({
+  resuming,
+  machineStage,
+  recovery,
+}: {
+  resuming: boolean;
+  machineStage?: string | undefined;
+  recovery?: string | undefined;
+}): CloudWakeStage | undefined {
+  if (!resuming) return undefined;
+  if (machineStage !== undefined) {
+    if (LINK_CONNECTING_STAGES.has(machineStage)) return "connectingLink";
+    if (VM_WAKING_STAGES.has(machineStage)) return "wakingVm";
+  }
+  return recovery === "live" ? "connectingLink" : "wakingVm";
+}
+
+/// Catalog key for a wake progress stage (`Waking VM…` -> `Connecting peer link…`).
+export function cloudWakeStageKey(
+  stage: CloudWakeStage,
+): "unavailable.wake.wakingVm" | "unavailable.wake.connectingLink" {
+  return stage === "connectingLink" ? "unavailable.wake.connectingLink" : "unavailable.wake.wakingVm";
+}
