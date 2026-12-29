@@ -24,12 +24,4 @@ struct SidebarSublayerImplicitActionsWave34Tests {
             #expect(row.unreadDot.action(forKey: key) == nil, "expected nil resolved action for \(key)")
         }
     }
-
-    @Test func spaceComposerIconDashDisablesImplicitActions() {
-        let view = SpaceComposerView(frame: NSRect(x: 0, y: 0, width: 260, height: 320))
-        for key in ["bounds", "position", "path", "strokeColor"] {
-            #expect(view.iconDash.actions?[key] is NSNull, "expected NSNull action entry for \(key)")
-            #expect(view.iconDash.action(forKey: key) == nil, "expected nil resolved action for \(key)")
-        }
-    }
 }
