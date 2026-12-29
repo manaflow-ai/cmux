@@ -36,17 +36,20 @@ export const tokenDetail = (t: Translate, language: PaneLanguage, split: TurnTok
 const UNCACHED = "\ue000";
 const CACHED = "\ue001";
 const NBSP = "\u00a0";
+const TOKEN_GROUP_RE = /([\ue000\ue001])([^·]*)/g;
+const NBSP_GAP_RE = /\s+(?=\S)/g;
+const MARKER_RE = /[\ue000\ue001]/g;
 
 /// A row's translated text with each count in its place and held to the words after it, up to the
 /// row's next " · " ("14.2K uncached", "14,2 k hors cache"): the reply time's tooltip is plain text
 /// (a `title`, ui/titleTooltips.ts), so no span can keep them together, and a narrow pane wraps
 /// between parts, never between a count and its word. Every locale puts the count before its words.
-function countsWithTheirWords(row: string, counts: ReadonlyMap<string, string>): string {
+function countsWithTheirWords(row: string, uncached: string, cached: string): string {
   const held = row.replace(
-    /([\ue000\ue001])([^·]*)/g,
-    (_, marker: string, words: string) => marker + words.replace(/\s+(?=\S)/g, NBSP),
+    TOKEN_GROUP_RE,
+    (_, marker: string, words: string) => marker + words.replace(NBSP_GAP_RE, NBSP),
   );
-  return held.replace(/[\ue000\ue001]/g, (marker) => counts.get(marker) ?? "");
+  return held.replace(MARKER_RE, (marker) => (marker === UNCACHED ? uncached : marker === CACHED ? cached : ""));
 }
 
 /// The reply time's token rows (TurnRows.tsx TurnFooter), one count per row: "Output 5.1K", "Input
@@ -54,18 +57,19 @@ function countsWithTheirWords(row: string, counts: ReadonlyMap<string, string>):
 /// counts are its calls' added up (Leo, 2026-11-09: "we can prob just have the last line be Input");
 /// the context is what the chat held after the last call, so it is never that sum. A turn an older acpmux recorded has no context and
 /// no call count, and draws neither row (gallery `agent-pane.reply-time-tokens`).
-export const tokenRows = (t: Translate, language: PaneLanguage, split: TurnTokenSplit): string[] => [
-  t("turn.tokens.outputRow", { tokens: compactTokens(language, split.output) }),
-  countsWithTheirWords(
-    t("turn.tokens.inputRow", { uncached: UNCACHED, cached: CACHED }),
-    new Map([
-      [UNCACHED, compactTokens(language, uncachedTokens(split))],
-      [CACHED, compactTokens(language, cachedTokens(split))],
-    ]),
-  ),
-  ...(split.context ? [t("turn.tokens.contextRow", { tokens: compactTokens(language, split.context) })] : []),
-  ...(split.calls ? [t("turn.tokens.callsRow", { n: intl.NumberFormat(language).format(split.calls) })] : []),
-];
+export function tokenRows(t: Translate, language: PaneLanguage, split: TurnTokenSplit): string[] {
+  const rows: string[] = [
+    t("turn.tokens.outputRow", { tokens: compactTokens(language, split.output) }),
+    countsWithTheirWords(
+      t("turn.tokens.inputRow", { uncached: UNCACHED, cached: CACHED }),
+      compactTokens(language, uncachedTokens(split)),
+      compactTokens(language, cachedTokens(split)),
+    ),
+  ];
+  if (split.context) rows.push(t("turn.tokens.contextRow", { tokens: compactTokens(language, split.context) }));
+  if (split.calls) rows.push(t("turn.tokens.callsRow", { n: intl.NumberFormat(language).format(split.calls) }));
+  return rows;
+}
 
 /// A reply time's tooltip: its words on the first line ("Worked for 13s", "Stopped by cmux"), then
 /// the turn's token rows (`tokenRows`), or unset when it has neither. The title tooltip keeps the
@@ -76,7 +80,13 @@ export function replyTimeDetail(
   words: readonly (string | undefined)[],
   split: TurnTokenSplit | undefined,
 ): string | undefined {
-  const head = words.filter(Boolean).join(" · ");
-  const lines = [...(head ? [head] : []), ...(hasTokens(split) ? tokenRows(t, language, split) : [])];
-  return lines.length ? lines.join("\n") : undefined;
+  let head = "";
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (!word) continue;
+    head = head ? `${head} · ${word}` : word;
+  }
+  if (!hasTokens(split)) return head || undefined;
+  const rows = tokenRows(t, language, split);
+  return head ? `${head}\n${rows.join("\n")}` : rows.join("\n");
 }
