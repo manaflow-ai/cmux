@@ -560,7 +560,7 @@ async fn a_chat_whose_agent_never_ran_reads_zero_tokens_not_null() {
     for (id, sid, results) in chats {
         let mut m = meta(id, "claude", sid, "idle", now - 1_000);
         for (seq, result) in results.iter().enumerate() {
-            m.harness_failures.observe(result, seq as u64 + 1, now);
+            crate::session_liveness::observe_failures(&mut m.harness_failures, result, seq as u64 + 1, now);
         }
         // A second turn still in flight has no result yet.
         m.turn_count = results.len() as u64 + u64::from(id == "still-running");

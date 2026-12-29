@@ -82,7 +82,7 @@ async fn peer_form_keeps_stuck_details_but_masks_scanned_error_text() {
         let base = meta.harness_failures.through_seq;
         for offset in 1..=3 {
             let seq = base + offset;
-            meta.harness_failures.observe(
+            crate::session_liveness::observe_failures(&mut meta.harness_failures, 
                 &serde_json::json!({
                     "status": "failed",
                     "errorText": "HTTP 503 bearer ghp_aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS1234"

@@ -390,7 +390,7 @@ impl Hub {
                 m.transcript_seq = seq;
             }
             if record.dir == "mux" && record.kind == "turn_result" {
-                m.harness_failures.observe(&record.msg, record.seq, record.at);
+                crate::session_liveness::observe_failures(&mut m.harness_failures, &record.msg, record.seq, record.at);
             }
             // Where the journal's own recovery at its end begins, as the list names it.
             if stub {
@@ -399,7 +399,7 @@ impl Hub {
                 restore_writer::note_recovery(&mut m, &record);
             }
             if record.dir == "mux" {
-                m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
+                crate::session_liveness::observe_sandbox(&mut m.harness_sandbox, &record.kind, &record.msg, record.at);
             }
         }
         // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).

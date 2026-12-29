@@ -165,7 +165,7 @@ impl Hub {
         );
         if let Some(record) = newest {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            meta.harness_sandbox.observe(&record.kind, &record.msg, record.at);
+            crate::session_liveness::observe_sandbox(&mut meta.harness_sandbox, &record.kind, &record.msg, record.at);
         }
     }
 }

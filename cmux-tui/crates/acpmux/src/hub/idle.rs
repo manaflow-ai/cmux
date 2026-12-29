@@ -296,7 +296,7 @@ impl Hub {
             super::resolve::session_profile_for_meta(&cfg, &meta)
         };
         let Ok(profile) = profile else { return };
-        let store = meta.claude_store(&profile.env);
+        let store = crate::store::claude_store(&meta, &profile.env);
         let cwd = meta.cwd.clone();
         let probe = sid.clone();
         let stored = tokio::task::spawn_blocking(move || {

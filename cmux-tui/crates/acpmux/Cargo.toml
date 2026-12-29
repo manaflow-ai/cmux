@@ -73,7 +73,7 @@ sim = []
 # Dev only: builds the pause-replay bin above. Never in a shipped build.
 pause-replay = []
 # Dev only: builds the acpmux-protocol-ir bin above. Never in a shipped build.
-protocol-ir = ["dep:schemars", "cmux-wallpaper-signature/schema"]
+protocol-ir = ["dep:schemars", "cmux-wallpaper-signature/schema", "acpmux-store/schema"]
 # Another crate's tests' in-process daemon that serves the v2 list (src/test_support.rs; row 7c,
 # cmux-tui-core's list callers). Never in a shipped build: only a crate's dev-dependencies turn it
 # on. Its gates print and compare their rounds through `acpmux_book::gate_rounds`.
@@ -325,6 +325,7 @@ wait-timeout.workspace = true
 # The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
 acpmux-rpc = { path = "../acpmux-rpc" }
 acpmux-claude-stdio = { path = "../acpmux-claude-stdio" }
+acpmux-store = { path = "../acpmux-store" }
 acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
@@ -388,6 +389,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 acpmux-claude-stdio = { path = "../acpmux-claude-stdio", features = ["test-support"] }
+acpmux-store = { path = "../acpmux-store", features = ["test-support"] }
 cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
 schemars = "1"
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }

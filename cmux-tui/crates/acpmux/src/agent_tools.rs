@@ -877,7 +877,7 @@ pub(crate) fn persons_cmux_entry_under(
                 entry = ?record.entry,
                 "codex mcp get cmux: the session manifest's answer"
             );
-            return Asked { entry: record.entry(), record: Some(record) };
+            return Asked { entry: crate::session_manifest::codex_record_entry(&record), record: Some(record) };
         }
         crate::session_manifest::count_codex_ask();
         let (entry, took) = crate::codex_cmux_entry::resolve(
@@ -892,7 +892,7 @@ pub(crate) fn persons_cmux_entry_under(
             entry = ?entry,
             "codex mcp get cmux"
         );
-        let record = key.and_then(|key| crate::session_manifest::CodexRecord::of(key, &entry));
+        let record = key.and_then(|key| crate::session_manifest::codex_record_of(key, &entry));
         Asked { entry, record }
     };
     match launch.answer {

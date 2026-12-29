@@ -915,7 +915,7 @@ async fn a_link_row_carries_what_v1_watch_gives_the_same_peer() {
     hub.edit_test_meta(&session, |meta| {
         let base = meta.harness_failures.through_seq;
         for offset in 1..=3 {
-            meta.harness_failures.observe(
+            crate::session_liveness::observe_failures(&mut meta.harness_failures, 
                 &json!({"status": "failed", "errorText": format!("HTTP 503 bearer {token}")}),
                 base + offset,
                 offset * 10,

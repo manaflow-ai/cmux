@@ -23,7 +23,7 @@ fn make_stuck(hub: &Hub, session: &Session) {
     hub.edit_test_meta(session, |meta| {
         let base = meta.harness_failures.through_seq;
         for offset in 1..=3 {
-            meta.harness_failures.observe(
+            crate::session_liveness::observe_failures(&mut meta.harness_failures, 
                 &json!({"status": "failed", "errorText": "HTTP 503"}),
                 base + offset,
                 offset * 10,
@@ -89,7 +89,7 @@ async fn v1_status_state_leaving_stuck_drops_extra_status_in_one_submit() {
     let state = Arc::new(TeeState::default());
     v1.install_v2_tee(Arc::new(TeeHandle { state: state.clone() }));
     v1.edit_test_meta(&session, |meta| {
-        meta.harness_failures.observe(
+        crate::session_liveness::observe_failures(&mut meta.harness_failures, 
             &json!({"status": "completed"}),
             meta.harness_failures.through_seq + 1,
             crate::store::now_ms(),

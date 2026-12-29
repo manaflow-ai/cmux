@@ -310,7 +310,7 @@ fn no_answer_and_doubt_are_never_recorded() {
         CmuxEntry::Http,
         CmuxEntry::Stdio { command: "c".into(), args: vec!["a".into()] },
     ] {
-        assert_eq!(CodexRecord::of("k".into(), &sure).unwrap().entry(), sure);
+        assert_eq!(crate::session_manifest::codex_record_entry(&crate::session_manifest::codex_record_of("k".into(), &sure).unwrap()), sure);
     }
     let chat = CodexChat::new();
     // A project file defining `cmux` that the answer does not show it loads: doubt.
