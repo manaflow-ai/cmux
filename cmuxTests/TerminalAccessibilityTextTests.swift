@@ -256,6 +256,16 @@ struct TerminalAccessibilityTextTests {
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
     }
 
+    @Test("An injected paste created after the value notification is a new input")
+    func newPasteAfterNotification() throws {
+        let text = model(vending: [screen])
+        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
+        _ = text.value(now: testNow) { screen }
+        try #require(text.screenDidChange { screen + "words" })
+        let later = try pasteKey(sourcePID: 1)
+        #expect(text.beginInput(paste: later) == nil)
+    }
+
     @Test("A new screen observation cannot renew an earlier verification")
     func staleReadCannotSuppressLaterInput() throws {
         let text = model(vending: [screen])
