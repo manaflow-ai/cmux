@@ -11,6 +11,14 @@ final class HomeChiefOnboardingAvatar: NSView {
     private let veil = CALayer()
     private let edit = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.editPhoto)
     private var scale: CGFloat = 1
+    private var appliedScale: CGFloat?
+    struct LabelHeightsKey: Equatable {
+        let initialsText: String
+        let scale: CGFloat
+        let backingScale: CGFloat
+    }
+    private(set) var cachedLabelHeights: (key: LabelHeightsKey, initials: CGFloat, edit: CGFloat)?
+    private var lastLayerBounds: CGRect?
     private var isHovered = false { didSet { if isHovered != oldValue { paintHover() } } }
     private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
@@ -50,6 +58,8 @@ final class HomeChiefOnboardingAvatar: NSView {
     }
 
     func applyScale(_ scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
         initials.font = .systemFont(ofSize: TypeScale.Base.title * scale)
         edit.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.emphasis)
@@ -68,18 +78,34 @@ final class HomeChiefOnboardingAvatar: NSView {
         }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.width / 2
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = bounds
-        veil.frame = bounds
-        CATransaction.commit()
-        for label in [initials, edit] {
-            let h = ceil(label.intrinsicContentSize.height)
-            label.frame = CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+        if lastLayerBounds != bounds {
+            layer?.cornerRadius = bounds.width / 2
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradient.frame = bounds
+            veil.frame = bounds
+            CATransaction.commit()
+            lastLayerBounds = bounds
         }
+        let key = LabelHeightsKey(initialsText: initials.stringValue, scale: scale, backingScale: window?.backingScaleFactor ?? 2)
+        let heights: (initials: CGFloat, edit: CGFloat)
+        if let cached = cachedLabelHeights, cached.key == key {
+            heights = (cached.initials, cached.edit)
+        } else {
+            let ih = ceil(initials.intrinsicContentSize.height)
+            let eh = ceil(edit.intrinsicContentSize.height)
+            cachedLabelHeights = (key, ih, eh)
+            heights = (ih, eh)
+        }
+        initials.frame = CGRect(x: 0, y: (bounds.height - heights.initials) / 2, width: bounds.width, height: heights.initials)
+        edit.frame = CGRect(x: 0, y: (bounds.height - heights.edit) / 2, width: bounds.width, height: heights.edit)
     }
 
     override func updateTrackingAreas() {

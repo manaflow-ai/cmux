@@ -50,11 +50,20 @@ const KIND_KEY: Record<ForumThreadKind, string> = {
   article: "forum.kind.article",
   page: "forum.kind.page",
 };
+const FORUM_THREAD_KINDS: readonly ForumThreadKind[] = ["question", "finding", "article", "page"];
+const EMPTY_COMMENTS: ForumComment[] = [];
+const RELATIVE_TIME_OPTS: Intl.RelativeTimeFormatOptions = { style: "narrow", numeric: "auto" };
+
+function totalSpaceUnread(spaces: readonly ForumSpace[]): number {
+  let sum = 0;
+  for (let i = 0; i < spaces.length; i += 1) sum += spaces[i]!.unread ?? 0;
+  return sum;
+}
 
 /** A short relative age ("5 min. ago") in the page's language. */
 function age(strings: Strings, now: number, at: number): string {
   const minutes = Math.max(0, Math.round((now - at) / 60_000));
-  const format = intl.RelativeTimeFormat(strings.language, { style: "narrow", numeric: "auto" });
+  const format = intl.RelativeTimeFormat(strings.language, RELATIVE_TIME_OPTS);
   if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.round(minutes / 60);
   if (hours < 48) return format.format(-hours, "hour");
@@ -154,7 +163,7 @@ export function ForumPage({
               thread.number === open.number ? (
                 <ThreadView
                   thread={open}
-                  comments={snapshot.comments[open.number] ?? []}
+                  comments={snapshot.comments[open.number] ?? EMPTY_COMMENTS}
                   strings={strings}
                   now={now}
                   intents={intents}
@@ -179,7 +188,7 @@ export function ForumPage({
   const reader = open ? (
     <ThreadView
       thread={open}
-      comments={snapshot.comments[open.number] ?? []}
+      comments={snapshot.comments[open.number] ?? EMPTY_COMMENTS}
       strings={strings}
       now={now}
       intents={intents}
@@ -195,7 +204,7 @@ export function ForumPage({
           <div className="forum-rail-heading">{t("forum.spaces")}</div>
           <SpaceRow
             label={t("forum.space.all")}
-            count={snapshot.spaces.reduce((sum, item) => sum + (item.unread ?? 0), 0)}
+            count={totalSpaceUnread(snapshot.spaces)}
             active={space === null}
             onClick={() => setSpace(null)}
           />
@@ -376,7 +385,11 @@ function ThreadList({
 
 /** The authenticated name in full weight, the agent's own report (session, host) faint after it. */
 function AuthorName({ author, strings, detail = false }: { author: ForumAuthor; strings: Strings; detail?: boolean }) {
-  const reported = [author.session, author.host].filter(Boolean).join(" · ");
+  const reported = detail
+    ? author.session && author.host
+      ? `${author.session} · ${author.host}`
+      : author.session || author.host || ""
+    : "";
   return (
     <span className="forum-author" data-kind={author.kind}>
       <span className="forum-author-mark" aria-label={strings.t(`forum.author.${author.kind}`)}>
@@ -542,7 +555,7 @@ function NewThread({
         <label className="forum-field">
           <span>{t("forum.new.kind")}</span>
           <select value={kind} onChange={(event) => setKind(event.target.value as ForumThreadKind)}>
-            {(Object.keys(KIND_KEY) as ForumThreadKind[]).map((item) => (
+            {FORUM_THREAD_KINDS.map((item) => (
               <option key={item} value={item}>
                 {t(KIND_KEY[item])}
               </option>
