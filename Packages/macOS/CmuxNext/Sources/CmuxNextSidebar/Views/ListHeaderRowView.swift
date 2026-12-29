@@ -11,16 +11,17 @@ final class ListHeaderRowView: SidebarRowView {
         let count: Int
         let sharesLocalScreen: Bool
         let sharing: Bool
-        let fontSize: CGFloat
+        let font: NSFont
     }
 
     struct LayoutKey: Equatable {
         let bounds: NSRect
         let lead: CGFloat
+        let scale: CGFloat
         let allowsShare: Bool
         let showsButton: Bool
         let controlSize: CGFloat
-        let fontSize: CGFloat
+        let font: NSFont?
         let text: String
     }
 
@@ -49,10 +50,11 @@ final class ListHeaderRowView: SidebarRowView {
     }
 
     func configure(_ header: SidebarListHeader, count: Int, sharesLocalScreen: Bool = false, sharing: Bool = false) {
+        let font = SidebarStyle.headerFont
         let nextAllowsShare = sharesLocalScreen && header != .recents
         let nextSharing = nextAllowsShare && sharing
         let content = AnyHashable(Content(header: header, count: count, sharesLocalScreen: sharesLocalScreen,
-                                          sharing: sharing, fontSize: SidebarStyle.headerFont.pointSize))
+                                          sharing: sharing, font: font))
         guard allowsShare != nextAllowsShare || self.sharing != nextSharing || configuredContent != content else { return }
         configuredContent = content
         allowsShare = nextAllowsShare
@@ -64,7 +66,7 @@ final class ListHeaderRowView: SidebarRowView {
         case .recents: Strings.recents
         }
         name.setString(title)
-        name.setFont(SidebarStyle.headerFont)
+        name.setFont(font)
         setAccessibilityElement(true)
         setAccessibilityRole(allowsShare ? .group : .staticText)
         setAccessibilityLabel("\(title), \(Strings.groupCount(count))")
@@ -73,14 +75,20 @@ final class ListHeaderRowView: SidebarRowView {
         needsDisplay = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = layoutBounds
         let x = SidebarStyle.columns(rowWidth: b.width).lead - SidebarStyle.labelCellPadding
         let showsButton = allowsShare && (isHovered || sharing)
         let controlSize = SidebarStyle.controlSize
-        let key = LayoutKey(bounds: b, lead: x, allowsShare: allowsShare, showsButton: showsButton,
-                            controlSize: controlSize, fontSize: name.font?.pointSize ?? 0, text: name.stringValue)
+        let scale = window?.backingScaleFactor ?? 2
+        let key = LayoutKey(bounds: b, lead: x, scale: scale, allowsShare: allowsShare, showsButton: showsButton,
+                            controlSize: controlSize, font: name.font, text: name.stringValue)
         guard appliedLayoutKey != key else { return }
         appliedLayoutKey = key
         let h = ceil(name.intrinsicContentSize.height)

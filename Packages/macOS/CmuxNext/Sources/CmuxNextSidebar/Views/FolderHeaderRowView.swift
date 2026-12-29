@@ -7,13 +7,14 @@ import CmuxNextDesign
 final class FolderHeaderRowView: SidebarRowView {
     private struct Content: Hashable {
         let folder: String
-        let fontSize: CGFloat
+        let font: NSFont
     }
 
     struct LayoutKey: Equatable {
         let bounds: NSRect
         let lead: CGFloat
-        let fontSize: CGFloat
+        let scale: CGFloat
+        let font: NSFont?
         let text: String
     }
 
@@ -26,9 +27,10 @@ final class FolderHeaderRowView: SidebarRowView {
     }
 
     func configure(folder: String) {
-        guard needsConfigure(Content(folder: folder, fontSize: SidebarStyle.headerFont.pointSize)) else { return }
+        let font = SidebarStyle.headerFont
+        guard needsConfigure(Content(folder: folder, font: font)) else { return }
         name.setString(SidebarFolderTitle.title(folder))
-        name.setFont(SidebarStyle.headerFont)
+        name.setFont(font)
         // A header row shows its name: no tooltip (a1315's cuts 2 and 3); VoiceOver hears the whole folder.
         setAccessibilityHelp(folder.isEmpty ? nil : folder)
         setAccessibilityLabel(name.stringValue)
@@ -37,11 +39,17 @@ final class FolderHeaderRowView: SidebarRowView {
         needsDisplay = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = layoutBounds
         let x = SidebarStyle.columns(rowWidth: b.width).lead - SidebarStyle.labelCellPadding
-        let key = LayoutKey(bounds: b, lead: x, fontSize: name.font?.pointSize ?? 0, text: name.stringValue)
+        let scale = window?.backingScaleFactor ?? 2
+        let key = LayoutKey(bounds: b, lead: x, scale: scale, font: name.font, text: name.stringValue)
         guard appliedLayoutKey != key else { return }
         appliedLayoutKey = key
         let h = ceil(name.intrinsicContentSize.height)
