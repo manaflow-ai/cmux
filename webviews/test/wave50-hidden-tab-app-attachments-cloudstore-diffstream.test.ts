@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { installFileDropLifecycle } from "../src/agent-session/acpmux/attachments";
 import { nextFrameOrSoon } from "../src/pages/cloud/store";
 import { yieldToNextFrame } from "../src/diff-stream";
+import { createDeferredVisibleFrame, createVisibleFrameLoop } from "../src/diff-viewer/visibilityFrames";
 import { teardownDom } from "./support/domTeardown";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -89,6 +90,11 @@ function setupDom(initialHidden = false) {
     setHidden,
     getRafScheduled: () => rafScheduled,
     getPendingRafCount: () => rafMap.size,
+    flushRafs: () => {
+      const entries = Array.from(rafMap.entries());
+      rafMap.clear();
+      for (const [, cb] of entries) cb(performance.now());
+    },
   };
 }
 
@@ -188,5 +194,82 @@ describe("Wave 50: hidden-tab guards in attachments, cloud/store, and diff-strea
     await pending;
     expect(env.getPendingRafCount()).toBe(0);
     expect(settled).toBe(true);
+  });
+
+  test("createVisibleFrameLoop skips hidden starts and cancels active scroll-follow on hide and stop", () => {
+    const env = setupDom(true);
+    let ticks = 0;
+    const loop = createVisibleFrameLoop(() => env.doc);
+    cleanups.push(() => loop.stop());
+
+    // Starting while hidden schedules zero rAFs.
+    loop.start(() => {
+      ticks += 1;
+      return true;
+    });
+    expect(env.getRafScheduled()).toBe(0);
+
+    // Visible start runs per-frame ticks; hiding cancels pending rAF immediately without flushing.
+    env.setHidden(false);
+    loop.start(() => {
+      ticks += 1;
+      return true;
+    });
+    expect(env.getPendingRafCount()).toBe(1);
+    env.flushRafs();
+    expect(ticks).toBe(1);
+    expect(env.getPendingRafCount()).toBe(1);
+
+    env.setHidden(true);
+    expect(env.getPendingRafCount()).toBe(0);
+    env.flushRafs();
+    expect(ticks).toBe(1);
+
+    // Calling stop() (unmount cleanup) cancels pending frame cleanly.
+    env.setHidden(false);
+    loop.start(() => {
+      ticks += 1;
+      return true;
+    });
+    expect(env.getPendingRafCount()).toBe(1);
+    loop.stop();
+    expect(env.getPendingRafCount()).toBe(0);
+    env.flushRafs();
+    expect(ticks).toBe(1);
+  });
+
+  test("createDeferredVisibleFrame defers onOpenInDiff across hide/show and cancels cleanly before running", () => {
+    const env = setupDom(true);
+    const ran: string[] = [];
+    const deferred = createDeferredVisibleFrame(() => env.doc);
+    cleanups.push(() => deferred.cancel());
+
+    // Scheduling while hidden queues zero rAFs; becoming visible arms rAF; hiding cancels it again.
+    deferred.schedule(() => ran.push("first"));
+    expect(env.getRafScheduled()).toBe(0);
+    expect(ran).toEqual([]);
+
+    env.setHidden(false);
+    expect(env.getPendingRafCount()).toBe(1);
+
+    env.setHidden(true);
+    expect(env.getPendingRafCount()).toBe(0);
+    expect(ran).toEqual([]);
+
+    // Returning to visible and flushing rAF runs the deferred scroll once.
+    env.setHidden(false);
+    expect(env.getPendingRafCount()).toBe(1);
+    env.flushRafs();
+    expect(ran).toEqual(["first"]);
+
+    // Cancelling before the frame fires prevents execution even across hide/show transitions.
+    deferred.schedule(() => ran.push("cancelled"));
+    expect(env.getPendingRafCount()).toBe(1);
+    deferred.cancel();
+    expect(env.getPendingRafCount()).toBe(0);
+    env.setHidden(true);
+    env.setHidden(false);
+    env.flushRafs();
+    expect(ran).toEqual(["first"]);
   });
 });

@@ -23,7 +23,7 @@ import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
 import { type DiffItem } from "./diff-stream";
-import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
+import { createDeferredVisibleFrame, createVisibleFrameLoop } from "./diff-viewer/visibilityFrames";
 import { withCollapsedFile } from "./collapsed-files";
 import { treeFileActivation } from "./file-activation";
 import { diffItemKind, orderItemsByKind } from "./diff-kind-groups";
@@ -719,16 +719,10 @@ export function App({ config, initialStatus }: ConfigProps) {
   // only once that file has stayed on top for two frames in a row, so a fast
   // scroll across many files does not re-render the viewer and the tree on
   // every frame; the frame loop runs only until the selection is settled.
-  const followFrame = useRef(0);
-  const followStopVis = useRef<(() => void) | null>(null);
   const followCandidate = useRef({ itemId: "", frames: 0 });
+  const followLoop = useRef<ReturnType<typeof createVisibleFrameLoop> | null>(null);
   const stopFollowFrame = useCallback(() => {
-    if (followFrame.current !== 0) {
-      cancelAnimationFrame(followFrame.current);
-      followFrame.current = 0;
-    }
-    followStopVis.current?.();
-    followStopVis.current = null;
+    followLoop.current?.stop();
     followCandidate.current = { itemId: "", frames: 0 };
   }, []);
   useEffect(() => stopFollowFrame, [stopFollowFrame]);
@@ -736,29 +730,14 @@ export function App({ config, initialStatus }: ConfigProps) {
     (scrollTop: number) => {
       codeViewScrollTopRef.current = scrollTop;
       hunkHover.current?.hide();
-      const doc = viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
-      if (isPageHidden(doc)) {
-        stopFollowFrame();
-        return;
-      }
-      if (followFrame.current !== 0) {
-        return;
-      }
-      if (!followStopVis.current && doc && typeof doc.addEventListener === "function") {
-        followStopVis.current = onPageVisibilityChange((hidden) => {
-          if (hidden) stopFollowFrame();
-        }, doc);
-      }
-      const step = () => {
-        followFrame.current = 0;
-        if (isPageHidden(doc)) {
-          stopFollowFrame();
-          return;
-        }
+      followLoop.current ??= createVisibleFrameLoop(
+        () => viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document),
+      );
+      followLoop.current.start(() => {
         const instance = codeViewRef.current?.getInstance();
         if (instance == null) {
-          stopFollowFrame();
-          return;
+          followCandidate.current = { itemId: "", frames: 0 };
+          return false;
         }
         const itemId = visibleItemId(visibleItemsRef.current, codeViewScrollTopRef.current, (id) =>
           instance.getTopForItem(id),
@@ -772,28 +751,27 @@ export function App({ config, initialStatus }: ConfigProps) {
             (id) => instance.getTopForItem(id),
           )
         ) {
-          stopFollowFrame();
-          return;
+          followCandidate.current = { itemId: "", frames: 0 };
+          return false;
         }
         hunkPinnedItem.current = "";
         const current = latestState.current;
         if (itemId === "" || itemId === current.activeItemId) {
-          stopFollowFrame();
-          return;
+          followCandidate.current = { itemId: "", frames: 0 };
+          return false;
         }
         const candidate = followCandidate.current;
         candidate.frames = candidate.itemId === itemId ? candidate.frames + 1 : 1;
         candidate.itemId = itemId;
         if (candidate.frames >= 2) {
-          stopFollowFrame();
+          followCandidate.current = { itemId: "", frames: 0 };
           dispatch({ type: "set-active-item", itemId, treePath: current.treeSource?.treePathByItemId.get(itemId) });
-          return;
+          return false;
         }
-        followFrame.current = requestAnimationFrame(step);
-      };
-      followFrame.current = requestAnimationFrame(step);
+        return true;
+      });
     },
-    [latestState, stopFollowFrame, visibleItemsRef],
+    [latestState, visibleItemsRef],
   );
   const revealItem = useCallback((itemId: string) => dispatch({ type: "expand-item", itemId }), []);
   // A chat's edited-files row opens the turn at its file: unfolded, scrolled to (diff-viewer/reveal.ts).
@@ -810,65 +788,28 @@ export function App({ config, initialStatus }: ConfigProps) {
     state.items,
     revealFile,
   );
-  const openInDiffFrame = useRef(0);
-  const openInDiffStopVis = useRef<(() => void) | null>(null);
-  const cancelOpenInDiff = useCallback(() => {
-    if (openInDiffFrame.current !== 0) {
-      cancelAnimationFrame(openInDiffFrame.current);
-      openInDiffFrame.current = 0;
-    }
-    openInDiffStopVis.current?.();
-    openInDiffStopVis.current = null;
-  }, []);
-  useEffect(() => cancelOpenInDiff, [cancelOpenInDiff]);
+  const openInDiffFrame = useRef<ReturnType<typeof createDeferredVisibleFrame> | null>(null);
+  useEffect(() => () => openInDiffFrame.current?.cancel(), []);
   // Plain English (diff-viewer/PlainEnglishView.tsx): the diff read as one sentence per hunk.
   const plainEnglish = usePlainEnglish({
     config: config as DiffPageConfig,
     items: visibleItems,
     onOpenInDiff: (itemId, lineNumber, side) => {
       if (latestState.current.items.some((item) => item.id === itemId && item.collapsed)) revealItem(itemId);
-      cancelOpenInDiff();
-      const doc = viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
-      const scheduleScroll = () => {
-        if (isPageHidden(doc)) {
-          if (!openInDiffStopVis.current && doc && typeof doc.addEventListener === "function") {
-            openInDiffStopVis.current = onPageVisibilityChange((hidden) => {
-              if (!hidden) {
-                openInDiffStopVis.current?.();
-                openInDiffStopVis.current = null;
-                scheduleScroll();
-              }
-            }, doc);
-          }
-          return;
-        }
-        if (!openInDiffStopVis.current && doc && typeof doc.addEventListener === "function") {
-          openInDiffStopVis.current = onPageVisibilityChange((hidden) => {
-            if (hidden && openInDiffFrame.current !== 0) {
-              cancelAnimationFrame(openInDiffFrame.current);
-              openInDiffFrame.current = 0;
-            } else if (!hidden && openInDiffFrame.current === 0) {
-              scheduleScroll();
-            }
-          }, doc);
-        }
-        // The code view is still there under the sentences: it scrolls once they are gone.
-        openInDiffFrame.current = requestAnimationFrame(() => {
-          openInDiffFrame.current = 0;
-          if (isPageHidden(doc)) return;
-          openInDiffStopVis.current?.();
-          openInDiffStopVis.current = null;
-          codeViewRef.current?.scrollTo({
-            type: "line",
-            id: itemId,
-            lineNumber,
-            side,
-            align: "center",
-            behavior: "instant",
-          });
+      openInDiffFrame.current ??= createDeferredVisibleFrame(
+        () => viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document),
+      );
+      // The code view is still there under the sentences: it scrolls once they are gone.
+      openInDiffFrame.current.schedule(() => {
+        codeViewRef.current?.scrollTo({
+          type: "line",
+          id: itemId,
+          lineNumber,
+          side,
+          align: "center",
+          behavior: "instant",
         });
-      };
-      scheduleScroll();
+      });
     },
   });
   const find = useDiffFind({
