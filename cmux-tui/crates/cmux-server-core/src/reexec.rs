@@ -41,8 +41,24 @@ pub fn reexec_binary(platform: Platform) -> String {
 
 /// `<sequence>:<manifest sha256 hex>`: the manifest a re-exec was for.
 pub fn marker(sequence: u64, manifest_sha256: &[u8; 32]) -> String {
-    let hex: String = manifest_sha256.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{sequence}:{hex}")
+    use std::fmt::Write as _;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(85);
+    let _ = write!(out, "{sequence}:");
+    let mut hex = [0u8; 64];
+    for (i, &b) in manifest_sha256.iter().enumerate() {
+        let pos = i.saturating_mul(2);
+        if let Some(slot) = hex.get_mut(pos) {
+            *slot = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        }
+        if let Some(slot) = hex.get_mut(pos.saturating_add(1)) {
+            *slot = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    if let Ok(hex_str) = std::str::from_utf8(&hex) {
+        out.push_str(hex_str);
+    }
+    out
 }
 
 /// The manifest's `cmux` package for a machine with `roles`.

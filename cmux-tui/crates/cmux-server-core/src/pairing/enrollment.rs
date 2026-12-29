@@ -76,14 +76,11 @@ pub fn begin_request(
     issued_at: u64,
     sign: impl FnOnce(&[u8]) -> Result<String, String>,
 ) -> Result<Value, String> {
-    use base64::engine::general_purpose::STANDARD;
     let thumbprint = jwk_thumbprint(public_jwk)?;
     if environment.is_empty()
         || environment.len() > 32
         || !environment.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        || !STANDARD
-            .decode(wg_public)
-            .is_ok_and(|key| key.len() == 32 && STANDARD.encode(key) == wg_public)
+        || super::native::decode_canonical_key::<32>(wg_public).is_none()
         || !valid_info(&info)
     {
         return Err("pairing.invalid_begin_request".into());
@@ -117,8 +114,11 @@ fn valid_info(info: &Value) -> bool {
     bounded("name", 1, 80)
         && bounded("os_version", 0, 80)
         && bounded("cmux_version", 0, 40)
-        && matches!(info["platform"].as_str(), Some("macos" | "ios" | "linux" | "windows" | "web"))
-        && matches!(info["arch"].as_str(), Some("x86_64" | "aarch64"))
+        && matches!(
+            info.get("platform").and_then(Value::as_str),
+            Some("macos" | "ios" | "linux" | "windows" | "web")
+        )
+        && matches!(info.get("arch").and_then(Value::as_str), Some("x86_64" | "aarch64"))
         && info
             .get("capabilities")
             .is_none_or(|v| v.as_array().is_some_and(|a| a.len() <= 8 && a.iter().all(capability)))
@@ -288,11 +288,24 @@ impl Begun {
 /// pair-collect.ts: a 16-byte nonce, dot, 32-byte lowercase hex HMAC.
 pub fn valid_collect_secret(secret: &str) -> bool {
     let Some((nonce, mac)) = secret.split_once('.') else { return false };
-    nonce.len() == 22
-        && nonce.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        && B64.decode(nonce).is_ok_and(|v| v.len() == 16 && B64.encode(v) == nonce)
-        && mac.len() == 64
-        && mac.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    if nonce.len() != 22
+        || mac.len() != 64
+        || !mac.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return false;
+    }
+    let mut raw = [0u8; 18];
+    if B64.decode_slice(nonce, &mut raw).ok() != Some(16) {
+        return false;
+    }
+    let Some(bytes) = raw.get(..16) else {
+        return false;
+    };
+    let mut reencoded = [0u8; 24];
+    let Some(dst) = reencoded.get_mut(..22) else {
+        return false;
+    };
+    B64.encode_slice(bytes, dst).ok() == Some(22) && reencoded.get(..22) == Some(nonce.as_bytes())
 }
 
 /// One pushed message; `None` means pending, never a successful enrollment.
