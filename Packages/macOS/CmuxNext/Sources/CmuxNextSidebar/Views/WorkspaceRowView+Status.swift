@@ -2,22 +2,6 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// Attaches a workspace row's progress track and fill layers with implicit CoreAnimation actions disabled.
-func attachWorkspaceProgressLayers(track: CALayer, fill: CALayer, to host: CALayer?) {
-    let noActions: [String: any CAAction] = [
-        "bounds": NSNull(),
-        "position": NSNull(),
-        "cornerRadius": NSNull(),
-        "hidden": NSNull(),
-        "backgroundColor": NSNull(),
-    ]
-    track.actions = noActions
-    fill.actions = noActions
-    track.addSublayer(fill)
-    track.isHidden = true
-    host?.addSublayer(track)
-}
-
 extension WorkspaceRowView {
     /// Lays out the status block below the head (`head`, the flipped y the
     /// name lines end at) and the progress bar: in the block's slot before

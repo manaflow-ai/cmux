@@ -234,7 +234,9 @@ final class WorkspaceRowView: SidebarRowView {
         prBadge.lineBreakMode = .byTruncatingTail
         tabCount.alignment = .right
         tabCount.font = Typography.system(.monospacedDigit, size: SidebarStyle.subtitleFont.pointSize, weight: .regular)
-        attachWorkspaceProgressLayers(track: progressTrack, fill: progressFill, to: layer)
+        let progressActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+        progressTrack.actions = progressActions; progressFill.actions = progressActions; progressTrack.isHidden = true
+        progressTrack.addSublayer(progressFill); layer?.addSublayer(progressTrack)
         placeholderBar.wantsLayer = true
         placeholderBar.layer?.cornerRadius = Metrics.chipCornerRadius(height: SidebarStyle.placeholderBarHeight)
         placeholderBar.isHidden = true
