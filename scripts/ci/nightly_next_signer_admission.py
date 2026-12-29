@@ -4,18 +4,42 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from dataclasses import asdict, dataclass, replace
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+
+_STDLIB_BUILD_OPENER = urllib.request.build_opener
+_PUBLIC_POOL = None
+_PUBLIC_POOL_LOCK = threading.Lock()
+
+
+def _public_pool():
+    global _PUBLIC_POOL
+    if _PUBLIC_POOL is None:
+        with _PUBLIC_POOL_LOCK:
+            if _PUBLIC_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+
+                    _PUBLIC_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
+    return _PUBLIC_POOL
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 import r2_cas  # noqa: E402
@@ -70,8 +94,26 @@ def github_json(path, *, paginate=False):
     if paginate:
         # One bounded call per page, never `gh api --paginate` (one unbounded call the gh quota wrapper
         # refuses: tests/test_gh_pages.py). A page shorter than per_page=100 is the last one.
-        pages = []
-        for page in range(1, PUBLIC_MAX_JOB_PAGES + 1):
+        first = github_json(f"{path}&page=1")
+        pages = [first]
+        if not isinstance(first, dict) or len(first.get("jobs") or []) < 100:
+            return pages
+        total = first.get("total_count")
+        if isinstance(total, int) and total > 100:
+            needed = math.ceil(total / 100)
+            if needed > PUBLIC_MAX_JOB_PAGES:
+                raise AdmissionError("GitHub owner jobs exceeded the page limit")
+            rem_pages = list(range(2, needed + 1))
+            if len(rem_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(rem_pages)) as pool:
+                    rest = list(pool.map(lambda p: github_json(f"{path}&page={p}"), rem_pages))
+            else:
+                rest = [github_json(f"{path}&page={rem_pages[0]}")]
+            pages.extend(rest)
+            if len(pages[-1].get("jobs") or []) >= 100 and needed == PUBLIC_MAX_JOB_PAGES:
+                raise AdmissionError("GitHub owner jobs exceeded the page limit")
+            return pages
+        for page in range(2, PUBLIC_MAX_JOB_PAGES + 1):
             payload = github_json(f"{path}&page={page}")
             pages.append(payload)
             if not isinstance(payload, dict) or len(payload.get("jobs") or []) < 100:
@@ -113,6 +155,17 @@ def public_owner_response(path, *, token=None):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(f"{PUBLIC_API}/{path}", headers=headers)
     try:
+        if urllib.request.build_opener is _STDLIB_BUILD_OPENER:
+            pool = _public_pool()
+            if pool is not None:
+                status, body, resp_headers = pool.request(request, 5, follow_redirects=False)
+                if status in (401, 403) and token:
+                    return public_owner_response(path, token="")
+                if status < 200 or status >= 300:
+                    raise AdmissionError(f"Public GitHub owner status returned HTTP {status}")
+                if len(body) > PUBLIC_MAX_RESPONSE_BYTES:
+                    raise AdmissionError("Public GitHub owner response exceeds its size limit")
+                return json.loads(body), (resp_headers.get("Link", "") if resp_headers is not None else "")
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=5) as response:
             body = response.read(PUBLIC_MAX_RESPONSE_BYTES + 1)
             if len(body) > PUBLIC_MAX_RESPONSE_BYTES:

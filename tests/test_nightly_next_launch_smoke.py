@@ -651,6 +651,36 @@ class InFlightTests(unittest.TestCase):
         done = {7: [{"name": "smoke 200", "status": "completed", "conclusion": "success"}]}
         self.assertEqual(smoke.in_flight(runs, lambda run: done[run], 200, own_run=8), 7)
 
+    def test_in_flight_short_circuits_newest_and_parallelizes_remaining_active_runs(self) -> None:
+        import threading
+
+        # 1. When the newest active run holds the build, older runs are not queried.
+        seen_fast: list[int] = []
+        runs = [
+            {"id": 10, "status": "queued", "event": "schedule"},
+            {"id": 9, "status": "queued", "event": "schedule"},
+            {"id": 8, "status": "in_progress", "event": "schedule"},
+        ]
+
+        def fast_jobs(rid: int) -> list[dict]:
+            seen_fast.append(rid)
+            return [{"name": "smoke 200", "status": "queued", "conclusion": None}]
+
+        self.assertEqual(smoke.in_flight(runs, fast_jobs, 200, own_run=11), 10)
+        self.assertEqual(seen_fast, [10])
+
+        # 2. When the newest active run is for another build, remaining active runs are checked concurrently.
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def parallel_jobs(rid: int) -> list[dict]:
+            if rid in (9, 8):
+                barrier.wait()
+            if rid == 8:
+                return [{"name": "smoke 200", "status": "in_progress", "conclusion": None}]
+            return [{"name": "smoke 999", "status": "queued", "conclusion": None}]
+
+        self.assertEqual(smoke.in_flight(runs, parallel_jobs, 200, own_run=11), 8)
+
     def test_a_scheduled_tick_starts_no_second_smoke(self) -> None:
         jobs = _load_yaml(WORKFLOW)["jobs"]
         steps = {step.get("id"): step for step in jobs["pick"]["steps"]}

@@ -463,5 +463,69 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 
+class PreflightPerformanceTests(unittest.TestCase):
+    def test_vm_routes_decodes_census_once_across_all_ring_labels(self) -> None:
+        from unittest import mock
+
+        pool = {"ring": ["cmux-macos-vm-1", "cmux-macos-vm-2", "cmux-macos-vm-3", "cmux-macos-vm-4"],
+                "affinity": {"15": "cmux-macos-vm-1", "26": "cmux-macos-vm-2"}}
+        images = {"images": [{"major": "15"}, {"major": "26"}]}
+        rows = ROWS[:4] + [runner(f"{label}-1", "online", label) for label in pool["ring"]]
+        raw = census(rows)
+        with mock.patch.object(preflight, "decode", wraps=preflight.decode) as decode_mock:
+            state, routes, _ = preflight.vm_routes(env(CI_RUNNER_STATE=raw), NOW, pool, images)
+        self.assertEqual(state, "online")
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(decode_mock.call_count, 1)
+
+    def test_notify_reads_label_and_open_issues_concurrently(self) -> None:
+        import threading
+
+        barrier = threading.Barrier(2, timeout=5.0)
+        posted: list[str] = []
+
+        def fake_call(method, path, token, body=None):
+            if method == "GET":
+                barrier.wait()
+                if path.startswith("labels/"):
+                    return 404, {}
+                return 200, []
+            posted.append(path)
+            return 201, {"number": 88}
+
+        lines = preflight.judge(env(CI_NIGHTLY_MINI="lead-mac-2-light"), NOW)[1]
+        notice_env = {"GITHUB_REF_NAME": "nightly-next", "GITHUB_TOKEN": "t",
+                      "GITHUB_RUN_ID": "42", "GITHUB_SHA": "c" * 40}
+        res = preflight.notify(lines, notice_env, call=fake_call)
+        self.assertEqual(res, "opened #88 (nightly-next-failure)")
+        self.assertEqual(posted, ["labels", "issues"])
+
+    def test_live_runners_fetches_remaining_pages_concurrently_and_github_uses_pool(self) -> None:
+        import threading
+        from unittest import mock
+
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_call(method, path, token, body=None):
+            page = int(path.rsplit("page=", 1)[1])
+            if page > 1:
+                barrier.wait()
+            count = 100 if page < 3 else 7
+            start = (page - 1) * 100
+            return 200, {
+                "total_count": 207,
+                "runners": [{"name": f"r-{start + i}", "status": "online", "labels": []} for i in range(count)],
+            }
+
+        found = preflight.live_runners({"GITHUB_TOKEN": "t"}, call=fake_call)
+        self.assertEqual([r["name"] for r in found], [f"r-{i}" for i in range(207)])
+
+        pool = preflight._http_pool()
+        with mock.patch.object(pool, "request", return_value=(200, b'{"ok":true}', {})) as req_mock:
+            status, parsed = preflight.github("GET", "labels/x", "t")
+        self.assertEqual((status, parsed), (200, {"ok": True}))
+        req_mock.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

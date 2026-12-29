@@ -31,13 +31,33 @@ runner-var-points-at-dead-host.md) pages the same drift between runs.
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import datetime as dt
 import gzip
 import io
 import json
+import math
 import os
 import re
 import sys
+import threading
+
+_HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                ci_dir = os.path.dirname(os.path.abspath(__file__))
+                if ci_dir not in sys.path:
+                    sys.path.insert(0, ci_dir)
+                import deadline_http  # noqa: PLC0415
+
+                _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 SCHEMA = "runner-state/v1"
 REPOSITORY = "manaflow-ai/cmux"
@@ -202,8 +222,8 @@ def github(method: str, path: str, token: str, body: dict | None = None, *, http
     """One GitHub REST call by one deadline (deadline_http): (status, parsed JSON or None)."""
     import urllib.request
     if http is None:
-        import deadline_http
-        http = deadline_http.request
+        pool = _http_pool()
+        http = lambda req, timeout: pool.request(req, timeout)
     req = urllib.request.Request(f"https://api.github.com/repos/{REPOSITORY}/{path}", method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -230,10 +250,13 @@ def notify(lines: list[str], env: dict, *, call=github) -> str:
             "label it would wait on has no online runner, so it failed in minutes instead of queueing for hours.\n\n"
             + "".join(f"- {line}\n" for line in errors)
             + f"\nThe next successful publication closes this incident. Run: {run_url}")
-    status, _ = call("GET", f"labels/{label}", token)
-    if status == 404:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        label_fut = pool.submit(call, "GET", f"labels/{label}", token)
+        issues_fut = pool.submit(call, "GET", f"issues?labels={label}&state=open&per_page=1", token)
+        label_status, _ = label_fut.result()
+        status, found = issues_fut.result()
+    if label_status == 404:
         call("POST", "labels", token, {"name": label, "color": "b60205", "description": f"{app} publish failing"})
-    status, found = call("GET", f"issues?labels={label}&state=open&per_page=1", token)
     if status != 200 or not isinstance(found, list):
         raise RuntimeError(f"listing the {label} issues answered {status}")
     if found:
@@ -263,21 +286,46 @@ def live_runners(env: dict, *, call=github) -> list[dict] | None:
     token = env.get("GITHUB_TOKEN") or ""
     if not token:
         return None
-    rows: list[dict] = []
-    for page in range(1, 6):
+
+    def _read_page(page: int) -> tuple[list[dict] | None, int | None]:
         try:
             status, body = call("GET", f"actions/runners?per_page=100&page={page}", token)
         except Exception:  # noqa: BLE001 - a read that failed is a read that did not happen
-            return None
+            return None, None
         batch = (body or {}).get("runners") if status == 200 and isinstance(body, dict) else None
         if not isinstance(batch, list):
-            return None
+            return None, None
+        parsed = []
         for r in batch:
             if isinstance(r, dict) and isinstance(r.get("name"), str):
                 labels = [l.get("name") if isinstance(l, dict) else l for l in r.get("labels") or []]
-                rows.append({"name": r["name"], "status": r.get("status"),
-                             "labels": [l for l in labels if isinstance(l, str)]})
-        if len(batch) < 100:
+                parsed.append({"name": r["name"], "status": r.get("status"),
+                               "labels": [l for l in labels if isinstance(l, str)]})
+        total = body.get("total_count") if isinstance(body, dict) else None
+        return parsed, (total if isinstance(total, int) else None)
+
+    first, total_count = _read_page(1)
+    if first is None:
+        return None
+    rows = list(first)
+    if len(first) < 100:
+        return rows
+    if total_count is not None and total_count > 100:
+        last_page = min(5, math.ceil(total_count / 100))
+        pages = list(range(2, last_page + 1))
+        if pages:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+                for parsed, _ in pool.map(_read_page, pages):
+                    if parsed is None:
+                        return None
+                    rows.extend(parsed)
+        return rows
+    for page in range(2, 6):
+        parsed, _ = _read_page(page)
+        if parsed is None:
+            return None
+        rows.extend(parsed)
+        if len(parsed) < 100:
             return rows
     return rows
 
@@ -298,11 +346,19 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict, *, live=Non
     ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
     affinity = pool.get("affinity") or {}
     doc, _ = read_census(env)
+    census_fresh = False
+    if doc is not None:
+        age = (now - parse_ts(doc["generated_at"])).total_seconds()
+        census_fresh = -120 <= age <= MAX_AGE_S
     census = runners(doc) if doc is not None else []
     seen = {name for r in census for name in r["labels"] if VM_LABEL.match(name)}
     ring += sorted((name for name in seen if name.lower() not in {l.lower() for l in ring}),
                    key=lambda name: int(VM_LABEL.match(name).group(1)))
-    states = {label: label_state(env, now, label) for label in ring}
+    if census_fresh:
+        online_labels = {name.lower() for r in census if r["status"] == "online" for name in r["labels"]}
+        states = {label: ("online" if label.lower() in online_labels else "offline") for label in ring}
+    else:
+        states = {label: "unknown" for label in ring}
     known = any(state != "unknown" for state in states.values())
     lines = []
     if not known:

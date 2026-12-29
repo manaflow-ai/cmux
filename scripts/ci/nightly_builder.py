@@ -11,6 +11,7 @@ Design: plans/cmux-next/nightly-builder-DESIGN.md.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import json
 import math
@@ -19,24 +20,28 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _http_pool():
     global _HTTP_POOL
     if _HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _HTTP_POOL
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
@@ -222,21 +227,26 @@ def tick() -> dict:
     prev = json.loads(status_path.read_text()) if status_path.exists() else {}
     now = dt.datetime.now(dt.timezone.utc)
     state = {"time": now.isoformat(), "host": os.uname().nodename, "runner_dir": str(RUNNER_DIR)}
-    try:
-        state["heads"] = _heads()
-    except Exception as error:  # network blips must not stop the loop
-        state["heads"] = prev.get("heads", {})
-        state["heads_error"] = str(error)
-    state["nightly_next_moved_at"] = track_moves(prev, state["heads"], now)
     runs_at = prev.get("runs_at")
-    if not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S:
+    need_runs = not runs_at or (now - _parse(runs_at)).total_seconds() >= RUNS_EVERY_S
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if need_runs else 2) as pool:
+        heads_fut = pool.submit(_heads)
+        alive_fut = pool.submit(_runner_alive)
+        runs_fut = pool.submit(_runs) if need_runs else None
         try:
-            state["runs"], state["runs_at"] = _runs(), now.isoformat()
-        except Exception as error:
-            state["runs"], state["runs_at"], state["runs_error"] = prev.get("runs", []), runs_at, str(error)
-    else:
-        state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
-    state["runner_alive"] = _runner_alive()
+            state["heads"] = heads_fut.result()
+        except Exception as error:  # network blips must not stop the loop
+            state["heads"] = prev.get("heads", {})
+            state["heads_error"] = str(error)
+        state["nightly_next_moved_at"] = track_moves(prev, state["heads"], now)
+        if runs_fut is not None:
+            try:
+                state["runs"], state["runs_at"] = runs_fut.result(), now.isoformat()
+            except Exception as error:
+                state["runs"], state["runs_at"], state["runs_error"] = prev.get("runs", []), runs_at, str(error)
+        else:
+            state["runs"], state["runs_at"] = prev.get("runs", []), runs_at
+        state["runner_alive"] = alive_fut.result()
     state["free_bytes"] = _free_bytes(HOME)
     state["last_jobs"] = _last_jobs()
     state["pruned"] = len(prune(RUNNER_DIR, time.time()))

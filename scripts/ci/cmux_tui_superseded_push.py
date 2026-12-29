@@ -84,31 +84,36 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import datetime
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 _STDLIB_URLOPEN = urllib.request.urlopen
 _HTTP_POOL = None
+_HTTP_POOL_LOCK = threading.Lock()
 
 
 def _http_pool():
     global _HTTP_POOL
     if _HTTP_POOL is None:
-        try:
-            ci_dir = os.path.dirname(os.path.abspath(__file__))
-            if ci_dir not in sys.path:
-                sys.path.insert(0, ci_dir)
-            import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-        except ImportError:
-            return None
+        with _HTTP_POOL_LOCK:
+            if _HTTP_POOL is None:
+                try:
+                    ci_dir = os.path.dirname(os.path.abspath(__file__))
+                    if ci_dir not in sys.path:
+                        sys.path.insert(0, ci_dir)
+                    import deadline_http  # noqa: PLC0415
+                    _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+                except ImportError:
+                    return None
     return _HTTP_POOL
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
@@ -306,13 +311,20 @@ def integration_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
         return None
     branch = ref.removeprefix("refs/heads/")
     owner = os.environ["GITHUB_REPOSITORY"].partition("/")[0]
-    for query in (f"base={urllib.parse.quote(branch)}", f"head={urllib.parse.quote(f'{owner}:{branch}')}"):
-        status, data = api(f"pulls?state=open&{query}&per_page=1")
-        if status != 200 or not isinstance(data, list):
-            raise ApiError(f"GET pulls?{query}: HTTP {status}")
-        if data:
-            return None
-    status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    base_q = f"base={urllib.parse.quote(branch)}"
+    head_q = f"head={urllib.parse.quote(f'{owner}:{branch}')}"
+    dispatch_path = f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        base_fut = pool.submit(api, f"pulls?state=open&{base_q}&per_page=1")
+        head_fut = pool.submit(api, f"pulls?state=open&{head_q}&per_page=1")
+        dispatch_fut = pool.submit(api, dispatch_path)
+        for query, fut in ((base_q, base_fut), (head_q, head_fut)):
+            status, data = fut.result()
+            if status != 200 or not isinstance(data, list):
+                raise ApiError(f"GET pulls?{query}: HTTP {status}")
+            if data:
+                return None
+        status, data = dispatch_fut.result()
     if status != 200 or not isinstance(data, dict):
         raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
     if data.get("total_count") or data.get("workflow_runs"):

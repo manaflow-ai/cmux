@@ -198,6 +198,54 @@ class Lookup(unittest.TestCase):
                                   trusted_event="push", trusted_workflow=".github/workflows/cmux-next.yml", runs=[run])
         self.assertEqual((code, outputs["hit"]), (0, "true"))
 
+    def test_pick_short_circuits_newest_and_parallelizes_fallback_runs(self):
+        import job_reuse as jr
+
+        def mk_run(rid: int, event: str) -> dict:
+            return {"id": rid, "event": event, "status": "completed", "conclusion": "success",
+                    "head_branch": "feat-cmux-next", "repository": {"id": REPO_ID},
+                    "head_repository": {"id": REPO_ID}, "path": ".github/workflows/cmux-next.yml"}
+
+        # 1. When the newest artifact is trusted, older runs are never read.
+        seen_fast: list[int] = []
+        items_fast = [
+            artifact(101, branch="feat-cmux-next", event="", created="2026-10-21T09:00:00Z"),
+            artifact(102, branch="feat-cmux-next", event="", created="2026-10-21T12:00:00Z"),
+        ]
+        got_fast = jr.pick(
+            items_fast, KEY, str(REPO_ID), trusted_branch="feat-cmux-next", trusted_event="push",
+            run_reader=lambda rid: (seen_fast.append(rid), mk_run(rid, "push"))[1],
+            trusted_workflow=".github/workflows/cmux-next.yml",
+        )
+        self.assertEqual(got_fast["workflow_run"]["id"], 102)
+        self.assertEqual(seen_fast, [102])
+
+        # 2. When the newest artifact is untrusted, remaining distinct runs are read concurrently and memoized.
+        barrier = threading.Barrier(2, timeout=5.0)
+        seen_lock = threading.Lock()
+        seen_fallback: list[int] = []
+
+        def reader(rid: int) -> dict:
+            with seen_lock:
+                seen_fallback.append(rid)
+            if rid in (202, 203):
+                barrier.wait()
+            return mk_run(rid, "push" if rid == 203 else "pull_request")
+
+        items_fallback = [
+            artifact(201, branch="feat-cmux-next", event="", created="2026-10-21T14:00:00Z"),
+            artifact(202, branch="feat-cmux-next", event="", created="2026-10-21T13:00:00Z"),
+            artifact(202, branch="feat-cmux-next", event="", created="2026-10-21T12:30:00Z"),
+            artifact(203, branch="feat-cmux-next", event="", created="2026-10-21T11:00:00Z"),
+        ]
+        got_fb = jr.pick(
+            items_fallback, KEY, str(REPO_ID), trusted_branch="feat-cmux-next", trusted_event="push",
+            run_reader=reader, trusted_workflow=".github/workflows/cmux-next.yml",
+        )
+        self.assertEqual(got_fb["workflow_run"]["id"], 203)
+        self.assertEqual(seen_fallback.count(202), 1)
+        self.assertEqual(sorted(seen_fallback), [201, 202, 203])
+
 
 
 def _available_cpus():

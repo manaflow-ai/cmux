@@ -577,10 +577,38 @@ def check_wiring():
     _check("superseded" not in str(hand.get("if", "")), "a superseded owner still hands its key to a deferred run")
 
 
+def check_integration_parallel():
+    from unittest import mock
+    sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
+    import cmux_tui_superseded_push as mod
+
+    barrier = threading.Barrier(3, timeout=5.0)
+    calls = []
+    lock = threading.Lock()
+
+    def fake_api(path):
+        with lock:
+            calls.append(path)
+        barrier.wait()
+        if path.startswith("pulls?"):
+            return 200, []
+        return 200, {"total_count": 0, "workflow_runs": []}
+
+    env = {"GITHUB_REPOSITORY": REPO, "CMUX_TUI_INTEGRATION_ON_REQUEST": "1", "CMUX_TUI_REF_REMOTE": ""}
+    with mock.patch.dict(os.environ, env, clear=False), \
+            mock.patch.object(mod, "asks_for_daemon_tests", return_value=False), \
+            mock.patch.object(mod, "has_pull_request_head", return_value=False), \
+            mock.patch.object(mod, "api", side_effect=fake_api):
+        got = mod.integration_verdict("refs/heads/feat-cmux-next-topic", "a" * 40)
+    _check(got is not None and got[0] is True, f"integration_verdict runs 3 lookups concurrently ({got!r})")
+    _check(len(calls) == 3, f"integration_verdict issued all 3 lookups ({calls})")
+
+
 def main():
     check_verdicts()
     check_preflight_consumers()
     check_wiring()
+    check_integration_parallel()
     if FAILURES:
         print(f"{len(FAILURES)} failure(s)")
         sys.exit(1)
