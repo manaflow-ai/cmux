@@ -300,9 +300,12 @@ impl Head {
             &self.notice_prompt_id,
         ];
         let named = self.named.iter().flatten();
-        std::mem::size_of::<Self>()
-            + ids.iter().map(|s| s.as_ref().map_or(0, |s| s.len())).sum::<usize>()
-            + named.map(|id| id.len() + std::mem::size_of::<Box<str>>()).sum::<usize>()
+        let ids_bytes =
+            ids.iter().fold(0usize, |acc, s| acc.saturating_add(s.as_ref().map_or(0, |s| s.len())));
+        let named_bytes = named.fold(0usize, |acc, id| {
+            acc.saturating_add(id.len().saturating_add(std::mem::size_of::<Box<str>>()))
+        });
+        std::mem::size_of::<Self>().saturating_add(ids_bytes).saturating_add(named_bytes)
     }
 }
 
@@ -748,7 +751,9 @@ pub(super) fn dir_stamp(
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let ns = |s: i64, n: i64| i128::from(s) * 1_000_000_000 + i128::from(n);
+        let ns = |s: i64, n: i64| {
+            i128::from(s).saturating_mul(1_000_000_000).saturating_add(i128::from(n))
+        };
         let Ok(before) = now
             .checked_sub(settled_for())
             .unwrap_or(std::time::UNIX_EPOCH)

@@ -101,7 +101,7 @@ impl Store for ForkView {
         }
         let from = from.max(r.through_seq.saturating_add(1));
         let chunk = self.inner.read_log(id, from, filter, stamp, marks, out)?;
-        Ok(LogChunk { read: chunk.read + read, ..chunk })
+        Ok(LogChunk { read: chunk.read.saturating_add(read), ..chunk })
     }
     /// A fork by reference reads its own count plus its chat's: a change to either log's lines
     /// changes what the fork shows.
@@ -138,7 +138,11 @@ impl Store for ForkView {
             })?;
         }
         if out.len() < limit {
-            out.extend(self.inner.events(id, after.max(r.through_seq), limit - out.len())?);
+            out.extend(self.inner.events(
+                id,
+                after.max(r.through_seq),
+                limit.saturating_sub(out.len()),
+            )?);
         }
         Ok(out)
     }
@@ -284,14 +288,14 @@ impl Store for ForkView {
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         let _held = self.shared();
         let Some(r) = self.reference(id)? else { return self.inner.tail_after(id, after) };
-        let (mut count, mut last) = (0, after);
+        let (mut count, mut last) = (0u64, after);
         self.prefix(&r, after, &mut |rec| {
-            count += 1;
+            count = count.saturating_add(1);
             last = last.max(rec.seq);
             true
         })?;
         let (own, own_last) = self.inner.tail_after(id, after.max(r.through_seq))?;
-        Ok((count + own, if own > 0 { own_last } else { last }))
+        Ok((count.saturating_add(own), if own > 0 { own_last } else { last }))
     }
     fn tail_after_cancelled(
         &self,
@@ -303,13 +307,13 @@ impl Store for ForkView {
         let Some(r) = self.reference(id)? else {
             return self.inner.tail_after_cancelled(id, after, cancelled);
         };
-        let (mut count, mut last, mut stopped) = (0, after, false);
+        let (mut count, mut last, mut stopped) = (0u64, after, false);
         self.prefix(&r, after, &mut |rec| {
             if cancelled() {
                 stopped = true;
                 return false;
             }
-            count += 1;
+            count = count.saturating_add(1);
             last = last.max(rec.seq);
             true
         })?;
@@ -317,7 +321,9 @@ impl Store for ForkView {
             return Ok(None);
         }
         let own = self.inner.tail_after_cancelled(id, after.max(r.through_seq), cancelled)?;
-        Ok(own.map(|(own, own_last)| (count + own, if own > 0 { own_last } else { last })))
+        Ok(own.map(|(own, own_last)| {
+            (count.saturating_add(own), if own > 0 { own_last } else { last })
+        }))
     }
     /// A fork's own log alone takes its store's read; one that shows its chat's history reads
     /// the joined view back (`scan_back`).

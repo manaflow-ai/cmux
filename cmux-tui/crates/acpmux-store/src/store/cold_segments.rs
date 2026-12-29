@@ -227,6 +227,7 @@ mod index_cache;
 pub use index_cache::read_index_cached;
 
 mod segment_file;
+pub(crate) use segment_file::read_file_at;
 use segment_file::{ChunkDecoder, ChunkEncoder};
 pub use segment_file::{SegmentFile, open_segment};
 
@@ -239,7 +240,7 @@ fn archive_holds(zst: &Path, index: &Index) -> Result<()> {
     for (i, chunk) in index.chunks.iter().enumerate() {
         anyhow::ensure!(chunk[0] == raw, "chunk {i} starts at {} where {raw} was due", chunk[0]);
         decoder.decode_into(&mut file, chunk, &mut bytes).with_context(|| format!("chunk {i}"))?;
-        raw += bytes.len() as u64;
+        raw = raw.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         hash.update(&bytes);
     }
     anyhow::ensure!(raw == index.raw_len, "{raw} bytes where the index says {}", index.raw_len);
@@ -272,7 +273,7 @@ fn file_hash(path: &Path) -> Result<(String, u64)> {
             return Ok((hex(&hash.finalize()), len));
         }
         hash.update(buf.get(..n).unwrap_or_default());
-        len += n as u64;
+        len = len.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
     }
 }
 
@@ -671,9 +672,9 @@ impl LocalStore {
             if let Some(held) = held {
                 self.carry_copy_cold(id, index, &held, (len, file), &cold_stamp);
             }
-            moved.segments += 1;
-            moved.raw += raw_len;
-            moved.comp += comp_len;
+            moved.segments = moved.segments.saturating_add(1);
+            moved.raw = moved.raw.saturating_add(raw_len);
+            moved.comp = moved.comp.saturating_add(comp_len);
             tracing::info!(
                 session = %id,
                 index,
@@ -924,9 +925,9 @@ impl LocalStore {
                 crate::home_fs::remove_file(zst_path(&session, index))?;
                 sync_directory(&cold_dir)?;
             }
-            warmed.segments += 1;
-            warmed.raw += doc.raw_len;
-            warmed.comp += doc.comp_len;
+            warmed.segments = warmed.segments.saturating_add(1);
+            warmed.raw = warmed.raw.saturating_add(doc.raw_len);
+            warmed.comp = warmed.comp.saturating_add(doc.comp_len);
             tracing::info!(session = %id, index, raw = doc.raw_len, "a cold log segment is plain again");
         }
         // An empty `cold-segments/` goes; one that still holds an archive (left cold, or set

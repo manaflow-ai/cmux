@@ -19,7 +19,8 @@ pub fn write_atomic_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::disk_writer::settle(path);
     let digest = Digest::of(bytes);
     // One writer of a path at a time, so the file it stats after its rename is its own.
-    let _writing = WRITING[stripe(path)].lock().unwrap_or_else(PoisonError::into_inner);
+    let _writing =
+        WRITING.get(stripe(path)).map(|m| m.lock().unwrap_or_else(PoisonError::into_inner));
     if holds(path, &digest) {
         return Ok(());
     }
@@ -171,7 +172,8 @@ static WRITING: [Mutex<()>; 16] = [const { Mutex::new(()) }; 16];
 
 fn stripe(path: &Path) -> usize {
     use std::hash::{BuildHasher, BuildHasherDefault};
-    BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(path) as usize % WRITING.len()
+    usize::try_from(BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(path) & 0xF)
+        .unwrap_or(0)
 }
 
 fn remember(path: &Path, identity: Identity, digest: Digest) {

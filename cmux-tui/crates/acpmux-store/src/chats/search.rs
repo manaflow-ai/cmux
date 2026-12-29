@@ -105,7 +105,10 @@ impl Needle {
         let mut at = Vec::new();
         for word in &self.words {
             for (start, matched) in folded.text.match_indices(word.as_str()) {
-                let bytes = folded.origin.get(start..start + matched.len()).unwrap_or_default();
+                let bytes = folded
+                    .origin
+                    .get(start..start.saturating_add(matched.len()))
+                    .unwrap_or_default();
                 at.extend_from_slice(bytes);
             }
         }

@@ -23,13 +23,13 @@ fn default_parts(id: &str) -> (usize, Cow<'_, str>) {
         && let Some(last) = id.get(24..).filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
         && let Some(food) = id.get(21..23).and_then(|s| usize::from_str_radix(s, 16).ok())
     {
-        return (food % FOODS.len(), Cow::Borrowed(last));
+        return (food.checked_rem(FOODS.len()).unwrap_or(0), Cow::Borrowed(last));
     }
     let digest = Sha256::digest(id);
     let tail =
         digest.iter().skip(1).take(6).fold(0_u64, |number, byte| (number << 8) | u64::from(*byte));
     let food = digest.first().copied().unwrap_or_default();
-    (usize::from(food) % FOODS.len(), Cow::Owned(format!("{tail:012x}")))
+    (usize::from(food).checked_rem(FOODS.len()).unwrap_or(0), Cow::Owned(format!("{tail:012x}")))
 }
 
 pub fn default_handle(id: &str) -> String {

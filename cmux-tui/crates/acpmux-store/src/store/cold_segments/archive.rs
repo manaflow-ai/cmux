@@ -45,8 +45,8 @@ pub(super) fn write_archive(
                     comp.len() as u64,
                     first.unwrap_or(0),
                 ]);
-                raw_off += chunk.len() as u64;
-                comp_off += comp.len() as u64;
+                raw_off = raw_off.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                comp_off = comp_off.saturating_add(u64::try_from(comp.len()).unwrap_or(u64::MAX));
                 chunk.clear();
                 *first = None;
                 Ok(())
@@ -66,7 +66,7 @@ pub(super) fn write_archive(
             );
             // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
             // line is a chunk on its own and every chunk's first seq is a line's.
-            if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+            if !chunk.is_empty() && chunk.len().saturating_add(line.len()) > CHUNK_RAW {
                 flush(&mut chunk, &mut first, &mut out)?;
             }
             if first.is_none() {
@@ -78,8 +78,8 @@ pub(super) fn write_archive(
             // a coordinator chat; 28 of its 1,151 segments cold). A chunk that
             // starts inside a line names no first seq (0), so `offset_of_seq` scans its segment.
             let mut rest = line.as_slice();
-            while chunk.len() + rest.len() > CHUNK_PIECE {
-                let (head, tail) = rest.split_at(CHUNK_PIECE - chunk.len());
+            while chunk.len().saturating_add(rest.len()) > CHUNK_PIECE {
+                let (head, tail) = rest.split_at(CHUNK_PIECE.saturating_sub(chunk.len()));
                 chunk.extend_from_slice(head);
                 rest = tail;
                 flush(&mut chunk, &mut first, &mut out)?;
@@ -173,7 +173,7 @@ pub(super) fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathB
                 format!("cold segment {} is damaged at chunk {i}", zst.display())
             })?;
             hash.update(&bytes);
-            raw += bytes.len() as u64;
+            raw = raw.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
             out.write_all(&bytes)?;
         }
         out.flush()?;

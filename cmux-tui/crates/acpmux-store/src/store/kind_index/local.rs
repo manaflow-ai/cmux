@@ -86,13 +86,13 @@ impl LocalStore {
                 // is first cut at `before`, as `scan_back` cuts the segment; a short one is read
                 // whole, which costs less than the seek's probes.
                 Some((copied, from)) => {
-                    let len = std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0))?;
+                    let len = file.len()?;
                     let end = if before != u64::MAX && len.saturating_sub(from) > TAIL_SEEK_BYTES {
-                        offset_of_seq(&mut file, before)?.max(from)
+                        super::log_line::offset_of_seq_at(&mut file, before)?.max(from)
                     } else {
                         u64::MAX
                     };
-                    for_each_line_rev_between(&mut file, from, end, &mut line)?;
+                    super::log_line::for_each_line_rev_between_at(&mut file, from, end, &mut line)?;
                     if !done.get() {
                         match copied {
                             ReadBack::Lines(lines) => {
@@ -120,7 +120,7 @@ impl LocalStore {
                     // Read from its end: every line is seen, unless the page ends first.
                     let whole = stamp.filter(|stamp| end >= stamp.len);
                     *noting.borrow_mut() = whole.map(|_| super::segment_kinds::Noting::default());
-                    for_each_line_rev_from(&mut file, end, &mut line)?;
+                    super::log_line::for_each_line_rev_from_at(&mut file, end, &mut line)?;
                     let seen = noting.borrow_mut().take();
                     if let (Some(stamp), Some(seen), false) = (whole, seen, done.get()) {
                         self.segment_kinds.put(id, index, stamp, seen);
@@ -532,7 +532,7 @@ impl LocalStore {
         let end = head.iter().position(|b| *b == b'\n')?;
         let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
         let file_of = (header.dev, header.ino, header.born_ns);
-        let start = end as u64 + 1;
+        let start = u64::try_from(end).unwrap_or(u64::MAX).saturating_add(1);
         let compressed = header.schema == sealed::SCHEMA_ZST;
         let now = Check {
             file: file_id(&file, &meta),
@@ -616,7 +616,9 @@ impl LocalStore {
         } else {
             // Bytes past the lines the header covers are an addition a crash cut before its
             // header.
-            let want = header.lines_len.min(now.len.saturating_sub(end as u64 + 1));
+            let want = header.lines_len.min(
+                now.len.saturating_sub(u64::try_from(end).unwrap_or(u64::MAX).saturating_add(1)),
+            );
             let mut lines = Vec::with_capacity(usize::try_from(want).ok()?);
             lines.extend_from_slice(head.get(end.saturating_add(1)..).unwrap_or_default());
             lines.truncate(usize::try_from(want).ok()?);

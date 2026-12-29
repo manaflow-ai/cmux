@@ -125,7 +125,7 @@ pub fn head_preview(s: &str, max_bytes: usize) -> &str {
     }
     let mut end = max_bytes;
     while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
+        end = end.saturating_sub(1);
     }
     s.get(..end).unwrap_or_default()
 }
@@ -137,7 +137,7 @@ pub fn tail_preview(s: &str, max_bytes: usize) -> &str {
     }
     let mut start = s.len().saturating_sub(max_bytes);
     while start < s.len() && !s.is_char_boundary(start) {
-        start += 1;
+        start = start.saturating_add(1);
     }
     s.get(start..).unwrap_or_default()
 }
@@ -550,16 +550,16 @@ pub(super) fn hydrate_value(
         }
         match value {
             Value::Array(items) => {
-                let mut count = 0;
+                let mut count = 0usize;
                 for item in items {
-                    count += walk(session_dir, item, cache)?;
+                    count = count.saturating_add(walk(session_dir, item, cache)?);
                 }
                 Ok(count)
             }
             Value::Object(map) => {
-                let mut count = 0;
+                let mut count = 0usize;
                 for v in map.values_mut() {
-                    count += walk(session_dir, v, cache)?;
+                    count = count.saturating_add(walk(session_dir, v, cache)?);
                 }
                 Ok(count)
             }

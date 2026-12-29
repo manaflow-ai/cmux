@@ -156,3 +156,23 @@ fn for_each_line_rev_between_handles_multi_block_lines_and_boundaries() {
     .unwrap();
     assert_eq!(early, vec![6, 5]);
 }
+
+#[test]
+fn record_kind_and_dir_fast_path_match_canonical_and_fallback_shapes() {
+    let canon =
+        br#"{"seq":42,"at":1770000000000,"dir":"mux","kind":"user_message","msg":{"text":"hi"}}"#;
+    assert_eq!(record_dir(canon), Some(&b"mux"[..]));
+    assert_eq!(record_kind(canon), Some(&b"user_message"[..]));
+
+    // Non-canonical field order falls back to needle search before `"msg":`.
+    let reordered =
+        br#"{"kind":"tool_call","dir":"in","seq":7,"at":1,"msg":{"kind":"inner","dir":"out"}}"#;
+    assert_eq!(record_dir(reordered), Some(&b"in"[..]));
+    assert_eq!(record_kind(reordered), Some(&b"tool_call"[..]));
+
+    // Long `dir` pushing `"kind":"` past byte 160 must match original 160-byte head bound.
+    let long_dir = "d".repeat(165);
+    let past_head = format!(r#"{{"seq":1,"at":2,"dir":"{long_dir}","kind":"late","msg":{{}}}}"#);
+    assert_eq!(record_dir(past_head.as_bytes()), Some(long_dir.as_bytes()));
+    assert_eq!(record_kind(past_head.as_bytes()), None);
+}

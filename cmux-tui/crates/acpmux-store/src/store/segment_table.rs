@@ -172,7 +172,9 @@ impl SegmentTable {
             !out.iter().any(|(_, path)| path.file_name().is_some_and(|f| f == plain.as_str()))
         });
         let bytes = out.iter().fold(id.len(), |bytes, (_, path)| {
-            bytes.saturating_add(std::mem::size_of::<(u32, PathBuf)>() + path.as_os_str().len())
+            bytes.saturating_add(
+                std::mem::size_of::<(u32, PathBuf)>().saturating_add(path.as_os_str().len()),
+            )
         });
         let list = SegmentList(out.into());
         let after = kind_heads::dir_stamp(dir, std::time::SystemTime::now()).ok().flatten();
@@ -188,7 +190,7 @@ impl SegmentTable {
                 table.entries.clear();
                 table.bytes = 0;
             }
-            table.bytes += bytes;
+            table.bytes = table.bytes.saturating_add(bytes);
             table.entries.insert(
                 id.to_owned(),
                 Entry { stamp, list: list.clone(), cut_pending, sealed, bytes },

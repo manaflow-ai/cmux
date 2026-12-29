@@ -41,7 +41,9 @@ fn stamp(path: &Path) -> Option<FileStamp> {
     meta.is_file().then(|| FileStamp {
         ino: meta.ino() ^ meta.dev().rotate_left(32),
         len: meta.len(),
-        changed: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+        changed: i128::from(meta.ctime())
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i128::from(meta.ctime_nsec())),
     })
 }
 
@@ -97,15 +99,15 @@ impl SegmentStarts {
         // The first index in 1..len whose segment does not start at or before `bound`.
         let (mut lo, mut hi) = (1usize, segments.len());
         while lo < hi {
-            let mid = lo + (hi - lo) / 2;
+            let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
             let Some((index, path)) = segments.get(mid) else { return Ok(0) };
             if self.first_seq(id, *index, path)?.is_some_and(|first| first <= bound) {
-                lo = mid + 1;
+                lo = mid.saturating_add(1);
             } else {
                 hi = mid;
             }
         }
-        Ok(lo - 1)
+        Ok(lo.saturating_sub(1))
     }
 
     /// Exclusive end of the segments that can hold records before `before`. A reverse page
@@ -117,13 +119,13 @@ impl SegmentStarts {
         }
         let (mut lo, mut hi) = (0, segments.len());
         while lo < hi {
-            let mid = lo + (hi - lo) / 2;
+            let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
             let Some((index, path)) = segments.get(mid) else { return Ok(segments.len()) };
             let Some(first) = self.first_seq(id, *index, path)? else {
                 return Ok(segments.len());
             };
             if first < before {
-                lo = mid + 1;
+                lo = mid.saturating_add(1);
             } else {
                 hi = mid;
             }

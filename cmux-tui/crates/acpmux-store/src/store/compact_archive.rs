@@ -98,7 +98,7 @@ mod unix {
         if n < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        buf.truncate(n as usize);
+        buf.truncate(n.cast_unsigned());
         Ok(std::ffi::OsString::from_vec(buf))
     }
 
@@ -123,7 +123,7 @@ mod unix {
         let mut todo: std::collections::VecDeque<std::ffi::OsString> =
             path.components().map(|c| c.as_os_str().to_owned()).collect();
         let mut cur = slash()?;
-        let mut links = 0;
+        let mut links = 0u32;
         while let Some(part) = todo.pop_front() {
             if part == "/" {
                 cur = slash()?;
@@ -158,7 +158,7 @@ mod unix {
                     path.display(),
                     part
                 );
-                links += 1;
+                links = links.saturating_add(1);
                 ensure!(links <= 40, "{} has too many links", path.display());
                 let target = read_link_at(&cur, &c)?;
                 for (i, t) in Path::new(&target).components().enumerate() {

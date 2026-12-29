@@ -310,7 +310,7 @@ impl ForkView {
             out.extend(self.inner.events_preview(
                 id,
                 after.max(r.through_seq),
-                limit - out.len(),
+                limit.saturating_sub(out.len()),
             )?);
         }
         Ok(out)
@@ -412,7 +412,7 @@ impl ForkView {
             return self.inner_back(read, id, after, before, skip, may_match, visit);
         };
         let mut going = true;
-        if before > r.through_seq + 1 {
+        if before > r.through_seq.saturating_add(1) {
             self.inner_back(
                 read,
                 id,
@@ -435,7 +435,7 @@ impl ForkView {
         self.back(
             &r.session,
             after,
-            before.min(r.through_seq + 1),
+            before.min(r.through_seq.saturating_add(1)),
             &skip_other,
             may_match,
             &mut |rec| !is_history(&rec.kind) || visit(rec),
