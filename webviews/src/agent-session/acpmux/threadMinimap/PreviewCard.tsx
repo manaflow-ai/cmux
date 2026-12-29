@@ -490,6 +490,9 @@ export const PreviewCard = React.forwardRef<
     let pendingHidden = isPageHidden(doc);
     const observer = createSharedResizeBatchObserver((entries) => {
       if (isPageHidden(doc)) {
+        for (const entry of entries) {
+          if (entry.target !== node) seen.add(entry.target);
+        }
         originAt.current = null;
         pendingHidden = true;
         return;

@@ -311,10 +311,27 @@ test("PreviewCard defers hidden-tab ResizeObserver placement and reconciles on s
   });
   expect(card!.style.transform).toBe(transformAt80);
 
+  // A parent resize delivered while hidden still records the parent in `seen`.
+  await act(async () => {
+    ControlledResizeObserver.trigger(scroller, { blockSize: 450 });
+  });
+
   // Restoring visibility reconciles placement using the fresh card height (160 -> top 20px).
   await act(async () => {
     setDocHidden(doc, false);
   });
   expect(card!.style.transform).toContain("20px");
   expect(card!.style.transform).not.toBe(transformAt80);
+
+  // Subsequent visible resize on the same parent triggers immediate re-measurement even when card height is unchanged.
+  let scrollerReads = 0;
+  const origLayerRect = layer.getBoundingClientRect.bind(layer);
+  layer.getBoundingClientRect = () => {
+    scrollerReads += 1;
+    return origLayerRect();
+  };
+  await act(async () => {
+    ControlledResizeObserver.trigger(scroller, { blockSize: 420 });
+  });
+  expect(scrollerReads).toBeGreaterThan(0);
 });
