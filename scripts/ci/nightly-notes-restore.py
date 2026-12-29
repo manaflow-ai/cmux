@@ -12,6 +12,7 @@ first produce the original signature through the normal signing workflow.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -27,6 +28,15 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline)
+
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
+
+def _http_get(request: urllib.request.Request, timeout: float) -> bytes:
+    fn = deadline_http.request
+    if getattr(fn, "__module__", "") == deadline_http.__name__ and getattr(fn, "__name__", "") == "request":
+        return _HTTP_POOL.request(request, timeout, raise_errors=True)[1]
+    return fn(request, timeout, raise_errors=True)[1]
 
 HERE = Path(__file__).resolve().parent
 NOTES = HERE.parent / "cmux-next" / "release-notes.py"
@@ -138,7 +148,7 @@ def verify_withdrawal_status(build: str) -> None:
         url = os.environ.get("NIGHTLY_NEXT_PULLED_URL", url)
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "cmux-nightly-notes-restore/1"})
-        _, raw, _ = deadline_http.request(request, 20, raise_errors=True)
+        raw = _http_get(request, 20)
         value = json.loads(raw)
     except urllib.error.HTTPError as error:
         fail(f"withdrawal record read failed for {url}: HTTP {error.code}")
@@ -211,7 +221,33 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
         fail("artifact provenance must identify both the signed notes and publication record digests")
     repository = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
     run_path = f"repos/{repository}/actions/runs/{provenance['source_run']}/attempts/{provenance['source_attempt']}"
-    run = _gh_json(run_path)
+    tail_path = f"repos/{repository}/actions/runs/{artifact_run}/attempts/{artifact_attempt}"
+
+    def _safe_gh_json(path: str) -> tuple[dict | None, SystemExit | None]:
+        try:
+            return _gh_json(path), None
+        except SystemExit as exc:
+            return None, exc
+
+    def _unwrap(pair: tuple[dict | None, SystemExit | None]) -> dict:
+        value, err = pair
+        if err is not None:
+            raise err
+        assert value is not None
+        return value
+
+    meta_paths = (
+        run_path,
+        f"{run_path}/jobs?per_page=100",
+        f"repos/{repository}/actions/artifacts/{source_record_artifact_id}",
+        tail_path,
+        f"{tail_path}/jobs?per_page=100",
+        f"repos/{repository}/actions/artifacts/{artifact_id}",
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(meta_paths)) as pool:
+        meta_results = list(pool.map(_safe_gh_json, meta_paths))
+
+    run = _unwrap(meta_results[0])
     checks = {
         "workflow": run.get("path") == RELEASE_WORKFLOW,
         "branch": run.get("head_branch") == RELEASE_BRANCH,
@@ -226,11 +262,11 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
         fail(f"original source run failed trusted checks: {', '.join(failed)}")
     if run.get("status") != "completed":
         fail("original source run is not completed")
-    source_jobs = _gh_json(f"{run_path}/jobs?per_page=100")
+    source_jobs = _unwrap(meta_results[1])
     if not any(job.get("name") in {"nightly-next-one-publish", "nightly-next-one", "publish-nightly"}
                and job.get("conclusion") == "success" for job in source_jobs.get("jobs", [])):
         fail("original source run has no successful nightly publication job")
-    source_artifact = _gh_json(f"repos/{repository}/actions/artifacts/{source_record_artifact_id}")
+    source_artifact = _unwrap(meta_results[2])
     _check_artifact_metadata(
         source_artifact,
         artifact_id=source_record_artifact_id,
@@ -239,9 +275,26 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
         expected_run=str(provenance["source_run"]),
         expected_sha=str(provenance["source_sha"]),
     )
+
+    def _safe_download(args: tuple[str, str]) -> tuple[bytes | None, SystemExit | None]:
+        art_id, expected_sha = args
+        try:
+            return _download_artifact(repository, art_id, expected_sha), None
+        except SystemExit as exc:
+            return None, exc
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        dl_results = list(pool.map(_safe_download, (
+            (source_record_artifact_id, str(provenance["source_record_artifact_sha256"])),
+            (artifact_id, str(provenance["artifact_sha256"])),
+        )))
+
+    source_zip, source_dl_err = dl_results[0]
+    if source_dl_err is not None:
+        raise source_dl_err
+    assert source_zip is not None
     try:
-        with zipfile.ZipFile(io.BytesIO(_download_artifact(
-                repository, source_record_artifact_id, str(provenance["source_record_artifact_sha256"])))) as bundle:
+        with zipfile.ZipFile(io.BytesIO(source_zip)) as bundle:
             records = [name for name in bundle.namelist() if name.endswith(".json")]
             if len(records) != 1:
                 fail("source publication artifact must contain exactly one JSON record")
@@ -264,7 +317,7 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
     failed = [name for name, ok in record_checks.items() if not ok]
     if failed:
         fail(f"source publication record failed trusted checks: {', '.join(failed)}")
-    tail = _gh_json(f"repos/{repository}/actions/runs/{artifact_run}/attempts/{artifact_attempt}")
+    tail = _unwrap(meta_results[3])
     tail_checks = {
         "workflow": tail.get("path") == RELEASE_WORKFLOW,
         "branch": tail.get("head_branch") == RELEASE_BRANCH,
@@ -278,11 +331,11 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
     failed = [name for name, ok in tail_checks.items() if not ok]
     if failed:
         fail(f"published tail failed trusted checks: {', '.join(failed)}")
-    tail_jobs = _gh_json(f"repos/{repository}/actions/runs/{artifact_run}/attempts/{artifact_attempt}/jobs?per_page=100")
+    tail_jobs = _unwrap(meta_results[4])
     if not any(job.get("name") == "sign-release-notes" and job.get("conclusion") == "success"
                for job in tail_jobs.get("jobs", [])):
         fail("published tail has no successful sign-release-notes job")
-    artifact = _gh_json(f"repos/{repository}/actions/artifacts/{artifact_id}")
+    artifact = _unwrap(meta_results[5])
     _check_artifact_metadata(
         artifact,
         artifact_id=artifact_id,
@@ -291,8 +344,12 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
         expected_run=artifact_run,
         expected_sha=str(provenance["source_sha"]),
     )
+    art_zip, art_dl_err = dl_results[1]
+    if art_dl_err is not None:
+        raise art_dl_err
+    assert art_zip is not None
     try:
-        with zipfile.ZipFile(io.BytesIO(_download_artifact(repository, artifact_id, str(provenance["artifact_sha256"])))) as bundle:
+        with zipfile.ZipFile(io.BytesIO(art_zip)) as bundle:
             name = f"{provenance['build']}.json"
             members = bundle.namelist()
             if any(members.count(key) != 1 for key in (name, name + ".sig")):
@@ -366,12 +423,16 @@ def main() -> int:
             path.write_bytes(content)
         # Check both immutable keys before writing either one. The uploader repeats
         # this check on each write.
-        for path, key, content_type, content in staged:
+        def _preflight_one(item):
+            path, key, content_type, content = item
             subprocess.run([sys.executable, str(UPLOADER), "--file", str(path),
                         "--endpoint-url", endpoint_url, "--bucket", R2_BUCKET,
                         "--key", key, "--content-type", content_type,
                         "--cache-control", "no-cache, no-store, must-revalidate",
                         "--preflight-only", "--expected-sha256", digest(content)], check=True)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(staged)) as pool:
+            list(pool.map(_preflight_one, staged))
         # Publish the detached signature first. A reader cannot accept JSON
         # without its signed companion, and every key remains create-only.
         for path, key, content_type, _ in (staged[1], staged[0]):
@@ -380,10 +441,17 @@ def main() -> int:
                         "--key", key, "--content-type", content_type,
                         "--cache-control", "no-cache, no-store, must-revalidate", "--write-once"],
                         check=True)
-        for path, _, _, content in staged:
+
+        def _readback_one(item):
+            path, _, _, content = item
             url = f"{PUBLIC_FEED_BASE}/notes/{path.name}"
             request = urllib.request.Request(url, headers={"User-Agent": "fleet-reconciler-now/1"})
-            _, raw, _ = deadline_http.request(request, 30, raise_errors=True)
+            raw = _http_get(request, 30)
+            return url, content, raw
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(staged)) as pool:
+            readbacks = list(pool.map(_readback_one, staged))
+        for url, content, raw in readbacks:
             if raw != content:
                 fail(f"public readback differs from signed artifact at {url}")
             print(f"{digest(content)}  {url}")

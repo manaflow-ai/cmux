@@ -43,6 +43,7 @@ Run inside a checkout of manaflow-ai/cmux. `gh` is the GitHub client.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as _dt
 import json
 import os
@@ -322,16 +323,24 @@ def last_good(feed_xml: str, fetch: Callable[[str], bytes | None], verdicts_url:
 
 def passing_verdict(builds: Iterable[str], fetch: Callable[[str], bytes | None], verdicts_url: str = VERDICTS) -> dict | None:
     """The first passing verdict document in BUILDS (newest first)."""
-    for build in builds:
-        body = fetch(f"{verdicts_url}/{build}.json")
-        if body is None:
-            continue
-        try:
-            doc = json.loads(body)
-        except ValueError:
-            continue
-        if isinstance(doc, dict) and doc.get("build") == build and doc.get("verdict") == "pass" and SHA_RE.match(str(doc.get("commit", ""))):
-            return doc
+    items = list(builds)
+    chunk_size = 4
+    for start in range(0, len(items), chunk_size):
+        chunk = items[start:start + chunk_size]
+        if len(chunk) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunk)) as pool:
+                bodies = list(pool.map(lambda b: fetch(f"{verdicts_url}/{b}.json"), chunk))
+        else:
+            bodies = [fetch(f"{verdicts_url}/{chunk[0]}.json")]
+        for build, body in zip(chunk, bodies):
+            if body is None:
+                continue
+            try:
+                doc = json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(doc, dict) and doc.get("build") == build and doc.get("verdict") == "pass" and SHA_RE.match(str(doc.get("commit", ""))):
+                return doc
     return None
 
 
@@ -468,6 +477,51 @@ def changed_files(sha: str) -> list[str]:
     return sorted({line for line in out.splitlines() if line})
 
 
+_ORIG_FIRST_PARENT_RANGE = first_parent_range
+_ORIG_COMMIT_META = commit_meta
+_ORIG_CHANGED_FILES = changed_files
+
+
+def _batch_first_parent_metas(base: str, tip: str) -> tuple[list[str], dict[str, dict]]:
+    """Read first-parent SHAs and metadata for BASE..TIP in one `git log` invocation."""
+    if first_parent_range is not _ORIG_FIRST_PARENT_RANGE or commit_meta is not _ORIG_COMMIT_META:
+        commits = first_parent_range(base, tip)
+        return commits, {sha: commit_meta(sha) for sha in commits}
+    out = git("log", "--first-parent", "--reverse", "--format=%H%x00%P%x00%an%x00%ae%x00%s%x1e", f"{base}..{tip}")
+    commits: list[str] = []
+    metas: dict[str, dict] = {}
+    for record in out.split("\x1e"):
+        record = record.lstrip("\n")
+        if not record:
+            continue
+        sha, parents, author, email, subject = record.rstrip("\n").split("\x00", 4)
+        commits.append(sha)
+        metas[sha] = {"parents": parents.split(), "author": author, "email": email, "subject": subject}
+    return commits, metas
+
+
+def _batch_changed_files(shas: list[str]) -> dict[str, list[str]]:
+    """Read changed files for every commit in SHAS in one `git diff-tree --stdin` invocation."""
+    unique = list(dict.fromkeys(shas))
+    if not unique:
+        return {}
+    if changed_files is not _ORIG_CHANGED_FILES or len(unique) == 1:
+        return {sha: changed_files(sha) for sha in unique}
+    out = git(
+        "diff-tree", "--stdin", "--name-only", "-r", "-m", "--first-parent", "--format=COMMIT:%H",
+        input="\n".join(unique) + "\n",
+    )
+    by_sha: dict[str, set[str]] = {sha: set() for sha in unique}
+    current: str | None = None
+    for line in out.splitlines():
+        if line.startswith("COMMIT:"):
+            sha = line[len("COMMIT:"):].strip()
+            current = sha if sha in by_sha else None
+        elif line and current is not None:
+            by_sha[current].add(line)
+    return {sha: sorted(paths) for sha, paths in by_sha.items()}
+
+
 def push_groups(api: Callable[..., object], repo: str, commits: list[str], boundary: str) -> dict[str, tuple[str, str]]:
     """commit -> (push id, push actor) from the repository activity of
     feat-cmux-next, for the commits of the range a push brought."""
@@ -551,15 +605,20 @@ def pr_of(api: Callable[..., object], repo: str, sha: str, subject: str, known: 
 
 
 def plan_cars(base: str, tip: str, repo: str, api: Callable[..., object] = gh_api, carried: Iterable[Car] = ()) -> list[Car]:
-    commits = first_parent_range(base, tip)
-    metas = {sha: commit_meta(sha) for sha in commits}
+    commits, metas = _batch_first_parent_metas(base, tip)
     cars: list[Car] = list(carried)
     pending_push: list[str] = []
     non_pr = [sha for sha in commits if not PR_SUBJECT.search(metas[sha]["subject"]) or len(metas[sha]["parents"]) > 1]
-    pushes = push_groups(api, repo, commits, base) if non_pr else {}
     wanted = {int(m.group(1)) for m in (PR_SUBJECT.search(metas[sha]["subject"]) for sha in commits) if m}
     wanted |= {car.pr for car in cars if car.pr}
-    known = merged_pulls(api, repo, wanted) if wanted else {}
+    if non_pr and wanted and api is gh_api:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_pushes = pool.submit(push_groups, api, repo, commits, base)
+            f_known = pool.submit(merged_pulls, api, repo, wanted)
+            pushes, known = f_pushes.result(), f_known.result()
+    else:
+        pushes = push_groups(api, repo, commits, base) if non_pr else {}
+        known = merged_pulls(api, repo, wanted) if wanted else {}
     budget = [MAX_PULL_LOOKUPS]
     for car in cars:
         # A carried car keeps today's labels (nightly-hold), not none.
@@ -616,9 +675,12 @@ def plan_cars(base: str, tip: str, repo: str, api: Callable[..., object] = gh_ap
             labels=sorted(label.get("name", "") for label in pull.get("labels") or []),
         ))
     flush()
-    for car in cars:
-        if not car.files:
-            car.files = sorted({path for sha in car.commits for path in changed_files(sha)})
+    need_files = [sha for car in cars if not car.files for sha in car.commits]
+    if need_files:
+        files_by_sha = _batch_changed_files(need_files)
+        for car in cars:
+            if not car.files:
+                car.files = sorted({path for sha in car.commits for path in files_by_sha.get(sha, ())})
     return cars
 
 

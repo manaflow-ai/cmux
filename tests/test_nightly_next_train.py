@@ -785,6 +785,99 @@ class CarGuardBounds(unittest.TestCase):
             os.kill(pid, 9)  # the sleeper this test started
         self.assertFalse(alive, "the guard's child outlived its bound")
 
+    def test_batch_git_helpers_and_parallel_verdicts_and_notes_restore(self):
+        import hashlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        import zipfile  # noqa: PLC0415
+
+        repo = Repo()
+        self.addCleanup(repo.close)
+        base = repo.commit("base", {"a.txt": "0"})
+        c1 = repo.commit("feat: one (#1)", {"a.txt": "1", "b.txt": "1"})
+        c2 = repo.commit("feat: two (#2)", {"c.txt": "2"})
+        repo.git("commit", "-q", "--allow-empty", "-m", "empty (#3)")
+        c3 = repo.git("rev-parse", "HEAD")
+
+        commits, metas = train._batch_first_parent_metas(base, c3)
+        self.assertEqual(commits, [c1, c2, c3])
+        for sha in commits:
+            self.assertEqual(metas[sha], train.commit_meta(sha))
+
+        batched_files = train._batch_changed_files(commits)
+        for sha in commits:
+            self.assertEqual(batched_files[sha], train.changed_files(sha))
+
+        # passing_verdict fetches builds in parallel chunks while returning the newest pass
+        v_barrier = threading.Barrier(3, timeout=5)
+        def _fetch_v(url: str) -> bytes | None:
+            v_barrier.wait()
+            if url.endswith("/200.json"):
+                return json.dumps({"build": "200", "verdict": "pass", "commit": c2}).encode()
+            if url.endswith("/100.json"):
+                return json.dumps({"build": "100", "verdict": "pass", "commit": c1}).encode()
+            return None
+        doc = train.passing_verdict(["300", "200", "100"], _fetch_v, "https://x/v")
+        self.assertEqual(doc["build"], "200")
+
+        # nightly-notes-restore verified_artifact_pair runs all 6 metadata calls and 2 downloads concurrently
+        notes_restore = load("nightly_notes_restore_test", "nightly-notes-restore.py")
+        sha = "a" * 40
+        src_rec = json.dumps({
+            "source_run": "10", "source_attempt": "1", "source_sha": sha,
+            "publish_build": "1001", "publish_build_sha": sha, "track": "nightly-next",
+            "publish_result": "success", "publish_refused": "false", "no_publish": "false",
+        }).encode()
+        buf_rec = io.BytesIO()
+        with zipfile.ZipFile(buf_rec, "w") as zf:
+            zf.writestr("rec.json", src_rec)
+        rec_zip = buf_rec.getvalue()
+        buf_notes = io.BytesIO()
+        with zipfile.ZipFile(buf_notes, "w") as zf:
+            zf.writestr("1001.json", b'{"build":"1001"}')
+            zf.writestr("1001.json.sig", b"sig")
+        notes_zip = buf_notes.getvalue()
+        rec_sha = hashlib.sha256(rec_zip).hexdigest()
+        notes_sha = hashlib.sha256(notes_zip).hexdigest()
+        prov = {
+            "source_run": "10", "source_attempt": "1", "source_sha": sha, "build": "1001",
+            "artifact_run": "20", "artifact_attempt": "1", "artifact_id": "200",
+            "artifact_sha256": notes_sha, "artifact_name": "notes",
+            "source_record_artifact_id": "100", "source_record_artifact_sha256": rec_sha,
+            "source_record_artifact_name": "rec",
+        }
+        meta_barrier = threading.Barrier(6, timeout=5)
+        dl_barrier = threading.Barrier(2, timeout=5)
+        def _fake_gh_json(path: str) -> dict:
+            meta_barrier.wait()
+            if path.endswith("/runs/10/attempts/1"):
+                return {"path": notes_restore.RELEASE_WORKFLOW, "head_branch": notes_restore.RELEASE_BRANCH,
+                        "head_sha": sha, "run_attempt": 1, "event": "push", "status": "completed",
+                        "repository": {"full_name": "manaflow-ai/cmux"}, "head_repository": {"full_name": "manaflow-ai/cmux"}}
+            if path.endswith("/runs/10/attempts/1/jobs?per_page=100"):
+                return {"jobs": [{"name": "nightly-next-one-publish", "conclusion": "success"}]}
+            if path.endswith("/artifacts/100"):
+                return {"id": 100, "name": "rec", "expired": False, "digest": f"sha256:{rec_sha}",
+                        "workflow_run": {"id": 10, "head_sha": sha}}
+            if path.endswith("/runs/20/attempts/1"):
+                return {"path": notes_restore.RELEASE_WORKFLOW, "head_branch": notes_restore.RELEASE_BRANCH,
+                        "head_sha": sha, "run_attempt": 1, "event": "workflow_dispatch", "status": "completed",
+                        "repository": {"full_name": "manaflow-ai/cmux"}, "head_repository": {"full_name": "manaflow-ai/cmux"}}
+            if path.endswith("/runs/20/attempts/1/jobs?per_page=100"):
+                return {"jobs": [{"name": "sign-release-notes", "conclusion": "success"}]}
+            if path.endswith("/artifacts/200"):
+                return {"id": 200, "name": "notes", "expired": False, "digest": f"sha256:{notes_sha}",
+                        "workflow_run": {"id": 20, "head_sha": sha}}
+            raise AssertionError(path)
+        def _fake_dl(repo_name: str, art_id: str, exp: str) -> bytes:
+            dl_barrier.wait()
+            return rec_zip if art_id == "100" else notes_zip
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux"}), \
+             unittest.mock.patch.object(notes_restore, "_gh_json", side_effect=_fake_gh_json), \
+             unittest.mock.patch.object(notes_restore, "_download_artifact", side_effect=_fake_dl):
+            got_notes, got_sig = notes_restore.verified_artifact_pair(prov)
+        self.assertEqual((got_notes, got_sig), (b'{"build":"1001"}', b"sig"))
+
 
 if __name__ == "__main__":
     unittest.main()
