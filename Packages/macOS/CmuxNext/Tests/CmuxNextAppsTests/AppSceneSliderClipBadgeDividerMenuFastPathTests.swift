@@ -105,20 +105,28 @@ import Testing
         let view = AppSceneDividerNSView(id: "div-1", node: node)
         view.appearance = NSAppearance(named: .aqua)
         view.configure(node)
-        view.paint()
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 0.5)
+        view.layoutContent(in: rect)
+        #expect(view.lineLayer.frame == rect)
 
+        // Drive updateLayer() (which runs paintDecorations() then paint()) to ensure the
+        // divider owns its lineLayer backgroundColor without thrashing against decorations.
+        view.updateLayer()
         let aquaColor = view.appliedSeparatorColor
         #expect(aquaColor != nil)
-        #expect(view.layer?.backgroundColor == aquaColor)
+        #expect(view.lineLayer.backgroundColor == aquaColor)
+        #expect(view.layer?.backgroundColor == nil)
 
-        view.paint()
+        // Repeated updateLayer() calls keep lineLayer.backgroundColor and cache intact.
+        view.updateLayer()
         #expect(view.appliedSeparatorColor == aquaColor)
+        #expect(view.lineLayer.backgroundColor == aquaColor)
 
         view.appearance = NSAppearance(named: .darkAqua)
-        view.paint()
+        view.updateLayer()
         #expect(view.appliedSeparatorColor != nil)
         #expect(view.appliedSeparatorColor != aquaColor)
-        #expect(view.layer?.backgroundColor == view.appliedSeparatorColor)
+        #expect(view.lineLayer.backgroundColor == view.appliedSeparatorColor)
     }
 
     @Test func menuCachesAccessibilityInkAndHoverFillAcrossSteadyState() {
