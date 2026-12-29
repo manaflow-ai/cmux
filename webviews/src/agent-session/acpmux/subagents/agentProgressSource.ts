@@ -147,7 +147,7 @@ export class AgentProgressStore {
     this.notifyId(agent.id);
   }
   takeChangedProgress(): Record<string, AgentProgress> {
-    const changed: Record<string, AgentProgress> = {};
+    const changed = Object.create(null) as Record<string, AgentProgress>;
     if (this.changedProgress.size === 0) return changed;
     for (const [id, progress] of this.changedProgress) changed[id] = progress;
     this.changedProgress.clear();

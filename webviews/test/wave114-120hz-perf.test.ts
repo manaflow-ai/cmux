@@ -195,6 +195,21 @@ describe("Wave 114 120Hz perf optimizations", () => {
     expect(a1).toBe(1);
     expect(a2).toBe(2);
 
+    // __proto__ agent ID is preserved as an own property in takeChangedProgress().
+    store.update([
+      {
+        id: "__proto__",
+        name: "ProtoWorker",
+        kind: "subagent",
+        state: "running",
+        tokens: 42,
+        toolUses: 1,
+      } as never,
+    ]);
+    const protoChanged = store.takeChangedProgress();
+    expect(Object.hasOwn(protoChanged, "__proto__")).toBe(true);
+    expect(protoChanged["__proto__"]).toEqual({ tokens: 42, toolUses: 1, agents: undefined });
+
     store.remove("sub-1");
     expect(a2).toBe(3);
     unsub2();
