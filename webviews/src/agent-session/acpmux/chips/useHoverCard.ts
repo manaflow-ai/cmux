@@ -119,6 +119,21 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
           .querySelector<HTMLElement>(`[data-cmux-hover-bridge="${bridgeId}"]`)
           ?.closest<HTMLElement>(".ui-tooltip") ?? null);
   const refresh = () => bridge.current?.update({ trigger: rect(trigger.current), card: rect(cardElement()) });
+  const stopWatching = () => {
+    unwatch.current?.();
+    unwatch.current = undefined;
+  };
+  /// Closes the card now, however it opened; the next hover or focus opens it again.
+  const dismissNow = () => {
+    menuOpen.current = false;
+    onTrigger.current = false;
+    parked.current = null;
+    stopWatching();
+    stopEndWatch();
+    stopWheelWatch();
+    bridge.current?.stop();
+    setOpen(false);
+  };
   const watch = () => {
     if (unwatch.current) return;
     const stopBridge = watchPointerBridge((point) => {
@@ -135,10 +150,6 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
       stopVis?.();
       stopBridge();
     };
-  };
-  const stopWatching = () => {
-    unwatch.current?.();
-    unwatch.current = undefined;
   };
   // A wheel or touchpad scroll, momentum included, puts the card (or its pending dwell) away at
   // once; one inside the card itself keeps it. With the pointer still on the trigger, the card waits
@@ -157,17 +168,6 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
       setOpen(false);
     });
   };
-  /// Closes the card now, however it opened; the next hover or focus opens it again.
-  function dismissNow() {
-    menuOpen.current = false;
-    onTrigger.current = false;
-    parked.current = null;
-    stopWatching();
-    stopEndWatch();
-    stopWheelWatch();
-    bridge.current?.stop();
-    setOpen(false);
-  }
   /// Lazily creates the `HoverBridge` on first hover or focus so idle list rows allocate none.
   const ensureBridge = () => {
     if (!bridge.current) {
@@ -200,6 +200,26 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     }
     return bridge.current;
   };
+  /// Hover intent on `region`, past the slide check: the trigger's data starts, and the dwell.
+  const start = (region: "trigger" | "card", event: PointerEvent<HTMLElement>, immediate = false) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
+    if (region === "trigger") {
+      trigger.current = event.currentTarget;
+      onTrigger.current = true;
+      parked.current = null;
+      intent.current?.();
+    }
+    const active = ensureBridge();
+    watchWheel();
+    watch();
+    refresh();
+    active.enter(
+      region,
+      region === "trigger" ? rect(event.currentTarget) : rect(cardElement()),
+      point(event),
+      immediate,
+    );
+  };
   const move = (event: PointerEvent<HTMLElement>) => {
     if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const still = parked.current;
@@ -226,26 +246,6 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
       }
     }
     start(region, event, immediate);
-  };
-  /// Hover intent on `region`, past the slide check: the trigger's data starts, and the dwell.
-  const start = (region: "trigger" | "card", event: PointerEvent<HTMLElement>, immediate = false) => {
-    if (isPageHidden(event.currentTarget.ownerDocument)) return;
-    if (region === "trigger") {
-      trigger.current = event.currentTarget;
-      onTrigger.current = true;
-      parked.current = null;
-      intent.current?.();
-    }
-    const active = ensureBridge();
-    watchWheel();
-    watch();
-    refresh();
-    active.enter(
-      region,
-      region === "trigger" ? rect(event.currentTarget) : rect(cardElement()),
-      point(event),
-      immediate,
-    );
   };
   const startHover = (element: HTMLElement, at: Point) => {
     if (isPageHidden(element.ownerDocument)) return;

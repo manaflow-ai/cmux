@@ -310,9 +310,12 @@ export function useLineWindow(
 
 /// Sets `values` on `node`; returns what puts each back as it was.
 function exposeAttributes(node: Element, values: Record<string, string>): (() => void)[] {
-  return Object.entries(values).map(([name, value]) => {
+  const restore: (() => void)[] = [];
+  for (const name in values) {
+    if (!Object.hasOwn(values, name)) continue;
     const was = node.getAttribute(name);
-    node.setAttribute(name, value);
-    return () => (was === null ? node.removeAttribute(name) : node.setAttribute(name, was));
-  });
+    node.setAttribute(name, values[name]!);
+    restore.push(() => (was === null ? node.removeAttribute(name) : node.setAttribute(name, was)));
+  }
+  return restore;
 }

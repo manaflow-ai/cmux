@@ -1797,8 +1797,28 @@ function incomingRuns(ticks: readonly MinimapTick[], loadedStart: number) {
 }
 
 /// A run's senders, each once, in first-written order.
-const senders = (run: readonly Pick<MinimapTurn, "from">[]) =>
-  [...new Set(run.map((turn) => turn.from).filter((from): from is string => from !== undefined))].join(", ");
+const senders = (run: readonly Pick<MinimapTurn, "from">[]) => {
+  let first: string | undefined;
+  let seen: Set<string> | undefined;
+  let out = "";
+  for (let i = 0; i < run.length; i += 1) {
+    const from = run[i]!.from;
+    if (from === undefined) continue;
+    if (first === undefined) {
+      first = from;
+      out = from;
+    } else if (seen) {
+      if (!seen.has(from)) {
+        seen.add(from);
+        out += `, ${from}`;
+      }
+    } else if (from !== first) {
+      seen = new Set([first, from]);
+      out += `, ${from}`;
+    }
+  }
+  return out;
+};
 
 const foldedTurns = new WeakMap<MinimapTurn, { run: readonly MinimapTurn[]; turn: MinimapTurn }>();
 
