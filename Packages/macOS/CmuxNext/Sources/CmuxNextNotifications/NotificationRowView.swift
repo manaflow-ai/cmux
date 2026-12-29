@@ -13,6 +13,7 @@ final class NotificationRowView: NSView {
         var open: () -> Void
         var dismiss: () -> Void
         var menu: () -> NSMenu
+        var hover: (Bool) -> Void = { _ in }
     }
 
     private(set) var row: NotificationsPanelRow
@@ -26,6 +27,7 @@ final class NotificationRowView: NSView {
     /// Each label and the color it draws in, applied in the view's theme scope.
     private var tinted: [(ChromeLabel, NotificationsPanelStyle.Tone)] { [(title, .primary), (time, .tertiary), (context, .tertiary), (body, .secondary)] }
     var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+    private var pointerHover: PointerHover?
 
     private static let timeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -44,6 +46,7 @@ final class NotificationRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("cmux.notifications.row")
+        pointerHover = PointerHover(self) { [weak self] hovering in self?.callbacks.hover(hovering) }
         apply(row, now: now)
     }
 

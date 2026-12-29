@@ -23,6 +23,9 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     private var fadesNextFill = false
     /// The detail line's height for the last caption font (one TextKit measure per font change).
     private var detailLine: (font: NSFont, height: CGFloat)?
+    private var renderedIcon: (symbol: String, size: CGFloat)?
+    private var renderedAccessory: (symbol: String, size: CGFloat)?
+    var resolveIcon: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -48,16 +51,37 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
         super.configure(node)
         if selectionChanged { fadesNextFill = false }
         let metrics = AppSceneRowMetrics.current
-        title.stringValue = node.string("title") ?? ""
-        title.font = metrics.titleFont(emphasized: node.flag("unread"))
+        let titleText = node.string("title") ?? ""
+        if title.stringValue != titleText { title.stringValue = titleText }
+        let titleFont = metrics.titleFont(emphasized: node.flag("unread"))
+        if title.font != titleFont { title.font = titleFont }
         let detail = node.string("subtitle").flatMap { $0.isEmpty ? nil : $0 }
-        subtitle.stringValue = detail ?? ""
-        subtitle.isHidden = detail == nil
-        subtitle.font = metrics.captionFont
-        icon.image = node.string("symbol").map { NSImage.icon(symbol: $0, size: metrics.glyphSide) }
-        icon.isHidden = icon.image == nil
-        accessory.image = node.string("accessory").map { NSImage.icon(symbol: $0, size: Metrics.smallIconSize) }
-        accessory.isHidden = accessory.image == nil
+        let detailText = detail ?? ""
+        if subtitle.stringValue != detailText { subtitle.stringValue = detailText }
+        if subtitle.isHidden != (detail == nil) { subtitle.isHidden = detail == nil }
+        if subtitle.font != metrics.captionFont { subtitle.font = metrics.captionFont }
+        if let symbol = node.string("symbol") {
+            let side = metrics.glyphSide
+            if renderedIcon?.symbol != symbol || renderedIcon?.size != side || icon.image == nil {
+                icon.image = resolveIcon(symbol, side)
+                renderedIcon = (symbol, side)
+            }
+        } else if renderedIcon != nil || icon.image != nil {
+            icon.image = nil
+            renderedIcon = nil
+        }
+        if icon.isHidden != (icon.image == nil) { icon.isHidden = icon.image == nil }
+        if let accessorySymbol = node.string("accessory") {
+            let side = Metrics.smallIconSize
+            if renderedAccessory?.symbol != accessorySymbol || renderedAccessory?.size != side || accessory.image == nil {
+                accessory.image = resolveIcon(accessorySymbol, side)
+                renderedAccessory = (accessorySymbol, side)
+            }
+        } else if renderedAccessory != nil || accessory.image != nil {
+            accessory.image = nil
+            renderedAccessory = nil
+        }
+        if accessory.isHidden != (accessory.image == nil) { accessory.isHidden = accessory.image == nil }
         badge.configure(text: node.string("badge"), tone: node.props["tint"])
         setAccessibilityRole(isTappable ? .button : .staticText)
         setAccessibilityLabel(title.stringValue)
@@ -71,7 +95,7 @@ final class AppSceneRowNSView: AppSceneNodeNSView {
     private func detailLineHeight(_ metrics: AppSceneRowMetrics) -> CGFloat {
         let font = metrics.captionFont
         if let detailLine, detailLine.font == font { return detailLine.height }
-        let height = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let height = ceil(Typography.defaultLineHeight(for: font))
         detailLine = (font, height)
         return height
     }

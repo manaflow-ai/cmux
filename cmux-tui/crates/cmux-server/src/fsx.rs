@@ -42,11 +42,32 @@ pub fn local(path: &HostPath) -> PathBuf {
 
 /// A unique sibling name for a temporary file next to `path`.
 pub fn temp_sibling(path: &Path, tag: &str) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     let mut nonce = [0u8; 6];
     let _ = getrandom::fill(&mut nonce);
-    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
-    path.with_file_name(format!(".{name}.{tag}.{}.{nonce}", std::process::id()))
+    let mut hex_nonce = [0u8; 12];
+    for (i, &b) in nonce.iter().enumerate() {
+        let pos = i.saturating_mul(2);
+        if let Some(slot) = hex_nonce.get_mut(pos) {
+            *slot = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        }
+        if let Some(slot) = hex_nonce.get_mut(pos.saturating_add(1)) {
+            *slot = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    let nonce_str = std::str::from_utf8(&hex_nonce).unwrap_or("000000000000");
+    let mut file_name =
+        String::with_capacity(name.len().saturating_add(tag.len()).saturating_add(28));
+    file_name.push('.');
+    file_name.push_str(&name);
+    file_name.push('.');
+    file_name.push_str(tag);
+    file_name.push('.');
+    let _ = std::fmt::Write::write_fmt(&mut file_name, format_args!("{}", std::process::id()));
+    file_name.push('.');
+    file_name.push_str(nonce_str);
+    path.with_file_name(file_name)
 }
 
 fn open_new(path: &Path, mode: u32) -> io::Result<File> {

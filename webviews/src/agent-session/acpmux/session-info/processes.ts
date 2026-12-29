@@ -169,31 +169,57 @@ type RegistryState = ProcessRegistry & {
 const leftOut = (record: SessionInfoProcess, endedBefore: number | undefined) =>
   endedBefore !== undefined && record.state !== "running" && (record.endedAt ?? 0) < endedBefore;
 
+const processIndexCache = new WeakMap<readonly SessionInfoProcess[], Map<string, number>>();
+
+function cachedProcessIndex(processes: readonly SessionInfoProcess[]): Map<string, number> {
+  let index = processIndexCache.get(processes);
+  if (!index) {
+    index = new Map<string, number>();
+    for (let j = 0; j < processes.length; j += 1) index.set(processes[j]!.id, j);
+    processIndexCache.set(processes, index);
+  }
+  return index;
+}
+
 /// `records` arrived for chat `state` (updates or a calls read): each replaces its old record or is
 /// added last; one the recent reply left out leaves `omitted`. Same state if nothing changed.
 export function arriveProcesses(state: RegistryState, records: readonly SessionInfoProcess[]): RegistryState {
   if (records.length === 0) return state;
+  const base = state.processes;
   let next: SessionInfoProcess[] | undefined;
   let omitted = state.omitted ?? 0;
-  let index: Map<string, number> | undefined;
+  let baseIndex = processIndexCache.get(base);
+  const useIndex = baseIndex !== undefined || records.length > 4;
+  let addedIndex: Map<string, number> | undefined;
+  if (useIndex && !baseIndex) baseIndex = cachedProcessIndex(base);
+
   for (let i = 0; i < records.length; i += 1) {
     const record = records[i]!;
-    if (!index) {
-      index = new Map<string, number>();
-      const base = state.processes;
-      for (let j = 0; j < base.length; j += 1) index.set(base[j]!.id, j);
+    let at: number | undefined;
+    if (baseIndex) {
+      at = addedIndex?.get(record.id) ?? baseIndex.get(record.id);
+    } else {
+      const list = next ?? base;
+      for (let j = list.length - 1; j >= 0; j -= 1) {
+        if (list[j]!.id === record.id) {
+          at = j;
+          break;
+        }
+      }
     }
-    const at = index.get(record.id);
     if (at !== undefined) {
-      const current = next ? next[at] : state.processes[at];
+      const current = next ? next[at] : base[at];
       if (current === record) continue;
-      next ??= state.processes.slice();
+      next ??= base.slice();
       next[at] = record;
       continue;
     }
     if (state.partial && leftOut(record, state.endedBefore)) omitted = Math.max(0, omitted - 1);
-    next ??= state.processes.slice();
-    index.set(record.id, next.length);
+    next ??= base.slice();
+    if (baseIndex) {
+      addedIndex ??= new Map<string, number>();
+      addedIndex.set(record.id, next.length);
+    }
     next.push(record);
   }
   if (!next) return state;
@@ -211,17 +237,32 @@ export function recentState(
   called: readonly SessionInfoProcess[],
 ): RegistryState {
   const listed = processesOf(reply, sessionId);
-  const replied = new Set(listed.map((process) => process.id));
-  const processes = [...replayProcessUpdates(listed, pending)];
-  const have = new Set(processes.map((process) => process.id));
-  for (const record of [...held, ...called])
+  const replied = new Set<string>();
+  for (let i = 0; i < listed.length; i += 1) replied.add(listed[i]!.id);
+  const replayed = replayProcessUpdates(listed, pending);
+  const processes = replayed === listed ? listed.slice() : (replayed as SessionInfoProcess[]);
+  const have = new Set<string>();
+  for (let i = 0; i < processes.length; i += 1) have.add(processes[i]!.id);
+  for (let i = 0; i < held.length; i += 1) {
+    const record = held[i]!;
     if (!have.has(record.id)) {
       have.add(record.id);
       processes.push(record);
     }
+  }
+  for (let i = 0; i < called.length; i += 1) {
+    const record = called[i]!;
+    if (!have.has(record.id)) {
+      have.add(record.id);
+      processes.push(record);
+    }
+  }
   const endedBefore = typeof reply.endedBefore === "number" ? reply.endedBefore : undefined;
   let omitted = typeof reply.omitted === "number" ? reply.omitted : 0;
-  for (const process of processes) if (!replied.has(process.id) && leftOut(process, endedBefore)) omitted -= 1;
+  for (let i = 0; i < processes.length; i += 1) {
+    const process = processes[i]!;
+    if (!replied.has(process.id) && leftOut(process, endedBefore)) omitted -= 1;
+  }
   return {
     sessionId,
     processes,
@@ -259,23 +300,82 @@ function windowState(
   now: number,
 ): RegistryState {
   if (!state.listed || state.partial) return state;
-  const called = new Set(calls);
-  const held = (process: SessionInfoProcess) =>
-    process.state === "running" ||
-    keep.has(process.id) ||
-    (process.toolCallId !== undefined && called.has(process.toolCallId)) ||
-    (process.endedAt ?? 0) >= now - endedWithin;
-  const ended = state.processes.flatMap((process, at) => (held(process) ? [] : [{ process, at }]));
-  ended.sort((a, b) => (a.process.endedAt ?? 0) - (b.process.endedAt ?? 0) || a.at - b.at);
-  const dropped = ended.slice(0, Math.max(0, ended.length - PROCESS_LIST_RECENT));
-  if (dropped.length === 0) return { ...state, partial: true, omitted: 0 };
-  const gone = new Set(dropped.map(({ process }) => process.id));
-  const endedBefore = (ended[dropped.length]?.process.endedAt ?? 0) || undefined;
+  const procs = state.processes;
+  const called = calls.length > 0 ? new Set(calls) : undefined;
+  const cutoff = now - endedWithin;
+  const endedAtList: number[] = [];
+  const endedPosList: number[] = [];
+  for (let at = 0; at < procs.length; at += 1) {
+    const process = procs[at]!;
+    if (
+      process.state === "running" ||
+      keep.has(process.id) ||
+      (called !== undefined && process.toolCallId !== undefined && called.has(process.toolCallId)) ||
+      (process.endedAt ?? 0) >= cutoff
+    ) {
+      continue;
+    }
+    endedAtList.push(process.endedAt ?? 0);
+    endedPosList.push(at);
+  }
+  const endedLen = endedPosList.length;
+  const dropCount = endedLen - PROCESS_LIST_RECENT;
+  if (dropCount <= 0) return { ...state, partial: true, omitted: 0 };
+
+  // Min-heap of size PROCESS_LIST_RECENT keeping the newest ended processes by (endedAt, at).
+  const k = PROCESS_LIST_RECENT;
+  const heap = new Int32Array(k);
+  const less = (a: number, b: number) => {
+    const ea = endedAtList[a]!;
+    const eb = endedAtList[b]!;
+    return ea !== eb ? ea < eb : endedPosList[a]! < endedPosList[b]!;
+  };
+  for (let i = 0; i < k; i += 1) heap[i] = i;
+  for (let start = (k >> 1) - 1; start >= 0; start -= 1) {
+    let idx = start;
+    const item = heap[idx]!;
+    while (true) {
+      const left = (idx << 1) + 1;
+      if (left >= k) break;
+      const right = left + 1;
+      const smallest = right < k && less(heap[right]!, heap[left]!) ? right : left;
+      if (!less(heap[smallest]!, item)) break;
+      heap[idx] = heap[smallest]!;
+      idx = smallest;
+    }
+    heap[idx] = item;
+  }
+  const gone = new Set<string>();
+  for (let i = k; i < endedLen; i += 1) {
+    const top = heap[0]!;
+    if (less(top, i)) {
+      gone.add(procs[endedPosList[top]!]!.id);
+      let idx = 0;
+      while (true) {
+        const left = (idx << 1) + 1;
+        if (left >= k) break;
+        const right = left + 1;
+        const smallest = right < k && less(heap[right]!, heap[left]!) ? right : left;
+        if (!less(heap[smallest]!, i)) break;
+        heap[idx] = heap[smallest]!;
+        idx = smallest;
+      }
+      heap[idx] = i;
+    } else {
+      gone.add(procs[endedPosList[i]!]!.id);
+    }
+  }
+  const endedBefore = endedAtList[heap[0]!] || undefined;
+  const kept: SessionInfoProcess[] = [];
+  for (let i = 0; i < procs.length; i += 1) {
+    const process = procs[i]!;
+    if (!gone.has(process.id)) kept.push(process);
+  }
   return {
     ...state,
-    processes: state.processes.filter((process) => !gone.has(process.id)),
+    processes: kept,
     partial: true,
-    omitted: dropped.length,
+    omitted: dropCount,
     ...(endedBefore === undefined ? {} : { endedBefore }),
   };
 }
@@ -812,13 +912,25 @@ export function splitCommands(commands: readonly BackgroundCommand[]): {
 } {
   const running: BackgroundCommand[] = [];
   const finished: BackgroundCommand[] = [];
+  let runningSorted = true;
+  let prevRunning = Infinity;
+  let finishedSorted = true;
+  let prevFinished = Infinity;
   for (let i = 0; i < commands.length; i += 1) {
     const command = commands[i]!;
-    if (command.state === "running") running.push(command);
-    else finished.push(command);
+    const started = command.startedAt ?? -Infinity;
+    if (command.state === "running") {
+      if (runningSorted && started > prevRunning) runningSorted = false;
+      prevRunning = started;
+      running.push(command);
+    } else {
+      if (finishedSorted && started > prevFinished) finishedSorted = false;
+      prevFinished = started;
+      finished.push(command);
+    }
   }
-  if (running.length > 1) running.sort(newestFirst);
-  if (finished.length > 1) finished.sort(newestFirst);
+  if (!runningSorted && running.length > 1) running.sort(newestFirst);
+  if (!finishedSorted && finished.length > 1) finished.sort(newestFirst);
   return { running, finished };
 }
 

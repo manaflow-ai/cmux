@@ -45,6 +45,8 @@ declare global {
   var cmuxTunables: TunableOverrides | undefined;
 }
 
+const EMPTY_OVERRIDES: Readonly<TunableOverrides> = Object.freeze({});
+
 // The debug key's parse, kept against its raw text: a lookup on a render path reads the key on
 // every call, and parsing it each time cost a chat switch milliseconds. A changed value re-parses.
 let stored: { text: string | null | undefined; overrides: Readonly<TunableOverrides> } | undefined;
@@ -55,50 +57,73 @@ function storedOverrides(): Readonly<TunableOverrides> {
     text = globalThis.localStorage?.getItem(TUNABLES_STORAGE_KEY);
   } catch {
     // No storage (a sandboxed page): no override.
-    return {};
+    return EMPTY_OVERRIDES;
   }
   if (stored !== undefined && stored.text === text) return stored.overrides;
-  let overrides: TunableOverrides = {};
-  try {
-    const parsed: unknown = text ? JSON.parse(text) : undefined;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) overrides = parsed as TunableOverrides;
-  } catch {
-    // A malformed value: no override.
+  let overrides: Readonly<TunableOverrides> = EMPTY_OVERRIDES;
+  if (text) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        overrides = Object.freeze(parsed as TunableOverrides);
+      }
+    } catch {
+      // A malformed value: no override.
+    }
   }
-  stored = { text, overrides: Object.freeze(overrides) };
-  return stored.overrides;
+  stored = { text, overrides };
+  return overrides;
 }
 
 const parse = (value: unknown) => (typeof value === "string" ? parseBezier(value) : undefined);
 
+function ownOverride(map: Readonly<TunableOverrides> | undefined, id: string): unknown {
+  return map && Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined;
+}
+
 /** The value to use: the host override, else the debug key, else the default. */
 export function tunableValue(
   tunable: Tunable,
-  sources: { overrides?: TunableOverrides; stored?: TunableOverrides } = {},
+  sources?: { overrides?: TunableOverrides; stored?: TunableOverrides },
 ): CubicBezier {
-  const overrides = sources.overrides ?? globalThis.cmuxTunables ?? {};
-  return (
-    parse(overrides[tunable.id]) ?? parse((sources.stored ?? storedOverrides())[tunable.id]) ?? tunable.defaultValue
-  );
+  const overrides = sources?.overrides ?? globalThis.cmuxTunables;
+  const fromHost = parse(ownOverride(overrides, tunable.id));
+  if (fromHost) return fromHost;
+  const storedMap = sources?.stored ?? storedOverrides();
+  return parse(ownOverride(storedMap, tunable.id)) ?? tunable.defaultValue;
 }
 
 /** The gallery's `tune` query value: `<id>=<value>` pairs split by `;`. Invalid pairs are dropped. */
 export function readTunes(text: string): TunableOverrides {
   const tunes: TunableOverrides = {};
-  for (const pair of text.split(";")) {
-    const at = pair.indexOf("=");
-    const id = pair.slice(0, at);
-    const value = parseBezier(pair.slice(at + 1));
-    if (at > 0 && EXPERIMENT_ID.test(id) && value) tunes[id] = formatBezier(value);
+  if (!text) return tunes;
+  let start = 0;
+  while (start <= text.length) {
+    const semi = text.indexOf(";", start);
+    const end = semi < 0 ? text.length : semi;
+    const at = text.indexOf("=", start);
+    if (at > start && at < end) {
+      const id = text.slice(start, at);
+      if (id !== "__proto__" && EXPERIMENT_ID.test(id)) {
+        const value = parseBezier(text.slice(at + 1, end));
+        if (value) tunes[id] = formatBezier(value);
+      }
+    }
+    if (semi < 0) break;
+    start = semi + 1;
   }
   return tunes;
 }
 
 export function writeTunes(tunes: TunableOverrides): string {
-  return Object.keys(tunes)
-    .sort()
-    .map((id) => `${id}=${tunes[id]}`)
-    .join(";");
+  const keys = Object.keys(tunes).sort();
+  if (keys.length === 0) return "";
+  const parts: string[] = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    const id = keys[i]!;
+    parts.push(`${id}=${tunes[id]}`);
+  }
+  return parts.join(";");
 }
 
 /** Definition problems: ids, defaults the parser accepts, no repeats. */
@@ -111,8 +136,14 @@ export function validateTunables(tunables: readonly Tunable[]): string[] {
     seen.add(tunable.id);
     if (!parseBezier(formatBezier(tunable.defaultValue)))
       problems.push(`${tunable.id}: the default is not a valid curve`);
-    for (const [name, preset] of Object.entries(tunable.presets ?? {}))
-      if (!parseBezier(formatBezier(preset))) problems.push(`${tunable.id}: preset ${name} is not a valid curve`);
+    const presets = tunable.presets;
+    if (presets) {
+      for (const name in presets) {
+        if (!Object.prototype.hasOwnProperty.call(presets, name)) continue;
+        if (!parseBezier(formatBezier(presets[name]!)))
+          problems.push(`${tunable.id}: preset ${name} is not a valid curve`);
+      }
+    }
   }
   return problems;
 }

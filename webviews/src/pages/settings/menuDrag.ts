@@ -50,9 +50,34 @@ export function block(rows: RowBox[], path: Path): { first: number; last: number
 /** The other rows as they stand while the block `[first, last]` (`height` tall) is lifted out:
  * the rows below it move up by its height. */
 function others(rows: RowBox[], first: number, last: number, height: number): RowBox[] {
-  return rows
-    .filter((row) => row.flat < first || row.flat > last)
-    .map((row) => (row.flat > last ? { ...row, top: row.top - height, bottom: row.bottom - height } : row));
+  const out: RowBox[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.flat < first) out.push(row);
+    else if (row.flat > last) out.push({ ...row, top: row.top - height, bottom: row.bottom - height });
+  }
+  return out;
+}
+
+function sameParentPath(parent: Path, full: Path): boolean {
+  const parentLen = full.length - 1;
+  if (parent.length !== parentLen) return false;
+  for (let i = 0; i < parentLen; i += 1) {
+    if (parent[i] !== full[i]) return false;
+  }
+  return true;
+}
+
+function parseDottedPath(raw: string): Path {
+  const out: number[] = [];
+  let start = 0;
+  for (let i = 0; i <= raw.length; i += 1) {
+    if (i === raw.length || raw.charCodeAt(i) === 46) {
+      if (i > start) out.push(Number(raw.slice(start, i)));
+      start = i + 1;
+    }
+  }
+  return out;
 }
 
 /**
@@ -71,10 +96,9 @@ export function dropTarget(rows: RowBox[], dragged: Path, height: number, y: num
   if (own.first < 0) return null;
   const startDepth = rows[own.first]!.depth;
   const rest = others(rows, own.first, own.last, height);
-  const parentOf = (path: Path) => path.slice(0, -1);
-  const last = (path: Path) => path[path.length - 1]!;
+  const draggedLast = dragged[dragged.length - 1]!;
   const unmoved = (parent: Path, index: number) =>
-    samePath(parent, parentOf(dragged)) && (index === last(dragged) || index === last(dragged) + 1);
+    (index === draggedLast || index === draggedLast + 1) && sameParentPath(parent, dragged);
   for (const row of rest) {
     if (!row.folder || row.open) continue;
     const quarter = (row.bottom - row.top) / 4;
@@ -128,17 +152,21 @@ export function shifts(
 
 /** The drawn rows of `list` (each carries `data-flat`, `data-path` and the rest), in page coordinates. */
 export function rowBoxes(list: HTMLElement): RowBox[] {
-  return [...list.querySelectorAll<HTMLElement>(":scope > [data-flat]")].map((element) => {
+  const nodes = list.querySelectorAll<HTMLElement>(":scope > [data-flat]");
+  const out: RowBox[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const element = nodes[i]!;
     const rect = element.getBoundingClientRect();
-    return {
+    out.push({
       flat: Number(element.dataset.flat),
-      path: (element.dataset.path ?? "").split(".").filter(Boolean).map(Number),
+      path: parseDottedPath(element.dataset.path ?? ""),
       depth: Number(element.dataset.depth ?? 0),
       top: rect.top,
       bottom: rect.bottom,
       folder: element.dataset.folder !== undefined,
       open: element.dataset.open !== undefined,
       children: Number(element.dataset.children ?? 0),
-    };
-  });
+    });
+  }
+  return out;
 }

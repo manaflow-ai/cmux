@@ -35,6 +35,7 @@ export function stickyClipInsetTop(elementTopPx: number, stickyHeightPx: number)
 export function installStickyScrollClip(hostDom: HTMLElement | null): () => void {
   if (!hostDom) return () => {};
 
+  const doc = hostDom.ownerDocument;
   let editorEl: HTMLElement | null = null;
   let margin: HTMLElement | null = null;
   let linesContent: HTMLElement | null = null;
@@ -44,6 +45,9 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
   let scrollObserved = false;
   let lastMarginClip = "";
   let lastLinesClip = "";
+  let pendingBind = false;
+  let pendingSync = false;
+  let pendingScrollClip = false;
 
   const applyClipTo = (el: HTMLElement | null, last: string): string => {
     if (!el) return "";
@@ -66,6 +70,10 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     typeof MutationObserver === "function"
       ? new MutationObserver(() => {
           if (stickyHeight <= 0) return;
+          if (isPageHidden(doc)) {
+            pendingScrollClip = true;
+            return;
+          }
           applyClips();
         })
       : null;
@@ -102,7 +110,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     if (nextHeight !== stickyHeight) {
       stickyHeight = nextHeight;
       editorEl?.style.setProperty("--cmux-sticky-height", `${stickyHeight}px`);
-      setScrollObserved(stickyHeight > 0);
+      setScrollObserved(stickyHeight > 0 && !isPageHidden(doc));
     }
     applyClips();
   };
@@ -111,30 +119,23 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     applyStickyHeight(measureStickyHeight(false));
   };
 
-  const doc = hostDom.ownerDocument;
-  let pendingStickySync = false;
   const onStickyChange = () => {
     if (isPageHidden(doc)) {
-      pendingStickySync = true;
+      pendingSync = true;
       return;
     }
     syncStickyHeight();
   };
+
   const onStickyResize = (): (() => void) | undefined => {
     if (isPageHidden(doc)) {
-      pendingStickySync = true;
+      pendingSync = true;
       return undefined;
     }
     const nextHeight = measureStickyHeight(true);
     if (nextHeight === undefined) return undefined;
     return () => applyStickyHeight(nextHeight);
   };
-  const stopVisibility = onPageVisibilityChange((hidden) => {
-    if (!hidden && pendingStickySync) {
-      pendingStickySync = false;
-      syncStickyHeight();
-    }
-  }, doc);
 
   const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(onStickyChange) : null;
   const stickyResizeObserver = createSharedResizeObserver(onStickyResize);
@@ -158,8 +159,24 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     syncStickyHeight();
   };
 
-  const overlayObserver = typeof MutationObserver === "function" ? new MutationObserver(bindStickyWidget) : null;
-  const editorObserver = typeof MutationObserver === "function" ? new MutationObserver(() => bindView()) : null;
+  const onOverlayChange = () => {
+    if (isPageHidden(doc)) {
+      pendingBind = true;
+      return;
+    }
+    bindStickyWidget();
+  };
+
+  const onViewChange = () => {
+    if (isPageHidden(doc)) {
+      pendingBind = true;
+      return;
+    }
+    bindView();
+  };
+
+  const overlayObserver = typeof MutationObserver === "function" ? new MutationObserver(onOverlayChange) : null;
+  const editorObserver = typeof MutationObserver === "function" ? new MutationObserver(onViewChange) : null;
 
   const resolveEditorEl = (): HTMLElement | null =>
     hostDom.classList.contains("monaco-editor")
@@ -181,6 +198,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
       nextOverlay === overlayWidgets
     ) {
       bindStickyWidget();
+      if (stickyHeight > 0 && !isPageHidden(doc)) setScrollObserved(true);
       return;
     }
     setScrollObserved(false);
@@ -209,13 +227,47 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
       overlayObserver.observe(overlayWidgets, { childList: true });
     }
     bindStickyWidget();
-    if (stickyHeight > 0) setScrollObserved(true);
+    if (stickyHeight > 0 && !isPageHidden(doc)) setScrollObserved(true);
   };
 
-  const hostObserver = typeof MutationObserver === "function" ? new MutationObserver(bindView) : null;
+  const hostObserver = typeof MutationObserver === "function" ? new MutationObserver(onViewChange) : null;
   hostObserver?.observe(hostDom, { childList: true });
 
-  bindView();
+  const stopVisibility =
+    doc && typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (scrollObserved) {
+              setScrollObserved(false);
+              pendingScrollClip = true;
+            }
+            return;
+          }
+          if (pendingBind) {
+            pendingBind = false;
+            pendingSync = false;
+            pendingScrollClip = false;
+            bindView();
+          } else if (pendingSync) {
+            pendingSync = false;
+            pendingScrollClip = false;
+            syncStickyHeight();
+            if (stickyHeight > 0) setScrollObserved(true);
+          } else if (pendingScrollClip) {
+            pendingScrollClip = false;
+            if (stickyHeight > 0) {
+              setScrollObserved(true);
+              applyClips();
+            }
+          }
+        }, doc)
+      : () => {};
+
+  if (isPageHidden(doc)) {
+    pendingBind = true;
+  } else {
+    bindView();
+  }
 
   return () => {
     stopVisibility();

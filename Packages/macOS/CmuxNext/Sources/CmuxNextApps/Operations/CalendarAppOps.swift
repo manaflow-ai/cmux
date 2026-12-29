@@ -210,8 +210,10 @@ actor EventKitCalendarSource: CalendarEventSource {
     }
 
     /// The calendar's color as `#rrggbb` in sRGB, or nil when it has none or will not convert.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     nonisolated static func hex(_ color: CGColor?) -> String? {
-        guard let color, let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let color, let space = Self.srgbSpace,
               let srgb = color.converted(to: space, intent: .defaultIntent, options: nil),
               let parts = srgb.components, parts.count >= 3 else { return nil }
         let channel = { (value: CGFloat) in Int((min(max(value, 0), 1) * 255).rounded()) }

@@ -245,6 +245,7 @@ pub(crate) fn format_compact_event(v: &Value) -> String {
 }
 
 /// `acpmux session tail` (default unfiltered JSON-lines mode).
+#[allow(dead_code)]
 pub(crate) async fn tail(
     client: Arc<Client>,
     key: &str,
@@ -563,6 +564,7 @@ pub(crate) struct Out<W: Write> {
 }
 
 impl<W: Write> Out<W> {
+    #[cfg(test)]
     pub(crate) fn new(id: &str, suppress_reads: bool, w: W) -> Self {
         Self::with_filter(id, suppress_reads, TailFilter::default(), w)
     }
