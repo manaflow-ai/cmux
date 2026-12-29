@@ -65,16 +65,22 @@ export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: 
   return account ? `${t(status)} · ${account}` : t(status);
 }
 
+function isJsWhitespace(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code === 32 || (code >= 9 && code <= 13)) return true;
+  return code >= 160 && WS_RE.test(text[index]!);
+}
+
 export function matchesSourceQuery(text: string, query: string): boolean {
   const q = query.toLowerCase();
   const len = q.length;
   let pos = 0;
   let lower: string | undefined;
   while (pos < len) {
-    while (pos < len && q.charCodeAt(pos) <= 32) pos += 1;
+    while (pos < len && isJsWhitespace(q, pos)) pos += 1;
     if (pos >= len) break;
     let end = pos + 1;
-    while (end < len && q.charCodeAt(end) > 32) end += 1;
+    while (end < len && !isJsWhitespace(q, end)) end += 1;
     lower ??= text.toLowerCase();
     if (!lower.includes(q.slice(pos, end))) return false;
     pos = end + 1;

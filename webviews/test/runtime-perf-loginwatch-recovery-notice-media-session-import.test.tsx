@@ -327,6 +327,8 @@ describe("Wave 4J runtime perf regressions", () => {
     expect(matchesSourceQuery("manaflow/cmux-next", "   ")).toBe(true);
     expect(matchesSourceQuery("manaflow/cmux-next", "MANA  NEXT")).toBe(true);
     expect(matchesSourceQuery("manaflow/cmux-next", "mana missing")).toBe(false);
+    expect(matchesSourceQuery("manaflow/cmux-next", "mana\u00a0next")).toBe(true);
+    expect(matchesSourceQuery("manaflow/cmux-next", "mana\u3000next")).toBe(true);
 
     const folders = cloudSourceFolders(
       [
@@ -422,7 +424,7 @@ describe("Wave 4J runtime perf regressions", () => {
   });
 
   test("nextStepAsk scans quotes without split and preserves ask extraction and rest trimming", async () => {
-    const { answerOf, answerPreview, nextStepAsk } = await importWithDom(
+    const { answerOf, pickedAnswer, answerPreview, nextStepAsk } = await importWithDom(
       () => import("../src/agent-session/acpmux/conversation/nextStepAsk"),
     );
     const ask = nextStepAsk("Intro paragraph.\n\n[taste] Pick a theme?\n- Light\n- Dark\n\nOutro paragraph.");
@@ -433,6 +435,10 @@ describe("Wave 4J runtime perf regressions", () => {
     expect(answerOf("Pick a theme?", "> Claude: Pick a theme?\n\nDark\nPlease")).toBe("Dark\nPlease");
     expect(answerOf("Pick a theme?", "> Other question?\n\nDark")).toBe("> Other question?\n\nDark");
     expect(answerOf("Pick a theme?", "> Pick a theme?\n")).toBe("");
+    expect(answerOf("   ", "\n> Foo")).toBe("\n> Foo");
+    expect(
+      pickedAnswer({ tag: "", question: "Q?", options: [{ label: "Bar" }], rest: "" }, "\n> Foo\n\nBar"),
+    ).toBeUndefined();
     expect(answerPreview("> Claude: Pick a theme?\n> Line two\n\nDark")).toEqual({
       question: "Claude: Pick a theme? Line two",
       answer: "Dark",

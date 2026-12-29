@@ -187,7 +187,7 @@ export function decisionIds(text: string): string[] {
 /// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
 /// quotes another asking of the same question (the agent reworded it, or asked it again in a later
 /// turn) is still an answer.
-const QUOTE_PREFIX_RE = /^\s{0,3}>/;
+const QUOTE_PREFIX_RE = /^[^\S\n]{0,3}>/;
 
 function unquoted(reply: string): string {
   if (!QUOTE_PREFIX_RE.test(reply)) return reply;
@@ -197,7 +197,7 @@ function unquoted(reply: string): string {
     const nl = reply.indexOf("\n", pos);
     const lineEnd = nl < 0 ? len : nl;
     const line = reply.slice(pos, lineEnd);
-    if (!QUOTE_PREFIX_RE.test(line)) return reply.slice(pos).trim();
+    if (!QUOTE_PREFIX_RE.test(line)) return pos === 0 ? reply : reply.slice(pos).trim();
     if (nl < 0) return "";
     pos = nl + 1;
   }
@@ -274,6 +274,7 @@ export function answerOf(question: string, reply: string): string {
     if (nl < 0) break;
     pos = nl + 1;
   }
+  if (quoteLines === 0) return reply;
   quoted = quoted.trim();
   const asked = question.trim();
   if (quoted !== asked && !quoted.endsWith(`: ${asked}`)) return reply;
