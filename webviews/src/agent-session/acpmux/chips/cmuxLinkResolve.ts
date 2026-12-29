@@ -91,12 +91,10 @@ export function cmuxLinkInfoFrom(
   if (target.kind === "workspace" || target.kind === "pane" || target.kind === "tab") {
     const place = reads.place;
     if (!place || place.kind !== target.kind) return undefined;
-    return {
-      kind: place.kind,
-      title: place.title,
-      ...(place.host && { host: place.host }),
-      ...(place.workspace && { workspace: place.workspace }),
-    };
+    const out: CmuxLinkInfo = { kind: place.kind, title: place.title };
+    if (place.host) out.host = place.host;
+    if (place.workspace) out.workspace = place.workspace;
+    return out;
   }
   if (!namesChat(target)) return undefined;
   const harness = (target.kind === "agent" ? target.harness : undefined) ?? reads.harness ?? resolved?.harness;

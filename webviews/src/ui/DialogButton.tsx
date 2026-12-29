@@ -5,6 +5,7 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { cx } from "./cx";
 import { KeyHint } from "./KeyHint";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The key that presses a dialog button: Return, Escape, an arrow (viewers step with them), or
  * Command plus one character. */
@@ -59,6 +60,7 @@ export function DialogButton({
   const command = dialogKey && typeof dialogKey === "object" ? dialogKey.command.toLowerCase() : null;
   useEffect(() => {
     if (!command) return;
+    const doc = ref.current?.ownerDocument ?? document;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== command)
@@ -69,8 +71,26 @@ export function DialogButton({
       event.stopPropagation();
       button.click();
     };
-    document.addEventListener("keydown", press, true);
-    return () => document.removeEventListener("keydown", press, true);
+    let attached = false;
+    const attachKey = () => {
+      if (attached) return;
+      doc.addEventListener("keydown", press, true);
+      attached = true;
+    };
+    const detachKey = () => {
+      if (!attached) return;
+      doc.removeEventListener("keydown", press, true);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attachKey();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detachKey();
+      else attachKey();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detachKey();
+    };
   }, [command]);
   return (
     <button

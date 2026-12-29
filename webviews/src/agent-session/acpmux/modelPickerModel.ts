@@ -63,7 +63,7 @@ export function pickerFaceHarness(catalog: ModelPickerProps["catalog"]): string 
   for (let i = 0; i < catalog.length; i += 1) {
     const entry = catalog[i]!;
     if (entry.folder) {
-      firstProfileId ??= entry.id;
+      if (firstProfileId === undefined) firstProfileId = entry.id;
       continue;
     }
     if (!entry.notInstalled && entry.pickable !== false) return entry.id;
@@ -98,7 +98,6 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         id: entry.id,
         ids: [entry.id],
         name,
-        ...(entry.family ? { family: entry.family } : {}),
         get models() {
           if (!models) {
             models = [...sources[0]!.models];
@@ -114,12 +113,13 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
                     byId.set(model.id, models.length);
                     models.push(model);
                   } else if (!models[index]!.efforts?.length && model.efforts?.length) {
-                    models[index] = {
+                    const merged: HarnessChoice["models"][number] = {
                       ...models[index]!,
                       efforts: model.efforts,
-                      ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-                      ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
                     };
+                    if (model.defaultEffort) merged.defaultEffort = model.defaultEffort;
+                    if (model.effortsDeclared !== undefined) merged.effortsDeclared = model.effortsDeclared;
+                    models[index] = merged;
                   }
                 }
               }
@@ -128,51 +128,53 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           return models;
         },
         unavailable: entry.unavailable,
-        ...(entry.signInRefusal ? { signInRefusal: true as const } : {}),
         acpmuxHarness: entry.id,
         login: entry.auth?.login,
-        ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
-        ...(entry.notInstalled ? { notInstalled: true } : {}),
-        ...(entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
-        ...(entry.top ? { top: entry.top } : {}),
-        ...(entry.mark ? { mark: entry.mark } : {}),
-        ...(entry.accountName ? { accountName: entry.accountName } : {}),
       };
+      if (entry.family) next.family = entry.family;
+      if (entry.signInRefusal) next.signInRefusal = true;
+      if (entry.kind) next.kind = entry.kind;
+      if (entry.notInstalled) next.notInstalled = true;
+      if (entry.checking && !entry.signInRefusal) next.checking = true;
+      if (entry.top) next.top = entry.top;
+      if (entry.mark) next.mark = entry.mark;
+      if (entry.accountName) next.accountName = entry.accountName;
       result.push(next);
       byName.set(key, { choice: next, sources });
       return;
     }
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
-    existing.choice.family ??= entry.family;
+    if (existing.choice.family === undefined) existing.choice.family = entry.family;
     // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
     if (!entry.unavailable) {
       existing.choice.unavailable = undefined;
       delete existing.choice.signInRefusal;
     }
-    existing.choice.top ??= entry.top;
+    if (existing.choice.top === undefined) existing.choice.top = entry.top;
   };
   let hasNotInstalled = false;
   for (let i = 0; i < catalog.length; i += 1) {
     const entry = catalog[i]!;
     if (entry.folder) {
-      profiles.push({
+      const profile: HarnessChoice = {
         id: entry.id,
         ids: [entry.id],
         name: entry.name,
-        ...(entry.family ? { family: entry.family } : {}),
         get models() {
           return entry.models;
         },
         unavailable: entry.unavailable,
         acpmuxHarness: entry.id,
         login: entry.auth?.login,
-        ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: entry.pickable !== false,
         folder: entry.folder,
         mark: knownMark(entry.icon, entry.family, entry.id),
-      });
+      };
+      if (entry.family) profile.family = entry.family;
+      if (entry.kind) profile.kind = entry.kind;
+      profiles.push(profile);
       continue;
     }
     if (entry.notInstalled) {

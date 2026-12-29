@@ -1,5 +1,6 @@
 // The native document resource names the restored tab before the daemon handshake answers.
 // This context only selects retained history to paint; connection identity still comes from ready.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AcpmuxDirectClient } from "./direct";
 import type { AcpmuxSnapshot } from "./model";
 import { keepHandedTail, keptTail, observeHostTail } from "./tailCache";
@@ -43,12 +44,28 @@ export function consumeInlineRestoredTail(session?: string): InlineRestoredTail 
 /// `draw` gets the tail's rows and whether the chat was running when it was kept: the rows say
 /// nothing of what it does now (`retainedSnapshot` strips its status), so they never draw it working.
 export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot, keptRunning: boolean) => void): () => void {
+  const doc = typeof document === "undefined" ? undefined : document;
   let stopRead: (() => void) | undefined;
+  let stopVisibility: (() => void) | undefined;
+  let attached = false;
   let requested = false;
+  let disposed = false;
+
+  const detach = () => {
+    if (!attached) return;
+    window.removeEventListener(RESTORED_EVENT, read);
+    attached = false;
+  };
+  const stopListening = () => {
+    detach();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
   const read = () => {
     const session = restoredChatSession();
-    if (requested || !session) return;
+    if (disposed || requested || !session) return;
     requested = true;
+    stopListening();
     const inline = consumeInlineRestoredTail(session);
     if (inline) {
       draw(inline.snapshot, inline.keptRunning);
@@ -59,10 +76,31 @@ export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot, keptRunning: 
       if (snapshot?.rows.length) draw(snapshot, tail.summary?.status === "running");
     });
   };
-  window.addEventListener(RESTORED_EVENT, read);
+  const attach = () => {
+    if (attached || requested || disposed) return;
+    window.addEventListener(RESTORED_EVENT, read);
+    attached = true;
+  };
+
   read();
+  if (!requested) {
+    if (!isPageHidden(doc)) attach();
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (disposed || requested) {
+        stopListening();
+        return;
+      }
+      if (hidden) {
+        detach();
+      } else {
+        attach();
+        read();
+      }
+    }, doc);
+  }
   return () => {
+    disposed = true;
+    stopListening();
     stopRead?.();
-    window.removeEventListener(RESTORED_EVENT, read);
   };
 }
