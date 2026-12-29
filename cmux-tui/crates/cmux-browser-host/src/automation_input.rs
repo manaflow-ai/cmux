@@ -372,7 +372,7 @@ impl InputEmitter {
             t_ms: now_ms(),
         };
         let Ok(payload) = serde_json::to_value(&event) else { return };
-        *seq += 1;
+        *seq = seq.saturating_add(1);
         let event = DriverEvent { name: EVENT.to_owned(), payload };
         if !via(event.clone()) {
             (self.sink)(event);

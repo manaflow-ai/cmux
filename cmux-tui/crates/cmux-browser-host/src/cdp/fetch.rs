@@ -177,16 +177,19 @@ impl Inner {
                 // the idle limit bounds it too, also without a total limit
                 // (a navigation Chromium never answers must not hold the
                 // call forever).
-                let mut deadline = Instant::now() + timeout_of(params);
+                let mut deadline = crate::protocol::deadline_after(timeout_of(params));
                 if let Some(idle) =
                     params.get("idleTimeoutMs").and_then(Value::as_u64).filter(|ms| *ms > 0)
                 {
-                    deadline = deadline.min(Instant::now() + Duration::from_millis(idle));
+                    deadline =
+                        deadline.min(crate::protocol::deadline_after(Duration::from_millis(idle)));
                 }
                 let mut shell = self.open_shell(&shell_url, deadline)?;
                 self.run_in(run_id, &shell.target)?;
-                let left =
-                    deadline.saturating_duration_since(Instant::now()).as_millis().max(1) as u64;
+                let left = u64::try_from(
+                    deadline.saturating_duration_since(Instant::now()).as_millis().max(1),
+                )
+                .unwrap_or(u64::MAX);
                 self.navigate(&json!({"targetId": shell.target, "url": shell_url,
                     "waitUntil": "domcontentloaded", "timeoutMs": left}))?;
                 if let Some(id) = run_id {
@@ -253,7 +256,7 @@ impl Inner {
             Some(target) => {
                 let _ = self
                     .evaluate(&json!({"targetId": target, "world": "host", "source": ABORT,
-                    "args": [id], "timeoutMs": INTERNAL_TIMEOUT.as_millis() as u64}));
+                    "args": [id], "timeoutMs": u64::try_from(INTERNAL_TIMEOUT.as_millis()).unwrap_or(u64::MAX)}));
             }
             None => {}
         }
@@ -303,7 +306,9 @@ impl Inner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .add_shell(&shell.target, shell_url);
-        let left = deadline.saturating_duration_since(Instant::now()).as_millis().max(1) as u64;
+        let left =
+            u64::try_from(deadline.saturating_duration_since(Instant::now()).as_millis().max(1))
+                .unwrap_or(u64::MAX);
         let session = self.session(&json!({"targetId": shell.target, "timeoutMs": left}))?;
         self.send(&session, "Network.setBypassServiceWorker", json!({"bypass": true}))?;
         Ok(shell)
@@ -403,7 +408,7 @@ impl Inner {
         // still applies.
         let timeout_ms =
             params.get("timeoutMs").and_then(Value::as_u64).unwrap_or(DEFAULT_FETCH_TIMEOUT_MS);
-        let call_timeout_ms = if timeout_ms == 0 { 0 } else { timeout_ms + 5_000 };
+        let call_timeout_ms = if timeout_ms == 0 { 0 } else { timeout_ms.saturating_add(5_000) };
         let max_bytes = params.get("maxBytes").and_then(Value::as_u64).unwrap_or(u64::MAX);
         // The token goes as a header; the request worker removes it.
         let mut headers = params.get("headers").cloned().unwrap_or(json!([]));
@@ -432,7 +437,7 @@ impl Inner {
             .map_err(|error| DriverError::new(error.code, format!("fetch: {}", error.message)))?;
         // `redirect: "manual"`: the host follows the redirect itself; its
         // status and Location were read at the response stage.
-        if head["type"] == "opaqueredirect" {
+        if head.get("type").and_then(Value::as_str) == Some("opaqueredirect") {
             let (status, location) = self
                 .cors
                 .lock()
@@ -448,8 +453,8 @@ impl Inner {
             }
             return Ok(result);
         }
-        let id = head["id"].as_str().unwrap_or("").to_owned();
-        let size = head["size"].as_u64().unwrap_or(0);
+        let id = head.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let size = head.get("size").and_then(Value::as_u64).unwrap_or(0);
         let mut body = String::new();
         let mut pulled = Ok(());
         let mut start = 0;
@@ -465,18 +470,18 @@ impl Inner {
                     break;
                 }
             }
-            start += CHUNK_BYTES;
+            start = start.saturating_add(CHUNK_BYTES);
         }
         let _ = host(DROP, json!([id]));
         pulled?;
-        let url = head["url"].as_str().unwrap_or("").to_owned();
+        let url = head.get("url").and_then(Value::as_str).unwrap_or("").to_owned();
         let remote_ip = self.response_address(session, &url, params);
         let mut result = json!({
             "url": url,
-            "status": head["status"],
-            "statusText": head["statusText"],
-            "redirected": head["redirected"],
-            "headers": head["headers"],
+            "status": head.get("status").cloned().unwrap_or(Value::Null),
+            "statusText": head.get("statusText").cloned().unwrap_or(Value::Null),
+            "redirected": head.get("redirected").cloned().unwrap_or(Value::Null),
+            "headers": head.get("headers").cloned().unwrap_or(Value::Null),
             "bodyBase64": body,
         });
         if let Some(ip) = remote_ip {
@@ -493,7 +498,8 @@ impl Inner {
         url: &str,
         params: &Value,
     ) -> Option<String> {
-        let deadline = Instant::now() + Duration::from_secs(1).min(timeout_of(params));
+        let deadline =
+            crate::protocol::deadline_after(Duration::from_secs(1).min(timeout_of(params)));
         self.wait_for(&session.target_id, deadline, "the response's address", |tab| {
             tab.responses.iter().rev().find(|(seen, _)| *seen == url).map(|(_, ip)| Ok(ip.clone()))
         })

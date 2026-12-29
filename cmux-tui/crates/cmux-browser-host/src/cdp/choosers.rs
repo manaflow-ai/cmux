@@ -80,9 +80,9 @@ impl State {
         let Some(tab) = self.tabs.get_mut(target_id) else {
             return;
         };
-        tab.pending_choosers += 1;
+        tab.pending_choosers = tab.pending_choosers.saturating_add(1);
         self.choosers.retain(|_, chooser| chooser.target != target_id);
-        self.next_chooser += 1;
+        self.next_chooser = self.next_chooser.saturating_add(1);
         let chooser_id = format!("c{}", self.next_chooser);
         self.choosers.insert(
             chooser_id.clone(),
@@ -103,7 +103,7 @@ impl Inner {
     /// `input.setFiles { targetId, frameId, element, files }`.
     pub(super) fn set_files(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let frame_id = self.frame_or_main(&session, params)?;
         let element = required_str(params, "element")?;
         let files = params.get("files").cloned().unwrap_or_else(|| json!([]));
@@ -129,7 +129,7 @@ impl Inner {
             known.then(|| state.choosers.remove(chooser_id)).flatten()
         }
         .ok_or_else(|| DriverError::not_found(format!("File chooser {chooser_id} is gone")))?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let cancel = params.get("cancel").and_then(Value::as_bool).unwrap_or(false);
         let (function, args) = if cancel {
             (CANCEL, vec![])
@@ -148,7 +148,7 @@ impl Inner {
     pub(super) fn send_chooser_opened(&self, target_id: &str, chooser_id: &str) {
         let chooser = self.lock().choosers.get(chooser_id).cloned();
         if let Some(chooser) = chooser {
-            let deadline = Instant::now() + INTERNAL_TIMEOUT;
+            let deadline = crate::protocol::deadline_after(INTERNAL_TIMEOUT);
             let element = self
                 .on_chooser_input(&chooser, deadline, |agent, object| {
                     self.call_on(agent, object, HANDLE_OF, vec![], deadline)
@@ -199,7 +199,7 @@ impl Inner {
         if self.lock().next_chooser == before {
             return reply;
         }
-        let deadline = Instant::now() + CHOOSER_EVENT_WAIT;
+        let deadline = crate::protocol::deadline_after(CHOOSER_EVENT_WAIT);
         if let Some(target) = params.get("targetId").and_then(Value::as_str) {
             let _ = self.wait_for(target, deadline, "file chooser events", |tab| {
                 (tab.pending_choosers == 0).then_some(Ok(()))
@@ -254,7 +254,7 @@ impl Inner {
                 deadline,
             )
             .and_then(|resolved| {
-                let object = resolved["object"]["objectId"].as_str().ok_or_else(|| {
+                let object = resolved.get("object").and_then(|o| o.get("objectId")).and_then(Value::as_str).ok_or_else(|| {
                     DriverError::new(ErrorCode::Stale, "The file chooser's input is gone")
                 })?;
                 f(&agent, object)
@@ -282,7 +282,7 @@ impl Inner {
         if let Some(details) = reply.get("exceptionDetails") {
             return Err(evaluation_error(details));
         }
-        Ok(reply["result"].get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
     }
 }
 

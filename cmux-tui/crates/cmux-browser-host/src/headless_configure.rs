@@ -209,7 +209,7 @@ impl HeadlessSource {
         }
         let context = self.driver().create_incognito_context()?;
         let mut configs = self.configs();
-        configs.next_store += 1;
+        configs.next_store = configs.next_store.saturating_add(1);
         let name = format!("{}/incognito-{}", self.profile, configs.next_store);
         configs.stores.insert(
             context.clone(),
@@ -306,7 +306,7 @@ impl HeadlessSource {
         let (overrides, tabs, stores_changed) = {
             let mut configs = self.configs();
             if let Some(Some(context)) = &proxy {
-                configs.next_store += 1;
+                configs.next_store = configs.next_store.saturating_add(1);
                 let name = format!("{}/proxy-{}", self.profile, configs.next_store);
                 configs.stores.insert(
                     context.clone(),
@@ -372,7 +372,7 @@ impl HeadlessSource {
             None => {
                 let context = self.driver().create_private_context()?;
                 let mut configs = self.configs();
-                configs.next_store += 1;
+                configs.next_store = configs.next_store.saturating_add(1);
                 let name = format!("{}/private-{}", self.profile, configs.next_store);
                 configs.stores.insert(
                     context.clone(),
@@ -449,7 +449,7 @@ impl HeadlessSource {
         };
         {
             let mut configs = self.configs();
-            configs.next_store += 1;
+            configs.next_store = configs.next_store.saturating_add(1);
             let name = format!("{}/policy-{}", self.profile, configs.next_store);
             configs.stores.insert(
                 context.clone(),

@@ -113,7 +113,7 @@ impl VmSession {
         }
         // The VM answers at its own deadline; the grace covers a VM stuck in
         // a callback, so a caller never waits forever.
-        match wait.recv_timeout(timeout.saturating_add(CALLBACK_BUDGET * 2)) {
+        match wait.recv_timeout(timeout.saturating_add(CALLBACK_BUDGET.saturating_mul(2))) {
             Ok(outcome) => outcome,
             Err(mpsc::RecvTimeoutError::Timeout) => EvalOutcome {
                 output: Vec::new(),
@@ -176,7 +176,7 @@ struct Shared {
 impl Shared {
     fn set_timer(&mut self, id: f64, delay: Duration, repeat: bool) {
         self.clear_timer(id);
-        self.timer_seq += 1;
+        self.timer_seq = self.timer_seq.saturating_add(1);
         let now = Instant::now();
         let key = (now.checked_add(delay.min(MAX_TIMER_DELAY)).unwrap_or(now), self.timer_seq);
         self.timers.insert(key, (id, repeat.then_some(delay)));
@@ -242,7 +242,8 @@ fn run(
         let interrupted = interrupted.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
             let at = interrupt_at.load(Ordering::Relaxed);
-            let over = at != u64::MAX && base.elapsed().as_millis() as u64 >= at;
+            let over = at != u64::MAX
+                && u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX) >= at;
             if over {
                 interrupted.store(true, Ordering::Relaxed);
             }
@@ -260,13 +261,19 @@ fn run(
     // Each callback runs under the earlier of its own budget and the running
     // evaluation's deadline; afterwards the evaluation's deadline applies again.
     let callback_deadline = |interrupt_at: &AtomicU64| {
-        let at = (Instant::now() + CALLBACK_BUDGET).duration_since(base).as_millis() as u64;
+        let at = u64::try_from(
+            crate::protocol::deadline_after(CALLBACK_BUDGET)
+                .saturating_duration_since(base)
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX);
         interrupt_at.store(at.min(interrupt_at.load(Ordering::Relaxed)), Ordering::Relaxed);
     };
     let restore_deadline = |interrupt_at: &AtomicU64, running: &Option<Running>| {
-        let at = running
-            .as_ref()
-            .map_or(u64::MAX, |r| r.deadline.duration_since(base).as_millis() as u64);
+        let at = running.as_ref().map_or(u64::MAX, |r| {
+            u64::try_from(r.deadline.saturating_duration_since(base).as_millis())
+                .unwrap_or(u64::MAX)
+        });
         interrupt_at.store(at, Ordering::Relaxed);
     };
     let mut running: Option<Running> = None;
@@ -282,14 +289,18 @@ fn run(
             let cell = {
                 let mut shared = shared.borrow_mut();
                 shared.output.clear();
-                shared.last_cell += 1;
+                shared.last_cell = shared.last_cell.saturating_add(1);
                 shared.cell = shared.last_cell;
                 shared.cell
             };
             let now = Instant::now();
             let deadline =
                 now.checked_add(timeout.min(Duration::from_secs(24 * 60 * 60))).unwrap_or(now);
-            interrupt_at.store(deadline.duration_since(base).as_millis() as u64, Ordering::Relaxed);
+            interrupt_at.store(
+                u64::try_from(deadline.saturating_duration_since(base).as_millis())
+                    .unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
             let started = context.with(|ctx| -> Result<Persistent<Promise<'static>>, String> {
                 let eval = entry(&ctx, &shared, "__cmuxReplEval")
                     .ok_or_else(|| "the REPL runtime did not define __cmuxReplEval".to_owned())?;
@@ -546,13 +557,15 @@ fn install(
                             .map(|bytes| crate::fs_sandbox::base64_encode(&host.mask_bytes(&bytes)))
                     };
                     if op == "writeFile"
-                        && let Some(encoded) = args["base64"].as_str().and_then(masked)
+                        && let Some(encoded) =
+                            args.get("base64").and_then(Value::as_str).and_then(masked)
                     {
                         args.set("base64", Value::String(encoded));
                     }
                     let mut result = sandbox.call(&op, &args);
                     if op == "readFile"
-                        && let Some(encoded) = result["ok"].as_str().and_then(masked)
+                        && let Some(encoded) =
+                            result.get("ok").and_then(Value::as_str).and_then(masked)
                     {
                         result.set("ok", Value::String(encoded));
                     }
@@ -613,7 +626,7 @@ fn install(
             "setTimer",
             Function::new(ctx.clone(), move |id: f64, delay: f64, repeat: bool| {
                 let delay = Duration::from_millis(if delay.is_finite() && delay > 0.0 {
-                    delay.min(2_147_483_647.0) as u64
+                    crate::protocol::f64_to_u64_trunc(delay, 2_147_483_647)
                 } else {
                     0
                 });
@@ -677,16 +690,21 @@ fn install(
             // session's fs sandbox, so its values never enter the VM.
             if name == "secrets"
                 && op == "load"
-                && let Some(path) = args["path"].as_str()
+                && let Some(path) = args.get("path").and_then(Value::as_str)
             {
                 let read = sandbox.call("readFile", &json!({"path": path}));
-                let Some(text) = read["ok"]
+                let Some(text) = read
+                    .get("ok")
+                    .unwrap_or(&Value::Null)
                     .as_str()
                     .and_then(crate::fs_sandbox::base64_decode)
                     .and_then(|bytes| String::from_utf8(bytes).ok())
                 else {
-                    let message =
-                        read["error"]["message"].as_str().unwrap_or("could not read the file");
+                    let message = read
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("could not read the file");
                     return answer(Err(("invalid", format!("secrets.load: {message}"))));
                 };
                 let Ok(object) = serde_json::from_str::<Value>(&text) else {

@@ -20,7 +20,7 @@ const DRAG_START_WAIT: Duration = Duration::from_millis(500);
 impl Inner {
     pub(super) fn drag(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let modifiers = modifier_bits(params)?;
         let (button, bit) = mouse_button(params.get("button").and_then(Value::as_str))?;
         let path = params
@@ -43,7 +43,7 @@ impl Inner {
             &session,
             "Input.setInterceptDrags",
             json!({"enabled": false}),
-            deadline.max(Instant::now() + INTERNAL_TIMEOUT),
+            deadline.max(crate::protocol::deadline_after(INTERNAL_TIMEOUT)),
         );
         self.set_drag_data(&session.target_id, None);
         result.map(|()| Value::Null)
@@ -76,12 +76,14 @@ impl Inner {
                 deadline,
             )
         };
-        let start = path[0];
+        let Some((&start, rest)) = path.split_first() else {
+            return Err(DriverError::invalid("drag: path must not be empty"));
+        };
         mouse("mouseMoved", start, 0)?;
         mouse("mousePressed", start, bit)?;
         let mut data: Option<Value> = None;
         let mut last = start;
-        for &point in &path[1..] {
+        for &point in rest {
             last = point;
             if let Some(data) = &data {
                 self.set_mouse(&session.target_id, point, bit);

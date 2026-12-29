@@ -109,7 +109,7 @@ impl CdpDriver {
             .map(str::to_owned)
             .ok_or_else(|| DriverError::invalid("attach_page needs a page-rooted connection"))?;
         let reply = conn.call(Some(&alias), "Target.getTargetInfo", json!({}), INTERNAL_TIMEOUT)?;
-        let info = reply["targetInfo"].clone();
+        let info = reply.get("targetInfo").cloned().unwrap_or(Value::Null);
         let target_id = info
             .get("targetId")
             .and_then(Value::as_str)
@@ -188,7 +188,7 @@ impl CdpDriver {
         )?;
         // Pages that existed before auto-attach (the launch tab) are attached explicitly.
         let targets = conn.call(None, "Target.getTargets", json!({}), INTERNAL_TIMEOUT)?;
-        for info in targets["targetInfos"].as_array().into_iter().flatten() {
+        for info in targets.get("targetInfos").and_then(Value::as_array).into_iter().flatten() {
             let (Some("page"), Some(target_id)) = (
                 info.get("type").and_then(Value::as_str),
                 info.get("targetId").and_then(Value::as_str),
@@ -590,7 +590,8 @@ impl Inner {
             self.seed_load_state(target_id, session_id);
         }
         if let Some(Ok(tree)) = results.get(1) {
-            let frame = &tree["frameTree"]["frame"];
+            let frame =
+                tree.get("frameTree").and_then(|ft| ft.get("frame")).unwrap_or(&Value::Null);
             let mut state = self.lock();
             if let Some(tab) = state.tabs.get_mut(target_id)
                 && tab.main_frame.is_none()
@@ -701,7 +702,7 @@ impl Inner {
             }
             state = self
                 .changed
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -716,7 +717,7 @@ impl Inner {
         if !self.lock().tabs.contains_key(target_id) {
             return Err(DriverError::not_found(format!("No tab {target_id}")));
         }
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         self.wait_for(target_id, deadline, "the tab to be ready", |tab| {
             tab.ready.then(|| match &tab.setup_error {
                 Some(error) => Err(DriverError::closed(format!("Tab setup failed: {error}"))),
@@ -782,7 +783,7 @@ impl Inner {
         context: Option<&str>,
         overrides: Option<super::state::TabOverrides>,
     ) -> Result<Value, DriverError> {
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let background = params.get("background").and_then(Value::as_bool).unwrap_or(false);
         let mut create = json!({"url": "about:blank", "background": true});
         if let Some(context) = context {
@@ -810,7 +811,7 @@ impl Inner {
                 }
                 state = self
                     .changed
-                    .wait_timeout(state, deadline - now)
+                    .wait_timeout(state, deadline.saturating_duration_since(now))
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             }
@@ -826,7 +827,9 @@ impl Inner {
             self.set_tab_overrides(&target_id, overrides)?;
         }
         if let Some(url) = params.get("url").and_then(Value::as_str).filter(|url| !url.is_empty()) {
-            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
+            let left =
+                u64::try_from(deadline.saturating_duration_since(Instant::now()).as_millis())
+                    .unwrap_or(u64::MAX);
             self.navigate(&json!({"targetId": target_id, "url": url, "waitUntil": "commit", "timeoutMs": left}))?;
         }
         Ok(json!({"targetId": target_id}))
@@ -834,7 +837,7 @@ impl Inner {
 
     pub(super) fn tabs_close(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         if params.get("runBeforeUnload").and_then(Value::as_bool) == Some(true) {
             // Fires beforeunload; a handler that asks opens a dialog instead of closing.
             self.send(&session, "Page.close", json!({}))?;
@@ -857,7 +860,7 @@ impl Inner {
             }
             state = self
                 .changed
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -889,7 +892,7 @@ impl Inner {
         if let Some(text) = params.get("promptText").and_then(Value::as_str) {
             args.set("promptText", json!(text));
         }
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         self.send_on(&session_id, "Page.handleJavaScriptDialog", args, deadline)?;
         self.lock().dialogs.remove(dialog_id);
         Ok(Value::Null)
@@ -914,7 +917,7 @@ impl Inner {
         if let Some(refused) = super::clipboard::raw_refusal(method, &args) {
             return Err(refused);
         }
-        self.send_until(&session, method, args, Instant::now() + timeout_of(params))
+        self.send_until(&session, method, args, crate::protocol::deadline_after(timeout_of(params)))
     }
 }
 
@@ -960,9 +963,11 @@ pub(super) fn cookie_matches(cookie: &Value, url: &url::Url) -> bool {
     let url_path = url.path();
     let path_ok = url_path == path
         || (url_path.starts_with(path)
-            && (path.ends_with('/') || url_path[path.len()..].starts_with('/')));
-    let secure_ok =
-        cookie["secure"].as_bool() != Some(true) || url.scheme() == "https" || host == "localhost";
+            && (path.ends_with('/')
+                || url_path.get(path.len()..).is_some_and(|rest| rest.starts_with('/'))));
+    let secure_ok = cookie.get("secure").and_then(Value::as_bool) != Some(true)
+        || url.scheme() == "https"
+        || host == "localhost";
     domain_ok && path_ok && secure_ok
 }
 

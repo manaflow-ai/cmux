@@ -470,11 +470,11 @@ impl Host {
         let max_output = params
             .get("maxOutput")
             .and_then(Value::as_u64)
-            .map(|n| n as usize)
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
             .unwrap_or(DEFAULT_MAX_OUTPUT);
         let started = std::time::Instant::now();
         let outcome = session.vm.eval_with(code, timeout, &json!({"maxOutput": max_output}));
-        let duration_ms = started.elapsed().as_millis() as u64;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut stream = session.gate.masker().stream();
         let mut text = String::new();
         for (_, line) in &outcome.output {
@@ -684,9 +684,9 @@ fn cap(text: &mut String, max: usize) -> bool {
     }
     let mut cut = max;
     while !text.is_char_boundary(cut) {
-        cut -= 1;
+        cut = cut.saturating_sub(1);
     }
-    let dropped = text.len() - cut;
+    let dropped = text.len().saturating_sub(cut);
     text.truncate(cut);
     text.push_str(&format!("\n… {dropped} more bytes (raise maxOutput)"));
     true

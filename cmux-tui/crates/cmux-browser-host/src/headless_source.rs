@@ -82,7 +82,7 @@ impl Live {
             if options.headless { driver.call("tabs.list", &json!({})).ok() } else { None };
         if let Some(Value::Array(tabs)) = start_tabs {
             for tab in tabs {
-                if let Some(target) = tab["targetId"].as_str() {
+                if let Some(target) = tab.get("targetId").and_then(Value::as_str) {
                     let _ = driver.call("tabs.close", &json!({"targetId": target}));
                 }
             }
@@ -534,7 +534,7 @@ impl TabSource for SharedHeadless {
     fn lease(&self, op: &LeaseOp, caller: &LeaseCaller) -> Result<(), LeaseError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
             .unwrap_or(0);
         self.0
             .leases

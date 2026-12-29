@@ -160,3 +160,27 @@ fn patterns_compare_host_names_as_urls_do() {
     assert!(wild.matches(&url("https://shop.xn--bcher-kva.example/"), false));
     assert!(!idn.matches(&url("https://bucher.example/"), false));
 }
+
+#[test]
+fn zero_alloc_domain_pattern_and_browser_page_edge_cases() {
+    let exact = DomainPattern::parse("example.com").expect("parse");
+    assert!(exact.matches(&Url::parse("https://EXAMPLE.COM./path").expect("url"), true));
+    assert!(exact.matches(&Url::parse("https://WWW.EXAMPLE.COM/path").expect("url"), true));
+    assert!(!exact.matches(&Url::parse("https://notexample.com/path").expect("url"), true));
+
+    let wild = DomainPattern::parse("*.github.com").expect("parse");
+    assert!(wild.matches(&Url::parse("https://api.github.com").expect("url"), true));
+    assert!(wild.matches(&Url::parse("https://github.com").expect("url"), true));
+    assert!(!wild.matches(&Url::parse("https://mygithub.com").expect("url"), true));
+
+    let huge_port = DomainPattern::parse("example.com:99999").expect("parse");
+    assert!(!huge_port.matches(&Url::parse("https://example.com").expect("url"), true));
+
+    assert!(is_browser_page("CHROME://settings"));
+    assert!(is_browser_page("ch\trome://settings"));
+    assert!(!is_browser_page("ABOUT:BLANK"));
+    assert!(!is_browser_page("about:srcdoc"));
+    assert!(is_browser_page("about:preferences"));
+    assert!(is_browser_page("cmux-page://CMUX.internal/x"));
+    assert!(!is_browser_page("cmux-page://app.example.dev/x"));
+}

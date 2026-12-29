@@ -80,7 +80,7 @@ pub(crate) fn refusal(addr: SocketAddr, pids: &[i32]) -> Option<String> {
 /// One `GET /json/version` within the budget: `Some(devtools)` for an
 /// answer, `None` when nothing answered in time.
 fn probe(addr: SocketAddr) -> Option<bool> {
-    let deadline = Instant::now() + BUDGET;
+    let deadline = crate::protocol::deadline_after(BUDGET);
     let left = || deadline.saturating_duration_since(Instant::now());
     let mut stream = TcpStream::connect_timeout(&addr, BUDGET).ok()?;
     let request = "GET /json/version HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -107,7 +107,7 @@ fn probe(addr: SocketAddr) -> Option<bool> {
             // The server closed: the answer is whole.
             Ok(0) => return Some(answers_like_devtools(&answer)),
             Err(_) => break,
-            Ok(read) => answer.extend_from_slice(&chunk[..read]),
+            Ok(read) => answer.extend_from_slice(chunk.get(..read).unwrap_or_default()),
         }
     }
     (!answer.is_empty()).then(|| answers_like_devtools(&answer))

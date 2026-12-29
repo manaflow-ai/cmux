@@ -63,15 +63,21 @@ const SELECTOR_METHODS: &[&str] = &["queryAll", "strictError", "splitFrames"];
 /// observe refuses it. Other attribute tests (`role=button[name="x"]`,
 /// `[data-test=a]`) stay allowed.
 fn tests_a_value(selector: &str) -> bool {
-    let text = decode_css_escapes(selector).to_lowercase();
+    let text: std::borrow::Cow<'_, str> = if selector.contains('\\') {
+        std::borrow::Cow::Owned(decode_css_escapes(selector).to_lowercase())
+    } else if selector.is_ascii() && !selector.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Borrowed(selector)
+    } else {
+        std::borrow::Cow::Owned(selector.to_lowercase())
+    };
     if text.contains("@value") {
         return true; // XPath: //input[@value="a"], starts-with(@value, "a")
     }
     text.match_indices("value").any(|(at, _)| {
         // `[value^=`, `[*|value^=`, `[ns|value=`: the name ends the word.
-        let before = text[..at].chars().next_back();
+        let before = text.get(..at).and_then(|head| head.chars().next_back());
         let name_start = matches!(before, Some('[' | '|' | ' ' | '\t'));
-        let rest = text[at + "value".len()..].trim_start();
+        let rest = text.get(at.saturating_add("value".len())..).unwrap_or("").trim_start();
         name_start && matches!(rest.chars().next(), Some('=' | '^' | '$' | '*' | '~' | '|'))
     })
 }
@@ -317,7 +323,7 @@ pub fn evaluate_params(params: &Value) -> Result<Value, DriverError> {
         refusal.error_name = Some(NOT_ALLOWED.to_owned());
         return Err(refusal);
     }
-    let mut call_args = Vec::with_capacity(args.len() + 1);
+    let mut call_args = Vec::with_capacity(args.len().saturating_add(1));
     call_args.push(Value::String(method.to_owned()));
     call_args.extend(args);
     let mut evaluate = json!({
@@ -327,8 +333,10 @@ pub fn evaluate_params(params: &Value) -> Result<Value, DriverError> {
         "awaitPromise": true,
     });
     for key in ["targetId", "frameId", "timeoutMs"] {
-        if let Some(value) = params.get(key) {
-            evaluate[key] = value.clone();
+        if let Some(value) = params.get(key)
+            && let Some(map) = evaluate.as_object_mut()
+        {
+            map.insert(key.to_owned(), value.clone());
         }
     }
     Ok(evaluate)

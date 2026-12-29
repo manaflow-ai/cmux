@@ -37,7 +37,7 @@ impl Linger {
     /// start the waiting thread (none waits yet); otherwise the waiting
     /// thread sees the later deadline when it wakes.
     pub fn idle(&mut self, now: Instant, linger: Duration) -> bool {
-        self.deadline = Some(now + linger);
+        self.deadline = Some(now.checked_add(linger).unwrap_or(now));
         let start = !self.waiting;
         self.waiting = true;
         start
@@ -46,7 +46,9 @@ impl Linger {
     /// The waiting thread's next step at `now`.
     pub fn wait(&mut self, now: Instant) -> Next {
         match self.deadline {
-            Some(deadline) if now < deadline => Next::Sleep(deadline - now),
+            Some(deadline) if now < deadline => {
+                Next::Sleep(deadline.saturating_duration_since(now))
+            }
             Some(_) => {
                 self.deadline = None;
                 self.waiting = false;

@@ -85,8 +85,11 @@ impl Host {
             getrandom::fill(&mut bytes)
                 .map_err(|e| DriverError::new(ErrorCode::Unsupported, e.to_string()))?;
             let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-            *pending =
-                Some(Pending { token: token.clone(), target, until: Instant::now() + CONFIRM_FOR });
+            *pending = Some(Pending {
+                token: token.clone(),
+                target,
+                until: crate::protocol::deadline_after(CONFIRM_FOR),
+            });
             return Ok(json!({"confirm": token, "backups": affected, "deleted": 0}));
         };
         let confirmed = pending
@@ -121,7 +124,7 @@ impl Host {
             "origin": caller.origin,
             "at": std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as u64),
+                .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
         }));
         if let Some(error) = failed {
             return Err(DriverError::new(ErrorCode::Unsupported, error));

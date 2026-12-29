@@ -44,7 +44,7 @@ impl Inner {
 
     pub(super) fn screenshot(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = Instant::now().checked_add(timeout_of(params)).unwrap_or_else(Instant::now);
         let _turn = self.capture_turn(&session.target_id, deadline)?;
         let format = match params.get("format").and_then(Value::as_str) {
             None | Some("png") => "png",
@@ -60,7 +60,8 @@ impl Inner {
         if format != "png"
             && let Some(quality) = params.get("quality").and_then(Value::as_f64)
         {
-            args.set("quality", json!(quality.clamp(0.0, 100.0) as i64));
+            let q = format!("{:.0}", quality.clamp(0.0, 100.0).trunc()).parse::<i64>().unwrap_or(0);
+            args.set("quality", json!(q));
         }
         let mut size: Option<(f64, f64)> = None;
         if let Some(clip) = params.get("clip").filter(|clip| clip.is_object()) {
@@ -72,16 +73,21 @@ impl Inner {
             // CDP clips are in document coordinates; the protocol's are viewport ones.
             let metrics =
                 self.send_until(&session, "Page.getLayoutMetrics", json!({}), deadline)?;
-            let page_x = metrics["cssVisualViewport"]["pageX"].as_f64().unwrap_or(0.0);
-            let page_y = metrics["cssVisualViewport"]["pageY"].as_f64().unwrap_or(0.0);
+            let viewport = metrics.get("cssVisualViewport");
+            let page_x =
+                viewport.and_then(|v| v.get("pageX")).and_then(Value::as_f64).unwrap_or(0.0);
+            let page_y =
+                viewport.and_then(|v| v.get("pageY")).and_then(Value::as_f64).unwrap_or(0.0);
             args.set("clip", json!({"x": read("x") + page_x, "y": read("y") + page_y, "width": width, "height": height, "scale": 1}));
             size = Some((width, height));
         } else if params.get("fullPage").and_then(Value::as_bool) == Some(true) {
             let metrics =
                 self.send_until(&session, "Page.getLayoutMetrics", json!({}), deadline)?;
-            let content = &metrics["cssContentSize"];
-            let width = content["width"].as_f64().unwrap_or(0.0).ceil();
-            let height = content["height"].as_f64().unwrap_or(0.0).ceil();
+            let content = metrics.get("cssContentSize");
+            let width =
+                content.and_then(|c| c.get("width")).and_then(Value::as_f64).unwrap_or(0.0).ceil();
+            let height =
+                content.and_then(|c| c.get("height")).and_then(Value::as_f64).unwrap_or(0.0).ceil();
             args.set("clip", json!({"x": 0, "y": 0, "width": width, "height": height, "scale": 1}));
             args.set("captureBeyondViewport", json!(true));
             size = Some((width, height));
@@ -109,25 +115,26 @@ impl Inner {
 /// decoding the whole image.
 pub(super) fn png_size(base64: &str) -> Option<(u32, u32)> {
     let prefix = base64.as_bytes().get(..32)?;
-    let mut bytes = Vec::with_capacity(24);
-    for chunk in prefix.chunks(4) {
+    let (chunks, _) = prefix.as_chunks::<4>();
+    let mut bytes = [0u8; 24];
+    for (out, &chunk) in bytes.chunks_exact_mut(3).zip(chunks) {
         let mut acc: u32 = 0;
-        for &c in chunk {
+        for c in chunk {
             let v = match c {
-                b'A'..=b'Z' => c - b'A',
-                b'a'..=b'z' => c - b'a' + 26,
-                b'0'..=b'9' => c - b'0' + 52,
+                b'A'..=b'Z' => c.wrapping_sub(b'A'),
+                b'a'..=b'z' => c.wrapping_sub(b'a').wrapping_add(26),
+                b'0'..=b'9' => c.wrapping_sub(b'0').wrapping_add(52),
                 b'+' => 62,
                 b'/' => 63,
                 _ => return None,
             };
             acc = (acc << 6) | u32::from(v);
         }
-        bytes.extend_from_slice(&[(acc >> 16) as u8, (acc >> 8) as u8, acc as u8]);
+        let [_, b0, b1, b2] = acc.to_be_bytes();
+        out.copy_from_slice(&[b0, b1, b2]);
     }
-    if bytes.len() < 24
-        || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
-        || &bytes[12..16] != b"IHDR"
+    if bytes.get(..8) != Some(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..])
+        || bytes.get(12..16) != Some(b"IHDR".as_slice())
     {
         return None;
     }

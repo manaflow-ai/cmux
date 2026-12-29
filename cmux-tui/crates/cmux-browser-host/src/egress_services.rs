@@ -270,7 +270,9 @@ fn holders(inodes: &[u64]) -> (usize, Vec<Option<(crate::egress_holders::Holder,
         for fd in fds.flatten() {
             let Ok(link) = std::fs::read_link(fd.path()) else { continue };
             if let Some(at) = wanted.iter().position(|w| link.as_os_str() == w.as_str()) {
-                held[at] = true;
+                if let Some(slot) = held.get_mut(at) {
+                    *slot = true;
+                }
                 holds = true;
             }
         }

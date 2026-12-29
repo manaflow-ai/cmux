@@ -124,7 +124,7 @@ impl HostEngines {
     ) -> Result<Arc<dyn Driver>, DriverError> {
         // Signal-driven bounded wait: the app may connect right after an
         // agent connect started this host.
-        let deadline = std::time::Instant::now() + self.provider_wait;
+        let deadline = crate::protocol::deadline_after(self.provider_wait);
         let mut slot = self.provider.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let provider = loop {
             if let Some(provider) =

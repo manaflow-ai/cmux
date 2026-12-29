@@ -177,7 +177,10 @@ fn refused_disabled_feature(extra_args: &[String]) -> Option<String> {
                 None
             }
         } else if normalize_switch_name(arg).as_deref() == Some("disable-features") {
-            extra_args.get(i + 1).filter(|next| !next.starts_with('-')).map(String::as_str)
+            extra_args
+                .get(i.saturating_add(1))
+                .filter(|next| !next.starts_with('-'))
+                .map(String::as_str)
         } else {
             None
         };
@@ -416,23 +419,23 @@ fn merge_disabled_features(args: Vec<String>) -> Vec<String> {
     let mut first_slot: Option<usize> = None;
     let mut i = 0;
     let mut after_terminator = false;
-    while i < args.len() {
-        let arg = &args[i];
+    while let Some(arg) = args.get(i) {
         if !after_terminator && arg == "--" {
             after_terminator = true;
             kept_indices.push(Some(arg.clone()));
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         if !after_terminator && normalize_switch_name(arg).as_deref() == Some("disable-features") {
             let value = if let Some((_, val)) = arg.split_once('=') {
-                i += 1;
+                i = i.saturating_add(1);
                 Some(val)
-            } else if let Some(next) = args.get(i + 1).filter(|n| !n.starts_with('-')) {
-                i += 2;
+            } else if let Some(next) = args.get(i.saturating_add(1)).filter(|n| !n.starts_with('-'))
+            {
+                i = i.saturating_add(2);
                 Some(next.as_str())
             } else {
-                i += 1;
+                i = i.saturating_add(1);
                 None
             };
             if let Some(val) = value {
@@ -449,10 +452,12 @@ fn merge_disabled_features(args: Vec<String>) -> Vec<String> {
             continue;
         }
         kept_indices.push(Some(arg.clone()));
-        i += 1;
+        i = i.saturating_add(1);
     }
-    if let Some(slot) = first_slot {
-        kept_indices[slot] = Some(format!("{SWITCH}{}", features.join(",")));
+    if let Some(slot) = first_slot
+        && let Some(entry) = kept_indices.get_mut(slot)
+    {
+        *entry = Some(format!("{SWITCH}{}", features.join(",")));
     }
     kept_indices.into_iter().flatten().collect()
 }
@@ -477,7 +482,9 @@ fn kill_group(child: &Child) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: kill(2) with a negative pid signals that process group only.
         unsafe {
-            libc::kill(-pid, libc::SIGKILL);
+            if let Some(neg) = pid.checked_neg() {
+                libc::kill(neg, libc::SIGKILL);
+            }
         }
     }
 }

@@ -98,3 +98,43 @@ fn stream_masking_catches_values_split_across_writes() {
     assert_eq!(plain.write("abc"), "abc");
     assert_eq!(plain.finish(), "");
 }
+
+#[test]
+fn vault_masker_cache_invalidates_and_bigram_index_handles_len1_overflow_and_escapes() {
+    let mut vault = Vault::default();
+    let dom = vec!["example.com".to_owned()];
+    vault.set("one_byte", "Q", &dom, false, false).expect("set 1-byte secret");
+    let m1 = vault.masker();
+    assert_eq!(m1.mask("hello Q world"), "hello <secret:one_byte> world");
+    assert_eq!(m1.mask("hello world"), "hello world");
+
+    // Mutating vault invalidates cached masker immediately.
+    vault.set("tok", "s3cr3t&val=1", &dom, false, false).expect("set second secret");
+    let m2 = vault.masker();
+    assert_eq!(m2.mask("url=s3cr3t%26val%3D1"), "url=<secret:tok>");
+    assert_eq!(
+        m2.mask_json_text(r#"{"plain":"s3cr3t&val=1","esc":"s3cr3t\u0026val=1","ok":"clean"}"#),
+        r#"{"plain":"<secret:tok>","esc":"<secret:tok>","ok":"clean"}"#
+    );
+
+    assert!(vault.delete("one_byte"));
+    assert_eq!(vault.masker().mask("hello Q world"), "hello Q world");
+    vault.clear();
+    assert!(vault.masker().is_empty());
+
+    // Overflow (>64 variants) falls back cleanly with exact matching.
+    let many: Vec<(String, String)> =
+        (0..70u32).map(|i| (format!("k{i}"), format!("secret_value_{i:03}"))).collect();
+    let m_many = Masker::for_secrets(many.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    assert_eq!(m_many.mask("hit secret_value_068 end"), "hit <secret:k68> end");
+    assert_eq!(m_many.mask("no match here"), "no match here");
+}
+
+#[test]
+fn capture_needles_keeps_short_secrets() {
+    let mut vault = Vault::default();
+    let dom = vec!["example.com".to_owned()];
+    vault.set("pin", "a1b", &dom, false, false).expect("set short secret");
+    let needles = vault.masker().capture_needles();
+    assert!(needles.iter().any(|n| n == "a1b"));
+}

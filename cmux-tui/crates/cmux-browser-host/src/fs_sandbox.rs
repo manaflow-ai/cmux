@@ -58,13 +58,16 @@ fn syscall(op: &str) -> &str {
 /// sandbox's reason in parentheses when it refused (as classic cmux and the
 /// reference host do, so agent code matching "permission denied" works).
 fn node_message(op: &str, error: &Value) -> Value {
-    let code = error["code"].as_str().unwrap_or("EINVAL");
+    use std::fmt::Write as _;
+    let code = error.get("code").and_then(Value::as_str).unwrap_or("EINVAL");
     let mut message = format!("{code}: {}, {}", describe(code), syscall(op));
-    if let Some(path) = error["path"].as_str().filter(|path| !path.is_empty()) {
-        message.push_str(&format!(" '{path}'"));
+    if let Some(path) = error.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()) {
+        let _ = write!(message, " '{path}'");
     }
-    if let Some(detail) = error["detail"].as_str().filter(|detail| !detail.is_empty()) {
-        message.push_str(&format!(" ({detail})"));
+    if let Some(detail) =
+        error.get("detail").and_then(Value::as_str).filter(|detail| !detail.is_empty())
+    {
+        let _ = write!(message, " ({detail})");
     }
     json!({"error": {"code": code, "message": message}})
 }
@@ -190,19 +193,17 @@ impl FsSandbox {
     pub fn call(&self, op: &str, args: &Value) -> Value {
         match self.run(op, args) {
             Ok(value) => json!({"ok": value}),
-            Err(error) => node_message(op, &error["error"]),
+            Err(error) => node_message(op, error.get("error").unwrap_or(&Value::Null)),
         }
     }
 
     fn run(&self, op: &str, args: &Value) -> Result<Value, Value> {
-        let path_arg = |name: &str| -> String {
-            args.get(name).and_then(Value::as_str).unwrap_or("").to_owned()
-        };
-        let resolved = |name: &str| self.resolve(&path_arg(name));
-        let readable = |name: &str| self.resolve_read(&path_arg(name));
+        let path_arg =
+            |name: &str| -> &str { args.get(name).and_then(Value::as_str).unwrap_or("") };
+        let resolved = |name: &str| self.resolve(path_arg(name));
+        let readable = |name: &str| self.resolve_read(path_arg(name));
         let flag = |name: &str| args.get(name).and_then(Value::as_bool).unwrap_or(false);
         let shown = path_arg("path");
-        let shown = shown.as_str();
         match op {
             "readFile" => {
                 let path = readable("path")?;
@@ -238,15 +239,19 @@ impl FsSandbox {
             }
             "readdir" => {
                 let path = resolved("path")?;
-                let mut entries: Vec<Value> = std::fs::read_dir(&path)
+                let mut pairs: Vec<(String, &'static str)> = std::fs::read_dir(&path)
                     .map_err(|e| io_err(&e, shown))?
                     .filter_map(Result::ok)
                     .map(|entry| {
                         let kind = entry.file_type().map(|t| file_type(&t)).unwrap_or("other");
-                        json!({"name": entry.file_name().to_string_lossy(), "type": kind})
+                        (entry.file_name().to_string_lossy().into_owned(), kind)
                     })
                     .collect();
-                entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                let entries = pairs
+                    .into_iter()
+                    .map(|(name, kind)| json!({"name": name, "type": kind}))
+                    .collect();
                 Ok(Value::Array(entries))
             }
             "stat" => {
@@ -255,7 +260,7 @@ impl FsSandbox {
                 let ms = |t: std::io::Result<std::time::SystemTime>| {
                     t.ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as u64)
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
                         .unwrap_or(0)
                 };
                 Ok(json!({
@@ -297,7 +302,7 @@ impl FsSandbox {
                 } else {
                     std::fs::copy(&from, &to).map(|_| ())
                 };
-                result.map_err(|e| io_err(&e, &path_arg("from")))?;
+                result.map_err(|e| io_err(&e, path_arg("from")))?;
                 Ok(Value::Null)
             }
             "exists" => Ok(json!(readable("path").map(|p| p.exists()).unwrap_or(false))),
@@ -336,7 +341,7 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 /// byte outside the alphabet.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     if text.bytes().any(|c| c.is_ascii_whitespace()) {
-        let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let compact: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
         return LENIENT.decode(compact).ok();
     }
     LENIENT.decode(text).ok()

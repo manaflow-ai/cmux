@@ -359,8 +359,9 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, CodecError> {
     if body.len() > MAX_FRAME_BYTES {
         return Err(CodecError::TooLarge(body.len()));
     }
-    let mut out = Vec::with_capacity(body.len() + 4);
-    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    let len_u32 = u32::try_from(body.len()).map_err(|_| CodecError::TooLarge(body.len()))?;
+    let mut out = Vec::with_capacity(body.len().saturating_add(4));
+    out.extend_from_slice(&len_u32.to_be_bytes());
     out.extend_from_slice(&body);
     Ok(out)
 }
@@ -383,11 +384,14 @@ pub fn read_frame(reader: &mut impl Read) -> Result<Option<Frame>, CodecError> {
 pub fn read_frame_limited(reader: &mut impl Read, max: usize) -> Result<Option<Frame>, CodecError> {
     let mut header = [0u8; 4];
     let mut filled = 0;
-    while filled < header.len() {
-        match reader.read(&mut header[filled..]) {
+    while let Some(dst) = header.get_mut(filled..) {
+        if dst.is_empty() {
+            break;
+        }
+        match reader.read(dst) {
             Ok(0) if filled == 0 => return Ok(None),
             Ok(0) => return Err(CodecError::Truncated),
-            Ok(n) => filled += n,
+            Ok(n) => filled = filled.saturating_add(n),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(CodecError::Io(error)),
         }
@@ -420,17 +424,20 @@ impl FrameDecoder {
         if self.buffer.len() < 4 {
             return Ok(None);
         }
-        let len =
-            u32::from_be_bytes([self.buffer[0], self.buffer[1], self.buffer[2], self.buffer[3]])
-                as usize;
+        let Some(&[b0, b1, b2, b3]) = self.buffer.first_chunk::<4>() else {
+            return Ok(None);
+        };
+        let len = u32::from_be_bytes([b0, b1, b2, b3]) as usize;
         if len > MAX_FRAME_BYTES {
             return Err(CodecError::TooLarge(len));
         }
-        if self.buffer.len() < 4 + len {
+        let total = 4usize.saturating_add(len);
+        if self.buffer.len() < total {
             return Ok(None);
         }
-        let frame = serde_json::from_slice(&self.buffer[4..4 + len]).map_err(CodecError::Json);
-        self.buffer.drain(..4 + len);
+        let frame = serde_json::from_slice(self.buffer.get(4..total).unwrap_or_default())
+            .map_err(CodecError::Json);
+        self.buffer.drain(..total);
         frame.map(Some)
     }
 }

@@ -460,7 +460,7 @@ fn gone_link(socket: &std::path::Path) -> Option<PathBuf> {
 
 /// Connects within 10 seconds (a host that is starting).
 fn wait_for(socket: &std::path::Path) -> Result<UnixStream, ()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = crate::protocol::deadline_after(Duration::from_secs(10));
     loop {
         if let Ok(stream) = UnixStream::connect(socket) {
             return Ok(stream);
@@ -506,7 +506,7 @@ fn simple(options: &Options, method: &str, params: Value) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("{}", error["message"].as_str().unwrap_or("error"));
+            eprintln!("{}", error.get("message").and_then(Value::as_str).unwrap_or("error"));
             1
         }
     }
@@ -561,7 +561,7 @@ fn eval_in(options: &Options, code: &str) -> i32 {
             "workspace": caller_workspace(),
         }),
     ) {
-        eprintln!("{}", error["message"].as_str().unwrap_or("error"));
+        eprintln!("{}", error.get("message").and_then(Value::as_str).unwrap_or("error"));
         return 1;
     }
     let mut params = json!({"session": options.session, "code": code});
@@ -573,8 +573,8 @@ fn eval_in(options: &Options, code: &str) -> i32 {
     }
     match request(&mut stream, 2, "browser.repl.eval", params) {
         Ok(result) => {
-            print!("{}", result["output"].as_str().unwrap_or(""));
-            match result["error"].as_str() {
+            print!("{}", result.get("output").and_then(Value::as_str).unwrap_or(""));
+            match result.get("error").and_then(Value::as_str) {
                 Some(error) => {
                     eprintln!("{error}");
                     1
@@ -583,7 +583,7 @@ fn eval_in(options: &Options, code: &str) -> i32 {
             }
         }
         Err(error) => {
-            eprintln!("{}", error["message"].as_str().unwrap_or("error"));
+            eprintln!("{}", error.get("message").and_then(Value::as_str).unwrap_or("error"));
             1
         }
     }

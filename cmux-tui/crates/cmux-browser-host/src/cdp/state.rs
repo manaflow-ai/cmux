@@ -487,7 +487,8 @@ impl State {
     ) {
         if method.starts_with("DOM.") {
             if let Some(tab) = self.tabs.get_mut(target_id) {
-                tab.closed_root_stats.dom_events += 1;
+                tab.closed_root_stats.dom_events =
+                    tab.closed_root_stats.dom_events.saturating_add(1);
                 if let Some(roots) = tab.closed_roots.get_mut(session_id)
                     && roots.dom_changed(std::time::Instant::now())
                 {
@@ -503,11 +504,11 @@ impl State {
             return;
         }
         if method == "Page.javascriptDialogOpening" {
-            self.next_dialog += 1;
+            self.next_dialog = self.next_dialog.saturating_add(1);
             let dialog_id = format!("d{}", self.next_dialog);
             self.dialogs.insert(dialog_id.clone(), (target_id.to_owned(), session_id.to_owned()));
             if let Some(tab) = self.tabs.get_mut(target_id) {
-                tab.open_dialogs += 1;
+                tab.open_dialogs = tab.open_dialogs.saturating_add(1);
             }
             let mut payload = Map::new();
             payload.insert("dialogId".into(), json!(dialog_id));
@@ -573,8 +574,8 @@ impl State {
                     tab.frame_urls.retain(|frame, _| *frame == frame_id);
                     tab.loader = frame.get("loaderId").and_then(Value::as_str).map(str::to_owned);
                     tab.lifecycle.clear();
-                    tab.nav_seq += 1;
-                    tab.doc_seq += 1;
+                    tab.nav_seq = tab.nav_seq.saturating_add(1);
+                    tab.doc_seq = tab.doc_seq.saturating_add(1);
                     tab.last_nav_same_document = false;
                     // A back/forward cache restore brings back a loaded
                     // document; Chromium sends no lifecycle events for it.
@@ -598,7 +599,7 @@ impl State {
                 if tab.main_frame.as_deref() == Some(frame_id.as_str()) {
                     tab.url = url.clone();
                     tab.committed_url = url.clone();
-                    tab.nav_seq += 1;
+                    tab.nav_seq = tab.nav_seq.saturating_add(1);
                     tab.last_nav_same_document = true;
                 }
                 applied.events.push(navigated(target_id, &frame_id, &url, true));
@@ -662,7 +663,7 @@ impl State {
             "Page.downloadWillBegin"
                 if params.get("frameId").and_then(Value::as_str) == tab.main_frame.as_deref() =>
             {
-                tab.download_seq += 1;
+                tab.download_seq = tab.download_seq.saturating_add(1);
             }
             network if network.starts_with("Network.") => {
                 if let Some(event) = super::network::event(tab, target_id, network, params) {

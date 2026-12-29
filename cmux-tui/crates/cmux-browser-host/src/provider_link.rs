@@ -419,7 +419,7 @@ impl Driver for ProviderDriver {
             return Err(DriverError::closed(format!("provider write failed: {error}")));
         }
         // A little longer than the call's own deadline, so the app's timeout wins.
-        let wait = timeout_of(params) + std::time::Duration::from_secs(5);
+        let wait = timeout_of(params).saturating_add(std::time::Duration::from_secs(5));
         match rx.recv_timeout(wait) {
             Ok(result) => result,
             Err(_) => {
