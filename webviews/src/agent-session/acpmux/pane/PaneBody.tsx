@@ -240,6 +240,7 @@ export type PaneBodyDeps = NewTabShown &
     importError: string | undefined;
     sandbox: SandboxTab;
     newTabStartMachine: string | undefined;
+    newTabStartMachineFolder: string | undefined;
     leaveNewTabDraft: (text: string, attachments: ComposerAttachment[]) => void;
     takeNewTabDraft: () => { text: string; attachments: ComposerAttachment[] } | undefined;
     initialNewProject: boolean;
@@ -586,6 +587,7 @@ export function drawPaneBody({
   importError,
   sandbox,
   newTabStartMachine,
+  newTabStartMachineFolder,
   leaveNewTabDraft,
   takeNewTabDraft,
   initialNewProject,
@@ -981,6 +983,7 @@ export function drawPaneBody({
                       importSandboxed={sandbox.mode === "sandboxed"}
                       // The machine the person last picked for a new chat (cmux#46019), while acpmux lists it.
                       {...(newTabStartMachine ? { startMachine: newTabStartMachine } : {})}
+                      {...(newTabStartMachineFolder ? { startMachineFolder: newTabStartMachineFolder } : {})}
                       // The deferred chat that lists the commands starts only in a folder the pane already
                       // has: a `/` grants nothing (a grant would also trust the folder). Until it answers,
                       // the New Tab lists the newest chat's list there (folderCommands.ts).

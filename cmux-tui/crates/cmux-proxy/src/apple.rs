@@ -15,7 +15,9 @@ use core_foundation::url::CFURL;
 use core_foundation_sys::array::{
     CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex, CFArrayRef,
 };
-use core_foundation_sys::base::{CFGetTypeID, CFIndex, CFRelease, CFTypeRef, kCFAllocatorDefault};
+use core_foundation_sys::base::{
+    CFEqual, CFGetTypeID, CFIndex, CFRelease, CFTypeRef, kCFAllocatorDefault,
+};
 use core_foundation_sys::dictionary::{
     CFDictionaryGetTypeID, CFDictionaryGetValue, CFDictionaryRef,
 };
@@ -172,8 +174,26 @@ unsafe fn entry(dict: CFDictionaryRef) -> SystemEntry {
             kCFProxyAutoConfigurationJavaScriptKey,
         )
     };
-    // SAFETY: the caller's dictionary.
-    let kind = unsafe { string_at(dict, type_key) }.unwrap_or_default();
+    // SAFETY: the caller's dictionary; compare CFStringRef directly to avoid
+    // converting 6 CFNetwork constants + the entry type to heap Strings on every entry.
+    let raw_type = if type_key.is_null() {
+        ptr::null()
+    } else {
+        unsafe { CFDictionaryGetValue(dict, type_key.cast()) }
+    };
+    let is_cf_string =
+        !raw_type.is_null() && unsafe { CFGetTypeID(raw_type) == CFStringGetTypeID() };
+    let eq_type = |expected: CFStringRef| -> bool {
+        is_cf_string && !expected.is_null() && unsafe { CFEqual(raw_type, expected.cast()) != 0 }
+    };
+    let kind_fallback = || -> String {
+        if is_cf_string {
+            constant(raw_type.cast())
+        } else {
+            // Preserve previous behavior when type value is a CFURL or missing.
+            unsafe { string_at(dict, type_key) }.unwrap_or_default()
+        }
+    };
     let server = || {
         // SAFETY: the caller's dictionary.
         let host = unsafe { string_at(dict, host_key) }.filter(|host| !host.is_empty())?;
@@ -198,30 +218,30 @@ unsafe fn entry(dict: CFDictionaryRef) -> SystemEntry {
     // SAFETY: CFNetwork's proxy type constants.
     let (none, http, https, socks, pac_url, pac_script) = unsafe {
         (
-            constant(kCFProxyTypeNone),
-            constant(kCFProxyTypeHTTP),
-            constant(kCFProxyTypeHTTPS),
-            constant(kCFProxyTypeSOCKS),
-            constant(kCFProxyTypeAutoConfigurationURL),
-            constant(kCFProxyTypeAutoConfigurationJavaScript),
+            kCFProxyTypeNone,
+            kCFProxyTypeHTTP,
+            kCFProxyTypeHTTPS,
+            kCFProxyTypeSOCKS,
+            kCFProxyTypeAutoConfigurationURL,
+            kCFProxyTypeAutoConfigurationJavaScript,
         )
     };
-    if kind == none {
+    if eq_type(none) {
         SystemEntry::Direct
-    } else if kind == http || kind == https {
-        server().map_or(SystemEntry::Other(kind), SystemEntry::Http)
-    } else if kind == socks {
-        server().map_or(SystemEntry::Other(kind), SystemEntry::Socks)
-    } else if kind == pac_url {
+    } else if eq_type(http) || eq_type(https) {
+        server().map_or_else(|| SystemEntry::Other(kind_fallback()), SystemEntry::Http)
+    } else if eq_type(socks) {
+        server().map_or_else(|| SystemEntry::Other(kind_fallback()), SystemEntry::Socks)
+    } else if eq_type(pac_url) {
         // SAFETY: the caller's dictionary.
         unsafe { string_at(dict, pac_url_key) }
-            .map_or(SystemEntry::Other(kind), SystemEntry::PacUrl)
-    } else if kind == pac_script {
+            .map_or_else(|| SystemEntry::Other(kind_fallback()), SystemEntry::PacUrl)
+    } else if eq_type(pac_script) {
         // SAFETY: the caller's dictionary.
         unsafe { string_at(dict, pac_script_key) }
-            .map_or(SystemEntry::Other(kind), SystemEntry::PacScript)
+            .map_or_else(|| SystemEntry::Other(kind_fallback()), SystemEntry::PacScript)
     } else {
-        SystemEntry::Other(kind)
+        SystemEntry::Other(kind_fallback())
     }
 }
 
@@ -236,7 +256,7 @@ unsafe fn entries(list: CFArrayRef) -> Vec<SystemEntry> {
     }
     // SAFETY: checked to be a CFArray.
     let count = unsafe { CFArrayGetCount(list) };
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
     for index in 0..count {
         // SAFETY: an index below the count; the item follows the get rule.
         let item = unsafe { CFArrayGetValueAtIndex(list, index) };

@@ -34,6 +34,7 @@ STEP = "cmux-next-daemon-crates"
 POST_MERGE = {
     "acpmux": "its lib and test targets compile most of the workspace; step cmux-next-acpmux (its own files)",
     "cmux-tui-apps": "its own PR step runs its full lib unit suite (ci/steps.d/cmux-next-tui-apps.toml)",
+    "cmux-tui-runtime": "its own PR step runs its full lib unit suite (ci/steps.d/cmux-next-tui-extracted-crates.toml)",
     "cmux-tui-stores": "its own PR step runs its full lib unit suite (ci/steps.d/cmux-next-tui-extracted-crates.toml)",
     "cmux-tui-core": "its lib tests compile ghostty-vt with Zig and most of the workspace; step cmux-next-tui-core",
     "cmux-tui": "its test targets build the daemon binary over cmux-tui-core; step cmux-next-tui",

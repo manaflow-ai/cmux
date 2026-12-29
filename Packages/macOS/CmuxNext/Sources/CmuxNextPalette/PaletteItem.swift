@@ -54,6 +54,9 @@ public struct PaletteItem: Identifiable {
     /// The row's typed commands, primary first (`palette.run`). Empty for a
     /// row that only the palette UI can run.
     public var actionRefs: [PaletteActionRef] = []
+    /// Optional explicit prewarm target when a row's primary command has no typed navigation `actionRef`
+    /// (for example Global Search open-tab hits and pane-focus navigation rows).
+    public var hoverTarget: ActionTargetRef?
     /// Real colors drawn in the icon's place (a color setting's value, a
     /// theme's colors; R98). Empty draws `symbol`.
     public var swatches: [ThemeRGB] = []

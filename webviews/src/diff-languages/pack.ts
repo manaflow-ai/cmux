@@ -42,16 +42,38 @@ export type ParsedLanguagePack = {
 
 export const MANIFEST_SUFFIX = ".language.json";
 export const OVERRIDES_FILE = "overrides.json";
-const languageIdPattern = /^[a-z0-9][a-z0-9+#._-]{0,63}$/i;
-const RULE_STRING_KEYS = ["match", "begin", "end", "while"] as const;
+function isAsciiAlphaNum(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
+}
+
+function isValidLanguageId(id: string): boolean {
+  const len = id.length;
+  if (len === 0 || len > 64) return false;
+  if (!isAsciiAlphaNum(id.charCodeAt(0))) return false;
+  for (let i = 1; i < len; i++) {
+    const c = id.charCodeAt(i);
+    if (!isAsciiAlphaNum(c) && c !== 43 && c !== 35 && c !== 46 && c !== 95 && c !== 45) return false;
+  }
+  return true;
+}
 
 export function parseDiffLanguagePack(pack: unknown): ParsedLanguagePack {
   const warnings: string[] = [];
-  const files = packFiles(pack, warnings);
   const byPath = new Map<string, string>();
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i]!;
-    byPath.set(normalizePath(file.path), file.text);
+  if (pack != null) {
+    const files = (pack as { files?: unknown }).files;
+    if (!Array.isArray(files)) {
+      warnings.push("language pack: `files` is not an array; ignored");
+    } else {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i] as { path?: unknown; text?: unknown } | null | undefined;
+        if (typeof file?.path === "string" && typeof file.text === "string") {
+          byPath.set(normalizePath(file.path), file.text);
+        } else {
+          warnings.push("language pack: a file entry without a string path and text was skipped");
+        }
+      }
+    }
   }
   const languages: CustomGrammar[] = [];
   const seen = new Set<string>();
@@ -72,25 +94,6 @@ export function parseDiffLanguagePack(pack: unknown): ParsedLanguagePack {
   return { languages, overrides, warnings };
 }
 
-function packFiles(pack: unknown, warnings: string[]): DiffLanguagePackFile[] {
-  if (pack == null) return [];
-  const files = (pack as { files?: unknown }).files;
-  if (!Array.isArray(files)) {
-    warnings.push("language pack: `files` is not an array; ignored");
-    return [];
-  }
-  const out: DiffLanguagePackFile[] = [];
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i] as { path?: unknown; text?: unknown } | null | undefined;
-    if (typeof file?.path === "string" && typeof file?.text === "string") {
-      out.push({ path: file.path, text: file.text });
-    } else {
-      warnings.push("language pack: a file entry without a string path and text was skipped");
-    }
-  }
-  return out;
-}
-
 function parseManifest(
   path: string,
   text: string,
@@ -103,7 +106,7 @@ function parseManifest(
     return undefined;
   }
   const id = typeof manifest.id === "string" ? manifest.id.trim() : "";
-  if (!languageIdPattern.test(id) || id === "text" || id === "ansi") {
+  if (!isValidLanguageId(id) || id === "text" || id === "ansi") {
     warnings.push(`${path}: \`id\` must be a short name such as "my-lang" (not text or ansi); skipped`);
     return undefined;
   }
@@ -128,10 +131,8 @@ function parseManifest(
     return undefined;
   }
   const grammarObject = grammar as Record<string, unknown>;
-  const scopeName =
-    typeof manifest.scopeName === "string" && manifest.scopeName.trim() !== ""
-      ? manifest.scopeName.trim()
-      : String(grammarObject.scopeName);
+  const rawScopeName = typeof manifest.scopeName === "string" ? manifest.scopeName.trim() : "";
+  const scopeName = rawScopeName !== "" ? rawScopeName : String(grammarObject.scopeName);
 
   const embeddedLanguages = stringList(path, "embeddedLanguages", manifest.embeddedLanguages, warnings);
   return {
@@ -142,7 +143,7 @@ function parseManifest(
     embeddedLanguages,
     scopeName,
     grammar: { ...grammarObject, scopeName },
-    fingerprint: fingerprint(`${scopeName}\n${embeddedLanguages.join(",")}\n${JSON.stringify(grammarObject)}`),
+    fingerprint: grammarFingerprint(scopeName, embeddedLanguages, grammarObject),
   };
 }
 
@@ -176,19 +177,23 @@ function firstBadRepository(repository: unknown): string | null {
 
 function firstBadRule(patterns: unknown): string | null {
   if (!Array.isArray(patterns)) return null;
-  for (let i = 0; i < patterns.length; i += 1) {
+  for (let i = 0; i < patterns.length; i++) {
     const rule = patterns[i];
     if (!isRecord(rule)) return "has a pattern that is not an object";
-    for (let k = 0; k < RULE_STRING_KEYS.length; k += 1) {
-      const key = RULE_STRING_KEYS[k]!;
-      if (rule[key] !== undefined && typeof rule[key] !== "string")
-        return `has a pattern whose \`${key}\` is not a string`;
-    }
+    if (rule.match !== undefined && typeof rule.match !== "string")
+      return "has a pattern whose `match` is not a string";
+    if (rule.begin !== undefined && typeof rule.begin !== "string")
+      return "has a pattern whose `begin` is not a string";
+    if (rule.end !== undefined && typeof rule.end !== "string") return "has a pattern whose `end` is not a string";
+    if (rule.while !== undefined && typeof rule.while !== "string")
+      return "has a pattern whose `while` is not a string";
     if (rule.begin !== undefined && rule.end === undefined && rule.while === undefined) {
       return "has a `begin` pattern without `end` or `while`";
     }
-    const nested = firstBadRule(rule.patterns);
-    if (nested != null) return nested;
+    if (rule.patterns !== undefined) {
+      const nested = firstBadRule(rule.patterns);
+      if (nested != null) return nested;
+    }
   }
   return null;
 }
@@ -230,11 +235,12 @@ function stringList(path: string, field: string, value: unknown, warnings: strin
     return [];
   }
   const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
+  for (let i = 0; i < value.length; i++) {
     const entry = value[i];
-    if (typeof entry !== "string") continue;
-    const trimmed = entry.trim();
-    if (trimmed !== "") out.push(trimmed);
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (trimmed !== "") out.push(trimmed);
+    }
   }
   return out;
 }
@@ -252,18 +258,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isCleanRelativePath(path: string): boolean {
+  const len = path.length;
+  if (len === 0) return true;
+  if (path.charCodeAt(0) === 47 || path.charCodeAt(len - 1) === 47) return false;
+  let segStart = 0;
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? path.charCodeAt(i) : 47;
+    if (c === 92) return false;
+    if (c === 47) {
+      const segLen = i - segStart;
+      if (segLen === 0) return false;
+      if (segLen === 1 && path.charCodeAt(segStart) === 46) return false;
+      if (segLen === 2 && path.charCodeAt(segStart) === 46 && path.charCodeAt(segStart + 1) === 46) return false;
+      segStart = i + 1;
+    }
+  }
+  return true;
+}
+
 function normalizePath(path: string): string {
-  const normalized = path.includes("\\") ? path.replaceAll("\\", "/") : path;
+  if (isCleanRelativePath(path)) return path;
   const parts: string[] = [];
-  let start = 0;
-  while (start <= normalized.length) {
-    const slash = normalized.indexOf("/", start);
-    const end = slash < 0 ? normalized.length : slash;
-    const part = normalized.slice(start, end);
-    if (part === "..") parts.pop();
-    else if (part !== "" && part !== ".") parts.push(part);
-    if (slash < 0) break;
-    start = slash + 1;
+  const len = path.length;
+  let segStart = 0;
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? path.charCodeAt(i) : 47;
+    if (c === 47 || c === 92) {
+      const segLen = i - segStart;
+      if (segLen > 0) {
+        if (segLen === 1 && path.charCodeAt(segStart) === 46) {
+          // skip "."
+        } else if (segLen === 2 && path.charCodeAt(segStart) === 46 && path.charCodeAt(segStart + 1) === 46) {
+          parts.pop();
+        } else {
+          parts.push(path.slice(segStart, i));
+        }
+      }
+      segStart = i + 1;
+    }
   }
   return parts.join("/");
 }
@@ -277,12 +310,33 @@ function joinPath(directory: string, path: string): string {
   return directory === "" ? path : `${directory}/${path}`;
 }
 
-/// FNV-1a, 32 bit, as hex: stable, and enough to tell grammar versions apart.
-function fingerprint(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) {
+function fnv1aUpdate(hash: number, text: string): number {
+  for (let index = 0, len = text.length; index < len; index++) {
     hash ^= text.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193);
   }
+  return hash;
+}
+
+/// FNV-1a, 32 bit, as hex: stable, and enough to tell grammar versions apart.
+function grammarFingerprint(
+  scopeName: string,
+  embeddedLanguages: readonly string[],
+  grammarObject: Record<string, unknown>,
+): string {
+  let hash = 0x811c9dc5;
+  hash = fnv1aUpdate(hash, scopeName);
+  hash ^= 10;
+  hash = Math.imul(hash, 0x01000193);
+  for (let i = 0; i < embeddedLanguages.length; i++) {
+    if (i > 0) {
+      hash ^= 44;
+      hash = Math.imul(hash, 0x01000193);
+    }
+    hash = fnv1aUpdate(hash, embeddedLanguages[i]!);
+  }
+  hash ^= 10;
+  hash = Math.imul(hash, 0x01000193);
+  hash = fnv1aUpdate(hash, JSON.stringify(grammarObject));
   return (hash >>> 0).toString(16).padStart(8, "0");
 }

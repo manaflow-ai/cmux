@@ -62,23 +62,32 @@ export function useChatCloudOptions(
 /// The options after a switch: another chat, or another project, starts with that project's remembered options
 /// (none: nothing picked). One exception: a chat's first project that remembers nothing keeps what the chat picked
 /// before any project (options picked before the folder are not dropped by picking it).
+function hasOwnKeys(obj: object): boolean {
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
+}
+
 function switchedTo(
   held: { chat: string; project?: string; value: CloudOptionsState },
   chat: string,
   project: string | undefined,
 ): CloudOptionsState {
   const saved = savedProjectCloudOptions(project);
-  if (held.chat !== chat || held.project !== undefined || Object.keys(saved).length > 0) return saved;
+  if (held.chat !== chat || held.project !== undefined || hasOwnKeys(saved)) return saved;
   return held.value;
 }
 
 const STORAGE_KEY = "cmux.acpmux.cloudOptionsByProject";
 /// Most projects remembered; the least recently picked go first.
 export const MAX_REMEMBERED_PROJECTS = 100;
+const TRAILING_SLASH_RE = /(.)\/+$/;
+const EMPTY_RECORD: Readonly<Record<string, CloudOptionsState>> = Object.freeze({});
 
 /// A project as the options remember it: its folder (no trailing slash) or repository; none for no project.
 function projectKey(project: string | undefined): string | undefined {
-  const trimmed = project?.trim().replace(/(.)\/+$/, "$1");
+  const trimmed = project?.trim().replace(TRAILING_SLASH_RE, "$1");
   return trimmed ? trimmed : undefined;
 }
 
@@ -101,15 +110,19 @@ function readAll(): Readonly<Record<string, CloudOptionsState>> {
   try {
     const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
     if (cachedAll && cachedAll.raw === raw) return cachedAll.value;
-    const parsed: unknown = JSON.parse(raw ?? "{}");
+    if (raw === null) {
+      cachedAll = { raw: null, value: EMPTY_RECORD };
+      return EMPTY_RECORD;
+    }
+    const parsed: unknown = JSON.parse(raw);
     const value =
       parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? (parsed as Record<string, CloudOptionsState>)
-        : {};
+        : EMPTY_RECORD;
     cachedAll = { raw, value };
     return value;
   } catch {
-    return {};
+    return EMPTY_RECORD;
   }
 }
 
@@ -117,7 +130,8 @@ function readAll(): Readonly<Record<string, CloudOptionsState>> {
 export function savedProjectCloudOptions(project: string | undefined): CloudOptionsState {
   const key = projectKey(project);
   if (!key) return EMPTY;
-  const saved = readAll()[key];
+  const all = readAll();
+  const saved = Object.hasOwn(all, key) ? all[key] : undefined;
   return saved && typeof saved === "object" ? remembered(saved) : EMPTY;
 }
 
@@ -128,9 +142,10 @@ export function saveProjectCloudOptions(project: string | undefined, value: Clou
   const all: Record<string, CloudOptionsState> = { ...readAll() };
   delete all[key];
   const kept = remembered(value);
-  if (Object.keys(kept).length > 0) all[key] = kept;
+  if (hasOwnKeys(kept)) all[key] = kept;
   const keys = Object.keys(all);
-  for (const old of keys.slice(0, Math.max(0, keys.length - MAX_REMEMBERED_PROJECTS))) delete all[old];
+  const excess = keys.length - MAX_REMEMBERED_PROJECTS;
+  for (let i = 0; i < excess; i += 1) delete all[keys[i]!];
   try {
     const storage = globalThis.localStorage;
     if (storage) {
@@ -148,6 +163,10 @@ const EMPTY: CloudOptionsState = {};
 /// `patch` over `value`; a field set to undefined is cleared (back to its default).
 export function mergeCloudOptions(value: CloudOptionsState, patch: Partial<CloudOptionsState>): CloudOptionsState {
   const next: CloudOptionsState = { ...value, ...patch };
-  for (const key of Object.keys(next) as (keyof CloudOptionsState)[]) if (next[key] === undefined) delete next[key];
+  for (const key in next) {
+    if (Object.hasOwn(next, key) && next[key as keyof CloudOptionsState] === undefined) {
+      delete next[key as keyof CloudOptionsState];
+    }
+  }
   return next;
 }

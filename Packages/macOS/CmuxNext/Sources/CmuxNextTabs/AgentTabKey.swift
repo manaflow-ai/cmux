@@ -56,9 +56,19 @@ public struct AgentTabMap<Value>: Sequence {
     public var entries: [(key: AgentTabKey, value: Value)] { storage.map { (key: $0.key, value: $0.value) } }
     public static func duplicateIDs(_ keys: [AgentTabKey]) -> Set<String> {
         // Distinct machines only: one tab listed twice (its page and its tree's row) is not a duplicate.
-        var counts: [String: Int] = [:]
-        Set(keys).forEach { counts[$0.key, default: 0] += 1 }
-        return Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+        var firstMachineByKey: [String: String] = [:]
+        firstMachineByKey.reserveCapacity(keys.count)
+        var duplicates: Set<String> = []
+        for item in keys {
+            if let existing = firstMachineByKey[item.key] {
+                if existing != item.machine {
+                    duplicates.insert(item.key)
+                }
+            } else {
+                firstMachineByKey[item.key] = item.machine
+            }
+        }
+        return duplicates
     }
     public func relaunchEntries(_ duplicateIDs: Set<String>) -> [String: Value] {
         entries.reduce(into: [String: Value]()) { $0[$1.key.relaunchStorageKey(duplicateIDs: duplicateIDs)] = $1.value }
@@ -99,8 +109,12 @@ public struct AgentTabMap<Value>: Sequence {
 
     /// The values by tab id of the ids exactly one machine has (an id two machines share names neither).
     public var unambiguousIDs: [String: Value] {
-        let shared = Self.duplicateIDs(Array(storage.keys))
-        return storage.reduce(into: [:]) { if !shared.contains($1.key.key) { $0[$1.key.key] = $1.value } }
+        var result: [String: Value] = [:]
+        result.reserveCapacity(storage.count)
+        for (key, value) in storage where machines[key.key]?.count == 1 {
+            result[key.key] = value
+        }
+        return result
     }
 
     /// The one key of tab id `key`; nil when no machine or more than one has it.
@@ -124,15 +138,36 @@ public struct AgentTabMap<Value>: Sequence {
     /// from run to run: a caller that has one value which it wants before the others (the page view of the tab that
     /// a pane leaves, before a page view of another pane) names it here.
     public mutating func firstMarked(first: String? = nil, take: Bool = false, where wanted: (AgentTabKey, Value) -> Bool) -> Element? {
-        for key in marked.filter({ $0.key == first }).map({ $0 }) + marked.filter({ $0.key != first }) {
+        guard !marked.isEmpty else { return nil }
+        var stale: [AgentTabKey] = []
+        if let first, let holders = machines[first] {
+            for machine in holders {
+                let key = AgentTabKey(machine: machine, key: first)
+                guard marked.contains(key) else { continue }
+                guard let value = storage[key], marks?(value) == true else {
+                    stale.append(key)
+                    continue
+                }
+                if wanted(key, value) {
+                    for s in stale { marked.remove(s) }
+                    if take { _ = removeValue(forKey: key) }
+                    return (key: key, value: value)
+                }
+            }
+        }
+        for key in marked {
+            if let first, key.key == first { continue }
             guard let value = storage[key], marks?(value) == true else {
-                marked.remove(key)
+                stale.append(key)
                 continue
             }
-            guard wanted(key, value) else { continue }
-            if take { _ = removeValue(forKey: key) }
-            return (key: key, value: value)
+            if wanted(key, value) {
+                for s in stale { marked.remove(s) }
+                if take { _ = removeValue(forKey: key) }
+                return (key: key, value: value)
+            }
         }
+        for s in stale { marked.remove(s) }
         return nil
     }
 

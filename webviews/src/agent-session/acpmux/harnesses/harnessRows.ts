@@ -301,55 +301,74 @@ export function harnessRows(
   /** acpmux has not answered yet: a harness it has not listed is not known to be missing. */
   checking = false,
 ): HarnessRow[] {
-  const rows = catalog.harnesses
-    // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => {
-      const id = entry.acpmuxHarness ?? entry.id;
-      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
-    })
-    .map((entry): HarnessRow => {
-      const harness = entry.acpmuxHarness ?? entry.id;
-      const checked = health[harness];
-      // Health carries the account-home-qualified command; catalog auth.login
-      // is the unqualified fallback while health has not answered.
-      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
-      const verdict = checked?.verdict;
-      const status: HarnessStatus = verdict
-        ? verdictStatus(verdict, entry.unavailable)
-        : !entry.installed
-          ? checking
-            ? "checking"
-            : "notInstalled"
-          : !checked
-            ? "checking"
-            : needsLogin(checked.auth)
-              ? "signIn"
-              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-                // state this page does not know) is not ready, and the row offers its fix instead.
-                checked.auth !== "signedIn" || entry.unavailable
-                ? "unavailable"
-                : "ready";
-      return {
-        harness,
-        name: entry.name,
-        mark: entry.brand ?? harness,
-        status,
-        ...(status === "unavailable" && entry.unavailable ? { detail: entry.unavailable } : {}),
-        ...(login ? { login } : {}),
-        ...(entry.docsUrl ? { docsUrl: entry.docsUrl } : {}),
-        ...(INSTALL_COMMANDS[harness] ? { install: INSTALL_COMMANDS[harness] } : {}),
-      };
-    });
   // Group by installation, not asynchronously resolved health, so a check never moves a row.
-  const installed = new Set(
-    catalog.harnesses.filter((entry) => entry.installed).map((entry) => entry.acpmuxHarness ?? entry.id),
-  );
-  const chief = catalog.harnesses.find((entry) => entry.family === CHIEF_FAMILY);
-  const agent = rows.find((row) => row.harness === CHIEF_AGENT);
-  const routed = acpmux.some((entry) => CHIEF_ROUTES.includes(entry.id));
-  const shown =
-    chief && agent && !routed
-      ? rows.map((row) => (row.harness === (chief.acpmuxHarness ?? chief.id) ? chiefRow(row, agent) : row))
-      : rows;
-  return [...shown.filter((row) => installed.has(row.harness)), ...shown.filter((row) => !installed.has(row.harness))];
+  const installed = new Set<string>();
+  let chiefId: string | undefined;
+  for (let i = 0; i < catalog.harnesses.length; i += 1) {
+    const entry = catalog.harnesses[i]!;
+    const id = entry.acpmuxHarness ?? entry.id;
+    if (entry.installed) installed.add(id);
+    if (chiefId === undefined && entry.family === CHIEF_FAMILY) chiefId = id;
+  }
+  const installedRows: HarnessRow[] = [];
+  const otherRows: HarnessRow[] = [];
+  let agent: HarnessRow | undefined;
+  for (let i = 0; i < catalog.harnesses.length; i += 1) {
+    const entry = catalog.harnesses[i]!;
+    const harness = entry.acpmuxHarness ?? entry.id;
+    // A routing entry (a terminal harness) is not something to connect.
+    if (!entry.pickable && entry.installed && !missingInstaller(harness, health[harness])) continue;
+    const checked = health[harness];
+    // Health carries the account-home-qualified command; catalog auth.login
+    // is the unqualified fallback while health has not answered.
+    const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+    const verdict = checked?.verdict;
+    const status: HarnessStatus = verdict
+      ? verdictStatus(verdict, entry.unavailable)
+      : !entry.installed
+        ? checking
+          ? "checking"
+          : "notInstalled"
+        : !checked
+          ? "checking"
+          : needsLogin(checked.auth)
+            ? "signIn"
+            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+              // state this page does not know) is not ready, and the row offers its fix instead.
+              checked.auth !== "signedIn" || entry.unavailable
+              ? "unavailable"
+              : "ready";
+    const row: HarnessRow = {
+      harness,
+      name: entry.name,
+      mark: entry.brand ?? harness,
+      status,
+      ...(status === "unavailable" && entry.unavailable ? { detail: entry.unavailable } : {}),
+      ...(login ? { login } : {}),
+      ...(entry.docsUrl ? { docsUrl: entry.docsUrl } : {}),
+      ...(INSTALL_COMMANDS[harness] ? { install: INSTALL_COMMANDS[harness] } : {}),
+    };
+    if (agent === undefined && harness === CHIEF_AGENT) agent = row;
+    if (installed.has(harness)) installedRows.push(row);
+    else otherRows.push(row);
+  }
+  if (chiefId !== undefined && agent) {
+    let routed = false;
+    for (let i = 0; i < acpmux.length; i += 1) {
+      if (CHIEF_ROUTES.includes(acpmux[i]!.id)) {
+        routed = true;
+        break;
+      }
+    }
+    if (!routed) {
+      for (let i = 0; i < installedRows.length; i += 1) {
+        if (installedRows[i]!.harness === chiefId) installedRows[i] = chiefRow(installedRows[i]!, agent);
+      }
+      for (let i = 0; i < otherRows.length; i += 1) {
+        if (otherRows[i]!.harness === chiefId) otherRows[i] = chiefRow(otherRows[i]!, agent);
+      }
+    }
+  }
+  for (let i = 0; i < otherRows.length; i += 1) installedRows.push(otherRows[i]!);
+  return installedRows;
 }

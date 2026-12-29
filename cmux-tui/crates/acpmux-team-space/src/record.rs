@@ -7,7 +7,7 @@
 
 use crate::store::{StoreError, TeamSpaceStore};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
 /// What a person did with one digest item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -135,7 +135,7 @@ pub struct Stats {
 /// item twice is one open.
 pub fn fold_stats(records: &[PersonRecord]) -> Stats {
     let mut stats = Stats::default();
-    let mut shown = BTreeSet::new();
+    let mut shown = HashSet::with_capacity(records.len());
     for record in records {
         if let PersonRecord::Shown(r) = record {
             stats.digests = stats.digests.saturating_add(1);
@@ -147,9 +147,9 @@ pub fn fold_stats(records: &[PersonRecord]) -> Stats {
             shown.extend(r.shown.iter().map(|id| (r.space.as_str(), id.as_str())));
         }
     }
-    let mut acted = BTreeSet::new();
-    let mut by_action = BTreeSet::new();
-    let mut unshown = BTreeSet::new();
+    let mut acted = HashSet::new();
+    let mut by_action = HashSet::new();
+    let mut unshown = HashSet::new();
     for record in records {
         if let PersonRecord::Acted(r) = record {
             let key = (r.space.as_str(), r.item.as_str());

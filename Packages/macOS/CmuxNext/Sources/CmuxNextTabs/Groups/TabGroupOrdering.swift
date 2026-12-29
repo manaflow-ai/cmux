@@ -11,21 +11,105 @@ public struct TabGroupOrdering {
     /// each group's members moved up to its first member. Tabs that name a
     /// group not in `groups` become ungrouped.
     public static func normalized(_ tabs: [TabItem], groups: Set<TabGroupID>) -> [TabItem] {
-        var pinned: [TabItem] = []
-        var units: [[TabItem]] = []
-        var unitOfGroup: [TabGroupID: Int] = [:]
-        for var tab in tabs {
-            if tab.isPinned || tab.groupID.map({ !groups.contains($0) }) == true { tab.groupID = nil }
+        guard !tabs.isEmpty else { return tabs }
+        // Fast path: check whether `tabs` is already normalized to return with zero allocations.
+        var alreadyNormalized = true
+        var sawUnpinned = false
+        var currentGroup: TabGroupID?
+        var closedGroups: Set<TabGroupID>?
+        for tab in tabs {
             if tab.isPinned {
-                pinned.append(tab)
-            } else if let group = tab.groupID, let unit = unitOfGroup[group] {
-                units[unit].append(tab)
+                if sawUnpinned || tab.groupID != nil {
+                    alreadyNormalized = false
+                    break
+                }
             } else {
-                if let group = tab.groupID { unitOfGroup[group] = units.count }
-                units.append([tab])
+                sawUnpinned = true
+                if let g = tab.groupID {
+                    if !groups.contains(g) {
+                        alreadyNormalized = false
+                        break
+                    }
+                    if g != currentGroup {
+                        if let prev = currentGroup {
+                            if closedGroups == nil { closedGroups = [prev] } else { closedGroups?.insert(prev) }
+                        }
+                        if closedGroups?.contains(g) == true {
+                            alreadyNormalized = false
+                            break
+                        }
+                        currentGroup = g
+                    }
+                } else if let prev = currentGroup {
+                    if closedGroups == nil { closedGroups = [prev] } else { closedGroups?.insert(prev) }
+                    currentGroup = nil
+                }
             }
         }
-        return pinned + units.flatMap(\.self)
+        if alreadyNormalized { return tabs }
+
+        var result: [TabItem] = []
+        result.reserveCapacity(tabs.count)
+
+        if groups.isEmpty {
+            for var tab in tabs where tab.isPinned {
+                tab.groupID = nil
+                result.append(tab)
+            }
+            for var tab in tabs where !tab.isPinned {
+                tab.groupID = nil
+                result.append(tab)
+            }
+            return result
+        }
+
+        var groupCounts: [TabGroupID: Int] = [:]
+        for tab in tabs where !tab.isPinned {
+            if let g = tab.groupID, groups.contains(g) {
+                groupCounts[g, default: 0] += 1
+            }
+        }
+
+        for var tab in tabs where tab.isPinned {
+            tab.groupID = nil
+            result.append(tab)
+        }
+
+        if groupCounts.isEmpty {
+            for var tab in tabs where !tab.isPinned {
+                tab.groupID = nil
+                result.append(tab)
+            }
+            return result
+        }
+
+        var multiGroupMembers: [TabGroupID: [TabItem]] = [:]
+        for tab in tabs where !tab.isPinned {
+            if let g = tab.groupID, let count = groupCounts[g], count > 1 {
+                if multiGroupMembers[g] == nil {
+                    var members: [TabItem] = []
+                    members.reserveCapacity(count)
+                    members.append(tab)
+                    multiGroupMembers[g] = members
+                } else {
+                    multiGroupMembers[g]?.append(tab)
+                }
+            }
+        }
+
+        for var tab in tabs where !tab.isPinned {
+            if let g = tab.groupID, let count = groupCounts[g] {
+                if count == 1 {
+                    result.append(tab)
+                } else if let members = multiGroupMembers.removeValue(forKey: g) {
+                    result.append(contentsOf: members)
+                }
+            } else {
+                tab.groupID = nil
+                result.append(tab)
+            }
+        }
+        return result
     }
 
     /// Layout items for tabs in display order, with a chip before each
@@ -38,9 +122,23 @@ public struct TabGroupOrdering {
         chipWidths: [TabGroupID: CGFloat]
     ) -> [TabLayoutItem] {
         var items: [TabLayoutItem] = []
+        if groups.isEmpty {
+            items.reserveCapacity(tabs.count)
+            for tab in tabs {
+                items.append(TabLayoutItem(
+                    id: tab.id,
+                    isPinned: tab.isPinned,
+                    isSelected: tab.id == selectedID,
+                    groupID: nil,
+                    isCollapsed: false
+                ))
+            }
+            return items
+        }
         items.reserveCapacity(tabs.count + groups.count)
         var previousGroup: TabGroupID?
         var seen: Set<TabGroupID> = []
+        seen.reserveCapacity(groups.count)
         for tab in tabs {
             let group = tab.isPinned ? nil : tab.groupID.flatMap { groups[$0] }
             if let group, group.id != previousGroup, seen.insert(group.id).inserted {

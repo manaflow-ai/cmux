@@ -92,7 +92,9 @@ extension TabStripModel {
     /// The tabs the strip shows, in strip order: every tab but the members
     /// of a collapsed group (Chrome's next and previous tab skip them too).
     public var visibleOrderedTabs: [TabItem] {
-        let collapsed = Set(groups.filter(\.isCollapsed).map(\.id))
+        guard groups.contains(where: \.isCollapsed) else { return orderedTabs }
+        var collapsed = Set<TabGroupID>()
+        for group in groups where group.isCollapsed { collapsed.insert(group.id) }
         return orderedTabs.filter { tab in tab.groupID.map { !collapsed.contains($0) } ?? true }
     }
 
@@ -100,15 +102,31 @@ extension TabStripModel {
     /// (Next / Previous Tab). From a hidden tab it counts from its place.
     public func adjacentVisibleTab(from id: TabID?, offset: Int) -> TabID? {
         let ordered = orderedTabs
-        let visible = Set(visibleOrderedTabs.map(\.id))
-        guard !visible.isEmpty, offset != 0 else { return nil }
         let count = ordered.count
-        var index = id.flatMap { id in ordered.firstIndex { $0.id == id } } ?? (offset > 0 ? count - 1 : 0)
+        guard count > 0, offset != 0 else { return nil }
+        let startIndex = id.flatMap { id in ordered.firstIndex { $0.id == id } } ?? (offset > 0 ? count - 1 : 0)
+        guard groups.contains(where: \.isCollapsed) else {
+            let target = ((startIndex + offset) % count + count) % count
+            return ordered[target].id
+        }
+        var collapsed = Set<TabGroupID>()
+        for group in groups where group.isCollapsed { collapsed.insert(group.id) }
+        var hasVisible = false
+        for tab in ordered {
+            if tab.groupID.map({ !collapsed.contains($0) }) ?? true {
+                hasVisible = true
+                break
+            }
+        }
+        guard hasVisible else { return nil }
+        var index = startIndex
         var remaining = abs(offset)
         let step = offset > 0 ? 1 : -1
         while remaining > 0 {
             index = (index + step + count) % count
-            if visible.contains(ordered[index].id) { remaining -= 1 }
+            if ordered[index].groupID.map({ !collapsed.contains($0) }) ?? true {
+                remaining -= 1
+            }
         }
         return ordered[index].id
     }

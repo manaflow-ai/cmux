@@ -4,9 +4,9 @@
 // focus restoration; this adapter only supplies the pointer location and
 // page-specific actions.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { hasNativeMenuPick, nativeMenu, pickedId, type NativeMenuRow } from "../../ui/nativeMenu";
 import { pointerAnchor, usePointerMenuPosition } from "../../ui/pointerMenuPosition";
-import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../ui/Menu";
 import type { NativePopupDescription, NativePopupEvent } from "../../ui/nativePopup";
 import { popupAction } from "../../ui/popupDescriptors";
@@ -82,30 +82,37 @@ export function PageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
 /** The app path uses the same declarative native popup as every shared menu. */
 function NativePageMenu({ x, y, items, onClose, onRefused, returnFocus }: PageMenuProps & { onRefused(): void }) {
   const finalFocus = useRef<HTMLElement | null>(returnFocus ?? null);
-  const model = useMemo<NativePopupDescription>(
-    () => ({
+  const { model, itemsById } = useMemo(() => {
+    const rows: NativePopupDescription["rows"] = [];
+    const byId = new Map<string, PageMenuItem>();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (!byId.has(item.id)) byId.set(item.id, item);
+      if (item.separatorBefore) {
+        rows.push({ id: `separator:${item.id}`, kind: "separator", label: "" });
+      }
+      rows.push({
+        id: item.id,
+        kind: "action",
+        label: item.label,
+        disabled: item.disabled,
+      });
+    }
+    const nextModel: NativePopupDescription = {
       side: "bottom",
       align: "start",
       width: 220,
-      rows: items.flatMap((item) => [
-        ...(item.separatorBefore ? [{ id: `separator:${item.id}`, kind: "separator" as const, label: "" }] : []),
-        {
-          id: item.id,
-          kind: "action" as const,
-          label: item.label,
-          disabled: item.disabled,
-        },
-      ]),
-    }),
-    [items],
-  );
+      rows,
+    };
+    return { model: nextModel, itemsById: byId };
+  }, [items]);
   const native = useMemo(
     () => ({
       model,
       onEvent: (event: NativePopupEvent) => {
         if (event.type !== "pick" || !event.id) return;
         const action = popupAction(model, event.id);
-        const item = items.find((candidate) => candidate.id === event.id);
+        const item = itemsById.get(event.id);
         if (!action || !item || item.disabled) return;
         onClose();
         item.run();
@@ -113,9 +120,9 @@ function NativePageMenu({ x, y, items, onClose, onRefused, returnFocus }: PageMe
       onDismiss: onClose,
       onRefused,
     }),
-    [items, model, onClose, onRefused],
+    [itemsById, model, onClose, onRefused],
   );
-  const anchorStyle = { left: x, top: y };
+  const anchorStyle = useMemo(() => ({ left: x, top: y }), [x, y]);
   return (
     <Menu
       open
@@ -173,10 +180,12 @@ function LegacyPageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
     const native = nativeMenu();
     if (!native || asked.current) return;
     asked.current = true;
-    const rows = items.flatMap((item): NativeMenuRow[] => [
-      ...(item.separatorBefore ? [{ id: `separator:${item.id}`, label: "", separator: true }] : []),
-      { id: item.id, label: item.label, ...(item.disabled ? { disabled: true } : {}) },
-    ]);
+    const rows: NativeMenuRow[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.separatorBefore) rows.push({ id: `separator:${item.id}`, label: "", separator: true });
+      rows.push({ id: item.id, label: item.label, ...(item.disabled ? { disabled: true } : {}) });
+    }
     native({ items: rows, point: { x, y } }).then(
       (reply) => {
         if (!mounted.current) return;

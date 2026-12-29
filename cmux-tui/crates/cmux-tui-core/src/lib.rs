@@ -33,7 +33,7 @@ pub use cmux_tui_util::sort;
 mod browser;
 pub mod browser_host;
 mod browser_host_history;
-mod browser_provider;
+pub(crate) use cmux_tui_runtime::browser_provider;
 /// The Linux and Windows Computer Use worker the daemon supervises.
 pub mod computer_use_host;
 /// Computer Use sessions whose owner is gone: not listed, ended on the worker.
@@ -58,7 +58,7 @@ pub(crate) use cmux_tui_hosts::chat_mark_error;
 pub mod chief_brains;
 pub mod chief_policy;
 mod chief_registry;
-mod client_public_id;
+pub(crate) use cmux_tui_runtime::client_public_id;
 mod clients_port;
 #[cfg(any(unix, windows))]
 mod clipboard_read_signal;
@@ -95,12 +95,12 @@ pub use cmux_tui_git::live_sync;
 pub mod projection;
 #[cfg(unix)]
 pub use cmux_tui_git::projection_ns;
-/// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
-#[cfg(unix)]
-pub mod tool_packs;
 /// The image paste spool; the cmux-tui-image-paste crate, re-exported at the old path.
 #[cfg(unix)]
 use cmux_tui_image_paste::image_paste;
+/// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
+#[cfg(unix)]
+pub use cmux_tui_runtime::tool_packs;
 mod input_ids;
 mod journal_checkpoint;
 mod journal_hooks;
@@ -139,7 +139,7 @@ mod login_shell;
 pub(crate) use cmux_tui_hosts::rds_switch;
 pub mod release;
 mod request_origin;
-pub mod resource;
+pub use cmux_tui_runtime::resource;
 mod resource_api;
 mod resource_mutation;
 pub mod resource_name;
@@ -156,9 +156,9 @@ mod session_shutdown;
 mod shell_history;
 mod shell_integration;
 pub use cmux_startup_timings as startup_timings;
-#[cfg(unix)]
-mod shell_runs;
 pub(crate) use cmux_tui_hosts::shell_state;
+#[cfg(unix)]
+pub(crate) use cmux_tui_runtime::shell_runs;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
@@ -196,12 +196,12 @@ pub use workspace_registry::synth as synth_registry;
 /// The executable terminal hosts run from (the cmux-tui-platform crate).
 #[cfg(unix)]
 pub use cmux_tui_platform::host_exe;
-pub mod layout;
 /// OS primitives; the cmux-tui-platform crate, re-exported at the old paths.
 pub use cmux_tui_platform::platform;
 #[cfg(unix)]
 use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
+pub use cmux_tui_runtime::layout;
 mod protocol_key;
 pub mod server;
 pub(crate) use cmux_tui_hosts::server_protocol;
@@ -322,13 +322,7 @@ pub type SplitId = u64;
 pub type ScreenId = u64;
 pub type WorkspaceId = u64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitDir {
-    /// Split into left/right columns.
-    Right,
-    /// Split into top/bottom rows.
-    Down,
-}
+pub use cmux_tui_runtime::SplitDir;
 
 #[cfg(unix)]
 pub mod cloud_repos;
