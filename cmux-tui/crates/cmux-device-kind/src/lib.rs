@@ -431,10 +431,7 @@ fn dmi_has_vm_word(root: &std::path::Path) -> bool {
             let _ = file.read_to_end(vec);
             continue;
         }
-        loop {
-            let Some(tail) = buf.get_mut(len..) else {
-                break;
-            };
+        while let Some(tail) = buf.get_mut(len..) {
             if tail.is_empty() {
                 let mut vec = buf.to_vec();
                 let _ = file.read_to_end(&mut vec);
