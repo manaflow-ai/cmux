@@ -1324,6 +1324,8 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             )
             sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
 
+            (store / "trees-by-commit").mkdir(parents=True, exist_ok=True)
+            (store / "trees-by-commit" / sha1).write_text("a" * 64 + "\n", encoding="utf-8")
             dest = root / "wt-sync"
             subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(dest), sha1], check=True, capture_output=True)
             (dest / "target").mkdir()
@@ -1339,6 +1341,11 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 'if [ "$1" = "workspace" ]; then\n'
                 '  if [ "${FAIL_SYNC:-0}" = "1" ]; then exit 2; fi\n'
                 '  git -C "$4" checkout -q --detach "$3"\n'
+                '  if [ -f "$4/.prism-workspace-tree" ]; then echo "' + ("b" * 64) + '" > "$4/.prism-workspace-tree"; fi\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "$1" = "git-index" ]; then\n'
+                '  git -C "$2" read-tree "$3" && git -C "$2" update-index --refresh -q\n'
                 "  exit 0\n"
                 "fi\n"
                 "exit 1\n",
@@ -1356,7 +1363,7 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 env=senv, capture_output=True, text=True, timeout=15, check=False,
             )
             self.assertEqual(p1.returncode, 0, p1.stderr)
-            self.assertIn("--git --sync --preserve target", log_file.read_text(encoding="utf-8"))
+            self.assertIn("--sync --preserve .git --preserve target", log_file.read_text(encoding="utf-8"))
             self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v2\n")
             self.assertEqual((dest / "target" / "a.o").read_text(encoding="utf-8"), "keep\n")
 
@@ -1463,6 +1470,84 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 self.assertEqual(gc_out["reclaimed_bytes"], 512)
                 self.assertEqual(gc_out["apfs_tree_gc"]["tmp_reaped"], 1)
                 self.assertFalse(old_tmp.exists())
+            finally:
+                srv.close()
+
+
+    def test_wave10_prism_ac_run_registered_wt_sync_and_bench_l1(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+
+            # 1. prism-local-setup.sh bench reports sub-ms ac_l1_hit_ms against _FakePrismd
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                for tool in ("prism-bench", "prism-attach", "prismd", "prism-artifact"):
+                    tpath = bin_dir / tool
+                    tpath.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 test'\n", encoding="utf-8")
+                    os.chmod(tpath, 0o755)
+                store = root / "store"
+                store.mkdir()
+                pb = subprocess.run(
+                    ["bash", str(SETUP_SH), "bench", "--bin-dir", str(bin_dir), "--store", str(store), "--socket", sock],
+                    capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(pb.returncode, 0, pb.stderr)
+                bdata = json.loads(pb.stdout)
+                self.assertTrue(bdata["ok"], bdata)
+                self.assertIsNotNone(bdata["daemon"].get("ac_l1_put_ms"), bdata)
+                self.assertIsNotNone(bdata["daemon"].get("ac_l1_hit_ms"), bdata)
+
+                # 2. cmux_prism_ac_run caches clean-tree check passes in prismd L1 AC, replays stdout,
+                #    and bypasses on CMUX_PRISM_AC_RUN=0 or dirty working trees.
+                repo = root / "ac-repo"
+                repo.mkdir()
+                (repo / "src.txt").write_text("clean\n", encoding="utf-8")
+                subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"],
+                    check=True, timeout=10,
+                )
+                runs_log = root / "ac_runs.log"
+                check_sh = root / "check.sh"
+                check_sh.write_text(
+                    f"#!/bin/sh\necho x >> {str(runs_log)!r}\necho 'check ok'\n",
+                    encoding="utf-8",
+                )
+                os.chmod(check_sh, 0o755)
+
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                cmd_str = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-check --repo "{repo}" -- "{check_sh}"'
+
+                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r1.returncode, 0, r1.stderr)
+                self.assertIn("check ok", r1.stdout)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 1)
+
+                # Warm hit: command NOT re-run, stdout replayed, [prismd-cache hit] logged on stderr
+                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r2.returncode, 0, r2.stderr)
+                self.assertIn("check ok", r2.stdout)
+                self.assertIn("[prismd-cache hit]", r2.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 1)
+
+                # Opt-out bypasses cache
+                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), capture_output=True, text=True, timeout=15)
+                self.assertEqual(r3.returncode, 0, r3.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 2)
+
+                # Dirty tree bypasses cache
+                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
+                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r4.returncode, 0, r4.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 3)
             finally:
                 srv.close()
 
