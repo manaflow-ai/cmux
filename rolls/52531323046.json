@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52531323046",
+  "recorded_at": "2026-12-29T13:57:30Z",
+  "reason": "cmux-tui ba3988514ca2 changes the image's cmux-tui (pinned 931b288b11f9)",
+  "dry_run": false,
+  "cmux_tui": "ba3988514ca2c7cbaa2ded5df0a36c0bd5eb2327",
+  "fixes": [
+    {
+      "sha": "ba3988514ca2c7cbaa2ded5df0a36c0bd5eb2327",
+      "mergedAt": "2026-12-29T13:01:08Z",
+      "subject": "perf(cmux-launch-shell): zero-DOM relaunch-cover FFI, zero-clone manifest stamp & front-only planning, stack display buffers, and 21->0 panic-ratchet (PR #1p) (#91122)"
+    },
+    {
+      "sha": "08e895ce3bd7ec841977ec90923c9c1118079b62",
+      "mergedAt": "2026-12-29T12:57:58Z",
+      "subject": "perf(cmux-tui-git): zero-DOM fs_ops frame_command, filter-before-lstat & zero-alloc natural sort/c_name/uid cache, cached-parent worktree_include copy, reusable fingerprint buffer, and 128->0 panic-ratchet (Wave 91) (#91115)"
+    },
+    {
+      "sha": "96ef32229dfd306863f36c744df6d7d28613ac56",
+      "mergedAt": "2026-12-29T12:57:14Z",
+      "subject": "perf(cmux-tag-cache): max_invalidated fast-path on get, single-lookup zero-clone overwrite, single-lookup eviction, and in-place mark-retain tag sweep (#91126)"
+    },
+    {
+      "sha": "92f587f49fe2b37263bef93a820ea380f7bd8c1f",
+      "mergedAt": "2026-12-29T12:52:59Z",
+      "subject": "perf(cmux-screen-stream): direct CursorShape JSON parse, cached assembler capabilities, direct Serialize/static Wait replies, and zero-copy into_bytes (#91120)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-29T13:57:30Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/52531323046#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
