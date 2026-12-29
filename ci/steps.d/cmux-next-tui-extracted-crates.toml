@@ -10,11 +10,14 @@ alone = true
 timeout = 540
 title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio)"
 about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
-needs = ["rust"]
+# cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
+# ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
+needs = ["rust", "zig"]
 inputs = [
   "ci/steps.d/cmux-next-tui-extracted-crates.toml",
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
+  "ghostty-next",
   "cmux-tui/rust-toolchain.toml",
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",

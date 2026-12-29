@@ -63,13 +63,42 @@ main() {
   fi
   [[ "$dmg" == https://* ]] || { echo "NFL no nightly DMG in the feed"; exit 3; }
   echo "NFL dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-fresh-launch/1 -o "$out/in.dmg" "$dmg" || { echo "NFL download failed"; exit 3; }
+  local dmg_path="$out/in.dmg" remove_dmg=1
+  if [[ -n "${CI_SHARED_CACHE_DIR:-}" && "$dmg" =~ ^https://.*/(cmux-nightly-next-macos-arm64-[0-9]+\.dmg)$ ]]; then
+    local dmg_cache="$CI_SHARED_CACHE_DIR/nightly-dmg-cache" dmg_name="${BASH_REMATCH[1]}"
+    if mkdir -p "$dmg_cache" 2>/dev/null && [[ -w "$dmg_cache" ]]; then
+      local cached_dmg="$dmg_cache/$dmg_name"
+      if [[ -s "$cached_dmg" ]]; then
+        touch "$cached_dmg" 2>/dev/null || true
+        dmg_path="$cached_dmg" remove_dmg=0
+        echo "NFL dmg cache hit $cached_dmg"
+      else
+        local tmp_dmg="$dmg_cache/.${dmg_name}.tmp.$$"
+        if curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-fresh-launch/1 -o "$tmp_dmg" "$dmg" && [[ -s "$tmp_dmg" ]]; then
+          mv -f "$tmp_dmg" "$cached_dmg"
+          dmg_path="$cached_dmg" remove_dmg=0
+          # Keep only the 2 newest cached DMGs (~280 MB each) so tight 256 GB minis stay bounded.
+          # shellcheck disable=SC2012
+          ls -1t "$dmg_cache"/cmux-nightly-next-macos-arm64-*.dmg 2>/dev/null | tail -n +3 | while IFS= read -r old_dmg; do
+            rm -f "$old_dmg"
+          done
+        else
+          rm -f "$tmp_dmg"
+          echo "NFL download failed"
+          exit 3
+        fi
+      fi
+    fi
+  fi
+  if [[ "$remove_dmg" == 1 ]]; then
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-nightly-fresh-launch/1 -o "$dmg_path" "$dmg" || { echo "NFL download failed"; exit 3; }
+  fi
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3
   GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh python3 -I "$PWD/scripts/measure/nightly-fresh-launch.py" \
-    --dmg "$out/in.dmg" --out "$out/run" --rounds "$rounds" --arms "$arms" 2>&1 | tee "$out/run.log"
+    --dmg "$dmg_path" --out "$out/run" --rounds "$rounds" --arms "$arms" 2>&1 | tee "$out/run.log"
   local rc=${PIPESTATUS[0]}
-  rm -f "$out/in.dmg"
+  [[ "$remove_dmg" == 1 ]] && rm -f "$dmg_path"
   tar -czf "$out.tgz" -C "$out" . 2>/dev/null && mv "$out.tgz" "$out/report.tgz"
   exit "$rc"
 }

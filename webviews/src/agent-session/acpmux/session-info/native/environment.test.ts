@@ -31,12 +31,15 @@ function rows(input: Partial<EnvironmentInput>) {
   );
 }
 
-test("no plan: Cloud and AutoCloud are greyed in the machine row's menu, Local stays, and the gate row offers Subscribe", () => {
+test("no plan: Move to Cloud is greyed in the machine row's menu (never AutoCloud), and the gate row offers Subscribe", () => {
   const all = rows({ cloud: cloud({ blocked: { why: "no-plan" } }), machineMoves: true });
   const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu?.map((item) => item.disabled === true)).toEqual([false, true, true]);
+  expect(machine?.menu?.map((item) => ({ label: item.label, disabled: item.disabled === true }))).toEqual([
+    { label: translate("composer.moveToCloud"), disabled: true },
+  ]);
   const gate = all.find((row) => row.id === "place-gate");
   expect(gate?.title).toBe(translate("hybrid.gate.no-plan"));
+  expect(gate?.title?.toLowerCase()).not.toContain("autocloud");
   expect(gate?.buttons?.[0]?.label).toBe(translate("cloudStart.plans.subscribe"));
 });
 
@@ -82,42 +85,44 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-test("the machine row offers its move menu when enabled and keeps static text when no move menu is supplied", () => {
-  const withMenu = rows({
+test("the shipped machine row exposes the symmetric move dropdown with subtitles/symbols, and machineMoves: false hides it", () => {
+  const shipped = rows({
     cloud: cloud({ blocked: { why: "no-plan" } }),
     machineMenu: [
-      { id: "move", label: "Move to Cloud", symbol: "icloud.and.arrow.up", run: () => undefined },
+      { id: "move-cloud", label: "Move to Cloud", symbol: "icloud.and.arrow.up", run: () => undefined },
       {
-        id: "target:cloud-box",
-        label: "Move to cloud-box",
+        id: "move-cloud:cloud-box",
+        label: "Move to Cloud (cloud-box)",
         subtitle: "Connected",
         symbol: "server.rack",
         run: () => undefined,
       },
     ],
   });
-  const machine = withMenu.find((row) => row.id === "machine");
-  expect(machine?.menu?.map((item) => [item.label, item.subtitle, item.symbol])).toEqual([
+  const shippedMachine = shipped.find((row) => row.id === "machine");
+  expect(shippedMachine?.menu?.map((item) => [item.label, item.subtitle, item.symbol])).toEqual([
     ["Move to Cloud", undefined, "icloud.and.arrow.up"],
-    ["Move to cloud-box", "Connected", "server.rack"],
+    ["Move to Cloud (cloud-box)", "Connected", "server.rack"],
   ]);
-  expect(machine?.menuLabel).toBe(translate("place.label"));
+  expect(shippedMachine?.menuLabel).toBe(translate("place.label"));
+  expect(shipped.some((row) => row.id === "runsOn")).toBe(false);
 
-  const withoutMoves = rows({
-    cloud: cloud({ blocked: { why: "no-plan" } }),
-    machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+  const disabled = rows({
     machineMoves: false,
+    cloud: cloud({ blocked: { why: "no-plan" } }),
+    machineMenu: [{ id: "move-cloud", label: "Move to Cloud", run: () => undefined }],
   });
-  const staticMachine = withoutMoves.find((row) => row.id === "machine");
-  expect(staticMachine?.menu).toBeUndefined();
-  expect(staticMachine?.menuLabel).toBeUndefined();
-  expect(withoutMoves.some((row) => row.id === "place-gate")).toBe(false);
+  const disabledMachine = disabled.find((row) => row.id === "machine");
+  expect(disabledMachine?.menu).toBeUndefined();
+  expect(disabledMachine?.menuLabel).toBeUndefined();
+  expect(disabled.some((row) => row.id === "runsOn")).toBe(false);
+  expect(disabled.some((row) => row.id === "place-gate")).toBe(false);
 });
 
-test("the machine row names the machine and says This Mac or Cloud at its end", () => {
+test("the machine row names the machine and says Local or Cloud at its end", () => {
   const local = rows({}).find((row) => row.id === "machine");
   expect(local?.title).toBe("Studio Mac");
-  expect(local?.trailing).toBe(translate("place.thisMac"));
+  expect(local?.trailing).toBe(translate("composer.envLocal"));
   const onCloud = rows({ summary: CLOUD_SUMMARY, machineTitle: "machine-3" }).find((row) => row.id === "machine");
   expect(onCloud?.title).toBe("machine-3");
   expect(onCloud?.trailing).toBe(translate("composer.cloud"));
