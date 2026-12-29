@@ -65,6 +65,12 @@ final class PaletteScopeChipView: NSView {
     private let icon = NSImageView()
     private let label: PaletteLabel
     private let rule = NSView()
+    struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelMetrics: (key: LabelMetricsKey, width: CGFloat, height: CGFloat)?
 
     init(chip: PaletteScopeChip, style: PaletteScopeChipStyle, isTop: Bool, ink fixedInk: PaletteScopeChipInk? = nil) {
         self.fixedInk = fixedInk
@@ -102,16 +108,26 @@ final class PaletteScopeChipView: NSView {
     /// Trailing padding inside a `.token` chip: gives the label optical clearance from the concentric corner curve.
     private var tokenTrailingPadding: CGFloat { max(tokenLeadingPadding, Metrics.space4 + Metrics.space2) }
 
+    private func labelMetrics() -> (width: CGFloat, height: CGFloat) {
+        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelMetrics, cached.key == key { return (cached.width, cached.height) }
+        let width = PaletteText.fittingWidth(label)
+        let height = PaletteText.height(label)
+        cachedLabelMetrics = (key, width, height)
+        return (width, height)
+    }
+
     var preferredHeight: CGFloat {
-        style == .token
-            ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
-            : max(PaletteText.height(label), Metrics.iconSize)
+        let height = labelMetrics().height
+        return style == .token
+            ? max(height + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
+            : max(height, Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {
         let padding = style == .token ? tokenLeadingPadding + tokenTrailingPadding : 0
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
-        return padding + Self.iconBox + Metrics.space2 + PaletteText.fittingWidth(label) + ruleSpace
+        return padding + Self.iconBox + Metrics.space2 + labelMetrics().width + ruleSpace
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -153,7 +169,7 @@ final class PaletteScopeChipView: NSView {
         let trailingInset = style == .token ? tokenTrailingPadding : 0
         let iconSize = Self.iconBox
         icon.frame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
-        let labelHeight = PaletteText.height(label)
+        let labelHeight = labelMetrics().height
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         let labelX = icon.frame.maxX + Metrics.space2
         label.frame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
@@ -161,6 +177,11 @@ final class PaletteScopeChipView: NSView {
         let ruleHeight = Metrics.iconSize
         rule.frame = NSRect(x: bounds.width - Metrics.dividerThickness, y: (bounds.height - ruleHeight) / 2,
                             width: Metrics.dividerThickness, height: ruleHeight)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -176,6 +197,12 @@ final class PaletteKeywordHintView: NSView {
     /// Yab's right end hint: the words at 13.5 in the muted ink, 8 before the ⇥ plate.
     private let label = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let keys = PaletteKeycapsView()
+    struct LabelMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelMetrics: (key: LabelMetricsKey, inset: CGFloat, size: NSSize)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -191,16 +218,28 @@ final class PaletteKeywordHintView: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func update(title: String?) {
-        isHidden = title == nil
+        let hidden = title == nil
         let text = title.map(PaletteStrings.keywordHint) ?? ""
+        guard isHidden != hidden || label.stringValue != text else { return }
+        isHidden = hidden
         label.stringValue = text
         setAccessibilityLabel(text)
         needsLayout = true
     }
 
+    private func labelMetrics() -> (inset: CGFloat, size: NSSize) {
+        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLabelMetrics, cached.key == key { return (cached.inset, cached.size) }
+        let inset = PaletteText.textInset(label)
+        let size = NSSize(width: PaletteText.fittingWidth(label), height: PaletteText.height(label))
+        cachedLabelMetrics = (key, inset, size)
+        return (inset, size)
+    }
+
     /// The words' text, 8, the plate; the label's frame starts its cell's inset before the text.
     var fittingWidth: CGFloat {
-        PaletteText.fittingWidth(label) - PaletteText.textInset(label) * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
+        let metrics = labelMetrics()
+        return metrics.size.width - metrics.inset * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
@@ -210,11 +249,17 @@ final class PaletteKeywordHintView: NSView {
         return true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         label.refreshFont()
-        let inset = PaletteText.textInset(label)
-        let labelSize = NSSize(width: PaletteText.fittingWidth(label), height: PaletteText.height(label))
+        let metrics = labelMetrics()
+        let inset = metrics.inset
+        let labelSize = metrics.size
         let keySize = keys.intrinsicContentSize
         label.frame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
         keys.frame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + PaletteLayout.hintWordsToKeys, y: (bounds.height - keySize.height) / 2,

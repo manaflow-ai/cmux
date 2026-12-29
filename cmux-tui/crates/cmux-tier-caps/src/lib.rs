@@ -27,7 +27,8 @@
 //! Amounts are MiB, as the VM service counts `memoryMb`.
 
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 
 /// The setting's key; off by default.
 pub const KEY: &str = "autocloud.tierCaps";
@@ -35,13 +36,16 @@ pub const KEY: &str = "autocloud.tierCaps";
 /// Whether a parsed settings document turns the caps on: `{"autocloud":{"tierCaps":true}}` or
 /// the flat `{"autocloud.tierCaps":true}`. Anything else, including no settings, is off.
 pub fn enabled_in(doc: &Value) -> bool {
-    doc.pointer("/autocloud/tierCaps")
+    doc.get("autocloud")
+        .and_then(|v| v.get("tierCaps"))
         .or_else(|| doc.get(KEY))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
 
 const GIB: u64 = 1024;
+const GIB_MASK: u64 = GIB - 1;
+const F64_EXACT_INT_LIMIT: u64 = 1u64 << 53;
 
 /// A plan tier, as `web/services/billing/planTier.ts` orders them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,10 +61,13 @@ pub enum Tier {
 impl Tier {
     /// The tier a plan id grants; an unknown id is Free, as `planTierRank` treats it.
     pub fn of_plan_id(id: &str) -> Self {
-        match id.trim().to_ascii_lowercase().as_str() {
-            "go" => Self::Plus,
-            "pro" | "team" | "founders" => Self::Pro,
-            "max" => Self::Max,
+        let trimmed = id.trim();
+        match trimmed.len() {
+            2 if trimmed.eq_ignore_ascii_case("go") => Self::Plus,
+            3 if trimmed.eq_ignore_ascii_case("pro") => Self::Pro,
+            3 if trimmed.eq_ignore_ascii_case("max") => Self::Max,
+            4 if trimmed.eq_ignore_ascii_case("team") => Self::Pro,
+            8 if trimmed.eq_ignore_ascii_case("founders") => Self::Pro,
             _ => Self::Free,
         }
     }
@@ -131,7 +138,12 @@ pub const BURST_POOL_PCT: u64 = 70;
 
 /// A tier's caps from [`TABLE`].
 pub fn caps(tier: Tier) -> Caps {
-    TABLE.iter().find(|(t, _)| *t == tier).map(|(_, c)| *c).unwrap_or(TABLE[0].1)
+    match tier {
+        Tier::Free => TABLE[0].1,
+        Tier::Plus => TABLE[1].1,
+        Tier::Pro => TABLE[2].1,
+        Tier::Max => TABLE[3].1,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,87 +286,97 @@ pub struct Usage {
     pub interactive_mb: u64,
 }
 
+impl Usage {
+    #[inline]
+    fn add_machine(&mut self, kind: Kind, state: State, ram_mb: u64, disk_mb: u64) {
+        self.disk_mb = self.disk_mb.saturating_add(disk_mb);
+        let holds_ram = state.holds_ram();
+        if holds_ram {
+            self.active_ram_mb = self.active_ram_mb.saturating_add(ram_mb);
+        }
+        match kind {
+            Kind::Interactive => self.interactive_mb = self.interactive_mb.max(ram_mb),
+            Kind::Agent if holds_ram => {
+                self.agent_ram_mb = self.agent_ram_mb.saturating_add(ram_mb);
+                self.active_agents = self.active_agents.saturating_add(1);
+            }
+            Kind::Agent => {}
+        }
+    }
+}
+
 /// What `user` uses now.
 pub fn usage(user: &str, machines: &[Machine]) -> Usage {
     let mut u = Usage::default();
-    for m in machines.iter().filter(|m| m.user == user) {
-        u.disk_mb = u.disk_mb.saturating_add(m.disk_mb);
-        if m.state.holds_ram() {
-            u.active_ram_mb = u.active_ram_mb.saturating_add(m.ram_mb);
-        }
-        match m.kind {
-            Kind::Interactive => u.interactive_mb = u.interactive_mb.max(m.ram_mb),
-            Kind::Agent if m.state.holds_ram() => {
-                u.agent_ram_mb = u.agent_ram_mb.saturating_add(m.ram_mb);
-                u.active_agents = u.active_agents.saturating_add(1);
-            }
-            Kind::Agent => {}
+    for m in machines {
+        if m.user == user {
+            u.add_machine(m.kind, m.state, m.ram_mb, m.disk_mb);
         }
     }
     u
 }
 
 fn pool_used(machines: &[Machine]) -> u64 {
-    machines.iter().filter(|m| m.state.holds_ram()).map(|m| m.ram_mb).sum()
-}
-
-fn gb(mb: u64) -> String {
-    let g = mb as f64 / GIB as f64;
-    if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB") }
-}
-
-fn upgrade_note(tier: Tier) -> String {
-    tier.upgrade().map_or(String::new(), |t| format!(" The {} plan allows more.", t.name()))
-}
-
-/// The decision for one start, given every machine in the pool.
-pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
-    let c = caps(req.tier);
-    if c.active_ram_mb == 0 {
-        return Decision::Refuse {
-            reason: format!(
-                "The {} plan has no AutoCloud machines.{}",
-                req.tier.name(),
-                upgrade_note(req.tier)
-            ),
-        };
-    }
-    if req.ram_mb > c.active_ram_mb {
-        return Decision::Refuse {
-            reason: format!(
-                "A {} machine is bigger than the {} plan's {} of active RAM.{}",
-                gb(req.ram_mb),
-                req.tier.name(),
-                gb(c.active_ram_mb),
-                upgrade_note(req.tier)
-            ),
-        };
-    }
-    let u = usage(&req.user, machines);
-    let pool_free = pool.capacity_ram_mb.saturating_sub(pool_used(machines));
-
-    if req.kind == Kind::Interactive {
-        if req.ram_mb <= pool_free {
-            return Decision::Admit;
+    let mut total: u64 = 0;
+    for m in machines {
+        if m.state.holds_ram() {
+            total = total.saturating_add(m.ram_mb);
         }
-        return match reclaim(req.ram_mb.saturating_sub(pool_free), machines) {
-            Some(pause) => Decision::Reclaim { pause },
-            None => Decision::Queue {
-                axis: Axis::Pool,
-                reason: "AutoCloud is full; your machine starts first when room frees up.".into(),
-            },
-        };
     }
+    total
+}
 
+fn usage_and_pool_used(user: &str, machines: &[Machine]) -> (Usage, u64) {
+    let mut u = Usage::default();
+    let mut total: u64 = 0;
+    for m in machines {
+        let holds_ram = m.state.holds_ram();
+        if holds_ram {
+            total = total.saturating_add(m.ram_mb);
+        }
+        if m.user == user {
+            u.add_machine(m.kind, m.state, m.ram_mb, m.disk_mb);
+        }
+    }
+    (u, total)
+}
+
+#[derive(Clone, Copy)]
+struct Gb(u64);
+
+impl fmt::Display for Gb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 & GIB_MASK == 0 {
+            let whole = self.0 >> 10;
+            if whole < F64_EXACT_INT_LIMIT {
+                return write!(f, "{whole} GB");
+            }
+        }
+        let g = self.0 as f64 / GIB as f64;
+        if g.fract() == 0.0 { write!(f, "{g:.0} GB") } else { write!(f, "{g:.1} GB") }
+    }
+}
+
+fn upgrade_note(tier: Tier) -> &'static str {
+    match tier.upgrade() {
+        Some(Tier::Plus) => " The plus plan allows more.",
+        Some(Tier::Pro) => " The pro plan allows more.",
+        Some(Tier::Max) => " The max plan allows more.",
+        Some(Tier::Free) | None => "",
+    }
+}
+
+fn decide_agent(req: &Request, c: Caps, u: Usage, pool_used_mb: u64, pool: Pool) -> Decision {
+    let pool_free = pool.capacity_ram_mb.saturating_sub(pool_used_mb);
     if u.disk_mb.saturating_add(req.disk_mb) > c.disk_mb {
         return Decision::Queue {
             axis: Axis::Disk,
             reason: format!(
                 "Queued: your machines keep {} of saved disk and the {} plan allows {}. It starts \
                  when a machine is deleted.{}",
-                gb(u.disk_mb),
+                Gb(u.disk_mb),
                 req.tier.name(),
-                gb(c.disk_mb),
+                Gb(c.disk_mb),
                 upgrade_note(req.tier)
             ),
         };
@@ -388,50 +410,207 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
     if over <= c.burst_ram_mb && pool.burst_room(used_after) {
         return Decision::Burst { over_mb: over };
     }
-    Decision::Queue {
-        axis: Axis::Ram,
-        reason: format!(
-            "Queued: your agent machines use {} and the {} plan allows {} of active RAM at once{}. \
-             It starts when one pauses or finishes.{}",
-            gb(u.agent_ram_mb),
-            req.tier.name(),
-            gb(c.active_ram_mb),
-            if u.interactive_mb > 0 {
-                format!(" ({} kept for your own machine)", gb(u.interactive_mb))
-            } else {
-                String::new()
-            },
-            upgrade_note(req.tier)
-        ),
+    if u.interactive_mb > 0 {
+        Decision::Queue {
+            axis: Axis::Ram,
+            reason: format!(
+                "Queued: your agent machines use {} and the {} plan allows {} of active RAM at \
+                 once ({} kept for your own machine). It starts when one pauses or finishes.{}",
+                Gb(u.agent_ram_mb),
+                req.tier.name(),
+                Gb(c.active_ram_mb),
+                Gb(u.interactive_mb),
+                upgrade_note(req.tier)
+            ),
+        }
+    } else {
+        Decision::Queue {
+            axis: Axis::Ram,
+            reason: format!(
+                "Queued: your agent machines use {} and the {} plan allows {} of active RAM at \
+                 once. It starts when one pauses or finishes.{}",
+                Gb(u.agent_ram_mb),
+                req.tier.name(),
+                Gb(c.active_ram_mb),
+                upgrade_note(req.tier)
+            ),
+        }
     }
+}
+
+fn decide_plan_limits(req: &Request, c: Caps) -> Option<Decision> {
+    if c.active_ram_mb == 0 {
+        return Some(Decision::Refuse {
+            reason: format!(
+                "The {} plan has no AutoCloud machines.{}",
+                req.tier.name(),
+                upgrade_note(req.tier)
+            ),
+        });
+    }
+    if req.ram_mb > c.active_ram_mb {
+        return Some(Decision::Refuse {
+            reason: format!(
+                "A {} machine is bigger than the {} plan's {} of active RAM.{}",
+                Gb(req.ram_mb),
+                req.tier.name(),
+                Gb(c.active_ram_mb),
+                upgrade_note(req.tier)
+            ),
+        });
+    }
+    None
+}
+
+/// The decision for one start, given every machine in the pool.
+pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
+    let c = caps(req.tier);
+    if let Some(refusal) = decide_plan_limits(req, c) {
+        return refusal;
+    }
+
+    if req.kind == Kind::Interactive {
+        let pool_free = pool.capacity_ram_mb.saturating_sub(pool_used(machines));
+        if req.ram_mb <= pool_free {
+            return Decision::Admit;
+        }
+        return match reclaim(req.ram_mb.saturating_sub(pool_free), machines) {
+            Some(pause) => Decision::Reclaim { pause },
+            None => Decision::Queue {
+                axis: Axis::Pool,
+                reason: "AutoCloud is full; your machine starts first when room frees up.".into(),
+            },
+        };
+    }
+
+    let (u, used) = usage_and_pool_used(&req.user, machines);
+    decide_agent(req, c, u, used, pool)
+}
+
+#[derive(Clone, Copy)]
+struct ReclaimCandidate {
+    burst: bool,
+    user_ram: u64,
+    seq: u64,
+    ram_mb: u64,
+    idx: usize,
+}
+
+fn select_reclaim(
+    need_mb: u64,
+    machines: &[Machine],
+    mut order: Vec<ReclaimCandidate>,
+) -> Option<Vec<String>> {
+    order.sort_unstable_by(|a, b| {
+        b.burst
+            .cmp(&a.burst)
+            .then(b.user_ram.cmp(&a.user_ram))
+            .then(b.seq.cmp(&a.seq))
+            .then(a.idx.cmp(&b.idx))
+    });
+    let mut freed: u64 = 0;
+    let mut pause = Vec::new();
+    for cand in order {
+        if freed >= need_mb {
+            break;
+        }
+        freed = freed.saturating_add(cand.ram_mb);
+        if let Some(m) = machines.get(cand.idx) {
+            pause.push(m.id.clone());
+        }
+    }
+    (freed >= need_mb).then_some(pause)
 }
 
 /// Agent machines to pause to disk for `need_mb`: burst machines first (newest first), then the
 /// newest agent machines of whoever holds the most agent RAM. `None` when even that is short.
 fn reclaim(need_mb: u64, machines: &[Machine]) -> Option<Vec<String>> {
-    let mut by_user: BTreeMap<&str, u64> = BTreeMap::new();
-    for m in machines.iter().filter(|m| m.kind == Kind::Agent && m.state.holds_ram()) {
-        let t = by_user.entry(&m.user).or_default();
-        *t = t.saturating_add(m.ram_mb);
-    }
-    let mut order: Vec<&Machine> =
-        machines.iter().filter(|m| m.kind == Kind::Agent && m.state.holds_ram()).collect();
-    order.sort_by(|a, b| {
-        b.burst
-            .cmp(&a.burst)
-            .then(by_user.get(b.user.as_str()).cmp(&by_user.get(a.user.as_str())))
-            .then(b.seq.cmp(&a.seq))
-    });
-    let mut freed = 0;
-    let mut pause = Vec::new();
-    for m in order {
-        if freed >= need_mb {
-            break;
+    let mut by_user: HashMap<&str, u64> = HashMap::new();
+    let mut total_reclaimable: u64 = 0;
+    let mut agent_count: usize = 0;
+    for m in machines {
+        if m.kind == Kind::Agent && m.state.holds_ram() {
+            total_reclaimable = total_reclaimable.saturating_add(m.ram_mb);
+            agent_count = agent_count.saturating_add(1);
+            let t = by_user.entry(m.user.as_str()).or_default();
+            *t = t.saturating_add(m.ram_mb);
         }
-        freed = freed.saturating_add(m.ram_mb);
-        pause.push(m.id.clone());
     }
-    (freed >= need_mb).then_some(pause)
+    if total_reclaimable < need_mb {
+        return None;
+    }
+    let mut order = Vec::with_capacity(agent_count);
+    for (idx, m) in machines.iter().enumerate() {
+        if m.kind == Kind::Agent && m.state.holds_ram() {
+            let user_ram = by_user.get(m.user.as_str()).copied().unwrap_or(0);
+            order.push(ReclaimCandidate {
+                burst: m.burst,
+                user_ram,
+                seq: m.seq,
+                ram_mb: m.ram_mb,
+                idx,
+            });
+        }
+    }
+    select_reclaim(need_mb, machines, order)
+}
+
+fn reclaim_with_usage(
+    need_mb: u64,
+    machines: &[Machine],
+    usage_by_user: &HashMap<String, Usage>,
+) -> Option<Vec<String>> {
+    let mut total_reclaimable: u64 = 0;
+    let mut order = Vec::new();
+    for (idx, m) in machines.iter().enumerate() {
+        if m.kind == Kind::Agent && m.state.holds_ram() {
+            total_reclaimable = total_reclaimable.saturating_add(m.ram_mb);
+            let user_ram = usage_by_user.get(&m.user).map_or(0, |u| u.agent_ram_mb);
+            order.push(ReclaimCandidate {
+                burst: m.burst,
+                user_ram,
+                seq: m.seq,
+                ram_mb: m.ram_mb,
+                idx,
+            });
+        }
+    }
+    if total_reclaimable < need_mb {
+        return None;
+    }
+    select_reclaim(need_mb, machines, order)
+}
+
+fn decide_with_state(
+    req: &Request,
+    usage_by_user: &HashMap<String, Usage>,
+    pool_used_mb: u64,
+    machines: &[Machine],
+    pool: Pool,
+) -> Decision {
+    let c = caps(req.tier);
+    if let Some(refusal) = decide_plan_limits(req, c) {
+        return refusal;
+    }
+    if req.kind == Kind::Interactive {
+        let pool_free = pool.capacity_ram_mb.saturating_sub(pool_used_mb);
+        if req.ram_mb <= pool_free {
+            return Decision::Admit;
+        }
+        return match reclaim_with_usage(
+            req.ram_mb.saturating_sub(pool_free),
+            machines,
+            usage_by_user,
+        ) {
+            Some(pause) => Decision::Reclaim { pause },
+            None => Decision::Queue {
+                axis: Axis::Pool,
+                reason: "AutoCloud is full; your machine starts first when room frees up.".into(),
+            },
+        };
+    }
+    let u = usage_by_user.get(&req.user).copied().unwrap_or_default();
+    decide_agent(req, c, u, pool_used_mb, pool)
 }
 
 /// Starts waiting on a cap, served interactive first, then users round-robin, FIFO within a user.
@@ -462,61 +641,178 @@ impl Queue {
     /// to `PausedToDisk`) and returns what was admitted with its decision. A refused start leaves
     /// the queue with its decision.
     pub fn drain(&mut self, machines: &mut Vec<Machine>, pool: Pool) -> Vec<(Request, Decision)> {
-        self.next_seq =
-            self.next_seq.max(machines.iter().map(|m| m.seq.saturating_add(1)).max().unwrap_or(0));
+        if self.items.is_empty() {
+            for m in machines.iter() {
+                self.next_seq = self.next_seq.max(m.seq.saturating_add(1));
+            }
+            return Vec::new();
+        }
+
+        let mut pool_used_mb: u64 = 0;
+        let mut usage_by_user: HashMap<String, Usage> = HashMap::new();
+        for m in machines.iter() {
+            self.next_seq = self.next_seq.max(m.seq.saturating_add(1));
+            if m.state.holds_ram() {
+                pool_used_mb = pool_used_mb.saturating_add(m.ram_mb);
+            }
+            if let Some(u) = usage_by_user.get_mut(&m.user) {
+                u.add_machine(m.kind, m.state, m.ram_mb, m.disk_mb);
+            } else {
+                let mut u = Usage::default();
+                u.add_machine(m.kind, m.state, m.ram_mb, m.disk_mb);
+                usage_by_user.insert(m.user.clone(), u);
+            }
+        }
+
         let mut out = Vec::new();
         // Interactive starts first, in arrival order.
-        let mut i = 0;
-        while let Some(head) = self.items.get(i) {
-            if head.kind == Kind::Interactive {
-                let d = decide(head, machines, pool);
+        let items = std::mem::take(&mut self.items);
+        let mut remaining = Vec::with_capacity(items.len());
+        for req in items {
+            if req.kind == Kind::Interactive {
+                let d = decide_with_state(&req, &usage_by_user, pool_used_mb, machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
-                    if let Some(req) = self.items.remove(i) {
-                        self.apply(&req, &d, machines);
-                        out.push((req, d));
-                    }
+                    self.apply_with_state(
+                        &req,
+                        &d,
+                        machines,
+                        &mut usage_by_user,
+                        &mut pool_used_mb,
+                    );
+                    out.push((req, d));
                     continue;
                 }
             }
-            i = i.saturating_add(1);
+            remaining.push(req);
         }
+
+        if remaining.is_empty() {
+            return out;
+        }
+
         // Then one agent start per user per round, until no user's head fits.
+        let mut user_index: HashMap<String, usize> = HashMap::new();
+        let mut user_queues: Vec<VecDeque<(usize, Request)>> = Vec::new();
+        for (pos, req) in remaining.into_iter().enumerate() {
+            if let Some(&uid) = user_index.get(&req.user) {
+                if let Some(queue) = user_queues.get_mut(uid) {
+                    queue.push_back((pos, req));
+                }
+            } else {
+                let uid = user_queues.len();
+                user_index.insert(req.user.clone(), uid);
+                let mut queue = VecDeque::new();
+                queue.push_back((pos, req));
+                user_queues.push(queue);
+            }
+        }
+
+        let mut active_users: Vec<usize> = (0..user_queues.len()).collect();
         loop {
             let mut progressed = false;
-            let mut seen: Vec<String> = Vec::new();
-            let mut i = 0;
-            while let Some(head) = self.items.get(i) {
-                if seen.contains(&head.user) {
-                    i = i.saturating_add(1);
+            for &uid in &active_users {
+                let Some(queue) = user_queues.get_mut(uid) else {
                     continue;
-                }
-                seen.push(head.user.clone());
-                let d = decide(head, machines, pool);
+                };
+                let Some((_, head)) = queue.front() else {
+                    continue;
+                };
+                let d = decide_with_state(head, &usage_by_user, pool_used_mb, machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
-                    if let Some(req) = self.items.remove(i) {
-                        self.apply(&req, &d, machines);
+                    if let Some((_, req)) = queue.pop_front() {
+                        self.apply_with_state(
+                            &req,
+                            &d,
+                            machines,
+                            &mut usage_by_user,
+                            &mut pool_used_mb,
+                        );
                         out.push((req, d));
                     }
                     progressed = true;
-                } else {
-                    i = i.saturating_add(1);
                 }
             }
             if !progressed {
-                return out;
+                break;
+            }
+            active_users.retain(|&uid| user_queues.get(uid).is_some_and(|q| !q.is_empty()));
+            if active_users.is_empty() {
+                break;
+            }
+            active_users.sort_unstable_by_key(|&uid| {
+                user_queues.get(uid).and_then(|q| q.front()).map_or(usize::MAX, |(pos, _)| *pos)
+            });
+        }
+
+        // Restore un-admitted items in exact original arrival order.
+        if active_users.len() == 1 {
+            if let Some(&uid) = active_users.first()
+                && let Some(queue) = user_queues.get_mut(uid)
+            {
+                self.items.reserve(queue.len());
+                while let Some((_, req)) = queue.pop_front() {
+                    self.items.push_back(req);
+                }
+            }
+        } else if !active_users.is_empty() {
+            let mut leftover: Vec<(usize, Request)> = Vec::new();
+            for uid in active_users {
+                if let Some(queue) = user_queues.get_mut(uid) {
+                    leftover.extend(queue.drain(..));
+                }
+            }
+            leftover.sort_unstable_by_key(|(pos, _)| *pos);
+            self.items.reserve(leftover.len());
+            for (_, req) in leftover {
+                self.items.push_back(req);
             }
         }
+
+        out
     }
 
-    fn apply(&mut self, req: &Request, d: &Decision, machines: &mut Vec<Machine>) {
+    fn apply_with_state(
+        &mut self,
+        req: &Request,
+        d: &Decision,
+        machines: &mut Vec<Machine>,
+        usage_by_user: &mut HashMap<String, Usage>,
+        pool_used_mb: &mut u64,
+    ) {
         if !d.admitted() {
             return;
         }
         if let Decision::Reclaim { pause } = d {
-            for m in machines.iter_mut().filter(|m| pause.contains(&m.id)) {
-                m.state = State::PausedToDisk;
-                m.burst = false;
+            let pause_set: Option<HashSet<&str>> =
+                (pause.len() > 4).then(|| pause.iter().map(String::as_str).collect());
+            for m in machines.iter_mut() {
+                let matched = match &pause_set {
+                    Some(set) => set.contains(m.id.as_str()),
+                    None => pause.iter().any(|id| id == &m.id),
+                };
+                if matched {
+                    if m.state.holds_ram() {
+                        *pool_used_mb = pool_used_mb.saturating_sub(m.ram_mb);
+                        if let Some(u) = usage_by_user.get_mut(&m.user) {
+                            u.active_ram_mb = u.active_ram_mb.saturating_sub(m.ram_mb);
+                            if m.kind == Kind::Agent {
+                                u.agent_ram_mb = u.agent_ram_mb.saturating_sub(m.ram_mb);
+                                u.active_agents = u.active_agents.saturating_sub(1);
+                            }
+                        }
+                    }
+                    m.state = State::PausedToDisk;
+                    m.burst = false;
+                }
             }
+        }
+        *pool_used_mb = pool_used_mb.saturating_add(req.ram_mb);
+        if let Some(u) = usage_by_user.get_mut(&req.user) {
+            u.add_machine(req.kind, State::Provisioning, req.ram_mb, req.disk_mb);
+        } else {
+            let mut u = Usage::default();
+            u.add_machine(req.kind, State::Provisioning, req.ram_mb, req.disk_mb);
+            usage_by_user.insert(req.user.clone(), u);
         }
         machines.push(Machine {
             id: req.id.clone(),

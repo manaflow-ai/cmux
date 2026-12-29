@@ -64,11 +64,26 @@ class HomeChiefCardButton: NSButton {
         applyTheme()
     }
 
+    struct FocusRingPathKey: Equatable {
+        let bounds: NSRect
+        let radius: CGFloat
+    }
+
+    private(set) var cachedFocusRingPath: (key: FocusRingPathKey, path: NSBezierPath)?
+
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
         let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let key = FocusRingPathKey(bounds: bounds, radius: radius)
+        let path: NSBezierPath
+        if let cached = cachedFocusRingPath, cached.key == key {
+            path = cached.path
+        } else {
+            path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+            cachedFocusRingPath = (key, path)
+        }
+        path.fill()
     }
 }
 

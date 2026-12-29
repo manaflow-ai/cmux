@@ -305,12 +305,11 @@ pub fn catalog_value_matches(value: &Value, descriptor: &Value) -> bool {
             Some("json") => true,
             Some("string") => {
                 let Some(value) = value.as_str() else { return false };
-                descriptor["min_length"]
-                    .as_u64()
-                    .is_none_or(|minimum| value.len() >= minimum as usize)
-                    && descriptor["max_length"]
-                        .as_u64()
-                        .is_none_or(|maximum| value.len() <= maximum as usize)
+                descriptor["min_length"].as_u64().is_none_or(|minimum| {
+                    u64::try_from(value.len()).is_ok_and(|len| len >= minimum)
+                }) && descriptor["max_length"].as_u64().is_none_or(|maximum| {
+                    u64::try_from(value.len()).is_ok_and(|len| len <= maximum)
+                })
             }
             Some("decimal") => value.as_str().is_some_and(|value| {
                 value == "0"
@@ -334,10 +333,12 @@ pub fn catalog_value_matches(value: &Value, descriptor: &Value) -> bool {
         }
         Some("array") => {
             let Some(values) = value.as_array() else { return false };
-            descriptor["min_items"].as_u64().is_none_or(|minimum| values.len() >= minimum as usize)
-                && descriptor["max_items"]
-                    .as_u64()
-                    .is_none_or(|maximum| values.len() <= maximum as usize)
+            descriptor["min_items"]
+                .as_u64()
+                .is_none_or(|minimum| u64::try_from(values.len()).is_ok_and(|len| len >= minimum))
+                && descriptor["max_items"].as_u64().is_none_or(|maximum| {
+                    u64::try_from(values.len()).is_ok_and(|len| len <= maximum)
+                })
                 && values.iter().all(|value| catalog_value_matches(value, &descriptor["items"]))
         }
         Some("map") => value.as_object().is_some_and(|values| {

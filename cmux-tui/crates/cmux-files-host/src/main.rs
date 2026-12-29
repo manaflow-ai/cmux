@@ -58,7 +58,7 @@ fn launch_host(program: &[OsString]) -> Result<ExitCode, String> {
 fn host(program: &[OsString]) -> ExitCode {
     let refuse = |reason: String| {
         eprintln!("{EXECUTABLE}: {reason}");
-        ExitCode::from(REFUSED_STATUS as u8)
+        ExitCode::from(u8::try_from(REFUSED_STATUS).unwrap_or(126))
     };
     let own = match std::env::current_exe() {
         Ok(own) => own,
@@ -149,7 +149,10 @@ fn supervise(child: &mut Child, parent: Option<libc::pid_t>) -> ExitCode {
         }
     };
     use std::os::unix::process::ExitStatusExt;
-    let code = status.code().or_else(|| status.signal().map(|signal| 128 + signal)).unwrap_or(1);
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128_i32.saturating_add(signal)))
+        .unwrap_or(1);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
@@ -184,10 +187,25 @@ fn watch(child: libc::pid_t, parent: Option<libc::pid_t>) {
         unsafe { libc::close(queue) };
         return;
     }
-    for signal in cmux_files_host::FORWARDED_SIGNALS {
+    let mut signal_changes =
+        [event(0, libc::EVFILT_SIGNAL, 0); cmux_files_host::FORWARDED_SIGNALS.len()];
+    for (slot, signal) in signal_changes.iter_mut().zip(cmux_files_host::FORWARDED_SIGNALS) {
         // SAFETY: SIG_IGN for a catchable signal; kqueue still records each delivery.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
-        register(event(signal as usize, libc::EVFILT_SIGNAL, 0));
+        slot.ident = signal.unsigned_abs() as usize;
+    }
+    const SIGNAL_COUNT: libc::c_int = 6;
+    const _: () = assert!(cmux_files_host::FORWARDED_SIGNALS.len() == 6);
+    // SAFETY: `signal_changes` holds `SIGNAL_COUNT` (6) valid kevent structs.
+    unsafe {
+        libc::kevent(
+            queue,
+            signal_changes.as_ptr(),
+            SIGNAL_COUNT,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        );
     }
     if let Some(parent) = parent
         && (parent <= 1 || !register(event(parent as usize, libc::EVFILT_PROC, libc::NOTE_EXIT)))
@@ -212,8 +230,10 @@ fn watch(child: libc::pid_t, parent: Option<libc::pid_t>) {
             continue;
         }
         if out.filter == libc::EVFILT_SIGNAL {
-            // SAFETY: passes the signal on to our own child.
-            unsafe { libc::kill(child, out.ident as libc::c_int) };
+            if let Ok(sig) = libc::c_int::try_from(out.ident) {
+                // SAFETY: passes the signal on to our own child.
+                unsafe { libc::kill(child, sig) };
+            }
         } else if out.ident == child as usize {
             break;
         } else {

@@ -341,7 +341,7 @@ invoke_swift_build() {
   local pkg="$1" log="$2"
   shift 2
   local extra_args=()
-  if [ "$warm_guard_ready" -eq 1 ] && [ -f "$pkg/.build/workspace-state.json" ]; then
+  if [ "$warm_guard_ready" -eq 1 ] && { [ -f "$pkg/.build/workspace-state.json" ] || [ -f "$pkg/Package.resolved" ]; }; then
     extra_args+=(--skip-update)
   fi
   swift build --package-path "$pkg" "$@" ${extra_args[@]+"${extra_args[@]}"} ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1
@@ -381,20 +381,113 @@ run_swift_build() {
   return "$status"
 }
 
-fail=0
-count=0
-start=$SECONDS
-while IFS= read -r pair; do
+find_warm_umbrella() {
+  local pkg="$1"
+  shift
+  [ -z "${TYPECHECK_TARGETS:-}" ] || return 1
+  [ -f "$pkg/ci-target-graph.json" ] || return 1
+  [ -s "$pkg/.build/.cmux-ci-built-ref" ] || return 1
+  ! has_prior_unverified_build "$pkg/.build" || return 1
+  python3 -c '
+import glob, json, os, sys
+
+NONTEST_KINDS = ("regular", "library", "executable")
+pkg = sys.argv[1]
+req = set(sys.argv[2:])
+if len(req) < 2:
+    sys.exit(1)
+try:
+    data = json.load(open(os.path.join(pkg, "ci-target-graph.json")))
+except Exception:
+    sys.exit(1)
+targets_meta = data.get("targets")
+if not isinstance(targets_meta, dict):
+    sys.exit(1)
+
+memo = {}
+def closure(name, stack=()):
+    if name in memo:
+        return memo[name]
+    if name in stack:
+        return frozenset()
+    entry = targets_meta.get(name)
+    if not isinstance(entry, dict):
+        return frozenset()
+    deps = set()
+    for dep in entry.get("targets") or ():
+        deps.add(dep)
+        deps.update(closure(dep, stack + (name,)))
+    res = frozenset(deps)
+    memo[name] = res
+    return res
+
+def has_warm_module(target_name):
+    build_dir = os.path.join(pkg, ".build")
+    patterns = (
+        os.path.join(build_dir, "out", "Products", "Debug", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "out", "Products", "Debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "*-apple-*", "debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "*-apple-*", "debug", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "debug", f"{target_name}.swiftmodule"),
+    )
+    for pat in patterns:
+        if glob.glob(pat):
+            return True
+    return False
+
+best = None
+best_size = None
+for name, meta in targets_meta.items():
+    if not isinstance(meta, dict) or meta.get("kind") not in NONTEST_KINDS:
+        continue
+    cov = closure(name) | {name}
+    if not req.issubset(cov):
+        continue
+    if not has_warm_module(name):
+        continue
+    sz = len(cov)
+    if best_size is None or sz < best_size or (sz == best_size and name < best):
+        best = name
+        best_size = sz
+
+if best is None:
+    sys.exit(1)
+print(best)
+' "$pkg" "$@"
+}
+
+prism_cache_helper=""
+if [ -f "$root/scripts/cmux-next/swift_typecheck_prism_cache.py" ]; then
+  prism_cache_helper="$root/scripts/cmux-next/swift_typecheck_prism_cache.py"
+elif [ -f "$script_dir/swift_typecheck_prism_cache.py" ]; then
+  prism_cache_helper="$script_dir/swift_typecheck_prism_cache.py"
+fi
+prism_state=""
+prism_hits=""
+prism_hit_count=0
+cleanup_prism_tmp() {
+  [ -z "${prism_state:-}" ] || rm -f "$prism_state"
+  [ -z "${prism_hits:-}" ] || rm -f "$prism_hits"
+}
+trap cleanup_prism_tmp EXIT
+
+prism_record_pairs() {
+  [ -n "$prism_cache_helper" ] && [ -n "$prism_state" ] && [ -s "$prism_state" ] || return 0
+  [ "$#" -gt 0 ] || return 0
+  python3 -I "$prism_cache_helper" record --state "$prism_state" -- "$@" >/dev/null 2>&1 || true
+}
+
+run_single_target() {
+  local pkg="$1" tgt="$2" t0 log
   count=$((count + 1))
-  pkg="${pair%%:*}"
-  tgt="${pair#*:}"
-  [ -f "$pkg/Package.swift" ] || { echo "skip $pair: no $pkg/Package.swift"; continue; }
   t0=$SECONDS
   if [ "$tgt" = "*" ]; then
     echo "::group::swift build ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
     if run_swift_build "$pkg" "$log"; then
       echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
+      prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
       echo "::error title=Swift typecheck::$pkg does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
@@ -405,6 +498,7 @@ while IFS= read -r pair; do
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
     if run_swift_build "$pkg" "$log" --target "$tgt"; then
       echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
+      prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
       echo "::error title=Swift typecheck::$tgt does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
@@ -412,6 +506,101 @@ while IFS= read -r pair; do
     fi
   fi
   echo "::endgroup::"
+}
+
+run_package_targets() {
+  local pkg="$1"
+  shift
+  local pkg_targets=("$@")
+  local t warm_min="${TYPECHECK_WARM_COLLAPSE_MIN_TARGETS:-2}" umbrella="" t0 log has_wildcard=0
+  if [ ! -f "$pkg/Package.swift" ]; then
+    for t in "${pkg_targets[@]}"; do
+      count=$((count + 1))
+      echo "skip ${pkg}:${t}: no $pkg/Package.swift"
+    done
+    return 0
+  fi
+  for t in "${pkg_targets[@]}"; do
+    [ "$t" = "*" ] && has_wildcard=1
+  done
+  if [ "$has_wildcard" -eq 0 ]       && [[ "$warm_min" =~ ^[1-9][0-9]*$ ]]       && [ "${#pkg_targets[@]}" -ge "$warm_min" ]; then
+    guard_package "$pkg"
+    if umbrella="$(find_warm_umbrella "$pkg" "${pkg_targets[@]}" 2>/dev/null)" && [ -n "$umbrella" ]; then
+      echo "swift-isolation-typecheck: warm .build has $umbrella for $pkg: collapsing ${#pkg_targets[@]} targets into one swift build --target $umbrella"
+      count=$((count + 1))
+      t0=$SECONDS
+      echo "::group::swift build --target $umbrella ($pkg)"
+      log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-warm-${umbrella}.log"
+      if run_swift_build "$pkg" "$log" --target "$umbrella"; then
+        echo "typecheck ok: $umbrella (warm collapse of ${#pkg_targets[@]} targets) in $((SECONDS - t0)) s"
+        local rec_pairs=()
+        for t in "${pkg_targets[@]}"; do
+          rec_pairs+=("${pkg}:${t}")
+        done
+        prism_record_pairs "${rec_pairs[@]}"
+        echo "::endgroup::"
+        return 0
+      fi
+      echo "::warning title=Warm umbrella fallback::$pkg: single-pass --target $umbrella failed; falling back to ${#pkg_targets[@]} targeted build(s)"
+      echo "::endgroup::"
+    fi
+  fi
+  for t in "${pkg_targets[@]}"; do
+    run_single_target "$pkg" "$t"
+  done
+}
+
+fail=0
+count=0
+start=$SECONDS
+if [ -n "$prism_cache_helper" ]; then
+  prism_state="$(mktemp -t swift-typecheck-prism-state.XXXXXX)"
+  prism_hits="$(mktemp -t swift-typecheck-prism-hits.XXXXXX)"
+  prism_all_pairs=()
+  while IFS= read -r pair; do
+    [ -n "$pair" ] || continue
+    prism_all_pairs+=("$pair")
+  done < <(printf '%s\n' "$targets")
+  if [ "${#prism_all_pairs[@]}" -gt 0 ]; then
+    prism_flags_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} 2>/dev/null || echo '[]')"
+    python3 -I "$prism_cache_helper" check       --repo "$root" --state "$prism_state" --hits-out "$prism_hits"       --flags-json "$prism_flags_json" -- "${prism_all_pairs[@]}" >/dev/null 2>&1 || : > "$prism_hits"
+    if [ -s "$prism_hits" ]; then
+      prism_remaining=""
+      for pair in "${prism_all_pairs[@]}"; do
+        if grep -qxF -- "$pair" "$prism_hits"; then
+          prism_hit_count=$((prism_hit_count + 1))
+          echo "typecheck ok: ${pair#*:} (cached via prismd)"
+        else
+          prism_remaining="${prism_remaining}${pair}"$'\n'
+        fi
+      done
+      if [ -z "$prism_remaining" ] && [ "$prism_hit_count" -gt 0 ]; then
+        echo "swift-isolation-typecheck: 0 invocation(s) for $raw_count target(s) ($prism_hit_count cached via prismd), $((SECONDS - start)) s, pass"
+        exit 0
+      fi
+      targets="${prism_remaining%$'\n'}"
+    fi
+  fi
+fi
+cur_pkg=""
+cur_targets=()
+while IFS= read -r pair; do
+  [ -n "$pair" ] || continue
+  pkg="${pair%%:*}"
+  tgt="${pair#*:}"
+  if [ -n "$cur_pkg" ] && [ "$pkg" != "$cur_pkg" ]; then
+    run_package_targets "$cur_pkg" "${cur_targets[@]}"
+    cur_targets=()
+  fi
+  cur_pkg="$pkg"
+  cur_targets+=("$tgt")
 done < <(printf '%s\n' "$targets")
-echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+if [ -n "$cur_pkg" ] && [ "${#cur_targets[@]}" -gt 0 ]; then
+  run_package_targets "$cur_pkg" "${cur_targets[@]}"
+fi
+if [ "$prism_hit_count" -gt 0 ]; then
+  echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s) ($prism_hit_count cached via prismd), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+else
+  echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+fi
 exit $fail
