@@ -170,7 +170,7 @@ landing tier at open, the same minutes as asking to land at open (lane-9's CI-mi
 pay the tier again). About 12 ask PRs a day. A draft stays cheap. CI_ASK_LANDING=0 turns it off.
 
 Small-fix rule (Leo, 2026-12-14, on cmux#82704, a 145-line composer fix that took 12 min from open to merge:
-"shouldn't take this fucking long to merge a strict fix"): a ready pull request whose payload counts at most
+"shouldn't take this long to merge a strict fix"): a ready pull request whose payload counts at most
 CI_SMALL_FIX_LINES changed lines (300 by default) is handed off to land from its first head, exactly as the ask rule
 hands off an ask PR: the affected landing tier runs at open and `cmux/land-tier` is `success` at once, so the land
 tier is done by the time it is reviewed. Over the 55 small feat-cmux-next PRs merged 12-13 20Z..12-14 00:45Z,
@@ -243,7 +243,7 @@ ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
 # The pull_request actions whose head the ask rule hands off: the head at open or at ready, never a later push.
 ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
 # The small-fix rule: a pull request of at most this many changed lines is handed off to land from its first head,
-# and at every later push (SMALL_FIX_ACTIONS). Leo, 2026-12-14, on cmux#82704: "shouldn't take THIS FUCKING LONG".
+# and at every later push (SMALL_FIX_ACTIONS). Leo, 2026-12-14, on cmux#82704: "shouldn't take this long".
 # A fix pushed after open (a review fix, a rebase) fell back to the cheap tier and waited on the ready-to-land label.
 SMALL_FIX_ACTIONS = ASK_ACTIONS | {"synchronize"}
 SMALL_FIX_LINES = 300

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small-fix rule: a small pull request is handed off to land at open and at every later push.
 
-Leo, 2026-12-14, on cmux#82704: "shouldn't take THIS FUCKING LONG". Before: only the head at open or ready was handed
+Leo, 2026-12-14, on cmux#82704: "shouldn't take this long". Before: only the head at open or ready was handed
 off; a push after open fell back to the cheap tier and waited on the ready-to-land label. After: every head of a small
 pull request is handed off; a large one is never."""
 from __future__ import annotations
