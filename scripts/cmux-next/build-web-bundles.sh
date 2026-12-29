@@ -91,6 +91,8 @@ copy_tree() {
 local_cache_dir() {
   if [ -n "${CMUX_WEB_BUNDLES_CACHE_DIR:-}" ]; then
     printf '%s' "$CMUX_WEB_BUNDLES_CACHE_DIR"
+  elif [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
+    printf '%s' "$CI_SHARED_CACHE_DIR/cmux-web-bundles"
   elif [ "$(uname -s)" = "Darwin" ]; then
     printf '%s' "$HOME/Library/Caches/cmux-web-bundles"
   else
@@ -290,6 +292,9 @@ if [ "$MODE" = from ]; then
   done
   python3 "$KEY" "$ROOT" --stamp > "$STAMP.tmp"
   mv "$STAMP.tmp" "$STAMP"
+  if [ ! -s "$FROM_ROOT/$PAGES/__oops-dropped" ] && command -v bun >/dev/null 2>&1; then
+    save_local_cache "$(cut -d' ' -f1 "$STAMP")"
+  fi
   echo "web bundles restored ($(cut -c1-12 "$STAMP"))"
   exit 0
 fi
@@ -388,7 +393,7 @@ fi
 # hash and write atomically via temp-file + rename. An explicit caller setting (including empty string to
 # opt out) is preserved.
 if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
-  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${CI_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}}/webviews-transform-cache"
 fi
 export CMUX_WEB_BUNDLES_PREPARED=1
 LOGS="$(mktemp -d)"
