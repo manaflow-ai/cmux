@@ -63,7 +63,9 @@ impl Find {
         if n == 0 {
             return;
         }
-        self.current = (self.current as isize + by).rem_euclid(n as isize) as usize;
+        let cur = isize::try_from(self.current).unwrap_or(0);
+        let n_i = isize::try_from(n).unwrap_or(1).max(1);
+        self.current = usize::try_from(cur.saturating_add(by).rem_euclid(n_i)).unwrap_or(0);
         self.reveal = true;
     }
 
@@ -90,14 +92,14 @@ impl Find {
         } else if self.matches.is_empty() {
             "No results".into()
         } else {
-            format!("{} of {}", self.current + 1, self.matches.len())
+            format!("{} of {}", self.current.saturating_add(1), self.matches.len())
         }
     }
 
     /// The viewport offset that shows the current match, or None when it already shows.
     pub fn reveal_offset(&self, offset: usize, visible: usize, total: usize) -> Option<usize> {
         let row = self.current_match()?.row;
-        if visible == 0 || (row >= offset && row < offset + visible) {
+        if visible == 0 || (row >= offset && row < offset.saturating_add(visible)) {
             return None;
         }
         let max = total.saturating_sub(visible);
@@ -142,9 +144,9 @@ pub fn search(rows: &[String], query: &str) -> Vec<Match> {
             fold_char(c, &mut folded);
             for _ in at..folded.len() {
                 col_at.push(col);
-                end_col.push(col + w);
+                end_col.push(col.saturating_add(w));
             }
-            col += w;
+            col = col.saturating_add(w);
         }
         for (start, _) in folded.match_indices(needle.as_str()) {
             let last = start.saturating_add(needle.len()).saturating_sub(1);

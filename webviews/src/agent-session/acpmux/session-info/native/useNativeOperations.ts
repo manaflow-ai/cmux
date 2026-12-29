@@ -9,11 +9,31 @@ export function useNativeOperations(active: readonly string[]) {
   const current = useRef<NativeOperations>({});
   const live = useRef(false);
   useEffect(() => {
-    const keys = new Set(active);
-    const entries = Object.entries(current.current);
-    if (entries.every(([key]) => keys.has(key))) return;
-    current.current = Object.fromEntries(entries.filter(([key]) => keys.has(key)));
-    setOperations(current.current);
+    const prev = current.current;
+    let hasAny = false;
+    for (const key in prev) {
+      if (Object.hasOwn(prev, key)) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (!hasAny) return;
+    const keys = new Set<string>();
+    for (let i = 0; i < active.length; i += 1) keys.add(active[i]!);
+    let dropped = false;
+    for (const key in prev) {
+      if (Object.hasOwn(prev, key) && !keys.has(key)) {
+        dropped = true;
+        break;
+      }
+    }
+    if (!dropped) return;
+    const next: Record<string, "pending" | "failed"> = {};
+    for (const key in prev) {
+      if (Object.hasOwn(prev, key) && keys.has(key)) next[key] = prev[key]!;
+    }
+    current.current = next;
+    setOperations(next);
   }, [active]);
   useEffect(() => {
     live.current = true;

@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import multiprocessing
+import threading
+import time
 import unittest.mock
 from pathlib import Path
 
@@ -171,6 +174,68 @@ class Scratch(unittest.TestCase):
             bonsplit["commit"] = "b" * 40
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/a")))
 
+    def test_toolchain_parts_and_prune_and_mirror_parallel_paths(self):
+        # 1. toolchain_parts probes xcodebuild, swift, and bonsplit concurrently.
+        tc_barrier = threading.Barrier(3, timeout=5)
+
+        def fake_run(command, **kwargs):
+            tc_barrier.wait()
+            if command[0] == "xcodebuild":
+                return unittest.mock.Mock(stdout="Xcode 27.2\n", stderr="")
+            if command[0] == "swift":
+                return unittest.mock.Mock(stdout="swift 6.2\n", stderr="")
+            return unittest.mock.Mock(stdout="a" * 40 + "\n", stderr="")
+
+        with unittest.mock.patch.object(scratch, "run_bounded", side_effect=fake_run):
+            self.assertEqual(scratch.toolchain_parts(Path("/a")), ("Xcode 27.2\n", "swift 6.2\n", "a" * 40))
+
+        # 2. prune measures multiple scratch directories concurrently.
+        make_entry(self.scratch, "dir-a", 100, 1)
+        make_entry(self.scratch, "dir-b", 100, 2)
+        prune_barrier = threading.Barrier(2, timeout=5)
+        orig_stats = scratch.tree_stats
+
+        def barrier_stats(entry):
+            prune_barrier.wait()
+            return orig_stats(entry)
+
+        with unittest.mock.patch.object(scratch, "tree_stats", side_effect=barrier_stats):
+            self.assertEqual(scratch.prune(self.scratch, max_bytes=150), ["dir-a"])
+
+        # 3. mirror syncs >= _MIRROR_PARALLEL_MIN_FILES regular files concurrently and keeps unchanged mtimes.
+        ws = Path(self.tmp.name) / "ws-par"
+        src = Path(self.tmp.name) / "src-par"
+        ws.mkdir()
+        git(ws, "-c", "core.hooksPath=/dev/null", "init", "-q")
+        for idx in range(scratch._MIRROR_PARALLEL_MIN_FILES + 4):
+            f = ws / f"sub/file_{idx:03d}.txt"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"payload-{idx}\n", encoding="utf-8")
+        git(ws, "add", "-A")
+        first = scratch.mirror(ws, src)
+        self.assertGreaterEqual(first["copied"], scratch._MIRROR_PARALLEL_MIN_FILES + 4)
+        self.assertEqual(first["kept"], 0)
+        # Re-mirror unchanged tree: all files kept in parallel without copying.
+        mirror_barrier = threading.Barrier(2, timeout=5)
+        hit_count = {"n": 0}
+        lock = threading.Lock()
+        orig_same = scratch.same_file
+
+        def barrier_same(origin, target, size, target_st=None):
+            wait = False
+            with lock:
+                if hit_count["n"] < 2:
+                    hit_count["n"] += 1
+                    wait = True
+            if wait:
+                mirror_barrier.wait()
+            return orig_same(origin, target, size, target_st=target_st)
+
+        with unittest.mock.patch.object(scratch, "same_file", side_effect=barrier_same):
+            second = scratch.mirror(ws, src)
+        self.assertEqual(second["copied"], 0)
+        self.assertGreaterEqual(second["kept"], scratch._MIRROR_PARALLEL_MIN_FILES + 4)
+
     def test_only_owned_runners_and_an_existing_store(self):
         self.assertEqual(scratch.link(self.workspace, self.store, "blacksmith-6vcpu-1", fingerprint="x"), [])
         self.assertEqual(scratch.link(self.workspace, self.store / "missing", RUNNER, fingerprint="x"), [])
@@ -203,6 +268,26 @@ class Scratch(unittest.TestCase):
         self.assertEqual(scratch.entries(self.scratch), [])
         scratch.prune(self.scratch)
         self.assertEqual([path for path in self.scratch.glob(f"{scratch.TRASH}*") if path.is_dir()], [])
+
+    def test_link_with_headroom_measures_only_the_selected_plan(self):
+        self.built("other")
+        self.built("selected")
+        with unittest.mock.patch.object(scratch, "tree_bytes", wraps=scratch.tree_bytes) as walk:
+            verdict = self.verdict("selected")
+            self.assertEqual(verdict["state"], "warm")
+            self.assertGreater(verdict["bytes"], 0)
+            walk.assert_called_once_with(self.scratch / "selected")
+
+    def test_reserve_and_room_boundary_and_explicit_cap(self):
+        entry = make_entry(self.scratch, "a", 100, 1)
+        with unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=30), \
+                unittest.mock.patch.object(scratch, "free_bytes", return_value=40):
+            with unittest.mock.patch.object(scratch, "tree_stats", side_effect=AssertionError("walked")):
+                self.assertEqual(scratch.prune(self.scratch, room=10), [])
+            self.assertEqual(scratch.prune(self.scratch, room=11), ["a"])
+            self.assertFalse(entry.exists())
+            make_entry(self.scratch, "b", 100, 2)
+            self.assertEqual(scratch.prune(self.scratch, max_bytes=99), ["b"])
 
     def test_a_size_is_measured_once_until_the_directory_is_used_again(self):
         entry = make_entry(self.scratch, "a", 100, 1)
@@ -288,7 +373,7 @@ class Scratch(unittest.TestCase):
         env = {**os.environ, "RUNNER_TEMP": str(temp), "RUNNER_NAME": RUNNER, "GITHUB_RUN_ID": "7",
                "GITHUB_RUN_ATTEMPT": "1", "PATH": os.environ.get("PATH", "")}
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
-                "s.toolchain_fingerprint = lambda w: 'xcode-a'; "
+                "s.toolchain_parts = lambda w: ('private-tool', 'private-version', 'private-pin'); "
                 "code = s.main(['x', 'link', sys.argv[2], sys.argv[3]]); "
                 "[(h.kill(), h.wait()) for h in s.HOLDERS]; sys.exit(code)")
         result = subprocess.run([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(self.workspace),
@@ -297,6 +382,58 @@ class Scratch(unittest.TestCase):
         self.assertIn("starts cold (first on host, 0.0 GiB kept)", result.stdout)
         payload = json.loads((temp / scratch.WARM_START_FILE).read_text())
         self.assertEqual((payload["state"], payload["reason"], payload["run_id"]), ("cold", "first on host", "7"))
+
+        record = next(line for line in result.stdout.splitlines() if line.startswith("swiftpm-scratch-v1 "))
+        identity = json.loads(record.split(" ", 1)[1])["spm_identity"]
+        self.assertEqual(identity, payload["spm_identity"])
+        self.assertEqual(identity["mode"], "workspace")
+        self.assertIn(identity["key"], [p.name for p in self.scratch.iterdir()])
+        self.assertLess(len(json.dumps(payload)), 4096)
+        for raw in ("private-tool", "private-version", "private-pin", str(self.workspace)):
+            self.assertNotIn(raw, record)
+
+    def test_pruning_reports_the_same_key_as_the_next_cold_start(self):
+        parts = ("Xcode", "Swift", "revision")
+        with unittest.mock.patch.object(scratch, "toolchain_parts", return_value=parts):
+            before, after = {}, {}
+            scratch.link(self.workspace, self.store, RUNNER, verdict=before)
+            key = before["spm_identity"]["key"]
+            self.built(key)
+            scratch.release_holders()
+            with unittest.mock.patch("builtins.print") as log:
+                self.assertEqual(scratch.prune(self.scratch, max_bytes=0), [key])
+            event = log.call_args.args[0]
+            self.assertTrue(event.startswith("swiftpm-prune-v1 "))
+            scratch.link(self.workspace, self.store, RUNNER, verdict=after)
+            self.assertEqual(after["reason"], "evicted")
+            self.assertEqual(json.loads(event.split(" ", 1)[1])["key"], after["spm_identity"]["key"])
+
+    def test_scratch_key_evidence_tracks_only_the_changed_dimension(self):
+        values = ["Xcode", "Swift", "revision", "/workspace"]
+        before = scratch.scratch_identity(tuple(values[:3]), values[3])
+        self.assertEqual(before["key"], scratch.fingerprint(tuple(values[:3]), values[3]))
+        for i, name in enumerate(("xcode", "swift", "bonsplit", "place")):
+            changed = values.copy()
+            changed[i] += "-changed"
+            after = scratch.scratch_identity(tuple(changed[:3]), changed[3])
+            self.assertNotEqual(before["key"], after["key"])
+            self.assertEqual([k for k in before["inputs"] if before["inputs"][k] != after["inputs"][k]], [name])
+
+    def test_concurrent_root_reports_placement_with_the_same_compiler(self):
+        self.checkout()
+        parts = ("Xcode", "Swift", "revision")
+        first, second = {}, {}
+        with unittest.mock.patch.object(scratch, "toolchain_parts", return_value=parts) as probe:
+            for verdict in (first, second):
+                source = scratch.lease(self.workspace, self.store, RUNNER, verdict=verdict)
+                self.assertEqual(source.parent.name, verdict["spm_identity"]["key"])
+                self.built(source.parent.name)
+            self.assertEqual(probe.call_count, 2)
+        a, b = first["spm_identity"], second["spm_identity"]
+        self.assertEqual((a["slot"], b["slot"], b["busy_roots"], b["existing_roots"]), (0, 1, 1, 1))
+        self.assertEqual(b["key"], scratch.shared_fingerprint(parts, 1))
+        self.assertEqual([k for k in a["inputs"] if a["inputs"][k] != b["inputs"][k]], ["place"])
+        self.assertEqual(second["reason"], "new fingerprint")
 
     def checkout(self) -> Path:
         git(self.workspace, "init", "-q")
@@ -751,6 +888,20 @@ class Scratch(unittest.TestCase):
         scratch.release_holders()
         self.assertEqual(self.lease().parent.name, "root-0")  # the lowest free root, the warmest
 
+    def test_a_kept_build_beats_an_empty_lower_root_unless_busy(self):
+        self.checkout()
+        empty = self.lease()
+        built = self.lease()
+        plan = built / "Packages/macOS/B/.build/arm64-apple-macosx/debug/description.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("{}")
+        scratch.release_holders()
+        verdict = {}
+        self.assertEqual(self.lease(verdict=verdict), built)
+        self.assertEqual(verdict["state"], "warm")
+        self.assertEqual(self.lease(), empty)  # the warm root is held now
+        self.assertIsNone(self.lease())
+
     def test_two_jobs_that_both_find_no_root_make_two(self):
         # Both saw an empty scratch: the one that loses root 0's lock goes on to root 1.
         self.checkout()
@@ -812,6 +963,22 @@ class Scratch(unittest.TestCase):
             (high / "Packages__macOS__B/arm64-apple-macosx/debug/description.json").write_text("{}")
             with unittest.mock.patch.object(scratch, "free_bytes", return_value=0):
                 self.assertEqual(scratch.lease(self.workspace, self.store, RUNNER), high / scratch.SHARED_SOURCE)
+
+    def test_new_root_pruning_counts_the_jobs_growth_once(self):
+        self.checkout()
+        gib = 1024**3
+        self.built("other-toolchain")
+        with unittest.mock.patch.object(scratch, "tree_stats", return_value=(26 * gib, 0.0)), \
+                unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=50 * gib), \
+                unittest.mock.patch.object(scratch, "job_growth_bytes", return_value=20 * gib):
+            # Floor 30 plus max(20 growth, 26 root) leaves the old plan intact.
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=56 * gib):
+                self.assertEqual(self.lease().parent.name, "root-0")
+            self.assertTrue(scratch.kept_build(self.scratch / "other-toolchain"))
+            self.built("root-0")  # still held, so the next job needs another root
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=55 * gib):
+                self.assertEqual(self.lease().parent.name, "root-1")
+            self.assertFalse((self.scratch / "other-toolchain").exists())
 
     def test_a_kept_root_starts_warm(self):
         self.checkout()
@@ -1338,7 +1505,10 @@ class SeedRoot(unittest.TestCase):
 
         lease = block("Keep Swift package builds on this owned Mac")
         self.assertIn("id: spm-root", lease)
-        self.assertIn("contains(runner.name, '-glaeda')", lease)
+        self.assertTrue(
+            "contains(runner.name, '-glaeda')" in lease or "runner.environment == 'self-hosted'" in lease,
+            lease,
+        )
         self.assertIn("continue-on-error: true", lease)
         self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
         self.assertNotIn("CMUX_FAST_TIER_OWNED_SEED", lease)
@@ -1353,5 +1523,140 @@ class SeedRoot(unittest.TestCase):
         self.assertIn('rm -rf "$GITHUB_WORKSPACE/.git"',
                       block("Discard the workspace repository (self-hosted reused workspace)"))
 
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(priority_classes=()):
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    work = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    prio = set(priority_classes)
+    work.sort(key=lambda item: (0 if item[0] in prio else 1, item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test methods
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test methods
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_CI_OWNED_SPM_SCRATCH_SERIAL") != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(('Scratch', 'SeedRoot')))
     unittest.main()

@@ -48,12 +48,20 @@ export const RunSteps = memo(function RunSteps({
     return chips !== null && <p className="lg-run-links">{chips}</p>;
   };
   // Links and pictures of tool steps go after their block (the agent pane's rows draw the call).
+  const toolStepsFor = (items: readonly { tool?: { id: string } }[] | undefined, onlyExtras: boolean) => {
+    const out: HomeRunStep[] = [];
+    if (!items) return out;
+    for (let i = 0; i < items.length; i += 1) {
+      const tool = items[i]!.tool;
+      if (!tool) continue;
+      const step = byId.get(tool.id);
+      if (step && (!onlyExtras || step.links.length > 0 || step.attachments.length > 0)) out.push(step);
+    }
+    return out;
+  };
   const extras = (block: (typeof blocks)[number]) => {
     if (block.kind !== "tools") return null;
-    const owned = (block.row.items ?? []).flatMap((item) => {
-      const step = item.tool ? byId.get(item.tool.id) : undefined;
-      return step && (step.links.length > 0 || step.attachments.length > 0) ? [step] : [];
-    });
+    const owned = toolStepsFor(block.row.items, true);
     return owned.map((step) => (
       <div key={`extras-${step.id}`} className="lg-run-extras">
         {stepLinks(step)}
@@ -76,10 +84,7 @@ export const RunSteps = memo(function RunSteps({
           <div key={block.key} className="lg-run-block">
             <HomeToolGroup
               row={block.row}
-              steps={(block.row.items ?? []).flatMap((item) => {
-                const step = item.tool ? byId.get(item.tool.id) : undefined;
-                return step ? [step] : [];
-              })}
+              steps={toolStepsFor(block.row.items, false)}
               agentNames={agentNames}
               collapsed={parts ? !parts.toolsOpen : false}
             />

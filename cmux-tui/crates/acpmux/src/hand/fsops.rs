@@ -5,7 +5,6 @@
 use super::HandError;
 use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Largest file read or written in one request.
@@ -18,8 +17,7 @@ const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".venv"];
 const SKIP_ROOTS: &[&str] = &["/proc", "/sys", "/dev"];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let d = Sha256::digest(bytes);
-    d.iter().map(|b| format!("{b:02x}")).collect()
+    crate::sha256::sha256_hex(bytes)
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, HandError> {

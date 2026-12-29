@@ -237,19 +237,23 @@ export function handleCmuxCommand(
     const sessionId = snapshot.sessionId;
     const client = directClient.current;
     if (!question || !sessionId || !client) return false;
-    btwNotes.ask(
-      sessionId,
-      question,
-      [...turnRowsShown].reverse().find((row) => ![WORKING, THINKING, DATE].includes(row.kind)),
-      (question, sessionId) =>
-        askBtwQuestion(client, question, sessionId, {
-          inline: (question, sessionId) =>
-            postNative<{ text: string }>("chat.btw.inline", { question, sessionId }).then((reply) => reply.text),
-          openSide: (sessionId) => postNative("chat.sideChat", { sessionId }),
-          discardSide: (sessionId) => client.discard(sessionId),
-          openedMessage: () => translate("sideQuestion.opened"),
-          staleMessage: () => translate("error.notOpen"),
-        }),
+    let anchor: (typeof turnRowsShown)[number] | undefined;
+    for (let i = turnRowsShown.length - 1; i >= 0; i -= 1) {
+      const row = turnRowsShown[i]!;
+      if (row.kind !== WORKING && row.kind !== THINKING && row.kind !== DATE) {
+        anchor = row;
+        break;
+      }
+    }
+    btwNotes.ask(sessionId, question, anchor, (question, sessionId) =>
+      askBtwQuestion(client, question, sessionId, {
+        inline: (question, sessionId) =>
+          postNative<{ text: string }>("chat.btw.inline", { question, sessionId }).then((reply) => reply.text),
+        openSide: (sessionId) => postNative("chat.sideChat", { sessionId }),
+        discardSide: (sessionId) => client.discard(sessionId),
+        openedMessage: () => translate("sideQuestion.opened"),
+        staleMessage: () => translate("error.notOpen"),
+      }),
     );
     // The pending aside keeps the whole question; typing and the main turn continue.
     return true;
@@ -277,13 +281,11 @@ export function handleCmuxCommand(
     if (!target) return t("notice.forkNothingYet");
     const prompt = args?.trim();
     // The prompt's staged files go with it, in-page (callNative's own handler), as a send's do (#40066).
-    return callNative("chat.side", {
-      ...target,
-      splitRight: true,
-      ...(prompt ? { prompt } : {}),
-      ...(attachments.length ? { attachments } : {}),
-      ...(gesture ? { gesture } : {}),
-    }).catch((error: unknown) => {
+    const params: Record<string, unknown> = { ...target, splitRight: true };
+    if (prompt) params.prompt = prompt;
+    if (attachments.length) params.attachments = attachments;
+    if (gesture) params.gesture = gesture;
+    return callNative("chat.side", params).catch((error: unknown) => {
       // The side chat opened but its prompt was not sent: that refusal says so itself.
       if (error instanceof CmuxCommandRefused) throw error;
       const reason = knownRefusalText(error);

@@ -12,6 +12,7 @@ public final class HomeChatStack<ID: Equatable, Chat: NSView> {
 
     private weak var column: NSView?
     private(set) var entries: [(id: ID, chat: Chat)] = []
+    private(set) var applyCount = 0
 
     public init(column: NSView) {
         self.column = column
@@ -27,16 +28,29 @@ public final class HomeChatStack<ID: Equatable, Chat: NSView> {
     /// and kept. `hidden` keeps the new one hidden too (the New Message page covers the column).
     @discardableResult
     public func show(_ id: ID, hidden: Bool = false, make: () -> Chat) -> Chat {
-        for entry in entries where entry.id != id { entry.chat.isHidden = true }
+        if let first = entries.first, first.id == id,
+           first.chat.isHidden == hidden,
+           entries.dropFirst().allSatisfy({ $0.chat.isHidden }) {
+            let aligned = column.map {
+                first.chat.superview === $0
+                    && first.chat.frame == $0.bounds
+                    && first.chat.autoresizingMask == [.width, .height]
+            } ?? true
+            if aligned { return first.chat }
+        }
+        applyCount += 1
+        for entry in entries where entry.id != id && !entry.chat.isHidden { entry.chat.isHidden = true }
         let chat = entries.first { $0.id == id }?.chat ?? make()
-        chat.isHidden = hidden
+        if chat.isHidden != hidden { chat.isHidden = hidden }
         if let column {
-            chat.frame = column.bounds
-            chat.autoresizingMask = [.width, .height]
+            if chat.frame != column.bounds { chat.frame = column.bounds }
+            if chat.autoresizingMask != [.width, .height] { chat.autoresizingMask = [.width, .height] }
             if chat.superview !== column { column.addSubview(chat) }
         }
-        entries.removeAll { $0.id == id || $0.chat === chat }
-        entries.insert((id, chat), at: 0)
+        if entries.first?.id != id || entries.first?.chat !== chat {
+            entries.removeAll { $0.id == id || $0.chat === chat }
+            entries.insert((id, chat), at: 0)
+        }
         if entries.count > Self.limit {
             for entry in entries[Self.limit...] { entry.chat.removeFromSuperview() }
             entries.removeSubrange(Self.limit...)

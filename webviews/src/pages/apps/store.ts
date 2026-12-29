@@ -826,7 +826,7 @@ export class AppsStore {
     const action = `${op}\u0000${JSON.stringify(params)}`;
     const pending = this.inFlight.get(action);
     if (pending) return pending;
-    const call = this.run(op, params, options).finally(() => {
+    const call = this.run(op, params, options, action).finally(() => {
       if (this.inFlight.get(action) === call) this.inFlight.delete(action);
     });
     this.inFlight.set(action, call);
@@ -837,10 +837,11 @@ export class AppsStore {
     op: string,
     params: Record<string, unknown>,
     { reread = true, mutation = true }: { reread?: boolean; mutation?: boolean } = {},
+    precomputedAction?: string,
   ): Promise<void> {
     if (!this.client) return;
     const lifetime = this.lifetime;
-    const action = `${op}\u0000${JSON.stringify(params)}`;
+    const action = mutation ? (precomputedAction ?? `${op}\u0000${JSON.stringify(params)}`) : "";
     let key = mutation ? this.pendingKeys.get(action) : undefined;
     if (mutation && !key) {
       key = newKey();
@@ -852,7 +853,7 @@ export class AppsStore {
       if (lifetime !== this.lifetime) return;
       if (this.snapshot.error) this.set({ error: undefined });
     } catch (error) {
-      if (!(isPageError(error) && error.retryable) && (!key || this.pendingKeys.get(action) === key))
+      if (mutation && !(isPageError(error) && error.retryable) && (!key || this.pendingKeys.get(action) === key))
         this.pendingKeys.delete(action);
       if (lifetime !== this.lifetime) return;
       if (!(isPageError(error) && error.code === CANCELLED)) this.set(failure(error));
@@ -868,10 +869,14 @@ export class AppsStore {
   }
 }
 
+const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
 /** A random key; `getRandomValues` works outside secure contexts, unlike `randomUUID`. */
 function newKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return `pg_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  let out = "pg_";
+  for (let i = 0; i < bytes.length; i += 1) out += HEX_BYTE[bytes[i]!]!;
+  return out;
 }
 
 /** The plain sentence of a failure; the owner's own text stays in the error, for logs. */

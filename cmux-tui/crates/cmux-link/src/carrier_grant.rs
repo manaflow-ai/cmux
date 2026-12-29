@@ -59,7 +59,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::jws::{decode_jti, valid_keys, verify_signed};
+use crate::jws::{decode_jti, valid_keys, with_verified_claims};
 use crate::keyset::Keyset;
 use crate::token::{TokenRefusal, TokenRefused, VmKind};
 
@@ -328,72 +328,76 @@ impl CarrierGrantVerifier {
         let mut state = self.state.lock().map_err(|_| no(Invalid, "state"))?;
         state.high_water = state.high_water.max(clock);
         let now = state.high_water;
-        let signed = verify_signed(token, GRANT_TYP, &state.keys)?;
-        let c: Claims<'_> =
-            serde_json::from_slice(&signed.claims).map_err(|_| no(Invalid, "claims_malformed"))?;
-        if c.iss.as_ref() != self.issuer {
-            return Err(TokenRefusal {
-                kind: Invalid,
-                reason: "issuer",
-                detail: Some(format!(
-                    "expected {:?}, received {:?}",
-                    self.issuer,
-                    c.iss.chars().take(64).collect::<String>()
-                )),
-            });
-        }
-        if c.aud.as_ref() != self.machine {
-            return Err(no(Invalid, "audience"));
-        }
-        if c.team != self.team {
-            return Err(no(Invalid, "team"));
-        }
-        if !name(&c.sub) {
-            return Err(no(Invalid, "subject"));
-        }
-        if c.iat == 0 || c.iat > MAX_SAFE_INTEGER || c.exp > MAX_SAFE_INTEGER {
-            return Err(no(Invalid, "claims_range"));
-        }
-        if c.iat > now {
-            return Err(no(Invalid, "iat_in_future"));
-        }
-        if c.exp <= c.iat || c.exp - c.iat > MAX_GRANT_LIFETIME_SECS {
-            return Err(no(Invalid, "lifetime"));
-        }
-        let Some(jti_raw) = decode_jti(&c.jti) else {
-            return Err(no(Invalid, "jti"));
-        };
-        if c.chats.as_ref().is_some_and(|chats| {
-            chats.is_empty()
-                || chats.len() > MAX_GRANT_CHATS
-                || !chats.iter().all(|chat| name(chat))
-        }) {
-            return Err(no(Invalid, "chats"));
-        }
-        if c.name.as_deref().is_some_and(|value| !display_name(value)) {
-            return Err(no(Invalid, "name"));
-        }
-        if c.exp <= now {
-            return Err(no(Expired, "token_expired"));
-        }
-        if !noise_key_matches(noise_key, &c.nk) {
-            return Err(no(Invalid, "noise_key"));
-        }
-        if c.svc.is_empty()
-            || c.svc.len() > MAX_GRANT_SERVICES
-            || !c.svc.iter().all(|service| name(service))
-        {
-            return Err(no(Invalid, "services"));
-        }
-        let grant = CarrierGrant {
-            team: c.team,
-            subject: c.sub,
-            services: c.svc,
-            expires_at: c.exp,
-            vm_kind: c.vmk,
-            chats: c.chats,
-            name: c.name,
-        };
+        let (jti_raw, grant) = with_verified_claims(token, GRANT_TYP, &state.keys, |claims| {
+            let c: Claims<'_> =
+                serde_json::from_slice(claims).map_err(|_| no(Invalid, "claims_malformed"))?;
+            if c.iss.as_ref() != self.issuer {
+                return Err(TokenRefusal {
+                    kind: Invalid,
+                    reason: "issuer",
+                    detail: Some(format!(
+                        "expected {:?}, received {:?}",
+                        self.issuer,
+                        c.iss.chars().take(64).collect::<String>()
+                    )),
+                });
+            }
+            if c.aud.as_ref() != self.machine {
+                return Err(no(Invalid, "audience"));
+            }
+            if c.team != self.team {
+                return Err(no(Invalid, "team"));
+            }
+            if !name(&c.sub) {
+                return Err(no(Invalid, "subject"));
+            }
+            if c.iat == 0 || c.iat > MAX_SAFE_INTEGER || c.exp > MAX_SAFE_INTEGER {
+                return Err(no(Invalid, "claims_range"));
+            }
+            if c.iat > now {
+                return Err(no(Invalid, "iat_in_future"));
+            }
+            if c.exp <= c.iat || c.exp.saturating_sub(c.iat) > MAX_GRANT_LIFETIME_SECS {
+                return Err(no(Invalid, "lifetime"));
+            }
+            let Some(jti_raw) = decode_jti(&c.jti) else {
+                return Err(no(Invalid, "jti"));
+            };
+            if c.chats.as_ref().is_some_and(|chats| {
+                chats.is_empty()
+                    || chats.len() > MAX_GRANT_CHATS
+                    || !chats.iter().all(|chat| name(chat))
+            }) {
+                return Err(no(Invalid, "chats"));
+            }
+            if c.name.as_deref().is_some_and(|value| !display_name(value)) {
+                return Err(no(Invalid, "name"));
+            }
+            if c.exp <= now {
+                return Err(no(Expired, "token_expired"));
+            }
+            if !noise_key_matches(noise_key, &c.nk) {
+                return Err(no(Invalid, "noise_key"));
+            }
+            if c.svc.is_empty()
+                || c.svc.len() > MAX_GRANT_SERVICES
+                || !c.svc.iter().all(|service| name(service))
+            {
+                return Err(no(Invalid, "services"));
+            }
+            Ok((
+                jti_raw,
+                CarrierGrant {
+                    team: c.team,
+                    subject: c.sub,
+                    services: c.svc,
+                    expires_at: c.exp,
+                    vm_kind: c.vmk,
+                    chats: c.chats,
+                    name: c.name,
+                },
+            ))
+        })?;
         if !accept(&grant) {
             return Err(no(Invalid, "no_known_service"));
         }
@@ -405,7 +409,7 @@ impl CarrierGrantVerifier {
                     && spent.link_group == link_group
                     && spent.presentations < MAX_PRESENTATIONS =>
             {
-                spent.presentations += 1;
+                spent.presentations = spent.presentations.saturating_add(1);
             }
             Some(_) => return Err(TokenRefused::Replayed.into()),
             None => {
@@ -468,7 +472,7 @@ fn display_name(value: &str) -> bool {
     let mut count = 0usize;
     let mut has_non_space = false;
     for c in value.chars() {
-        count += 1;
+        count = count.saturating_add(1);
         if count > MAX_NAME_CHARS
             || c.is_control()
             || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

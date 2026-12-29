@@ -326,7 +326,7 @@ pub fn reset_confirmation_snapshot(
     }
     let digest = hash.finalize();
     Ok(ResetConfirmationSnapshot {
-        confirm_reset: digest[..12].iter().map(|byte| format!("{byte:02x}")).collect(),
+        confirm_reset: crate::sqlite_open::hex_lower(digest.get(..12).unwrap_or_default()),
         session_fingerprint,
         terminal_host_fingerprint,
         pending_reset_dir_fingerprints,
@@ -347,7 +347,11 @@ pub fn canonical_reset_path_token(path: &Path) -> String {
 pub fn reset_path_token(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
-    format!("unix-hex:{}", hex_bytes(path.as_os_str().as_bytes()))
+    let bytes = path.as_os_str().as_bytes();
+    let mut out = String::with_capacity("unix-hex:".len() + bytes.len().saturating_mul(2));
+    out.push_str("unix-hex:");
+    crate::sqlite_open::push_hex_lower(&mut out, bytes);
+    out
 }
 
 #[cfg(windows)]
@@ -367,13 +371,7 @@ pub fn reset_path_token(path: &Path) -> String {
 }
 
 pub fn hex_bytes(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
+    crate::sqlite_open::hex_lower(bytes)
 }
 
 pub fn reset_manifest_path_key(relative_path: &Path) -> String {

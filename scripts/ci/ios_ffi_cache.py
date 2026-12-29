@@ -85,10 +85,11 @@ CMUX_IOS_FFI_PATH_PACKAGES (newline-separated package dirs instead of cargo meta
 CMUX_IOS_FFI_TRUSTED_URL (the repository probe clones instead of GitHub's), CMUX_IOS_FFI_SEED_URL (the R2
 seed's base URL; empty: no seed tier).
 """
-import hashlib
+import concurrent.futures
 import contextlib
-import http.client
 import fcntl
+import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -104,7 +105,7 @@ COMPONENT = "ios-ffi"  # the fleet store's name for this entry (hq build-fleet c
 FLEET_NAMESPACE = "dev"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fleet_config  # noqa: E402
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, terminate  # noqa: E402
 DEFAULT_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 EXPORT_DIR = "component-outputs"  # under $CI_JOB_DIR: the worker publishes what a step leaves here
 XCF_TAR = "CmuxMobileLinkFFI.xcframework.tar"
@@ -718,14 +719,16 @@ def toolchain(root):
     if seam is not None:
         return seam
     ws = root / WORKSPACE
-    lines = [
-        cmd(["rustc", "-vV"], ws),
-        cmd(["cargo", "-V"], ws),
-        cmd(["xcodebuild", "-version"], ws),
-        "iphoneos " + cmd(["xcrun", "--sdk", "iphoneos", "--show-sdk-build-version"], ws),
-        "iphonesimulator " + cmd(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-build-version"], ws),
-        "arch " + os.uname().machine,
-    ]
+    probes = (
+        (["rustc", "-vV"], ""),
+        (["cargo", "-V"], ""),
+        (["xcodebuild", "-version"], ""),
+        (["xcrun", "--sdk", "iphoneos", "--show-sdk-build-version"], "iphoneos "),
+        (["xcrun", "--sdk", "iphonesimulator", "--show-sdk-build-version"], "iphonesimulator "),
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(probes)) as pool:
+        lines = list(pool.map(lambda item: item[1] + cmd(item[0], ws), probes))
+    lines.append("arch " + os.uname().machine)
     return "\n".join(lines)
 
 
@@ -759,7 +762,17 @@ def inputs(root):
 def compute_key(root):
     """The key and its manifest: canonical JSON of every input, whose sha256 is the key. The manifest names its
     component ("name") and key version ("v"), so the fleet store can check sha256(manifest) == key itself."""
-    data = {"v": SCHEMA, "name": COMPONENT, "trees": inputs(root), "toolchain": toolchain(root), "env": build_env()}
+    if os.environ.get("CMUX_IOS_FFI_TOOLCHAIN") is None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            inputs_fut = pool.submit(inputs, root)
+            toolchain_fut = pool.submit(toolchain, root)
+            # Check inputs() first so NoKey (exit 3) keeps precedence over ToolFailed (exit 4).
+            trees_map = inputs_fut.result()
+            tools = toolchain_fut.result()
+    else:
+        trees_map = inputs(root)
+        tools = toolchain(root)
+    data = {"v": SCHEMA, "name": COMPONENT, "trees": trees_map, "toolchain": tools, "env": build_env()}
     blob = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest(), data, blob
 
@@ -1045,34 +1058,96 @@ def download(name, digest, size, target):
         raise ValueError("%s does not match its sha256 and size" % name)
 
 
-def unpack(tar_path, dest, rooted=False):
+def _validate_member(m, top, rooted):
+    parts = pathlib.PurePosixPath(m.name).parts
+    if rooted and not m.name.startswith("/"):
+        parts = (top,) + parts
+    if (not parts or parts[0] != top or ".." in parts or m.name.startswith("/")
+            or not (m.isreg() or m.isdir()) or m.issparse() or m.size < 0):
+        raise ValueError("archive member %r is not a file or directory of the xcframework" % m.name)
+    return "/".join(parts)
+
+
+def _extract_member_hashed(tar, m, target, *, remaining):
+    h = hashlib.sha256()
+    written = 0
+    with tar.extractfile(m) as src, open(target, "wb") as out:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > remaining:
+                raise ValueError("archive unpacks larger than %d bytes" % FLEET_MAX_FILE)
+            h.update(chunk)
+            out.write(chunk)
+    os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
+    return h.hexdigest(), written
+
+
+def unpack(tar_path, dest, rooted=False, *, rel_prefix=None):
     """The xcframework archive into DEST: regular files and directories only, every name inside the xcframework.
     ROOTED: the archive holds the xcframework's contents (./Info.plist, as r2-cache.sh saves a directory), not the
-    xcframework directory itself."""
+    xcframework directory itself. Returns {rel_path: [sha256, size]} hashed in-flight."""
     import tarfile
     top = pathlib.PurePosixPath(XCFRAMEWORK).name
+    prefix = (rel_prefix.rstrip("/") + "/") if rel_prefix else ""
+    files = {}
     with tarfile.open(tar_path, "r:") as tar:
         members = tar.getmembers()
-        names = []
-        for m in members:
-            parts = pathlib.PurePosixPath(m.name).parts
-            if rooted and not m.name.startswith("/"):
-                parts = (top,) + parts
-            if (not parts or parts[0] != top or ".." in parts or m.name.startswith("/")
-                    or not (m.isreg() or m.isdir()) or m.issparse()):
-                raise ValueError("archive member %r is not a file or directory of the xcframework" % m.name)
-            names.append("/".join(parts))
+        names = [_validate_member(m, top, rooted) for m in members]
         if sum(m.size for m in members) > FLEET_MAX_FILE:
             raise ValueError("archive unpacks larger than %d bytes" % FLEET_MAX_FILE)
+        total = 0
         for m, name in zip(members, names):
             target = dest / name
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with tar.extractfile(m) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out, length=1 << 20)
-            os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
+            digest, written = _extract_member_hashed(tar, m, target, remaining=FLEET_MAX_FILE - total)
+            total += written
+            files[prefix + name] = [digest, written]
+    return files
+
+
+def _unpack_stream(stream, dest, *, rooted=False, rel_prefix=None):
+    import tarfile
+    top = pathlib.PurePosixPath(XCFRAMEWORK).name
+    prefix = (rel_prefix.rstrip("/") + "/") if rel_prefix else ""
+    files = {}
+    total = 0
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        for m in tar:
+            name = _validate_member(m, top, rooted)
+            if total + m.size > FLEET_MAX_FILE:
+                raise ValueError("archive unpacks larger than %d bytes" % FLEET_MAX_FILE)
+            target = dest / name
+            if m.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            digest, written = _extract_member_hashed(tar, m, target, remaining=FLEET_MAX_FILE - total)
+            total += written
+            files[prefix + name] = [digest, written]
+    return files
+
+
+def _copy_file_hashed(src, dst):
+    if src.is_symlink():
+        raise ValueError("link in cache entry: %s" % src)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256()
+    written = 0
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        while True:
+            chunk = fin.read(1 << 20)
+            if not chunk:
+                break
+            written += len(chunk)
+            h.update(chunk)
+            fout.write(chunk)
+    return [h.hexdigest(), written]
 
 
 def fleet_fetch(cache, key):
@@ -1086,15 +1161,24 @@ def fleet_fetch(cache, key):
     cache.mkdir(parents=True, exist_ok=True)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix=".tmp.", dir=cache))
     try:
-        total = 0
-        for name, (digest, size) in sorted(entry["files"].items()):
-            download(name, digest, size, tmp / name)
-            total += size
+        items = sorted(entry["files"].items())
+        if len(items) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(items)) as pool:
+                futs = [pool.submit(download, name, digest, size, tmp / name) for name, (digest, size) in items]
+                for fut in futs:
+                    fut.result()
+        else:
+            for name, (digest, size) in items:
+                download(name, digest, size, tmp / name)
+        total = sum(size for _, (_, size) in items)
         payload = tmp / "payload"
-        unpack(tmp / XCF_TAR, payload / pathlib.PurePosixPath(XCFRAMEWORK).parent)
+        xcf_parent = pathlib.PurePosixPath(XCFRAMEWORK).parent
+        files = unpack(tmp / XCF_TAR, payload / xcf_parent, rel_prefix=xcf_parent.as_posix())
         swift = payload / SWIFT
         swift.parent.mkdir(parents=True, exist_ok=True)
         os.rename(tmp / SWIFT_FILE, swift)
+        swift_digest, swift_size = entry["files"][SWIFT_FILE]
+        files[SWIFT] = [swift_digest[7:], swift_size]
         (tmp / XCF_TAR).unlink()
         for out in OUTPUTS:
             if not (payload / out).exists():
@@ -1102,7 +1186,7 @@ def fleet_fetch(cache, key):
         trees = entry["manifest"].get("trees")
         manifest = {"schema": SCHEMA, "key": key, "inputs": trees if isinstance(trees, dict) else {},
                     "landed": False, "trusted": None, "fleet": {"worker": entry["worker"]},
-                    "files": listing(payload), "created_at": int(time.time())}
+                    "files": files, "created_at": int(time.time())}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
         try:
             os.rename(tmp, cache / key)
@@ -1162,10 +1246,14 @@ def seed_key(root):
     return key, ""
 
 
+def _zstd_exe():
+    return shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                                         if os.access(p, os.X_OK)), None)
+
+
 def zstd_to_tar(src, target):
     """Decompress SRC into TARGET: the zstd command (fleet Macs have Homebrew's), else Python 3.14's compression.zstd."""
-    exe = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
-                                        if os.access(p, os.X_OK)), None)
+    exe = _zstd_exe()
     if exe:
         run_bounded([exe, "-q", "-d", "-f", str(src), "-o", str(target)], check=True, capture_output=True,
                        timeout=FLEET_DOWNLOAD_SECONDS)
@@ -1176,6 +1264,51 @@ def zstd_to_tar(src, target):
         raise OSError("no zstd command or module")
     with zstd.open(src, "rb") as res, open(target, "wb") as out:
         shutil.copyfileobj(res, out)
+
+
+def unpack_zstd_stream(src, dest, *, rooted=False, rel_prefix=None):
+    """Stream zstd decompression directly into tar unpack + in-flight SHA-256, avoiding a ~250 MiB temp .tar."""
+    exe = _zstd_exe()
+    if exe:
+        proc = subprocess.Popen(
+            [exe, "-q", "-d", "-c", str(src)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        ok = False
+        try:
+            assert proc.stdout is not None and proc.stderr is not None
+            files = _unpack_stream(proc.stdout, dest, rooted=rooted, rel_prefix=rel_prefix)
+            proc.stdout.close()
+            try:
+                err = proc.stderr.read(4096)
+                rc = proc.wait(timeout=FLEET_DOWNLOAD_SECONDS)
+            except subprocess.TimeoutExpired:
+                terminate(proc)
+                raise TimeoutError("zstd decompression timed out")
+            if rc != 0:
+                detail = err.decode("utf-8", "replace").strip()[:200]
+                raise OSError("zstd failed (exit %d)%s" % (rc, ": " + detail if detail else ""))
+            ok = True
+            return files
+        finally:
+            if not ok:
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        with contextlib.suppress(OSError):
+                            pipe.close()
+                terminate(proc)
+            elif proc.stderr is not None:
+                with contextlib.suppress(OSError):
+                    proc.stderr.close()
+    try:
+        from compression import zstd
+    except ImportError:
+        raise OSError("no zstd command or module")
+    with zstd.open(src, "rb") as stream:
+        return _unpack_stream(stream, dest, rooted=rooted, rel_prefix=rel_prefix)
 
 
 def seed_fetch(root, cache, key):
@@ -1206,16 +1339,21 @@ def seed_fetch(root, cache, key):
                 if total > FLEET_MAX_FILE:
                     raise ValueError("larger than %d bytes" % FLEET_MAX_FILE)
                 out.write(chunk)
-        zstd_to_tar(tmp / "seed.tar.zst", tmp / XCF_TAR)
-        (tmp / "seed.tar.zst").unlink()
         payload = tmp / "payload"
-        unpack(tmp / XCF_TAR, payload / pathlib.PurePosixPath(XCFRAMEWORK).parent, rooted=True)
-        (tmp / XCF_TAR).unlink()
+        xcf_parent = pathlib.PurePosixPath(XCFRAMEWORK).parent
+        files = unpack_zstd_stream(
+            tmp / "seed.tar.zst",
+            payload / xcf_parent,
+            rooted=True,
+            rel_prefix=xcf_parent.as_posix(),
+        )
+        (tmp / "seed.tar.zst").unlink()
         if not (payload / XCFRAMEWORK / "Info.plist").is_file():
             raise ValueError("the seed has no Info.plist")
-        install(root / SWIFT, payload / SWIFT)  # the checked-in bindings: in the seed's key, clean (seed_key)
+        # Copy and hash the checked-in bindings in one pass (in the seed's key, clean per seed_key).
+        files[SWIFT] = _copy_file_hashed(root / SWIFT, payload / SWIFT)
         manifest = {"schema": SCHEMA, "key": key, "inputs": {}, "landed": False, "trusted": None,
-                    "seed": {"key": narrow, "url": url}, "files": listing(payload), "created_at": int(time.time())}
+                    "seed": {"key": narrow, "url": url}, "files": files, "created_at": int(time.time())}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
         try:
             os.rename(tmp, cache / key)

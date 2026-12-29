@@ -9,11 +9,15 @@ const MAX_DISMISSED = 200;
 /// Told on each dismissal on this page: the transcript's recap pass reads the list again
 /// (App.tsx, useSyncExternalStore over `dismissedRecapKeys`).
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const NONE: readonly string[] = [];
 
 export function subscribeRecapDismissed(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 type RecapCache = { raw: string; keys: readonly string[]; set: ReadonlySet<string> };
@@ -27,7 +31,15 @@ function readEntry(): RecapCache {
     const raw = globalThis.localStorage?.getItem(DISMISSED) ?? "[]";
     if (cache?.raw === raw) return cache;
     const value: unknown = JSON.parse(raw);
-    const keys = Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
+    let keys: readonly string[] = NONE;
+    if (Array.isArray(value) && value.length > 0) {
+      const parsedKeys: string[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        const key = value[i];
+        if (typeof key === "string") parsedKeys.push(key);
+      }
+      if (parsedKeys.length > 0) keys = parsedKeys;
+    }
     cache = { raw, keys, set: new Set(keys) };
     return cache;
   } catch {
@@ -65,5 +77,12 @@ export function rememberRecapDismissed(key: string): void {
     // stored text changes).
     cache = { raw: cache?.raw ?? "[]", keys: next, set: new Set(next) };
   }
-  for (const listener of Array.from(listeners)) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }

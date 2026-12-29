@@ -211,7 +211,7 @@ impl Keymap {
             }
         }
         for (i, a) in out.bindings.iter().enumerate() {
-            for b in out.bindings.get(i + 1..).unwrap_or_default() {
+            for b in out.bindings.get(i.saturating_add(1)..).unwrap_or_default() {
                 if a.keys.starts_with(&b.keys) || b.keys.starts_with(&a.keys) {
                     anyhow::bail!(
                         "conflicting shortcuts: {} ({}) and {} ({})",
