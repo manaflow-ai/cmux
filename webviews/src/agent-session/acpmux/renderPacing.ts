@@ -46,13 +46,16 @@ export class AdaptiveRenderRate {
 
   /// Returns a changed decision, or undefined when the current rate stays.
   record(intervals: number[], displayInterval: number, now: number): boolean | undefined {
+    const len = intervals.length;
+    if (len < AdaptiveRenderRate.minimumFrames) return undefined;
     const capped = AdaptiveRenderRate.cappedInterval(displayInterval);
-    if (intervals.length < AdaptiveRenderRate.minimumFrames || capped <= displayInterval) return undefined;
+    if (capped <= displayInterval) return undefined;
     const elapsed = this.changedAt === undefined ? Number.POSITIVE_INFINITY : now - this.changedAt;
     if (this.fullRate) {
-      const span = intervals.reduce((sum, interval) => sum + interval, 0);
+      let span = 0;
+      for (let i = 0; i < len; i += 1) span += intervals[i]!;
       const sendDriven = this.sentAt !== undefined && now - this.sentAt <= span + AdaptiveRenderRate.sendWindow;
-      if (!sendDriven && span / intervals.length >= capped * AdaptiveRenderRate.overloaded) {
+      if (!sendDriven && span / len >= capped * AdaptiveRenderRate.overloaded) {
         this.backoff =
           elapsed < this.backoff
             ? Math.min(this.backoff * 2, AdaptiveRenderRate.maximumBackoff)
@@ -78,9 +81,13 @@ export class AdaptiveRenderRate {
   }
 
   private static lateShare(intervals: number[], expected: number): number {
-    return (
-      intervals.filter((interval) => interval > expected * AdaptiveRenderRate.lateFactor).length / intervals.length
-    );
+    const threshold = expected * AdaptiveRenderRate.lateFactor;
+    const len = intervals.length;
+    let late = 0;
+    for (let i = 0; i < len; i += 1) {
+      if (intervals[i]! > threshold) late += 1;
+    }
+    return late / len;
   }
 }
 

@@ -49,36 +49,49 @@ export function sameGeneration(kept: unknown, current: unknown): boolean {
 /// The daemon's `_acpmux/peer_snapshot` reply as a tail the pane draws (`drawKeptTail`), and what
 /// the pane keeps of it; undefined when it holds no record of the chat.
 export function peerCopyTail(reply: unknown, sessionId: string): { tail: KeptTail; copy: PeerCopy } | undefined {
-  const r = (reply ?? {}) as Record<string, unknown>;
-  const listed = Array.isArray(r.events) ? r.events : [];
-  const events = listed.filter(
-    (e): e is EventRecord =>
+  if (!reply || typeof reply !== "object") return undefined;
+  const r = reply as Record<string, unknown>;
+  const peer = typeof r.peer === "string" ? r.peer : undefined;
+  if (!peer) return undefined;
+  const listed = r.events;
+  if (!Array.isArray(listed) || listed.length === 0) return undefined;
+  const listedLen = listed.length;
+  const events: EventRecord[] = [];
+  let lastSeq = typeof r.lastSeq === "number" ? r.lastSeq : 0;
+  for (let i = 0; i < listedLen; i += 1) {
+    const e = listed[i];
+    if (
       typeof e === "object" &&
       e !== null &&
       typeof (e as EventRecord).seq === "number" &&
-      typeof (e as EventRecord).kind === "string",
-  );
-  const peer = typeof r.peer === "string" ? r.peer : undefined;
-  if (events.length === 0 || !peer) return undefined;
+      typeof (e as EventRecord).kind === "string"
+    ) {
+      const record = e as EventRecord;
+      events.push(record);
+      const seq = record.seq;
+      if (seq > lastSeq || seq !== seq) lastSeq = seq;
+    }
+  }
+  if (events.length === 0) return undefined;
   const summary = typeof r.summary === "object" && r.summary !== null ? (r.summary as Record<string, any>) : undefined;
-  const whole = r.hasMore === false && events.length === listed.length;
+  const whole = r.hasMore === false && events.length === listedLen;
+  const firstEvent = events[0]!;
   const tail: KeptTail = {
     events,
     summary: { ...summary, peer, createdAt: r.generation, stale: r.stale === true },
-    turnOpener: whole ? undefined : snapshotTurnOpener(r.turnOpener, events[0]!, r.sessionId, sessionId),
+    turnOpener: whole ? undefined : snapshotTurnOpener(r.turnOpener, firstEvent, r.sessionId, sessionId),
     historyExhausted: whole,
     queue: [],
     configSeq: 0,
     // A copy that starts after the chat's first record cannot add up its usage.
-    usageFromSeq: whole ? 0 : events[0]!.seq,
+    usageFromSeq: whole ? 0 : firstEvent.seq,
   };
-  const number = (v: unknown) => (typeof v === "number" ? v : undefined);
   const copy: PeerCopy = {
     sessionId,
     peer,
-    capturedAt: number(r.capturedAt),
-    generation: number(r.generation),
-    lastSeq: Math.max(number(r.lastSeq) ?? 0, ...events.map((e) => e.seq)),
+    capturedAt: typeof r.capturedAt === "number" ? r.capturedAt : undefined,
+    generation: typeof r.generation === "number" ? r.generation : undefined,
+    lastSeq,
     offline: false,
   };
   tail.peerCopy = copy;

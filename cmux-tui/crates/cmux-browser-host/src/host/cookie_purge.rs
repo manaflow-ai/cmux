@@ -84,7 +84,7 @@ impl Host {
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes)
                 .map_err(|e| DriverError::new(ErrorCode::Unsupported, e.to_string()))?;
-            let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            let token = crate::hex_lower(&bytes);
             *pending =
                 Some(Pending { token: token.clone(), target, until: Instant::now() + CONFIRM_FOR });
             return Ok(json!({"confirm": token, "backups": affected, "deleted": 0}));

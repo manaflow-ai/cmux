@@ -424,9 +424,39 @@ impl StderrTail {
 
     /// True when the tail so far holds `words`, compared case-insensitively.
     fn said(&self, words: &str) -> bool {
-        let bytes: Vec<u8> =
-            self.bytes.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
-        String::from_utf8_lossy(&bytes).to_ascii_lowercase().contains(&words.to_ascii_lowercase())
+        let bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
+        if words.is_ascii() {
+            let mut stack_needle = [0u8; 64];
+            let heap_needle;
+            let needle: &[u8] = if let Some(slot) = stack_needle.get_mut(..words.len()) {
+                for (dst, src) in slot.iter_mut().zip(words.bytes()) {
+                    *dst = src.to_ascii_lowercase();
+                }
+                slot
+            } else {
+                heap_needle = words.bytes().map(|b| b.to_ascii_lowercase()).collect::<Vec<u8>>();
+                &heap_needle
+            };
+            let (front, back) = bytes.as_slices();
+            if super::contains_ascii_icase(front, needle)
+                || super::contains_ascii_icase(back, needle)
+            {
+                return true;
+            }
+            let overlap = needle.len().saturating_sub(1);
+            if overlap == 0 || front.is_empty() || back.is_empty() {
+                return false;
+            }
+            let front_tail = front.get(front.len().saturating_sub(overlap)..).unwrap_or(front);
+            let back_head = back.get(..back.len().min(overlap)).unwrap_or(back);
+            let mut seam = Vec::with_capacity(front_tail.len() + back_head.len());
+            seam.extend_from_slice(front_tail);
+            seam.extend_from_slice(back_head);
+            return super::contains_ascii_icase(&seam, needle);
+        }
+        let copied: Vec<u8> = bytes.iter().copied().collect();
+        drop(bytes);
+        String::from_utf8_lossy(&copied).to_ascii_lowercase().contains(&words.to_ascii_lowercase())
     }
 
     fn keep(&self, read: &[u8]) {

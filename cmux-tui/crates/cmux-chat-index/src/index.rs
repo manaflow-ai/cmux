@@ -523,7 +523,11 @@ impl ChatIndex {
 }
 
 fn slot_labels(slot: &Slot) -> (Option<String>, String) {
-    ((slot.root.accounts.len() == 1).then(|| slot.root.accounts[0].clone()), slot.root.id())
+    let account = match slot.root.accounts.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    };
+    (account, slot.root.id())
 }
 
 #[derive(Default)]
@@ -539,7 +543,7 @@ impl Fold {
         if !crate::scan::is_person_chat(entry) {
             return;
         }
-        self.visits += 1;
+        self.visits = self.visits.saturating_add(1);
         let chat = self.merged.entry(entry.key()).or_insert_with(|| IndexedChat {
             entry: entry.clone(),
             accounts: Vec::new(),

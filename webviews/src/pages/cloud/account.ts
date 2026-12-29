@@ -94,8 +94,15 @@ export function keepMigrationLater(
   account: string,
   storage: Pick<Storage, "getItem" | "setItem"> | undefined = safeStorage(),
 ): void {
-  const list = [...readLater(storage).filter((item) => item !== account), account].slice(-MIGRATION_LATER_MAX);
   if (!storage) return;
+  const prev = readLater(storage);
+  const list: string[] = [];
+  for (let i = 0; i < prev.length; i += 1) {
+    const item = prev[i]!;
+    if (item !== account) list.push(item);
+  }
+  list.push(account);
+  if (list.length > MIGRATION_LATER_MAX) list.splice(0, list.length - MIGRATION_LATER_MAX);
   try {
     const raw = JSON.stringify(list);
     writeStorageIfChanged(storage, MIGRATION_LATER_KEY, raw);
@@ -187,7 +194,11 @@ export class AccountReader {
       // A plan refusal the new plan lifts (an upgrade, a cap reset, a machine gone) is no longer true.
       const refusal = this.host.get().refusal;
       const lifted = refusal !== undefined && planLifts(refusal, before, plan);
-      this.host.set({ plan, planFailed: false, ...(lifted ? { refusal: undefined } : {}) });
+      if (lifted) {
+        this.host.set({ plan, planFailed: false, refusal: undefined });
+      } else {
+        this.host.set({ plan, planFailed: false });
+      }
       return true;
     } catch {
       // The plan shown stays; the next change or page open reads it again. Without one, the

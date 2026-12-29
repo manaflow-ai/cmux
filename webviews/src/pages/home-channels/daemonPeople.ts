@@ -217,15 +217,15 @@ export class DaemonPeople {
     picture: { mediaType: string; data: string } | null,
     key: string,
   ): Promise<HomeChief> {
-    const changed = await this.local.operation<{ value: Json }>(
-      "chief.profile.avatar.set",
-      {
-        ...selectors(),
-        chief: id,
-        ...(picture ? { media_type: picture.mediaType, data: picture.data } : { clear: true }),
-      },
-      key,
-    );
+    const params = selectors();
+    params.chief = id;
+    if (picture) {
+      params.media_type = picture.mediaType;
+      params.data = picture.data;
+    } else {
+      params.clear = true;
+    }
+    const changed = await this.local.operation<{ value: Json }>("chief.profile.avatar.set", params, key);
     return chief(changed.value);
   }
 

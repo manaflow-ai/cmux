@@ -141,10 +141,11 @@ fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
         return false;
     };
     let upper = first.to_ascii_uppercase();
-    for (i, &b) in haystack.iter().take(limit + 1).enumerate() {
+    for (i, &b) in haystack.iter().take(limit.saturating_add(1)).enumerate() {
+        let tail_start = i.saturating_add(1);
         if (b == first || b == upper)
             && haystack
-                .get(i + 1..i + 1 + rest.len())
+                .get(tail_start..tail_start.saturating_add(rest.len()))
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
         {
             return true;
@@ -190,8 +191,11 @@ pub struct Listing {
 impl Listing {
     /// A listing of these items (sorted here; a later duplicate path wins).
     pub fn new(items: impl IntoIterator<Item = Item>) -> Self {
-        let mut listing = Self::default();
-        for item in items {
+        let iter = items.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut listing =
+            Self { items: Vec::with_capacity(lower), by_path: HashMap::with_capacity(lower) };
+        for item in iter {
             listing.by_path.insert(item.path.clone(), item);
         }
         listing.resort();
@@ -297,7 +301,7 @@ impl Listing {
         let mut counts: HashMap<String, usize> = HashMap::new();
         for item in &self.items {
             if let Some(count) = counts.get_mut(&item.source) {
-                *count += 1;
+                *count = count.saturating_add(1);
             } else {
                 counts.insert(item.source.clone(), 1);
             }

@@ -19,12 +19,13 @@ export function readPaneNotices(value: unknown): readonly PaneNotice[] {
     if (!item || typeof item !== "object") continue;
     const { id, title, detail, button, enabled } = item as Record<string, unknown>;
     if (typeof id !== "string" || typeof title !== "string" || !title) continue;
-    notices.push({
-      id,
-      title,
-      ...(typeof detail === "string" && detail && { detail }),
-      ...(typeof button === "string" && button && { button, enabled: enabled !== false }),
-    });
+    const notice: PaneNotice = { id, title };
+    if (typeof detail === "string" && detail) notice.detail = detail;
+    if (typeof button === "string" && button) {
+      notice.button = button;
+      notice.enabled = enabled !== false;
+    }
+    notices.push(notice);
   }
   return notices.length ? notices : NONE;
 }

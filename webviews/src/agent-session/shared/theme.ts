@@ -6,6 +6,10 @@ import { AGENT_THEME_VARIABLES } from "./themeVariables";
 
 const cssVariables = AGENT_THEME_VARIABLES;
 
+const CSS_VAR_ENTRIES: ReadonlyArray<readonly [keyof AgentSessionTheme, string]> = (
+  Object.entries(cssVariables) as Array<[keyof AgentSessionTheme, string | null]>
+).filter((entry): entry is [keyof AgentSessionTheme, string] => entry[1] !== null);
+
 const motionVariables = {
   hover: "--agent-motion-hover",
   hoverOut: "--agent-motion-hover-out",
@@ -14,6 +18,29 @@ const motionVariables = {
   fadeOut: "--agent-motion-out",
   move: "--agent-motion-move",
 } as const;
+
+const MOTION_VAR_ENTRIES: ReadonlyArray<readonly [keyof typeof motionVariables, string]> = Object.entries(
+  motionVariables,
+) as Array<[keyof typeof motionVariables, string]>;
+
+const ANSI_VARIABLES: readonly string[] = [
+  "--agent-ansi-0",
+  "--agent-ansi-1",
+  "--agent-ansi-2",
+  "--agent-ansi-3",
+  "--agent-ansi-4",
+  "--agent-ansi-5",
+  "--agent-ansi-6",
+  "--agent-ansi-7",
+  "--agent-ansi-8",
+  "--agent-ansi-9",
+  "--agent-ansi-10",
+  "--agent-ansi-11",
+  "--agent-ansi-12",
+  "--agent-ansi-13",
+  "--agent-ansi-14",
+  "--agent-ansi-15",
+];
 
 /** The `data-home-cards` value of an `appearance.homeCardStyle`: null for `standard` (today's cards) or an unknown value. */
 export function homeCardStyle(value: unknown): "flat" | "raised" | "glass" | null {
@@ -50,23 +77,24 @@ export function applyAgentTheme(theme: AgentSessionTheme): void {
   // The theme's slot choices (schemas/theme/slots.json): each slot draws the variant the look names;
   // a look without `slots` (every host today) leaves every slot on its default.
   configureThemeSlots(theme.slots);
-  for (const [key, variable] of Object.entries(cssVariables) as Array<[keyof AgentSessionTheme, string | null]>) {
-    if (!variable) {
-      continue;
-    }
+  for (let i = 0; i < CSS_VAR_ENTRIES.length; i += 1) {
+    const entry = CSS_VAR_ENTRIES[i]!;
+    const value = theme[entry[0]];
     // A key this theme leaves out must not keep the last theme's value.
-    if (theme[key] === undefined) {
-      root.style.removeProperty(variable);
+    if (value === undefined) {
+      root.style.removeProperty(entry[1]);
       continue;
     }
-    root.style.setProperty(variable, String(theme[key]));
+    root.style.setProperty(entry[1], String(value));
   }
   // A theme without motion clears the host's durations, so the stylesheet defaults apply.
-  for (const [key, variable] of Object.entries(motionVariables) as Array<[keyof typeof motionVariables, string]>) {
-    const seconds = theme.motion?.[key];
+  const motion = theme.motion;
+  for (let i = 0; i < MOTION_VAR_ENTRIES.length; i += 1) {
+    const entry = MOTION_VAR_ENTRIES[i]!;
+    const seconds = motion?.[entry[0]];
     if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0) {
-      root.style.setProperty(variable, `${Math.round(seconds * 1000)}ms`);
-    } else root.style.removeProperty(variable);
+      root.style.setProperty(entry[1], `${Math.round(seconds * 1000)}ms`);
+    } else root.style.removeProperty(entry[1]);
   }
   // A sent prompt's motion (`--agent-motion-send`) is the scale's send step, scaled as the host scaled
   // its move step (ui.animationSpeed; 0 with animations off), since the host sends no send duration.
@@ -92,21 +120,35 @@ export function applyAgentTheme(theme: AgentSessionTheme): void {
   // `ui.animationSpeed: off` reaches the page as an all-zero motion policy. Mark it on the root so
   // CSS animations and transitions that represent loops or third-party surfaces stop as well as
   // tokenized fades. Reduce Motion keeps its short crossfade values and therefore does not trip this.
-  const motionValues = theme.motion ? Object.values(theme.motion) : [];
-  if (motionValues.length > 0 && motionValues.every((value) => value === 0)) root.dataset.agentMotion = "off";
+  let hasMotionValue = false;
+  let allMotionZero = true;
+  if (motion) {
+    for (const key in motion) {
+      if (!Object.hasOwn(motion, key)) continue;
+      hasMotionValue = true;
+      if ((motion as Record<string, unknown>)[key] !== 0) {
+        allMotionZero = false;
+        break;
+      }
+    }
+  }
+  if (hasMotionValue && allMotionZero) root.dataset.agentMotion = "off";
   else delete root.dataset.agentMotion;
   // Reduce Motion zeroes only the move duration; CSS can't compare a custom property to 0, so the
   // root says so, and transitions on the move token (the fold's chevron) snap under it.
-  if (theme.motion?.move === 0) root.dataset.agentMove = "instant";
+  if (motion?.move === 0) root.dataset.agentMove = "instant";
   else delete root.dataset.agentMove;
   if (root.dataset.agentMotion === "off") {
-    for (const animation of document.getAnimations?.() ?? []) animation.cancel();
+    const animations = document.getAnimations?.();
+    if (animations) for (let i = 0; i < animations.length; i += 1) animations[i]!.cancel();
   }
   // `--agent-ansi-0` … `--agent-ansi-15`; a theme without a palette clears them.
+  const palette = theme.palette;
   for (let index = 0; index < 16; index += 1) {
-    const color = theme.palette?.[index];
-    if (color) root.style.setProperty(`--agent-ansi-${index}`, color);
-    else root.style.removeProperty(`--agent-ansi-${index}`);
+    const color = palette?.[index];
+    const variable = ANSI_VARIABLES[index]!;
+    if (color) root.style.setProperty(variable, color);
+    else root.style.removeProperty(variable);
   }
   applyTerminalCodeFont(root);
 }
