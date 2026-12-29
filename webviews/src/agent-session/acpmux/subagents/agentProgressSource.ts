@@ -63,11 +63,16 @@ export class AgentProgressStore {
   update(agents: readonly Subagent[]): void {
     for (const agent of agents) this.updateAgent(agent);
   }
+  private notifyListeners(id: string): void {
+    const set = this.listeners.get(id);
+    if (!set) return;
+    for (const notify of set) notify();
+  }
   updateProgress(id: string, progress: AgentProgress): void {
     const previous = this.get(id);
     if (same(previous, progress)) return;
     this.values.set(id, progress);
-    this.listeners.get(id)?.forEach((notify) => notify());
+    this.notifyListeners(id);
   }
   updateAgent(agent: Subagent): void {
     const retry = retryKey(agent);
@@ -127,10 +132,12 @@ export class AgentProgressStore {
     };
     this.values.set(agent.id, progress);
     this.changedProgress.set(agent.id, progress);
-    this.listeners.get(agent.id)?.forEach((notify) => notify());
+    this.notifyListeners(agent.id);
   }
   takeChangedProgress(): Record<string, AgentProgress> {
-    const changed = Object.fromEntries(this.changedProgress);
+    const changed: Record<string, AgentProgress> = {};
+    if (this.changedProgress.size === 0) return changed;
+    for (const [id, progress] of this.changedProgress) changed[id] = progress;
     this.changedProgress.clear();
     return changed;
   }
@@ -138,7 +145,7 @@ export class AgentProgressStore {
     this.changedProgress.delete(id);
     if (this.structures.delete(id)) this.structureVersion += 1;
     if (!this.values.delete(id)) return;
-    this.listeners.get(id)?.forEach((notify) => notify());
+    this.notifyListeners(id);
   }
 }
 
