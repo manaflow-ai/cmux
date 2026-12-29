@@ -439,46 +439,53 @@ export function Listbox<T>({
     >
       {/* One flat keyed array: a row that moves between segments keeps its element. Rows, headers and
           spacers key apart ("row:", "header:", "spacer:"), so a caller's key never collides. */}
-      {segments.flatMap((segment, place) => [
-        segment.before > 0 && <div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />,
-        ...items.slice(segment.start, segment.end).flatMap((item, offset) => {
-          const index = segment.start + offset;
-          const itemKey = getKey(item);
-          const header = renderGroupHeader?.(item, index);
-          const row = (
-            <ListboxRow
-              key={`row:${itemKey}`}
-              item={item}
-              index={index}
-              id={getItemId?.(item, index) ?? `${id}-${index}`}
-              className={rowClassName}
-              selected={index === current}
-              setSize={windowed ? items.length : undefined}
-              renderItem={renderItem}
-              itemAttributes={itemAttributes}
-              content={renderItem(item, index, index === current)}
-              attributes={itemAttributes?.(item, index)}
-              onHover={hoverRow}
-              onOpen={openRow}
-            />
-          );
-          if (header == null || typeof header === "boolean" || header === "") return [row];
-          return [
-            <div
-              key={`header:${itemKey}`}
-              data-listbox-header=""
-              aria-hidden="true"
-              onMouseDown={(event) => {
-                // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
-                if (event.button === 0 && !event.ctrlKey) event.preventDefault();
-              }}
-            >
-              {header}
-            </div>,
-            row,
-          ];
-        }),
-      ])}
+      {(() => {
+        const rendered: ReactNode[] = [];
+        for (let place = 0; place < segments.length; place += 1) {
+          const segment = segments[place]!;
+          if (segment.before > 0) {
+            rendered.push(<div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />);
+          }
+          for (let index = segment.start; index < segment.end; index += 1) {
+            const item = items[index]!;
+            const itemKey = getKey(item);
+            const header = renderGroupHeader?.(item, index);
+            if (header != null && typeof header !== "boolean" && header !== "") {
+              rendered.push(
+                <div
+                  key={`header:${itemKey}`}
+                  data-listbox-header=""
+                  aria-hidden="true"
+                  onMouseDown={(event) => {
+                    // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
+                    if (event.button === 0 && !event.ctrlKey) event.preventDefault();
+                  }}
+                >
+                  {header}
+                </div>,
+              );
+            }
+            rendered.push(
+              <ListboxRow
+                key={`row:${itemKey}`}
+                item={item}
+                index={index}
+                id={getItemId?.(item, index) ?? `${id}-${index}`}
+                className={rowClassName}
+                selected={index === current}
+                setSize={windowed ? items.length : undefined}
+                renderItem={renderItem}
+                itemAttributes={itemAttributes}
+                content={renderItem(item, index, index === current)}
+                attributes={itemAttributes?.(item, index)}
+                onHover={hoverRow}
+                onOpen={openRow}
+              />,
+            );
+          }
+        }
+        return rendered;
+      })()}
       {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
       {items.length === 0 && empty}
       {footer}
@@ -601,6 +608,15 @@ function sameAttributes(
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }
