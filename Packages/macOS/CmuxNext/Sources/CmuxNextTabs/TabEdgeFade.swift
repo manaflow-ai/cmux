@@ -6,6 +6,15 @@ import QuartzCore
 /// The strip's edge fades: a gradient mask on the tabs' clip, shown only while tabs are hidden beyond
 /// an edge. The strip holds one and calls `update` after each frame application.
 @MainActor final class TabEdgeFade {
+    private struct AppliedGeometryKey: Equatable {
+        let bounds: CGRect
+        let start: CGFloat
+        let fade: CGFloat
+    }
+
+    private static let opaqueColor = NSColor.black.cgColor
+    private static let clearColor = NSColor.clear.cgColor
+
     private weak var strip: TabStripView?
     let mask = CAGradientLayer()
     /// Edges whose fade is shown or fading in (`update`).
@@ -15,6 +24,8 @@ import QuartzCore
     /// What the strip keeps before a tab it brings into view at its leading edge; nil: the fade's length.
     var leadingMargin: CGFloat? { followsField ? 0 : nil }
     private var generation = 0
+    private var appliedGeometryKey: AppliedGeometryKey?
+    private(set) var geometryApplyCount = 0
 
     init(strip: TabStripView) {
         self.strip = strip
@@ -44,16 +55,21 @@ import QuartzCore
         }
         let fade = min(strip.metrics.scrollFadeWidth, max(0, width - band) / 2) / max(width, 1)
         let start = band / max(width, 1)
-        fadeMask.frame = tabsClip.bounds
-        fadeMask.locations = [0, start, start, start + fade, 1 - fade, 1].map { NSNumber(value: Double($0)) }
+        let geometryKey = AppliedGeometryKey(bounds: tabsClip.bounds, start: start, fade: fade)
+        if appliedGeometryKey != geometryKey || fadeMask.frame != tabsClip.bounds || fadeMask.locations == nil {
+            if fadeMask.frame != tabsClip.bounds { fadeMask.frame = tabsClip.bounds }
+            fadeMask.locations = [0, start, start, start + fade, 1 - fade, 1].map { NSNumber(value: Double($0)) }
+            appliedGeometryKey = geometryKey
+            geometryApplyCount += 1
+        }
         guard edges != self.edges else { return }
         let wasFaded = self.edges.leading || self.edges.trailing
         let isFaded = edges.leading || edges.trailing
         self.edges = edges
         generation += 1
         let gen = generation
-        let opaque = NSColor.black.cgColor
-        let clear = NSColor.clear.cgColor
+        let opaque = Self.opaqueColor
+        let clear = Self.clearColor
         let colors = [opaque, opaque, edges.leading ? clear : opaque, opaque, opaque, edges.trailing ? clear : opaque]
         let hadMask = tabsClip.layer?.mask === fadeMask
         if isFaded, !hadMask { tabsClip.layer?.mask = fadeMask }

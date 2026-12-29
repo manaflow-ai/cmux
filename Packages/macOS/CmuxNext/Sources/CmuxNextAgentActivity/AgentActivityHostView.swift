@@ -9,8 +9,9 @@ public final class AgentActivityHostView: NSView {
     public let model: AgentActivityModel
     public let webView: WKWebView
     private let source: any AgentActivitySource
-    /// The theme payload the loaded page last got, so a repaint with the same colors is free.
-    private var appliedTheme: String?
+    /// The theme the loaded page last got, so a repaint with the same colors skips JSON encoding and JS evaluation.
+    private var appliedTheme: WebTheme?
+    internal private(set) var themeApplyCount = 0
     /// Coalesces bursts of model updates into one web-view state transfer per main-queue turn.
     /// Activity events can arrive as a batch, and serializing the full projection for every
     /// element makes the main actor and WebKit do redundant work while the page is catching up.
@@ -93,7 +94,10 @@ public final class AgentActivityHostView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    public override func layout() { super.layout(); webView.frame = bounds }
+    public override func layout() {
+        super.layout()
+        if webView.frame != bounds { webView.frame = bounds }
+    }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -112,13 +116,14 @@ public final class AgentActivityHostView: NSView {
 
     /// Gives the page this view's scope colors when they changed; `reload` after a navigation,
     /// whose new document has only the document-start colors.
-    fileprivate func applyTheme(reload: Bool = false) {
+    func applyTheme(reload: Bool = false) {
         themeFollower.rebind()
         if reload { appliedTheme = nil }
         // In this view's scope: see-through or opaque follows its workspace's picture (#28867).
         let theme = performWithTheme { Self.theme(themeScope) }
-        if theme.payloadJSON != appliedTheme {
-            appliedTheme = theme.payloadJSON
+        if theme != appliedTheme {
+            appliedTheme = theme
+            themeApplyCount += 1
             webView.evaluateJavaScript(theme.applyScript, completionHandler: nil)
         }
         // After the theme, which sets `data-glass`; a reload is a new document with no still yet.
