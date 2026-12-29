@@ -438,6 +438,22 @@ class TargetedSuiteBuildTests(unittest.TestCase):
             self.assertIn("swift test list ", calls2)
             self.assertIn("--test-product TargetATests", calls2)
 
+            # With Package.resolved present, --skip-update and --disable-xctest (for pure
+            # Swift Testing suites discovered from targeted bundles) are passed to swift test.
+            (pkg / "Package.resolved").write_text('{"pins":[],"version":2}\n', encoding="utf-8")
+            log.write_text("", encoding="utf-8")
+            completed3 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls3 = log.read_text(encoding="utf-8")
+            self.assertEqual(completed3.returncode, 0, completed3.stdout)
+            test_lines = [ln for ln in calls3.splitlines() if ln.startswith("swift test ") and "--skip-build" in ln]
+            self.assertEqual(len(test_lines), 1, calls3)
+            self.assertIn("--skip-update", test_lines[0])
+            self.assertIn("--disable-xctest", test_lines[0])
+            self.assertNotIn("--disable-swift-testing", test_lines[0])
+
     def test_web_bundles_overlaps_with_resolve_and_propagates_failure(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp = pathlib.Path(temp_dir)

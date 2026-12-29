@@ -470,10 +470,15 @@ if [ -n "$targeted_targets_job" ]; then
   if [ "${#targeted_targets[@]}" -gt 0 ]; then
     bin_path="$(swiftpm_cached_bin_path "$package_path" ${debug_info_args[@]+"${debug_info_args[@]}"} 2>/dev/null || true)"
     if [[ "$bin_path" == */out/Products/* ]]; then
-      swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
-      targeted_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
-      targeted_platform_path="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)"
-      targeted_sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+      (xcrun --find swift-test > "$evidence_dir/.xcrun-swift-test" 2>/dev/null || true) &
+      (xcrun --find xctest > "$evidence_dir/.xcrun-xctest" 2>/dev/null || true) &
+      (xcrun --sdk macosx --show-sdk-platform-path > "$evidence_dir/.xcrun-platform" 2>/dev/null || true) &
+      (xcrun --sdk macosx --show-sdk-path > "$evidence_dir/.xcrun-sdk" 2>/dev/null || true) &
+      wait
+      swift_test_bin="$(cat "$evidence_dir/.xcrun-swift-test" 2>/dev/null || true)"
+      targeted_xctest_tool="$(cat "$evidence_dir/.xcrun-xctest" 2>/dev/null || true)"
+      targeted_platform_path="$(cat "$evidence_dir/.xcrun-platform" 2>/dev/null || true)"
+      targeted_sdk_path="$(cat "$evidence_dir/.xcrun-sdk" 2>/dev/null || true)"
       if [ -n "$swift_test_bin" ]; then
         targeted_xctest_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-xctest-helper"
         targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
@@ -590,7 +595,7 @@ fi
 if [ "$targeted_build" -ne 1 ]; then
   run_swift_test_list() {
     : > "$build_log"
-    { swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" 2>&1 1>&3 3>&- \
+    { swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$package_path" 2>&1 1>&3 3>&- \
       | tee "$build_log" >&2; } 3> "$evidence_dir/discovered-tests.txt"
   }
   list_status=0
@@ -680,7 +685,7 @@ else
     # Which listed tests are XCTest (the rest are Swift Testing), in the
     # background while the catalogs compile (hq11 2026-10-09: 7-17 s and 5-12 s
     # one after the other).
-    swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build --disable-swift-testing \
+    swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} ${skip_update_args[@]+"${skip_update_args[@]}"} --package-path "$package_path" --skip-build --disable-swift-testing \
       > "$evidence_dir/xctest-tests.txt" < /dev/null &
     xctest_list_job=$!
   elif [ "$(uname -s)" != Linux ]; then
@@ -737,10 +742,24 @@ else
       echo "error: no .xctest bundle in $bin_path to run directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
       exit 1
     fi
-    xctest_tool="$(xcrun --find xctest)"
-    testing_helper="$(dirname "$(xcrun --find swift-test)")/../libexec/swift/pm/swiftpm-testing-helper"
-    platform_path="$(xcrun --sdk macosx --show-sdk-platform-path)"
-    sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+    (xcrun --find xctest > "$evidence_dir/.xcrun-xctest" 2>/dev/null || true) &
+    (xcrun --find swift-test > "$evidence_dir/.xcrun-swift-test" 2>/dev/null || true) &
+    (xcrun --sdk macosx --show-sdk-platform-path > "$evidence_dir/.xcrun-platform" 2>/dev/null || true) &
+    (xcrun --sdk macosx --show-sdk-path > "$evidence_dir/.xcrun-sdk" 2>/dev/null || true) &
+    wait
+    xctest_tool="$(cat "$evidence_dir/.xcrun-xctest" 2>/dev/null || true)"
+    direct_swift_test="$(cat "$evidence_dir/.xcrun-swift-test" 2>/dev/null || true)"
+    [ -n "$xctest_tool" ] && [ -n "$direct_swift_test" ] || {
+      echo "error: xcrun could not locate xctest or swift-test (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
+      exit 1
+    }
+    testing_helper="$(dirname "$direct_swift_test")/../libexec/swift/pm/swiftpm-testing-helper"
+    platform_path="$(cat "$evidence_dir/.xcrun-platform" 2>/dev/null || true)"
+    sdk_path="$(cat "$evidence_dir/.xcrun-sdk" 2>/dev/null || true)"
+    [ -n "$platform_path" ] && [ -n "$sdk_path" ] || {
+      echo "error: xcrun could not locate macOS SDK paths (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
+      exit 1
+    }
     for tool in "$xctest_tool" "$testing_helper"; do
       if [ ! -x "$tool" ]; then
         echo "error: $tool is not executable; cannot run suites directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
@@ -842,9 +861,10 @@ attempt_suite() {
     # `--test-product <Target>` so `swift test --skip-build` starts only this
     # suite's bundle instead of all 96 test bundles (151-216 s overhead/suite)
     # and works cleanly after targeted `swift build --target` builds.
-    local product_args=() product_name="" plain_suite candidate_target
+    local product_args=() runner_mode_args=() product_name="" plain_suite plain_suite_clean candidate_target
     plain_suite="${suite#^}"
     plain_suite="${plain_suite//\\/}"
+    plain_suite_clean="${plain_suite%/}"
     candidate_target="${plain_suite%%.*}"
     if [ "$candidate_target" != "$plain_suite" ] && [[ "$candidate_target" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
       && [ -n "${bin_path:-}" ] && [ -d "$bin_path/$candidate_target.xctest" ]; then
@@ -853,8 +873,25 @@ attempt_suite() {
       product_name="$(python3 "$script_dir/swift_test_product.py" "$package_path" "$suite" 2>/dev/null || true)"
     fi
     [ -z "$product_name" ] || product_args=(--test-product "$product_name")
-    command=(swift test ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build
-      ${product_args[@]+"${product_args[@]}"} ${lock_args[@]+"${lock_args[@]}"} --filter "$suite")
+    # When bundle discovery already classified XCTest vs Swift Testing cases (targeted
+    # mode), skip launching the unused test runner framework in `swift test --skip-build`.
+    if [ -f "$evidence_dir/discovered-tests.txt" ] && [ -f "$evidence_dir/xctest-tests.txt" ] \
+      && [ -n "$plain_suite_clean" ]; then
+      local total_cases=0 xctest_cases=0
+      total_cases="$(awk -v p="${plain_suite_clean}/" 'index($0, p) == 1 { n++ } END { print n + 0 }' "$evidence_dir/discovered-tests.txt")"
+      xctest_cases="$(awk -v p="${plain_suite_clean}/" 'index($0, p) == 1 { n++ } END { print n + 0 }' "$evidence_dir/xctest-tests.txt")"
+      if [ "$total_cases" -gt 0 ]; then
+        if [ "$xctest_cases" -eq 0 ]; then
+          runner_mode_args=(--disable-xctest)
+        elif [ "$xctest_cases" -eq "$total_cases" ]; then
+          runner_mode_args=(--disable-swift-testing)
+        fi
+      fi
+    fi
+    command=(swift test ${debug_info_args[@]+"${debug_info_args[@]}"} ${skip_update_args[@]+"${skip_update_args[@]}"}
+      --package-path "$package_path" --skip-build
+      ${product_args[@]+"${product_args[@]}"} ${runner_mode_args[@]+"${runner_mode_args[@]}"}
+      ${lock_args[@]+"${lock_args[@]}"} --filter "$suite")
   fi
   python3 "$script_dir/hung_test_watchdog.py" \
     --timeout-seconds "$suite_timeout_seconds" --stall-seconds "$stall_seconds" \
