@@ -143,29 +143,28 @@ impl RelayState {
             return CleanupSchedule::Active;
         }
         let mut earliest: Option<Instant> = None;
-        let mut consider = |deadline: Instant| {
-            earliest = Some(match earliest {
-                Some(current) => current.min(deadline),
-                None => deadline,
-            });
+        let mut consider = |deadline: Option<Instant>| {
+            if let Some(deadline) = deadline {
+                earliest = Some(earliest.map_or(deadline, |current| current.min(deadline)));
+            }
         };
         for at in self.lapsed.values() {
-            consider(*at + LAPSE_REMEMBERED);
+            consider(at.checked_add(LAPSE_REMEMBERED));
         }
         for at in self.gone.values() {
-            consider(*at + wake::GONE_REMEMBERED);
+            consider(at.checked_add(wake::GONE_REMEMBERED));
         }
         for at in self.wake_sent.values() {
-            consider(*at + wake_wait);
+            consider(at.checked_add(wake_wait));
         }
         for usage in self.slot_usage.values() {
             if let Some(oldest) = usage.recent_allocations.front() {
-                consider(*oldest + ALLOCATION_RATE_WINDOW);
+                consider(oldest.checked_add(ALLOCATION_RATE_WINDOW));
             } else if usage.control_sockets == 0
                 && usage.pending_circuits == 0
                 && usage.active_circuits == 0
             {
-                consider(now);
+                consider(Some(now));
             }
         }
         match earliest {
@@ -254,7 +253,8 @@ impl CircuitRoute {
     }
 
     fn last_activity(&self) -> Instant {
-        self.since + Duration::from_nanos(self.last_activity_nanos.load(Ordering::Relaxed))
+        let nanos = Duration::from_nanos(self.last_activity_nanos.load(Ordering::Relaxed));
+        self.since.checked_add(nanos).unwrap_or(self.since)
     }
 
     fn is_live(&self) -> bool {
@@ -305,18 +305,18 @@ struct OutboundSender {
 
 enum Outbound {
     Control(RelayControl),
-    Binary(QueuedBinary),
+    Binary(Bytes, QueuedBytesGuard),
     Pong(Bytes),
 }
 
-struct QueuedBinary {
-    bytes: Bytes,
+struct QueuedBytesGuard {
+    len: usize,
     queued_bytes: Arc<AtomicUsize>,
 }
 
-impl Drop for QueuedBinary {
+impl Drop for QueuedBytesGuard {
     fn drop(&mut self) {
-        self.queued_bytes.fetch_sub(self.bytes.len(), Ordering::AcqRel);
+        self.queued_bytes.fetch_sub(self.len, Ordering::AcqRel);
     }
 }
 
@@ -505,7 +505,7 @@ impl Relay {
         HealthSnapshot {
             status: "ok",
             daemon_slots: state.controls.len(),
-            pending_circuits: state.circuits.len() - ready_circuits,
+            pending_circuits: state.circuits.len().saturating_sub(ready_circuits),
             ready_circuits,
             mux_sockets: self.inner.mux_sockets.load(Ordering::Relaxed),
             mux_streams: self.inner.mux_streams.load(Ordering::Relaxed),
@@ -552,7 +552,9 @@ impl Relay {
             .inner
             .active_connections
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-                (active < self.inner.config.max_connections).then_some(active + 1)
+                (active < self.inner.config.max_connections)
+                    .then_some(active)
+                    .and_then(|n| n.checked_add(1))
             })
             .is_err()
         {
@@ -895,7 +897,7 @@ impl Relay {
         reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
-        let hold_until = Instant::now() + self.inner.config.preattach_hold;
+        let hold_until = Instant::now().checked_add(self.inner.config.preattach_hold);
         loop {
             let control = tokio::time::timeout(
                 self.inner.config.handshake_timeout,
@@ -910,7 +912,9 @@ impl Relay {
                 ))
             })??;
             match control {
-                RelayControl::Ping { nonce, .. } if Instant::now() < hold_until => {
+                RelayControl::Ping { nonce, .. }
+                    if hold_until.is_some_and(|until| Instant::now() < until) =>
+                {
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
                 }
@@ -1028,27 +1032,30 @@ impl Relay {
             .transpose()?;
         let provider_expires_at_unix =
             provider_claims.as_ref().map(|claims| claims.expires_at_unix);
-        let deadline = provider_expiry
-            .map_or(instant_now + self.inner.config.lease_duration, |expiry| {
-                expiry.min(instant_now + self.inner.config.lease_duration)
-            });
+        let lease_deadline =
+            instant_now.checked_add(self.inner.config.lease_duration).ok_or_else(|| {
+                RelayError::internal(
+                    "lease-overflow",
+                    "relay lease deadline exceeded monotonic time",
+                )
+            })?;
+        let deadline = provider_expiry.map_or(lease_deadline, |expiry| expiry.min(lease_deadline));
 
         let mut replaced = None;
         let mut stale_silent = Vec::new();
         {
             let mut state = self.inner.state.lock().await;
-            if let Some((existing_ticket, existing_peer)) = state
-                .controls
-                .get(&slot)
-                .map(|existing| (existing.provider_ticket.clone(), existing.peer.clone()))
-            {
-                if !self.inner.tickets.uses_hmac() && !tickets_equal(&existing_ticket, &ticket) {
+            if let Some(existing) = state.controls.get(&slot) {
+                if !self.inner.tickets.uses_hmac()
+                    && !tickets_equal(&existing.provider_ticket, &ticket)
+                {
                     return Err(RelayError::policy(
                         "slot-in-use",
                         "slot already has a daemon registered with a different ticket",
                         true,
                     ));
                 }
+                let existing_peer = existing.peer.clone();
                 state.attachments.remove(&existing_peer.id);
                 replaced = Some(existing_peer);
             } else if state.controls.len() >= self.inner.config.max_slots {
@@ -1064,20 +1071,18 @@ impl Relay {
                         "relay control socket limit for this slot was reached",
                     ));
                 }
-                usage.control_sockets += 1;
+                usage.control_sockets = usage.control_sockets.saturating_add(1);
             }
             state.lapsed.remove(&slot);
             state.gone.remove(&slot);
             state.wake_sent.remove(&slot);
-            let mut kept = VecDeque::with_capacity(state.silent_peers.len());
-            while let Some((s, p)) = state.silent_peers.pop_front() {
-                if s == slot {
-                    stale_silent.push(p);
-                } else {
-                    kept.push_back((s, p));
+            state.silent_peers.retain(|(s, p)| {
+                let keep = s != &slot;
+                if !keep {
+                    stale_silent.push(p.clone());
                 }
-            }
-            state.silent_peers = kept;
+                keep
+            });
             state.controls.insert(
                 slot.clone(),
                 ControlRegistration {
@@ -1102,8 +1107,8 @@ impl Relay {
             stale.shutdown(CloseNotice::normal("daemon registration replaced"));
         }
         let lease_seconds =
-            deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))
-                as u32;
+            u32::try_from(deadline.saturating_duration_since(instant_now).as_secs())
+                .unwrap_or(u32::MAX);
         if let Err(error) = peer.send_control(RelayControl::Registered { lease_seconds }) {
             self.disconnect(peer.id).await;
             return Err(error);
@@ -1121,7 +1126,7 @@ impl Relay {
             return;
         };
         let wait = self.inner.config.wake_wait;
-        let deadline = tokio::time::Instant::now() + wait;
+        let Some(deadline) = tokio::time::Instant::now().checked_add(wait) else { return };
         let decision = {
             let mut state = self.inner.state.lock().await;
             wake::claim_wake(&mut state, slot, Instant::now(), wait)
@@ -1159,9 +1164,10 @@ impl Relay {
         if control.peer.id != peer_id {
             return Err(ConnectionEnd::Closed);
         }
-        let lease_deadline = Instant::now() + self.inner.config.lease_duration;
-        control.deadline =
-            control.provider_expiry.map_or(lease_deadline, |expiry| expiry.min(lease_deadline));
+        if let Some(lease_deadline) = Instant::now().checked_add(self.inner.config.lease_duration) {
+            control.deadline =
+                control.provider_expiry.map_or(lease_deadline, |e| e.min(lease_deadline));
+        }
         Ok(())
     }
 
@@ -1326,7 +1332,7 @@ impl Relay {
                     "relay slot usage disappeared during circuit allocation",
                 ));
             };
-            usage.pending_circuits += 1;
+            usage.pending_circuits = usage.pending_circuits.saturating_add(1);
             state.circuits.insert(
                 circuit.clone(),
                 Circuit {
@@ -1507,6 +1513,11 @@ impl Relay {
             if becomes_ready {
                 circuit.ready = true;
             }
+            let ready = circuit
+                .client
+                .as_ref()
+                .zip(circuit.daemon.as_ref())
+                .map(|(c, d)| (c.clone(), d.clone(), circuit.lane.clone(), circuit.generation));
             state
                 .attachments
                 .insert(peer.id, Attachment::Circuit { circuit: circuit_id.clone(), role });
@@ -1518,19 +1529,9 @@ impl Relay {
                     ));
                 };
                 usage.pending_circuits = pending_before_ready;
-                usage.active_circuits += 1;
+                usage.active_circuits = usage.active_circuits.saturating_add(1);
             }
-            let Some(circuit) = state.circuits.get(&circuit_id) else {
-                return Err(RelayError::internal(
-                    "circuit-state-missing",
-                    "relay circuit disappeared after join",
-                ));
-            };
-            if let (Some(client), Some(daemon)) = (&circuit.client, &circuit.daemon) {
-                Some((client.clone(), daemon.clone(), circuit.lane.clone(), circuit.generation))
-            } else {
-                None
-            }
+            ready
         };
 
         if let Some((client, daemon, lane, generation)) = ready_peers {
@@ -1871,9 +1872,7 @@ impl Relay {
                 Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),
                 Err(_) => false,
             },
-            Outbound::Binary(frame) => {
-                socket.send(Message::Binary(frame.bytes.clone())).await.is_ok()
-            }
+            Outbound::Binary(bytes, _guard) => socket.send(Message::Binary(bytes)).await.is_ok(),
             Outbound::Pong(bytes) => socket.send(Message::Pong(bytes)).await.is_ok(),
         }
     }
@@ -1950,8 +1949,8 @@ impl OutboundSender {
                     "relay socket queued-byte limit was exceeded",
                 )
             })?;
-        let frame = QueuedBinary { bytes, queued_bytes: self.queued_bytes.clone() };
-        self.sender.try_send(Outbound::Binary(frame)).map_err(|_| {
+        let guard = QueuedBytesGuard { len: size, queued_bytes: self.queued_bytes.clone() };
+        self.sender.try_send(Outbound::Binary(bytes, guard)).map_err(|_| {
             RelayError::capacity("queue-full", "relay socket frame queue is full or closed")
         })
     }
@@ -2028,7 +2027,7 @@ fn admit_client_control(
             "relay control socket limit for this slot was reached",
         ));
     }
-    usage.control_sockets += 1;
+    usage.control_sockets = usage.control_sockets.saturating_add(1);
     state.attachments.insert(peer_id, Attachment::ClientControl { slot: slot.to_owned() });
     Ok(())
 }
