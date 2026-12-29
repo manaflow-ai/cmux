@@ -90,7 +90,7 @@ export class BlockIndex<T> {
 
   /** The entries of `doc` with `key`, in order. */
   group(doc: ProseNode, key: string): readonly Entry<T>[] {
-    return this.of(doc).groups.get(key) ?? [];
+    return this.of(doc).groups.get(key) ?? EMPTY_ENTRIES;
   }
 
   /** The entry of `doc` with `id` (for a scheme whose ids are unique). */
@@ -134,12 +134,41 @@ export class BlockIndex<T> {
     if (added.length < 10_000) entries.splice(low, high - low, ...added);
     else snapshot.entries = [...entries.slice(0, low), ...added, ...entries.slice(high)];
     const touched = new Set<string>();
-    for (const entry of removed) touched.add(entry.key);
-    for (const entry of added) touched.add(entry.key);
-    const gone = new Set(removed);
+    for (let i = 0; i < removed.length; i += 1) touched.add(removed[i]!.key);
+    let addedByKey: Map<string, Entry<T>[]> | undefined;
+    for (let i = 0; i < added.length; i += 1) {
+      const entry = added[i]!;
+      touched.add(entry.key);
+      addedByKey ??= new Map();
+      let bucket = addedByKey.get(entry.key);
+      if (!bucket) addedByKey.set(entry.key, (bucket = []));
+      bucket.push(entry);
+    }
+    const gone = removed.length > 0 ? new Set(removed) : undefined;
     for (const key of touched) {
-      const kept = (snapshot.groups.get(key) ?? []).filter((entry) => !gone.has(entry));
-      const group = [...kept, ...added.filter((entry) => entry.key === key)].sort((a, b) => a.pos - b.pos);
+      const existing = snapshot.groups.get(key);
+      const addedForKey = addedByKey?.get(key);
+      const group: Entry<T>[] = [];
+      let sorted = true;
+      let prevPos = -Infinity;
+      if (existing) {
+        for (let i = 0; i < existing.length; i += 1) {
+          const entry = existing[i]!;
+          if (gone?.has(entry)) continue;
+          if (entry.pos < prevPos) sorted = false;
+          prevPos = entry.pos;
+          group.push(entry);
+        }
+      }
+      if (addedForKey) {
+        for (let i = 0; i < addedForKey.length; i += 1) {
+          const entry = addedForKey[i]!;
+          if (entry.pos < prevPos) sorted = false;
+          prevPos = entry.pos;
+          group.push(entry);
+        }
+      }
+      if (!sorted && group.length > 1) group.sort((a, b) => a.pos - b.pos);
       this.setGroup(snapshot, key, group);
     }
     return this.regroup(snapshot, touched, removed, new Set(added));
@@ -206,7 +235,7 @@ export class BlockIndex<T> {
     added: ReadonlySet<Entry<T>>,
   ): IndexChange<T> {
     const { ids, parent } = this.scheme;
-    if (!ids) return { regrouped: [], changedIds: new Set() };
+    if (!ids) return { regrouped: EMPTY_ENTRIES, changedIds: EMPTY_IDS };
     const keys = new Set<string>();
     const queue = [...touched];
     while (queue.length) {
@@ -216,21 +245,35 @@ export class BlockIndex<T> {
       if (!parent) continue;
       const up = parent(key);
       if (up !== null && snapshot.groups.has(up)) queue.push(up);
-      for (const child of snapshot.children.get(key) ?? []) queue.push(child);
+      const children = snapshot.children.get(key);
+      if (children) {
+        for (const child of children) queue.push(child);
+      }
     }
     const regrouped: Entry<T>[] = [];
-    for (const key of keys) regrouped.push(...(snapshot.groups.get(key) ?? []));
-    regrouped.sort((a, b) => a.pos - b.pos);
-    const old = new Set(removed.map((entry) => entry.id));
-    for (const entry of regrouped) if (!added.has(entry)) old.add(entry.id);
+    for (const key of keys) {
+      const group = snapshot.groups.get(key);
+      if (!group) continue;
+      for (let i = 0; i < group.length; i += 1) regrouped.push(group[i]!);
+    }
+    if (regrouped.length > 1) regrouped.sort((a, b) => a.pos - b.pos);
+    const old = new Set<string>();
+    for (let i = 0; i < removed.length; i += 1) old.add(removed[i]!.id);
+    const regroupKeys: string[] = [];
+    for (let i = 0; i < regrouped.length; i += 1) {
+      const entry = regrouped[i]!;
+      if (!added.has(entry)) old.add(entry.id);
+      regroupKeys.push(entry.key);
+    }
     for (const id of old) snapshot.byId.delete(id);
-    const given = ids(regrouped.map((entry) => entry.key));
+    const given = ids(regroupKeys);
     const changedIds = new Set<string>();
-    regrouped.forEach((entry, index) => {
+    for (let index = 0; index < regrouped.length; index += 1) {
+      const entry = regrouped[index]!;
       entry.id = given[index]!;
       if (!snapshot.byId.has(entry.id)) snapshot.byId.set(entry.id, entry);
       if (!old.delete(entry.id)) changedIds.add(entry.id);
-    });
+    }
     for (const id of old) changedIds.add(id);
     return { regrouped, changedIds };
   }
