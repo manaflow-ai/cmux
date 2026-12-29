@@ -9,6 +9,8 @@
 # Prints LCV-NIGHTLY, LCV-BUILD (BUILD SUCCEEDED and its seconds), LCV-ARTIFACT name=size lines, LCV-SEAL and
 # LCV-PROOF {json}. report.tgz keeps the logs, cost.json and the interposable list.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/live-code-variant-proof"
@@ -27,7 +29,7 @@ if [[ -z "$nightly" ]]; then
   nightly="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors -H "Cache-Control: no-cache" https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 fi
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$nightly" || { echo "LCV download failed"; exit 3; }
+measure_download_nightly_dmg "$nightly" "$work/nightly.dmg" "cmux-measure/1" "LCV" || { echo "LCV download failed"; exit 3; }
 mkdir -p "$work/mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mnt" "$work/nightly.dmg" >/dev/null || exit 3
 src="$(find "$work/mnt" -maxdepth 1 -name '*.app' | head -1)"
@@ -40,7 +42,7 @@ if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
   [[ "$full" =~ ^[0-9a-f]{40}$ ]] && commit="$full"
 fi
 version="$(plutil -extract CFBundleVersion raw -o - "$src/Contents/Info.plist")"
-hdiutil detach "$work/mnt" >/dev/null
+measure_detach_dmg "$work/mnt"
 echo "LCV-NIGHTLY $nightly version=$version commit=$commit"
 
 tool="$root/scripts/ci/nightly-steps/live-code-variant.sh"

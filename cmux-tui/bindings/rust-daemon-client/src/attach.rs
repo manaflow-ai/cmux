@@ -193,10 +193,10 @@ pub fn cursor_restore(
 ) -> Vec<u8> {
     use cmux::raw::{CursorStyle, Optional};
     let Some(colors) = &replay.colors else { return Vec::new() };
-    let (style, steady) = match &colors.cursor_style {
-        Optional::Value(CursorStyle::Block) => ("block", 2),
-        Optional::Value(CursorStyle::Underline) => ("underline", 4),
-        Optional::Value(CursorStyle::Bar) => ("bar", 6),
+    let (style, steady, blinking) = match &colors.cursor_style {
+        Optional::Value(CursorStyle::Block) => ("block", b'2', b'1'),
+        Optional::Value(CursorStyle::Underline) => ("underline", b'4', b'3'),
+        Optional::Value(CursorStyle::Bar) => ("bar", b'6', b'5'),
         _ => return Vec::new(),
     };
     let default_blinks = default_blink.unwrap_or(true);
@@ -207,5 +207,6 @@ pub fn cursor_restore(
     if style == default_style && blinks == default_blinks {
         return Vec::new();
     }
-    format!("\x1b[{} q", if blinks { steady - 1 } else { steady }).into_bytes()
+    let code = if blinks { blinking } else { steady };
+    vec![0x1b, b'[', code, b' ', b'q']
 }

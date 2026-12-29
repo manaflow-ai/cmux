@@ -601,13 +601,14 @@ impl Store {
         let entry = ledger.join(format!("{key}.json"));
         let id = match fs::read(&entry) {
             Ok(bytes) => {
-                let v: serde_json::Value =
+                #[derive(serde::Deserialize)]
+                struct ImportLedgerRead {
+                    #[serde(default)]
+                    automation: String,
+                }
+                let record: ImportLedgerRead =
                     serde_json::from_slice(&bytes).map_err(|e| StoreError::Io(e.to_string()))?;
-                let id = v
-                    .get("automation")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let id = record.automation;
                 if let Ok(a) = self.get(&id) {
                     return Ok(Imported { automation: a, replayed: true });
                 }
@@ -622,8 +623,18 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.check(&spec, None)?;
                 let id = new_automation_id()?;
-                let json = serde_json::to_vec(&serde_json::json!({"automation": id, "from": handoff.from, "source_id": handoff.source_id}))
-                    .map_err(|e| StoreError::Io(e.to_string()))?;
+                #[derive(serde::Serialize)]
+                struct ImportLedgerWrite<'a> {
+                    automation: &'a str,
+                    from: &'a str,
+                    source_id: &'a str,
+                }
+                let json = serde_json::to_vec(&ImportLedgerWrite {
+                    automation: &id,
+                    from: &handoff.from,
+                    source_id: &handoff.source_id,
+                })
+                .map_err(|e| StoreError::Io(e.to_string()))?;
                 write_atomic(&entry, &json)?;
                 id
             }

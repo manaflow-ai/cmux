@@ -5,7 +5,8 @@ pub(crate) fn name() -> String {
     {
         let mut buffer = [0u8; 256];
         // SAFETY: the buffer is writable; one byte stays zero for termination.
-        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len() - 1) } == 0
+        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len().saturating_sub(1)) }
+            == 0
             && let Ok(name) = std::ffi::CStr::from_bytes_until_nul(&buffer)
             && let Ok(name) = name.to_str()
             && !name.is_empty()

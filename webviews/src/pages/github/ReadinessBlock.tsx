@@ -14,14 +14,32 @@ export type ReadinessLayout = "list" | "chips" | "line";
 
 const short = (sha: string) => sha.slice(0, 7);
 
+const FINDING_LINE_RE = /^[-*]?\s*\[P\d\]/;
+
 /** A receipt's findings lines (`[P1] ...`), else its first lines after the verdict. */
 function excerpt(receipt: Receipt): string[] {
-  const lines = receipt.body
-    .split("\n")
-    .slice(1)
-    .map((line) => line.trim());
-  const findings = lines.filter((line) => /^[-*]?\s*\[P\d\]/.test(line));
-  return (findings.length ? findings : lines.filter(Boolean)).slice(0, 6);
+  const body = receipt.body;
+  const firstNl = body.indexOf("\n");
+  if (firstNl < 0) return [];
+  const findings: string[] = [];
+  const fallback: string[] = [];
+  let start = firstNl + 1;
+  while (true) {
+    const nl = body.indexOf("\n", start);
+    const end = nl < 0 ? body.length : nl;
+    const trimmed = body.slice(start, end).trim();
+    if (trimmed) {
+      if (FINDING_LINE_RE.test(trimmed)) {
+        findings.push(trimmed);
+        if (findings.length >= 6) return findings;
+      } else if (findings.length === 0 && fallback.length < 6) {
+        fallback.push(trimmed);
+      }
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return findings.length > 0 ? findings : fallback;
 }
 
 function title(blocker: Blocker, strings: Strings): string {

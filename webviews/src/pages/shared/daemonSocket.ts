@@ -8,6 +8,8 @@
 // The same protocol in every host: a plain browser tab, the app's web view, Chromium, GPUI
 // (plans: hq .cmux-scratch/hq6d-channels-portable/ARCHITECTURE.md).
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 export interface DaemonError extends Error {
   code: string;
 }
@@ -41,13 +43,63 @@ function daemonError(code: string, message: string): DaemonError {
   return error;
 }
 
+function scheduleVisibleTimeout(delayMs: number, onFire: () => void): () => void {
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const finish = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    onFire();
+  };
+  const arm = (now = Date.now(), initial = false) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, delayMs - Math.max(0, now - start));
+    if (remaining === 0 && !initial) {
+      finish();
+      return;
+    }
+    // timeout: bound daemon socket upgrade/request/operation deadline while visible (hibernates while hidden)
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!done && !isPageHidden()) finish();
+    }, remaining);
+  };
+  arm(start, true);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
+  return () => {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+}
+
 export class DaemonSocket {
   private socket: WebSocket | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly operations = new Map<string, Pending>();
   private readonly listeners = new Set<(event: Record<string, unknown>) => void>();
+  private listenerSnapshot: readonly ((event: Record<string, unknown>) => void)[] | null = null;
   private readonly closeListeners = new Set<(reason: string) => void>();
+  private closeListenerSnapshot: readonly ((reason: string) => void)[] | null = null;
   private endpoint = "";
   private identified: DaemonIdentity = {};
 
@@ -86,14 +138,12 @@ export class DaemonSocket {
       let ready = false;
       // The upgrade that never completes (a listener that accepted and stalled, a relay that holds
       // it): the socket is given up, and its late close changes nothing.
-      let upgrade: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
-        upgrade = undefined;
+      const cancelUpgrade = scheduleVisibleTimeout(timeoutMs, () => {
         reject(daemonError("unreachable", `the WebSocket upgrade got no answer in ${timeoutMs} ms`));
         socket.close();
-      }, timeoutMs);
+      });
       const upgraded = () => {
-        if (upgrade !== undefined) clearTimeout(upgrade);
-        upgrade = undefined;
+        cancelUpgrade();
       };
       socket.addEventListener("open", () => {
         upgraded();
@@ -143,18 +193,35 @@ export class DaemonSocket {
         const reason = event.code === 1008 ? "authentication failed" : `closed (${event.code})`;
         if (!ready) reject(daemonError(event.code === 1008 ? "auth_rejected" : "unreachable", reason));
         const code = event.code === 1008 ? "auth_rejected" : "disconnected";
-        for (const waiter of [...this.pending.values(), ...this.operations.values()])
-          waiter.reject(daemonError(code, reason));
-        this.pending.clear();
-        this.operations.clear();
-        for (const listener of this.closeListeners) listener(reason);
+        const err = daemonError(code, reason);
+        if (this.pending.size > 0) {
+          const pendingWaiters = Array.from(this.pending.values());
+          this.pending.clear();
+          for (let i = 0; i < pendingWaiters.length; i += 1) pendingWaiters[i]!.reject(err);
+        }
+        if (this.operations.size > 0) {
+          const opWaiters = Array.from(this.operations.values());
+          this.operations.clear();
+          for (let i = 0; i < opWaiters.length; i += 1) opWaiters[i]!.reject(err);
+        }
+        let closeSnap = this.closeListenerSnapshot;
+        if (closeSnap === null) {
+          closeSnap = Array.from(this.closeListeners);
+          this.closeListenerSnapshot = closeSnap;
+        }
+        for (let i = 0; i < closeSnap.length; i += 1) closeSnap[i]!(reason);
       });
     });
   }
 
   private receive(value: Record<string, unknown>): void {
     if (typeof value.event === "string") {
-      for (const listener of this.listeners) listener(value);
+      let snap = this.listenerSnapshot;
+      if (snap === null) {
+        snap = Array.from(this.listeners);
+        this.listenerSnapshot = snap;
+      }
+      for (let i = 0; i < snap.length; i += 1) snap[i]!(value);
       return;
     }
     if (value.protocol === OPERATION_PROTOCOL && typeof value.id === "string") {
@@ -192,14 +259,14 @@ export class DaemonSocket {
       return Promise.reject(daemonError("disconnected", "not connected"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      const timer =
+      const cancelTimer =
         timeoutMs === undefined
           ? undefined
-          : setTimeout(() => {
+          : scheduleVisibleTimeout(timeoutMs, () => {
               if (this.pending.delete(id)) reject(daemonError("timeout", `${cmd} got no answer in ${timeoutMs} ms`));
-            }, timeoutMs);
+            });
       const settle = (done: () => void) => {
-        clearTimeout(timer);
+        cancelTimer?.();
         done();
       };
       this.pending.set(id, {
@@ -223,11 +290,11 @@ export class DaemonSocket {
     const id = `op-${this.nextId++}`;
     return new Promise<T>((resolve, reject) => {
       // An operation the daemon never answers ends here instead of hanging its caller.
-      const timer = setTimeout(() => {
+      const cancelTimer = scheduleVisibleTimeout(OPERATION_TIMEOUT_MS, () => {
         if (this.operations.delete(id)) reject(daemonError("timeout", `${operation} got no answer`));
-      }, OPERATION_TIMEOUT_MS);
+      });
       const settle = (done: () => void) => {
-        clearTimeout(timer);
+        cancelTimer();
         done();
       };
       this.operations.set(id, {
@@ -250,12 +317,18 @@ export class DaemonSocket {
   /** Every event frame (`{event: ...}`) of this connection. */
   onEvent(listener: (event: Record<string, unknown>) => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenerSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenerSnapshot = null;
+    };
   }
 
   onClose(listener: (reason: string) => void): () => void {
     this.closeListeners.add(listener);
-    return () => this.closeListeners.delete(listener);
+    this.closeListenerSnapshot = null;
+    return () => {
+      if (this.closeListeners.delete(listener)) this.closeListenerSnapshot = null;
+    };
   }
 
   close(): void {

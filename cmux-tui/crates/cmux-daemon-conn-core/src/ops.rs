@@ -11,6 +11,7 @@ use crate::latency;
 use crate::offline::{self, Held};
 use crate::retry::{BUSY_RETRY_CAP_NS, CmuxRetryPacer, CmuxRetryPolicy, Preset};
 use crate::scope::{self, Created, Failure, Scope};
+use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
@@ -48,17 +49,34 @@ fn number(request: &Value, key: &str) -> Result<u64, OpError> {
 fn strings(request: &Value, key: &str) -> Result<Vec<String>, OpError> {
     match request.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| invalid(key)),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(item.as_str().ok_or_else(|| invalid(key))?.to_owned());
+            }
+            Ok(out)
+        }
+        Some(_) => Err(invalid(key)),
     }
 }
 
 /// An identity from `<key>` (an object) or `<key>_reply` (a reply line).
 fn identity(request: &Value, key: &str) -> Result<Identity, OpError> {
-    if let Some(line) = request.get(format!("{key}_reply")).and_then(Value::as_str) {
+    let reply_key = match key {
+        "identity" => Some("identity_reply"),
+        "first" => Some("first_reply"),
+        "enriched" => Some("enriched_reply"),
+        _ => None,
+    };
+    let reply_line = match reply_key {
+        Some(k) => request.get(k).and_then(Value::as_str),
+        None => request.get(format!("{key}_reply")).and_then(Value::as_str),
+    };
+    if let Some(line) = reply_line {
         return Identity::from_reply(line).map_err(OpError::Invalid);
     }
     let value = request.get(key).ok_or_else(|| invalid(key))?;
-    serde_json::from_value(value.clone()).map_err(|e| OpError::Invalid(format!("{key}: {e}")))
+    Identity::deserialize(value).map_err(|e| OpError::Invalid(format!("{key}: {e}")))
 }
 
 fn verdict_json(verdict: &Verdict) -> Value {
@@ -230,9 +248,10 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         }
         "latency_bucket" => Ok(json!({"bucket": latency::bucket(number(request, "us")?)})),
         "latency_percentile" => {
-            let counts: Vec<u64> =
-                serde_json::from_value(request.get("counts").cloned().unwrap_or(Value::Null))
-                    .map_err(|_| invalid("counts"))?;
+            let counts = match request.get("counts") {
+                Some(value) => Vec::<u64>::deserialize(value).map_err(|_| invalid("counts"))?,
+                None => return Err(invalid("counts")),
+            };
             Ok(
                 json!({"us": latency::percentile_us(&counts, number(request, "max_us")?, number(request, "percent")?)}),
             )
@@ -250,18 +269,20 @@ pub fn call(op: &str, request: &Value) -> OpResult {
             }))
         }
         "offline_intent_sweep" => {
-            let held: Vec<Held> =
-                serde_json::from_value(request.get("held").cloned().unwrap_or(json!([])))
-                    .map_err(|_| invalid("held"))?;
+            let held = match request.get("held") {
+                Some(value) => Vec::<Held>::deserialize(value).map_err(|_| invalid("held"))?,
+                None => Vec::new(),
+            };
             let bound_ms =
                 request.get("bound_ms").and_then(Value::as_u64).unwrap_or(offline::HOLD_BOUND_MS);
             let now_ms = number(request, "now_ms")?;
             to_value(offline::sweep(&held, now_ms, flag(request, "reachable"), bound_ms))
         }
         "offline_intent_requeue" => {
-            let entry: Held =
-                serde_json::from_value(request.get("held").cloned().unwrap_or_default())
-                    .map_err(|_| invalid("held"))?;
+            let entry = match request.get("held") {
+                Some(value) => Held::deserialize(value).map_err(|_| invalid("held"))?,
+                None => return Err(invalid("held")),
+            };
             to_value(offline::requeue(&entry, text(request, "kind")?))
         }
         "offline_intent_text" => to_value(offline::text(
@@ -269,12 +290,25 @@ pub fn call(op: &str, request: &Value) -> OpResult {
             optional_text(request, "name").unwrap_or_default(),
         )),
         "session_ending_keeps_layout" => {
-            let capabilities: BTreeSet<String> =
-                strings(request, "capabilities")?.into_iter().collect();
+            let (mut has_end, mut has_restart) = (false, false);
+            match request.get("capabilities") {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(items)) => {
+                    for item in items {
+                        let s = item.as_str().ok_or_else(|| invalid("capabilities"))?;
+                        if s == END_TERMINALS_KEEP_LAYOUT {
+                            has_end = true;
+                        } else if s == TAB_RESTART_KEPT_LAYOUT {
+                            has_restart = true;
+                        }
+                    }
+                }
+                Some(_) => return Err(invalid("capabilities")),
+            }
             let keeps = flag(request, "keeping_layout")
                 && !flag(request, "deleting_workspaces")
-                && capabilities.contains(END_TERMINALS_KEEP_LAYOUT)
-                && capabilities.contains(TAB_RESTART_KEPT_LAYOUT);
+                && has_end
+                && has_restart;
             Ok(json!({"keeps": keeps}))
         }
         _ => Err(OpError::Unknown),
@@ -299,9 +333,7 @@ pub fn scope_call(scope: &mut Scope, op: &str, request: &Value) -> OpResult {
         "end" => {
             let failure: Option<Failure> = match request.get("failure") {
                 None | Some(Value::Null) => None,
-                Some(value) => {
-                    Some(serde_json::from_value(value.clone()).map_err(|_| invalid("failure"))?)
-                }
+                Some(value) => Some(Failure::deserialize(value).map_err(|_| invalid("failure"))?),
             };
             let idle = scope.end(
                 number(request, "ticket")?,
@@ -316,9 +348,12 @@ pub fn scope_call(scope: &mut Scope, op: &str, request: &Value) -> OpResult {
             Ok(json!({}))
         }
         "note_created" => {
-            let objects: Vec<Created> =
-                serde_json::from_value(request.get("objects").cloned().unwrap_or(json!([])))
-                    .map_err(|_| invalid("objects"))?;
+            let objects = match request.get("objects") {
+                Some(value) => {
+                    Vec::<Created>::deserialize(value).map_err(|_| invalid("objects"))?
+                }
+                None => Vec::new(),
+            };
             scope.note_created(objects);
             Ok(json!({}))
         }

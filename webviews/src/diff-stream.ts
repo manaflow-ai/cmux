@@ -7,6 +7,7 @@ import { annotateDiffMetadata } from "./diff-metadata";
 import { blobFingerprint, patchFingerprint, textFingerprint } from "./viewed-files";
 import { MAX_KEPT_PATCH_BYTES, MAX_KEPT_PATCH_TOTAL_BYTES, PATCH_TEXT_KEY } from "./kept-patch-text";
 import { utf8Decoder, utf8Encoder } from "./ui/utf8";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 
 export type GitStatusPatchEntry = {
   path: string;
@@ -544,6 +545,12 @@ function markGitStatusRemoved(model: StreamingDiffModel, treePath: string): void
   model.pendingGitStatusRemovePaths.add(treePath);
 }
 
+function cloneStatsByPath(source: ReadonlyMap<string, FileStats>): Map<string, FileStats> {
+  const out = new Map<string, FileStats>();
+  for (const [path, stats] of source) out.set(path, { ...stats });
+  return out;
+}
+
 function createFileTreeSourceFromModel(model: StreamingDiffModel): FileTreeSource {
   const previousRevision = model.treeRevision === 0 ? undefined : model.treeRevision;
   model.treeRevision += 1;
@@ -557,7 +564,7 @@ function createFileTreeSourceFromModel(model: StreamingDiffModel): FileTreeSourc
     previousRevision,
     revision: model.treeRevision,
     statsChanged: model.pendingStatsChanged,
-    statsByPath: new Map(Array.from(model.statsByPath, ([path, stats]) => [path, { ...stats }])),
+    statsByPath: cloneStatsByPath(model.statsByPath),
     treePathByItemId: new Map(model.treePathByItemId),
   };
   model.pendingStatsChanged = false;
@@ -942,23 +949,32 @@ function yieldToTask(): Promise<void> {
   });
 }
 
-function yieldToNextFrame(): Promise<void> {
-  if (
-    document.documentElement?.hasAttribute("data-cmux-page-hidden") ||
-    document.visibilityState !== "visible" ||
-    !document.hasFocus()
-  ) {
+export function yieldToNextFrame(): Promise<void> {
+  if (isPageHidden(document) || !document.hasFocus()) {
     return typeof MessageChannel !== "undefined" ? yieldToTask() : Promise.resolve();
   }
   return new Promise((resolve) => {
     let resolved = false;
+    let raf = 0;
+    let stopVisibility: (() => void) | undefined;
     const done = () => {
       if (resolved) return;
       resolved = true;
+      if (raf) {
+        window.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      stopVisibility?.();
+      stopVisibility = undefined;
       window.clearTimeout(timeout);
       resolve();
     };
     const timeout = window.setTimeout(done, 50);
-    window.requestAnimationFrame(done);
+    if (typeof document.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) done();
+      }, document);
+    }
+    raf = window.requestAnimationFrame(done);
   });
 }

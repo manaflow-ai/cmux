@@ -22,6 +22,8 @@ final class HomeChatColorsView: NSView {
     private var sections: [Section] = []
     private let resetButton = NSButton()
     private let doneButton = NSButton()
+    private var appliedShown: Shown?
+    var onShowWrite: (@MainActor () -> Void)?
 
     private var colors: HomeBubbleColors { store.colors(for: conversation) }
 
@@ -167,16 +169,23 @@ final class HomeChatColorsView: NSView {
     private func update() { show(current()) }
 
     private func show(_ state: Shown) {
+        if appliedShown == state { return }
+        appliedShown = state
         let colors = state.colors
         let shown = state.preview
         preview.show(shown)
         for section in sections {
             for row in [section.fill, section.text] {
-                for swatch in row.swatches { swatch.isSelected = colors[keyPath: row.key] == swatch.color }
+                for swatch in row.swatches {
+                    let selected = colors[keyPath: row.key] == swatch.color
+                    if swatch.isSelected != selected { swatch.isSelected = selected }
+                }
                 row.well.show(colors[keyPath: row.key]?.nsColor ?? shown[keyPath: section.shown][keyPath: row.current].nsColor)
             }
         }
-        resetButton.isEnabled = !colors.isEmpty
+        let resetEnabled = !colors.isEmpty
+        if resetButton.isEnabled != resetEnabled { resetButton.isEnabled = resetEnabled }
+        onShowWrite?()
     }
 
     // The theme the preview resolves in comes from the window and the appearance.
@@ -192,6 +201,11 @@ final class HomeChatColorsView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        update()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         update()
     }
 

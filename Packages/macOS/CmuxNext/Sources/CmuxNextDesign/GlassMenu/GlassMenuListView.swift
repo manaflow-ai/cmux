@@ -37,9 +37,20 @@ final class GlassMenuListView: NSView {
     var isSubmenu = false
     /// A one-line row's height: the look's, else the menu row token.
     private var rowHeight: CGFloat { look.rowHeight ?? GlassMenuMaterial.rowHeight }
+    struct RowHeightsKey: Equatable {
+        let loadGeneration: Int; let rowHeight: CGFloat; let separatorHeight: CGFloat; let scale: CGFloat
+    }
+    struct LayoutKey: Equatable {
+        let width: CGFloat; let height: CGFloat; let hInset: CGFloat; let vPad: CGFloat
+        let sepHeight: CGFloat; let rowHeight: CGFloat; let isBrowserMore: Bool; let loadGeneration: Int; let scale: CGFloat
+    }
+
     private var rows: [GlassMenuRow] = []
     private var views: [NSView] = []
     private var highlighted: Int?
+    private var loadGeneration = 0
+    private(set) var cachedRowHeights: (key: RowHeightsKey, heights: [CGFloat])?
+    private(set) var cachedLayoutKey: LayoutKey?
     /// The rows' least and most width (points): a menu is as wide as its longest row within them.
     static let minWidth: CGFloat = 220
     /// Top-level Helium-style browser More menu width (matches Helium's 303 pt card).
@@ -86,6 +97,9 @@ final class GlassMenuListView: NSView {
     func load(_ rows: [GlassMenuRow]) {
         self.rows = rows
         highlighted = nil
+        loadGeneration += 1
+        cachedRowHeights = nil
+        cachedLayoutKey = nil
         views.forEach { $0.removeFromSuperview() }
         let iconColumn = rows.contains { $0.item?.image != nil }
         views = rows.enumerated().map { index, row in
@@ -208,33 +222,78 @@ final class GlassMenuListView: NSView {
         return view
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedRowHeights = nil
+        cachedLayoutKey = nil
+        needsLayout = true
+    }
+
+    private func resolvedRowHeights(rowHeight: CGFloat, sepHeight: CGFloat, scale: CGFloat) -> [CGFloat] {
+        let key = RowHeightsKey(loadGeneration: loadGeneration, rowHeight: rowHeight, separatorHeight: sepHeight, scale: scale)
+        if let cached = cachedRowHeights, cached.key == key, cached.heights.count == views.count {
+            return cached.heights
+        }
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(views.count)
+        for view in views {
+            heights.append(view is GlassMenuSeparatorView ? sepHeight : max(view.fittingSize.height, rowHeight))
+        }
+        cachedRowHeights = (key, heights)
+        return heights
+    }
+
     /// The size the rows ask for: the widest row within ``minWidth`` and ``maxWidth``, every row's
     /// height and the inset above and below.
     func fittingMenuSize() -> CGSize {
         let hInset = horizontalInset
         let vPad = verticalPadding
         let sepHeight = activeSeparatorHeight
+        let minRowHeight = rowHeight
+        let scale = window?.backingScaleFactor ?? 2
         var width = effectiveMinWidth
         var height = vPad * 2
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(views.count)
         for view in views {
-            let size = view.fittingSize
-            if !(view is GlassMenuSeparatorView) { width = max(width, size.width + hInset * 2) }
-            height += view is GlassMenuSeparatorView ? sepHeight : max(size.height, rowHeight)
+            if view is GlassMenuSeparatorView {
+                heights.append(sepHeight)
+                height += sepHeight
+            } else {
+                let size = view.fittingSize
+                width = max(width, size.width + hInset * 2)
+                let h = max(size.height, minRowHeight)
+                heights.append(h)
+                height += h
+            }
         }
+        let key = RowHeightsKey(loadGeneration: loadGeneration, rowHeight: minRowHeight, separatorHeight: sepHeight, scale: scale)
+        cachedRowHeights = (key, heights)
         return CGSize(width: min(width, effectiveMaxWidth).rounded(.up), height: height.rounded(.up))
     }
 
     override func layout() {
         super.layout()
         let hInset = horizontalInset
+        let vPad = verticalPadding
         let sepHeight = activeSeparatorHeight
-        var y = verticalPadding
-        for view in views {
+        let minRowHeight = rowHeight
+        let isBrowserMore = chromeStyle == .browserMore
+        let scale = window?.backingScaleFactor ?? 2
+        let key = LayoutKey(width: bounds.width, height: bounds.height, hInset: hInset, vPad: vPad,
+                            sepHeight: sepHeight, rowHeight: minRowHeight, isBrowserMore: isBrowserMore,
+                            loadGeneration: loadGeneration, scale: scale)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        let heights = resolvedRowHeights(rowHeight: minRowHeight, sepHeight: sepHeight, scale: scale)
+        var y = vPad
+        for (index, view) in views.enumerated() {
             let isSeparator = view is GlassMenuSeparatorView
-            let height = isSeparator ? sepHeight : max(view.fittingSize.height, rowHeight)
-            let fullBleed = isSeparator && chromeStyle == .browserMore
-            view.frame = CGRect(x: fullBleed ? 0 : hInset, y: y,
-                                width: fullBleed ? bounds.width : bounds.width - hInset * 2, height: height)
+            let height = heights[index]
+            let fullBleed = isSeparator && isBrowserMore
+            let nextFrame = CGRect(x: fullBleed ? 0 : hInset, y: y,
+                                   width: fullBleed ? bounds.width : bounds.width - hInset * 2, height: height)
+            if view.frame != nextFrame { view.frame = nextFrame }
             y += height
         }
     }
@@ -249,15 +308,18 @@ final class GlassMenuListView: NSView {
     /// Highlights row `index` (nil: none). VoiceOver follows it as it follows an `NSMenu`'s highlight:
     /// the row is the menu's selected item and a new one is announced.
     func highlight(_ index: Int?) {
-        let moved = index != highlighted
-        guard moved else { return }
+        let previous = highlighted
+        guard index != previous else { return }
         highlighted = index
-        for (offset, view) in views.enumerated() {
-            guard let row = view as? PopupRowView else { continue }
-            row.isHighlighted = offset == index
-            row.setAccessibilitySelected(offset == index)
+        if let previous, views.indices.contains(previous), let row = views[previous] as? PopupRowView {
+            row.isHighlighted = false
+            row.setAccessibilitySelected(false)
         }
-        if let index, let row = views[index] as? PopupRowView { postAccessibility(row, Self.menuItemSelected, nil) }
+        if let index, views.indices.contains(index), let row = views[index] as? PopupRowView {
+            row.isHighlighted = true
+            row.setAccessibilitySelected(true)
+            postAccessibility(row, Self.menuItemSelected, nil)
+        }
     }
 
     func highlightFirst() { highlight(step(from: nil, by: 1)) }
@@ -267,7 +329,9 @@ final class GlassMenuListView: NSView {
 
     /// Reads every stepper row's value and buttons again (its owner's state changed).
     func refreshControls() {
-        views.compactMap { $0 as? GlassMenuStepperRowView }.forEach { $0.refresh() }
+        var refreshed = false
+        for case let stepper as GlassMenuStepperRowView in views { stepper.refresh(); refreshed = true }
+        if refreshed { cachedRowHeights = nil; cachedLayoutKey = nil }
     }
 
     /// The stepper row at `index`, if that row is one.

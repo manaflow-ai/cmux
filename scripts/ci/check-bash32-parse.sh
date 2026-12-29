@@ -9,7 +9,7 @@
 # must not call mapfile or readarray.
 #
 # --every (the bash 3.2 guard: signing-keychain-macos.yml's bash32-syntax job and the step table's bash32-scripts
-# step): every tracked *.sh file, whoever runs it and however (by path, through $SCRIPT_DIR, by `source`). Each must
+# step): every tracked *.sh file as staged in Git, before ci-stable or a setup step can replace it. Each must
 # parse, and must use nothing bash 3.2 lacks (the awk program below: mapfile, readarray, declare -A, ${x,,}, |&, &>>,
 # wait -n, ...): those parse under 3.2 and fail only when the line runs. A tracked script missing from disk (a sparse
 # checkout) fails the check, since passing without it says nothing. Not read: a script whose #! names zsh, ksh or
@@ -73,7 +73,7 @@ trap 'rm -rf "$work"' EXIT
 # Tracked files only when this is a checkout: a stale untracked file in a reused self-hosted workspace is not this
 # commit's script.
 in_git=0
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then in_git=1; fi
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then in_git=1; fi
 
 if [ "$every" = 0 ]; then
   {
@@ -82,7 +82,11 @@ if [ "$every" = 0 ]; then
       else find scripts/ci -type f -name '*.sh' -print; fi
       # Scripts that scripts/ci calls by path (for example scripts/verify-app-bundle-channel-metadata.sh from
       # notarize-nightly-dmg.sh).
-      grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci || true
+      if command -v rg >/dev/null 2>&1; then
+        rg --no-config --no-ignore --hidden --no-filename -o -e 'scripts/[A-Za-z0-9_./-]+\.sh' -- scripts/ci || true
+      else
+        grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci || true
+      fi
     fi
     # scripts/measure runs on fleet Macs under /bin/bash 3.2 too (cmux-ci steps).
     if [ -d scripts/measure ]; then
@@ -92,34 +96,66 @@ if [ "$every" = 0 ]; then
     for file in "$@"; do grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$file" || true; done
   } | LC_ALL=C sort -u >"$work/scripts"
 else
-  # Every tracked shell script, symlinks aside (the file they point at is read in its own right).
-  if [ "$in_git" = 1 ]; then git ls-files -s -- '*.sh' | awk -F'\t' '$1 !~ /^120000 / { print $2 }'
-  else find . -name .git -prune -o -type f -name '*.sh' -print | sed 's|^\./||'; fi | LC_ALL=C sort -u >"$work/scripts"
+  if [ "$in_git" != 1 ]; then
+    echo "::error::--every requires a Git worktree to check tracked shell scripts under $ROOT_DIR" >&2
+    exit 1
+  fi
+  # Regular files only. A symlink's target is checked under its own name.
+  git -c core.quotePath=false ls-files -s -- '*.sh' | awk -F'\t' '$1 ~ /^100/ { print $2 }' | LC_ALL=C sort -u >"$work/scripts"
 fi
 
 # On disk (a workflow can name a script only another branch has, and a sparse checkout leaves some out; the step
 # that runs it fails on its own) and not marked as never run under macOS /bin/bash.
-: >"$work/present"
-: >"$work/missing"
-while IFS= read -r script; do
-  if [ -z "$script" ]; then continue; fi
-  if [ -f "$script" ]; then printf '%s\n' "$script" >>"$work/present"; else printf '%s\n' "$script" >>"$work/missing"; fi
-done <"$work/scripts"
+python3 -I -c '
+import os, sys
+src, dst_present, dst_missing = sys.argv[1], sys.argv[2], sys.argv[3]
+present, missing = [], []
+with open(src, encoding="utf-8") as fh:
+    for raw in fh:
+        s = raw.rstrip("\n")
+        if not s:
+            continue
+        if os.path.isfile(s):
+            present.append(s + "\n")
+        else:
+            missing.append(s + "\n")
+with open(dst_present, "w", encoding="utf-8") as fh:
+    fh.writelines(present)
+with open(dst_missing, "w", encoding="utf-8") as fh:
+    fh.writelines(missing)
+' "$work/scripts" "$work/present" "$work/missing"
+
+# Keep the sparse-checkout check above against the real worktree. The ci-stable artifact can overwrite a tracked
+# script after checkout (cmux#80859), so read skip markers, syntax and bash 4 features from one private index copy.
+if [ "$every" = 1 ] && [ -s "$work/present" ]; then
+  work="$(cd "$work" && pwd)"
+  prefix="$(git rev-parse --show-prefix)"
+  git checkout-index --prefix="$work/index/" --stdin <"$work/present"
+  cd "$work/index/$prefix"
+fi
+
 : >"$work/skips"
 if [ -s "$work/present" ]; then
   tr '\n' '\0' <"$work/present" | xargs -0 grep -m1 -HE '^# bash32-parse: skip \(.+\)' -- >"$work/skips" || true
   # Not bash: a #! that names zsh, ksh or fish. Not run under macOS bash: the Linux VM images.
-  while IFS= read -r script; do
-    case "$script" in
-      web/services/vms/images/*)
-        echo "$script:(the Linux VM images; a line added here rebakes the devbox image)" >>"$work/skips"; continue ;;
-    esac
-    first=""
-    IFS= read -r first 2>/dev/null <"$script" || true
-    case "$first" in
-      '#!'*zsh*|'#!'*ksh*|'#!'*fish*) echo "$script:(not bash: ${first%%[[:space:]]})" >>"$work/skips" ;;
-    esac
-  done <"$work/present"
+  python3 -I -c '
+import sys
+for raw in open(sys.argv[1], encoding="utf-8"):
+    s = raw.rstrip("\n")
+    if not s:
+        continue
+    if s.startswith("web/services/vms/images/"):
+        print(f"{s}:(the Linux VM images; a line added here rebakes the devbox image)")
+        continue
+    try:
+        with open(s, "r", encoding="utf-8", errors="replace") as f:
+            first = f.readline().rstrip("\r\n")
+    except OSError:
+        continue
+    if first.startswith("#!") and any(sh in first for sh in ("zsh", "ksh", "fish")):
+        tok = first.split()[0] if first.split() else first
+        print(f"{s}:(not bash: {tok})")
+' "$work/present" >>"$work/skips"
 fi
 while IFS= read -r skip; do
   echo "Skipped ${skip%%:*}: ${skip#*:}"
@@ -142,7 +178,7 @@ while IFS= read -r script; do
     case "$script" in
       *mac*|*Mac*)
         if grep -nE '^[[:space:]]*(mapfile|readarray)[[:space:]]' "$script" >&2; then
-          echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have" >&2
+          echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have ($script)" >&2
           failed=1
         fi
         ;;
@@ -154,10 +190,10 @@ done <"$work/check"
 # serially took 66-77 s on macOS builders. `bash -n` never parses a $( ... ) body: bash 3.2 parses it again only when
 # it runs, and that parse ends a bare case pattern (`arm64|aarch64)`) or misreads a heredoc with an apostrophe
 # (cmux#78446). bash32_comsub_check.py has the bash under test parse both `-n` and every body, with nothing run.
+parse_pid=""
 if [ "$parse" = 1 ] && [ -s "$work/check" ]; then
-  if ! python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check"; then
-    failed=1
-  fi
+  python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check" &
+  parse_pid=$!
 fi
 
 if [ "$every" = 1 ]; then
@@ -315,17 +351,48 @@ END { if (nbody) flush() }
 AWK
   : >"$work/bash4"
   if [ -s "$work/check" ]; then
-    tr '\n' '\0' <"$work/check" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4"
+    n_files="$(wc -l <"$work/check" | tr -d ' ')"
+    n_jobs="$(python3 -I "$SELF_DIR/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+    if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]] && [ "$CMUX_CI_CPU_BUDGET" -lt "$n_jobs" ]; then
+      n_jobs="$CMUX_CI_CPU_BUDGET"
+    fi
+    [ "$n_jobs" -gt 8 ] && n_jobs=8
+    if [ "$n_files" -ge 100 ] && [ "$n_jobs" -gt 1 ]; then
+      chunk_lines=$(( (n_files + n_jobs - 1) / n_jobs ))
+      mkdir -p "$work/chunks" "$work/bash4_parts"
+      split -l "$chunk_lines" "$work/check" "$work/chunks/part."
+      awk_pids=""
+      idx=0
+      for part in "$work/chunks"/part.*; do
+        [ -f "$part" ] || continue
+        idx=$((idx + 1))
+        (tr '\n' '\0' <"$part" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4_parts/$idx") &
+        awk_pids="$awk_pids $!"
+      done
+      for pid in $awk_pids; do
+        wait "$pid" || failed=1
+      done
+      cat "$work/bash4_parts"/* >"$work/bash4"
+    else
+      tr '\n' '\0' <"$work/check" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4"
+    fi
   fi
   if [ -s "$work/bash4" ]; then
     while IFS= read -r found; do
       file="${found%%:*}"
       rest="${found#*:}"
-      echo "::error file=$file,line=${rest%%:*}::${rest#*: }" >&2
+      # Actions strips annotation metadata from the text log.
+      echo "::error file=$file,line=${rest%%:*}::${rest#*: } ($file:${rest%%:*})" >&2
     done <"$work/bash4"
     echo "Each line above fails when a Mac job runs it: macOS /bin/bash is 3.2. Rewrite it for bash 3.2 (a while-read" >&2
     echo "loop for mapfile, tr for a case change, 2>&1 | for |&). A script no Mac runs: a line '# bash32-parse: skip" >&2
     echo "(WHY)'; a line only Linux reaches: end it with '# bash32-parse: ok (WHY)'." >&2
+    failed=1
+  fi
+fi
+
+if [ -n "$parse_pid" ]; then
+  if ! wait "$parse_pid"; then
     failed=1
   fi
 fi
@@ -340,3 +407,4 @@ if [ "$checked" -eq 0 ]; then
   exit 1
 fi
 exit "$failed"
+

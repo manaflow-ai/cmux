@@ -23,9 +23,13 @@ export interface DebugSettingsStoreOptions {
   writeClipboard?: (text: string) => Promise<void>;
 }
 
+const EMPTY_OPTIONS: DebugSettingsStoreOptions = {};
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 export class DebugSettingsStore {
   private snapshot: DebugSettingsSnapshot;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unsubscribe?: () => void;
   private unpage?: () => void;
   private starting = false;
@@ -35,7 +39,7 @@ export class DebugSettingsStore {
 
   constructor(
     private readonly client: PageClient | null,
-    private readonly options: DebugSettingsStoreOptions = {},
+    private readonly options: DebugSettingsStoreOptions = EMPTY_OPTIONS,
   ) {
     this.snapshot = { query: "", connection: client ? "connecting" : "disconnected" };
   }
@@ -44,9 +48,10 @@ export class DebugSettingsStore {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     if (this.listeners.size === 1) void this.start();
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
       if (this.listeners.size === 0) this.stop();
     };
   };
@@ -97,7 +102,7 @@ export class DebugSettingsStore {
   }
 
   async reload(): Promise<void> {
-    await this.intent(DebugTunablesOps.state, {});
+    await this.intent(DebugTunablesOps.state, EMPTY_PARAMS);
   }
 
   setQuery(query: string): Promise<void> {
@@ -135,7 +140,7 @@ export class DebugSettingsStore {
   async revealHang(path?: string): Promise<void> {
     if (!this.client) return;
     try {
-      await this.client.call(DebugTunablesOps.hangsReveal, path ? { path } : {});
+      await this.client.call(DebugTunablesOps.hangsReveal, path ? { path } : EMPTY_PARAMS);
     } catch (error) {
       this.set(failure(error));
     }
@@ -186,7 +191,10 @@ export class DebugSettingsStore {
 
   private set(patch: Partial<DebugSettingsSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const listeners = this.listenersSnapshot;
+    for (let i = 0; i < listeners.length; i += 1) listeners[i]!();
   }
 }
 

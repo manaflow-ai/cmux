@@ -195,9 +195,12 @@ export function noteSwap(
         copyDetail: scaleVars(copy.querySelector(".acpmux-trust-ask-detail")),
         liveDock: scaleVars(dock),
       },
-      ...(held ? { held_ms: Math.round(held.ms), matched: held.matched } : {}),
       after: [],
     };
+    if (held) {
+      diff.held_ms = Math.round(held.ms);
+      diff.matched = held.matched;
+    }
     last = diff;
     if (!dock) return;
     const start = view.performance.now();

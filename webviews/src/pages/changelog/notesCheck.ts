@@ -80,40 +80,61 @@ function noteRows(notes: ReleaseNotes, language: string): Row[][] {
   const headline = notes.whatsNew?.entries.some((e) => !e.id.startsWith("summary-"))
     ? localized(notes.whatsNew?.headline, language)
     : "";
-  return [
-    [
-      ...entries.map((e) => ({ title: localized(e.title, language), machine: e.id.startsWith("summary-") })),
-      ...(headline ? [{ title: headline }] : []),
-    ],
-    (notes.summary ?? []).map((line) => ({ title: line.title, machine: true })),
-    notes.highlights.map((h) => ({ title: h.title })),
-  ];
+  const whatsNewRows: Row[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]!;
+    whatsNewRows.push({ title: localized(e.title, language), machine: e.id.startsWith("summary-") });
+  }
+  if (headline) whatsNewRows.push({ title: headline });
+  const summaryRows: Row[] = [];
+  if (notes.summary) {
+    for (let i = 0; i < notes.summary.length; i += 1) {
+      summaryRows.push({ title: notes.summary[i]!.title, machine: true });
+    }
+  }
+  const highlightRows: Row[] = [];
+  for (let i = 0; i < notes.highlights.length; i += 1) {
+    highlightRows.push({ title: notes.highlights[i]!.title });
+  }
+  return [whatsNewRows, summaryRows, highlightRows];
 }
 
 /** The page's rows: the hero and New / Improved / Fixed / Security; All Changes only for bead ids. */
 function pageDefects(where: NotesDefect["where"], view: ReleaseView, heading = ""): NotesDefect[] {
-  const rows = [
-    heading ? { title: heading, summary: "" } : undefined,
-    view.hero,
-    ...view.groups.flatMap((g) => g.items),
-  ].filter((i) => i !== undefined);
-  const changes = view.changes.filter((c) => BEAD.test(c.title));
-  return [...rowDefects(where, rows, true), ...changes.map((c) => ({ kind: "bead" as const, where, text: c.title }))];
+  const rows: Row[] = [];
+  if (heading) rows.push({ title: heading, summary: "" });
+  if (view.hero !== undefined) rows.push(view.hero);
+  for (let i = 0; i < view.groups.length; i += 1) {
+    const items = view.groups[i]!.items;
+    for (let j = 0; j < items.length; j += 1) rows.push(items[j]!);
+  }
+  const defects = rowDefects(where, rows, true);
+  for (let i = 0; i < view.changes.length; i += 1) {
+    const c = view.changes[i]!;
+    if (BEAD.test(c.title)) defects.push({ kind: "bead", where, text: c.title });
+  }
+  return defects;
 }
 
 /** The update span has no curated heading. The journal's ledger gives each day
     its own heading and view, even across a ten-nightly range. */
 function pageRangeDefects(where: NotesDefect["where"], notes: ReleaseNotes[], language: string): NotesDefect[] {
   const days = new Map<string, ReleaseNotes[]>();
-  for (const note of notes) {
-    const day = days.get(note.date) ?? [];
+  for (let i = 0; i < notes.length; i += 1) {
+    const note = notes[i]!;
+    let day = days.get(note.date);
+    if (!day) {
+      day = [];
+      days.set(note.date, day);
+    }
     day.push(note);
-    days.set(note.date, day);
   }
-  return [
-    ...pageDefects(where, mergedView(notes, language)),
-    ...[...days.values()].flatMap((day) => pageDefects(where, mergedView(day, language), releaseTitle(day, language))),
-  ];
+  const out = pageDefects(where, mergedView(notes, language));
+  for (const day of days.values()) {
+    const dayDefects = pageDefects(where, mergedView(day, language), releaseTitle(day, language));
+    for (let i = 0; i < dayDefects.length; i += 1) out.push(dayDefects[i]!);
+  }
+  return out;
 }
 
 /** UpdateHighlights.pick: the What's New entries (New, Improved, Fixed, Security), else the

@@ -71,13 +71,13 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             })
             .or_else(|| app.draft().map(|d| project_label(&d.cwd)))
             .unwrap_or_default();
-        let mut x = area.x + 2;
-        let right = area.x + area.width;
+        let mut x = area.x.saturating_add(2);
+        let right = area.right();
         let put = |buf: &mut Buffer, x: &mut u16, text: &str, style: Style| {
-            let w = (text.width() as u16).min(right.saturating_sub(*x));
+            let w = sat_u16(text.width()).min(right.saturating_sub(*x));
             if w > 0 {
                 buf.set_stringn(*x, title_y, text, w as usize, style);
-                *x += w;
+                *x = x.saturating_add(w);
             }
         };
         if !project.is_empty() {
@@ -110,9 +110,15 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             };
             put(buf, &mut x, &format!("   {word}"), status_fg(&c, &status));
         }
-        let uw = usage.width() as u16;
-        if !usage.is_empty() && x + uw + 2 < right {
-            buf.set_stringn(right - uw - 2, title_y, &usage, uw as usize, c.dim());
+        let uw = sat_u16(usage.width());
+        if !usage.is_empty() && x.saturating_add(uw).saturating_add(2) < right {
+            buf.set_stringn(
+                right.saturating_sub(uw).saturating_sub(2),
+                title_y,
+                &usage,
+                uw as usize,
+                c.dim(),
+            );
         }
         let _ = (&mode, &model);
     }
@@ -131,21 +137,21 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             .filter(|e| !e.is_empty() && *e != "default")
             .map(|e| format!("  ·  {}", effort_label(e)))
             .unwrap_or_default();
-        let top = inner.y + inner.height / 3;
+        let top = inner.y.saturating_add(inner.height / 3);
         let center = |buf: &mut Buffer, y: u16, text: &str, style: Style| {
-            if y < inner.y + inner.height {
-                let w = text.width().min(inner.width as usize);
-                let x = inner.x + (inner.width as usize - w) as u16 / 2;
+            if y < inner.bottom() {
+                let w = text.width().min(usize::from(inner.width));
+                let x = inner.x.saturating_add(inner.width.saturating_sub(sat_u16(w)) / 2);
                 buf.set_stringn(x, y, text, w, style);
             }
         };
         center(buf, top, &headline, Style::default().add_modifier(Modifier::BOLD));
-        if top < inner.y + inner.height {
-            let width = headline.width().min(inner.width as usize) as u16;
-            let hx = inner.x + inner.width.saturating_sub(width) / 2;
+        if top < inner.bottom() {
+            let width = sat_u16(headline.width().min(usize::from(inner.width)));
+            let hx = inner.x.saturating_add(inner.width.saturating_sub(width) / 2);
             buttons.push((Rect { x: hx, y: top, width, height: 1 }, ButtonAction::DraftDirectory));
         }
-        let settings_y = top + 2;
+        let settings_y = top.saturating_add(2);
         let parts = [
             (
                 format!(
@@ -183,19 +189,21 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             }
             labels.push((label.clone(), Some(action.clone())));
         }
-        let settings_w =
-            labels.iter().map(|(s, _)| s.width()).sum::<usize>().min(inner.width as usize) as u16;
-        let mut sx = inner.x + (inner.width.saturating_sub(settings_w)) / 2;
+        let settings_w = sat_u16(
+            labels
+                .iter()
+                .fold(0usize, |acc, (s, _)| acc.saturating_add(s.width()))
+                .min(usize::from(inner.width)),
+        );
+        let mut sx = inner.x.saturating_add(inner.width.saturating_sub(settings_w) / 2);
         for (label, action) in labels {
-            let w = label.width().min((inner.x + inner.width).saturating_sub(sx) as usize) as u16;
-            if w == 0 || settings_y >= inner.y + inner.height {
+            let w = sat_u16(label.width().min(usize::from(inner.right().saturating_sub(sx))));
+            if w == 0 || settings_y >= inner.bottom() {
                 break;
             }
             let r = Rect { x: sx, y: settings_y, width: w, height: 1 };
             let hot = action.is_some()
-                && hover
-                    .map(|(x, y)| y == settings_y && x >= r.x && x < r.x + r.width)
-                    .unwrap_or(false);
+                && hover.is_some_and(|(x, y)| y == settings_y && x >= r.x && x < r.right());
             let style = if hot {
                 Style::default().bg(c.status_active_bg).fg(c.status_active_fg)
             } else {
@@ -205,24 +213,30 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             if let Some(a) = action {
                 buttons.push((r, a));
             }
-            sx += w;
+            sx = sx.saturating_add(w);
         }
-        center(buf, top + 4, "Type below and press Enter to start · Esc discards", c.dim());
-        let mut y = top + 6;
+        center(
+            buf,
+            top.saturating_add(4),
+            "Type below and press Enter to start · Esc discards",
+            c.dim(),
+        );
+        let mut y = top.saturating_add(6);
         if d.creating {
             let label = format!("Starting {}…", d.harness);
-            let w = label.width().min(inner.width as usize);
-            let x = inner.x + (inner.width as usize - w) as u16 / 2;
+            let w = label.width().min(usize::from(inner.width));
+            let w_u16 = sat_u16(w);
+            let x = inner.x.saturating_add(inner.width.saturating_sub(w_u16) / 2);
             let spans = crate::shimmer::spans(&label, c.shimmer_base, c.shimmer_bright);
             f_render(
                 buf,
                 Paragraph::new(Line::from(spans)),
-                Rect { x, y, width: w as u16, height: 1 },
+                Rect { x, y, width: w_u16, height: 1 },
             );
-            y += 1;
+            y = y.saturating_add(1);
         }
         for e in &d.errors {
-            if y >= inner.y + inner.height {
+            if y >= inner.bottom() {
                 break;
             }
             buf.set_stringn(
@@ -232,34 +246,39 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
                 inner.width as usize,
                 Style::default().fg(c.error_fg),
             );
-            y += 1;
+            y = y.saturating_add(1);
         }
         app.buttons.extend(buttons);
         return;
     }
     let Some(id) = app.selected_id() else {
-        let top = inner.y + inner.height / 3;
+        let top = inner.y.saturating_add(inner.height / 3);
         let center = |buf: &mut Buffer, y: u16, text: &str, style: Style| {
-            if y < inner.y + inner.height {
-                let w = text.width().min(inner.width as usize);
-                let x = inner.x + (inner.width as usize - w) as u16 / 2;
+            if y < inner.bottom() {
+                let w = text.width().min(usize::from(inner.width));
+                let x = inner.x.saturating_add(inner.width.saturating_sub(sat_u16(w)) / 2);
                 buf.set_stringn(x, y, text, w, style);
             }
         };
         center(buf, top, "What should we build?", Style::default().add_modifier(Modifier::BOLD));
         center(
             buf,
-            top + 2,
+            top.saturating_add(2),
             "Ctrl-t starts a session: pick a harness, name it, choose a directory",
             c.muted(),
         );
         center(
             buf,
-            top + 3,
+            top.saturating_add(3),
             &format!("?  every key        {}  every command", app.palette_prefix),
             c.dim(),
         );
-        center(buf, top + 5, "From a shell:  acpmux new -m claude -n my-task", c.dim());
+        center(
+            buf,
+            top.saturating_add(5),
+            "From a shell:  acpmux new -m claude -n my-task",
+            c.dim(),
+        );
         return;
     };
     let cwd = app
@@ -280,20 +299,20 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
         } else {
             format!("What should we build in {project}?")
         };
-        let top = inner.y + inner.height / 3;
-        let w = headline.width().min(inner.width as usize);
+        let top = inner.y.saturating_add(inner.height / 3);
+        let w = headline.width().min(usize::from(inner.width));
         buf.set_stringn(
-            inner.x + (inner.width as usize - w) as u16 / 2,
+            inner.x.saturating_add(inner.width.saturating_sub(sat_u16(w)) / 2),
             top,
             &headline,
             w,
             Style::default().add_modifier(Modifier::BOLD),
         );
         let sub = "Type below and press Enter";
-        let sw = sub.width().min(inner.width as usize);
+        let sw = sub.width().min(usize::from(inner.width));
         buf.set_stringn(
-            inner.x + (inner.width as usize - sw) as u16 / 2,
-            top + 2,
+            inner.x.saturating_add(inner.width.saturating_sub(sat_u16(sw)) / 2),
+            top.saturating_add(2),
             sub,
             sw,
             c.dim(),
@@ -328,7 +347,8 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             .extend(app.transcript_cache.rows.iter().skip(changed).map(|r| (r.item, r.toggle)));
     }
     let rows = &app.transcript_cache.rows;
-    let track = Rect { x: area.x + area.width - 1, y: inner.y, width: 1, height: inner.height };
+    let track =
+        Rect { x: area.right().saturating_sub(1), y: inner.y, width: 1, height: inner.height };
     let mut link_runs: Vec<crate::links::LinkCell> = Vec::new();
     let anchor = app.transcript_anchor.clone();
     let vp = app.viewport.entry(id.clone()).or_default();
@@ -378,8 +398,8 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
     for (i, row) in rows.iter().enumerate().skip(offset).take(inner.height as usize) {
         #[cfg(test)]
         cmux_view_rows::frame_work::walked(1);
-        let y = inner.y + (i - offset) as u16;
-        let row_width = row.line.width().min(inner.width as usize) as u16;
+        let y = inner.y.saturating_add(sat_u16(i.saturating_sub(offset)));
+        let row_width = sat_u16(row.line.width().min(usize::from(inner.width)));
         if row_width > 0 {
             app.transcript_hitboxes.push((Rect { x: inner.x, y, width: row_width, height: 1 }, i));
         }
@@ -395,7 +415,7 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
         {
             let (lo, hi) = content_bounds(&row.text);
             for x in lo..hi.min(inner.width as usize).min(row_width as usize) {
-                if let Some(cell) = buf.cell_mut((inner.x + x as u16, y)) {
+                if let Some(cell) = buf.cell_mut((inner.x.saturating_add(sat_u16(x)), y)) {
                     cell.set_style(cell.style().bg(c.prompt_button_hover_bg));
                 }
             }
@@ -411,14 +431,14 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             let mut text = String::new();
             let mut col = link.start;
             while col < end {
-                let Some(cell) = buf.cell((inner.x + col as u16, y)) else {
+                let Some(cell) = buf.cell((inner.x.saturating_add(sat_u16(col)), y)) else {
                     break;
                 };
                 text.push_str(cell.symbol());
-                col += cell.symbol().width().max(1);
+                col = col.saturating_add(cell.symbol().width().max(1));
             }
             link_runs.push(crate::links::LinkCell {
-                x: inner.x + link.start as u16,
+                x: inner.x.saturating_add(sat_u16(link.start)),
                 y,
                 text,
                 href,
@@ -435,7 +455,7 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
                     Style::default().bg(c.selection_bg).add_modifier(Modifier::UNDERLINED)
                 };
                 for x in m.start..m.end.min(inner.width as usize) {
-                    if let Some(cell) = buf.cell_mut((inner.x + x as u16, y)) {
+                    if let Some(cell) = buf.cell_mut((inner.x.saturating_add(sat_u16(x)), y)) {
                         cell.set_style(cell.style().patch(style));
                     }
                 }
@@ -445,7 +465,7 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
             && let Some((c0, c1)) = s.cols_on_row(i, &row.text)
         {
             for x in c0..c1.min(inner.width as usize) {
-                if let Some(cell) = buf.cell_mut((inner.x + x as u16, y)) {
+                if let Some(cell) = buf.cell_mut((inner.x.saturating_add(sat_u16(x)), y)) {
                     cell.set_style(cell.style().patch(c.selection()));
                 }
             }
@@ -454,11 +474,11 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
     // The "N new messages" line, over the blank row before the first new block (new_line.rs).
     if let (Some(r), Some(line)) = (new_row, app.new_line.as_ref())
         && r >= offset
-        && r < offset + inner.height as usize
+        && r < offset.saturating_add(usize::from(inner.height))
     {
         let w = (inner.width as usize).saturating_sub(2).min(COLUMN_WIDTH as usize);
         let text = crate::new_line::rule(&line.label(), w);
-        let y = inner.y + (r - offset) as u16;
+        let y = inner.y.saturating_add(sat_u16(r.saturating_sub(offset)));
         buf.set_stringn(inner.x, y, &text, w, Style::default().fg(c.prompt_button_accent_fg));
     }
     app.link_cells.extend(link_runs);
@@ -478,10 +498,10 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
     let below = vp.rows_below();
     if below > 0 {
         let tag = format!(" ↓ {below} more · End ");
-        let w = tag.width() as u16;
+        let w = sat_u16(tag.width());
         buf.set_stringn(
-            inner.x + inner.width.saturating_sub(w),
-            inner.y + inner.height.saturating_sub(1),
+            inner.x.saturating_add(inner.width.saturating_sub(w)),
+            inner.y.saturating_add(inner.height.saturating_sub(1)),
             &tag,
             w as usize,
             c.status_active(),
@@ -493,13 +513,13 @@ pub(super) fn draw_transcript(f: &mut ratatui::Frame, area: Rect, app: &mut App)
 fn draw_find_bar(buf: &mut Buffer, inner: Rect, find: &crate::chat_find::Find, c: &Chrome) {
     let count = find.count_label();
     let tail = if count.is_empty() { "  esc ".to_owned() } else { format!("  {count}  esc ") };
-    let room = (inner.width as usize).saturating_sub(tail.width() + 8);
+    let room = usize::from(inner.width).saturating_sub(tail.width().saturating_add(8));
     let query: String = {
         // Keep the end of a long query, where the typing is.
-        let mut w = 0;
+        let mut w = 0usize;
         let mut kept: Vec<char> = Vec::new();
         for ch in find.query.chars().rev() {
-            w += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            w = w.saturating_add(unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0));
             if w > room {
                 break;
             }
@@ -508,17 +528,17 @@ fn draw_find_bar(buf: &mut Buffer, inner: Rect, find: &crate::chat_find::Find, c
         kept.into_iter().rev().collect()
     };
     let head = format!(" Find  {query}▏");
-    let w = (head.width() + tail.width()).min(inner.width as usize) as u16;
-    let x = inner.x + inner.width.saturating_sub(w);
+    let w = sat_u16(head.width().saturating_add(tail.width()).min(usize::from(inner.width)));
+    let x = inner.x.saturating_add(inner.width.saturating_sub(w));
     let style = c.status_active();
     buf.set_stringn(x, inner.y, &head, w as usize, style);
-    let hw = head.width() as u16;
+    let hw = sat_u16(head.width());
     if hw < w {
         buf.set_stringn(
-            x + hw,
+            x.saturating_add(hw),
             inner.y,
             &tail,
-            (w - hw) as usize,
+            usize::from(w.saturating_sub(hw)),
             style.add_modifier(Modifier::DIM),
         );
     }

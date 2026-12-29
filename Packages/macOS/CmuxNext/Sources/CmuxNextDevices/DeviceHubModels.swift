@@ -68,8 +68,13 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     /// Known screen destinations (Macs and Linux desktops), including hosts whose user has yet to allow sharing.
     /// Lowercase device IDs are stable identity keys; display names never participate.
     public static func macScreenAvailability(in devices: [HubDevice]) -> [String: Bool] {
-        Dictionary(devices.filter(\.hostsScreenThisMacViews).map { ($0.id.lowercased(), $0.online) },
-                   uniquingKeysWith: { first, _ in first })
+        var availability: [String: Bool] = [:]
+        availability.reserveCapacity(devices.count)
+        for device in devices where device.hostsScreenThisMacViews {
+            let key = device.id.utf8.contains(where: { ($0 >= 0x41 && $0 <= 0x5A) || $0 >= 0x80 }) ? device.id.lowercased() : device.id
+            if availability[key] == nil { availability[key] = device.online }
+        }
+        return availability
     }
 
     /// The signing key's display fingerprint, when the key is valid.
@@ -351,7 +356,7 @@ extension KeyedDecodingContainer {
             return Date(timeIntervalSince1970: number > 1e11 ? number / 1000 : number)
         }
         guard let text = lenient(String.self, key) else { return nil }
-        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(text))
+        return DeviceHubISO8601.parse(text)
     }
 }
+

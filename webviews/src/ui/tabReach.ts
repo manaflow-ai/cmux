@@ -9,6 +9,7 @@
 // Read on a Tab key press only: one box and one hit test per stop passed over, never per frame.
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusWithRing } from "./focusWithRing";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /// What the browser tabs to on its own: links, form controls, frames, players with controls, a
 /// details' own summary (its first) and editable boxes. Anything else is a stop by a tabindex of 0 or
@@ -16,11 +17,12 @@ import { focusWithRing } from "./focusWithRing";
 const NATIVE_STOPS =
   'a[href], area[href], button, input, select, textarea, iframe, audio[controls], video[controls], details > summary:first-of-type, [contenteditable]:not([contenteditable="false"])';
 const TAB_STOPS = `${NATIVE_STOPS}, [tabindex]`;
+const INT_RE = /^[+-]?\d+$/;
 
 /// The element's own tabindex, when it sets a valid one.
 function tabindexOf(element: HTMLElement): number | undefined {
   const value = element.getAttribute("tabindex")?.trim();
-  return value && /^[+-]?\d+$/.test(value) ? Number.parseInt(value, 10) : undefined;
+  return value && INT_RE.test(value) ? Number.parseInt(value, 10) : undefined;
 }
 
 function isTabStop(element: HTMLElement): boolean {
@@ -43,7 +45,13 @@ function ownsTab(element: Element | null): boolean {
 
 /// The tab stops under `root`, in document order.
 export function tabStops(root: ParentNode): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(isTabStop);
+  const nodes = root.querySelectorAll<HTMLElement>(TAB_STOPS);
+  const out: HTMLElement[] = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (isTabStop(node)) out.push(node);
+  }
+  return out;
 }
 
 /// Seen on screen: it has a box, its centre is inside the viewport, and what is drawn there is it
@@ -63,18 +71,27 @@ export function onScreen(element: HTMLElement): boolean {
 /// The nearest tab stop outside `layer` in the direction of travel that is on screen, if any.
 export function nearestStopOnScreen(layer: HTMLElement, backward: boolean): HTMLElement | undefined {
   const side = backward ? layer.DOCUMENT_POSITION_PRECEDING : layer.DOCUMENT_POSITION_FOLLOWING;
-  const stops = tabStops(layer.ownerDocument).filter(
-    (stop) => !layer.contains(stop) && (layer.compareDocumentPosition(stop) & side) !== 0,
-  );
-  if (backward) stops.reverse();
-  return stops.find(onScreen);
+  const stops = tabStops(layer.ownerDocument);
+  if (backward) {
+    for (let i = stops.length - 1; i >= 0; i -= 1) {
+      const stop = stops[i]!;
+      if (!layer.contains(stop) && (layer.compareDocumentPosition(stop) & side) !== 0 && onScreen(stop)) return stop;
+    }
+    return undefined;
+  }
+  for (let i = 0; i < stops.length; i += 1) {
+    const stop = stops[i]!;
+    if (!layer.contains(stop) && (layer.compareDocumentPosition(stop) & side) !== 0 && onScreen(stop)) return stop;
+  }
+  return undefined;
 }
 
 /// The layer's own tab stops: its descendants', and the layer itself when it is one (a lone button
 /// over the page, as Jump to latest is).
 function layerStops(layer: HTMLElement): HTMLElement[] {
-  const own = layer.matches(TAB_STOPS) && isTabStop(layer) ? [layer] : [];
-  return [...own, ...tabStops(layer)];
+  const descendants = tabStops(layer);
+  if (layer.matches(TAB_STOPS) && isTabStop(layer)) return [layer, ...descendants];
+  return descendants;
 }
 
 /// A ref for a control drawn over the transcript on its own (Jump to latest, the Needs you pill):
@@ -83,9 +100,28 @@ function layerStops(layer: HTMLElement): HTMLElement[] {
 /// row rendered past the viewport's edge, which scrolled the reader away (#38090).
 export function leaveOnScreenRef(element: HTMLElement | null): (() => void) | undefined {
   if (!element) return undefined;
+  const doc = element.ownerDocument;
   const key = (event: KeyboardEvent) => leaveLayerOnScreen(element, event);
-  element.addEventListener("keydown", key);
-  return () => element.removeEventListener("keydown", key);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    element.addEventListener("keydown", key);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    element.removeEventListener("keydown", key);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 /// A Tab key press inside `layer`: when it would leave the layer, focus goes to the nearest tab
@@ -181,6 +217,24 @@ export function keepTabOnScreen(region: HTMLElement): () => void {
       return;
     }
   };
-  doc.addEventListener("keydown", key);
-  return () => doc.removeEventListener("keydown", key);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener("keydown", key);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    doc.removeEventListener("keydown", key);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }

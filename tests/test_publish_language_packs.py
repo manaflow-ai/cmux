@@ -237,6 +237,63 @@ class PublishLanguagePacksTest(unittest.TestCase):
                     publisher.upload(item, "bucket", "endpoint")
                 run.assert_called_once()
 
+    def test_publish_schedules_largest_packs_first_stably(self):
+        small1 = pack(Path("a.tar.zst"), b"x")
+        small2 = pack(Path("b.tar.zst"), b"y")
+        big = pack(Path("tool.tar.zst"), b"0" * 4096)
+        submitted = []
+
+        def fake_complete(pool, work, items):
+            submitted.append(list(items))
+
+        with patch.object(publisher, "complete_phase", side_effect=fake_complete):
+            publisher.publish([small1, small2, big], "bucket", "https://r2.invalid")
+        self.assertEqual(submitted, [[big, small1, small2], [big, small1, small2]])
+
+    def test_in_process_upload_reuses_keepalive_and_enforces_write_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a1 = Path(directory) / "en.tar.zst"
+            a1.write_bytes(b"payload-one")
+            p1 = pack(a1, b"payload-one")
+            a2 = Path(directory) / "fr.tar.zst"
+            a2.write_bytes(b"payload-two")
+            p2 = pack(a2, b"payload-two")
+
+            store = {f"/bucket/{p2.object_key}": b"payload-two"}
+            calls = []
+
+            def fake_send(request, *, body, timeout, chunk_size=1 << 20):
+                parsed = publisher.urllib.parse.urlsplit(request.full_url)
+                method = request.get_method()
+                calls.append((method, parsed.path, request.get_header("If-none-match")))
+                if method == "HEAD":
+                    return (200, "OK", b"") if parsed.path in store else (404, "Not Found", b"")
+                if method == "GET":
+                    return (200, "OK", store[parsed.path]) if parsed.path in store else (404, "Not Found", b"")
+                if method == "PUT":
+                    if request.get_header("If-none-match") == "*" and parsed.path in store:
+                        return (412, "Precondition Failed", b"")
+                    store[parsed.path] = body or b""
+                    return (200, "OK", b"")
+                raise AssertionError(method)
+
+            env = {
+                "AWS_ACCESS_KEY_ID": "test-key",
+                "AWS_SECRET_ACCESS_KEY": "test-secret",
+                "AWS_DEFAULT_REGION": "auto",
+            }
+            with patch.dict(publisher.os.environ, env),                     patch.object(publisher, "_send_keepalive_request", side_effect=fake_send):
+                publisher._upload_in_process(p1, "bucket", "https://r2.example.com")
+                publisher._upload_in_process(p2, "bucket", "https://r2.example.com")
+                self.assertEqual(store[f"/bucket/{p1.object_key}"], b"payload-one")
+                self.assertIn(("PUT", f"/bucket/{p1.object_key}", "*"), calls)
+                self.assertNotIn(("PUT", f"/bucket/{p2.object_key}", "*"), calls)
+
+                # Different bytes under same immutable key must fail without overwriting.
+                store[f"/bucket/{p2.object_key}"] = b"corrupted!!"
+                with self.assertRaisesRegex(RuntimeError, "immutable R2 object already exists"):
+                    publisher._upload_in_process(p2, "bucket", "https://r2.example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

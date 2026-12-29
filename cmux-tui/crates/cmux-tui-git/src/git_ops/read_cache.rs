@@ -382,7 +382,7 @@ pub fn listed(
             .get(start..)
             .unwrap_or_default()
             .partition_point(|path| path.starts_with(&prefix));
-        (start, start + count, prefix.len())
+        (start, start.saturating_add(count), prefix.len())
     };
     Ok(Paths { source: Source::Cached(Arc::clone(&cached)), start, end, strip })
 }
@@ -469,7 +469,7 @@ fn changed_since(folder: &Path, started: SystemTime) -> bool {
     let whole_seconds =
         modified.duration_since(SystemTime::UNIX_EPOCH).is_ok_and(|at| at.subsec_nanos() == 0);
     let slack = if whole_seconds { COARSE_SLACK } else { CLOCK_SLACK };
-    modified + slack >= started
+    modified.checked_add(slack).is_none_or(|at| at >= started)
 }
 
 /// The stamp of what a listing is read from; `None` when there is none.
@@ -565,7 +565,7 @@ fn walk_into(hasher: &mut DefaultHasher, folder: &Path, left: &mut usize) -> boo
         if *left == 0 {
             return false;
         }
-        *left -= 1;
+        *left = left.saturating_sub(1);
         if is_folder {
             if !walk_into(hasher, &child, left) {
                 return false;

@@ -20,6 +20,9 @@ public final class HomeChiefChatLookRows: NSObject {
     private let openColors: @MainActor () -> Void
     /// The settings watch, in a lock so the nonisolated deinit can cancel it without a main-actor hop.
     private let watch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    private var indexByValue: [String: Int] = [:]
+    private var appliedShown: Shown?
+    private(set) var applyCount = 0
 
     /// What the style row shows: the style id and whether the key is managed.
     public nonisolated struct Shown: Equatable, Sendable {
@@ -40,9 +43,10 @@ public final class HomeChiefChatLookRows: NSObject {
         style.target = self
         style.action = #selector(picked)
         style.setAccessibilityIdentifier("cmux.home.chief.bubbleStyle")
-        for choice in Self.choices {
+        for (index, choice) in Self.choices.enumerated() {
             style.addItem(withTitle: choice.title)
             style.lastItem?.representedObject = choice.value
+            if indexByValue[choice.value] == nil { indexByValue[choice.value] = index }
         }
         colors.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: HomeChatColorsStrings.title)
         colors.imagePosition = .imageOnly
@@ -90,10 +94,15 @@ public final class HomeChiefChatLookRows: NSObject {
     }
 
     public func show(_ shown: Shown) {
-        if let index = style.itemArray.firstIndex(where: { $0.representedObject as? String == shown.style }) {
-            style.selectItem(at: index)
-        }
-        style.isEnabled = !shown.managed
+        let index = indexByValue[shown.style]
+            ?? style.itemArray.firstIndex(where: { $0.representedObject as? String == shown.style })
+        let enabled = !shown.managed
+        let selectionAligned = index.map { style.indexOfSelectedItem == $0 } ?? true
+        if appliedShown == shown, selectionAligned, style.isEnabled == enabled { return }
+        if let index, style.indexOfSelectedItem != index { style.selectItem(at: index) }
+        if style.isEnabled != enabled { style.isEnabled = enabled }
+        appliedShown = shown
+        applyCount += 1
     }
 
     @objc public func picked() {

@@ -13,9 +13,9 @@
 //! - [`WallAsks`]: "once": a session is asked about a site at most once,
 //!   until it ends.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::{AgentScope, DEFAULT_LEASE_MS, GrantError, Tier, grant_site, site_of};
+use crate::{AgentScope, DEFAULT_LEASE_MS, GrantError, Tier, grant_site};
 
 /// How long "Remember for this workspace" lasts: 30 days, after which the
 /// next wall asks again. The person revokes it sooner from the profile
@@ -54,43 +54,132 @@ pub enum WallSignal<'a> {
     Page { url: &'a str, password_field: bool },
 }
 
+#[inline]
+fn host_names_sign_in(host: &str) -> bool {
+    let Some((first_label, _)) = host.split_once('.') else {
+        return false;
+    };
+    SIGN_IN_HOST_LABELS.iter().any(|label| first_label.eq_ignore_ascii_case(label))
+}
+
+#[inline]
+fn segment_names_sign_in(index: usize, segment: &str) -> bool {
+    if index == 0 {
+        SIGN_IN_SEGMENTS.iter().any(|s| segment.eq_ignore_ascii_case(s))
+    } else {
+        SIGN_IN_SEGMENTS.contains(&segment)
+    }
+}
+
+/// Fast zero-alloc split for clean ASCII `http://` / `https://` URLs without
+/// userinfo, backslashes, brackets, percent-escapes, dot segments, or control
+/// characters. Returns `None` to defer any unusual input to `url::Url::parse`.
+fn fast_http_host_and_path(url: &str) -> Option<(&str, &str)> {
+    let bytes = url.as_bytes();
+    let rest = if bytes.len() >= 8
+        && bytes.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
+    {
+        url.get(8..)?
+    } else if bytes.len() >= 7 && bytes.get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+    {
+        url.get(7..)?
+    } else {
+        return None;
+    };
+
+    let rest_bytes = rest.as_bytes();
+    let mut auth_end = rest_bytes.len();
+    let mut path_end = rest_bytes.len();
+    for (i, &b) in rest_bytes.iter().enumerate() {
+        if b <= 0x20 || b >= 0x7f || matches!(b, b'\\' | b'%') {
+            return None;
+        }
+        if auth_end == rest_bytes.len() {
+            if matches!(b, b'@' | b'[' | b']') {
+                return None;
+            }
+            if matches!(b, b'/' | b'?' | b'#') {
+                auth_end = i;
+                if b != b'/' {
+                    path_end = i;
+                    break;
+                }
+            }
+        } else if matches!(b, b'?' | b'#') {
+            path_end = i;
+            break;
+        }
+    }
+
+    let authority = rest.get(..auth_end)?;
+    if authority.is_empty() {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) => {
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            if port.parse::<u16>().is_err() {
+                return None;
+            }
+            h
+        }
+        None => authority,
+    };
+    if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+
+    let path = if auth_end < path_end { rest.get(auth_end + 1..path_end)? } else { "" };
+    // Defer dot segments (`/.` or `/..`) to `url::Url::parse` for RFC 3986
+    // path normalization.
+    if !path.is_empty() && path.split('/').any(|seg| seg == "." || seg == "..") {
+        return None;
+    }
+    Some((host, path))
+}
+
 /// The site whose sign-in the agent needs, when `signal` is a sign-in
 /// wall: a lease refusal always is; a loaded page is when it shows a
 /// password field, or its host or path names a sign-in. `None` otherwise,
 /// and for a page that is no site (`about:blank`, a file).
 pub fn sign_in_wall(signal: WallSignal<'_>) -> Option<String> {
-    let (url, is_wall) = match signal {
+    let (url, always_wall) = match signal {
         WallSignal::LeaseRefused { url } => (url, true),
-        WallSignal::Page { url, password_field } => (url, password_field || names_sign_in(url)),
+        WallSignal::Page { url, password_field } => (url, password_field),
     };
-    if !is_wall {
-        return None;
+
+    if let Some((host, path)) = fast_http_host_and_path(url) {
+        if !always_wall {
+            let is_wall = host_names_sign_in(host)
+                || path.split('/').enumerate().any(|(i, seg)| segment_names_sign_in(i, seg));
+            if !is_wall {
+                return None;
+            }
+        }
+        return grant_site(host).ok();
     }
+
     let parsed = url::Url::parse(url).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    grant_site(parsed.host_str()?).ok()
-}
-
-fn names_sign_in(url: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return false;
-    };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    let first_label = host.split('.').next().unwrap_or("");
-    if host.contains('.') && SIGN_IN_HOST_LABELS.contains(&first_label) {
-        return true;
+    let host = parsed.host_str()?;
+    if !always_wall {
+        // The first segment names a sign-in in any case (`/Login`); a later one
+        // only as a route does, in lower case (`/oauth/authorize`,
+        // `/v3/signin/...`), so an article titled `/wiki/Login` is no wall.
+        let is_wall = host_names_sign_in(host)
+            || parsed.path_segments().is_some_and(|segments| {
+                segments.enumerate().any(|(index, segment)| segment_names_sign_in(index, segment))
+            });
+        if !is_wall {
+            return None;
+        }
     }
-    // The first segment names a sign-in in any case (`/Login`); a later one
-    // only as a route does, in lower case (`/oauth/authorize`,
-    // `/v3/signin/...`), so an article titled `/wiki/Login` is no wall.
-    parsed.path_segments().is_some_and(|segments| {
-        segments.enumerate().any(|(index, segment)| {
-            let lower = segment.to_ascii_lowercase();
-            SIGN_IN_SEGMENTS.contains(&lower.as_str()) && (index == 0 || lower == segment)
-        })
-    })
+    grant_site(host).ok()
 }
 
 /// One choice on the chip.
@@ -145,8 +234,19 @@ impl WallChip {
 
     /// "Lend your github.com sign-in to Claude: Read, Read and act"
     pub fn text(&self) -> String {
-        let labels: Vec<&str> = CHIP_CHOICES.iter().map(|choice| choice.label).collect();
-        format!("{}: {}", self.title(), labels.join(", "))
+        let mut out = String::with_capacity(self.site.len() + self.agent.len() + 48);
+        out.push_str("Lend your ");
+        out.push_str(&self.site);
+        out.push_str(" sign-in to ");
+        out.push_str(&self.agent);
+        out.push_str(": ");
+        for (i, choice) in CHIP_CHOICES.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(choice.label);
+        }
+        out
     }
 
     /// Whether "Remember for this workspace" is offered.
@@ -192,19 +292,30 @@ impl WallChip {
 /// session asks again.
 #[derive(Debug, Clone, Default)]
 pub struct WallAsks {
-    asked: HashSet<(String, String)>,
+    asked: HashMap<String, HashSet<String>>,
 }
 
 impl WallAsks {
     /// Records the ask and returns whether to show the chip: `true` the
     /// first time `session` meets `site`'s wall, `false` after.
     pub fn ask(&mut self, session: &str, site: &str) -> bool {
-        self.asked.insert((session.to_owned(), site_of(site)))
+        let site = crate::site::site_of_cow(site);
+        if let Some(sites) = self.asked.get_mut(session) {
+            if sites.contains(site.as_ref()) {
+                return false;
+            }
+            sites.insert(site.into_owned())
+        } else {
+            let mut sites = HashSet::new();
+            sites.insert(site.into_owned());
+            self.asked.insert(session.to_owned(), sites);
+            true
+        }
     }
 
     /// The session ended: its walls ask again in a new session.
     pub fn end_session(&mut self, session: &str) {
-        self.asked.retain(|(held, _)| held != session);
+        self.asked.remove(session);
     }
 }
 

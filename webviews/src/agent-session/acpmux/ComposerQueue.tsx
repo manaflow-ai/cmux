@@ -47,6 +47,7 @@
 // prompts sent now always show.
 import { sameJson } from "./sameJson";
 import { observeElementResize, createSharedResizeObserver } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -1304,18 +1305,30 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (watched.current) for (const stop of watched.current.rows.values()) stop();
       watched.current = undefined;
       if (current) {
-        let width = current.clientWidth;
+        const doc = current.ownerDocument;
+        let active = true;
+        let pending = isPageHidden(doc);
+        let width = pending ? 0 : current.clientWidth;
         const planObserverFit = (): (() => void) | void => {
-          if (held.current) return;
+          if (!active || held.current) return;
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
           const height = planFitList(current);
           if (height === undefined) return;
           return () => {
-            if (!held.current && current.isConnected && current.style.maxHeight !== height) {
+            if (active && !held.current && current.isConnected && current.style.maxHeight !== height) {
               current.style.maxHeight = height;
             }
           };
         };
-        const stopList = observeElementResize(current, () => {
+        const stopResize = observeElementResize(current, () => {
+          if (!active) return;
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
           const nextWidth = current.clientWidth;
           // Ignore hidden-tab collapse to 0x0 so cached width and fitted maxHeight stay intact.
           if (nextWidth <= 0 && current.clientHeight <= 0 && width > 0) return;
@@ -1323,6 +1336,18 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           width = nextWidth;
           return planObserverFit();
         });
+        const stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!active || hidden || !pending) return;
+          pending = false;
+          const nextWidth = current.clientWidth;
+          if (nextWidth > 0) width = nextWidth;
+          planObserverFit()?.();
+        }, doc);
+        const stopList = () => {
+          active = false;
+          stopVisibility();
+          stopResize();
+        };
         const onRowResize = () => planObserverFit();
         watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }

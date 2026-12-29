@@ -75,20 +75,85 @@ const CREDENTIAL_PARTS: [&str; 9] = [
 /// credential word, or it ends in `_KEY`. A key allowed by prefix (`CMUX_`)
 /// can still hold a secret (`CMUX_SOCKET_PASSWORD`).
 pub fn is_credential(key: &str) -> bool {
+    if key.is_ascii() {
+        let mut last = "";
+        for part in key.split('_') {
+            if part.is_empty() {
+                continue;
+            }
+            if CREDENTIAL_PARTS.iter().any(|word| part.eq_ignore_ascii_case(word)) {
+                return true;
+            }
+            last = part;
+        }
+        return last.eq_ignore_ascii_case("KEY");
+    }
     let upper = key.to_uppercase();
-    let parts: Vec<&str> = upper.split('_').filter(|p| !p.is_empty()).collect();
-    parts.iter().any(|p| CREDENTIAL_PARTS.contains(p)) || parts.last() == Some(&"KEY")
+    let mut last = "";
+    for part in upper.split('_') {
+        if part.is_empty() {
+            continue;
+        }
+        if CREDENTIAL_PARTS.contains(&part) {
+            return true;
+        }
+        last = part;
+    }
+    last == "KEY"
 }
 
 pub fn is_excluded(key: &str) -> bool {
-    EXCLUDED_KEYS.contains(&key) || key == EXCLUDED_DAEMON
+    matches!(
+        key,
+        "_" | "PWD"
+            | "OLDPWD"
+            | "SHLVL"
+            | "TERM"
+            | "TERM_PROGRAM"
+            | "TERM_PROGRAM_VERSION"
+            | "TERM_SESSION_ID"
+            | "COLORTERM"
+            | "XPC_SERVICE_NAME"
+            | "XPC_FLAGS"
+            | "__CFBundleIdentifier"
+            | "CMUX_TUI_SOCKET"
+            | "CMUX_MUX_SOCKET"
+            | "CMUX_TUI_SESSION"
+            | "CMUX_SOCKET_PATH"
+            | "CMUX_SOCKET"
+            | "CMUX_SOCKET_ENABLE"
+            | "CMUX_BUNDLE_ID"
+            | "CMUX_WORKSPACE_ID"
+            | "CMUX_SURFACE_ID"
+            | "CMUX_PANE_ID"
+            | "CMUX_TAB_ID"
+            | "CMUX_PANEL_ID"
+            | EXCLUDED_DAEMON
+    )
 }
 
 pub fn is_allowed(key: &str) -> bool {
-    if is_excluded(key) || is_credential(key) {
-        return false;
+    if matches!(
+        key,
+        "PATH"
+            | "MANPATH"
+            | "INFOPATH"
+            | "LANG"
+            | "SHELL"
+            | "TERMINFO_DIRS"
+            | "HOMEBREW_PREFIX"
+            | "HOMEBREW_CELLAR"
+            | "HOMEBREW_REPOSITORY"
+    ) {
+        return true;
     }
-    ALLOWED_KEYS.contains(&key) || ALLOWED_PREFIXES.iter().any(|p| key.starts_with(p))
+    if key.starts_with("CMUX_") {
+        return !is_excluded(key) && !is_credential(key);
+    }
+    if key.starts_with("LC_") || key.starts_with("XDG_") {
+        return !is_credential(key);
+    }
+    false
 }
 
 /// An app launch knob (`CMUX_NEXT_*`), never forwarded to a terminal or the
@@ -149,19 +214,32 @@ pub fn daemon(login: Option<&Env>, base: &Env, overrides: &Env) -> Env {
 
 /// Whether `xterm-ghostty` is in a terminfo directory ncurses searches.
 pub fn has_installed_ghostty_terminfo(home: &str, fs: &Fs) -> bool {
-    let roots = [
-        format!("{home}/.terminfo"),
-        "/usr/share/terminfo".into(),
-        "/usr/lib/terminfo".into(),
-        "/etc/terminfo".into(),
-        "/lib/terminfo".into(),
-        "/opt/homebrew/share/terminfo".into(),
-        "/usr/local/share/terminfo".into(),
+    const SYSTEM_ROOTS: [&str; 6] = [
+        "/usr/share/terminfo",
+        "/usr/lib/terminfo",
+        "/etc/terminfo",
+        "/lib/terminfo",
+        "/opt/homebrew/share/terminfo",
+        "/usr/local/share/terminfo",
     ];
-    roots.iter().any(|root| {
-        fs.exists(&format!("{root}/78/xterm-ghostty"))
-            || fs.exists(&format!("{root}/x/xterm-ghostty"))
-    })
+    let mut buf = String::with_capacity(home.len().max(32) + "/.terminfo/78/xterm-ghostty".len());
+    let check_root = |buf: &mut String, root: &str, extra: &str| {
+        buf.clear();
+        buf.push_str(root);
+        buf.push_str(extra);
+        let base_len = buf.len();
+        buf.push_str("/78/xterm-ghostty");
+        if fs.exists(buf) {
+            return true;
+        }
+        buf.truncate(base_len);
+        buf.push_str("/x/xterm-ghostty");
+        fs.exists(buf)
+    };
+    if check_root(&mut buf, home, "/.terminfo") {
+        return true;
+    }
+    SYSTEM_ROOTS.iter().any(|root| check_root(&mut buf, root, ""))
 }
 
 /// A new terminal's `TERM`: `xterm-256color`, the entry every ssh target has;
@@ -221,10 +299,10 @@ pub fn spawn(
     env.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
     env.insert("TERM".into(), term_value.into());
     if let Some(integration) = integration {
-        env = integration.apply(&env, None, home, fs);
+        integration.apply_in_place(&mut env, None, home, fs);
     }
     if let Some(cli) = cli {
-        env = cli.apply(&env, fs);
+        cli.apply_in_place(&mut env, fs);
     }
     env
 }

@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextDesign
-import CmuxNextWakeups
 import CmuxNextCompat
 
 /// The consent panel of an agent's cookie import: a glass panel centered on a
@@ -29,13 +28,25 @@ import CmuxNextCompat
 /// Deny stays easy: its button and Escape, by anyone.
 @MainActor
 final class CookieImportConsentPanel {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedInkKey: Equatable {
+        let accent, primary, secondary, separator, hoverFill: ColorKey
+    }
+
     static let accessibilityID = "app.cookieImportConsent"
     /// How long the panel waits for an answer before it denies.
     static let limit: Duration = .seconds(180)
 
     private let request: CookieImportRequest
     let panel: CookieImportConsentWindow
-    private let body = ThemeChangeView()
+    let body = ThemeChangeView()
     private weak var parent: NSWindow?
     private var observers: [MainActorObservation] = []
     private var finish: ((CookieImportAnswer) -> Void)?
@@ -46,6 +57,9 @@ final class CookieImportConsentPanel {
     private var primaryLines: [NSTextField] = []
     private var secondaryLines: [NSTextField] = []
     private var boxes: [NSBox] = []
+    private weak var referenceButton: NSButton?
+    private var appliedInkKey: AppliedInkKey?
+    var onApplyInks: (@MainActor () -> Void)?
     /// Reveals the requester's tab (the person's click; nil when the requester has none).
     private let onShowRequester: (() -> Void)?
     /// The Allow button shown now: the panel reads the person's click on it, never its action.
@@ -98,6 +112,7 @@ final class CookieImportConsentPanel {
         reference.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
         reference.isEnabled = onShowRequester != nil
         reference.setAccessibilityIdentifier(Self.accessibilityID + ".requester")
+        referenceButton = reference
         var requesterViews: [NSView] = [caption(CookieImportStrings.requestedBy), reference]
         if let workspace = request.requester.workspace, !workspace.isEmpty {
             requesterViews.append(wrapping(CookieImportStrings.inWorkspace(workspace), size: TypeScale.detail, secondary: true))
@@ -155,8 +170,7 @@ final class CookieImportConsentPanel {
             latest.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36).isActive = true
         }
         body.addSubview(stack)
-        body.onThemeChange = { [weak self, weak reference] in
-            reference?.contentTintColor = Palette.accent
+        body.onThemeChange = { [weak self] in
             self?.applyInks()
         }
         NSLayoutConstraint.activate([
@@ -173,14 +187,30 @@ final class CookieImportConsentPanel {
     }
 
     /// The theme's ink, in the panel's scope, on every line and box (`body`'s theme hook).
-    private func applyInks() {
+    func applyInks() {
         body.performWithTheme {
-            for line in primaryLines { line.textColor = Palette.textPrimary }
-            for line in secondaryLines { line.textColor = Palette.textSecondary }
+            let accent = Palette.accent
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let separator = Palette.separator
+            let hoverFill = Palette.hoverFill
+            let key = AppliedInkKey(
+                accent: ColorKey(accent),
+                primary: ColorKey(primary),
+                secondary: ColorKey(secondary),
+                separator: ColorKey(separator),
+                hoverFill: ColorKey(hoverFill)
+            )
+            guard appliedInkKey != key else { return }
+            appliedInkKey = key
+            referenceButton?.contentTintColor = accent
+            for line in primaryLines { line.textColor = primary }
+            for line in secondaryLines { line.textColor = secondary }
             for box in boxes {
-                box.borderColor = Palette.separator
-                box.fillColor = Palette.hoverFill
+                box.borderColor = separator
+                box.fillColor = hoverFill
             }
+            onApplyInks?()
         }
     }
 

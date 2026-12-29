@@ -91,5 +91,16 @@ class RouteStepInProgress(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+
+    def test_human_readable_cli_action_timeout_is_still_running(self):
+        stderr = (
+            "waiting for the cmux app to run agent new-chat (2 s of 45 s)\n"
+            "action.run did not finish within 1999 ms\n"
+            "idempotency key: mutation_8d302cf4f788c01f36ca2e9f5df226ff\n"
+            "The change may still apply. To retry it safely, run the same command with --idempotency-key mutation_8d302cf4f788c01f36ca2e9f5df226ff."
+        )
+        self.assertTrue(hv.still_running(stderr))
+        self.assertFalse(hv.still_running("action.run failed: unknown command"))
+
 if __name__ == "__main__":
     unittest.main()

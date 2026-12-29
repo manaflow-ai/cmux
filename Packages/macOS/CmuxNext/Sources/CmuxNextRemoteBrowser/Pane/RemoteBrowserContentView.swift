@@ -97,6 +97,7 @@ public final class RemoteBrowserContentView: NSView {
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         onViewport?(viewport)
+        if failureLabel != nil { needsLayout = true }
     }
 
     public override func resetCursorRects() {
@@ -112,10 +113,18 @@ public final class RemoteBrowserContentView: NSView {
         installHover()
     }
 
+    struct FailureHeightKey: Equatable {
+        let message: String
+        let font: NSFont?
+        let width: CGFloat
+        let scale: CGFloat
+    }
+
     /// Why the page is not shown (a refused or lost session), drawn over
     /// the page area; nil while the page streams.
     public private(set) var failureMessage: String?
     private var failureLabel: ThemedLabel?
+    private(set) var cachedFailureHeight: (key: FailureHeightKey, height: CGFloat)?
 
     /// Shows `message` centered in the page area (nil hides it).
     public func showFailure(_ message: String?) {
@@ -123,13 +132,15 @@ public final class RemoteBrowserContentView: NSView {
         guard let message else {
             failureLabel?.removeFromSuperview()
             failureLabel = nil
+            cachedFailureHeight = nil
             return
         }
         let label = failureLabel ?? ThemedLabel(wrappingLabelWithString: "")
-        label.stringValue = message
+        if label.stringValue != message { label.stringValue = message }
         label.alignment = .center
         label.ink = .secondary
-        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        if label.font != font { label.font = font }
         label.isSelectable = true
         label.focusRingType = .none
         if failureLabel == nil {
@@ -139,11 +150,20 @@ public final class RemoteBrowserContentView: NSView {
         needsLayout = true
     }
 
+    private func currentFailureHeight(for label: ThemedLabel, width: CGFloat) -> CGFloat {
+        let key = FailureHeightKey(message: label.stringValue, font: label.font, width: width,
+                                   scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedFailureHeight, cached.key == key { return cached.height }
+        let height = label.size(forWidth: width).height
+        cachedFailureHeight = (key, height)
+        return height
+    }
+
     public override func layout() {
         super.layout()
         guard let failureLabel else { return }
         let width = min(max(bounds.width - 48, 0), 480)
-        let height = failureLabel.size(forWidth: width).height
+        let height = currentFailureHeight(for: failureLabel, width: width)
         failureLabel.frame = NSRect(x: (bounds.width - width) / 2, y: max((bounds.height - height) / 2, 0), width: width, height: height)
     }
 

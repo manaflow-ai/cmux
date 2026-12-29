@@ -19,6 +19,8 @@ import type { WorkflowSummary } from "./workflow";
 import type { WorkflowCapacitySignal } from "./foldWorkflows";
 
 const ROW_ICON = rowIconSize(12);
+const EMPTY_ITEMS: readonly never[] = [];
+const RENDER_NONE = () => null;
 
 /// The chat's summary, a section per kind of thing it produced: its background tasks first (they
 /// are live, SummaryTasks.tsx), then Outputs, Subagents and Sources in the Codex app's order, then
@@ -93,7 +95,11 @@ export function SummaryBody({
   const t = useT();
   const language = usePaneLanguage();
   // A failed call scheduled nothing.
-  const scheduled = summary.scheduled.filter((wakeup) => !wakeup.failed);
+  const scheduled: SessionSummary["scheduled"][number][] = [];
+  for (let i = 0; i < summary.scheduled.length; i += 1) {
+    const wakeup = summary.scheduled[i]!;
+    if (!wakeup.failed) scheduled.push(wakeup);
+  }
   // With tools to offer, Sources' + is a menu (Attach files or folders, Use tools), and Sources
   // draws with no sources so the menu has a place.
   const toolsMenu = tools && tools.rows.length > 0 ? tools : undefined;
@@ -108,8 +114,14 @@ export function SummaryBody({
   // Each source's row name as Session Info's Sources gives it: a pasted image with no name of its
   // own (WebKit's "image.png") is "Screenshot 1", "Screenshot 2", ... in chat order.
   const sourceName = useMemo(() => {
-    const names = sourceLabels(t, summary.sources);
-    return new Map(summary.sources.map((source, index) => [source, names[index]!]));
+    const sources = summary.sources;
+    const map = new Map<(typeof sources)[number], string>();
+    if (sources.length === 0) return map;
+    const names = sourceLabels(t, sources);
+    for (let index = 0; index < sources.length; index += 1) {
+      map.set(sources[index]!, names[index]!);
+    }
+    return map;
   }, [t, summary.sources]);
   const turnOf = new Map<string, (typeof lastTurn)[number]>();
   const checkpointOnly: (typeof lastTurn)[number][] = [];
@@ -124,13 +136,16 @@ export function SummaryBody({
       checkpointOnly.push(file);
     } else if (!turnOf.has(output)) turnOf.set(output, file);
   }
-  const outputs = [
-    ...summary.outputs.map((output) => {
-      const turn = turnOf.get(output.path);
-      return turn ? { file: turn, inTurnDiff: true } : { file: output, inTurnDiff: false };
-    }),
-    ...checkpointOnly.map((file) => ({ file, inTurnDiff: true })),
-  ];
+  const outputs: Array<{ file: SessionSummary["outputs"][number] | (typeof lastTurn)[number]; inTurnDiff: boolean }> =
+    [];
+  for (let i = 0; i < summary.outputs.length; i += 1) {
+    const output = summary.outputs[i]!;
+    const turn = turnOf.get(output.path);
+    outputs.push(turn ? { file: turn, inTurnDiff: true } : { file: output, inTurnDiff: false });
+  }
+  for (let i = 0; i < checkpointOnly.length; i += 1) {
+    outputs.push({ file: checkpointOnly[i]!, inTurnDiff: true });
+  }
   const empty =
     !subagents &&
     !workflow &&
@@ -237,7 +252,7 @@ export function SummaryBody({
         // The last turn that edited files: its totals open its diff (its files are under Outputs).
         <SummarySection
           title={t("header.changes")}
-          items={[]}
+          items={EMPTY_ITEMS}
           lead={
             <li>
               <button
@@ -253,7 +268,7 @@ export function SummaryBody({
               </button>
             </li>
           }
-          row={() => null}
+          row={RENDER_NONE}
         />
       )}
       <SummarySection

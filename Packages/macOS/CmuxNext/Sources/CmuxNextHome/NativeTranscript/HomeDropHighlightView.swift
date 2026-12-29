@@ -27,6 +27,27 @@ final class HomeDropState {
 /// outline over a faint tint of it, the border-only look of the panes' own
 /// drop outline. Drawn only; it never takes a click or a drag.
 final class HomeDropHighlightView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let focusRing: ColorKey
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+    }
+
     static let inset: CGFloat = 6
     static var cornerRadius: CGFloat { Metrics.surfaceCornerRadius }
     static let lineWidth: CGFloat = 2
@@ -34,6 +55,8 @@ final class HomeDropHighlightView: NSView {
 
     private(set) var isShowing = false
     private var fadeGeneration = 0
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -57,10 +80,23 @@ final class HomeDropHighlightView: NSView {
         applyTheme()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTheme()
+    }
+
     func applyTheme() {
+        let radius = Self.cornerRadius
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.borderColor = Palette.focusRing.cgColor
-            layer?.backgroundColor = Palette.focusRing.withAlphaComponent(Self.fillAlpha).cgColor
+            let focus = Palette.focusRing
+            let key = ColorKey(focus).map { AppliedThemeKey(focusRing: $0, cornerRadius: radius, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            layer?.borderColor = focus.cgColor
+            layer?.backgroundColor = focus.withAlphaComponent(Self.fillAlpha).cgColor
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 
@@ -74,10 +110,11 @@ final class HomeDropHighlightView: NSView {
         if shown {
             // The pane's size now, inset (a frame set at install, from zero bounds, would be null).
             if let pane = superview?.bounds, pane.width > 2 * Self.inset, pane.height > 2 * Self.inset {
-                frame = pane.insetBy(dx: Self.inset, dy: Self.inset)
+                let insetFrame = pane.insetBy(dx: Self.inset, dy: Self.inset)
+                if frame != insetFrame { frame = insetFrame }
             }
             applyTheme()
-            isHidden = false
+            if isHidden { isHidden = false }
             Motion.home.animate(.fadeIn, in: self) { self.animator().alphaValue = 1 }
         } else {
             Motion.home.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in

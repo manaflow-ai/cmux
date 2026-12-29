@@ -2,6 +2,7 @@
 // change rows and the folded commit list by area. Colors are theme tokens, sizes the type scale
 // (styles.css); nothing here knows which design it sits in.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
@@ -91,10 +92,13 @@ export function Media({ media, className, strings }: { media: MediaRef; classNam
 function LazyVideo({ src, alt }: { src: string; alt: string }) {
   const player = useRef<HTMLVideoElement>(null);
   const [near, setNear] = useState(false);
+  const [hidden, setHidden] = useState(() => isPageHidden());
+  const pausedByHide = useRef(false);
   useEffect(() => {
     const element = player.current;
     if (!element) return;
     if (!hasIntersectionObserver(element)) {
+      setHidden(isPageHidden(element.ownerDocument));
       setNear(true);
       return;
     }
@@ -103,11 +107,38 @@ function LazyVideo({ src, alt }: { src: string; alt: string }) {
       (entry, stop) => {
         if (!entry.isIntersecting) return;
         stop();
+        setHidden(isPageHidden(element.ownerDocument));
         setNear(true);
       },
       { rootMargin: "200px 0px" },
     );
   }, []);
+  useEffect(() => {
+    if (!near) return;
+    const element = player.current;
+    if (!element) return;
+    const doc = element.ownerDocument;
+    if (isPageHidden(doc)) {
+      pausedByHide.current = true;
+      element.pause();
+    }
+    const stop = onPageVisibilityChange((isHidden) => {
+      setHidden(isHidden);
+      if (isHidden) {
+        pausedByHide.current = true;
+        element.pause();
+        return;
+      }
+      if (pausedByHide.current) {
+        pausedByHide.current = false;
+        void element.play()?.catch(() => {});
+      }
+    }, doc);
+    return () => {
+      stop();
+      pausedByHide.current = false;
+    };
+  }, [near, src]);
   return (
     <video
       ref={player}
@@ -116,13 +147,59 @@ function LazyVideo({ src, alt }: { src: string; alt: string }) {
       muted
       loop
       playsInline
-      autoPlay={near}
+      autoPlay={near && !hidden}
       preload="none"
     />
   );
 }
 
 /** A picture enlarged to the window, on glass over the page; Escape, Close or a press outside closes it. */
+function LightboxVideo({ src, alt }: { src: string; alt: string }) {
+  const player = useRef<HTMLVideoElement | null>(null);
+  const pausedByHide = useRef(false);
+  const [allowAutoPlay, setAllowAutoPlay] = useState(() => !isPageHidden());
+  useEffect(() => {
+    const element = player.current;
+    if (!element) return;
+    const doc = element.ownerDocument;
+    // Track initial autoplay that has not started playing yet (e.g. clip still loading when hidden),
+    // distinct from an explicit pause after playback or user interaction.
+    let pendingInitialPlay = element.paused;
+    const clearPending = () => {
+      pendingInitialPlay = false;
+    };
+    element.addEventListener("play", clearPending);
+    element.addEventListener("pause", clearPending);
+    if (isPageHidden(doc)) {
+      pausedByHide.current = true;
+      pendingInitialPlay = false;
+      element.pause();
+    }
+    const stop = onPageVisibilityChange((isHidden) => {
+      if (isHidden) {
+        setAllowAutoPlay(false);
+        if (!element.paused || pendingInitialPlay) {
+          pausedByHide.current = true;
+          pendingInitialPlay = false;
+          element.pause();
+        }
+        return;
+      }
+      if (pausedByHide.current) {
+        pausedByHide.current = false;
+        void element.play()?.catch(() => {});
+      }
+    }, doc);
+    return () => {
+      stop();
+      element.removeEventListener("play", clearPending);
+      element.removeEventListener("pause", clearPending);
+      pausedByHide.current = false;
+    };
+  }, [src]);
+  return <video ref={player} src={src} aria-label={alt} muted loop playsInline autoPlay={allowAutoPlay} controls />;
+}
+
 function MediaLightbox({
   media,
   src,
@@ -154,7 +231,7 @@ function MediaLightbox({
         {media.before ? (
           <MediaCompare after={src} alt={media.alt} before={media.before} strings={strings} fit="contain" />
         ) : media.video ? (
-          <video src={src} aria-label={media.alt} muted loop playsInline autoPlay controls />
+          <LightboxVideo src={src} alt={media.alt} />
         ) : (
           <img src={src} alt={media.alt} />
         )}

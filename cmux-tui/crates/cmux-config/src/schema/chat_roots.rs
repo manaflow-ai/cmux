@@ -55,7 +55,7 @@ fn chat_root_is_valid_with(
     }
     let mut parts: Vec<String> = split(path);
     let mut resolved: Vec<String> = Vec::new();
-    let mut links = 0;
+    let mut links = 0usize;
     while !parts.is_empty() {
         let part = parts.remove(0);
         if part == "." {
@@ -71,7 +71,7 @@ fn chat_root_is_valid_with(
             return false;
         }
         if let Some(target) = read_link(&candidate) {
-            links += 1;
+            links = links.saturating_add(1);
             if links > MAX_LINKS {
                 return false;
             }
@@ -119,7 +119,7 @@ fn resolve(home: &str, read_link: &dyn Fn(&str) -> Option<String>) -> Option<Str
     }
     let mut parts = split(home);
     let mut resolved: Vec<String> = Vec::new();
-    let mut links = 0;
+    let mut links = 0usize;
     while !parts.is_empty() {
         let part = parts.remove(0);
         if part == "." {
@@ -132,7 +132,7 @@ fn resolve(home: &str, read_link: &dyn Fn(&str) -> Option<String>) -> Option<Str
         let candidate =
             format!("/{}", [resolved.as_slice(), std::slice::from_ref(&part)].concat().join("/"));
         if let Some(target) = read_link(&candidate) {
-            links += 1;
+            links = links.saturating_add(1);
             if links > MAX_LINKS {
                 return None;
             }

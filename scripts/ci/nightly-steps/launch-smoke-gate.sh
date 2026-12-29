@@ -59,11 +59,38 @@ ci="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dir="${RUNNER_TEMP:?}/launch-smoke"
 ATTEMPT_SECONDS="${LAUNCH_SMOKE_ATTEMPT_SECONDS:-240}"
 KILL_GRACE="${LAUNCH_SMOKE_KILL_GRACE:-60}"
+SOAK_WAIT="${LAUNCH_SMOKE_SOAK_WAIT:-60}"
 mkdir -p "$dir"
 
+# The result of the soak that ran beside a smoke with no verdict, in $soak_said. Said, never held. Every Nightly from
+# 2026-12-19 on had no verdict here, and this gate stopped the soak and dropped its result each time.
+note_soak() {
+  soak_said="not run"
+  [ -n "${soak_pid:-}" ] || return 0
+  local i=0 code=0
+  while kill -0 "$soak_pid" 2>/dev/null && [ "$i" -lt "$((SOAK_WAIT * 5))" ]; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+  if kill -0 "$soak_pid" 2>/dev/null; then
+    cleanup_soak
+    soak_said="no result (still running ${SOAK_WAIT}s after the smoke, stopped)"
+    return 0
+  fi
+  wait "$soak_pid" || code=$?
+  soak_pid=""
+  if [ -f "$soak_log" ]; then cat "$soak_log"; fi
+  case "$code" in
+    0) soak_said="pass" ;;
+    1) soak_said="**stall** (the hung calls and the evidence are in the launch smoke step log)" ;;
+    *) soak_said="could not run (exit $code)" ;;
+  esac
+}
+
 cannot_run() {
-  echo "::warning title=nightly-next launch smoke::$1; the build is not held (the post-publish smoke still checks it)"
-  printf '### Launch smoke: cannot-run\n\n%s\n' "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  note_soak
+  echo "::warning title=nightly-next launch smoke::$1; the build is not held (the post-publish smoke still checks it); acpmux soak: $soak_said"
+  printf '### Launch smoke: cannot-run\n\n%s\n\nacpmux soak: %s\n' "$1" "$soak_said" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
 }
 
@@ -81,11 +108,40 @@ cmux_signing_runtime_guard || cannot_run "a signing keychain is still present in
 # it (as they do out of their own mount), so neither attaches the image again.
 source_args=(--dmg "$dmg")
 soak_args=(--dmg "$dmg")
+mounted_app=""
 if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$ci/nightly-steps/final-dmg-mount.sh" ] \
     && mounted_app="$(bash "$ci/nightly-steps/final-dmg-mount.sh" app "$dmg" 2>/dev/null)"; then
   echo "launch smoke: the app from the job's one mount of $dmg ($mounted_app)"
   source_args=(--app "$mounted_app")
   soak_args=(--mounted-app "$mounted_app")
+fi
+
+# When the job already mounted the DMG (no second hdiutil attach), start the headless, isolated
+# acpmux soak alongside the GUI launch smoke so its ~38 s runs under the 53 s smoke.
+soak_pid=""
+soak_log="$dir/acpmux-soak.log"
+cleanup_soak() {
+  if [ -n "${soak_pid:-}" ]; then
+    kill -TERM -- "-$soak_pid" 2>/dev/null || kill -TERM "$soak_pid" 2>/dev/null || true
+    local i=0
+    while kill -0 "$soak_pid" 2>/dev/null && [ "$i" -lt 25 ]; do
+      sleep 0.2
+      i=$((i + 1))
+    done
+    if kill -0 "$soak_pid" 2>/dev/null; then
+      kill -KILL -- "-$soak_pid" 2>/dev/null || kill -KILL "$soak_pid" 2>/dev/null || true
+    fi
+    wait "$soak_pid" 2>/dev/null || true
+    soak_pid=""
+  fi
+}
+trap cleanup_soak EXIT
+if [ "${LAUNCH_SMOKE_OVERLAP_SOAK:-on}" != off ] && [ -n "$mounted_app" ] && [ -f "$ci/acpmux_soak.py" ]; then
+  rm -f "$soak_log"
+  perl -MPOSIX -e 'POSIX::setsid() or die; exec @ARGV' \
+    python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" \
+    > "$soak_log" 2>&1 &
+  soak_pid=$!
 fi
 
 # The verdict stops at the first attempt that did not crash. Only a confirmed crash needs a retry.
@@ -175,7 +231,11 @@ if silent:
     # connected its daemon, and its acpmux deadlocked on the first read of any chat with an agent message after
     # the update's restart (cmux#65717). A stall or a hung call holds the build; a soak that could not run does not.
     soak=0
-    if [ -f "$ci/acpmux_soak.py" ]; then
+    if [ -n "${soak_pid:-}" ]; then
+      wait "$soak_pid" || soak=$?
+      soak_pid=""
+      if [ -f "$soak_log" ]; then cat "$soak_log"; fi
+    elif [ -f "$ci/acpmux_soak.py" ]; then
       python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" || soak=$?
     else
       soak=3
@@ -217,5 +277,10 @@ report = json.load(open(sys.argv[1]))
 arms = [report] + [arm for arm in (report.get("arms") or {}).values() if isinstance(arm, dict)]
 if report.get("verdict") == "pass" and any(read.get("of_launch") is False for arm in arms for read in arm.get("daemon") or []):
     print("the app launched, but the daemon that it used was not of this launch (another build of its session is live on this account), so its daemon was not judged")' "$last/report.json" 2>/dev/null)"
-    cannot_run "${foreign:-the smoke could not run here (verdict $verdict)}" ;;
+    # Why, in the harness's own words (one line): "cannot-run" alone hid for a week that the app was up and the smoke
+    # waited for a screen that it no longer opens first.
+    reason="$(python3 -I -c 'import json, sys
+failures = json.load(open(sys.argv[1])).get("failures") or []
+print(" ".join(str(failures[0]).split())[:300])' "$last/report.json" 2>/dev/null)"
+    cannot_run "${foreign:-the smoke gave no verdict (verdict $verdict${reason:+: $reason})}" ;;
 esac

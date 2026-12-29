@@ -128,7 +128,7 @@ pub fn valid_fleet_url(text: &str) -> Option<String> {
 /// Swift `JSONValue.intValue`: a whole number below 1e15.
 fn int_value(v: Option<&Value>) -> Option<i64> {
     let n = v?.as_f64()?;
-    (n.round() == n && n.abs() < 1e15).then_some(n as i64)
+    (n.round() == n && n.abs() < 1e15).then(|| crate::ops::f64_to_i64_saturating(n))
 }
 
 fn number(v: Option<&Value>) -> Value {
@@ -147,9 +147,9 @@ pub fn fleet_reply(root: &Value) -> Option<Value> {
         let Some(host) = runner.get("host").and_then(Value::as_str) else { continue };
         let count = runners.entry(host).or_default();
         if runner.get("status").and_then(Value::as_str) == Some("online") {
-            count.1 += 1;
+            count.1 = count.1.saturating_add(1);
             if runner.get("busy").and_then(Value::as_bool) == Some(true) {
-                count.0 += 1;
+                count.0 = count.0.saturating_add(1);
             }
         }
     }
@@ -296,7 +296,7 @@ fn standardized(path: &str) -> String {
     for (i, seg) in segments.iter().enumerate() {
         match *seg {
             "." => {
-                if i == segments.len() - 1 {
+                if i == segments.len().saturating_sub(1) {
                     out.push("");
                 }
             }

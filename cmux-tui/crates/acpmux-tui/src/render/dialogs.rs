@@ -56,42 +56,41 @@ pub(super) fn draw_permission_card(
     let inner_w = area.width.saturating_sub(4) as usize;
     let head = "Needs permission".to_owned();
     buf.set_stringn(
-        area.x + 2,
-        area.y + 1,
+        area.x.saturating_add(2),
+        area.y.saturating_add(1),
         &head,
         inner_w,
         Style::default().fg(c.attention_fg).add_modifier(Modifier::BOLD),
     );
     let hint = "y allow · n reject";
-    if (head.width() + hint.width() + 4) < inner_w {
+    if head.width().saturating_add(hint.width()).saturating_add(4) < inner_w {
         buf.set_stringn(
-            area.x + area.width - 2 - hint.width() as u16,
-            area.y + 1,
+            area.right().saturating_sub(2).saturating_sub(sat_u16(hint.width())),
+            area.y.saturating_add(1),
             hint,
             hint.width(),
             c.dim(),
         );
     }
     // The whole command, wrapped at word breaks (cmux#49116), never cut to the head's width.
-    let chips_y = area.y + area.height.saturating_sub(2);
-    for (y, line) in (area.y + 2..).zip(super::question::wrap_text(title, inner_w)) {
+    let chips_y = area.y.saturating_add(area.height.saturating_sub(2));
+    for (y, line) in (area.y.saturating_add(2)..).zip(super::question::wrap_text(title, inner_w)) {
         if y >= chips_y {
             break;
         }
-        buf.set_stringn(area.x + 2, y, &line, inner_w, Style::default());
+        buf.set_stringn(area.x.saturating_add(2), y, &line, inner_w, Style::default());
     }
-    let mut x = area.x + 2;
-    let y = chips_y.max(area.y + 2);
+    let mut x = area.x.saturating_add(2);
+    let y = chips_y.max(area.y.saturating_add(2));
     app.perm_rows.clear();
     for (i, (_, name, kind)) in options.iter().enumerate() {
-        let label = format!(" {}  {} ", i + 1, name);
-        let w = (label.width() as u16).min((area.x + area.width - 2).saturating_sub(x));
+        let label = format!(" {}  {} ", i.saturating_add(1), name);
+        let w = sat_u16(label.width()).min(area.right().saturating_sub(2).saturating_sub(x));
         if w == 0 {
             break;
         }
         let r = Rect { x, y, width: w, height: 1 };
-        let hovered =
-            hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width).unwrap_or(false);
+        let hovered = hover.is_some_and(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right());
         let fg = if kind.starts_with("allow") { c.prompt_button_accent_fg } else { c.error_fg };
         let style = if hovered {
             Style::default().bg(c.status_active_bg).fg(c.status_active_fg)
@@ -100,7 +99,7 @@ pub(super) fn draw_permission_card(
         };
         buf.set_stringn(x, y, &label, w as usize, style);
         app.perm_rows.push((r, ButtonAction::PermissionOption(i)));
-        x += w + 2;
+        x = x.saturating_add(w).saturating_add(2);
     }
     app.dialog_rect = area;
 }
@@ -203,10 +202,12 @@ pub(super) fn draw_new_session(
             _ => &form.prompt,
         };
         let (hx, hy) = out.header_origin;
-        let col = v.text().chars().take(v.cursor()).collect::<String>().width() as u16;
+        let col = sat_u16(v.text().chars().take(v.cursor()).collect::<String>().width());
         {
-            let p: (u16, u16) =
-                (hx + 16 + col.min(out.inner_width.saturating_sub(18)), hy + 1 + form.field as u16);
+            let p: (u16, u16) = (
+                hx.saturating_add(16).saturating_add(col.min(out.inner_width.saturating_sub(18))),
+                hy.saturating_add(1).saturating_add(sat_u16(form.field)),
+            );
             app.cursor_pos = Some(p);
             f.set_cursor_position(p);
         }
@@ -317,7 +318,7 @@ fn draw_text_dialog(
     let cursor = dialog::text_field(
         f.buffer_mut(),
         hx,
-        hy + 1,
+        hy.saturating_add(1),
         out.inner_width,
         &text.text(),
         text.cursor(),
@@ -424,7 +425,7 @@ pub(super) fn draw_directory(
     let pos = dialog::text_field(
         f.buffer_mut(),
         x,
-        y + 1,
+        y.saturating_add(1),
         out.inner_width,
         &text.text(),
         text.cursor(),

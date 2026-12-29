@@ -35,12 +35,18 @@ export class RailRows<T extends MinimapTick> {
   }
 
   keyIndex(key: string): number | undefined {
-    const prefix = `${this.sessionId}#pending:`;
-    if (key.startsWith(prefix)) {
-      const at = Number(key.slice(prefix.length));
-      if (Number.isInteger(at) && at >= 0 && at < this.pendingCount && key === `${prefix}${at}`) return at;
+    if (this.pendingCount > 0) {
+      const prefix = `${this.sessionId}#pending:`;
+      if (key.startsWith(prefix)) {
+        const at = Number(key.slice(prefix.length));
+        if (Number.isInteger(at) && at >= 0 && at < this.pendingCount && key === `${prefix}${at}`) return at;
+      }
     }
-    this.keys ??= new Map(this.items.map((tick, index) => [tick.key, index + this.heldStart]));
+    if (this.keys === undefined) {
+      const map = new Map<string, number>();
+      for (let i = 0; i < this.items.length; i += 1) map.set(this.items[i]!.key, i + this.heldStart);
+      this.keys = map;
+    }
     const held = this.keys.get(key);
     if (held !== undefined) return held;
     const indexed = indexedKeyIndex(this.earlier, this.sessionId, key);
@@ -126,7 +132,13 @@ export function indexedTurn(heads: PromptHeads, sessionId: string, at: number): 
 /// Where an indexed prompt's key (`indexedTurn`) is in `heads`, or undefined. A promptId is found by a scan of the
 /// column, kept per key: hover and focus look up the same few keys on every render.
 function indexedKeyIndex(heads: PromptHeads, sessionId: string, key: string): number | undefined {
-  if (!heads.length || !key.startsWith(`${sessionId}#`)) return undefined;
+  if (
+    !heads.length ||
+    key.length <= sessionId.length ||
+    key.charCodeAt(sessionId.length) !== 35 ||
+    !key.startsWith(sessionId)
+  )
+    return undefined;
   const rest = key.slice(sessionId.length + 1);
   if (rest.startsWith("user-")) {
     const seq = Number(rest.slice("user-".length));

@@ -19,6 +19,8 @@ export type BrowserPick = { number?: number; comment?: string; tag?: string; hos
 /// The labelled lines of a card. A value may run over several lines, up to the next label.
 const LABEL =
   /^(Pick|Comment|Page|Element|Selector|Other selectors|XPath|React components|Component source|Text|Computed styles|HTML|Edits made in design mode): ?(.*)$/;
+const ANGLE_BRACKETS_RE = /^<|>$/g;
+const WS_RUN_RE = /\s+/g;
 
 /// Whether a text attachment (or a sent block's name and body) is a browser pick: its id is the
 /// picker's, or its text is a pick's card.
@@ -29,31 +31,49 @@ export function isBrowserPick(attachment: { id?: string; text?: string }): boole
 
 /// The card's fields.
 export function parseBrowserPick(card: string): BrowserPick | undefined {
-  const lines = card.split(/\r\n|\n|\r/);
-  const start = lines.findIndex((line) => line.trim() === BROWSER_PICK_HEADER);
-  if (start < 0) return undefined;
-  const fields = new Map<string, string>();
+  const len = card.length;
+  let pos = 0;
+  let foundHeader = false;
+  let fields: Map<string, string> | undefined;
   let current: string | undefined;
-  for (const line of lines.slice(start + 1)) {
+  while (pos <= len) {
+    let end = pos;
+    while (end < len) {
+      const code = card.charCodeAt(end);
+      if (code === 10 || code === 13) break;
+      end += 1;
+    }
+    const line = pos === 0 && end === len ? card : card.slice(pos, end);
+    pos = end < len ? (card.charCodeAt(end) === 13 && card.charCodeAt(end + 1) === 10 ? end + 2 : end + 1) : len + 1;
+    if (!foundHeader) {
+      if (line.trim() === BROWSER_PICK_HEADER) {
+        foundHeader = true;
+        fields = new Map<string, string>();
+      }
+      continue;
+    }
     const match = LABEL.exec(line);
     if (match) {
       current = match[1]!;
-      if (!fields.has(current)) fields.set(current, match[2]!);
+      if (!fields!.has(current)) fields!.set(current, match[2]!);
       else current = undefined;
-    } else if (current) fields.set(current, `${fields.get(current)!}\n${line}`);
+    } else if (current) {
+      fields!.set(current, `${fields!.get(current)!}\n${line}`);
+    }
   }
+  if (!foundHeader || !fields) return undefined;
   const value = (key: string) => fields.get(key)?.trim() || undefined;
   const pick: BrowserPick = {};
   const number = Number.parseInt(value("Pick") ?? "", 10);
   if (Number.isFinite(number) && number > 0) pick.number = number;
   const comment = value("Comment");
   if (comment) pick.comment = comment;
-  const tag = value("Element")?.replace(/^<|>$/g, "");
+  const tag = value("Element")?.replace(ANGLE_BRACKETS_RE, "");
   if (tag) pick.tag = tag;
   const host = hostOf(value("Page"));
   if (host) pick.host = host;
   const text = value("Text");
-  if (text) pick.text = text.replace(/\s+/g, " ");
+  if (text) pick.text = text.replace(WS_RUN_RE, " ");
   return pick;
 }
 
@@ -68,19 +88,17 @@ export function browserPickRows(
   const kind: ChipLabelPart = { part: "kind", text: t("composer.browserPick.kind") };
   const pick = parseBrowserPick(card);
   if (!pick) return { title: [{ part: "name", text: name }], caption: [kind] };
-  const element: ChipLabelPart[] = pick.tag ? [{ part: "element", text: pick.tag }] : [];
-  const host: ChipLabelPart[] = pick.host ? [{ part: "host", text: pick.host }] : [];
-  const number = pick.number === undefined ? {} : { number: pick.number };
-  if (pick.comment)
-    return { ...number, title: [{ part: "comment", text: pick.comment }], caption: [kind, ...element, ...host] };
-  const snippet: ChipLabelPart[] = pick.text
-    ? [{ part: "snippet", text: t("composer.uiPick.snippet", { text: pickSnippet(pick.text) }) }]
-    : [];
-  return {
-    ...number,
-    title: [{ part: "name", text: pick.tag ?? name }, ...snippet],
-    caption: [kind, ...host],
-  };
+  const caption: ChipLabelPart[] = [kind];
+  if (pick.comment) {
+    if (pick.tag) caption.push({ part: "element", text: pick.tag });
+    if (pick.host) caption.push({ part: "host", text: pick.host });
+    const title: ChipLabelPart[] = [{ part: "comment", text: pick.comment }];
+    return pick.number === undefined ? { title, caption } : { number: pick.number, title, caption };
+  }
+  const title: ChipLabelPart[] = [{ part: "name", text: pick.tag ?? name }];
+  if (pick.text) title.push({ part: "snippet", text: t("composer.uiPick.snippet", { text: pickSnippet(pick.text) }) });
+  if (pick.host) caption.push({ part: "host", text: pick.host });
+  return pick.number === undefined ? { title, caption } : { number: pick.number, title, caption };
 }
 
 const FAST_PICK_HOST_RE =
@@ -103,6 +121,8 @@ function hostOf(page: string | undefined): string | undefined {
 }
 
 function firstLine(text: string): string {
-  const end = text.search(/\r|\n/);
+  const nl = text.indexOf("\n");
+  const cr = text.indexOf("\r");
+  const end = nl < 0 ? cr : cr < 0 ? nl : nl < cr ? nl : cr;
   return (end < 0 ? text : text.slice(0, end)).trim();
 }

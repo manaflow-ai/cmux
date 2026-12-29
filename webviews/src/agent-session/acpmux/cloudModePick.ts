@@ -14,22 +14,31 @@ type Pick = { harness: string | undefined; mode: string };
 
 let held: Pick | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 /// One subscribe for every render: a new one each render made React resubscribe on every commit.
 function subscribeListeners(listener: () => void): () => void {
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 
+const getHeldSnapshot = (): Pick | undefined => held;
+
 function emit() {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
 /** Holds `mode` as the pick for the next Cloud start on `harness`. */
 export function holdCloudModePick(harness: string | undefined, mode: string): void {
-  held = { harness, mode };
+  const unchanged = held !== undefined && held.harness === harness && held.mode === mode;
   rememberNewChatMode("cloud", harness, mode);
+  if (unchanged) return;
+  held = { harness, mode };
   emit();
 }
 
@@ -56,6 +65,7 @@ export function cloudStartModePick(harness: string | undefined, rememberedMode?:
 /** Drops this page's pick: a page another tab adopts (App.tsx adoption). Cloud's last pick stays, so
  * the adopting tab starts on it. */
 export function clearCloudModePick(): void {
+  if (held === undefined) return;
   held = undefined;
   emit();
 }
@@ -63,7 +73,7 @@ export function clearCloudModePick(): void {
 /** The mode a Cloud start on `harness` from this page goes in (`cloudModePickFor`), drawn again when
  * this page holds a pick or any page remembers one. */
 export function useCloudModePick(harness: string | undefined): string | undefined {
-  const pick = useSyncExternalStore(subscribeListeners, () => held);
+  const pick = useSyncExternalStore(subscribeListeners, getHeldSnapshot, getHeldSnapshot);
   const remembered = useNewChatMode("cloud", harness);
   return pick && pick.harness === harness ? pick.mode : remembered;
 }
@@ -78,9 +88,15 @@ export function cloudSendAgent(
   cloudOnly = false,
   rememberedMode?: string | null,
 ): { harness?: string; model?: string; mode?: string; cloudOnly?: true } {
-  const pick = { ...cloudStartModePick(harness, rememberedMode), ...(cloudOnly ? { cloudOnly: true as const } : {}) };
+  const mode = cloudModePickFor(held, harness, rememberedMode);
   const agent = cloudStartAgent(family, harness);
-  if (!agent.named) return pick;
-  // The agent the machine runs: a Mac-only profile (claude-sr2) starts its base agent there, with its model.
-  return { harness: agent.harness ?? harness, ...(model ? { model } : {}), ...pick };
+  const out: { harness?: string; model?: string; mode?: string; cloudOnly?: true } = {};
+  if (agent.named) {
+    // The agent the machine runs: a Mac-only profile (claude-sr2) starts its base agent there, with its model.
+    out.harness = agent.harness ?? harness;
+    if (model) out.model = model;
+  }
+  if (mode) out.mode = mode;
+  if (cloudOnly) out.cloudOnly = true;
+  return out;
 }

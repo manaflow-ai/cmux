@@ -1,3 +1,4 @@
+@testable import CmuxNextHostedChief
 import AppKit
 @testable import CmuxNextHomeEngine
 import Testing

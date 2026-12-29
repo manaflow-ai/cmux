@@ -434,7 +434,7 @@ impl State {
             && ref_bytes.get(kp_bytes.len()) == Some(&b'-')
             && (head == kp_bytes
                 || head.iter().zip(kp_bytes).all(|(&a, &b)| a == b.to_ascii_lowercase()))
-            && let Some(num_str) = reference.get(kp_bytes.len() + 1..)
+            && let Some(num_str) = reference.get(kp_bytes.len().saturating_add(1)..)
             && let Ok(number) = num_str.parse::<u64>()
         {
             return self

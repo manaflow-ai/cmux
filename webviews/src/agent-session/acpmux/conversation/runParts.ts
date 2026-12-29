@@ -35,7 +35,7 @@ export function cutLongRuns(rows: AcpmuxRow[]): AcpmuxRow[] {
       out?.push(row);
       continue;
     }
-    out ??= rows.slice(0, at);
+    if (!out) out = rows.slice(0, at);
     for (const part of parts) out.push(part);
   }
   return out ?? rows;
@@ -73,7 +73,7 @@ function cut(row: AcpmuxRow): AcpmuxRow[] {
   if (stretches.length <= RUN_PART_STRETCHES) return [row];
   // Where each visible item sits in `all`, so a part keeps the hidden calls among its own.
   const index = new Map<AcpmuxActivity, number>();
-  all.forEach((item, at) => index.set(item, at));
+  for (let at = 0; at < all.length; at += 1) index.set(all[at]!, at);
   // Each part's first stretch; a part starts at its first stretch's first item.
   const starts: number[] = [];
   for (let at = 0; at < stretches.length; at += RUN_PART_STRETCHES) starts.push(at);
@@ -90,9 +90,15 @@ function cut(row: AcpmuxRow): AcpmuxRow[] {
     const part = { from, to, groupFrom, groupTo };
     // A part that would group its calls otherwise than the row does joins the part before it.
     const own = toolGroups(visibleToolItems(all.slice(from, to))!);
-    const same =
-      own.length === groupTo - groupFrom &&
-      own.every((group, at) => groupKind(group) === groupKind(groups[groupFrom + at]!));
+    let same = own.length === groupTo - groupFrom;
+    if (same) {
+      for (let at = 0; at < own.length; at += 1) {
+        if (groupKind(own[at]!) !== groupKind(groups[groupFrom + at]!)) {
+          same = false;
+          break;
+        }
+      }
+    }
     const previous = parts.at(-1);
     if (!same && previous) {
       previous.to = to;
@@ -101,24 +107,43 @@ function cut(row: AcpmuxRow): AcpmuxRow[] {
   }
   if (parts.length === 1) return [row];
   const joined = row.joined ?? [row.id];
-  return parts.map((part, k) => {
+  let nonLiveRow: AcpmuxRow | undefined;
+  const out: AcpmuxRow[] = [];
+  for (let k = 0; k < parts.length; k += 1) {
+    const part = parts[k]!;
     const items = all.slice(part.from, part.to);
     const last = k === parts.length - 1;
-    const { live: _live, ...rest } = row;
+    let shown: AcpmuxRow;
+    if (last) {
+      shown = row;
+    } else {
+      if (!nonLiveRow) {
+        const { live: _live, ...rest } = row;
+        nonLiveRow = rest;
+      }
+      shown = nonLiveRow;
+    }
     // The first part keeps the row's id, so what holds its place (the scroll anchor, a measured
     // height) holds the run's top; a later part is named by its first call, which a cut before it
     // does not change.
     const id = k === 0 ? row.id : `${row.id}${RUN_PART}${keyCallId(items) ?? k}`;
-    const shown = last ? row : rest;
-    return {
+    const nextRow: AcpmuxRow = {
       ...shown,
       id,
       items,
       joined,
       version: partVersion(id, items, shown),
-      ...(row.toolCount !== undefined && { toolCount: items.filter((item) => item.tool).length }),
     };
-  });
+    if (row.toolCount !== undefined) {
+      let tools = 0;
+      for (let i = 0; i < items.length; i += 1) {
+        if (items[i]!.tool) tools += 1;
+      }
+      nextRow.toolCount = tools;
+    }
+    out.push(nextRow);
+  }
+  return out;
 }
 
 /// A part's version: the same while it holds the same items (by object, as the turn keeps an
@@ -139,10 +164,17 @@ registerHiddenCacheTrimmer(() => {
 let nextEpoch = 0;
 function partVersion(id: string, items: readonly AcpmuxActivity[], row: AcpmuxRow): number {
   const was = partVersions.get(id);
-  const same =
-    was !== undefined && was.items.length === items.length && was.items.every((item, at) => item === items[at]);
-  const epoch = same ? was.epoch : (nextEpoch = (nextEpoch + 1) % 100_000_000);
-  if (same) {
+  let same = was !== undefined && was.items.length === items.length;
+  if (same && was) {
+    for (let at = 0; at < items.length; at += 1) {
+      if (was.items[at] !== items[at]) {
+        same = false;
+        break;
+      }
+    }
+  }
+  const epoch = same && was ? was.epoch : (nextEpoch = (nextEpoch + 1) % 100_000_000);
+  if (same && was) {
     partVersions.delete(id);
     partVersions.set(id, was);
   } else {

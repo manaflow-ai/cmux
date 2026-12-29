@@ -50,3 +50,62 @@ fn authority_match_is_host_and_port() {
     assert!(!same_authority("evil.test", "api.github.com", 443));
     assert!(!same_authority("evil.test@api.github.com", "api.github.com", 443));
 }
+
+#[test]
+fn same_authority_matches_http_authority_parser_across_edge_cases() {
+    fn ref_same_authority(text: &str, host: &str, port: u16) -> bool {
+        if text.contains('@') {
+            return false;
+        }
+        let Ok(authority) = text.parse::<http::uri::Authority>() else { return false };
+        authority.host().eq_ignore_ascii_case(host) && authority.port_u16().unwrap_or(443) == port
+    }
+
+    for (text, host, port) in [
+        ("api.github.com", "api.github.com", 443),
+        ("API.GITHUB.COM:443", "api.github.com", 443),
+        ("api.github.com:8443", "api.github.com", 8443),
+        ("api.github.com:8443", "api.github.com", 443),
+        ("api.github.com:0443", "api.github.com", 443),
+        ("api.github.com:", "api.github.com", 443),
+        ("api.github.com:65536", "api.github.com", 443),
+        ("api.github.com:abc", "api.github.com", 443),
+        ("evil@api.github.com", "api.github.com", 443),
+        ("[::1]:443", "[::1]", 443),
+        ("[2001:db8::1]:8443", "[2001:db8::1]", 8443),
+        ("", "api.github.com", 443),
+        ("api.github.com/path", "api.github.com", 443),
+    ] {
+        assert_eq!(
+            same_authority(text, host, port),
+            ref_same_authority(text, host, port),
+            "same_authority parity mismatch for ({text:?}, {host:?}, {port})"
+        );
+    }
+}
+
+#[test]
+fn fill_rewrites_repeated_headers_in_place_and_skips_host() {
+    use crate::substitute::{HostPattern, Secret};
+    use zeroize::Zeroizing;
+
+    let policy = Policy::new(vec![Secret::new(
+        "TOK",
+        Zeroizing::new("secret-val".into()),
+        vec![HostPattern::parse("api.github.com").unwrap()],
+    )]);
+    let mut headers = http::HeaderMap::new();
+    headers.insert(header::HOST, HeaderValue::from_static("cmux-secret://TOK"));
+    headers.append("x-custom", HeaderValue::from_static("a=cmux-secret://TOK"));
+    headers.append("x-custom", HeaderValue::from_static("b=cmux-secret://TOK"));
+    headers.insert("x-plain", HeaderValue::from_static("unchanged"));
+
+    let used = fill(&mut headers, &policy, "api.github.com", 443).unwrap();
+    assert_eq!(used, ["TOK"]);
+    assert_eq!(headers.get(header::HOST).unwrap(), "cmux-secret://TOK");
+    let custom: Vec<&str> =
+        headers.get_all("x-custom").iter().map(|v| v.to_str().unwrap()).collect();
+    assert_eq!(custom, ["a=secret-val", "b=secret-val"]);
+    assert!(headers.get_all("x-custom").iter().all(HeaderValue::is_sensitive));
+    assert_eq!(headers.get("x-plain").unwrap(), "unchanged");
+}

@@ -4,24 +4,79 @@ import type { PermissionClientState } from "./permissions/protocol";
 type PermissionOption = AcpmuxPermission["options"][number];
 
 const ALWAYS = /always/i;
-const always = (option: PermissionOption) => ALWAYS.test(option.id) || ALWAYS.test(option.name);
+const always = (option: PermissionOption) =>
+  (option.id.length >= 6 && ALWAYS.test(option.id)) || (option.name.length >= 6 && ALWAYS.test(option.name));
 
 /// The key shown on each option of a permission ask, by option id: y allows once, a always
 /// allows, n denies. Agents name options their own way, so the allow flag and "always" in the id
 /// or name decide; an option left over shows its position, 1 to 9.
 export function permissionKeys(options: readonly PermissionOption[]): Map<string, string> {
+  const len = options.length;
+  let yId: string | undefined;
+  let aId: string | undefined;
+  let nId: string | undefined;
+  let rescanA = false;
+  let rescanN = false;
+  for (let i = 0; i < len; i += 1) {
+    const option = options[i]!;
+    const id = option.id;
+    const isAlways = always(option);
+    if (option.allow) {
+      if (!isAlways) {
+        if (yId === undefined) {
+          yId = id;
+          if (aId === id) {
+            aId = undefined;
+            rescanA = true;
+          }
+          if (nId === id) {
+            nId = undefined;
+            rescanN = true;
+          }
+        }
+      } else if (aId === undefined && id !== yId) {
+        aId = id;
+        if (nId === id) {
+          nId = undefined;
+          rescanN = true;
+        }
+      }
+    } else if (!isAlways && nId === undefined && id !== yId && id !== aId) {
+      nId = id;
+    }
+    if (yId !== undefined && aId !== undefined && nId !== undefined) break;
+  }
+  if (rescanA && aId === undefined) {
+    for (let i = 0; i < len; i += 1) {
+      const option = options[i]!;
+      if (option.id !== yId && option.allow && always(option)) {
+        aId = option.id;
+        if (nId === aId) {
+          nId = undefined;
+          rescanN = true;
+        }
+        break;
+      }
+    }
+  }
+  if (rescanN && nId === undefined) {
+    for (let i = 0; i < len; i += 1) {
+      const option = options[i]!;
+      if (option.id !== yId && option.id !== aId && !option.allow && !always(option)) {
+        nId = option.id;
+        break;
+      }
+    }
+  }
   const keys = new Map<string, string>();
-  const take = (key: string, matches: (option: PermissionOption) => boolean) => {
-    const option = options.find((candidate) => !keys.has(candidate.id) && matches(candidate));
-    if (option) keys.set(option.id, key);
-  };
-  take("y", (option) => option.allow && !always(option));
-  take("a", (option) => option.allow && always(option));
-  take("n", (option) => !option.allow && !always(option));
-  options.slice(0, 9).forEach((option, index) => {
-    if (!keys.has(option.id)) keys.set(option.id, String(index + 1));
-  });
-  return new Map(options.filter((option) => keys.has(option.id)).map((option) => [option.id, keys.get(option.id)!]));
+  for (let i = 0; i < len; i += 1) {
+    const id = options[i]!.id;
+    if (id === yId) keys.set(id, "y");
+    else if (id === aId) keys.set(id, "a");
+    else if (id === nId) keys.set(id, "n");
+    else if (i < 9 && !keys.has(id)) keys.set(id, String(i + 1));
+  }
+  return keys;
 }
 
 /// The option `key` answers with: its letter, or any option's position (1 to 9).
@@ -30,17 +85,28 @@ export function permissionOption(
   keys: ReadonlyMap<string, string>,
   key: string,
 ): PermissionOption | undefined {
-  const position = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
-  return position >= 0 ? options[position] : options.find((option) => keys.get(option.id) === key);
+  if (key.length === 1) {
+    const code = key.charCodeAt(0);
+    if (code >= 49 && code <= 57) return options[code - 49];
+  }
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    if (keys.get(option.id) === key) return option;
+  }
+  return undefined;
 }
 
 /// Whether the single permission card answers the permission shortcuts: not while a permission
 /// group waits (pending, or still collecting), whose panel answers them, so one ⌥⌘1 never allows
 /// a group and an ungrouped ask at once.
 export function cardTakesShortcuts(groups: PermissionClientState | undefined): boolean {
-  return (
-    !groups?.supported || !groups.groups.some((group) => group.state === "pending" || group.state === "collecting")
-  );
+  if (!groups?.supported) return true;
+  const list = groups.groups;
+  for (let i = 0; i < list.length; i += 1) {
+    const state = list[i]!.state;
+    if (state === "pending" || state === "collecting") return false;
+  }
+  return true;
 }
 
 /// Whether `permission` draws as the single card: a grouped ask only while no permission group on
@@ -53,7 +119,15 @@ export function askOnSingleCard(
 ): boolean {
   if (!permission?.pending) return false;
   if (!groups?.supported || !permission.groupId) return true;
-  return !groups.groups.some((group) => group.items.some((item) => item.permissionId === permission.permissionId));
+  const targetId = permission.permissionId;
+  const list = groups.groups;
+  for (let i = 0; i < list.length; i += 1) {
+    const items = list[i]!.items;
+    for (let j = 0; j < items.length; j += 1) {
+      if (items[j]!.permissionId === targetId) return false;
+    }
+  }
+  return true;
 }
 
 /// The ask kept on its single card while the person writes a deny's instructions on it (`held`, from
@@ -65,9 +139,16 @@ export function heldOnCard<P extends { pending?: boolean; permissionId: string }
   groups: PermissionClientState | undefined,
 ): P | undefined {
   if (!held) return undefined;
-  if (permission?.permissionId === held.permissionId) return permission.pending ? permission : undefined;
-  const pending = groups?.groups.some((group) =>
-    group.items.some((item) => item.permissionId === held.permissionId && item.state === "pending"),
-  );
-  return pending ? held : undefined;
+  const targetId = held.permissionId;
+  if (permission?.permissionId === targetId) return permission.pending ? permission : undefined;
+  const list = groups?.groups;
+  if (!list) return undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const items = list[i]!.items;
+    for (let j = 0; j < items.length; j += 1) {
+      const item = items[j]!;
+      if (item.permissionId === targetId && item.state === "pending") return held;
+    }
+  }
+  return undefined;
 }

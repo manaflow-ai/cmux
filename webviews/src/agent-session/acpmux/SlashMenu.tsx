@@ -177,7 +177,16 @@ export function SlashMenu({
               ? (command.extension ?? "cmux")
               : "cmux";
   // A tag every row shares tells no row apart: the tags show only for a list of more than one source.
-  const tagged = new Set(matches.map(sourceTag)).size > 1;
+  let tagged = false;
+  if (matches.length > 1) {
+    const firstTag = sourceTag(matches[0]!);
+    for (let i = 1; i < matches.length; i += 1) {
+      if (sourceTag(matches[i]!) !== firstTag) {
+        tagged = true;
+        break;
+      }
+    }
+  }
 
   // A native select or datalist cannot hold the matched-name bolding and descriptions.
   return (
@@ -219,7 +228,9 @@ export function SlashMenu({
       renderItem={(match, _index, highlighted) => {
         // The harness's /fast reads as ChatGPT's Fast row: bolt, name, current mode.
         const fastRow = isFastCommand(match.command);
-        const fastName = t("picker.tierFast");
+        const fastName = fastRow ? t("picker.tierFast") : "";
+        const tag = !match.command.label && tagged ? sourceTag(match) : "";
+        const description = describe(match);
         return (
           <>
             {fastRow && (
@@ -266,14 +277,14 @@ export function SlashMenu({
                 <span className="acpmux-slash-hint">{match.command.hint}</span>
               </>
             )}
-            {!match.command.label && tagged && sourceTag(match) && (
+            {tag && (
               <span className="acpmux-slash-source" data-popup-skip>
-                {sourceTag(match)}
+                {tag}
               </span>
             )}
-            {describe(match) && (
+            {description && (
               <span className="acpmux-slash-description" data-popup-detail>
-                {describe(match)}
+                {description}
               </span>
             )}
           </>

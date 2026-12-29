@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { readFileSearch, type FileMatch, type FileSearchSource } from "./fileSearchModel";
 
 /// How long typing settles before the picker asks again (as Search files does).
@@ -6,16 +7,19 @@ import { readFileSearch, type FileMatch, type FileSearchSource } from "./fileSea
 const MENTION_DEBOUNCE_MS = 80;
 
 const MENTION_QUERY_RE = /(^|\s|&#x20;|&#32;|&nbsp;)@((?:\\.|(?!&#x20;|&#32;|&nbsp;)[^\s\\@])*)$/i;
-const BACKTICK_RE = /`/g;
 const UNESCAPE_RE = /\\(.)/g;
 const WHITESPACE_RE = /\s/;
 const MENTION_ESCAPE_RE = /[\\`*_[\]~<&]/g;
 
 function hasOddBackticksBefore(text: string, limit: number): boolean {
   if (limit <= 0) return false;
-  const first = text.indexOf("`");
-  if (first < 0 || first >= limit) return false;
-  return (text.slice(first, limit).match(BACKTICK_RE)?.length ?? 0) % 2 === 1;
+  let pos = text.indexOf("`");
+  if (pos < 0 || pos >= limit) return false;
+  let odd = true;
+  while ((pos = text.indexOf("`", pos + 1)) >= 0 && pos < limit) {
+    odd = !odd;
+  }
+  return odd;
 }
 
 /// The `@` picker (cx-ncc.68): typing `@` at a word start in the prompt lists other chats, then the
@@ -111,7 +115,27 @@ export function useMentionSearch(search: FileSearchSource | undefined, query: st
       kind: "searching",
       results: current.kind === "done" || current.kind === "searching" ? current.results : [],
     }));
-    const timer = setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + MENTION_DEBOUNCE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const run = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
       search(text).then(
         (reply) => {
           if (ask !== generation.current) return;
@@ -122,8 +146,26 @@ export function useMentionSearch(search: FileSearchSource | undefined, query: st
           if (ask === generation.current) setState({ kind: "failed" });
         },
       );
-    }, MENTION_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        run();
+        return;
+      }
+      // timeout: mention file-search typing debounce; hibernates while hidden.
+      timer = setTimeout(run, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [search, query]);
   return state;
 }

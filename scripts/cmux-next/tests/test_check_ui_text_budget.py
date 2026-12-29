@@ -2,6 +2,7 @@
 """check-ui-text-budget.py: visible strings stay within their kind's word budget, and the allowlist of strings
 over budget only shrinks (Leo, 2026-11-16: "this needs to shut up / most of our s*** probably needs to shut up /
 and stop writing so much s***")."""
+from __future__ import annotations
 
 import contextlib
 import importlib.util

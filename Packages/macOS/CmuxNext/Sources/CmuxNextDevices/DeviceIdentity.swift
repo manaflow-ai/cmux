@@ -56,7 +56,30 @@ public struct DeviceIdentity: Sendable {
     }
 
     /// The id on the wire: the UUID, lowercase.
-    public var id: String { deviceID.uuidString.lowercased() }
+    public var id: String { Self.lowercaseUUIDString(deviceID) }
+
+    private static func lowercaseUUIDString(_ uuid: UUID) -> String {
+        let u = uuid.uuid
+        return withUnsafeBytes(of: u) { raw in
+            String(unsafeUninitializedCapacity: 36) { dst in
+                let hex: StaticString = "0123456789abcdef"
+                hex.withUTF8Buffer { lut in
+                    var out = 0
+                    for i in 0..<16 {
+                        if i == 4 || i == 6 || i == 8 || i == 10 {
+                            dst[out] = 0x2D
+                            out += 1
+                        }
+                        let byte = raw[i]
+                        dst[out] = lut[Int(byte >> 4)]
+                        dst[out + 1] = lut[Int(byte & 0x0F)]
+                        out += 2
+                    }
+                }
+                return 36
+            }
+        }
+    }
     /// The signing key as base64 of its X9.63 uncompressed point (65 bytes).
     public var signingKey: String { keys.signingPublicKey.x963Representation.base64EncodedString() }
     /// The key agreement key as base64 of its X9.63 uncompressed point.
@@ -78,6 +101,32 @@ public struct DeviceIdentity: Sendable {
     /// A fingerprint for people to compare: its first 32 hex digits, uppercase,
     /// in eight groups of four (`1A2B 3C4D …`).
     public static func displayFingerprint(_ fingerprint: String) -> String {
+        var copy = fingerprint
+        let fast: String? = copy.withUTF8 { buf in
+            let n = buf.count
+            if n == 0 { return "" }
+            let checkLimit = min(n, 33)
+            for i in 0..<checkLimit {
+                let b = buf[i]
+                if b < 0x20 || b >= 0x7F { return nil }
+            }
+            let take = min(n, 32)
+            let outLen = take + (take - 1) / 4
+            return String(unsafeUninitializedCapacity: outLen) { dst in
+                var out = 0
+                for i in 0..<take {
+                    if i > 0 && (i & 3) == 0 {
+                        dst[out] = 0x20
+                        out += 1
+                    }
+                    let b = buf[i]
+                    dst[out] = (b >= 0x61 && b <= 0x7A) ? (b & ~0x20) : b
+                    out += 1
+                }
+                return out
+            }
+        }
+        if let fast { return fast }
         let hex = Array(fingerprint.uppercased().prefix(32))
         return stride(from: 0, to: hex.count, by: 4).map { String(hex[$0 ..< min($0 + 4, hex.count)]) }.joined(separator: " ")
     }

@@ -28,7 +28,7 @@ impl Hub {
         session: &Session,
         eligible: impl FnOnce(&crate::peer::Peer) -> bool,
     ) -> Option<(Arc<crate::peer::Peer>, String, Value)> {
-        let to = session.read_meta(|m| m.moved_to.clone())?;
+        let to = session.read_meta(|m| m.moved_to.clone())?.to_value();
         let peer = self.peer_by_name(to.get("host")?.as_str()?)?;
         if !eligible(&peer) {
             return None;

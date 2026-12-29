@@ -7,6 +7,11 @@ public import CmuxNextPages
 /// column with the tab or a listing. AppKit, built from the design tokens; every list and listing is the
 /// Rust owner's (``AppStoreOps``). The React page stays the default until this one reaches parity.
 public final class AppStoreNativeView: NSView, NSTextFieldDelegate {
+    private struct TabBarKey: Equatable {
+        let tab: AppStoreTab.Native
+        let showingListing: Bool
+    }
+
     let model: AppStoreModel
     private let tabBar = AppStoreLayout.stack([], vertical: false, spacing: Metrics.space1)
     private let searchField = ThemedTextField()
@@ -16,6 +21,8 @@ public final class AppStoreNativeView: NSView, NSTextFieldDelegate {
     private var content: NSView?
     private var builtWidth: CGFloat = 0
     private var rebuildQueued = false
+    private var appliedTabBarKey: TabBarKey?
+    var tabBarBuildCount = 0
 
     /// - Parameter ops: The owner's reads and the person's changes.
     public init(ops: any AppStoreOps) {
@@ -58,6 +65,10 @@ public final class AppStoreNativeView: NSView, NSTextFieldDelegate {
 
     public override var isFlipped: Bool { true }
 
+    private static func separatorFill() -> NSColor? { // theme-scoped
+        Palette.separator
+    }
+
     private func build() {
         let bar = AppStoreSurfaceView()
         searchField.placeholderString = AppStoreStrings.search
@@ -66,7 +77,7 @@ public final class AppStoreNativeView: NSView, NSTextFieldDelegate {
         searchField.setAccessibilityIdentifier("cmux.appStore.search")
         searchBox.translatesAutoresizingMaskIntoConstraints = false
         let separator = AppStoreSurfaceView()
-        separator.fill = { Palette.separator }
+        separator.fill = Self.separatorFill
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -105,6 +116,10 @@ public final class AppStoreNativeView: NSView, NSTextFieldDelegate {
     }
 
     private func buildTabs() {
+        let key = TabBarKey(tab: model.tab, showingListing: model.listing != nil)
+        guard appliedTabBarKey != key else { return }
+        appliedTabBarKey = key
+        tabBarBuildCount += 1
         // visible-only: the tab bar is the six fixed AppStoreTab.Native tabs, never a list of rows.
         for view in tabBar.arrangedSubviews { view.removeFromSuperview() }
         for tab in AppStoreTab.Native.allCases {

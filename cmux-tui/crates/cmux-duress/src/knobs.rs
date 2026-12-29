@@ -2,6 +2,8 @@
 //! `cmux-next-ios/design/duress-sim.md`), its three presets, and the spec string
 //! `PRESET[,knob=value...]` that picks a preset and overrides some of its knobs.
 
+use std::sync::OnceLock;
+
 use cmux_fault::shaper::{LinkProfile, ProfileFile};
 use serde::{Deserialize, Serialize};
 
@@ -146,7 +148,8 @@ impl Knobs {
         let Some(name) = &self.link else {
             return Ok(None);
         };
-        let file = ProfileFile::builtin();
+        static BUILTIN: OnceLock<ProfileFile> = OnceLock::new();
+        let file = BUILTIN.get_or_init(ProfileFile::builtin);
         file.get(name).cloned().map(Some).ok_or_else(|| {
             let names: Vec<&str> = file.profiles.iter().map(|p| p.name.as_str()).collect();
             format!("unknown link profile {name:?}; profiles: none, {}", names.join(", "))

@@ -38,7 +38,8 @@ export function promptLanded(rows: readonly AcpmuxRow[], promptId: string): bool
 export const ARRIVAL_PASS_MS = 100;
 export function arrivedAtTail(before: readonly AcpmuxRow[], after: readonly AcpmuxRow[]): boolean {
   if (before.length !== after.length) return true;
-  for (let index = after.length - 1; index >= Math.max(0, after.length - ARRIVAL_TAIL); index -= 1) {
+  const minIndex = after.length > ARRIVAL_TAIL ? after.length - ARRIVAL_TAIL : 0;
+  for (let index = after.length - 1; index >= minIndex; index -= 1) {
     const row = after[index]!;
     const was = before[index]!;
     if (row.id !== was.id) return true;
@@ -84,14 +85,39 @@ export function newestPromptIndex(rows: readonly AcpmuxRow[]): number {
 /// prompt, its date, the live line). The steady arm moves those at once and lets the reply drift.
 /// O(rows that came).
 export function noReplyCame(before: readonly AcpmuxRow[], after: readonly AcpmuxRow[]): boolean {
-  const first = Math.max(0, before.length - ARRIVAL_TAIL);
-  const known = new Set<string>();
-  for (let index = first; index < before.length; index += 1) known.add(before[index]!.id);
+  const beforeLen = before.length;
+  const first = beforeLen > ARRIVAL_TAIL ? beforeLen - ARRIVAL_TAIL : 0;
   for (let index = first; index < after.length; index += 1) {
     const row = after[index]!;
-    if (!known.has(row.id) && row.kind === "assistant") return false;
+    if (row.kind !== "assistant") continue;
+    const id = row.id;
+    let seen = false;
+    for (let j = first; j < beforeLen; j += 1) {
+      if (before[j]!.id === id) {
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) return false;
   }
   return true;
+}
+
+function isPromptRow(row: AcpmuxRow | undefined): row is AcpmuxRow {
+  return row?.kind === "user" && !isLineRow(row);
+}
+
+function becameCanonical(was: AcpmuxRow | undefined, row: AcpmuxRow | undefined): boolean {
+  if (!isPromptRow(was) || !isPromptRow(row)) return false;
+  // The normal path keeps the optimistic `local-*` row, but a rebuild can replace it in place.
+  // Treat that identity hand-off as the send landing even when the snapshot length is unchanged.
+  const optimistic =
+    was.id.startsWith("local-") ||
+    was.pending === true ||
+    was.delivery?.state === "sending" ||
+    was.delivery?.state === "delivered";
+  const settled = row.pending !== true && row.delivery?.state !== "sending" && row.delivery?.state !== "delivered";
+  return optimistic && settled && (was.id !== row.id || was.version !== row.version);
 }
 
 /// Whether a pass brought a sent prompt (a new user row that is no line). It lands at once with what
@@ -99,35 +125,24 @@ export function noReplyCame(before: readonly AcpmuxRow[], after: readonly Acpmux
 /// the send's window after it are the turn's and chase. O(1): inspect bounded windows at the append
 /// boundary and tail, so a prompt followed by a burst of rows is still recognized without scanning history.
 export function broughtSentPrompt(before: readonly AcpmuxRow[], after: readonly AcpmuxRow[]): boolean {
-  const promptRow = (row: AcpmuxRow | undefined): row is AcpmuxRow => row?.kind === "user" && !isLineRow(row);
-  const becameCanonical = (was: AcpmuxRow | undefined, row: AcpmuxRow | undefined) => {
-    if (!promptRow(was) || !promptRow(row)) return false;
-    // The normal path keeps the optimistic `local-*` row, but a rebuild can replace it in place.
-    // Treat that identity hand-off as the send landing even when the snapshot length is unchanged.
-    const optimistic =
-      was.id.startsWith("local-") ||
-      was.pending === true ||
-      was.delivery?.state === "sending" ||
-      was.delivery?.state === "delivered";
-    const settled = row.pending !== true && row.delivery?.state !== "sending" && row.delivery?.state !== "delivered";
-    return optimistic && settled && (was.id !== row.id || was.version !== row.version);
-  };
-  if (after.length === before.length) {
-    const first = Math.max(0, before.length - ARRIVAL_TAIL);
-    for (let index = first; index < after.length; index += 1)
-      if (becameCanonical(before[index], after[index])) return true;
+  const beforeLen = before.length;
+  const afterLen = after.length;
+  if (afterLen === beforeLen) {
+    const first = beforeLen > ARRIVAL_TAIL ? beforeLen - ARRIVAL_TAIL : 0;
+    for (let index = first; index < afterLen; index += 1) if (becameCanonical(before[index], after[index])) return true;
     return false;
   }
-  if (after.length < before.length) return false;
-  const seen = new Set<number>();
-  const first = Math.max(0, before.length - ARRIVAL_TAIL);
-  const last = Math.min(after.length, before.length + ARRIVAL_TAIL);
-  for (let index = first; index < last; index += 1) seen.add(index);
-  for (let index = Math.max(0, after.length - ARRIVAL_TAIL); index < after.length; index += 1) seen.add(index);
-  for (const index of seen) {
+  if (afterLen < beforeLen) return false;
+  const first = beforeLen > ARRIVAL_TAIL ? beforeLen - ARRIVAL_TAIL : 0;
+  const last = beforeLen + ARRIVAL_TAIL < afterLen ? beforeLen + ARRIVAL_TAIL : afterLen;
+  for (let index = first; index < last; index += 1) {
     const row = after[index]!;
-    const was = before[index];
-    if (row.kind === "user" && !isLineRow(row) && row.id !== was?.id) return true;
+    if (row.kind === "user" && !isLineRow(row) && row.id !== before[index]?.id) return true;
+  }
+  const tailStart = afterLen > ARRIVAL_TAIL ? afterLen - ARRIVAL_TAIL : 0;
+  for (let index = tailStart > last ? tailStart : last; index < afterLen; index += 1) {
+    const row = after[index]!;
+    if (row.kind === "user" && !isLineRow(row) && row.id !== before[index]?.id) return true;
   }
   return false;
 }

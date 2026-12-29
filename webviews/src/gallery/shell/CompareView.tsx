@@ -40,9 +40,17 @@ function createCompareRun() {
   let status = "idle";
   let version = 0;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const changed = () => {
     version += 1;
-    for (const listener of listeners) listener();
+    if (listeners.size === 0) return;
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   };
   const receive = (event: MessageEvent) => {
     const data = event.data as CompareFrameEvent | null;
@@ -58,7 +66,11 @@ function createCompareRun() {
   /** Resolves when every one of `arms` sent `match`. */
   const all = (arms: string[], match: (event: CompareFrameEvent) => boolean, already: (arm: string) => boolean) =>
     new Promise<void>((resolve, reject) => {
-      const pending = new Set(arms.filter((arm) => !already(arm)));
+      const pending = new Set<string>();
+      for (let i = 0; i < arms.length; i += 1) {
+        const arm = arms[i]!;
+        if (!already(arm)) pending.add(arm);
+      }
       if (!pending.size) return resolve();
       let settled = false;
       let cancel = () => {};
@@ -100,8 +112,9 @@ function createCompareRun() {
     subscribe(listener: () => void) {
       if (!listeners.size) addEventListener("message", receive);
       listeners.add(listener);
+      listenersSnapshot = null;
       return () => {
-        listeners.delete(listener);
+        if (listeners.delete(listener)) listenersSnapshot = null;
         if (!listeners.size) removeEventListener("message", receive);
       };
     },

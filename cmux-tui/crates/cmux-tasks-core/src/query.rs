@@ -202,9 +202,9 @@ fn task_key_matches(key_prefix_lower: &str, number: u64, needle_lower: &str) -> 
     let mut pos = num_buf.len();
     let mut n = number;
     loop {
-        pos -= 1;
+        pos = pos.saturating_sub(1);
         if let Some(slot) = num_buf.get_mut(pos) {
-            *slot = b'0' + (n % 10) as u8;
+            *slot = b'0'.saturating_add((n % 10) as u8);
         }
         n /= 10;
         if n == 0 {
@@ -212,7 +212,7 @@ fn task_key_matches(key_prefix_lower: &str, number: u64, needle_lower: &str) -> 
         }
     }
     let digits = num_buf.get(pos..).unwrap_or_default();
-    let total = key_prefix_lower.len() + 1 + digits.len();
+    let total = key_prefix_lower.len().saturating_add(1).saturating_add(digits.len());
     if total <= 64 {
         let mut stack = [0u8; 64];
         let p_len = key_prefix_lower.len();
@@ -222,7 +222,7 @@ fn task_key_matches(key_prefix_lower: &str, number: u64, needle_lower: &str) -> 
         if let Some(dash) = stack.get_mut(p_len) {
             *dash = b'-';
         }
-        if let Some(dst) = stack.get_mut(p_len + 1..total) {
+        if let Some(dst) = stack.get_mut(p_len.saturating_add(1)..total) {
             dst.copy_from_slice(digits);
         }
         if let Some(key_bytes) = stack.get(..total)
@@ -347,7 +347,7 @@ pub fn list(state: &State, caller: &Principal, filter: &ListFilter) -> Vec<TaskV
 
 pub fn detail(state: &State, reference: &str) -> Option<TaskDetail> {
     let id = state.resolve_task(reference)?;
-    let task = &state.tasks[&id];
+    let task = state.tasks.get(&id)?;
     let mut comments: Vec<Comment> =
         state.comments.values().filter(|c| c.task == id && !c.deleted).cloned().collect();
     comments.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));

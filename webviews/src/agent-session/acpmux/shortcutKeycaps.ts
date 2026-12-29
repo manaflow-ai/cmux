@@ -22,21 +22,34 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 /// A shortcut's display string as one cap per key, in order: "⇧⌘P" is ["⇧", "⌘", "P"]. A chord
 /// ("⌘K ⌘S") keeps its strokes apart, so the result is one list of caps per stroke. The key after
 /// the modifiers stays whole ("F12", "Space").
+const isWs = (code: number) => code <= 32 || code === 160 || code === 0xfeff || (code >= 0x2000 && code <= 0x200a);
+
 export function splitShortcutKeycaps(display: string | undefined): string[][] {
   if (!display) return [];
-  return display
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((stroke) => {
-      const caps: string[] = [];
-      const chars = Array.from(stroke);
-      let index = 0;
-      while (index < chars.length && chars[index]! in MODIFIERS) caps.push(chars[index++]!);
-      const key = chars.slice(index).join("");
-      if (key) caps.push(key);
-      return caps;
-    });
+  const out: string[][] = [];
+  const len = display.length;
+  let pos = 0;
+  while (pos < len) {
+    while (pos < len && isWs(display.charCodeAt(pos))) pos += 1;
+    if (pos >= len) break;
+    let end = pos + 1;
+    while (end < len && !isWs(display.charCodeAt(end))) end += 1;
+    const caps: string[] = [];
+    let i = pos;
+    while (i < end) {
+      const ch = display[i]!;
+      if (Object.prototype.hasOwnProperty.call(MODIFIERS, ch)) {
+        caps.push(ch);
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    if (i < end) caps.push(display.slice(i, end));
+    out.push(caps);
+    pos = end + 1;
+  }
+  return out;
 }
 
 /// The display string in `aria-keyshortcuts` syntax: "⇧⌘P" is "Shift+Meta+P", a chord's strokes
@@ -44,7 +57,17 @@ export function splitShortcutKeycaps(display: string | undefined): string[][] {
 export function ariaKeyshortcuts(display: string | undefined): string | undefined {
   const strokes = splitShortcutKeycaps(display);
   if (strokes.length === 0) return undefined;
-  return strokes.map((caps) => caps.map((cap) => MODIFIERS[cap] ?? KEY_NAMES[cap] ?? cap).join("+")).join(" ");
+  let out = "";
+  for (let i = 0; i < strokes.length; i += 1) {
+    if (i > 0) out += " ";
+    const caps = strokes[i]!;
+    for (let j = 0; j < caps.length; j += 1) {
+      if (j > 0) out += "+";
+      const cap = caps[j]!;
+      out += MODIFIERS[cap] ?? KEY_NAMES[cap] ?? cap;
+    }
+  }
+  return out;
 }
 
 /// The gallery pins a look here; the app leaves it unset and reads the experiment.

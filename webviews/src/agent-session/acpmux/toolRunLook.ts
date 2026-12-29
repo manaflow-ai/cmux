@@ -7,21 +7,31 @@ import { useSyncExternalStore } from "react";
 /// does both. The native host sends no value, so the default holds there.
 export type ToolRunLook = "kind" | "pencil" | "quiet" | "quiet-pencil";
 
-const LOOKS: readonly ToolRunLook[] = ["kind", "pencil", "quiet", "quiet-pencil"];
 let current: ToolRunLook = "kind";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureToolRunLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "kind";
+  const next: ToolRunLook = value === "pencil" || value === "quiet" || value === "quiet-pencil" ? value : "kind";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

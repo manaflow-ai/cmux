@@ -62,10 +62,10 @@ fn run(path: PathBuf, expected: Option<u32>) -> Result<(), String> {
     // SAFETY: handle was opened above and is no longer needed.
     unsafe { dlclose(handle) };
     println!("loaded {}: cmux_layout_reducer_ffi_abi_version={actual}", path.display());
-    if let Some(expected) = expected {
-        if actual != expected {
-            return Err(format!("ABI mismatch: loaded {actual}, expected {expected}"));
-        }
+    if let Some(expected) = expected
+        && actual != expected
+    {
+        return Err(format!("ABI mismatch: loaded {actual}, expected {expected}"));
     }
     Ok(())
 }

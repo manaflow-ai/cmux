@@ -3,7 +3,7 @@
 //! 50 MB one costs that line, not the file (`scale_stress.rs` covers the index at scale).
 //!
 //! Leo, 2026-11-17: "we should be stress testing everything that isn't already stress tested".
-//! Manual: `cargo test -p cmux-chat-index --release --test degenerate_transcripts -- --ignored
+//! Manual: `cargo test -p cmux-chat-index --release --test it degenerate_transcripts:: -- --ignored
 //! --nocapture`.
 
 use cmux_chat_index::{AdapterKind, ChatIndex, ChatRoot, RootSource};

@@ -239,7 +239,7 @@ impl ResourceStream {
         })?;
         self.cancellation.send()?;
         while let Some((item, size)) = self.pending_items.pop_front() {
-            self.pending_bytes -= size;
+            self.pending_bytes = self.pending_bytes.saturating_sub(size);
             (self.item_validator)(&item)?;
         }
         let mut response_seen = false;
@@ -366,7 +366,7 @@ impl ResourceStream {
         match self.recv_poll(None)? {
             StreamPoll::Item(item) => Ok(Some(item)),
             StreamPoll::End => Ok(None),
-            StreamPoll::TimedOut => unreachable!("unbounded receive cannot time out as a poll"),
+            StreamPoll::TimedOut => Err(Error::Timeout("unbounded receive timed out".into())),
         }
     }
 
@@ -387,7 +387,7 @@ impl ResourceStream {
     fn recv_poll(&mut self, deadline: Option<Instant>) -> Result<StreamPoll<StreamItem>> {
         loop {
             if let Some((item, size)) = self.pending_items.pop_front() {
-                self.pending_bytes -= size;
+                self.pending_bytes = self.pending_bytes.saturating_sub(size);
                 return Ok(StreamPoll::Item(item));
             }
             if let Some(end) = &self.end {
@@ -472,7 +472,7 @@ impl ResourceStream {
         }
         let item = self.decode_item(envelope)?;
         self.pending_items.push_back((item, size));
-        self.pending_bytes += size;
+        self.pending_bytes = self.pending_bytes.saturating_add(size);
         Ok(())
     }
 

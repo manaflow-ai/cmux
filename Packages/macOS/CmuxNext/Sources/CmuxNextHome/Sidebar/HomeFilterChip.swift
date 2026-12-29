@@ -33,9 +33,24 @@ final class HomeFilterChip: ClickableButton {
         }
     }
 
+    struct AppliedTintState: Equatable {
+        let tintColor: CGColor
+        let backgroundColor: CGColor
+    }
+
+    private struct IntrinsicSizeKey: Equatable {
+        let metrics: HomeSidebarHeaderMetrics
+        let font: NSFont?
+        let title: String
+        let attributedTitleLength: Int
+    }
+
     /// The chip's words ("Unread"): the drawn title is them and the xmark.
     let label: String
     private var cachedTitleKey: TitleCacheKey?
+    private var cachedIntrinsicKey: IntrinsicSizeKey?
+    private(set) var appliedTintState: AppliedTintState?
+    private(set) var cachedIntrinsicSize: NSSize?
     var resolveXmarkSymbol: @MainActor (CGFloat, NSColor) -> NSImage? = { pointSize, accent in
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: TypeScale.emphasis)
             .applying(NSImage.SymbolConfiguration(paletteColors: [accent]))
@@ -59,6 +74,8 @@ final class HomeFilterChip: ClickableButton {
     /// The text at ``metrics``, then the tint (and the xmark) over the new font.
     private func applyMetrics() {
         font = Typography.system(size: metrics.chipFontSize, weight: TypeScale.emphasis)
+        cachedIntrinsicKey = nil
+        cachedIntrinsicSize = nil
         invalidateIntrinsicContentSize()
         applyTint()
     }
@@ -89,22 +106,35 @@ final class HomeFilterChip: ClickableButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var intrinsicContentSize: NSSize {
+        let key = IntrinsicSizeKey(metrics: metrics, font: font, title: title, attributedTitleLength: attributedTitle.length)
+        if cachedIntrinsicKey == key, let cachedIntrinsicSize { return cachedIntrinsicSize }
         let size = super.intrinsicContentSize
-        return NSSize(width: (size.width + 2 * metrics.chipPadding).rounded(.up), height: metrics.chipHeight)
+        let computed = NSSize(width: (size.width + 2 * metrics.chipPadding).rounded(.up), height: metrics.chipHeight)
+        cachedIntrinsicKey = key
+        cachedIntrinsicSize = computed
+        return computed
     }
 
     override var fittingSize: NSSize { intrinsicContentSize }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        let radius = Metrics.buttonCornerRadius(fitting: bounds.size)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
     }
 
     /// The accent text and fill in the view's theme scope (also on a theme or appearance change).
     func applyTint() {
-        let accent = performWithTheme { Palette.litGlyph }
-        contentTintColor = accent
-        layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
+        let (accent, accentCG, bgCG) = performWithTheme {
+            let accent = Palette.litGlyph
+            return (accent, accent.cgColor, accent.withAlphaComponent(0.16).cgColor)
+        }
+        let nextTint = AppliedTintState(tintColor: accentCG, backgroundColor: bgCG)
+        if appliedTintState != nextTint || layer?.backgroundColor != bgCG {
+            contentTintColor = accent
+            if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+            appliedTintState = nextTint
+        }
         let font = font ?? Typography.system(size: metrics.chipFontSize, weight: TypeScale.emphasis)
         var resolvedColor: NSColor?
         effectiveAppearance.performAsCurrentDrawingAppearance { resolvedColor = accent.usingColorSpace(.extendedSRGB) }
@@ -114,6 +144,8 @@ final class HomeFilterChip: ClickableButton {
         if text.length > 0 { text.addAttribute(.kern, value: Self.xmarkKern, range: NSRange(location: text.length - 1, length: 1)) }
         let mark = xmark(resolvedColor ?? accent, font: font)
         text.append(mark.string)
+        cachedIntrinsicKey = nil
+        cachedIntrinsicSize = nil
         attributedTitle = text
         cachedTitleKey = mark.resolved ? key : nil
     }

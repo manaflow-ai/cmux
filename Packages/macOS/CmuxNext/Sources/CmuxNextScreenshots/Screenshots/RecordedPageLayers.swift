@@ -1,3 +1,4 @@
+package import CmuxNextCompat
 package import AppKit
 
 /// A window recording's newest Chromium page images (CmuxNextApp's `DebugWindowRecord`, Debug and bench builds).

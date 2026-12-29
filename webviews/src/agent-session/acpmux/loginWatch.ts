@@ -3,6 +3,7 @@
 // pane used to wait for its own focus to come back, and a login run in a split beside the composer
 // never takes it away (GitHub Copilot (OpenCode), 2026-12-14). harnessSetup.ts follows a pick's own
 // login the same way.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { confirmedLogin, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
 
 export type LoginWatchDeps = {
@@ -29,14 +30,39 @@ const watches = new Map<string, () => void>();
 export function watchLogin(harness: string, deps: LoginWatchDeps): () => void {
   watches.get(harness)?.();
   let live = true;
+  let paused = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopVisibility: (() => void) | undefined;
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   const stop = () => {
     live = false;
-    if (timer) clearTimeout(timer);
+    paused = false;
+    clearTimer();
+    stopVisibility?.();
+    stopVisibility = undefined;
     if (watches.get(harness) === stop) watches.delete(harness);
   };
   watches.set(harness, stop);
   const ends = Date.now() + (deps.waitMs ?? WAIT_MS);
+  const armPoll = () => {
+    if (!live) return;
+    if (isPageHidden()) {
+      clearTimer();
+      paused = true;
+      return;
+    }
+    paused = false;
+    clearTimer();
+    timer = setTimeout(() => {
+      timer = undefined;
+      void look();
+    }, deps.pollMs ?? POLL_MS);
+  };
   const look = async () => {
     if (!live) return;
     const row = await deps.check(harness).catch(() => undefined);
@@ -51,8 +77,25 @@ export function watchLogin(harness: string, deps: LoginWatchDeps): () => void {
       stop();
       return;
     }
-    timer = setTimeout(() => void look(), deps.pollMs ?? POLL_MS);
+    armPoll();
   };
-  timer = setTimeout(() => void look(), deps.pollMs ?? POLL_MS);
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!live) return;
+    if (hidden) {
+      if (timer !== undefined) {
+        clearTimer();
+        paused = true;
+      }
+      return;
+    }
+    if (!paused) return;
+    paused = false;
+    if (Date.now() >= ends) {
+      stop();
+      return;
+    }
+    void look();
+  });
+  armPoll();
   return stop;
 }

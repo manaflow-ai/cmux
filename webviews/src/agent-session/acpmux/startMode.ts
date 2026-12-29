@@ -35,16 +35,37 @@ let failedAsks = 0;
 /// gives a new page its first frame).
 let memory: Record<string, StartMode | null> | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 /// Told only when an answer may have changed (they ask again).
 const askers = new Set<() => void>();
+let askersSnapshot: (() => void)[] | null = null;
 
 function notify(): void {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
+}
+
+function latestHarnessKey(all: Record<string, StartMode | null>, harness: string): string | undefined {
+  const prefix = `${harness}\u0000`;
+  let latest: string | undefined;
+  for (const other in all) {
+    if (Object.hasOwn(all, other) && other.startsWith(prefix)) latest = other;
+  }
+  return latest;
 }
 
 const keyOf = (harness: string, cwd?: string) => `${harness}\u0000${cwd ?? ""}`;
@@ -96,14 +117,12 @@ export function cachedStartMode(harness: string | undefined, cwd?: string): Kept
   if (!harness) return undefined;
   const all = load();
   const key = keyOf(harness, cwd);
-  if (key in all) {
+  if (Object.hasOwn(all, key)) {
     const mode = all[key];
     return valid(mode) ? mode : undefined;
   }
   // Answers are kept latest last (`rememberStartMode`).
-  const latest = Object.keys(all)
-    .filter((other) => other.startsWith(`${harness}\u0000`))
-    .at(-1);
+  const latest = latestHarnessKey(all, harness);
   const mode = latest === undefined ? undefined : all[latest];
   return valid(mode) ? { ...mode, borrowed: true } : undefined;
 }
@@ -114,9 +133,14 @@ export function cachedStartMode(harness: string | undefined, cwd?: string): Kept
 function keptAnswer(harness: string, cwd?: string): KeptStartMode | null | undefined {
   const all = load();
   const key = keyOf(harness, cwd);
-  if (key in all || Object.keys(all).some((other) => other.startsWith(`${harness}\u0000`)))
-    return cachedStartMode(harness, cwd) ?? null;
-  return undefined;
+  if (Object.hasOwn(all, key)) {
+    const mode = all[key];
+    return valid(mode) ? mode : null;
+  }
+  const latest = latestHarnessKey(all, harness);
+  if (latest === undefined) return undefined;
+  const mode = all[latest];
+  return valid(mode) ? { ...mode, borrowed: true } : null;
 }
 
 /// acpmux's last answer for `harness` in this very folder; none borrowed from another.
@@ -127,14 +151,15 @@ export function exactStartMode(harness: string | undefined, cwd?: string): Start
 
 /// Keeps `mode` as acpmux's answer for `harness` in `cwd` (none: acpmux sets none there).
 export function rememberStartMode(harness: string, cwd: string | undefined, mode: StartMode | undefined): void {
-  const all = { ...load() };
+  const current = load();
   const key = keyOf(harness, cwd);
-  const before = all[key];
+  const hasKey = Object.hasOwn(current, key);
+  const before = hasKey ? current[key] : undefined;
   const same = mode
     ? valid(before) && before.modeId === mode.modeId && before.name === mode.name
-    : key in all && before === null;
-  const ofHarness = (other: string) => other.startsWith(`${harness}\u0000`);
-  if (same && Object.keys(all).filter(ofHarness).at(-1) === key) return;
+    : hasKey && before === null;
+  if (same && latestHarnessKey(current, harness) === key) return;
+  const all = { ...current };
   // Latest last: a folder with no answer of its own draws this one.
   delete all[key];
   all[key] = mode ?? null;
@@ -170,24 +195,20 @@ export function rememberFullAccess(field: unknown, ticket: number = fullAccessTi
   notify();
 }
 
+const getFullAccessManaged = () => fullAccessManaged;
+const getProbeState = () => `${generation}:${failedAsks}`;
+const getStartModeState = () => `${generation}:${version}`;
+
 /// Whether full access is managed off: the mode menu disables its full-access rows.
 export function useFullAccessManaged(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => fullAccessManaged,
-    () => fullAccessManaged,
-  );
+  return useSyncExternalStore(subscribe, getFullAccessManaged, getFullAccessManaged);
 }
 
 /// A shown chat whose menu has a full-access row learns whether full access is managed off: once
 /// per generation (a connect, `_acpmux/start_mode_changed`, a pick), and only when no pending chat
 /// asked in it, so a push costs acpmux one ask, not one per composer (#23322).
 export function useFullAccessProbe(harness: string | undefined, cwd: string | undefined, enabled: boolean): void {
-  const asked = useSyncExternalStore(
-    subscribe,
-    () => `${generation}:${failedAsks}`,
-    () => `${generation}:${failedAsks}`,
-  );
+  const asked = useSyncExternalStore(subscribe, getProbeState, getProbeState);
   useEffect(() => {
     if (!enabled || !harness) return;
     let live = true;
@@ -217,7 +238,15 @@ export function resetStartModesForTests(): void {
 /// acpmux's answer may have changed: every pending chat asks again.
 export function startModeChanged(): void {
   generation += 1;
-  for (const asker of askers) asker();
+  if (askers.size > 0) {
+    if (askersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const asker of askers) snap.push(asker);
+      askersSnapshot = snap;
+    }
+    const snap = askersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  }
   notify();
 }
 
@@ -275,7 +304,10 @@ export const onStartModeKept = subscribe;
 /// Calls `asker` whenever acpmux's answer may have changed: a pending chat asks again.
 export function onStartModeAskAgain(asker: () => void): () => void {
   askers.add(asker);
-  return () => void askers.delete(asker);
+  askersSnapshot = null;
+  return () => {
+    if (askers.delete(asker)) askersSnapshot = null;
+  };
 }
 
 /// The mode a new chat on `harness` in `cwd` starts in, while `enabled`: acpmux's kept answer from
@@ -286,12 +318,9 @@ export function useStartMode(
   cwd: string | undefined,
   enabled: boolean,
 ): KeptStartMode | null | undefined {
-  const state = useSyncExternalStore(
-    subscribe,
-    () => `${generation}:${version}`,
-    () => `${generation}:${version}`,
-  );
-  const asked = state.split(":")[0];
+  const state = useSyncExternalStore(subscribe, getStartModeState, getStartModeState);
+  const colon = state.indexOf(":");
+  const asked = colon < 0 ? state : state.slice(0, colon);
   const key = enabled && harness ? keyOf(harness, cwd) : undefined;
   useEffect(() => {
     if (key && harness) void askStartMode(harness, cwd);

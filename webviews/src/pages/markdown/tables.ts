@@ -45,6 +45,7 @@ import {
 } from "../../scrollers";
 import { watchPress } from "../../ui/pressRelease";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /**
  * Column widths, in CSS pixels, for each table of the open file. A table is known by its index in
@@ -351,6 +352,11 @@ export class ResizableTableView extends TableView {
     this.dom.addEventListener("wheel", this.shiftWheel, { passive: false });
     // The box and the table change size with the pane, the text width, an edit and a column drag.
     this.stopResize = observeElementsResize([this.dom, this.table], this.onResize);
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (this.destroyed || hidden || !this.pendingLayout) return;
+      this.pendingLayout = false;
+      this.prepareLayoutChanged(false)?.();
+    }, this.dom.ownerDocument);
     this.unsubscribe = widths?.subscribe(() => this.applySaved()) ?? (() => {});
     // Its thin thumb fades in and out under the scrollbar fade (scrollers.ts SIDEWAYS_INK).
     this.unfade = followShownScrollerFade(this.dom, SIDEWAYS_INK);
@@ -362,6 +368,9 @@ export class ResizableTableView extends TableView {
   private readonly unfade: () => void;
 
   private readonly stopResize: () => void;
+  private readonly stopVisibility: () => void;
+  private pendingLayout = false;
+  private destroyed = false;
   /** Where the pointer last was over the table's box (client coordinates); null once it left. */
   private pointer: { x: number; y: number } | null = null;
   /** Last applied handle styles so 120Hz hover over the same boundary skips redundant style writes. */
@@ -372,7 +381,12 @@ export class ResizableTableView extends TableView {
    * pointer (shown only if it is on a boundary now), never stays where the pointer no longer is.
    */
   private prepareLayoutChanged(fromObserver: boolean): (() => void) | undefined {
+    if (this.destroyed) return undefined;
     const box = this.dom;
+    if (isPageHidden(box.ownerDocument)) {
+      this.pendingLayout = true;
+      return undefined;
+    }
     const scrollLeft = box.scrollLeft;
     const clientWidth = box.clientWidth;
     const scrollWidth = box.scrollWidth;
@@ -397,6 +411,7 @@ export class ResizableTableView extends TableView {
       }
     }
     return () => {
+      if (this.destroyed) return;
       if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
       if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right)
         box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
@@ -738,6 +753,8 @@ export class ResizableTableView extends TableView {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.stopVisibility();
     this.stopDrag?.();
     this.stopDrag = undefined;
     this.unfade();

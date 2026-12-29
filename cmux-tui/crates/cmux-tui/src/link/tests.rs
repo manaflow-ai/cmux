@@ -572,3 +572,8 @@ fn server_config_path_follows_the_server_layout() {
     assert_eq!(server_config_path_in(None, None, true), None);
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+#[test]
+fn left_on_mac_note_matches_acpmux() {
+    assert_eq!(cmux_tui_link_sync::LEFT_ON_MAC_NOTE, acpmux::left_on_mac::NOTE);
+}

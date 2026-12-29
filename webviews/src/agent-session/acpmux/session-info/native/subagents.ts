@@ -88,8 +88,20 @@ export function subagentsSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const { limits, sessions, waiting } = input;
-  const workflowIds = new Set((input.workflows ?? []).map((workflow) => workflow.id));
-  const agents = workflowIds.size > 0 ? input.agents.filter((agent) => !workflowIds.has(agent.id)) : input.agents;
+  let workflowIds: Set<string> | undefined;
+  if (input.workflows && input.workflows.length > 0) {
+    workflowIds = new Set<string>();
+    for (let i = 0; i < input.workflows.length; i += 1) workflowIds.add(input.workflows[i]!.id);
+  }
+  let agents: readonly Subagent[] = input.agents;
+  if (workflowIds) {
+    const filtered: Subagent[] = [];
+    for (let i = 0; i < input.agents.length; i += 1) {
+      const agent = input.agents[i]!;
+      if (!workflowIds.has(agent.id)) filtered.push(agent);
+    }
+    agents = filtered;
+  }
   const limitSet = limits?.maxRunningSource !== undefined && limits.maxRunningSource !== "default";
   if (agents.length + sessions.length === 0 && !limitSet) return undefined;
   const rows: NativeInfoRow[] = [];
@@ -179,16 +191,13 @@ export function subagentsSection(
     else if (status === "running") runningChildren.push(sessionLine(child));
     else ended.push(sessionLine(child));
   }
-  const running: SubagentLine[] = new Array<SubagentLine>(
-    waitingChildren.length + nestedAgents.length + runningChildren.length,
-  );
-  let cursor = 0;
-  for (let i = 0; i < waitingChildren.length; i += 1) running[cursor++] = waitingChildren[i]!;
+  const running: SubagentLine[] = [];
+  for (let i = 0; i < waitingChildren.length; i += 1) running.push(waitingChildren[i]!);
   for (let i = 0; i < nestedAgents.length; i += 1) {
     const entry = nestedAgents[i]!;
-    running[cursor++] = agentLine(entry.agent, entry.depth);
+    running.push(agentLine(entry.agent, entry.depth));
   }
-  for (let i = 0; i < runningChildren.length; i += 1) running[cursor++] = runningChildren[i]!;
+  for (let i = 0; i < runningChildren.length; i += 1) running.push(runningChildren[i]!);
   ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
   const endedCounts = (lines: readonly SubagentLine[]): string => {
     let done = 0;
@@ -219,79 +228,90 @@ export function subagentsSection(
     agent: Subagent,
     on: NonNullable<SubagentsSectionInput["resume"]>,
     run: ResumeRun | undefined,
-  ): NativeInfoButton => ({
-    label: t("subagents.resume"),
-    symbol: "arrow.clockwise",
-    action: actions.add(`subagents.resume:${agent.id}`, () => on.run(agent)),
-    ...(run?.busy ? { disabled: true } : {}),
-  });
+  ): NativeInfoButton => {
+    const button: NativeInfoButton = {
+      label: t("subagents.resume"),
+      symbol: "arrow.clockwise",
+      action: actions.add(`subagents.resume:${agent.id}`, () => on.run(agent)),
+    };
+    if (run?.busy) button.disabled = true;
+    return button;
+  };
   const lineRow = (
     item: SubagentLine,
     waveIndex: number | undefined,
     button: NativeInfoButton | undefined,
     run: ResumeRun | undefined,
-  ): NativeInfoRow => ({
-    id: item.key,
-    symbol: item.agent ? "bubble.left" : "bubble.left.and.bubble.right",
-    title: item.name,
+  ): NativeInfoRow => {
+    const trailing = item.time && item.state ? `${item.time} · ${item.state}` : item.time || item.state || "";
+    const help = item.kind && item.task ? `${item.kind}\n${item.task}` : item.kind || item.task;
+    const row: NativeInfoRow = {
+      id: item.key,
+      symbol: item.agent ? "bubble.left" : "bubble.left.and.bubble.right",
+      title: item.name,
+      trailing,
+      tone: TONE[item.status],
+      identityTone: agentTone(item.identity),
+    };
     // A refused Resume says why where the row's detail goes.
-    ...(run?.key ? { detail: t(run.key) } : item.detail && item.detail !== item.name ? { detail: item.detail } : {}),
-    ...(item.progress ? { progress: item.progress } : {}),
-    trailing: [item.time, item.state].filter(Boolean).join(" · "),
-    tone: TONE[item.status],
-    identityTone: agentTone(item.identity),
-    ...(item.working ? { working: true } : {}),
-    ...(waveIndex !== undefined ? { wave: nativeInfoWave(waveIndex) } : {}),
-    ...(item.depth > 0 ? { indent: Math.min(item.depth, 3) } : {}),
-    ...(item.open ? { action: actions.add(`subagents.open:${item.key}`, item.open) } : {}),
-    ...([item.kind, item.task].filter(Boolean).length > 0
-      ? { help: [item.kind, item.task].filter(Boolean).join("\n") }
-      : {}),
-    ...(item.harness ? { harness: item.harness } : {}),
-    ...(button ? { buttons: [button] } : {}),
-  });
+    if (run?.key) row.detail = t(run.key);
+    else if (item.detail && item.detail !== item.name) row.detail = item.detail;
+    if (item.progress) row.progress = item.progress;
+    if (item.working) row.working = true;
+    if (waveIndex !== undefined) row.wave = nativeInfoWave(waveIndex);
+    if (item.depth > 0) row.indent = Math.min(item.depth, 3);
+    if (item.open) row.action = actions.add(`subagents.open:${item.key}`, item.open);
+    if (help) row.help = help;
+    if (item.harness) row.harness = item.harness;
+    if (button) row.buttons = [button];
+    return row;
+  };
   const showAll = input.showAll ?? false;
-  const shown = showAll ? running : running.slice(0, SUBAGENTS_SHOWN);
+  const shownCount = showAll ? running.length : Math.min(running.length, SUBAGENTS_SHOWN);
   let waveIndex = 0;
-  rows.push(
-    ...shown.map((item) => {
-      const index = working(item.status) ? waveIndex++ : undefined;
-      return line(item, index);
-    }),
-  );
+  for (let i = 0; i < shownCount; i += 1) {
+    const item = running[i]!;
+    const index = working(item.status) ? waveIndex++ : undefined;
+    rows.push(line(item, index));
+  }
   if (running.length > SUBAGENTS_SHOWN) {
     const onShowAll = input.onShowAll;
-    rows.push({
+    const moreRow: NativeInfoRow = {
       id: "more",
       symbol: showAll ? "chevron.up" : "chevron.down",
       title: showAll
         ? t("sessionInfo.subagents.less")
         : t("sessionInfo.subagents.more", { n: running.length - SUBAGENTS_SHOWN }),
       tone: "muted",
-      ...(onShowAll ? { action: actions.add("subagents.more", () => onShowAll(!showAll)) } : {}),
-    });
+    };
+    if (onShowAll) moreRow.action = actions.add("subagents.more", () => onShowAll(!showAll));
+    rows.push(moreRow);
   }
   if (ended.length > 0) {
     const endedOpen = input.endedOpen ?? false;
     const onEndedOpen = input.onEndedOpen;
-    rows.push({
+    const endedRow: NativeInfoRow = {
       id: "ended",
       symbol: endedOpen ? "chevron.down" : "chevron.right",
       title: endedCounts(ended),
-      ...(onEndedOpen ? { action: actions.add("subagents.ended", () => onEndedOpen(!endedOpen)) } : {}),
-    });
-    if (endedOpen) rows.push(...ended.map(line));
+    };
+    if (onEndedOpen) endedRow.action = actions.add("subagents.ended", () => onEndedOpen(!endedOpen));
+    rows.push(endedRow);
+    if (endedOpen) {
+      for (let i = 0; i < ended.length; i += 1) rows.push(line(ended[i]!));
+    }
   }
   const meta = subagentCounts(t, agents, waiting, sessions, now);
-  return {
+  const section: NativeInfoSection = {
     id: "subagents",
     group: "running",
     title: t("summary.subagents"),
-    ...(meta ? { meta } : {}),
     open: input.open,
     foldable: true,
     rows,
   };
+  if (meta) section.meta = meta;
+  return section;
 }
 
 /// SubagentLimitStepper's line: "Started chats: 8 of 16 at once", "3 queued" while some wait, Reset when the
@@ -320,31 +340,33 @@ function limitRow(
     const raise = clampRunning(max + 1);
     const lowerAction = onStep ? () => onStep(-1) : onSet ? () => onSet(lower, max) : undefined;
     const raiseAction = onStep ? () => onStep(1) : onSet ? () => onSet(raise, max) : undefined;
-    if (lowerAction)
-      buttons.push({
+    if (lowerAction) {
+      const btn: NativeInfoButton = {
         label: t("sessionInfo.subagents.limit.lower", { n: lower }),
         symbol: "minus",
         action: actions.add("subagents.limitLower", lowerAction),
-        ...(max <= MAX_RUNNING.min ? { disabled: true } : {}),
-      });
-    if (raiseAction)
-      buttons.push({
+      };
+      if (max <= MAX_RUNNING.min) btn.disabled = true;
+      buttons.push(btn);
+    }
+    if (raiseAction) {
+      const btn: NativeInfoButton = {
         label: t("sessionInfo.subagents.limit.raise", { n: raise }),
         symbol: "plus",
         action: actions.add("subagents.limitRaise", raiseAction),
-        ...(max >= MAX_RUNNING.max ? { disabled: true } : {}),
-      });
+      };
+      if (max >= MAX_RUNNING.max) btn.disabled = true;
+      buttons.push(btn);
+    }
   }
-  return {
+  const row: NativeInfoRow = {
     id: "limit",
     symbol: "gauge.with.dots.needle.33percent",
     title: t("sessionInfo.subagents.limit.startedChats", { running, max }),
-    ...(state === "failed"
-      ? { detail: t("sessionInfo.subagents.limit.refused") }
-      : queued > 0
-        ? { detail: t("sessionInfo.subagents.limit.queued", { n: queued }) }
-        : {}),
     trailing: String(max),
-    ...(buttons.length > 0 ? { buttons } : {}),
   };
+  if (state === "failed") row.detail = t("sessionInfo.subagents.limit.refused");
+  else if (queued > 0) row.detail = t("sessionInfo.subagents.limit.queued", { n: queued });
+  if (buttons.length > 0) row.buttons = buttons;
+  return row;
 }

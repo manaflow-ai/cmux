@@ -13,6 +13,10 @@
 #                  print its exit code and first line; repeatable. A nonzero exit fails the read-back.
 # Prints NCR lines; the temp folder is removed at the end.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 dmg="" build="" mark=""
 chief_marks=()
 helps=()
@@ -39,14 +43,18 @@ echo "NCR host $(hostname -s) macOS $(sw_vers -productVersion) dmg $dmg"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/nightly-cli-readback.XXXXXX")"
 mnt=""
-cleanup() { [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1; rm -rf "$work"; }
+cleanup() { [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"; rm -rf "$work"; }
 trap cleanup EXIT
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "NCR download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-nightly-cli-readback/1 "NCR" || { echo "NCR download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "NCR download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 src="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
 ditto "$src" "$work/app.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 app="$work/app.app"
 plist="$app/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion CFBundleIdentifier; do

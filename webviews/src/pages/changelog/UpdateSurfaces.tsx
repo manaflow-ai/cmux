@@ -40,6 +40,7 @@ import {
 } from "react";
 import { CARD_SCROLL_ATTRIBUTE, installScrollEdges } from "../../scrollers";
 import { motionMode } from "../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { ChangePullRequest } from "./ChangePullRequest";
 import { getColorScheme, subscribeColorScheme } from "./colorScheme";
 import { Doodle, DoodleActions, DoodleHeadline } from "./doodle/UpdateDoodle";
@@ -614,8 +615,31 @@ function useHoverPreview({
   // at most PREVIEW_MAX_PX.
   const count = entries.length;
   useLayoutEffect(() => {
-    if (!mounted || !list.current) return;
-    setHeight(Math.ceil(Math.min(list.current.scrollHeight, PREVIEW_MAX_PX)));
+    const el = list.current;
+    if (!mounted || !el) return;
+    const doc = el.ownerDocument;
+    const measure = () => {
+      if (isPageHidden(doc) || !list.current) return false;
+      setHeight(Math.ceil(Math.min(list.current.scrollHeight, PREVIEW_MAX_PX)));
+      return true;
+    };
+    if (measure()) return;
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      measure();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [mounted, count]);
   useLayoutEffect(() => {
     if (!want) {
@@ -639,35 +663,56 @@ function useHoverPreview({
       setWarm(true);
       return;
     }
-    const rest = list.current?.closest(".wn-updated")?.querySelector<HTMLElement>(".wn-card-rest");
-    const target = Math.ceil((rest?.getBoundingClientRect().height ?? 0) + height);
-    if (forced || !sized.current || height === 0) {
-      setShown(height > 0);
-      return;
-    }
-    // The host grows the card's view first; the preview opens once the room is there, so the glass's
-    // top edge never runs past the view's (or after a short wait, in case the host cannot grow).
-    asked.current = true;
-    sized.current(target);
-    const view = globalThis.window;
-    const roomy = () => !view || view.innerHeight >= target - 1;
-    if (roomy()) {
-      setShown(true);
-      return;
-    }
-    const open = () => {
-      view.removeEventListener("resize", onResize);
-      clearTimeout(timer);
-      setShown(true);
+    const doc = list.current?.ownerDocument ?? document;
+    let done = false;
+    let cleanupOpen: (() => void) | undefined;
+    let stopVis = () => {};
+    const openPreview = () => {
+      if (done || isPageHidden(doc)) return false;
+      done = true;
+      stopVis();
+      const rest = list.current?.closest(".wn-updated")?.querySelector<HTMLElement>(".wn-card-rest");
+      const target = Math.ceil((rest?.getBoundingClientRect().height ?? 0) + height);
+      if (forced || !sized.current || height === 0) {
+        setShown(height > 0);
+        return true;
+      }
+      // The host grows the card's view first; the preview opens once the room is there, so the glass's
+      // top edge never runs past the view's (or after a short wait, in case the host cannot grow).
+      asked.current = true;
+      sized.current(target);
+      const view = globalThis.window;
+      const roomy = () => !view || view.innerHeight >= target - 1;
+      if (roomy()) {
+        setShown(true);
+        return true;
+      }
+      const open = () => {
+        view.removeEventListener("resize", onResize);
+        clearTimeout(timer);
+        setShown(true);
+      };
+      const onResize = () => {
+        if (roomy()) open();
+      };
+      view.addEventListener("resize", onResize, { passive: true });
+      const timer = setTimeout(open, PREVIEW_ROOM_WAIT_MS);
+      cleanupOpen = () => {
+        view.removeEventListener("resize", onResize);
+        clearTimeout(timer);
+      };
+      return true;
     };
-    const onResize = () => {
-      if (roomy()) open();
-    };
-    view.addEventListener("resize", onResize, { passive: true });
-    const timer = setTimeout(open, PREVIEW_ROOM_WAIT_MS);
+    if (!openPreview()) {
+      stopVis = onPageVisibilityChange((hidden) => {
+        if (!hidden) openPreview();
+      }, doc);
+      if (!isPageHidden(doc)) openPreview();
+    }
     return () => {
-      view.removeEventListener("resize", onResize);
-      clearTimeout(timer);
+      done = true;
+      stopVis();
+      cleanupOpen?.();
     };
   }, [want, mounted, height, forced, runsHeight]);
   // The card listens for the pointer and Escape itself (the section is not a control).
@@ -1042,13 +1087,19 @@ function withSpan(data: UpdateHighlights, span: ReleaseNotes[] | undefined, lang
       }),
     );
   }
-  const seen = new Set([...data.items, ...(data.rest ?? [])].map((item) => titleKey(item.title)));
-  const extra = spanned.filter((item) => {
+  const seen = new Set<string>();
+  for (let i = 0; i < data.items.length; i += 1) seen.add(titleKey(data.items[i]!.title));
+  if (data.rest) {
+    for (let i = 0; i < data.rest.length; i += 1) seen.add(titleKey(data.rest[i]!.title));
+  }
+  const extra: typeof spanned = [];
+  for (let i = 0; i < spanned.length; i += 1) {
+    const item = spanned[i]!;
     const key = titleKey(item.title);
-    if (seen.has(key)) return false;
+    if (seen.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    extra.push(item);
+  }
   if (extra.length === 0) return data;
   const rest = [...(data.rest ?? []), ...extra];
   return { ...data, rest, moreCount: rest.length };

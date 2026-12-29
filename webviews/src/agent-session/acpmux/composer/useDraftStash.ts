@@ -4,6 +4,7 @@
 // ever replaced. The composer gives its own draft's reads and writes.
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ComposerAttachment } from "../attachments";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { dropStashed, readStashed, stashDraft, useStash } from "./draftStash";
 
 export type HeldDraft = { text: string; attachments: ComposerAttachment[] };
@@ -101,17 +102,33 @@ export function useDraftStash(chat: string, composer: StashedComposer, leftovers
       // closed or switched away first keeps the stashed copy.
       await new Promise<void>((resolve) => {
         let settled = false;
+        let stopVisibility: (() => void) | undefined;
+        let id = 0;
         const finish = () => {
           if (settled) return;
           settled = true;
+          stopVisibility?.();
+          stopVisibility = undefined;
           if (cancelFrameRef.current === cancel) cancelFrameRef.current = null;
           resolve();
         };
-        const id = requestAnimationFrame(finish);
         const cancel = () => {
-          if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+          if (id && typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+          id = 0;
           finish();
         };
+        const doc = typeof document === "undefined" ? undefined : document;
+        if (isPageHidden(doc) || typeof requestAnimationFrame !== "function") {
+          queueMicrotask(finish);
+          cancelFrameRef.current = cancel;
+          return;
+        }
+        if (doc && typeof doc.addEventListener === "function") {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden) cancel();
+          }, doc);
+        }
+        id = requestAnimationFrame(finish);
         cancelFrameRef.current = cancel;
       });
       if (showing(on)) await dropStashed(from, entry.id);

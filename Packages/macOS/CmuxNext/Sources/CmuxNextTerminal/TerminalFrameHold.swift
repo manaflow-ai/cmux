@@ -158,38 +158,75 @@ final class TerminalFrameHold {
 }
 
 /// The held frame: it draws over the surface and takes no clicks.
-private final class HeldFrameView: NSView {
+final class HeldFrameView: NSView {
+    private static let noActions: [String: any CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     private var contents: Any?
+    var onContentsWrite: (@MainActor () -> Void)?
+    var onScaleWrite: (@MainActor () -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        layer?.actions = Self.noActions
+        autoresizingMask = [.width, .height]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     // The layer shows the held frame as it is: AppKit never draws over it.
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    private static func contentsEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): true
+        case (let a as AnyObject, let b as AnyObject): a === b
+        default: false
+        }
+    }
+
     func show(_ contents: Any, like source: CALayer?, frame: NSRect) {
         self.contents = contents
-        wantsLayer = true
-        layerContentsRedrawPolicy = .never
-        layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        layer?.contentsGravity = source?.contentsGravity ?? .topLeft
-        layer?.contentsScale = source?.contentsScale ?? 2
-        layer?.contents = contents
-        self.frame = frame
-        autoresizingMask = [.width, .height]
+        if !wantsLayer { wantsLayer = true }
+        if layerContentsRedrawPolicy != .never { layerContentsRedrawPolicy = .never }
+        if layer?.actions == nil { layer?.actions = Self.noActions }
+        let gravity = source?.contentsGravity ?? .topLeft
+        if layer?.contentsGravity != gravity { layer?.contentsGravity = gravity }
+        let scale = source?.contentsScale ?? 2
+        if layer?.contentsScale != scale {
+            layer?.contentsScale = scale
+            onScaleWrite?()
+        }
+        if !Self.contentsEqual(layer?.contents, contents) {
+            layer?.contents = contents
+            onContentsWrite?()
+        }
+        if self.frame != frame { self.frame = frame }
+        if autoresizingMask != [.width, .height] { autoresizingMask = [.width, .height] }
     }
 
     func clear() {
+        guard contents != nil || layer?.contents != nil else { return }
         contents = nil
         layer?.contents = nil
+        onContentsWrite?()
     }
 
     override func updateLayer() {
+        guard !Self.contentsEqual(layer?.contents, contents) else { return }
         layer?.contents = contents
+        onContentsWrite?()
     }
 
     // A last frame can be shown before the view is in a window: the frame's pixels are at the
     // window's scale, whatever the source layer had then.
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if let scale = window?.backingScaleFactor { layer?.contentsScale = scale }
+        if let scale = window?.backingScaleFactor, layer?.contentsScale != scale {
+            layer?.contentsScale = scale
+            onScaleWrite?()
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

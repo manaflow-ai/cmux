@@ -319,6 +319,7 @@ impl ByteAttachment {
                 socket,
                 next_id: FIRST_WRITER_ID,
                 last_reported: Some(size.clamped()),
+                write_buf: Vec::new(),
             }),
             pending: Mutex::new(BTreeMap::new()),
             detached: AtomicBool::new(false),
@@ -350,6 +351,7 @@ struct Outbound {
     socket: crate::codec::UnixStream,
     next_id: u64,
     last_reported: Option<CellSize>,
+    write_buf: Vec<u8>,
 }
 
 const MAX_PENDING_COMMANDS: usize = 4_096;
@@ -360,7 +362,9 @@ impl Shared {
     }
 
     fn is_closed(&self) -> bool {
-        self.closed_by_client() || self.ended.load(Ordering::Acquire) || self.poison().is_some()
+        self.closed_by_client()
+            || self.ended.load(Ordering::Acquire)
+            || lock(&self.poisoned).is_some()
     }
 
     fn poison(&self) -> Option<String> {

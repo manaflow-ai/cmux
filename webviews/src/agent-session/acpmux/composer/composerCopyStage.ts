@@ -65,11 +65,15 @@ function abortable<T>(request: Promise<T>, signal?: AbortSignal): Promise<T> {
 /// existing legacy base64 is sliced without decoding the whole file. Every acknowledgement must
 /// advance by the exact chunk length. Cancelling or an error takes back all staged references.
 export function stagesComposerCopy(copy: ComposerCopy): boolean {
-  const estimate = copy.items.reduce(
-    (sum, item) => sum + ("data" in item ? item.data.length : "text" in item ? item.text.length * 3 : 0),
-    copy.text.length * 3,
-  );
-  return estimate > INLINE_BYTES;
+  let estimate = copy.text.length * 3;
+  if (estimate > INLINE_BYTES) return true;
+  for (let i = 0; i < copy.items.length; i += 1) {
+    const item = copy.items[i]!;
+    if ("data" in item) estimate += item.data.length;
+    else if ("text" in item) estimate += item.text.length * 3;
+    if (estimate > INLINE_BYTES) return true;
+  }
+  return false;
 }
 
 export async function stageComposerCopy(copy: ComposerCopy, call: Call, options: Options = {}): Promise<Reply> {
@@ -87,13 +91,19 @@ export async function stageComposerCopy(copy: ComposerCopy, call: Call, options:
   });
   const payloads: Payload[] = [{ text: copy.text }, { text: JSON.stringify(order) }];
   const indexes = new Map<number, number>();
-  copy.items.forEach((item, index) => {
-    if ("path" in item) return;
+  for (let index = 0; index < copy.items.length; index += 1) {
+    const item = copy.items[index]!;
+    if ("path" in item) continue;
     indexes.set(index, payloads.length);
     payloads.push(item);
-  });
-  const manifest = payloads.map((payload, index) => ({ name: `copy-${index}`, size: sizeOf(payload) }));
-  const total = manifest.reduce((sum, item) => sum + item.size, 0);
+  }
+  const manifest: { name: string; size: number }[] = [];
+  let total = 0;
+  for (let index = 0; index < payloads.length; index += 1) {
+    const size = sizeOf(payloads[index]!);
+    manifest.push({ name: `copy-${index}`, size });
+    total += size;
+  }
   const references: string[] = [];
   const tokens: string[] = [];
   let batchToken: string | undefined;
@@ -101,7 +111,8 @@ export async function stageComposerCopy(copy: ComposerCopy, call: Call, options:
   const check = () => options.signal?.throwIfAborted();
   try {
     options.progress?.(0, total);
-    for (const [index, payload] of payloads.entries()) {
+    for (let index = 0; index < payloads.length; index += 1) {
+      const payload = payloads[index]!;
       check();
       const started = await call<{ token: string; batchToken?: string; chunkSize: number }>("composer.copy.begin", {
         ...manifest[index],
@@ -109,7 +120,7 @@ export async function stageComposerCopy(copy: ComposerCopy, call: Call, options:
       });
       if (!started.token) throw new Error("composer.copy.stage-unavailable");
       tokens.push(started.token);
-      batchToken ??= started.batchToken;
+      if (batchToken === undefined && started.batchToken !== undefined) batchToken = started.batchToken;
       if (started.chunkSize < CHUNK_BYTES) throw new Error("composer.copy.stage-unavailable");
       let offset = 0;
       for (const chunk of chunks(payload)) {

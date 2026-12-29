@@ -16,8 +16,17 @@ import CmuxNextDesign
 /// autoresizing, and WebKit re-places both. Device emulation places the web
 /// view itself only while it is alone in the container.
 final class WebKitPageContainer: NSView {
+    private struct EmulationLayoutKey: Equatable {
+        let frameSize: NSSize
+        let emulation: BrowserEmulation?
+        let pageAlone: Bool
+        let pageID: ObjectIdentifier
+    }
+
     /// The web view; WebKit owns its frame (an attached inspector shrinks it).
     private(set) weak var page: NSView?
+    private var appliedEmulationKey: EmulationLayoutKey?
+    var emulatedPlacementApplyCount = 0
 
     init(page: NSView) {
         self.page = page
@@ -51,12 +60,14 @@ final class WebKitPageContainer: NSView {
 
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
+        appliedEmulationKey = nil
         onSubviewsChange?()
         if emulation != nil { needsLayout = true }
     }
 
     override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
+        appliedEmulationKey = nil
         onSubviewsChange?()
         if emulation != nil { needsLayout = true }
     }
@@ -77,6 +88,7 @@ final class WebKitPageContainer: NSView {
     var emulation: BrowserEmulation? {
         didSet {
             guard emulation != oldValue else { return }
+            appliedEmulationKey = nil
             placeEmulatedPage()
         }
     }
@@ -173,16 +185,22 @@ final class WebKitPageContainer: NSView {
 
     private func placeEmulatedPage() {
         guard let page else { return }
+        let alone = pageAlone
+        let key = EmulationLayoutKey(frameSize: frame.size, emulation: emulation, pageAlone: alone, pageID: ObjectIdentifier(page))
+        guard appliedEmulationKey != key else { return }
+        appliedEmulationKey = key
+        emulatedPlacementApplyCount += 1
+
         updateFitFrame()
-        fitFrame?.isHidden = !pageAlone
-        guard let placement = emulatedPlacement(), pageAlone else {
+        if let fitFrame, fitFrame.isHidden != !alone { fitFrame.isHidden = !alone }
+        guard let placement = emulatedPlacement(), alone else {
             // No emulation, or the inspector owns the web view's frame.
             guard isScaledForEmulation else { return }
             isScaledForEmulation = false
             setBoundsSize(frame.size)
             setBoundsOrigin(.zero)
             page.autoresizingMask = [.width, .height]
-            if pageAlone { page.frame = bounds }
+            if alone { page.frame = bounds }
             return
         }
         isScaledForEmulation = true

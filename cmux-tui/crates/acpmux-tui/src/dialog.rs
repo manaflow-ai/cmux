@@ -50,7 +50,7 @@ impl DialogState {
     pub fn row_at(&self, x: u16, y: u16) -> Option<usize> {
         self.row_rects
             .iter()
-            .find(|(r, _)| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            .find(|(r, _)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom())
             .map(|(_, i)| *i)
     }
     /// Keep `row` inside the visible window, centering when it was far away.
@@ -62,8 +62,8 @@ impl DialogState {
         if row < v.offset {
             v.offset = row;
             v.follow = false;
-        } else if row >= v.offset + v.visible {
-            v.offset = row + 1 - v.visible;
+        } else if row >= v.offset.saturating_add(v.visible) {
+            v.offset = row.saturating_add(1).saturating_sub(v.visible);
             v.follow = false;
         }
     }
@@ -119,8 +119,10 @@ pub fn draw(
         .rows
         .iter()
         .map(|r| {
-            r.spans.iter().map(|(s, _)| s.width()).sum::<usize>()
-                + r.note.as_ref().map(|n| n.width() + 3).unwrap_or(0)
+            r.spans
+                .iter()
+                .fold(0usize, |acc, (s, _)| acc.saturating_add(s.width()))
+                .saturating_add(r.note.as_ref().map_or(0, |n| n.width().saturating_add(3)))
         })
         .max()
         .unwrap_or(0);
@@ -130,26 +132,32 @@ pub fn draw(
         .map(|l| l.iter().map(|(s, _)| s.width()).sum::<usize>())
         .max()
         .unwrap_or(0);
-    let widest = widest_row.max(widest_header).max(spec.title.width() + 16) as u16 + 8;
+    let widest =
+        render::sat_u16(widest_row.max(widest_header).max(spec.title.width().saturating_add(16)))
+            .saturating_add(8);
     let width = widest.clamp(spec.min_width, spec.max_width).min(area.width.saturating_sub(2));
     // Height: border + title + header + body + footer + border, capped to the screen.
-    let chrome_rows = 2 + 1 + spec.header.len() as u16 + 1 + 1; // borders, title, header, gap, footer
-    let want = chrome_rows + spec.rows.len() as u16;
-    let height = want.min(area.height.saturating_sub(2)).max(chrome_rows + 1);
+    let chrome_rows = 5u16.saturating_add(render::sat_u16(spec.header.len())); // borders, title, header, gap, footer
+    let want = chrome_rows.saturating_add(render::sat_u16(spec.rows.len()));
+    let height = want.min(area.height.saturating_sub(2)).max(chrome_rows.saturating_add(1));
     let r = render::centered(area, width, height);
     state.rect = r;
     render::fill(buf, r, c.prompt());
     render::border(buf, r, c.prompt_border());
-    let inner_x = r.x + 2;
+    let inner_x = r.x.saturating_add(2);
     let inner_w = r.width.saturating_sub(4);
     // Title and close button.
-    buf.set_stringn(inner_x, r.y + 1, spec.title, inner_w as usize, c.prompt_title());
+    buf.set_stringn(inner_x, r.y.saturating_add(1), spec.title, inner_w as usize, c.prompt_title());
     if spec.close_button {
         let close = " esc ";
-        let cw = close.width() as u16;
-        let cr = Rect { x: r.x + r.width - 2 - cw, y: r.y + 1, width: cw, height: 1 };
-        let hovered =
-            hover.map(|(hx, hy)| hy == cr.y && hx >= cr.x && hx < cr.x + cr.width).unwrap_or(false);
+        let cw = render::sat_u16(close.width());
+        let cr = Rect {
+            x: r.right().saturating_sub(2).saturating_sub(cw),
+            y: r.y.saturating_add(1),
+            width: cw,
+            height: 1,
+        };
+        let hovered = hover.is_some_and(|(hx, hy)| hy == cr.y && hx >= cr.x && hx < cr.right());
         buf.set_stringn(
             cr.x,
             cr.y,
@@ -160,26 +168,31 @@ pub fn draw(
         buttons.push((cr, ButtonAction::CloseOverlay));
     }
     // Header lines.
-    let mut y = r.y + 2;
+    let mut y = r.y.saturating_add(2);
     let header_origin = (inner_x, y);
     for line in &spec.header {
         let mut x = inner_x;
         for (s, style) in line {
-            let room = (inner_x + inner_w).saturating_sub(x);
+            let room = inner_x.saturating_add(inner_w).saturating_sub(x);
             if room == 0 {
                 break;
             }
-            let w = (s.width() as u16).min(room);
+            let w = render::sat_u16(s.width()).min(room);
             buf.set_stringn(x, y, s, w as usize, *style);
-            x += w;
+            x = x.saturating_add(w);
         }
-        y += 1;
+        y = y.saturating_add(1);
     }
     // Body.
     let body_y = y;
-    let footer_y = r.y + r.height - 2;
+    let footer_y = r.bottom().saturating_sub(2);
     let visible = footer_y.saturating_sub(body_y) as usize;
-    let track = Rect { x: r.x + r.width - 2, y: body_y, width: 1, height: visible as u16 };
+    let track = Rect {
+        x: r.right().saturating_sub(2),
+        y: body_y,
+        width: 1,
+        height: render::sat_u16(visible),
+    };
     state.viewport.follow = false;
     state.viewport.layout(spec.rows.len(), visible, track);
     if let (Some(sel), true) = (spec.selected, spec.reveal && state.viewport.drag.is_none()) {
@@ -191,13 +204,12 @@ pub fn draw(
     state.row_rects.clear();
     let body_w = if state.viewport.has_scrollbar() { inner_w.saturating_sub(1) } else { inner_w };
     for (i, row) in spec.rows.iter().enumerate().skip(offset).take(visible) {
-        let ry = body_y + (i - offset) as u16;
-        let rect = Rect { x: r.x + 1, y: ry, width: r.width.saturating_sub(3), height: 1 };
+        let ry = body_y.saturating_add(render::sat_u16(i.saturating_sub(offset)));
+        let rect =
+            Rect { x: r.x.saturating_add(1), y: ry, width: r.width.saturating_sub(3), height: 1 };
         let selected = spec.selected == Some(i) && row.selectable;
         let hovered = row.selectable
-            && hover
-                .map(|(hx, hy)| hy == ry && hx >= rect.x && hx < rect.x + rect.width)
-                .unwrap_or(false);
+            && hover.map(|(hx, hy)| hy == ry && hx >= rect.x && hx < rect.right()).unwrap_or(false);
         let base = if selected {
             c.prompt().bg(c.menu_selected_bg).fg(c.menu_selected_fg).add_modifier(Modifier::BOLD)
         } else if hovered {
@@ -206,7 +218,7 @@ pub fn draw(
             c.prompt()
         };
         if selected || hovered {
-            for x in rect.x..rect.x + rect.width {
+            for x in rect.x..rect.right() {
                 if let Some(cell) = buf.cell_mut((x, ry)) {
                     cell.set_style(base);
                 }
@@ -216,14 +228,14 @@ pub fn draw(
         let marker = if row.selectable { if selected { "▶ " } else { "  " } } else { "" };
         if !marker.is_empty() {
             buf.set_stringn(x, ry, marker, 2, base.fg(c.prompt_button_accent_fg));
-            x += 2;
+            x = x.saturating_add(2);
         }
         for (s, style) in &row.spans {
-            let room = (inner_x + body_w).saturating_sub(x);
+            let room = inner_x.saturating_add(body_w).saturating_sub(x);
             if room == 0 {
                 break;
             }
-            let w = (s.width() as u16).min(room);
+            let w = render::sat_u16(s.width()).min(room);
             let st = if selected || hovered {
                 base.fg(style.fg.unwrap_or(base.fg.unwrap_or(c.prompt_fg)))
             } else {
@@ -231,13 +243,13 @@ pub fn draw(
             };
             let st = if selected { st.add_modifier(Modifier::BOLD) } else { st };
             buf.set_stringn(x, ry, s, w as usize, st);
-            x += w;
+            x = x.saturating_add(w);
         }
         if let Some(note) = &row.note {
-            let nw = note.width() as u16;
-            if nw + 2 < body_w {
+            let nw = render::sat_u16(note.width());
+            if nw.saturating_add(2) < body_w {
                 buf.set_stringn(
-                    inner_x + body_w.saturating_sub(nw),
+                    inner_x.saturating_add(body_w.saturating_sub(nw)),
                     ry,
                     note,
                     nw as usize,
@@ -260,18 +272,24 @@ pub fn draw(
         );
     }
     // Footer: hint left, counter, buttons right.
-    let rects = footer_buttons(buf, r.x + r.width - 2, footer_y, &spec.buttons, c, hover);
+    let rects = footer_buttons(buf, r.right().saturating_sub(2), footer_y, &spec.buttons, c, hover);
     for (rect, (_, _, action)) in rects.iter().zip(spec.buttons.iter()) {
         buttons.push((*rect, action.clone()));
     }
-    let buttons_left = rects.first().map(|b| b.x).unwrap_or(r.x + r.width - 2);
+    let buttons_left = rects.first().map(|b| b.x).unwrap_or(r.right().saturating_sub(2));
     let counter = if state.viewport.has_scrollbar() {
-        format!("  {}-{}/{}", offset + 1, (offset + visible).min(spec.rows.len()), spec.rows.len())
+        format!(
+            "  {}-{}/{}",
+            offset.saturating_add(1),
+            offset.saturating_add(visible).min(spec.rows.len()),
+            spec.rows.len()
+        )
     } else {
         String::new()
     };
     let hint = format!("{}{counter}", spec.hint);
-    let hw = (hint.width() as u16).min(buttons_left.saturating_sub(inner_x + 1));
+    let hw =
+        render::sat_u16(hint.width()).min(buttons_left.saturating_sub(inner_x.saturating_add(1)));
     if hw > 0 {
         buf.set_stringn(inner_x, footer_y, &hint, hw as usize, c.prompt().fg(c.status_dim_fg));
     }
@@ -295,11 +313,10 @@ pub fn footer_buttons(
         // Codex app: filled pill buttons. Callers still write "[ Yes y ]".
         let label =
             format!(" {} ", label.trim().trim_start_matches('[').trim_end_matches(']').trim());
-        let w = label.width() as u16;
+        let w = render::sat_u16(label.width());
         x = x.saturating_sub(w);
         let r = Rect { x, y, width: w, height: 1 };
-        let hovered =
-            hover.map(|(hx, hy)| hy == y && hx >= r.x && hx < r.x + r.width).unwrap_or(false);
+        let hovered = hover.is_some_and(|(hx, hy)| hy == y && hx >= r.x && hx < r.right());
         buf.set_stringn(x, y, &label, w as usize, c.button(*accent, hovered));
         rects.push(r);
         x = x.saturating_sub(2);
@@ -320,14 +337,14 @@ pub fn text_field(
     placeholder: &str,
     c: &Chrome,
 ) -> (u16, u16) {
-    for cx in x..x + width {
+    for cx in x..x.saturating_add(width) {
         if let Some(cell) = buf.cell_mut((cx, y)) {
             cell.set_style(c.prompt_input());
         }
     }
     if text.is_empty() {
         buf.set_stringn(
-            x + 1,
+            x.saturating_add(1),
             y,
             placeholder,
             width.saturating_sub(1) as usize,
@@ -339,8 +356,17 @@ pub fn text_field(
         let chars: Vec<char> = text.chars().collect();
         let start = cursor_col.saturating_sub(avail);
         let shown: String = chars.get(start..).unwrap_or_default().iter().collect();
-        buf.set_stringn(x + 1, y, &shown, width.saturating_sub(1) as usize, c.prompt_input());
-        return (x + 1 + (cursor_col - start) as u16, y);
+        buf.set_stringn(
+            x.saturating_add(1),
+            y,
+            &shown,
+            width.saturating_sub(1) as usize,
+            c.prompt_input(),
+        );
+        return (
+            x.saturating_add(1).saturating_add(render::sat_u16(cursor_col.saturating_sub(start))),
+            y,
+        );
     }
-    (x + 1, y)
+    (x.saturating_add(1), y)
 }

@@ -20,7 +20,11 @@ export interface TextShape {
   body: string;
 }
 
-const BREAK = /\r\n|\r|\n/g;
+function repeatEnding(count: number, value: LineEnding): LineEnding[] {
+  const out: LineEnding[] = [];
+  for (let i = 0; i < count; i++) out.push(value);
+  return out;
+}
 
 /** Splits a file's text into Monaco's text and the endings Monaco would not keep. */
 export function analyzeText(text: string): TextShape {
@@ -29,14 +33,40 @@ export function analyzeText(text: string): TextShape {
   let lf = 0;
   let crlf = 0;
   let cr = 0;
-  for (const match of body.matchAll(BREAK)) {
-    if (match[0] === "\n") lf++;
-    else if (match[0] === "\r\n") crlf++;
-    else cr++;
+  // Fast path: uniform LF or CRLF files never allocate an endings array; only allocate once a
+  // second kind or lone CR is encountered, backfilling the uniform prefix in O(n) without a rescan.
+  let endings: LineEnding[] | null = null;
+  for (let i = 0; i < body.length; i++) {
+    const code = body.charCodeAt(i);
+    if (code === 10) {
+      if (endings) {
+        endings.push("\n");
+      } else if (crlf > 0) {
+        endings = repeatEnding(crlf, "\r\n");
+        endings.push("\n");
+      }
+      lf++;
+    } else if (code === 13) {
+      if (body.charCodeAt(i + 1) === 10) {
+        i++;
+        if (endings) {
+          endings.push("\r\n");
+        } else if (lf > 0) {
+          endings = repeatEnding(lf, "\n");
+          endings.push("\r\n");
+        }
+        crlf++;
+      } else {
+        if (!endings) {
+          const prior = lf > 0 ? lf : crlf;
+          endings = prior > 0 ? repeatEnding(prior, lf > 0 ? "\n" : "\r\n") : [];
+        }
+        endings.push("\r");
+        cr++;
+      }
+    }
   }
   const eol: LineEnding = crlf > lf && crlf >= cr ? "\r\n" : cr > lf && cr > crlf ? "\r" : "\n";
-  const uniform = cr === 0 && (lf === 0 || crlf === 0);
-  const endings = uniform ? null : Array.from(body.matchAll(BREAK), (match) => match[0] as LineEnding);
   return { bom, eol, endings, body };
 }
 
@@ -84,13 +114,28 @@ export class LineEndings {
 
   /** Applies Monaco's changes of one content event (ordered from the end of the document). */
   apply(changes: readonly LineChange[]): void {
-    const endings = this.endings;
-    if (!endings) return;
+    const initial = this.endings;
+    if (!initial) return;
+    let endings: LineEnding[] = initial;
     for (const change of changes) {
       const removed = change.endLineNumber - change.startLineNumber;
       const added = breaks(change.text);
       if (removed === 0 && added === 0) continue;
-      endings.splice(change.startLineNumber - 1, removed, ...Array.from({ length: added }, () => this.eol));
+      const start = change.startLineNumber - 1;
+      if (added === 0) {
+        endings.splice(start, removed);
+      } else if (added === 1) {
+        endings.splice(start, removed, this.eol);
+      } else if (added <= 1024) {
+        endings.splice(start, removed, ...repeatEnding(added, this.eol));
+      } else {
+        const next: LineEnding[] = [];
+        for (let i = 0; i < start; i++) next.push(endings[i]!);
+        for (let i = 0; i < added; i++) next.push(this.eol);
+        for (let i = start + removed; i < endings.length; i++) next.push(endings[i]!);
+        endings = next;
+        this.endings = next;
+      }
     }
   }
 
@@ -110,6 +155,12 @@ export class LineEndings {
 
 /** A short label of the file's endings for the status bar. */
 export function lineEndingLabel(shape: Pick<TextShape, "eol" | "endings">): "LF" | "CRLF" | "CR" | "mixed" {
-  if (shape.endings && new Set(shape.endings).size > 1) return "mixed";
+  const endings = shape.endings;
+  if (endings && endings.length > 1) {
+    const first = endings[0];
+    for (let i = 1; i < endings.length; i++) {
+      if (endings[i] !== first) return "mixed";
+    }
+  }
   return shape.eol === "\r\n" ? "CRLF" : shape.eol === "\r" ? "CR" : "LF";
 }

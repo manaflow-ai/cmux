@@ -16,6 +16,25 @@ const DISK_FULL_MARKERS: [&str; 5] =
 
 /// Whether an error's words say the disk is full.
 pub fn says_disk_full(text: &str) -> bool {
+    if text.len() < 6 {
+        return false;
+    }
+    if text.is_ascii() {
+        let bytes = text.as_bytes();
+        if bytes.len() <= 256 {
+            let mut buf = [0u8; 256];
+            for (dst, &src) in buf.iter_mut().zip(bytes) {
+                *dst = src.to_ascii_lowercase();
+            }
+            if let Some(slice) = buf.get(..bytes.len())
+                && let Ok(lowered) = std::str::from_utf8(slice)
+            {
+                return DISK_FULL_MARKERS.iter().any(|marker| lowered.contains(marker));
+            }
+        }
+        let lowered = text.to_ascii_lowercase();
+        return DISK_FULL_MARKERS.iter().any(|marker| lowered.contains(marker));
+    }
     let lowered = text.to_lowercase();
     DISK_FULL_MARKERS.iter().any(|marker| lowered.contains(marker))
 }

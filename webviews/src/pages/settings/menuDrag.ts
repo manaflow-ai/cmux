@@ -7,6 +7,7 @@
 // where the pointer is: between any two rows at any depth, into a closed submenu on its name, and
 // at a submenu's end the pointer's sideways travel picks in or out. The dragged row moves sideways
 // to the depth it will land at, and the save runs on the pointer-up the web view does see.
+import { isPageHidden } from "../../ui/visibleInterval";
 import { samePath, within, type Path } from "./menuLayouts";
 
 /** One drawn row as the drag measured it: its place in the drawn list and in the tree. */
@@ -152,6 +153,7 @@ export function shifts(
 
 /** The drawn rows of `list` (each carries `data-flat`, `data-path` and the rest), in page coordinates. */
 export function rowBoxes(list: HTMLElement): RowBox[] {
+  if (isPageHidden(list.ownerDocument)) return [];
   const nodes = list.querySelectorAll<HTMLElement>(":scope > [data-flat]");
   const out: RowBox[] = [];
   for (let i = 0; i < nodes.length; i += 1) {

@@ -17,7 +17,41 @@ final class HomeChiefFormGroup: NSStackView {
     /// own padding, and the hairline starting at the rows' label column.
     static let listInset: CGFloat = 4
     static let listHairlineInset: CGFloat = listInset + HomeChiefQuietRowView.horizontalPadding
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let fill: ColorKey
+        let stroke: ColorKey
+        let separator: ColorKey
+        let scale: CGFloat
+        let borderWidth: CGFloat
+    }
+
+    private struct HairlineKey: Equatable {
+        let gaps: [CGFloat]
+        let width: CGFloat
+        let thickness: CGFloat
+        let color: ColorKey
+    }
+
     private var hairlines: [CALayer] = []
+    private var appliedThemeKey: ThemeKey?
+    private var appliedHairlineKey: HairlineKey?
+    var onApplyTheme: (@MainActor () -> Void)?
+    var onPlaceHairlines: (@MainActor () -> Void)?
     /// The rows' inset from the fill's sides.
     let rowInset: CGFloat
     /// The hairlines' inset from the fill's sides.
@@ -59,7 +93,7 @@ final class HomeChiefFormGroup: NSStackView {
     @discardableResult
     func hideWhenEmpty() -> Bool {
         let shows = arrangedSubviews.contains { !$0.isHidden }
-        isHidden = !shows
+        if isHidden != !shows { isHidden = !shows }
         return shows
     }
 
@@ -84,31 +118,56 @@ final class HomeChiefFormGroup: NSStackView {
         let gaps = zip(shown, shown.dropFirst()).map { above, below in
             above.frame.midY < below.frame.midY ? (above.frame.maxY + below.frame.minY) / 2 : (above.frame.minY + below.frame.maxY) / 2
         }
-        while hairlines.count < gaps.count {
-            let line = CALayer()
-            layer?.addSublayer(line)
-            hairlines.append(line)
-        }
         let thickness = 1 / (window?.backingScaleFactor ?? 2)
-        let color = performWithTheme { Palette.separator.cgColor }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (index, line) in hairlines.enumerated() {
-            line.isHidden = index >= gaps.count
-            guard index < gaps.count else { continue }
-            line.backgroundColor = color
-            line.frame = CGRect(x: hairlineInset, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * hairlineInset,
-                                height: thickness)
+        performWithTheme {
+            let sepColor = Palette.separator
+            let key = ColorKey(sepColor).map {
+                HairlineKey(gaps: gaps, width: bounds.width, thickness: thickness, color: $0)
+            }
+            if let key, appliedHairlineKey == key { return }
+            while hairlines.count < gaps.count {
+                let line = CALayer()
+                layer?.addSublayer(line)
+                hairlines.append(line)
+            }
+            let cgColor = sepColor.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (index, line) in hairlines.enumerated() {
+                line.isHidden = index >= gaps.count
+                guard index < gaps.count else { continue }
+                line.backgroundColor = cgColor
+                line.frame = CGRect(x: hairlineInset, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * hairlineInset,
+                                    height: thickness)
+            }
+            CATransaction.commit()
+            appliedHairlineKey = key
+            onPlaceHairlines?()
         }
-        CATransaction.commit()
     }
 
     private func applyTheme() {
+        let scale = window?.backingScaleFactor ?? 2
+        let borderWidth = 1 / scale
         performWithTheme {
-            layer?.backgroundColor = Palette.groupFill.cgColor
-            layer?.borderColor = Palette.groupStroke.cgColor
+            let fill = Palette.groupFill
+            let stroke = Palette.groupStroke
+            let separator = Palette.separator
+            let key: ThemeKey?
+            if let fillKey = ColorKey(fill),
+               let strokeKey = ColorKey(stroke),
+               let separatorKey = ColorKey(separator) {
+                key = ThemeKey(fill: fillKey, stroke: strokeKey, separator: separatorKey, scale: scale, borderWidth: borderWidth)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = stroke.cgColor
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            appliedThemeKey = key
+            needsLayout = true
+            onApplyTheme?()
         }
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
-        needsLayout = true
     }
 }

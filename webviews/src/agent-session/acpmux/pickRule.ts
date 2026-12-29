@@ -50,26 +50,33 @@ export function pickOffers(
   health: Readonly<Record<string, HarnessHealth | undefined>> = {},
   place: PickPlace = "this-mac",
 ): RouteOffer[] {
-  return catalog.map((entry) => {
-    const models = entry.models.filter((model) => !model.unavailable);
+  const offers: RouteOffer[] = [];
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
     const verdict = health[entry.id]?.verdict;
-    return {
+    const offer: RouteOffer = {
       harness: entry.id,
       place,
-      ...(entry.family ? { family: entry.family } : {}),
-      ...(models.length
-        ? {
-            models: models.map((model) => ({
-              id: model.id,
-              ...((model.family ?? entry.family) ? { family: model.family ?? entry.family } : {}),
-              efforts: model.efforts ?? [],
-              ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-            })),
-          }
-        : {}),
-      ...(verdict ? { verdict } : {}),
     };
-  });
+    if (entry.family) offer.family = entry.family;
+    const offerModels: NonNullable<RouteOffer["models"]> = [];
+    for (let m = 0; m < entry.models.length; m += 1) {
+      const model = entry.models[m]!;
+      if (model.unavailable) continue;
+      const item: NonNullable<RouteOffer["models"]>[number] = {
+        id: model.id,
+        efforts: model.efforts ?? [],
+      };
+      const family = model.family ?? entry.family;
+      if (family) item.family = family;
+      if (model.defaultEffort) item.defaultEffort = model.defaultEffort;
+      offerModels.push(item);
+    }
+    if (offerModels.length > 0) offer.models = offerModels;
+    if (verdict) offer.verdict = verdict;
+    offers.push(offer);
+  }
+  return offers;
 }
 
 function isOutcome(value: unknown): value is RuleOutcome {

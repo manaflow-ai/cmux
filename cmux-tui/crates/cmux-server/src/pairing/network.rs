@@ -68,7 +68,10 @@ impl Network {
             return Err(if response.status().is_client_error() {
                 let status = response.status();
                 let mut bytes = Vec::new();
-                let body = match response.take(MAX_FRAME_BYTES as u64 + 1).read_to_end(&mut bytes) {
+                let body = match response
+                    .take((MAX_FRAME_BYTES as u64).saturating_add(1))
+                    .read_to_end(&mut bytes)
+                {
                     Ok(_) if bytes.len() <= MAX_FRAME_BYTES => {
                         serde_json::from_slice::<Value>(&bytes).ok()
                     }
@@ -84,7 +87,7 @@ impl Network {
         }
         let mut bytes = Vec::new();
         response
-            .take(MAX_FRAME_BYTES as u64 + 1)
+            .take((MAX_FRAME_BYTES as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|_| unavailable())?;
         if bytes.len() > MAX_FRAME_BYTES {
@@ -207,7 +210,7 @@ async fn wait(
 ) -> Result<Waited> {
     let request = request(api, begun, space)?;
     let config = socket_config();
-    let deadline = tokio::time::Instant::now() + remaining;
+    let deadline = tokio::time::Instant::now().checked_add(remaining).ok_or_else(unavailable)?;
     let (socket, response) = match tokio::time::timeout_at(
         deadline,
         cmux_egress::ws::connect_async_with_config(

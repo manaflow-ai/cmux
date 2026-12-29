@@ -122,7 +122,7 @@ export function ModelConnectionRow({
   const nameId = useId();
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (focusRequest) revealRow(row.current);
+    if (focusRequest) return revealRow(row.current);
   }, [focusRequest]);
   const store = useStore();
   const listed = useSettingsSelector((state) => state.accounts?.signInAccounts);

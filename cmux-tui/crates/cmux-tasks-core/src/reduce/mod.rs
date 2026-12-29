@@ -225,7 +225,7 @@ pub fn reduce(state: &mut State, envelope: &Envelope, ctx: Ctx) -> Result<Commit
     let result = tx.apply(&envelope.op)?;
     let Tx { state, events, .. } = tx;
     let print = fingerprint(&envelope.op);
-    state.seq += 1;
+    state.seq = state.seq.saturating_add(1);
     let seq = state.seq;
     prune_ledger(state, ctx.now);
     state.ledger.insert(
@@ -238,8 +238,10 @@ pub fn reduce(state: &mut State, envelope: &Envelope, ctx: Ctx) -> Result<Commit
 
 fn prune_ledger(state: &mut State, now: i64) {
     while let Some(oldest) = state.ledger_order.front() {
-        let expired =
-            state.ledger.get(oldest).is_none_or(|entry| now - entry.at > LEDGER_RETENTION_MS);
+        let expired = state
+            .ledger
+            .get(oldest)
+            .is_none_or(|entry| now.saturating_sub(entry.at) > LEDGER_RETENTION_MS);
         if !expired {
             break;
         }

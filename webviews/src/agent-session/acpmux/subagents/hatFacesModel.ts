@@ -21,52 +21,55 @@ export function hatFaces(
 ): readonly HatFace[] {
   const faces: HatFace[] = [];
   const seen = new Set<string>();
-  for (const [item, ended] of [
-    ...items.map((item) => [item, false] as const),
-    ...finished.map((item) => [item, true] as const),
-  ]) {
-    if (item.kind === "command" || item.kind === "turn" || seen.has(item.id)) continue;
-    seen.add(item.id);
-    if (item.kind === "agent") {
-      const { agent } = item;
-      const state = faceState(item, ended || agent.state !== "running");
-      let label: string | undefined;
-      faces.push({
-        key: item.id,
-        target: { kind: "agent", id: agent.id },
-        harness: agent.harness ?? chatHarness,
-        tone: agentTone(agent.id),
-        icon: SUBAGENT_FALLBACK,
-        // Read only for the faces the row draws (HatFaceRow `shown`): a tray of 300 subagents labels
-        // the few that fit, never every one (subagent-tray.test.tsx, 300 collapsed agents).
-        get name() {
-          return (label ??= subagentTaskLabel(t, agent));
-        },
-        state,
-        stateText: t(STATE_LABEL[agent.state as keyof typeof STATE_LABEL] ?? STATE_LABEL.completed),
-      });
-    } else {
-      const state = faceState(item, ended || item.session.state !== "running");
-      faces.push({
-        key: item.id,
-        target: { kind: "session", id: item.session.sessionId },
-        harness: item.session.harness,
-        tone: agentTone(item.session.sessionId),
-        icon: "agent.chat",
-        name: item.session.title,
-        state,
-        stateText: t(
-          state === "running"
-            ? STATE_LABEL.running
-            : state === "failed"
-              ? STATE_LABEL.failed
-              : state === "stopped"
-                ? STATE_LABEL.cancelled
-                : STATE_LABEL.completed,
-        ),
-      });
+  const appendList = (list: readonly TrayItem[], ended: boolean) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      if (item.kind === "command" || item.kind === "turn" || seen.has(item.id)) continue;
+      seen.add(item.id);
+      if (item.kind === "agent") {
+        const { agent } = item;
+        const state = faceState(item, ended || agent.state !== "running");
+        let label: string | undefined;
+        faces.push({
+          key: item.id,
+          target: { kind: "agent", id: agent.id },
+          harness: agent.harness ?? chatHarness,
+          tone: agentTone(agent.id),
+          icon: SUBAGENT_FALLBACK,
+          // Read only for the faces the row draws (HatFaceRow `shown`): a tray of 300 subagents labels
+          // the few that fit, never every one (subagent-tray.test.tsx, 300 collapsed agents).
+          get name() {
+            if (label === undefined) label = subagentTaskLabel(t, agent);
+            return label;
+          },
+          state,
+          stateText: t(STATE_LABEL[agent.state as keyof typeof STATE_LABEL] ?? STATE_LABEL.completed),
+        });
+      } else {
+        const state = faceState(item, ended || item.session.state !== "running");
+        faces.push({
+          key: item.id,
+          target: { kind: "session", id: item.session.sessionId },
+          harness: item.session.harness,
+          tone: agentTone(item.session.sessionId),
+          icon: "agent.chat",
+          name: item.session.title,
+          state,
+          stateText: t(
+            state === "running"
+              ? STATE_LABEL.running
+              : state === "failed"
+                ? STATE_LABEL.failed
+                : state === "stopped"
+                  ? STATE_LABEL.cancelled
+                  : STATE_LABEL.completed,
+          ),
+        });
+      }
     }
-  }
+  };
+  appendList(items, false);
+  appendList(finished, true);
   return faces;
 }
 

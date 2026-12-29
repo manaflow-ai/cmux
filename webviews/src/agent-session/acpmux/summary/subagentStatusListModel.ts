@@ -108,8 +108,23 @@ export function waitingSubagents(
 ): Set<string> {
   const waiting = new Set<string>();
   if (calls.size === 0 || !views) return waiting;
-  for (const [id, own] of Object.entries(views))
-    if (own.some((row) => row.items?.some((item) => item.tool && calls.has(item.tool.id)))) waiting.add(id);
+  for (const id in views) {
+    if (!Object.hasOwn(views, id)) continue;
+    const own = views[id]!;
+    let found = false;
+    for (let i = 0; i < own.length && !found; i += 1) {
+      const items = own[i]!.items;
+      if (!items) continue;
+      for (let j = 0; j < items.length; j += 1) {
+        const tool = items[j]!.tool;
+        if (tool && calls.has(tool.id)) {
+          found = true;
+          break;
+        }
+      }
+    }
+    if (found) waiting.add(id);
+  }
   return waiting;
 }
 

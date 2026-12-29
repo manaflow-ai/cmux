@@ -42,11 +42,13 @@ export function formatCount(strings: Strings, value: number): string {
   }
 }
 
+const CONJUNCTION_LIST_OPTS: Intl.ListFormatOptions = { type: "conjunction" };
+
 export function listOf(names: string[], language: string): string {
   try {
-    return intl.ListFormat(language, { type: "conjunction" }).format(names);
+    return intl.ListFormat(language, CONJUNCTION_LIST_OPTS).format(names);
   } catch {
-    return intl.ListFormat("en", { type: "conjunction" }).format(names);
+    return intl.ListFormat("en", CONJUNCTION_LIST_OPTS).format(names);
   }
 }
 
@@ -63,9 +65,12 @@ const COUNTED: readonly (keyof ImportCounts & ImportDataKind)[] = [
 /** "Bookmarks 204 · History 8,311 · Search Engine": what came over, empty when nothing did. */
 export function countsLine(strings: Strings, counts: ImportCounts | null | undefined): string {
   if (counts == null) return "";
-  const parts = COUNTED.filter((kind) => (counts[kind] ?? 0) > 0).map(
-    (kind) => `${kindLabel(strings, kind)} ${formatCount(strings, counts[kind] ?? 0)}`,
-  );
+  const parts: string[] = [];
+  for (let i = 0; i < COUNTED.length; i += 1) {
+    const kind = COUNTED[i]!;
+    const count = counts[kind] ?? 0;
+    if (count > 0) parts.push(`${kindLabel(strings, kind)} ${formatCount(strings, count)}`);
+  }
   // One default engine per profile: its name alone says it came over.
   if ((counts.searchEngines ?? 0) > 0) parts.push(kindLabel(strings, "searchEngines"));
   return parts.join(" · ");
@@ -76,13 +81,21 @@ export function checkedBrowsers(importer: {
   rows: readonly { kind: string; browserName: string; checked?: boolean; needsFullDiskAccess?: boolean }[];
 }): { name: string; count: number }[] {
   const browsers = new Map<string, { name: string; count: number }>();
-  for (const row of importer.rows) {
+  const out: { name: string; count: number }[] = [];
+  const rows = importer.rows;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (row.kind !== "profile" || !row.checked || row.needsFullDiskAccess) continue;
     const browser = browsers.get(row.browserName);
-    if (browser) browser.count += 1;
-    else browsers.set(row.browserName, { name: row.browserName, count: 1 });
+    if (browser) {
+      browser.count += 1;
+    } else {
+      const entry = { name: row.browserName, count: 1 };
+      browsers.set(row.browserName, entry);
+      out.push(entry);
+    }
   }
-  return [...browsers.values()];
+  return out;
 }
 
 export function importProfileLabel(row: { browserName: string; profileName?: string | null }): string {
@@ -111,19 +124,26 @@ const QUOTES: Record<string, readonly [string, string]> = {
   "zh-Hant": ["「", "」"],
 };
 
+const DEFAULT_QUOTES: readonly [string, string] = ["“", "”"];
+
 export function quotationMarks(language: string): readonly [string, string] {
-  return QUOTES[language] ?? QUOTES[language.split("-")[0] ?? ""] ?? ["“", "”"];
+  const direct = QUOTES[language];
+  if (direct !== undefined) return direct;
+  const dash = language.indexOf("-");
+  const base = dash < 0 ? language : language.slice(0, dash);
+  return QUOTES[base] ?? DEFAULT_QUOTES;
 }
 
 /** “Microsoft Edge Safe Storage” and “Google Chrome Safe Storage”, in the language's quotation
  * marks and list style. */
 export function quotedList(items: readonly string[], language: string): string {
   const [open, close] = quotationMarks(language);
-  const quoted = items.map((item) => `${open}${item}${close}`);
+  const quoted: string[] = [];
+  for (let i = 0; i < items.length; i += 1) quoted.push(`${open}${items[i]!}${close}`);
   try {
-    return intl.ListFormat(language, { type: "conjunction" }).format(quoted);
+    return intl.ListFormat(language, CONJUNCTION_LIST_OPTS).format(quoted);
   } catch {
-    return intl.ListFormat("en", { type: "conjunction" }).format(quoted);
+    return intl.ListFormat("en", CONJUNCTION_LIST_OPTS).format(quoted);
   }
 }
 
@@ -148,14 +168,24 @@ export function primaryLabel(strings: Strings, primary: PrimaryAction): string {
   return strings.t(PRIMARY_KEYS[primary] ?? PRIMARY_KEYS.continue);
 }
 
+const IMPORT_PRIMARY_ACTIONS: readonly PrimaryAction[] = [
+  "findBrowsers",
+  "detecting",
+  "import",
+  "beginImporting",
+  "continue",
+  "done",
+];
+
 /** The labels the filled button can take on a step, so its width is the widest one's and never
  * moves as the label changes (Agents only says Continue; Import walks through the rest). */
 export function primaryLabels(strings: Strings, step: OnboardingStep): string[] {
-  const actions: PrimaryAction[] =
-    step === "importData"
-      ? ["findBrowsers", "detecting", "import", "beginImporting", "continue", "done"]
-      : ["continue"];
-  return actions.map((action) => strings.t(PRIMARY_KEYS[action]));
+  if (step !== "importData") return [strings.t(PRIMARY_KEYS.continue)];
+  const out: string[] = [];
+  for (let i = 0; i < IMPORT_PRIMARY_ACTIONS.length; i += 1) {
+    out.push(strings.t(PRIMARY_KEYS[IMPORT_PRIMARY_ACTIONS[i]!]));
+  }
+  return out;
 }
 
 export function skipLabel(strings: Strings, skip: OnboardingFooter["skip"]): string {
@@ -374,6 +404,8 @@ export function isTextInput(target: unknown): boolean {
   return Boolean(element.closest('[contenteditable]:not([contenteditable="false"])'));
 }
 
+const RETURN_PASSTHROUGH_INPUT_TYPES = new Set(["checkbox", "radio", "button", "submit", "reset"]);
+
 /** A target that keeps Return for itself: a text field, a focused button or link (Return presses
  * it, as Space does), an open menu or popup, or a select. */
 function ownsReturn(target: unknown): boolean {
@@ -387,11 +419,7 @@ function ownsReturn(target: unknown): boolean {
   if (isTextInput(element)) return true;
   const tag = (element.tagName ?? "").toLowerCase();
   if (tag === "select") return true;
-  if (
-    tag === "input" &&
-    !["checkbox", "radio", "button", "submit", "reset"].includes((element.type || "text").toLowerCase())
-  )
-    return true;
+  if (tag === "input" && !RETURN_PASSTHROUGH_INPUT_TYPES.has((element.type || "text").toLowerCase())) return true;
   return Boolean(
     element.closest(
       'button, a[href], [role="button"], [role="link"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ui-popup, [aria-haspopup][aria-expanded="true"]',

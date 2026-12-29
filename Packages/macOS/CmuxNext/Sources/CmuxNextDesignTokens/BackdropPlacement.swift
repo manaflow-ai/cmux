@@ -50,22 +50,75 @@ public nonisolated struct BackdropPlacement: Equatable, Sendable {
     /// Reads one placement text (`fill`, `fit 0.25 0.5`, `fill 0.3 0.7 2`); out-of-range values
     /// are refused (Rust `Placement::parse`).
     public init?(text: String) {
-        let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard let first = parts.first, let mode = Mode(rawValue: first) else { return nil }
-        // Decimal only, as Rust's `f64` reads: Swift's `Double` also takes hex (`0x1p0`), which Rust refuses.
-        func number(_ part: String) -> Double? {
-            guard part.allSatisfy({ $0.isASCII && ($0.isNumber || "+-.eE".contains($0)) }) else { return nil }
-            return Double(part).flatMap { $0.isFinite ? $0 : nil }
+        let utf8 = text.utf8
+        var i = utf8.startIndex
+        var token0: Substring?
+        var token1: Substring?
+        var token2: Substring?
+        var token3: Substring?
+        var count = 0
+        var hasNonASCII = false
+
+        @inline(__always) func isSpace(_ b: UInt8) -> Bool { b == 0x20 || (b >= 0x09 && b <= 0x0D) }
+
+        while i < utf8.endIndex {
+            while i < utf8.endIndex {
+                let b = utf8[i]
+                if isSpace(b) { utf8.formIndex(after: &i) }
+                else if b >= 0x80 { hasNonASCII = true; break }
+                else { break }
+            }
+            if hasNonASCII { break }
+            if i == utf8.endIndex { break }
+            let start = i
+            while i < utf8.endIndex {
+                let b = utf8[i]
+                if isSpace(b) { break }
+                if b >= 0x80 { hasNonASCII = true; break }
+                utf8.formIndex(after: &i)
+            }
+            if hasNonASCII { break }
+            let tok = text[start..<i]
+            switch count {
+            case 0: token0 = tok
+            case 1: token1 = tok
+            case 2: token2 = tok
+            case 3: token3 = tok
+            default: return nil
+            }
+            count += 1
         }
-        func unit(_ part: String) -> Double? { number(part).flatMap { (0...1).contains($0) ? $0 : nil } }
-        switch parts.count {
+
+        if hasNonASCII {
+            let parts = text.split(whereSeparator: \.isWhitespace)
+            count = parts.count
+            guard count == 1 || count == 3 || count == 4 else { return nil }
+            token0 = parts[0]
+            if count >= 3 { token1 = parts[1]; token2 = parts[2] }
+            if count == 4 { token3 = parts[3] }
+        }
+
+        guard let first = token0, let mode = Self.parseMode(first) else { return nil }
+        // Decimal only, as Rust's `f64` reads: Swift's `Double` also takes hex (`0x1p0`), which Rust refuses.
+        func number(_ part: Substring) -> Double? {
+            guard !part.isEmpty else { return nil }
+            for b in part.utf8 {
+                let ok = (b >= 0x30 && b <= 0x39) || b == 0x2B || b == 0x2D || b == 0x2E || b == 0x65 || b == 0x45
+                if !ok { return nil }
+            }
+            guard let v = Double(part), v.isFinite else { return nil }
+            return v
+        }
+        func unit(_ part: Substring) -> Double? { number(part).flatMap { ($0 >= 0 && $0 <= 1) ? $0 : nil } }
+        switch count {
         case 1: self.init(mode: mode)
         case 3:
-            guard let x = unit(parts[1]), let y = unit(parts[2]) else { return nil }
+            guard let t1 = token1, let t2 = token2, let x = unit(t1), let y = unit(t2) else { return nil }
             self.init(mode: mode, x: x, y: y)
         case 4:
-            guard let x = unit(parts[1]), let y = unit(parts[2]),
-                  let zoom = number(parts[3]), Self.zoomRange.contains(zoom) else { return nil }
+            guard let t1 = token1, let t2 = token2, let t3 = token3,
+                  let x = unit(t1), let y = unit(t2),
+                  let zoom = number(t3), Self.zoomRange.contains(zoom) else { return nil }
             self.init(mode: mode, x: x, y: y, zoom: zoom)
         default: return nil
         }
@@ -73,15 +126,18 @@ public nonisolated struct BackdropPlacement: Equatable, Sendable {
 
     /// The shortest text that reads back the same (Rust `Placement::to_text`).
     public var text: String {
-        func number(_ value: Double) -> String {
-            var text = String(format: "%.3f", value)
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
-            return text == "-0" ? "0" : text
-        }
         var out = mode.rawValue
-        if x != 0.5 || y != 0.5 || zoom != 1 { out += " \(number(x)) \(number(y))" }
-        if zoom != 1 { out += " \(number(zoom))" }
+        if x != 0.5 || y != 0.5 || zoom != 1 {
+            out.reserveCapacity(24)
+            out.append(" ")
+            Self.appendFormatted3(x, to: &out)
+            out.append(" ")
+            Self.appendFormatted3(y, to: &out)
+        }
+        if zoom != 1 {
+            out.append(" ")
+            Self.appendFormatted3(zoom, to: &out)
+        }
         return out
     }
 
@@ -153,7 +209,8 @@ public nonisolated struct BackdropPlacement: Equatable, Sendable {
     /// read are left out.
     public static func map(_ raw: [String: String]) -> [String: Self] {
         var out: [String: Self] = [:]
-        for (id, text) in raw where !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        out.reserveCapacity(raw.count)
+        for (id, text) in raw where !Self.isBlank(id) {
             if let placement = Self(text: text) { out[id] = placement }
         }
         return out
@@ -164,14 +221,126 @@ public nonisolated struct BackdropPlacement: Equatable, Sendable {
     /// as its frames change; a Light and Dark pair, a mode, a shuffle, `none` or an empty id is
     /// no one picture (nil). Any other id is its own key.
     public static func key(picture id: String) -> String? {
-        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty, !["none", "daily", "appearance", "schedule"].contains(id),
+        let id = Self.trimWhitespacesAndNewlines(id)
+        guard !id.isEmpty, id != "none", id != "daily", id != "appearance", id != "schedule",
               !id.hasPrefix("folder:"), !id.hasPrefix("appearance:") else { return nil }
-        guard id.hasPrefix("system:"), let cut = id.range(of: "|frame:", options: .backwards),
-              cut.lowerBound >= id.index(id.startIndex, offsetBy: "system:".count) else { return id }
-        let moment = id[cut.upperBound...]
-        let frame = moment.hasSuffix("|light") ? moment.dropLast(6) : moment.hasSuffix("|dark") ? moment.dropLast(5) : nil
-        guard let frame, !frame.isEmpty, frame.allSatisfy({ $0.isASCII && $0.isNumber }) else { return id }
-        return String(id[..<cut.lowerBound])
+        guard id.hasPrefix("system:"), let cut = Self.lastIndexOfFrameTag(in: id) else { return id }
+        let sysEnd = id.utf8.index(id.startIndex, offsetBy: 7)
+        guard cut >= sysEnd else { return id }
+        let momentStart = id.utf8.index(cut, offsetBy: 7)
+        let moment = id[momentStart...]
+        let frame: Substring
+        if moment.hasSuffix("|light") {
+            frame = moment[..<moment.utf8.index(moment.endIndex, offsetBy: -6)]
+        } else if moment.hasSuffix("|dark") {
+            frame = moment[..<moment.utf8.index(moment.endIndex, offsetBy: -5)]
+        } else {
+            return id
+        }
+        guard !frame.isEmpty, frame.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return id }
+        return String(id[..<cut])
+    }
+
+    private static func parseMode(_ token: Substring) -> Mode? {
+        switch token {
+        case "fill": .fill
+        case "fit": .fit
+        case "center": .center
+        case "stretch": .stretch
+        default: nil
+        }
+    }
+
+    private static func appendFormatted3(_ value: Double, to out: inout String) {
+        let scaled = value * 1000.0
+        let frac = scaled - floor(scaled)
+        if value.isFinite && value >= 0 && value <= 1_000_000 && abs(frac - 0.5) > 1e-7 {
+            let rounded = Int(scaled.rounded(.toNearestOrEven))
+            let whole = rounded / 1000
+            let rem = rounded % 1000
+            out.append(String(whole))
+            if rem != 0 {
+                let d0 = UInt8(48 + rem / 100)
+                let d1 = UInt8(48 + (rem / 10) % 10)
+                let d2 = UInt8(48 + rem % 10)
+                if d2 != 48 {
+                    out.append(String(unsafeUninitializedCapacity: 4) { buf in
+                        buf[0] = 0x2E; buf[1] = d0; buf[2] = d1; buf[3] = d2; return 4
+                    })
+                } else if d1 != 48 {
+                    out.append(String(unsafeUninitializedCapacity: 3) { buf in
+                        buf[0] = 0x2E; buf[1] = d0; buf[2] = d1; return 3
+                    })
+                } else {
+                    out.append(String(unsafeUninitializedCapacity: 2) { buf in
+                        buf[0] = 0x2E; buf[1] = d0; return 2
+                    })
+                }
+            }
+            return
+        }
+        var text = String(format: "%.3f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        out.append(text == "-0" ? "0" : text)
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        for b in text.utf8 {
+            if b >= 0x80 { return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !(b == 0x20 || (b >= 0x09 && b <= 0x0D)) { return false }
+        }
+        return true
+    }
+
+    private static func trimWhitespacesAndNewlines(_ text: String) -> String {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        while start < end {
+            let b = utf8[start]
+            if b == 0x20 || (b >= 0x09 && b <= 0x0D) { utf8.formIndex(after: &start) }
+            else if b >= 0x80 { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            else { break }
+        }
+        while end > start {
+            let prev = utf8.index(before: end)
+            let b = utf8[prev]
+            if b == 0x20 || (b >= 0x09 && b <= 0x0D) { end = prev }
+            else if b >= 0x80 { return String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            else { break }
+        }
+        return start == utf8.startIndex && end == utf8.endIndex ? text : String(text[start..<end])
+    }
+
+    private static func lastIndexOfFrameTag(in text: String) -> String.UTF8View.Index? {
+        let utf8 = text.utf8
+        guard utf8.count >= 7 else { return nil }
+        var remaining = utf8.count - 6
+        var i = utf8.index(utf8.endIndex, offsetBy: -7)
+        while remaining > 0 {
+            remaining -= 1
+            if utf8[i] == 0x7C {
+                var j = utf8.index(after: i)
+                if utf8[j] == 0x66 {
+                    utf8.formIndex(after: &j)
+                    if utf8[j] == 0x72 {
+                        utf8.formIndex(after: &j)
+                        if utf8[j] == 0x61 {
+                            utf8.formIndex(after: &j)
+                            if utf8[j] == 0x6D {
+                                utf8.formIndex(after: &j)
+                                if utf8[j] == 0x65 {
+                                    utf8.formIndex(after: &j)
+                                    if utf8[j] == 0x3A { return i }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if remaining > 0 { utf8.formIndex(before: &i) }
+        }
+        return nil
     }
 }

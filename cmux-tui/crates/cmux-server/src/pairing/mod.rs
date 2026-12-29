@@ -218,7 +218,9 @@ pub fn enroll_with_invite(
     let response = identity.begin_response()?;
     let begun = response
         .as_ref()
-        .filter(|v| v["expires_at"].as_u64().is_some_and(|at| code_live(at, now_ms)))
+        .filter(|v| {
+            v.get("expires_at").and_then(Value::as_u64).is_some_and(|at| code_live(at, now_ms))
+        })
         .map(|v| Begun::parse(v, &thumbprint, now_ms))
         .transpose()
         .map_err(|_| Error::verification("server.pair.invalid_begin"))?;
@@ -226,8 +228,9 @@ pub fn enroll_with_invite(
         Some(begun) => begun,
         None => {
             let health = transport.health(&api)?;
-            let env = health["environment"]
-                .as_str()
+            let env = health
+                .get("environment")
+                .and_then(Value::as_str)
                 .filter(|s| {
                     !s.is_empty()
                         && s.len() <= 32

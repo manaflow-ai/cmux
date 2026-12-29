@@ -26,6 +26,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
+mod json_scan;
 mod narration;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -157,6 +158,8 @@ pub struct Transcript {
     rows: VecDeque<Row>,
     /// Glyph metrics used by every cached wrap, including currently hidden rows.
     wrap_advance: Option<Advance>,
+    /// Last rendered line count, used to size `layout`'s output vector in a single pass.
+    last_layout_lines: usize,
 }
 
 impl Transcript {
@@ -175,6 +178,19 @@ impl Transcript {
 
     /// One socket message from the daemon. True when the rows changed.
     pub fn message(&mut self, text: &str) -> bool {
+        if let Ok(parsed) = json_scan::parse_message(text) {
+            return match parsed {
+                json_scan::ParsedMessage::Single(ev) => self.apply_parsed_event(ev),
+                json_scan::ParsedMessage::Attach(events) => {
+                    let mut changed = false;
+                    for ev in events {
+                        changed |= self.apply_parsed_event(ev);
+                    }
+                    changed
+                }
+                json_scan::ParsedMessage::None => false,
+            };
+        }
         let Ok(message) = serde_json::from_str::<Value>(text) else {
             return false;
         };
@@ -190,6 +206,53 @@ impl Transcript {
         let mut changed = false;
         for event in events {
             changed |= self.event(event);
+        }
+        changed
+    }
+
+    fn apply_parsed_event(&mut self, ev: json_scan::ParsedEvent<'_>) -> bool {
+        let Some(kind) = ev.kind else {
+            return false;
+        };
+        let changed = match kind {
+            json_scan::EventKind::UserMessage => {
+                let text = ev.user_text.map_or_else(String::new, std::borrow::Cow::into_owned);
+                self.push(Row::new(Kind::User, None, text));
+                true
+            }
+            json_scan::EventKind::AgentMessageChunk => self.append(
+                Kind::Reply,
+                ev.message_id.as_deref(),
+                ev.chunk_text.as_deref().unwrap_or(""),
+            ),
+            json_scan::EventKind::AgentThoughtChunk => {
+                self.append(Kind::Thought, None, ev.chunk_text.as_deref().unwrap_or(""))
+            }
+            json_scan::EventKind::ToolCall => {
+                let key = ev.tool_call_id.map(std::borrow::Cow::into_owned);
+                let line = format_tool_line(
+                    ev.tool.as_deref().unwrap_or(""),
+                    ev.title.as_deref().unwrap_or(""),
+                    ev.status.map(json_scan::ToolStatus::as_str),
+                );
+                self.push(Row::new(Kind::Tool, key, line));
+                true
+            }
+            json_scan::EventKind::ToolCallUpdate => {
+                let Some(key) = ev.tool_call_id.as_deref() else {
+                    return false;
+                };
+                self.tool_update_parts(
+                    key,
+                    ev.tool.as_deref().unwrap_or(""),
+                    ev.title.as_deref().unwrap_or(""),
+                    ev.status.map(json_scan::ToolStatus::as_str),
+                )
+            }
+            json_scan::EventKind::Other => false,
+        };
+        while self.rows.len() > KEEP {
+            self.rows.pop_front();
         }
         changed
     }
@@ -258,6 +321,30 @@ impl Transcript {
         let Some(key) = update.get("toolCallId").and_then(Value::as_str) else {
             return false;
         };
+        let title = update.get("title").and_then(Value::as_str).unwrap_or("");
+        let tool = update
+            .get("_meta")
+            .and_then(|meta| meta.get("claude"))
+            .and_then(|claude| claude.get("tool"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let status = match update.get("status").and_then(Value::as_str) {
+            Some(status @ ("failed" | "completed")) => Some(status),
+            _ => None,
+        };
+        self.tool_update_parts(key, tool, title, status)
+    }
+
+    fn tool_update_parts(
+        &mut self,
+        key: &str,
+        tool: &str,
+        title: &str,
+        status: Option<&str>,
+    ) -> bool {
+        if tool.is_empty() && title.is_empty() {
+            return false;
+        }
         // A call's updates come while it runs: its row is near the tail.
         let Some(row) = self
             .rows
@@ -268,11 +355,10 @@ impl Transcript {
         else {
             return false;
         };
-        let text = tool_line(update);
-        if text.is_empty() || text == row.text {
+        if tool_line_equals(&row.text, tool, title, status) {
             return false;
         }
-        row.text = text;
+        write_tool_line(&mut row.text, tool, title, status);
         row.text_changed();
         true
     }
@@ -289,40 +375,19 @@ impl Transcript {
         }
         let width = (view.width - 2.0 * view.pad).max(view.line_height);
         let bits = width.to_bits();
+        let mut lines = Vec::with_capacity(self.last_layout_lines.max(16));
         let mut bottom = view.height - view.pad;
-        let mut visible_count = 0usize;
         for row in self.rows.iter_mut().rev() {
             if bottom <= 0.0 {
                 break;
             }
-            let _ = row.style();
+            let style = row.style();
+            let slice = tail(&row.text);
+            let base = row.text.len().saturating_sub(slice.len());
             if row.wrap_width != Some(bits) {
-                let slice = tail(&row.text);
                 wrap_into(slice, width, advance, &mut row.wrap_lines);
                 row.wrap_width = Some(bits);
             }
-            for _ in &row.wrap_lines {
-                if bottom <= 0.0 {
-                    break;
-                }
-                visible_count = visible_count.saturating_add(1);
-                bottom -= view.line_height;
-            }
-            bottom -= view.gap;
-        }
-        let mut lines = Vec::with_capacity(visible_count);
-        let mut bottom = view.height - view.pad;
-        for row in self.rows.iter().rev() {
-            if bottom <= 0.0 {
-                break;
-            }
-            let style = match row.kind {
-                Kind::User => Style::User,
-                Kind::Reply => row.reply_style.unwrap_or(Style::Reply),
-                Kind::Thought => Style::Thought,
-                Kind::Tool => Style::Tool,
-            };
-            let base = row.text.len().saturating_sub(tail(&row.text).len());
             for &(start, end) in row.wrap_lines.iter().rev() {
                 if bottom <= 0.0 {
                     break;
@@ -334,6 +399,7 @@ impl Transcript {
             }
             bottom -= view.gap;
         }
+        self.last_layout_lines = lines.len();
         // Collected newest-first; the page draws top to bottom.
         lines.reverse();
         lines
@@ -368,27 +434,52 @@ fn chunk_text(update: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// A tool call's one line: its title, and its status once it is not running.
-fn tool_line(update: &Value) -> String {
-    let title = update.get("title").and_then(Value::as_str).unwrap_or("");
-    let tool = update
-        .get("_meta")
-        .and_then(|meta| meta.get("claude"))
-        .and_then(|claude| claude.get("tool"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if tool.is_empty() && title.is_empty() {
-        return String::new();
+fn tool_line_equals(existing: &str, tool: &str, title: &str, status: Option<&str>) -> bool {
+    let has_space = !tool.is_empty() && !title.is_empty();
+    let expected_len = tool
+        .len()
+        .saturating_add(usize::from(has_space))
+        .saturating_add(title.len())
+        .saturating_add(status.map_or(0, |s| s.len().saturating_add(3)));
+    if existing.len() != expected_len {
+        return false;
     }
-    let status = match update.get("status").and_then(Value::as_str) {
-        Some(status @ ("failed" | "completed")) => Some(status),
-        _ => None,
+    let mut rest = existing;
+    if !tool.is_empty() {
+        let Some(after) = rest.strip_prefix(tool) else {
+            return false;
+        };
+        rest = after;
+        if has_space {
+            let Some(after) = rest.strip_prefix(' ') else {
+                return false;
+            };
+            rest = after;
+        }
+    }
+    let Some(after) = rest.strip_prefix(title) else {
+        return false;
     };
-    let cap = tool.len()
-        + usize::from(!tool.is_empty() && !title.is_empty())
-        + title.len()
-        + status.map_or(0, |s| s.len() + 3);
-    let mut out = String::with_capacity(cap);
+    rest = after;
+    match status {
+        Some(s) => {
+            rest.strip_prefix(" (").and_then(|r| r.strip_prefix(s)).is_some_and(|r| r == ")")
+        }
+        None => rest.is_empty(),
+    }
+}
+
+fn write_tool_line(out: &mut String, tool: &str, title: &str, status: Option<&str>) {
+    out.clear();
+    if tool.is_empty() && title.is_empty() {
+        return;
+    }
+    let cap = tool
+        .len()
+        .saturating_add(usize::from(!tool.is_empty() && !title.is_empty()))
+        .saturating_add(title.len())
+        .saturating_add(status.map_or(0, |s| s.len().saturating_add(3)));
+    out.reserve(cap);
     if !tool.is_empty() {
         out.push_str(tool);
         if !title.is_empty() {
@@ -401,7 +492,31 @@ fn tool_line(update: &Value) -> String {
         out.push_str(status);
         out.push(')');
     }
+}
+
+fn format_tool_line(tool: &str, title: &str, status: Option<&str>) -> String {
+    if tool.is_empty() && title.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    write_tool_line(&mut out, tool, title, status);
     out
+}
+
+/// A tool call's one line: its title, and its status once it is not running.
+fn tool_line(update: &Value) -> String {
+    let title = update.get("title").and_then(Value::as_str).unwrap_or("");
+    let tool = update
+        .get("_meta")
+        .and_then(|meta| meta.get("claude"))
+        .and_then(|claude| claude.get("tool"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let status = match update.get("status").and_then(Value::as_str) {
+        Some(status @ ("failed" | "completed")) => Some(status),
+        _ => None,
+    };
+    format_tool_line(tool, title, status)
 }
 
 /// The text's last [`TAIL_BYTES`], cut at a character boundary.

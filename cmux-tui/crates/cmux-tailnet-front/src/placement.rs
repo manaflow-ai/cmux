@@ -46,33 +46,113 @@ pub struct Placement {
 /// Preview maps with string port keys on the wire.
 mod port_keys {
     use std::collections::BTreeMap;
+    use std::fmt;
 
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::de::{MapAccess, Visitor};
+    use serde::ser::SerializeMap;
+    use serde::{Deserialize, Deserializer, Serializer};
 
     use super::Backend;
+
+    /// Formats a `u16` port into a 5-byte stack buffer with zero heap allocations.
+    fn format_port(mut port: u16, buf: &mut [u8; 5]) -> &str {
+        let mut pos = buf.len();
+        loop {
+            pos = pos.saturating_sub(1);
+            let digit = (port % 10) as u8;
+            if let Some(slot) = buf.get_mut(pos) {
+                *slot = b'0'.saturating_add(digit);
+            }
+            port /= 10;
+            if port == 0 {
+                break;
+            }
+        }
+        buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("0")
+    }
+
+    fn parse_port(s: &str) -> Option<u16> {
+        let bytes = s.as_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        if bytes.first() == Some(&b'+') {
+            return s.parse::<u16>().ok();
+        }
+        if bytes.len() > 5 {
+            // Leading zeros like "000080" are accepted by `str::parse::<u16>()`.
+            return s.parse::<u16>().ok();
+        }
+        let mut acc: u32 = 0;
+        for &b in bytes {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            acc = acc.saturating_mul(10).saturating_add(u32::from(b.saturating_sub(b'0')));
+        }
+        u16::try_from(acc).ok()
+    }
+
+    struct PortKey(u16);
+
+    impl<'de> Deserialize<'de> for PortKey {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct PortVisitor;
+
+            impl Visitor<'_> for PortVisitor {
+                type Value = PortKey;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a decimal preview port string")
+                }
+
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    parse_port(v)
+                        .map(PortKey)
+                        .ok_or_else(|| E::custom(format!("preview port {v:?} is not a port")))
+                }
+            }
+
+            deserializer.deserialize_str(PortVisitor)
+        }
+    }
 
     pub fn serialize<S: Serializer>(
         map: &BTreeMap<u16, Backend>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let as_text: BTreeMap<String, &Backend> =
-            map.iter().map(|(port, b)| (port.to_string(), b)).collect();
-        as_text.serialize(serializer)
+        let mut entries = serializer.serialize_map(Some(map.len()))?;
+        let mut buf = [0u8; 5];
+        for (&port, backend) in map {
+            entries.serialize_entry(format_port(port, &mut buf), backend)?;
+        }
+        entries.end()
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<BTreeMap<u16, Backend>, D::Error> {
-        let as_text = BTreeMap::<String, Backend>::deserialize(deserializer)?;
-        as_text
-            .into_iter()
-            .map(|(port, b)| {
-                port.parse::<u16>()
-                    .map(|p| (p, b))
-                    .map_err(|_| D::Error::custom(format!("preview port {port:?} is not a port")))
-            })
-            .collect()
+        struct PreviewsVisitor;
+
+        impl<'de> Visitor<'de> for PreviewsVisitor {
+            type Value = BTreeMap<u16, Backend>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of preview ports to backend addresses")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((PortKey(port), backend)) =
+                    access.next_entry::<PortKey, Backend>()?
+                {
+                    out.insert(port, backend);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_map(PreviewsVisitor)
     }
 }
 
@@ -127,11 +207,14 @@ impl PlacementTable {
     /// Put (or replace) a workspace's placement. Returns the new generation.
     pub fn set(&self, workspace: &str, placement: Placement) -> u64 {
         let mut inner = self.write();
-        inner.generation += 1;
+        inner.generation = inner.generation.saturating_add(1);
         let generation = inner.generation;
-        inner
-            .entries
-            .insert(workspace.to_owned(), Entry { placement: Arc::new(placement), generation });
+        let entry = Entry { placement: Arc::new(placement), generation };
+        if let Some(slot) = inner.entries.get_mut(workspace) {
+            *slot = entry;
+        } else {
+            inner.entries.insert(workspace.to_owned(), entry);
+        }
         generation
     }
 
@@ -145,18 +228,26 @@ impl PlacementTable {
         from_generation: Option<u64>,
     ) -> Option<u64> {
         let mut inner = self.write();
-        if let Some(expected) = from_generation {
-            let current = inner.entries.get(workspace).map(|e| e.generation);
-            if current != Some(expected) {
+        let next_gen = inner.generation.saturating_add(1);
+        if let Some(slot) = inner.entries.get_mut(workspace) {
+            if let Some(expected) = from_generation
+                && slot.generation != expected
+            {
                 return None;
             }
+            *slot = Entry { placement: Arc::new(placement), generation: next_gen };
+            inner.generation = next_gen;
+            return Some(next_gen);
         }
-        inner.generation += 1;
-        let generation = inner.generation;
-        inner
-            .entries
-            .insert(workspace.to_owned(), Entry { placement: Arc::new(placement), generation });
-        Some(generation)
+        if from_generation.is_some() {
+            return None;
+        }
+        inner.generation = next_gen;
+        inner.entries.insert(
+            workspace.to_owned(),
+            Entry { placement: Arc::new(placement), generation: next_gen },
+        );
+        Some(next_gen)
     }
 
     /// Remove a workspace. Open connections keep their target; new ones find nothing.
@@ -171,14 +262,16 @@ impl PlacementTable {
 
     /// The workspace's current SSH target.
     pub fn ssh_target(&self, workspace: &str) -> Option<(Backend, u64)> {
-        let entry = self.get(workspace)?;
+        let inner = self.read();
+        let entry = inner.entries.get(workspace)?;
         let backend = entry.placement.ssh.clone()?;
         Some((backend, entry.generation))
     }
 
     /// The workspace's current target for one preview port.
     pub fn preview_target(&self, workspace: &str, port: u16) -> Option<(Backend, u64)> {
-        let entry = self.get(workspace)?;
+        let inner = self.read();
+        let entry = inner.entries.get(workspace)?;
         let backend = entry.placement.previews.get(&port).cloned()?;
         Some((backend, entry.generation))
     }
@@ -186,7 +279,7 @@ impl PlacementTable {
     /// Every workspace slug in the table, sorted.
     pub fn workspaces(&self) -> Vec<String> {
         let mut out: Vec<String> = self.read().entries.keys().cloned().collect();
-        out.sort();
+        out.sort_unstable();
         out
     }
 

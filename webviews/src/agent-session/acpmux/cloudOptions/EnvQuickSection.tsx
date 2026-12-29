@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
@@ -231,12 +232,22 @@ export function EnvQuickSection({
       if (h <= 0) return undefined;
       return Math.max(1, Math.floor((h - LIST_PADDING_Y_PX + 5) / ROW_PITCH_PX));
     };
-    const initialFits = readFits();
-    if (initialFits !== undefined && initialFits !== slotCountRef.current) {
-      slotCountRef.current = initialFits;
-      applyFits(initialFits);
+    const doc = el.ownerDocument;
+    let dirtyWhileHidden = false;
+    if (isPageHidden(doc)) {
+      dirtyWhileHidden = true;
+    } else {
+      const initialFits = readFits();
+      if (initialFits !== undefined && initialFits !== slotCountRef.current) {
+        slotCountRef.current = initialFits;
+        applyFits(initialFits);
+      }
     }
-    return observeElementResize(el, () => {
+    const stopResize = observeElementResize(el, () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       const fits = readFits();
       if (fits === undefined || fits === slotCountRef.current) return;
       slotCountRef.current = fits;
@@ -244,6 +255,18 @@ export function EnvQuickSection({
         flushSync(() => applyFits(fits));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !dirtyWhileHidden) return;
+      dirtyWhileHidden = false;
+      const fits = readFits();
+      if (fits === undefined || fits === slotCountRef.current) return;
+      slotCountRef.current = fits;
+      applyFits(fits);
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [disabled, listing.state, environment?.id]);
 
   // Sync editable rows when the target environment or active directory switches.

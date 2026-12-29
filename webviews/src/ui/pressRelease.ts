@@ -3,6 +3,8 @@
 // soon after the press, or without moving, is a plain click and leaves the menu open; a release
 // after dragging away (back on the trigger or anywhere but a row) closes it.
 
+import { onPageVisibilityChange } from "./visibleInterval";
+
 /** A release this soon after the press is a click, never a pick or a close. */
 export const PRESS_CLICK_MS = 150;
 const SLOP = 4;
@@ -119,11 +121,19 @@ export function trackHeldMenuRelease(
     if (row) row.click();
     else if (moved && held) close();
   };
+  let stopped = false;
+  let unsubscribeVisibility: () => void = () => {};
   function stop() {
+    if (stopped) return;
+    stopped = true;
+    unsubscribeVisibility();
     doc.removeEventListener("pointermove", move, true);
     doc.removeEventListener("pointerup", up, true);
     doc.removeEventListener("pointercancel", stop, true);
   }
+  unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) stop();
+  }, doc);
   doc.addEventListener("pointermove", move, { capture: true, passive: true });
   doc.addEventListener("pointerup", up, true);
   doc.addEventListener("pointercancel", stop, true);
@@ -210,12 +220,18 @@ export function watchPress(
     if (event.target === view) finish("blur");
   };
   const moveType = mouse ? "mousemove" : "pointermove";
+  let unsubscribeVisibility: () => void = () => {};
   function stop() {
+    if (done) return;
     done = true;
+    unsubscribeVisibility();
     view!.removeEventListener(moveType, move, true);
     for (const [type, handler] of handlers) view!.removeEventListener(type, handler, true);
     view!.removeEventListener("blur", blur);
   }
+  unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) finish("blur");
+  }, doc);
   view.addEventListener(moveType, move, { capture: true, passive: true });
   for (const [type, handler] of handlers) view.addEventListener(type, handler, true);
   view.addEventListener("blur", blur);

@@ -18,7 +18,7 @@
 //!   records an owner ask the same way; its Allow lets that one call run once ([`Approval`]).
 
 use cmux_tui_util::sort::SliceSortErased as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,7 +143,6 @@ fn path_key(action: &str) -> Option<&'static str> {
 fn escapes(pattern: &str) -> bool {
     pattern.starts_with('/')
         || pattern.starts_with('~')
-        || Path::new(pattern).components().any(|c| matches!(c, Component::ParentDir))
         || pattern.split(['/', '\\']).any(|part| part == "..")
 }
 
@@ -265,9 +264,8 @@ pub const APPROVAL_TTL: u64 = 10 * 60;
 
 /// The digest an owner ask and its approval name a call by: its action and params, hashed.
 pub fn call_digest(action: &str, params: &Value) -> String {
-    use sha2::Digest;
     let body = serde_json::to_vec(&serde_json::json!([action, params])).unwrap_or_default();
-    sha2::Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect()
+    crate::sha256::sha256_hex(&body)
 }
 
 /// The nearest folder of `path` a read grant could name: the path's own folder (or the path, when

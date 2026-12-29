@@ -77,7 +77,10 @@ pub fn install_with_opener(
 pub fn recent_hops() -> serde_json::Value {
     let mut events = [cmux_flow_trace::RecentEvent::EMPTY; RECENT_HOPS];
     let count = cmux_flow_trace::dump_recent(&mut events, None);
-    let mut text = String::new();
+    if count == 0 {
+        return serde_json::Value::Array(Vec::new());
+    }
+    let mut text = String::with_capacity(count.saturating_mul(96));
     let _ = cmux_flow_trace::write_json_array(&mut text, events.get(..count).unwrap_or_default());
     serde_json::from_str(&text).unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
 }
@@ -92,11 +95,11 @@ pub fn record(
     mut backtrace: String,
 ) -> serde_json::Value {
     if backtrace.len() > MAX_BACKTRACE_BYTES {
-        let mut end = MAX_BACKTRACE_BYTES;
-        while !backtrace.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = backtrace.floor_char_boundary(MAX_BACKTRACE_BYTES);
         backtrace.truncate(end);
+        if backtrace.capacity() > MAX_BACKTRACE_BYTES.saturating_mul(2) {
+            backtrace.shrink_to_fit();
+        }
     }
     let at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -153,6 +156,28 @@ fn append_opened(opener: &impl Fn() -> std::io::Result<std::fs::File>, record: &
             return;
         }
         // One write per line, so concurrent panics never interleave a line.
-        let _ = file.write_all(format!("{record}\n").as_bytes());
+        if let Ok(mut bytes) = serde_json::to_vec(record) {
+            bytes.push(b'\n');
+            let _ = file.write_all(&bytes);
+        }
+    }
+}
+
+#[cfg(test)]
+mod lib_perf_tests {
+    use super::*;
+
+    #[test]
+    fn record_truncates_multibyte_backtrace_on_char_boundary_and_shrinks() {
+        let mut bt = String::with_capacity(MAX_BACKTRACE_BYTES * 4);
+        // 3-byte UTF-8 chars straddling MAX_BACKTRACE_BYTES
+        for _ in 0..(MAX_BACKTRACE_BYTES) {
+            bt.push('é');
+        }
+        let val = record(&Fields::new(), "boom", "a.rs:1:1", "worker", false, bt);
+        let kept = val.get("backtrace").and_then(serde_json::Value::as_str).expect("bt");
+        assert!(kept.len() <= MAX_BACKTRACE_BYTES);
+        assert!(kept.len() >= MAX_BACKTRACE_BYTES - 2);
+        assert!(kept.chars().all(|c| c == 'é'));
     }
 }

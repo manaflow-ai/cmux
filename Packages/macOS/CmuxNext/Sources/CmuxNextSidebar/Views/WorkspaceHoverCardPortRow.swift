@@ -8,14 +8,45 @@ import CmuxNextDesign
 /// edges so the icon stays on the column.
 @MainActor
 final class WorkspaceHoverCardPortRow: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let cornerRadius: CGFloat
+        let cornerCurve: CALayerCornerCurve
+        let fillOutset: CGFloat
+    }
+
+    private struct PaintKey: Equatable {
+        let fill: ColorKey?
+        let scale: CGFloat
+    }
+
     let row = HoverCardRowView()
     var onPress: (() -> Void)?
     /// The hover and pressed fill, wider than the view by the rows' outset.
     private let fillLayer = CALayer()
     private var tracking: NSTrackingArea?
     /// Set by the pointer (and by the gallery, to show the hover fill).
-    var isHovered = false { didSet { paint() } }
-    private var pressed = false { didSet { paint() } }
+    var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
+    private var pressed = false { didSet { if pressed != oldValue { paint() } } }
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedPaintKey: PaintKey?
+    var onLayoutPass: (@MainActor () -> Void)?
+    var onPaint: (@MainActor () -> Void)?
 
     override var isFlipped: Bool { true }
 
@@ -56,11 +87,35 @@ final class WorkspaceHoverCardPortRow: NSView {
 
     override func layout() {
         super.layout()
+        let cornerRadius = SidebarDensityTokens.rowCornerRadius
+        let cornerCurve = Metrics.tabCornerCurve
+        let outset = WorkspaceTabHoverCardRow.fillOutset
+        let key = LayoutKey(bounds: bounds, cornerRadius: cornerRadius, cornerCurve: cornerCurve, fillOutset: outset)
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fillLayer.cornerRadius = SidebarDensityTokens.rowCornerRadius
-        fillLayer.frame = bounds.insetBy(dx: -WorkspaceTabHoverCardRow.fillOutset, dy: 0)
+        if fillLayer.cornerRadius != cornerRadius { fillLayer.cornerRadius = cornerRadius }
+        if fillLayer.cornerCurve != cornerCurve { fillLayer.cornerCurve = cornerCurve }
+        let frame = bounds.insetBy(dx: -outset, dy: 0)
+        if fillLayer.frame != frame { fillLayer.frame = frame }
         CATransaction.commit()
+        appliedLayoutKey = key
+        onLayoutPass?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
     }
 
     func applyColors() {
@@ -92,9 +147,15 @@ final class WorkspaceHoverCardPortRow: NSView {
     override func accessibilityPerformPress() -> Bool { onPress?(); return onPress != nil }
 
     private func paint() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let fill = pressed ? Palette.pressedFill : (isHovered ? Palette.hoverFill : .clear)
+            let fillKey = fill == .clear ? nil : ColorKey(fill)
+            let key: PaintKey? = (fill == .clear || fillKey != nil) ? PaintKey(fill: fillKey, scale: scale) : nil
+            if let key, appliedPaintKey == key { return }
             ChromeHover.paint(fillLayer, fill, animated: false)
+            appliedPaintKey = key
+            onPaint?()
         }
     }
 }

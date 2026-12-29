@@ -115,8 +115,10 @@ pub(super) fn is_slow_cold_start_harness(meta: &crate::store::SessionMeta) -> bo
 pub(super) fn has_warm_cache(meta: &crate::store::SessionMeta, now_ms: u64) -> bool {
     meta.usage
         .as_ref()
-        .and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt"))
-        .and_then(serde_json::Value::as_u64)
+        .filter(|u| u.as_str().contains("cacheExpiresAt"))
+        .and_then(|u| {
+            u.to_value().pointer("/_meta/acpmux/cacheExpiresAt").and_then(serde_json::Value::as_u64)
+        })
         .is_some_and(|expires| expires > now_ms)
 }
 

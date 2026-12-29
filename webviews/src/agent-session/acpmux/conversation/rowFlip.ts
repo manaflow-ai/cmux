@@ -18,6 +18,7 @@
 // is no flip at all: the rows take their new place in one frame, whatever `ms` the caller passed.
 
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { isAgentMotionOff } from "../../shared/motion";
 
 export type RowFlip = {
@@ -31,6 +32,8 @@ export type RowFlip = {
   /// Bound on waiting for the first height change, so an unchanged toggle never lingers.
   waitUntil: number;
   easing: string;
+  /// Active-flip visibility listener that cancels running row moves on hide.
+  stopVisibility?: () => void;
 };
 
 /// Whether motion is off for this page (Reduce Motion or the host's switch).
@@ -53,7 +56,13 @@ export function captureRowFlip(
   rows: Iterable<HTMLElement>,
   options: { now: number; ms: number; easing: string },
 ): RowFlip | undefined {
-  if (!(options.ms > 0) || typeof anchor.animate !== "function" || reducedMotion()) return undefined;
+  if (
+    !(options.ms > 0) ||
+    typeof anchor.animate !== "function" ||
+    reducedMotion() ||
+    isPageHidden(anchor.ownerDocument)
+  )
+    return undefined;
   const flip: RowFlip = {
     anchor,
     rows: new Map(),
@@ -72,7 +81,11 @@ export function captureRowFlip(
  * left); the caller ends it (`endRowFlip`).
  */
 export function playRowFlip(flip: RowFlip, now: number): boolean {
-  if (!flip.anchor.isConnected) return false;
+  if (!flip.anchor.isConnected || flip.rows.size === 0) return false;
+  if (isPageHidden(flip.anchor.ownerDocument)) {
+    endRowFlip(flip);
+    return false;
+  }
   if (flip.until !== undefined) {
     if (flip.until - now <= 0) return false;
   } else if (now >= flip.waitUntil) {
@@ -102,6 +115,11 @@ export function playRowFlip(flip: RowFlip, now: number): boolean {
       duration: left,
       easing: flip.easing,
     });
+    if (!flip.stopVisibility && typeof flip.anchor.ownerDocument?.addEventListener === "function") {
+      flip.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) endRowFlip(flip);
+      }, flip.anchor.ownerDocument);
+    }
   }
   return true;
 }
@@ -109,6 +127,8 @@ export function playRowFlip(flip: RowFlip, now: number): boolean {
 /// Ends the flip: every row it moves lands at its place now.
 export function endRowFlip(flip: RowFlip | undefined): void {
   if (!flip) return;
+  flip.stopVisibility?.();
+  flip.stopVisibility = undefined;
   for (const state of flip.rows.values()) state.move?.cancel();
   flip.rows.clear();
 }

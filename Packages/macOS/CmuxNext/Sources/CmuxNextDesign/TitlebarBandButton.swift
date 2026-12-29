@@ -52,8 +52,20 @@ public final class TitlebarBandButton: ClickableButton {
         takesKeyFocus = false
         return super.resignFirstResponder()
     }
+    struct InkState: Equatable {
+        let tintColor: CGColor
+        let badgeColor: CGColor
+    }
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let cornerRadius: CGFloat
+        let badgeHidden: Bool
+        let badgeSide: CGFloat
+    }
     private let badgeLabel = NSTextField(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
+    private(set) var appliedInkState: InkState?
+    private(set) var cachedLayoutKey: LayoutKey?
     private var cachedTextWidth: (text: String, font: NSFont, width: CGFloat)?
     var measureTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -100,7 +112,8 @@ public final class TitlebarBandButton: ClickableButton {
     /// follows at once (cx-3wu5).
     override public var isEnabled: Bool {
         didSet {
-            if followsPointer, isEnabled != oldValue { hover.pointer?.refresh() }
+            guard isEnabled != oldValue else { return }
+            if followsPointer { hover.pointer?.refresh() }
             applyInk()
         }
     }
@@ -128,9 +141,13 @@ public final class TitlebarBandButton: ClickableButton {
     private func applyInk() {
         performWithTheme {
             let secondary = glassInk(\.textSecondary, minimum: CmuxDialogButtonLook.minimumContrast) ?? Palette.textSecondary
-            contentTintColor = isEnabled ? secondary
+            let tint = isEnabled ? secondary
                 : glassInk(\.textTertiary, minimum: CmuxDialogButtonLook.disabledMinimumContrast) ?? Palette.textTertiary
-            badgeLabel.textColor = secondary
+            let state = InkState(tintColor: tint.cgColor, badgeColor: secondary.cgColor)
+            guard appliedInkState != state else { return }
+            appliedInkState = state
+            if contentTintColor != tint { contentTintColor = tint }
+            if badgeLabel.textColor != secondary { badgeLabel.textColor = secondary }
         }
     }
 
@@ -140,10 +157,15 @@ public final class TitlebarBandButton: ClickableButton {
         // The hover fill is the button's own layer, rounded by the tab's ratio on its own height, so it keeps one
         // shape at every density (Lucas 2026-11-15: the tab's radius on a smaller button went nearly round at Spacious);
         // in a tab row, as the tabs beside it (Lawrence 2026-11-20).
-        layer?.cornerRadius = roundsAsTabBarControl ? Metrics.tabBarControlCornerRadius(fitting: bounds.size)
+        let radius = roundsAsTabBarControl ? Metrics.tabBarControlCornerRadius(fitting: bounds.size)
             : Metrics.toolbarButtonCornerRadius(side: bounds.height)
         let size = min(Metrics.space3, bounds.height)
-        badgeLabel.frame = NSRect(x: bounds.maxX - size, y: bounds.maxY - size, width: size, height: size)
+        let key = LayoutKey(boundsSize: bounds.size, cornerRadius: radius, badgeHidden: badgeLabel.isHidden, badgeSide: size)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        let badgeFrame = NSRect(x: bounds.maxX - size, y: bounds.maxY - size, width: size, height: size)
+        if badgeLabel.frame != badgeFrame { badgeLabel.frame = badgeFrame }
     }
 
     /// The look metrics a band button's layout reads besides its side (`appearance.metrics.toolbarButtonGap` and

@@ -209,11 +209,10 @@ impl TerminalExit {
     }
 
     pub fn now(outcome: TerminalExitOutcome) -> Self {
-        let exited_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .min(u128::from(u64::MAX)) as u64;
+        let exited_at_ms = u64::try_from(
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
+        )
+        .unwrap_or(u64::MAX);
         Self { outcome, exited_at_ms }
     }
 
@@ -282,7 +281,7 @@ pub fn encode_terminal_exit(exit: &TerminalExit) -> Vec<u8> {
         TerminalExitOutcome::Unknown { reason } => reason.len().min(MAX_EXIT_REASON_BYTES),
         TerminalExitOutcome::Exit { .. } | TerminalExitOutcome::Signal { .. } => 4,
     };
-    let mut payload = Vec::with_capacity(EXIT_PAYLOAD_HEADER_LEN + reason_len);
+    let mut payload = Vec::with_capacity(EXIT_PAYLOAD_HEADER_LEN.saturating_add(reason_len));
     payload.extend_from_slice(&EXIT_PAYLOAD_VERSION.to_le_bytes());
     match &exit.outcome {
         TerminalExitOutcome::Exit { code } => {
@@ -392,7 +391,7 @@ impl HostLaunchFailure {
         if message.len() > MAX_LAUNCH_FAILURE_MESSAGE_BYTES {
             let mut end = MAX_LAUNCH_FAILURE_MESSAGE_BYTES;
             while !message.is_char_boundary(end) {
-                end -= 1;
+                end = end.saturating_sub(1);
             }
             message.truncate(end);
         }
@@ -412,7 +411,8 @@ pub fn encode_host_launch_failure(failure: &HostLaunchFailure) -> Result<Vec<u8>
     if failure.message.is_empty() || failure.message.len() > MAX_LAUNCH_FAILURE_MESSAGE_BYTES {
         return Err(ProtocolError::MalformedLaunchFailurePayload);
     }
-    let mut payload = Vec::with_capacity(LAUNCH_FAILURE_PAYLOAD_HEADER_LEN + failure.message.len());
+    let mut payload =
+        Vec::with_capacity(LAUNCH_FAILURE_PAYLOAD_HEADER_LEN.saturating_add(failure.message.len()));
     payload.extend_from_slice(&LAUNCH_FAILURE_PAYLOAD_VERSION.to_le_bytes());
     payload.extend_from_slice(&(failure.kind as u16).to_le_bytes());
     payload.extend_from_slice(failure.message.as_bytes());
@@ -883,8 +883,8 @@ pub fn read_frame(
         match reader.read(unread) {
             Ok(0) => {
                 return Err(ProtocolError::Truncated {
-                    expected: HEADER_LEN + payload.len(),
-                    actual: HEADER_LEN + payload_read,
+                    expected: HEADER_LEN.saturating_add(payload.len()),
+                    actual: HEADER_LEN.saturating_add(payload_read),
                 });
             }
             Ok(count) => payload_read = payload_read.saturating_add(count),

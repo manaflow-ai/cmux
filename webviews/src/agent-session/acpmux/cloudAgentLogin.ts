@@ -26,9 +26,118 @@ export const LOGIN_AGENTS: readonly LoginAgent[] = [
   "opencode",
 ];
 
+function isAsciiWord(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function harnessLeaf(harness: string | undefined): string | undefined {
+  if (harness === undefined) return undefined;
+  const slash = harness.lastIndexOf("/");
+  return slash < 0 ? harness : harness.slice(slash + 1);
+}
+
+function parseSignInURL(raw: unknown): URL | undefined {
+  if (typeof raw !== "string" || raw.length < 15) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;
+  return SIGN_IN_HOSTS.has(url.hostname) ? url : undefined;
+}
+
+function singleRedirectUri(url: URL): string | undefined {
+  const search = url.search;
+  if (search.length <= 1) return undefined;
+  const len = search.length;
+  let found: string | undefined;
+  let pos = 1;
+  while (pos <= len) {
+    let segEnd = search.indexOf("&", pos);
+    if (segEnd < 0) segEnd = len;
+    if (segEnd > pos) {
+      let eq = search.indexOf("=", pos);
+      if (eq < 0 || eq > segEnd) eq = segEnd;
+      const keyLen = eq - pos;
+      for (let i = pos; i < eq; i += 1) {
+        const c = search.charCodeAt(i);
+        if (c === 37 || c === 43) {
+          const all = url.searchParams.getAll("redirect_uri");
+          return all.length === 1 ? all[0] : undefined;
+        }
+      }
+      if (keyLen === 12 && search.startsWith("redirect_uri", pos)) {
+        if (found !== undefined) return undefined;
+        const valStart = eq < segEnd ? eq + 1 : segEnd;
+        const rawVal = search.slice(valStart, segEnd);
+        if (rawVal.indexOf("+") >= 0) {
+          const all = url.searchParams.getAll("redirect_uri");
+          return all.length === 1 ? all[0] : undefined;
+        }
+        if (rawVal.indexOf("%") >= 0) {
+          try {
+            found = decodeURIComponent(rawVal);
+          } catch {
+            const all = url.searchParams.getAll("redirect_uri");
+            return all.length === 1 ? all[0] : undefined;
+          }
+        } else {
+          found = rawVal;
+        }
+      }
+    }
+    pos = segEnd + 1;
+  }
+  return found;
+}
+
+function parseAutoRedirectPort(redirect: string): number {
+  let isLocalhost: boolean;
+  if (redirect.startsWith("http://localhost:")) isLocalhost = true;
+  else if (redirect.startsWith("http://127.0.0.1:")) isLocalhost = false;
+  else return 0;
+  const len = redirect.length;
+  let i = 17;
+  if (i >= len) return 0;
+  const first = redirect.charCodeAt(i);
+  if (first < 49 || first > 57) return 0;
+  let port = first - 48;
+  i += 1;
+  let digits = 1;
+  while (i < len && digits < 5) {
+    const c = redirect.charCodeAt(i);
+    if (c < 48 || c > 57) break;
+    port = port * 10 + (c - 48);
+    i += 1;
+    digits += 1;
+  }
+  if (port < 1 || port > 65535) return 0;
+  const tailLen = len - i;
+  if (isLocalhost) {
+    return (tailLen === 9 && redirect.startsWith("/callback", i)) ||
+      (tailLen === 15 && redirect.startsWith("/oauth2callback", i))
+      ? port
+      : 0;
+  }
+  return tailLen === 14 && redirect.startsWith("/auth/callback", i) ? port : 0;
+}
+
 /// `value` as a ``LoginAgent``; else undefined.
 export function loginAgent(value: string | undefined): LoginAgent | undefined {
-  return LOGIN_AGENTS.find((agent) => agent === value);
+  switch (value) {
+    case "claude":
+    case "codex":
+    case "gemini":
+    case "antigravity":
+    case "grok":
+    case "cursor":
+    case "opencode":
+      return value;
+    default:
+      return undefined;
+  }
 }
 
 /// Harnesses that sign in with another agent's login on a Cloud machine.
@@ -36,6 +145,8 @@ const SIGNS_IN_AS: Readonly<Record<string, LoginAgent>> = {};
 
 /// The ``LoginAgent`` whose login a harness id's chat uses (its own or ``SIGNS_IN_AS``), else undefined.
 export function harnessLoginAgent(id: string | undefined): LoginAgent | undefined {
+  const direct = loginAgent(id);
+  if (direct !== undefined) return direct;
   const key = agentKey(id);
   return loginAgent(key) ?? (key !== undefined && Object.hasOwn(SIGNS_IN_AS, key) ? SIGNS_IN_AS[key] : undefined);
 }
@@ -54,8 +165,10 @@ export const KEY_PAGE: Partial<Record<LoginAgent, string>> = { opencode: "https:
 /// (`opencode/...`, `opencode-go/...`); another provider's (`anthropic/...`) needs its own login.
 /// An unknown model keeps the card.
 function opencodeKeyServes(model: string | undefined): boolean {
-  const provider = model?.includes("/") ? model.split("/")[0] : undefined;
-  return provider === undefined || provider === "opencode" || provider === "opencode-go";
+  if (model === undefined) return true;
+  const slash = model.indexOf("/");
+  if (slash < 0) return true;
+  return (slash === 8 && model.startsWith("opencode")) || (slash === 11 && model.startsWith("opencode-go"));
 }
 
 /// Whether the agent takes an API key saved on the machine (`_acpmux/agent_login/api_key`): all but
@@ -97,7 +210,24 @@ export type LoginFailure =
 /// Whether a sign-in failure's text says the machine's team has cmux's gateway (acpmux
 /// `claude_auth::GATEWAY_OFFER`): the card then offers it (``CloudSignIn/gateway``).
 export function offersGateway(message: string | undefined): boolean {
-  return message !== undefined && /\bUse cmux['’]s gateway\b/.test(message);
+  if (message === undefined || message.length < 18) return false;
+  let idx = message.indexOf("Use cmux");
+  while (idx >= 0) {
+    const end = idx + 18;
+    if (end <= message.length) {
+      const apo = message.charCodeAt(idx + 8);
+      if (
+        (apo === 39 || apo === 8217) &&
+        (idx === 0 || !isAsciiWord(message.charCodeAt(idx - 1))) &&
+        message.startsWith("s gateway", idx + 9) &&
+        (end === message.length || !isAsciiWord(message.charCodeAt(end)))
+      ) {
+        return true;
+      }
+    }
+    idx = message.indexOf("Use cmux", idx + 1);
+  }
+  return false;
 }
 
 /// The agents cmux's gateway runs (image `agent-auth.sh` team mode).
@@ -122,15 +252,8 @@ export const SIGN_IN_HOSTS: ReadonlySet<string> = new Set([
 
 /// `raw` as a URL the card may open: https, no user info, on ``SIGN_IN_HOSTS``; else undefined.
 export function signInURL(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return undefined;
-  }
-  if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;
-  return SIGN_IN_HOSTS.has(url.hostname.toLowerCase()) ? url.toString() : undefined;
+  const url = parseSignInURL(raw);
+  return url ? url.toString() : undefined;
 }
 
 /// `browser.openIn`'s browser for Claude's automatic page: a Chromium tab whose localhost is the
@@ -141,16 +264,13 @@ export const SIGN_IN_ON_MACHINE = "cmux-chat-machine";
 /// exactly `http://localhost:<port>/callback`, plus that port; else undefined. acpmux
 /// (`agent_login::parse::auto_url`) and the host check the same.
 export function autoSignIn(raw: unknown): { url: string; port: number } | undefined {
-  const url = signInURL(raw);
-  if (!url) return undefined;
-  const redirects = new URL(url).searchParams.getAll("redirect_uri");
-  if (redirects.length !== 1) return undefined;
+  const parsed = parseSignInURL(raw);
+  if (!parsed) return undefined;
+  const redirect = singleRedirectUri(parsed);
+  if (redirect === undefined) return undefined;
   // Claude and Google: localhost; Codex (Sign in with ChatGPT): 127.0.0.1 and /auth/callback.
-  const match =
-    /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/.exec(redirects[0]!) ??
-    /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/auth\/callback$/.exec(redirects[0]!);
-  const port = match ? Number(match[1]) : NaN;
-  return port >= 1 && port <= 65535 ? { url, port } : undefined;
+  const port = parseAutoRedirectPort(redirect);
+  return port > 0 ? { url: parsed.toString(), port } : undefined;
 }
 
 /// The reason a login step's refusal names (`data.reason`), as the card's failure.
@@ -195,15 +315,19 @@ function startOf(reply: unknown): LoginStart | undefined {
   const url = signInURL(value.url);
   if (!url) return undefined;
   const auto = autoSignIn(value.autoUrl);
-  return {
+  const start: LoginStart = {
     loginId: value.loginId,
     url,
-    // Only when acpmux named the same port as the page's redirect.
-    ...(auto && value.callbackPort === auto.port ? { autoUrl: auto.url, callbackPort: auto.port } : {}),
-    ...(typeof value.userCode === "string" && value.userCode ? { userCode: value.userCode } : {}),
     needsCode: value.needsCode === true,
-    ...(typeof value.expiresAtMs === "number" ? { expiresAtMs: value.expiresAtMs } : {}),
   };
+  // Only when acpmux named the same port as the page's redirect.
+  if (auto && value.callbackPort === auto.port) {
+    start.autoUrl = auto.url;
+    start.callbackPort = auto.port;
+  }
+  if (typeof value.userCode === "string" && value.userCode) start.userCode = value.userCode;
+  if (typeof value.expiresAtMs === "number") start.expiresAtMs = value.expiresAtMs;
+  return start;
 }
 
 type LoginClient = Pick<
@@ -322,7 +446,7 @@ export function agentLoginSupported(
 /// `claude` and `codex`: a route (`claude-cr`, `claude-sr`) sets its own key and endpoint, which a
 /// saved key would not reach. Undefined for a chat on another machine (``cloudAgentLogin``'s card).
 export function localApiKeyLogin(options: LoginOptions): CloudSignIn | undefined {
-  const harness = options.harness?.split("/").pop();
+  const harness = harnessLeaf(options.harness);
   if (options.machineID || options.elsewhere || (harness !== "claude" && harness !== "codex")) return undefined;
   return agentLogin(options);
 }
@@ -335,7 +459,7 @@ export function localApiKeyLogin(options: LoginOptions): CloudSignIn | undefined
 /// chat, `agent_login_machine`) keeps the terminal login. Only built-in `claude` and `codex`, as
 /// ``localApiKeyLogin``: a route (`claude-cr`, `claude-sr`) signs in its own way.
 export function localAgentLogin(options: LoginOptions): CloudSignIn | undefined {
-  const harness = options.harness?.split("/").pop();
+  const harness = harnessLeaf(options.harness);
   if (options.machineID || options.elsewhere || (harness !== "claude" && harness !== "codex")) return undefined;
   return agentLogin(options);
 }
@@ -351,10 +475,8 @@ export function refusedStartSignIn(options: {
   loginCommand: string | undefined;
 }): { agentSignIn?: CloudSignIn; runsLogin: boolean } {
   const card = options.startsElsewhere ? options.elsewhereCard : options.localCard;
-  return {
-    ...(card && { agentSignIn: card }),
-    runsLogin: !options.startsElsewhere && options.loginCommand !== undefined,
-  };
+  const runsLogin = !options.startsElsewhere && options.loginCommand !== undefined;
+  return card ? { agentSignIn: card, runsLogin } : { runsLogin };
 }
 
 /// Whether `command`, run in a terminal on a Cloud machine, can finish while the browser is on the
@@ -364,10 +486,11 @@ export function refusedStartSignIn(options: {
 /// cannot reach, so it is not offered. Leading `VAR=value` words (`CODEX_HOME=…`, harness_health) are
 /// skipped.
 export function signsInRemotely(command: string): boolean {
+  if (command.indexOf("claude") < 0 && command.indexOf("--device-auth") < 0) return false;
   const words = command.trim().split(/\s+/);
   const program = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
   if (program === undefined) return false;
-  return program.split("/").pop() === "claude" || words.includes("--device-auth");
+  return harnessLeaf(program) === "claude" || words.includes("--device-auth");
 }
 
 /// Whether a failed turn's Sign in again runs the agent's login command in a terminal (opens on the
@@ -398,7 +521,7 @@ export function terminalSignIn(options: {
 function agentLogin(options: LoginOptions): CloudSignIn | undefined {
   const { connected, sessionId, harness, supported, gesture, openURL, openOnMachine, isCurrent, currentClient } =
     options;
-  const leaf = harness?.split("/").pop();
+  const leaf = harnessLeaf(harness);
   const agent = harnessLoginAgent(leaf);
   // A new chat's sign-in has no chat to name and no prompt to resend.
   const machine = !sessionId && options.machineLogin === true;

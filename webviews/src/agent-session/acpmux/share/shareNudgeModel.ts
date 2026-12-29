@@ -19,19 +19,51 @@ import { turnEndedBetween } from "../snapshotCache";
 /** The nudge's record id in the app's tip records (lower-case, digits and dashes). */
 export const SHARE_NUDGE_ID = "share-nudge";
 
+function isOwnChat(entry: AcpmuxSessionEntry): boolean {
+  return (
+    !entry.side &&
+    !entry.spawnedBy &&
+    !entry.startedBy &&
+    !(entry.reportsTo && entry.reportsTo !== entry.sessionId) &&
+    !entry.chiefChild &&
+    !entry.chiefTurn
+  );
+}
+
 /** The person's own chats: not a side chat, nor one an agent or a Chief started, nor a lane
  *  another chat started (`reportsTo`, as leads.ts reads it). Archived chats count: a person who archived chats is not
  *  new here. */
 export function ownChats(sessions: readonly AcpmuxSessionEntry[]): AcpmuxSessionEntry[] {
-  return sessions.filter(
-    (entry) =>
-      !entry.side &&
-      !entry.spawnedBy &&
-      !entry.startedBy &&
-      !(entry.reportsTo && entry.reportsTo !== entry.sessionId) &&
-      !entry.chiefChild &&
-      !entry.chiefTurn,
-  );
+  const out: AcpmuxSessionEntry[] = [];
+  for (let index = 0; index < sessions.length; index += 1) {
+    const entry = sessions[index]!;
+    if (isOwnChat(entry)) out.push(entry);
+  }
+  return out;
+}
+
+function findSoleOwnChat(
+  sessions: readonly AcpmuxSessionEntry[],
+  expectedId: string | undefined,
+): AcpmuxSessionEntry | undefined {
+  let sole: AcpmuxSessionEntry | undefined;
+  for (let index = 0; index < sessions.length; index += 1) {
+    const entry = sessions[index]!;
+    if (!isOwnChat(entry)) continue;
+    if (sole !== undefined || entry.sessionId !== expectedId) return undefined;
+    sole = entry;
+  }
+  return sole;
+}
+
+function hasMultipleOwnChats(sessions: readonly AcpmuxSessionEntry[]): boolean {
+  let count = 0;
+  for (let index = 0; index < sessions.length; index += 1) {
+    if (!isOwnChat(sessions[index]!)) continue;
+    count += 1;
+    if (count > 1) return true;
+  }
+  return false;
 }
 
 /** The chat's first reply has just ended well: one ended turn, completed, with no error. Read up
@@ -105,10 +137,9 @@ export function shareNudgeBlocked(chat: ShareNudgeChat, context: ShareNudgeConte
   if (chat.summary?.peer || chat.summary?.hostKind === "cloud") return "peer";
   // Only a list read from the daemon says how many chats there are.
   if (!chat.listedSessions) return "unlisted";
-  const own = ownChats(chat.sessions);
-  if (own.length !== 1 || own[0]?.sessionId !== chat.sessionId) return "not-first-chat";
-  const entry = own[0];
-  if (entry?.peer || entry?.hostKind === "cloud") return "peer";
+  const entry = findSoleOwnChat(chat.sessions, chat.sessionId);
+  if (!entry) return "not-first-chat";
+  if (entry.peer || entry.hostKind === "cloud") return "peer";
   if (!firstReplyCompleted(chat.rows)) return "not-first-reply";
   return undefined;
 }
@@ -138,7 +169,6 @@ export function useShareNudge(
   const [shownIn, setShownIn] = useState<string | undefined>(undefined);
   const mounted = useRef(true);
   const last = useRef({ session: chat.sessionId, working: chat.isWorking, turnsEnded: chat.turnsEnded });
-  const blocked = shareNudgeBlocked(chat, context);
   useEffect(() => {
     const next = { session: chat.sessionId, working: chat.isWorking, turnsEnded: chat.turnsEnded };
     const ended = turnEndedBetween(last.current, next);
@@ -152,7 +182,11 @@ export function useShareNudge(
       mounted.current = false;
     };
   }, []);
-  const ready = phase === "waiting" && endedIn !== undefined && endedIn === chat.sessionId && !blocked;
+  const ready =
+    phase === "waiting" &&
+    endedIn !== undefined &&
+    endedIn === chat.sessionId &&
+    shareNudgeBlocked(chat, context) === undefined;
   useEffect(() => {
     if (!ready) return;
     setPhase("asking");
@@ -184,7 +218,7 @@ export function useShareNudge(
     (chat.isWorking ||
       chat.sessionId !== shownIn ||
       !context.tipsOn ||
-      (chat.listedSessions === true && ownChats(chat.sessions).length > 1));
+      (chat.listedSessions === true && hasMultipleOwnChats(chat.sessions)));
   useEffect(() => {
     if (stale) setPhase("done");
   }, [stale]);

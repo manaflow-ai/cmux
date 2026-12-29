@@ -10,12 +10,16 @@ import type { EditorProps } from "./types";
 export function ChoiceSetEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
   const choices = row.choices ?? [];
-  const selected = choiceSetValues(
-    choices.map((choice) => choice.value),
-    value === undefined || value === null ? row.default : value,
-  );
+  const choiceValues: string[] = [];
+  for (let i = 0; i < choices.length; i += 1) choiceValues.push(choices[i]!.value);
+  const selected = choiceSetValues(choiceValues, value === undefined || value === null ? row.default : value);
+  const selectedSet = new Set(selected);
   const toggle = (choice: string, on: boolean) => {
-    const next = choices.map((item) => item.value).filter((item) => (item === choice ? on : selected.includes(item)));
+    const next: string[] = [];
+    for (let i = 0; i < choices.length; i += 1) {
+      const item = choices[i]!.value;
+      if (item === choice ? on : selectedSet.has(item)) next.push(item);
+    }
     void store.set(row.key, next);
   };
   return (
@@ -28,7 +32,7 @@ export function ChoiceSetEditor({ row, value, disabled, labelId }: EditorProps) 
               {text(choice.title)}
             </span>
             <Switch
-              checked={selected.includes(choice.value)}
+              checked={selectedSet.has(choice.value)}
               disabled={disabled}
               labelId={id}
               onToggle={(next) => toggle(choice.value, next)}
@@ -42,6 +46,17 @@ export function ChoiceSetEditor({ row, value, disabled, labelId }: EditorProps) 
 
 /** The stored values that are choices, in the choices' order. */
 export function choiceSetValues(choices: string[], value: unknown): string[] {
-  const stored = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  return choices.filter((choice) => stored.includes(choice));
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const stored = new Set<string>();
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === "string") stored.add(item);
+  }
+  if (stored.size === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    if (stored.has(choice)) out.push(choice);
+  }
+  return out;
 }

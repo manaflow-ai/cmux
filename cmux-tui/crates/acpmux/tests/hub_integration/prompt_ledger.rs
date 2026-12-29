@@ -32,6 +32,7 @@ struct GatedRemovalStore {
     fail: bool,
 }
 
+impl acpmux::store::StoreOps for GatedRemovalStore {}
 impl Store for GatedRemovalStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

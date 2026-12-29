@@ -1,3 +1,4 @@
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { railOwnsWheel } from "../threadMinimap/railWheel";
 
 /// Automatic transcript motion yields for one second after the last manual input.
@@ -20,6 +21,9 @@ const CONTROLS =
 /// How far a press travels before it is a drag (a selection pulling the view, the scrollbar's thumb)
 /// rather than a click that shook a little.
 const PRESS_SLOP_PX = 4;
+const PRESS_SLOP_SQ = PRESS_SLOP_PX * PRESS_SLOP_PX;
+const KEY_INPUT_CONTROLS = "input, textarea, select, [contenteditable=true]";
+const CAPTURE_PASSIVE = { capture: true, passive: true } as const;
 /// What an input is: one that scrolls (a wheel, a touch moving, a scroll key, a drag, a press on the
 /// scrollbar), a press on the rows that has not moved yet, or one that leaves that as it was (a
 /// release, a press moving within its slop).
@@ -27,7 +31,7 @@ type Input = "scroll" | "press" | "same";
 type Listener = (event?: Event) => void;
 const states = new WeakMap<HTMLElement, ReturnType<typeof createIntent>>();
 
-function createIntent() {
+function createIntent(doc?: Document) {
   let at = -Infinity;
   let generation = 0;
   let pressed = false;
@@ -36,30 +40,97 @@ function createIntent() {
   let scrolling = false;
   let scrollbar = false;
   const listeners = new Set<Listener>();
+  let listenersSnapshot: Listener[] | null = null;
   const quietListeners = new Set<() => void>();
+  let quietListenersSnapshot: (() => void)[] | null = null;
+  const notifyListeners = (event?: Event) => {
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      listeners.values().next().value!(event);
+      return;
+    }
+    let snapshot = listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...listeners];
+      listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (listeners.has(listener)) listener(event);
+    }
+  };
+  const notifyQuietListeners = () => {
+    const size = quietListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      quietListeners.values().next().value!();
+      return;
+    }
+    let snapshot = quietListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...quietListeners];
+      quietListenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (quietListeners.has(listener)) listener();
+    }
+  };
   let quietTimer: ReturnType<typeof setTimeout> | undefined;
-  const scheduleQuiet = () => {
+  let stopVisibility: (() => void) | undefined;
+  const clearQuietTimer = () => {
+    if (quietTimer !== undefined) {
+      clearTimeout(quietTimer);
+      quietTimer = undefined;
+    }
+  };
+  const stopQuietWatch = () => {
+    clearQuietTimer();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const scheduleQuiet = (flushSync = false) => {
     if (pressed || quietListeners.size === 0 || at === -Infinity) {
-      if (quietTimer !== undefined) {
-        clearTimeout(quietTimer);
-        quietTimer = undefined;
+      stopQuietWatch();
+      return;
+    }
+    stopVisibility ??= onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        clearQuietTimer();
+      } else {
+        scheduleQuiet(true);
       }
+    }, doc);
+    if (isPageHidden(doc)) {
+      clearQuietTimer();
       return;
     }
     // Trailing deadline: `at` only advances on input, so an already-armed timer wakes early,
     // observes `performance.now() - at < USER_SCROLL_INTENT_MS`, and reschedules once for the remainder.
     if (quietTimer !== undefined) return;
+    const remaining = USER_SCROLL_INTENT_MS - (performance.now() - at);
+    if (flushSync && remaining <= 0) {
+      stopQuietWatch();
+      notifyQuietListeners();
+      return;
+    }
     quietTimer = setTimeout(
       () => {
         quietTimer = undefined;
-        if (pressed || quietListeners.size === 0 || at === -Infinity) return;
+        if (pressed || quietListeners.size === 0 || at === -Infinity) {
+          stopQuietWatch();
+          return;
+        }
+        if (isPageHidden(doc)) return;
         if (performance.now() - at < USER_SCROLL_INTENT_MS) {
           scheduleQuiet();
           return;
         }
-        for (const listener of quietListeners) listener();
+        stopQuietWatch();
+        notifyQuietListeners();
       },
-      Math.max(1, Math.ceil(USER_SCROLL_INTENT_MS - (performance.now() - at))),
+      Math.max(1, Math.ceil(remaining)),
     );
   };
   return {
@@ -83,7 +154,7 @@ function createIntent() {
       at = performance.now();
       generation += 1;
       scheduleQuiet();
-      for (const listener of listeners) listener(event);
+      notifyListeners(event);
     },
     press(value: boolean, onScrollbar = false) {
       pressed = value;
@@ -101,19 +172,18 @@ function createIntent() {
     },
     subscribe(listener: Listener) {
       listeners.add(listener);
+      listenersSnapshot = null;
       return () => {
-        listeners.delete(listener);
+        if (listeners.delete(listener)) listenersSnapshot = null;
       };
     },
     subscribeQuiet(listener: () => void) {
       quietListeners.add(listener);
+      quietListenersSnapshot = null;
       scheduleQuiet();
       return () => {
-        quietListeners.delete(listener);
-        if (quietListeners.size === 0) {
-          clearTimeout(quietTimer);
-          quietTimer = undefined;
-        }
+        if (quietListeners.delete(listener)) quietListenersSnapshot = null;
+        if (quietListeners.size === 0) stopQuietWatch();
       };
     },
     reset() {
@@ -121,8 +191,7 @@ function createIntent() {
       at = -Infinity;
       pressed = false;
       scrollbar = false;
-      clearTimeout(quietTimer);
-      quietTimer = undefined;
+      stopQuietWatch();
     },
   };
 }
@@ -131,7 +200,7 @@ function createIntent() {
 export function userScrollIntent(node: HTMLElement) {
   let state = states.get(node);
   if (!state) {
-    state = createIntent();
+    state = createIntent(node.ownerDocument);
     states.set(node, state);
   }
   return state;
@@ -147,12 +216,9 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
   const mark = (event: Event, input?: Input) => {
     if (!railOwnsWheel(event)) intent.mark(event, input);
   };
-  /// Where the press began, for its slop (`PRESS_SLOP_PX`); undefined once it moved past it.
-  let pressAt: { x: number; y: number } | undefined;
-  const pointAt = (event: Event) => {
-    const point = (event as TouchEvent).touches?.[0] ?? (event as PointerEvent);
-    return typeof point.clientX === "number" ? { x: point.clientX, y: point.clientY } : undefined;
-  };
+  /// Where the press began, for its slop (`PRESS_SLOP_PX`); NaN once it moved past it.
+  let pressX = Number.NaN;
+  let pressY = Number.NaN;
   const down = (event: Event) => {
     // A press on a control (Reply, a disclosure, a link) is a click, not a scroll: what it opens
     // may still be followed into view. A press on text or the scrollbar is scroll input.
@@ -173,8 +239,20 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
       onScrollbar = x >= node.clientLeft + node.clientWidth && x <= node.offsetWidth;
     }
     intent.press(true, onScrollbar);
-    pressAt = onScrollbar ? undefined : pointAt(event);
-    mark(event, onScrollbar || !pressAt ? "scroll" : "press");
+    if (onScrollbar) {
+      pressX = Number.NaN;
+      pressY = Number.NaN;
+    } else {
+      const point = (event as TouchEvent).touches?.[0] ?? (event as PointerEvent);
+      if (typeof point.clientX === "number" && typeof point.clientY === "number") {
+        pressX = point.clientX;
+        pressY = point.clientY;
+      } else {
+        pressX = Number.NaN;
+        pressY = Number.NaN;
+      }
+    }
+    mark(event, onScrollbar || Number.isNaN(pressX) ? "scroll" : "press");
   };
   const move = (event: Event) => {
     if (!pressed) return;
@@ -182,12 +260,23 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
     // buttons=0; clear the drag before ordinary hovering can keep invalidating motion.
     if ((event as PointerEvent).buttons === 0) {
       pressed = false;
+      pressX = Number.NaN;
+      pressY = Number.NaN;
       intent.release();
       return;
     }
-    const point = pointAt(event);
-    if (pressAt && point && Math.hypot(point.x - pressAt.x, point.y - pressAt.y) > PRESS_SLOP_PX) pressAt = undefined;
-    mark(event, pressAt ? "same" : "scroll");
+    if (!Number.isNaN(pressX)) {
+      const point = (event as TouchEvent).touches?.[0] ?? (event as PointerEvent);
+      if (typeof point.clientX === "number" && typeof point.clientY === "number") {
+        const dx = point.clientX - pressX;
+        const dy = point.clientY - pressY;
+        if (dx * dx + dy * dy > PRESS_SLOP_SQ) {
+          pressX = Number.NaN;
+          pressY = Number.NaN;
+        }
+      }
+    }
+    mark(event, Number.isNaN(pressX) ? "scroll" : "same");
   };
   const up = (event: Event) => {
     if (!pressed) return;
@@ -202,21 +291,21 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
   };
   const key = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
-    if (!SCROLL_KEYS.has(event.key) || target?.closest?.("input, textarea, select, [contenteditable=true]")) return;
+    if (!SCROLL_KEYS.has(event.key) || target?.closest?.(KEY_INPUT_CONTROLS)) return;
     // Scroll keys in another pane/composer do not take this transcript away from its reader.
     if (!node.contains(target) && target !== page.body) return;
     mark(event);
   };
-  node.addEventListener("wheel", mark, { capture: true, passive: true });
-  node.addEventListener("pointerdown", down, { capture: true, passive: true });
-  node.addEventListener("touchstart", down, { capture: true, passive: true });
-  node.addEventListener("touchmove", mark, { capture: true, passive: true });
-  page.addEventListener("pointermove", move, { capture: true, passive: true });
+  node.addEventListener("wheel", mark, CAPTURE_PASSIVE);
+  node.addEventListener("pointerdown", down, CAPTURE_PASSIVE);
+  node.addEventListener("touchstart", down, CAPTURE_PASSIVE);
+  node.addEventListener("touchmove", mark, CAPTURE_PASSIVE);
+  page.addEventListener("pointermove", move, CAPTURE_PASSIVE);
   page.addEventListener("pointerup", up, true);
   page.addEventListener("pointercancel", up, true);
   page.addEventListener("lostpointercapture", up, true);
-  page.addEventListener("touchend", up, { capture: true, passive: true });
-  page.addEventListener("touchcancel", up, { capture: true, passive: true });
+  page.addEventListener("touchend", up, CAPTURE_PASSIVE);
+  page.addEventListener("touchcancel", up, CAPTURE_PASSIVE);
   page.defaultView?.addEventListener("blur", blur, true);
   page.addEventListener("keydown", key, true);
   return () => {

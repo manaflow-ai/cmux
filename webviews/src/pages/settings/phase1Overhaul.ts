@@ -54,21 +54,6 @@ export function isPhase1CustomRowKey(key: string): key is Phase1CustomRowKey {
   return PHASE1_CUSTOM_ROW_KEYS.has(key);
 }
 
-const customRowSections: Record<string, string> = {};
-for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
-  for (const section of page.sections) {
-    for (const row of section.rows) {
-      if (isPhase1CustomRowKey(row.key)) {
-        customRowSections[row.key] = pageId;
-      }
-    }
-  }
-}
-
-export function phase1CustomRowSection(key: string): string | null {
-  return customRowSections[key] ?? null;
-}
-
 export type Phase1SectionSpec = {
   id: string;
   title: string;
@@ -77,24 +62,38 @@ export type Phase1SectionSpec = {
   rows: readonly string[];
 };
 
+const customRowSections: Record<string, string> = {};
 const pagesMap: Record<string, readonly Phase1SectionSpec[]> = {};
 const titlesMap: Record<string, string> = {};
 const summariesMap: Record<string, string> = {};
 
-for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
-  pagesMap[pageId] = page.sections.map((section) => ({
-    id: section.id,
-    title: section.title,
-    leadWidget: section.leadWidget,
-    visibleWhen: section.visibleWhen,
-    rows: section.rows.map((row) => row.key),
-  }));
-  for (const section of page.sections) {
-    for (const row of section.rows) {
+for (const pageId in PHASE1_LAYOUT.pages) {
+  if (!Object.hasOwn(PHASE1_LAYOUT.pages, pageId)) continue;
+  const page = PHASE1_LAYOUT.pages[pageId]!;
+  const specs: Phase1SectionSpec[] = [];
+  for (let s = 0; s < page.sections.length; s += 1) {
+    const section = page.sections[s]!;
+    const rowKeys: string[] = [];
+    for (let r = 0; r < section.rows.length; r += 1) {
+      const row = section.rows[r]!;
+      rowKeys.push(row.key);
+      if (isPhase1CustomRowKey(row.key)) customRowSections[row.key] = pageId;
       if (row.title) titlesMap[row.key] = row.title;
       if (row.summary) summariesMap[row.key] = row.summary;
     }
+    specs.push({
+      id: section.id,
+      title: section.title,
+      leadWidget: section.leadWidget,
+      visibleWhen: section.visibleWhen,
+      rows: rowKeys,
+    });
   }
+  pagesMap[pageId] = specs;
+}
+
+export function phase1CustomRowSection(key: string): string | null {
+  return customRowSections[key] ?? null;
 }
 
 const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
@@ -109,8 +108,8 @@ const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
   "chief.autoRouteSubagents": "Automatically pick the best agent for delegated tasks.",
 };
 
-for (const [key, summary] of Object.entries(CHIEF_SUMMARIES)) {
-  if (!summariesMap[key]) summariesMap[key] = summary;
+for (const key in CHIEF_SUMMARIES) {
+  if (Object.hasOwn(CHIEF_SUMMARIES, key) && !summariesMap[key]) summariesMap[key] = CHIEF_SUMMARIES[key]!;
 }
 
 export const PHASE1_PAGES: Readonly<Record<string, readonly Phase1SectionSpec[]>> = pagesMap;
@@ -181,11 +180,16 @@ export function phase1SectionVisible(spec: Phase1ConditionalSpec | undefined, va
 }
 
 const conditionalMap: Record<string, { parent: string; active: (value: unknown) => boolean }> = {};
-for (const [key, spec] of Object.entries(PHASE1_LAYOUT.conditionals ?? {})) {
-  conditionalMap[key] = {
-    parent: spec.parent,
-    active: (value: unknown) => phase1ConditionMet(spec, value),
-  };
+const rawConditionals = PHASE1_LAYOUT.conditionals;
+if (rawConditionals) {
+  for (const key in rawConditionals) {
+    if (!Object.hasOwn(rawConditionals, key)) continue;
+    const spec = rawConditionals[key]!;
+    conditionalMap[key] = {
+      parent: spec.parent,
+      active: (value: unknown) => phase1ConditionMet(spec, value),
+    };
+  }
 }
 
 /** Dependent rows: always visible, dimmed and disabled while their parent setting is off. */

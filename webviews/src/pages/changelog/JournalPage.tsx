@@ -50,11 +50,18 @@ export function JournalPage({
     [strings, store, ledger, news],
   );
   const { fresh, earlier } = useMemo(() => {
+    if (s.inSpan.length === 0) {
+      return { fresh: [] as IndexEntry[], earlier: s.builds };
+    }
     const span = new Set(s.inSpan);
-    return {
-      fresh: s.builds.filter((b) => span.has(b.build)),
-      earlier: s.span ? s.builds.filter((b) => !span.has(b.build)) : s.builds,
-    };
+    const nextFresh: IndexEntry[] = [];
+    const nextEarlier: IndexEntry[] | null = s.span ? [] : null;
+    for (let i = 0; i < s.builds.length; i += 1) {
+      const build = s.builds[i]!;
+      if (span.has(build.build)) nextFresh.push(build);
+      else if (nextEarlier !== null) nextEarlier.push(build);
+    }
+    return { fresh: nextFresh, earlier: nextEarlier ?? s.builds };
   }, [s.builds, s.inSpan, s.span]);
   const days = useMemo(() => groupByDay(earlier), [earlier]);
   const list = useRef<HTMLDivElement>(null);
@@ -114,8 +121,14 @@ function SpanSection({
   failed?: string;
   store: ChangelogStore;
 }) {
-  const loaded = fresh.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
-  const pending = fresh.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
+  const loaded: ReleaseNotes[] = [];
+  let pending = false;
+  for (let i = 0; i < fresh.length; i += 1) {
+    const id = fresh[i]!.build;
+    const notes = s.loaded[id];
+    if (notes) loaded.push(notes);
+    else if (!s.unavailable[id]) pending = true;
+  }
   const view = mergedView(loaded, ctx.strings.language);
   const span = s.span!;
   return (
@@ -167,11 +180,18 @@ const DaySection = memo(function DaySection({
   ctx: PartsContext;
   ledger?: boolean;
 }) {
-  const loaded = builds.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
-  const pending = builds.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
+  const loaded: ReleaseNotes[] = [];
+  let pending = false;
+  let installed = false;
+  for (let i = 0; i < builds.length; i += 1) {
+    const id = builds[i]!.build;
+    const notes = s.loaded[id];
+    if (notes) loaded.push(notes);
+    else if (!s.unavailable[id]) pending = true;
+    if (id === s.current) installed = true;
+  }
   const near = dayRef(measure, loadNear(builds, store, pending));
   const view = mergedView(loaded, ctx.strings.language);
-  const installed = builds.some((b) => b.build === s.current);
   const title = ledger ? releaseTitle(loaded, ctx.strings.language) : undefined;
   // The release title already names the lead change when it starts with it ("X, and 3 more").
   const heroTitled = !title || !view.hero || !title.startsWith(view.hero.title);

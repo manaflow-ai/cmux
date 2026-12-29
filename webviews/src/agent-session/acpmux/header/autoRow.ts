@@ -14,7 +14,7 @@ export function autoRows(
 ): ChatMenuChild[] {
   if (!auto) return [];
   const inCloud = heldInCloud(auto);
-  return [
+  const rows: ChatMenuChild[] = [
     {
       key: "auto",
       label: t("auto.menu"),
@@ -24,15 +24,14 @@ export function autoRows(
       disabled: inCloud,
       onSelect: () => run.setAuto(!auto.auto),
     },
-    ...(inCloud
-      ? [
-          {
-            key: "keepInCloud",
-            label: t("auto.menu.keepInCloud"),
-            on: auto.keepInCloud,
-            onSelect: () => run.keepInCloud(!auto.keepInCloud),
-          },
-        ]
-      : []),
   ];
+  if (inCloud) {
+    rows.push({
+      key: "keepInCloud",
+      label: t("auto.menu.keepInCloud"),
+      on: auto.keepInCloud,
+      onSelect: () => run.keepInCloud(!auto.keepInCloud),
+    });
+  }
+  return rows;
 }

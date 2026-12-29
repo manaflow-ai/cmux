@@ -7,6 +7,7 @@ import type { CmuxLinkInfo } from "../chips/cmuxLinkResolve";
 import { deeplinksKey } from "./deeplinkTokens";
 import { TOOL_HREF_PREFIX } from "../toolMentions";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 // A cmux link in the draft drawn as what it names, as the sent message draws it
 // (chips/CmuxLinkChip.tsx; Leo, 2026-11-08: "when I paste the URL link, when I do the right-click
@@ -349,12 +350,15 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
       const next = pendingMove;
       pendingMove = undefined;
       if (!next) return;
-      if (view.isDestroyed || view.state.doc !== doc) return stop();
+      if (view.isDestroyed || view.state.doc !== doc || isPageHidden(page)) return stop();
       const head = posAtPoint(view, next.clientX, next.clientY, next.target);
       if (head !== undefined) select(head);
     };
+    let stopVisibility: (() => void) | undefined;
     const stop = () => {
       cancelMoveFrame();
+      stopVisibility?.();
+      stopVisibility = undefined;
       page.removeEventListener("mousemove", move, true);
       page.removeEventListener("mouseup", up, true);
       if (activeDragStop === stop) activeDragStop = undefined;
@@ -363,7 +367,7 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
       if (pendingMove || moveFrame) {
         const last = pendingMove ?? { clientX: ended.clientX, clientY: ended.clientY, target: ended.target };
         stop();
-        if (!view.isDestroyed && view.state.doc === doc) {
+        if (!view.isDestroyed && view.state.doc === doc && !isPageHidden(page)) {
           const head = posAtPoint(view, last.clientX, last.clientY, last.target);
           if (head !== undefined) select(head);
         }
@@ -373,7 +377,7 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
     };
     const move = (moved: MouseEvent) => {
       // A release outside the window never reached the page: no button down is the drag's end too.
-      if (view.isDestroyed || moved.buttons === 0 || view.state.doc !== doc) return stop();
+      if (view.isDestroyed || moved.buttons === 0 || view.state.doc !== doc || isPageHidden(page)) return stop();
       pendingMove = { clientX: moved.clientX, clientY: moved.clientY, target: moved.target };
       if (typeof requestAnimationFrame !== "function") {
         applyMove();
@@ -382,6 +386,9 @@ export function deeplinkTitlesPlugin(titles: DeeplinkTitles | undefined): Plugin
       if (!moveFrame) moveFrame = requestAnimationFrame(applyMove);
     };
     activeDragStop = stop;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) stop();
+    }, page);
     page.addEventListener("mousemove", move, { capture: true, passive: true });
     page.addEventListener("mouseup", up, { capture: true, passive: true });
     return true;

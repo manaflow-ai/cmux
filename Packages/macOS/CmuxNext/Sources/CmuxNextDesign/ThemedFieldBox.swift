@@ -10,15 +10,45 @@ public import AppKit
 /// Without chrome (`drawsChrome` false) it is the bare themed field, for a caller that draws its
 /// own container (a row, a capsule search, a filled reply box).
 public final class ThemedFieldBox: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let editing: Bool
+        let background: ColorKey
+        let border: ColorKey
+        let borderWidth: CGFloat
+        let scale: CGFloat
+    }
+
     public let field: NSTextField
     /// The field fill and hairline; false leaves them to the caller's container.
     public let drawsChrome: Bool
     /// Called with true when the field takes the keyboard and false when its edit ends.
     public var onEditingChange: ((Bool) -> Void)?
-    private var editing = false
+    var editing = false {
+        didSet {
+            guard editing != oldValue else { return }
+            applyTheme()
+        }
+    }
     /// Increase Contrast changes the focus border's width; the setting is not observable otherwise.
     private var contrastObserver: (any NSObjectProtocol)?
     private var heightConstraint: NSLayoutConstraint?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     /// The box's height; a change (a live density change) resizes it.
     public var height: CGFloat {
@@ -46,7 +76,6 @@ public final class ThemedFieldBox: NSView {
         (field as? any ThemedTextInput)?.onEditingChange = { [weak self] editing in
             guard let self else { return }
             self.editing = editing
-            applyTheme()
             onEditingChange?(editing)
         }
         let heightConstraint = heightAnchor.constraint(equalToConstant: height)
@@ -97,12 +126,37 @@ public final class ThemedFieldBox: NSView {
         NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5
     }
 
-    private func applyTheme() {
+    func applyTheme() {
         guard drawsChrome else { return }
+        let isEditing = editing
+        let borderWidth = isEditing ? focusBorderWidth : Metrics.dividerThickness
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = Palette.chromeBackground.cgColor
-            layer?.borderColor = (editing ? Palette.focusRing : Palette.separator).cgColor
-            layer?.borderWidth = editing ? focusBorderWidth : Metrics.dividerThickness
+            let background = Palette.chromeBackground
+            let border: NSColor
+            if isEditing {
+                border = Palette.focusRing
+            } else {
+                border = Palette.separator
+            }
+            let key: AppliedThemeKey?
+            if let backgroundKey = ColorKey(background), let borderKey = ColorKey(border) {
+                key = AppliedThemeKey(
+                    editing: isEditing,
+                    background: backgroundKey,
+                    border: borderKey,
+                    borderWidth: borderWidth,
+                    scale: scale
+                )
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            layer?.borderColor = border.cgColor
+            layer?.borderWidth = borderWidth
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }

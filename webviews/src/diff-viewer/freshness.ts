@@ -24,6 +24,10 @@ export const UNFOCUSED_FRESHNESS_INTERVAL = 30_000;
 /** The baseline of a shown diff that was loaded from a session host without the read: no digits equal it. */
 const NO_DIGITS = "";
 
+async function readFingerprint(read: () => Promise<string | undefined>): Promise<string | undefined> {
+  return read();
+}
+
 /** Reads the fingerprint of the diff `shown` compares; undefined where the host can't say. */
 export function diffFingerprintReader(
   page: PageClient | null,
@@ -140,91 +144,95 @@ export function useDiffFreshness(
     let current = true;
     let busy = false;
     let timer: ReturnType<typeof setInterval> | undefined;
-    const check = async (returning: boolean) => {
+    const check = (returning: boolean) => {
       if (busy || isPageHidden()) return;
       // An older session host is asked again only when the reader comes back.
       if (unsupported.current && !returning) return;
       busy = true;
-      try {
-        const now = await read();
-        if (!current || now === undefined) return;
-        latest.current.onUnavailable?.(undefined);
-        setRetryEvery(undefined);
-        if (unsupported.current) {
-          // The session host has the read now. The shown diff has no digits of its own, so it is
-          // loaded one time more, and `now` is the baseline of the next checks. When a load would
-          // lose a draft, the notice says that the shown diff can be an old one, and no digits
-          // are its baseline: the first return after the draft is closed loads it. No timer starts
-          // here: the load's new generation starts it, or the next `schedule` (the page loses or
-          // gets the focus, or is shown).
-          unsupported.current = false;
-          if (first) consumed.current = precomputedKey;
-          first = false;
-          if (latest.current.canRefresh()) {
-            baseline.current = now;
-            latest.current.refresh();
-          } else {
-            baseline.current = NO_DIGITS;
-            setStale({ generation, read });
-          }
-          return;
-        }
-        const reconcile = first ? latest.current.reconcile : undefined;
-        if (first) consumed.current = precomputedKey;
-        first = false;
-        if (baseline.current === undefined) baseline.current = now;
-        else if (now !== baseline.current) {
-          if (reconcile && latest.current.canRefresh()) {
-            // The reconcile's render is a new generation, whose first read is its baseline.
-            reconcile();
-          } else if (returning && latest.current.canRefresh()) latest.current.refresh();
-          else setStale({ generation, read });
-        }
-      } catch (error) {
-        if (!current) return;
-        if (!isPageError(error)) return;
-        if (error.code === FINGERPRINT_UNSUPPORTED) {
-          // The machine is connected (its session host is only older than the read): a reason
-          // from a time when it was not connected is no longer true.
-          latest.current.onUnavailable?.(undefined);
-          setRetryEvery(undefined);
-          // Nothing was sent: stop the timer, and reload when this is a return from time away.
-          unsupported.current = true;
-          clearInterval(timer);
-          timer = undefined;
-          if (returning && away.current && latest.current.canRefresh()) {
-            away.current = !document.hasFocus();
-            latest.current.refresh();
-          }
-          return;
-        }
-        // Keep the patch and drafts while the machine is unavailable; a successful read clears
-        // the host's localized reason, even when its fingerprint has not changed.
-        if (error.code.startsWith("cmux.diff.machine_")) {
-          latest.current.onUnavailable?.(error.message);
-          // An older session host has no timer that asks again: one runs until its machine answers.
-          // Not in a page that was hidden while this read was in flight: the return asks again.
-          if (unsupported.current && !isPageHidden())
-            setRetryEvery(document.hasFocus() ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
-        }
-        // Other repository failures retry on the next check as before.
-      } finally {
-        busy = false;
-      }
+      void readFingerprint(read)
+        .then(
+          (now) => {
+            if (!current || now === undefined) return;
+            latest.current.onUnavailable?.(undefined);
+            setRetryEvery(undefined);
+            if (unsupported.current) {
+              // The session host has the read now. The shown diff has no digits of its own, so it is
+              // loaded one time more, and `now` is the baseline of the next checks. When a load would
+              // lose a draft, the notice says that the shown diff can be an old one, and no digits
+              // are its baseline: the first return after the draft is closed loads it. No timer starts
+              // here: the load's new generation starts it, or the next `schedule` (the page loses or
+              // gets the focus, or is shown).
+              unsupported.current = false;
+              if (first) consumed.current = precomputedKey;
+              first = false;
+              if (latest.current.canRefresh()) {
+                baseline.current = now;
+                latest.current.refresh();
+              } else {
+                baseline.current = NO_DIGITS;
+                setStale({ generation, read });
+              }
+              return;
+            }
+            const reconcile = first ? latest.current.reconcile : undefined;
+            if (first) consumed.current = precomputedKey;
+            first = false;
+            if (baseline.current === undefined) baseline.current = now;
+            else if (now !== baseline.current) {
+              if (reconcile && latest.current.canRefresh()) {
+                // The reconcile's render is a new generation, whose first read is its baseline.
+                reconcile();
+              } else if (returning && latest.current.canRefresh()) latest.current.refresh();
+              else setStale({ generation, read });
+            }
+          },
+          (error) => {
+            if (!current) return;
+            if (!isPageError(error)) return;
+            if (error.code === FINGERPRINT_UNSUPPORTED) {
+              // The machine is connected (its session host is only older than the read): a reason
+              // from a time when it was not connected is no longer true.
+              latest.current.onUnavailable?.(undefined);
+              setRetryEvery(undefined);
+              // Nothing was sent: stop the timer, and reload when this is a return from time away.
+              unsupported.current = true;
+              clearInterval(timer);
+              timer = undefined;
+              if (returning && away.current && latest.current.canRefresh()) {
+                away.current = !document.hasFocus();
+                latest.current.refresh();
+              }
+              return;
+            }
+            // Keep the patch and drafts while the machine is unavailable; a successful read clears
+            // the host's localized reason, even when its fingerprint has not changed.
+            if (error.code.startsWith("cmux.diff.machine_")) {
+              latest.current.onUnavailable?.(error.message);
+              // An older session host has no timer that asks again: one runs until its machine answers.
+              // Not in a page that was hidden while this read was in flight: the return asks again.
+              if (unsupported.current && !isPageHidden())
+                setRetryEvery(document.hasFocus() ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
+            }
+            // Other repository failures retry on the next check as before.
+          },
+        )
+        .finally(() => {
+          busy = false;
+        });
     };
-    void check(false);
-    retry.current = () => void check(true);
+    check(false);
+    retry.current = () => check(true);
     const schedule = (focused: boolean) => {
       clearInterval(timer);
       timer = undefined;
       if (unsupported.current || isPageHidden()) return;
-      timer = setInterval(() => void check(false), focused ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
+      timer = setInterval(() => check(false), focused ? FRESHNESS_INTERVAL : UNFOCUSED_FRESHNESS_INTERVAL);
     };
     schedule(document.hasFocus());
     const back = () => {
       schedule(true);
       setRetryEvery((every) => (every === undefined ? undefined : FRESHNESS_INTERVAL));
-      void check(true);
+      check(true);
     };
     const blur = () => {
       away.current = true;
@@ -234,7 +242,7 @@ export function useDiffFreshness(
     const visible = () => {
       const hidden = isPageHidden();
       schedule(document.hasFocus());
-      if (!hidden) void check(true);
+      if (!hidden) check(true);
       else {
         away.current = true;
         // A hidden page wakes nothing (a late machine error starts no timer in it); the return

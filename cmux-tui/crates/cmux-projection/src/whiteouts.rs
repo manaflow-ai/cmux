@@ -22,7 +22,7 @@ pub(crate) const WHITEOUTS_COMPACT_SLACK: usize = 1024;
 pub(crate) fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, usize, bool) {
     let ends = if bytes.contains(&0) { 0 } else { b'\n' };
     let mut skipped = false;
-    let mut logged = 0;
+    let mut logged = 0usize;
     let mut live: BTreeSet<&str> = BTreeSet::new();
     for entry in bytes
         .split_inclusive(|byte| *byte == ends)
@@ -33,7 +33,7 @@ pub(crate) fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, usize, bool) {
             skipped = true;
             continue;
         };
-        logged += 1;
+        logged = logged.saturating_add(1);
         match entry.strip_prefix('/') {
             Some(gone) => {
                 live.remove(gone);

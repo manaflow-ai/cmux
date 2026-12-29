@@ -1,5 +1,4 @@
 #if DEBUG
-import CmuxNextRemoteBrowser
 import CmuxNextRemoteView
 public import Foundation
 

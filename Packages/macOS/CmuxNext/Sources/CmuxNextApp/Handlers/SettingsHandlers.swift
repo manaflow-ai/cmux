@@ -8,7 +8,7 @@ import CmuxNextDesign
 import CmuxNextErrorJournal
 import CmuxNextFeedback
 import CmuxNextSettings
-import CmuxNextSettingsWindow
+import CmuxNextSettingsWindow; import CmuxNextSidebar; import CmuxNextSidebarActions
 import CmuxNextTerminal
 import os
 
@@ -26,7 +26,7 @@ enum SettingsHandlers {
             try context.services.settingsWindow.show(section: nil, focus: focus, route: route)
             return .done
         }, refuse: { [weak registry] in registry?.refuse(thrown: $0) })
-        registry.bind("palette.openCmuxSettingsFile", run: { _ in openCmuxConfig(context) })
+        SidebarRowTunerAction(show: TuningPanelWindow.makeSidebarRowTuner(descriptors: SidebarRowTuning.all)).bind(into: registry); registry.bind("palette.openCmuxSettingsFile", run: { _ in openCmuxConfig(context) })
         registry.bind("palette.openGhosttySettings", run: { _ in openGhosttyConfig(context) })
         // R92: Settings > Terminal shows the Ghostty config diagnostics.
         registry.bind("ghostty.showDiagnostics", run: { invocation in

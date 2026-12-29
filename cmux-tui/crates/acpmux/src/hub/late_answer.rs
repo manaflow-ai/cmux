@@ -38,8 +38,7 @@ impl Hub {
     ) {
         let later = session.turn.lock().unwrap_or_else(|e| e.into_inner()).is_some()
             || session.read_meta(|m| {
-                m.last_turn.as_ref().and_then(|t| t.get("status")).and_then(Value::as_str)
-                    != Some("failed")
+                !m.last_turn.as_ref().is_some_and(|t| t.get_str_eq("status", "failed"))
             });
         if later {
             return;

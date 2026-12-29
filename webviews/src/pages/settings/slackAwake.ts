@@ -42,10 +42,21 @@ export interface SpentRow {
   readonly used: number | null;
 }
 
+const EMPTY_NAMES: SlackNames = {};
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const NO_CHIEF_RE = /no_chief/;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
+function compareSpentRows(a: SpentRow, b: SpentRow): number {
+  return b.seconds - a.seconds || compareLocale(a.name, b.name);
+}
+
 /** Today's senders, most awake time first; the owner's time counts but is never capped. */
-export function spentToday(awake: SlackAwake, today: string, names: SlackNames = {}): SpentRow[] {
+export function spentToday(awake: SlackAwake, today: string, names: SlackNames = EMPTY_NAMES): SpentRow[] {
   const byUser = new Map<string, SpentRow>();
-  for (const row of awake.senders) {
+  const senders = awake.senders;
+  for (let i = 0; i < senders.length; i += 1) {
+    const row = senders[i]!;
     if (row.day !== today) continue;
     const key = `${row.slack_team}/${row.slack_user}`;
     const prev = byUser.get(key);
@@ -60,7 +71,10 @@ export function spentToday(awake: SlackAwake, today: string, names: SlackNames =
       used: owner ? null : awake.allowance_seconds > 0 ? Math.min(seconds / awake.allowance_seconds, 1) : 1,
     });
   }
-  return [...byUser.values()].sort((a, b) => b.seconds - a.seconds || compareLocale(a.name, b.name));
+  const out: SpentRow[] = [];
+  for (const row of byUser.values()) out.push(row);
+  out.sort(compareSpentRows);
+  return out;
 }
 
 /** `2 h`, `1 h 20 min`, `45 min`, `under 1 min`, `0 min`, in the page's language. */
@@ -93,7 +107,7 @@ function isSpendRow(value: unknown): value is SlackSpendRow {
     typeof row.slack_user === "string" &&
     typeof row.sender_is_owner === "boolean" &&
     typeof row.day === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(row.day) &&
+    DAY_RE.test(row.day) &&
     isCount(row.seconds) &&
     isCount(row.turns)
   );
@@ -103,11 +117,19 @@ function isSpendRow(value: unknown): value is SlackSpendRow {
 export function parseSlackAwake(value: unknown): SlackAwake | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
-  if (![v.allowance_seconds, v.default_seconds, v.max_seconds, v.days].every(isCount)) return null;
-  if (!Array.isArray(v.senders) || !v.senders.every(isSpendRow)) return null;
+  if (!isCount(v.allowance_seconds) || !isCount(v.default_seconds) || !isCount(v.max_seconds) || !isCount(v.days)) {
+    return null;
+  }
+  if (!Array.isArray(v.senders)) return null;
+  for (let i = 0; i < v.senders.length; i += 1) {
+    if (!isSpendRow(v.senders[i])) return null;
+  }
   if (v.names !== undefined) {
     if (v.names === null || typeof v.names !== "object" || Array.isArray(v.names)) return null;
-    if (!Object.values(v.names).every((name) => typeof name === "string")) return null;
+    const names = v.names as Record<string, unknown>;
+    for (const key in names) {
+      if (Object.hasOwn(names, key) && typeof names[key] !== "string") return null;
+    }
   }
   return v as unknown as SlackAwake;
 }
@@ -119,6 +141,7 @@ export function parseSlackAwake(value: unknown): SlackAwake | null {
 export class SlackAwakeController {
   private state: SlackAwakeState = { phase: "loading", awake: null, error: null };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private revision = 0;
   private disposed = false;
 
@@ -127,18 +150,36 @@ export class SlackAwakeController {
   getSnapshot = (): SlackAwakeState => this.state;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   dispose(): void {
     this.disposed = true;
     this.listeners.clear();
+    this.listenersSnapshot = null;
   }
 
   private set(patch: Partial<SlackAwakeState>): void {
     if (this.disposed) return;
     this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 
   private async send(params: Record<string, unknown>, onFail: "failed" | "saveFailed"): Promise<void> {
@@ -151,13 +192,13 @@ export class SlackAwakeController {
     } catch (error) {
       if (this.disposed || revision !== this.revision) return;
       const code = (error as { code?: string } | null)?.code ?? "";
-      this.set({ phase: "ready", error: /no_chief/.test(code) ? "noChief" : onFail });
+      this.set({ phase: "ready", error: NO_CHIEF_RE.test(code) ? "noChief" : onFail });
     }
   }
 
   async refresh(): Promise<void> {
     if (this.disposed || this.state.phase === "saving") return;
-    await this.send({}, "failed");
+    await this.send(EMPTY_PARAMS, "failed");
   }
 
   async setAllowance(seconds: number | null): Promise<void> {

@@ -191,6 +191,7 @@ mod provider_impl {
     struct State {
         next_id: u64,
         pods: HashMap<MachineHandle, Pod>,
+        used_by_host: HashMap<String, u32>,
         meter: Vec<MeterInterval>,
     }
 
@@ -244,7 +245,7 @@ mod provider_impl {
             Ok(self
                 .hosts
                 .iter()
-                .map(|h| (h.name.clone(), h.max_pods - used(&state, &h.name)))
+                .map(|h| (h.name.clone(), h.max_pods.saturating_sub(state.used(&h.name))))
                 .collect())
         }
 
@@ -258,14 +259,14 @@ mod provider_impl {
         pub fn drain_meter(&self) -> Result<Vec<MeterInterval>, MachineProviderError> {
             let now = self.clock.now_ms();
             let mut state = self.lock()?;
-            let mut closed = Vec::new();
-            for (handle, pod) in &mut state.pods {
+            let State { pods, meter, .. } = &mut *state;
+            let mut out = std::mem::take(meter);
+            out.reserve(pods.len());
+            for (handle, pod) in pods.iter_mut() {
                 if let Some(since) = pod.running_since_ms.replace(now) {
-                    closed.push(interval(handle, &pod.spec, since, now));
+                    out.push(interval(handle, &pod.spec, since, now));
                 }
             }
-            let mut out = std::mem::take(&mut state.meter);
-            out.extend(closed);
             out.sort_by(|a, b| (a.started_ms, &a.machine).cmp(&(b.started_ms, &b.machine)));
             Ok(out)
         }
@@ -288,7 +289,7 @@ mod provider_impl {
                         self.pool
                     ))
                 })?;
-                if used(state, &host.name) >= host.max_pods {
+                if state.used(&host.name) >= host.max_pods {
                     return Err(MachineProviderError::Backend(format!(
                         "{name} has no free pod slot"
                     )));
@@ -296,17 +297,18 @@ mod provider_impl {
                 return Ok(host.name.clone());
             }
             // Fewest pods first, then pool order: spreads lanes across hosts.
-            self.hosts
-                .iter()
-                .map(|h| (used(state, &h.name), h))
-                .filter(|(n, h)| *n < h.max_pods)
-                .min_by_key(|(n, h)| (*n, self.order(h)))
-                .map(|(_, h)| h.name.clone())
+            let mut best: Option<(u32, &PoolHost)> = None;
+            for host in &self.hosts {
+                let n = state.used(&host.name);
+                if n < host.max_pods && best.is_none_or(|(best_n, _)| n < best_n) {
+                    best = Some((n, host));
+                    if n == 0 {
+                        break;
+                    }
+                }
+            }
+            best.map(|(_, h)| h.name.clone())
                 .ok_or_else(|| MachineProviderError::Backend(format!("pool {} is full", self.pool)))
-        }
-
-        fn order(&self, host: &PoolHost) -> usize {
-            self.hosts.iter().position(|h| h.name == host.name).unwrap_or(usize::MAX)
         }
 
         fn spec_for(
@@ -319,11 +321,6 @@ mod provider_impl {
             let pod = state.pod(machine)?;
             Ok((pod.spec.clone(), pod.state))
         }
-    }
-
-    fn used(state: &State, host: &str) -> u32 {
-        u32::try_from(state.pods.values().filter(|p| p.spec.host == host).count())
-            .unwrap_or(u32::MAX)
     }
 
     fn interval(
@@ -343,6 +340,31 @@ mod provider_impl {
     }
 
     impl State {
+        fn used(&self, host: &str) -> u32 {
+            self.used_by_host.get(host).copied().unwrap_or(0)
+        }
+
+        fn insert_pod(&mut self, handle: MachineHandle, pod: Pod) {
+            if let Some(count) = self.used_by_host.get_mut(pod.spec.host.as_str()) {
+                *count = count.saturating_add(1);
+            } else {
+                self.used_by_host.insert(pod.spec.host.clone(), 1);
+            }
+            if let Some(replaced) = self.pods.insert(handle, pod)
+                && let Some(count) = self.used_by_host.get_mut(replaced.spec.host.as_str())
+            {
+                *count = count.saturating_sub(1);
+            }
+        }
+
+        fn remove_pod(&mut self, machine: &MachineHandle) -> Option<Pod> {
+            let removed = self.pods.remove(machine)?;
+            if let Some(count) = self.used_by_host.get_mut(removed.spec.host.as_str()) {
+                *count = count.saturating_sub(1);
+            }
+            Some(removed)
+        }
+
         fn pod(&self, machine: &MachineHandle) -> Result<&Pod, MachineProviderError> {
             self.pods
                 .get(machine)
@@ -378,7 +400,7 @@ mod provider_impl {
                 let handle = MachineHandle(format!("pod:{}:{host}:{id}", self.pool));
                 let pod = PodSpec { id, host, size: self.size, labels: spec.labels };
                 // Reserve the slot before the runtime call so two creates never share it.
-                state.pods.insert(
+                state.insert_pod(
                     handle.clone(),
                     Pod {
                         spec: pod.clone(),
@@ -389,7 +411,7 @@ mod provider_impl {
                 (handle, pod)
             };
             if let Err(err) = self.runtime.start(&pod).await {
-                self.lock()?.pods.remove(&handle);
+                self.lock()?.remove_pod(&handle);
                 return Err(backend(err));
             }
             let now = self.clock.now_ms();
@@ -452,11 +474,10 @@ mod provider_impl {
             self.runtime.stop(&spec).await.map_err(backend)?;
             let now = self.clock.now_ms();
             let mut guard = self.lock()?;
-            let State { pods, meter, .. } = &mut *guard;
-            if let Some(pod) = pods.remove(machine)
+            if let Some(pod) = guard.remove_pod(machine)
                 && let Some(since) = pod.running_since_ms
             {
-                meter.push(interval(machine, &pod.spec, since, now));
+                guard.meter.push(interval(machine, &pod.spec, since, now));
             }
             Ok(())
         }
@@ -514,13 +535,23 @@ pub use provider_impl::*;
 
 /// Unit-name-safe form of a lane name: lowercase ASCII letters, digits and `-`.
 pub fn sanitize(name: &str) -> String {
-    let mut out: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect();
-    out.truncate(40);
-    let out = out.trim_matches('-').to_owned();
-    if out.is_empty() { "pod".to_owned() } else { out }
+    let mut buf = [0u8; 40];
+    let mut len = 0usize;
+    for ch in name.chars().take(40) {
+        if let Some(slot) = buf.get_mut(len) {
+            *slot = if ch.is_ascii_alphanumeric() { (ch as u8).to_ascii_lowercase() } else { b'-' };
+            len += 1;
+        }
+    }
+    let slice = buf.get(..len).unwrap_or(&[]);
+    let start = slice.iter().position(|&b| b != b'-').unwrap_or(slice.len());
+    let end = slice.iter().rposition(|&b| b != b'-').map_or(start, |i| i + 1);
+    let trimmed = slice.get(start..end).unwrap_or(&[]);
+    if trimmed.is_empty() {
+        "pod".to_owned()
+    } else {
+        std::str::from_utf8(trimmed).unwrap_or("pod").to_owned()
+    }
 }
 
 #[cfg(all(test, feature = "provider"))]

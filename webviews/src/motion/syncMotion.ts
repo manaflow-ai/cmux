@@ -25,6 +25,7 @@ import {
   springVisibleEnd,
   type SpringParameters,
 } from "../files-panel-motion";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 
 /** Motion springs at speed "fast": the app's (MotionTunables.springDefaults, MOTION_SPRINGS). */
 export const SYNC_SPRINGS = {
@@ -105,7 +106,7 @@ function movedIds(before: readonly SyncRow[], after: readonly SyncRow[]): Readon
   // Patience LIS, O(n log n).
   const tails: number[] = [];
   const tailIndex: number[] = [];
-  const previous: number[] = Array.from({ length: seq.length }, () => -1);
+  const previous = new Int32Array(seq.length).fill(-1);
   for (let index = 0; index < seq.length; index += 1) {
     const value = seq[index]!;
     let low = 0;
@@ -134,25 +135,27 @@ function movedIds(before: readonly SyncRow[], after: readonly SyncRow[]): Readon
 export function planSyncChange(input: SyncPlanInput): SyncPlan {
   const { before, after } = input;
   const visible = input.visible;
-  const still: SyncPlan["still"] =
-    before === undefined
-      ? "initial"
-      : input.snapshot
-        ? "snapshot"
-        : input.motionOff
-          ? "motion-off"
-          : input.direct
-            ? "direct"
-            : undefined;
-  const previous = new Map<string, SyncRow>();
-  if (before) {
-    for (let i = 0; i < before.length; i += 1) {
-      const row = before[i]!;
-      previous.set(row.id, row);
+  if (before === undefined) {
+    const rows: SyncRowPlan[] = [];
+    for (let i = 0; i < after.length; i += 1) {
+      rows.push({ id: after[i]!.id, kinds: ["insert"], animate: false });
     }
+    return { still: "initial", rows };
+  }
+  const still: SyncPlan["still"] = input.snapshot
+    ? "snapshot"
+    : input.motionOff
+      ? "motion-off"
+      : input.direct
+        ? "direct"
+        : undefined;
+  const previous = new Map<string, SyncRow>();
+  for (let i = 0; i < before.length; i += 1) {
+    const row = before[i]!;
+    previous.set(row.id, row);
   }
   const next = new Set<string>();
-  const moved = before ? movedIds(before, after) : EMPTY_STRING_SET;
+  const moved = movedIds(before, after);
   const burst = moved.size > BURST_MOVE_LIMIT;
   const overall = still ?? (burst ? "burst" : undefined);
   const rows: SyncRowPlan[] = [];
@@ -175,13 +178,11 @@ export function planSyncChange(input: SyncPlanInput): SyncPlan {
       kinds.length > 0 && overall === undefined && (!visible || visible(row.id)) && (!input.reduced || renamed);
     rows.push({ id: row.id, kinds, animate });
   }
-  if (before) {
-    for (let i = 0; i < before.length; i += 1) {
-      const row = before[i]!;
-      if (next.has(row.id)) continue;
-      const animate = overall === undefined && (!visible || visible(row.id)) && !input.reduced;
-      rows.push({ id: row.id, kinds: ["remove"], animate });
-    }
+  for (let i = 0; i < before.length; i += 1) {
+    const row = before[i]!;
+    if (next.has(row.id)) continue;
+    const animate = overall === undefined && (!visible || visible(row.id)) && !input.reduced;
+    rows.push({ id: row.id, kinds: ["remove"], animate });
   }
   return { still: overall, rows };
 }
@@ -203,11 +204,22 @@ export function springSamples(spring: SpringParameters, samples = 24): { duratio
  */
 export function createFrameBatcher<E>(
   apply: (events: E[]) => void,
-  schedule: (callback: () => void) => unknown = (callback) => requestAnimationFrame(callback),
+  schedule?: (callback: () => void) => unknown,
 ): { push(event: E): void; flush(): void } {
   let queue: E[] = [];
   let pending = false;
+  let frame: number | undefined;
+  let stopVisibility: (() => void) | undefined;
+  const clearScheduled = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+    if (frame !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(frame);
+    }
+    frame = undefined;
+  };
   const flush = () => {
+    clearScheduled();
     pending = false;
     if (queue.length === 0) return;
     const events = queue;
@@ -219,7 +231,20 @@ export function createFrameBatcher<E>(
       queue.push(event);
       if (pending) return;
       pending = true;
-      schedule(flush);
+      if (schedule) {
+        schedule(flush);
+        return;
+      }
+      if (typeof requestAnimationFrame === "function" && !isPageHidden()) {
+        frame = requestAnimationFrame(flush);
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+          stopVisibility = onPageVisibilityChange((hidden) => {
+            if (hidden && pending) flush();
+          }, document);
+        }
+      } else {
+        queueMicrotask(flush);
+      }
     },
     flush,
   };

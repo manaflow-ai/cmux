@@ -9,9 +9,19 @@ export const SAID_REVEAL = "said:";
 
 export type SaidReveal = { answer: boolean; words: string[] };
 
+const WHITESPACE_RE = /\s/;
+
+function isSpace(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return code === 32 || (code >= 9 && code <= 13) || (code > 127 && WHITESPACE_RE.test(ch));
+}
+
 /// Text lowercased as acpmux folds it (`chats/search.rs` `fold_char`): a final sigma (`ς`) as `σ`,
 /// so a Greek word acpmux matched is found in the row too.
-const fold = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
+const fold = (text: string): string => {
+  const lower = text.toLowerCase();
+  return lower.includes("ς") ? lower.replaceAll("ς", "σ") : lower;
+};
 
 /// The match a reveal names, or undefined for any other reveal.
 export function revealedSaid(value: string): SaidReveal | undefined {
@@ -20,13 +30,22 @@ export function revealedSaid(value: string): SaidReveal | undefined {
   const colon = rest.indexOf(":");
   const role = rest.slice(0, colon);
   if (colon < 0 || (role !== "prompt" && role !== "answer")) return undefined;
-  const words = [
-    ...new Set(
-      fold(rest.slice(colon + 1))
-        .split(/\s+/)
-        .filter(Boolean),
-    ),
-  ];
+  const folded = fold(rest.slice(colon + 1));
+  const seen = new Set<string>();
+  const words: string[] = [];
+  const len = folded.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isSpace(folded[i]!)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !isSpace(folded[i]!)) i += 1;
+    const word = folded.slice(start, i);
+    if (!seen.has(word)) {
+      seen.add(word);
+      words.push(word);
+    }
+  }
   return words.length === 0 ? undefined : { answer: role === "answer", words };
 }
 
@@ -36,14 +55,28 @@ export function revealedSaid(value: string): SaidReveal | undefined {
 /// most of them stands in. Empty when none holds any (history not loaded yet).
 export function saidRows(rows: readonly AcpmuxRow[], said: SaidReveal): string[] {
   const kind = said.answer ? "assistant" : "user";
-  let best: { id: string; held: number } | undefined;
-  for (let at = rows.length - 1; at >= 0; at--) {
+  const words = said.words;
+  const wordCount = words.length;
+  let bestId: string | undefined;
+  let bestHeld = 0;
+  for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at]!;
     if (row.kind !== kind || !row.text) continue;
     const text = fold(row.text);
-    const held = said.words.filter((word) => text.includes(word)).length;
-    if (held === said.words.length) return [row.id];
-    if (held > (best?.held ?? 0)) best = { id: row.id, held };
+    if (wordCount === 1) {
+      if (text.includes(words[0]!)) return [row.id];
+      continue;
+    }
+    let held = 0;
+    for (let i = 0; i < wordCount; i += 1) {
+      if (text.includes(words[i]!)) held += 1;
+      else if (held + (wordCount - 1 - i) <= bestHeld) break;
+    }
+    if (held === wordCount) return [row.id];
+    if (held > bestHeld) {
+      bestHeld = held;
+      bestId = row.id;
+    }
   }
-  return best ? [best.id] : [];
+  return bestId !== undefined ? [bestId] : [];
 }

@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How far the pointer moves before a press becomes a drag; less is a click (open, remove).
 export const DRAG_SLOP_PX = 4;
@@ -255,6 +256,7 @@ export function useStripReorder(
       const active = press;
       const drag = ride.current;
       if (!active || !active.dragged || !drag) return;
+      if (isPageHidden(strip.ownerDocument)) return end();
       const { ids: order, onReorder: reorder } = live.current;
       const bounds = strip.getBoundingClientRect();
       active.bounds = bounds;
@@ -304,7 +306,7 @@ export function useStripReorder(
       if (!chip) return;
       const offset = Number.parseFloat(chip.style.translate) || 0;
       setChipTranslate(chip, "");
-      if (offset && !reducedMotion()) slide(chip, offset);
+      if (offset && !reducedMotion() && !isPageHidden(strip.ownerDocument)) slide(chip, offset);
     };
     const down = (event: PointerEvent) => {
       if (event.button !== 0 || (!canReorder() && !live.current.onDragOut)) return;
@@ -328,8 +330,8 @@ export function useStripReorder(
     };
     const move = (event: PointerEvent) => {
       if (!press || event.pointerId !== press.pointer) return;
-      // Released where the strip never heard it: the press is over.
-      if (event.buttons === 0) return end();
+      // Released where the strip never heard it, or the page hid mid-drag: the press is over.
+      if (event.buttons === 0 || isPageHidden(strip.ownerDocument)) return end();
       const view = strip.ownerDocument.defaultView;
       const out = live.current.onDragOut;
       if (
@@ -431,12 +433,16 @@ export function useStripReorder(
     // Attached only while a press is active so idle mounted strips hold zero pointermove/window listeners.
     const view = strip.ownerDocument.defaultView;
     let pressAttached = false;
+    let stopPressVisibility: (() => void) | undefined;
     const away = (event: PointerEvent) => {
       if (press && event.pointerId === press.pointer && !strip.contains(event.target as Node)) end();
     };
     const attachPress = () => {
       if (pressAttached) return;
       pressAttached = true;
+      stopPressVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) end();
+      }, strip.ownerDocument);
       strip.addEventListener("pointermove", move);
       strip.addEventListener("pointerup", up);
       strip.addEventListener("pointercancel", up);
@@ -447,6 +453,8 @@ export function useStripReorder(
     const detachPress = () => {
       if (!pressAttached) return;
       pressAttached = false;
+      stopPressVisibility?.();
+      stopPressVisibility = undefined;
       strip.removeEventListener("pointermove", move);
       strip.removeEventListener("pointerup", up);
       strip.removeEventListener("pointercancel", up);

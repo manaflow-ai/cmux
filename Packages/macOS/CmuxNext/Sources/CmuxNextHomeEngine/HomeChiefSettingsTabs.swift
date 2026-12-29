@@ -64,17 +64,39 @@ class HomeChiefCardButton: NSButton {
         applyTheme()
     }
 
+    struct FocusRingPathKey: Equatable {
+        let bounds: NSRect
+        let radius: CGFloat
+    }
+
+    private(set) var cachedFocusRingPath: (key: FocusRingPathKey, path: NSBezierPath)?
+
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
         let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let key = FocusRingPathKey(bounds: bounds, radius: radius)
+        let path: NSBezierPath
+        if let cached = cachedFocusRingPath, cached.key == key {
+            path = cached.path
+        } else {
+            path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+            cachedFocusRingPath = (key, path)
+        }
+        path.fill()
     }
 }
 
 /// A profile card's round close button (or, with another `symbol`, another round glyph button: Expand).
 @MainActor
 final class HomeChiefCardCloseButton: HomeChiefCardButton {
+    struct ThemeState: Equatable {
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let tintColor: CGColor
+    }
+    private(set) var appliedThemeState: ThemeState?
+
     init(label: String, target: AnyObject, action: Selector, size: CGFloat = 36, symbolSize: CGFloat = 15, symbol: String = "xmark") {
         super.init(cornerRadius: size / 2)  // radius-allow: a round glyph button (close, Expand) is a circle
         self.target = target
@@ -92,9 +114,15 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
 
     override func applyTheme() {
         performWithTheme {
-            layer?.backgroundColor = (isHovering || isPressed ? Palette.pressedFill : Palette.hoverFill).cgColor
-            layer?.borderColor = Palette.paneBorder.cgColor
-            contentTintColor = Palette.textPrimary
+            let bg = (isHovering || isPressed ? Palette.pressedFill : Palette.hoverFill).cgColor
+            let border = Palette.paneBorder.cgColor
+            let tint = Palette.textPrimary
+            let state = ThemeState(backgroundColor: bg, borderColor: border, tintColor: tint.cgColor)
+            guard appliedThemeState != state else { return }
+            appliedThemeState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != border { layer?.borderColor = border }
+            if contentTintColor != tint { contentTintColor = tint }
         }
     }
 }
@@ -112,9 +140,22 @@ final class HomeChiefSettingsTabs: NSStackView {
     let segmented: Bool
     private(set) var selected: Tab = .details
     private var pills: [(tab: Tab, pill: Pill)] = []
+    struct TrackThemeState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let borderWidth: CGFloat
+    }
+    private(set) var appliedTrackTheme: TrackThemeState?
     /// The tabs on show (popover: Controls | Computer; expanded page: Details | Computer).
     var shown: [Tab] = Tab.allCases {
-        didSet { for (tab, pill) in pills { pill.isHidden = !shown.contains(tab) } }
+        didSet {
+            guard shown != oldValue else { return }
+            for (tab, pill) in pills {
+                let hidden = !shown.contains(tab)
+                if pill.isHidden != hidden { pill.isHidden = hidden }
+            }
+        }
     }
 
     init(segmented: Bool = false) {
@@ -154,13 +195,18 @@ final class HomeChiefSettingsTabs: NSStackView {
 
     private func applyTrackTheme() {
         guard segmented else { return }
-        let track = Metrics.buttonContainer(padding: 2)
-        layer?.cornerRadius = track.outerRadius
-        let scale = window?.backingScaleFactor ?? 2
+        let radius = Metrics.buttonContainer(padding: 2).outerRadius
+        let borderWidth = Metrics.lineWidth(1 / (window?.backingScaleFactor ?? 2))
         performWithTheme {
-            layer?.backgroundColor = Palette.hoverFill.cgColor
-            layer?.borderColor = Palette.paneBorder.cgColor
-            layer?.borderWidth = Metrics.lineWidth(1 / scale)
+            let bg = Palette.hoverFill.cgColor
+            let border = Palette.paneBorder.cgColor
+            let state = TrackThemeState(cornerRadius: radius, backgroundColor: bg, borderColor: border, borderWidth: borderWidth)
+            guard appliedTrackTheme != state else { return }
+            appliedTrackTheme = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != border { layer?.borderColor = border }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
         }
     }
 
@@ -187,8 +233,20 @@ final class HomeChiefSettingsTabs: NSStackView {
         private struct TitleKey: Equatable {
             let font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
         }
+        private struct LayerState: Equatable {
+            let cornerRadius: CGFloat
+            let backgroundColor: CGColor?
+            let borderColor: CGColor?
+            let borderWidth: CGFloat
+            let shadowColor: CGColor?
+            let shadowOpacity: Float
+            let shadowRadius: CGFloat
+            let shadowOffset: CGSize
+        }
         private var shadowPathSize: CGSize?
         private var renderedTitleKey: TitleKey?
+        private var appliedLayerState: LayerState?
+        private var appliedAccessibilityChosen: Bool?
         var isChosen = false { didSet { if isChosen != oldValue { applyTheme() } } }
 
         private var labelFont: NSFont {
@@ -214,28 +272,49 @@ final class HomeChiefSettingsTabs: NSStackView {
         }
 
         override func applyTheme() {
-            layer?.cornerRadius = Metrics.buttonCornerRadius
-            setAccessibilityValue(isChosen)
+            if appliedAccessibilityChosen != isChosen {
+                appliedAccessibilityChosen = isChosen
+                setAccessibilityValue(isChosen)
+            }
+            let radius = Metrics.buttonCornerRadius
             let scale = window?.backingScaleFactor ?? 2
             let font = labelFont
             let isDark = themeTokens.isDark
             performWithTheme {
+                let nextLayer: LayerState
                 if segmented {
                     if isChosen {
-                        layer?.backgroundColor = (isDark ? ChromeHover.raisedHoverFill : Palette.surfaceBackground.withAlphaComponent(0.96)).cgColor
-                        layer?.borderColor = Palette.paneBorder.cgColor
-                        layer?.borderWidth = Metrics.lineWidth(1 / scale)
-                        layer?.shadowColor = Palette.shadow.cgColor
-                        layer?.shadowOpacity = isDark ? 0.28 : 0.12
-                        layer?.shadowRadius = 2
-                        layer?.shadowOffset = CGSize(width: 0, height: -1)
+                        nextLayer = LayerState(
+                            cornerRadius: radius,
+                            backgroundColor: (isDark ? ChromeHover.raisedHoverFill : Palette.surfaceBackground.withAlphaComponent(0.96)).cgColor,
+                            borderColor: Palette.paneBorder.cgColor,
+                            borderWidth: Metrics.lineWidth(1 / scale),
+                            shadowColor: Palette.shadow.cgColor,
+                            shadowOpacity: isDark ? 0.28 : 0.12,
+                            shadowRadius: 2,
+                            shadowOffset: CGSize(width: 0, height: -1))
                     } else {
-                        layer?.backgroundColor = isPressed ? Palette.pressedFill.cgColor : nil
-                        layer?.borderWidth = 0
-                        layer?.shadowOpacity = 0
+                        nextLayer = LayerState(
+                            cornerRadius: radius, backgroundColor: isPressed ? Palette.pressedFill.cgColor : nil,
+                            borderColor: nil, borderWidth: 0, shadowColor: nil, shadowOpacity: 0, shadowRadius: 0, shadowOffset: .zero)
                     }
                 } else {
-                    layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
+                    nextLayer = LayerState(
+                        cornerRadius: radius, backgroundColor: isChosen || isPressed ? Palette.hoverFill.cgColor : nil,
+                        borderColor: nil, borderWidth: 0, shadowColor: nil, shadowOpacity: 0, shadowRadius: 0, shadowOffset: .zero)
+                }
+                if appliedLayerState != nextLayer {
+                    appliedLayerState = nextLayer
+                    if layer?.cornerRadius != nextLayer.cornerRadius { layer?.cornerRadius = nextLayer.cornerRadius }
+                    if layer?.backgroundColor != nextLayer.backgroundColor { layer?.backgroundColor = nextLayer.backgroundColor }
+                    if let bc = nextLayer.borderColor, layer?.borderColor != bc { layer?.borderColor = bc }
+                    if layer?.borderWidth != nextLayer.borderWidth { layer?.borderWidth = nextLayer.borderWidth }
+                    if let sc = nextLayer.shadowColor, layer?.shadowColor != sc { layer?.shadowColor = sc }
+                    if layer?.shadowOpacity != nextLayer.shadowOpacity { layer?.shadowOpacity = nextLayer.shadowOpacity }
+                    if nextLayer.shadowOpacity > 0 {
+                        if layer?.shadowRadius != nextLayer.shadowRadius { layer?.shadowRadius = nextLayer.shadowRadius }
+                        if layer?.shadowOffset != nextLayer.shadowOffset { layer?.shadowOffset = nextLayer.shadowOffset }
+                    }
                 }
                 let ink = isChosen || isHovering || isPressed ? Palette.textPrimary : Palette.textSecondary
                 var resolved: NSColor?
@@ -262,7 +341,7 @@ final class HomeChiefSettingsTabs: NSStackView {
 
         private func updateShadowPath() {
             guard segmented, isChosen, bounds.width > 0, bounds.height > 0 else {
-                layer?.shadowPath = nil
+                if layer?.shadowPath != nil { layer?.shadowPath = nil }
                 shadowPathSize = nil
                 return
             }

@@ -1,6 +1,6 @@
 public import CmuxNextDaemon
 import Foundation
-import CmuxNextBrowserCore
+import CmuxNextWakeups
 
 /// The name a workspace made from dragged or moved tabs takes (Lawrence,
 /// 2026-10-02: "workspace name should be adopted from the name of the tab
@@ -64,7 +64,7 @@ public nonisolated struct NewWorkspaceName {
             }
             // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"). After any title: the
             // saved address lags a navigation by up to 500 ms, so a live page's title wins over a stale New Tab address.
-            if let url = tab.url, BrowserNewTabPage.isNewTabPage(url) { return newTabName }
+            if let url = tab.url, BrowserNewTabURL.isNewTabPage(url) { return newTabName }
             return clean(host)
         case .page:
             return clean(tab.title).flatMap { isPlaceholder($0) ? nil : $0 }

@@ -12,6 +12,31 @@ import QuartzCore
 /// owns, filled with ``contentTintColor`` through the image's alpha, so the turn is about its center: AppKit owns a
 /// view's own layer geometry (anchor at the origin) and would turn it about a corner.
 final class DisclosureChevronView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct PaintKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let glyphSide: CGFloat
+    }
+
     /// The glyph: a fill in ``contentTintColor`` masked by the chevron image, turned about its center.
     private let glyph = CALayer()
     private let shape = CALayer()
@@ -24,6 +49,12 @@ final class DisclosureChevronView: NSView {
     private var shownScale: CGFloat?
     /// Whether the chevron points down (the group is open).
     private(set) var isOpen = false
+    private var appliedTurnAngle: CGFloat?
+    private var appliedPaintKey: PaintKey?
+    private var appliedLayoutKey: LayoutKey?
+    var onSetTurn: (@MainActor () -> Void)?
+    var onPaint: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
 
     /// The glyph's turn, in radians, for `open`: a quarter turn clockwise on screen, from right to down. The glyph is
     /// a sublayer of this view's layer, and AppKit draws a view's sublayers in the view's own coordinates wherever
@@ -69,12 +100,13 @@ final class DisclosureChevronView: NSView {
         isOpen = open
         let target = angle(open: open)
         guard animated else {
-            glyph.removeAnimation(forKey: Self.rotation)
-            setTurn(target)
+            let hadAnimation = glyph.animation(forKey: Self.rotation) != nil
+            if hadAnimation { glyph.removeAnimation(forKey: Self.rotation) }
+            if hadAnimation || appliedTurnAngle != target { setTurn(target) }
             return
         }
         guard changed else {
-            if glyph.animation(forKey: Self.rotation) == nil { setTurn(target) }
+            if glyph.animation(forKey: Self.rotation) == nil, appliedTurnAngle != target { setTurn(target) }
             return
         }
         // Where the arrow shows now, read before the write below moves the model: the spring starts there.
@@ -87,7 +119,11 @@ final class DisclosureChevronView: NSView {
 
     /// Sets the glyph's model turn to `angle` about its center: the turn is the glyph's only transform, so this is
     /// the value `transform.rotation.z` animates, set as a typed transform rather than by key-value coding.
-    private func setTurn(_ angle: CGFloat) { glyph.transform = CATransform3DMakeRotation(angle, 0, 0, 1) }
+    private func setTurn(_ angle: CGFloat) {
+        glyph.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+        appliedTurnAngle = angle
+        onSetTurn?()
+    }
 
     /// The chevron image (a template glyph pointing right). The view always shows the one chevron glyph, so an image
     /// of the size it already shows, at the same window scale, is not drawn again.
@@ -112,16 +148,28 @@ final class DisclosureChevronView: NSView {
         let shown = image
         image = nil
         setImage(shown)
+        paint()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        paint()
     }
 
     override func layout() {
         super.layout()
+        let key = LayoutKey(bounds: bounds, glyphSide: glyphSide)
+        if appliedLayoutKey == key { return }
         Motion.sidebar.transaction(nil) {
             let side = min(glyphSide, bounds.width, bounds.height)
-            glyph.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            shape.frame = glyph.bounds
+            let glyphBounds = CGRect(x: 0, y: 0, width: side, height: side)
+            if glyph.bounds != glyphBounds { glyph.bounds = glyphBounds }
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            if glyph.position != center { glyph.position = center }
+            if shape.frame != glyphBounds { shape.frame = glyphBounds }
         }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -130,8 +178,15 @@ final class DisclosureChevronView: NSView {
     }
 
     private func paint() {
-        var color: CGColor?
-        effectiveAppearance.performAsCurrentDrawingAppearance { color = (contentTintColor ?? .secondaryLabelColor).cgColor }
-        Motion.sidebar.transaction(nil) { glyph.backgroundColor = color }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let resolved = contentTintColor ?? .secondaryLabelColor
+            let key = ColorKey(resolved).map { PaintKey(color: $0, scale: scale) }
+            if let key, appliedPaintKey == key { return }
+            let color = resolved.cgColor
+            Motion.sidebar.transaction(nil) { glyph.backgroundColor = color }
+            appliedPaintKey = key
+            onPaint?()
+        }
     }
 }

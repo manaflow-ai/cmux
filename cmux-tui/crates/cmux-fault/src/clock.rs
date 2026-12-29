@@ -53,12 +53,20 @@ impl WallClock {
     }
 
     pub fn jump_forward(&self, by: Duration) {
-        self.trace.note(format!("fault clock-jump +{} s", by.as_secs_f64()));
+        if by.subsec_nanos() == 0 && by.as_secs() < (1_u64 << 53) {
+            self.trace.note(format_args!("fault clock-jump +{} s", by.as_secs()));
+        } else {
+            self.trace.note(format_args!("fault clock-jump +{} s", by.as_secs_f64()));
+        }
         self.jumped_ms.fetch_add(by.as_millis() as i64, Ordering::SeqCst);
     }
 
     pub fn jump_back(&self, by: Duration) {
-        self.trace.note(format!("fault clock-jump -{} s", by.as_secs_f64()));
+        if by.subsec_nanos() == 0 && by.as_secs() < (1_u64 << 53) {
+            self.trace.note(format_args!("fault clock-jump -{} s", by.as_secs()));
+        } else {
+            self.trace.note(format_args!("fault clock-jump -{} s", by.as_secs_f64()));
+        }
         self.jumped_ms.fetch_sub(by.as_millis() as i64, Ordering::SeqCst);
     }
 }

@@ -2239,6 +2239,180 @@ class SeedSelectionTest(unittest.TestCase):
                                  "-p", MODULE.HACK, "--all-targets"]])
 
 
+
+class Part0FeatureUnificationTests(unittest.TestCase):
+    def test_part0_unifies_dev_dep_features_without_example_target_and_matches_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td).resolve()
+            tui_dir = repo / "cmux-tui" / "crates" / "tui"
+            core_dir = repo / "cmux-tui" / "crates" / "core"
+            egress_dir = repo / "cmux-tui" / "crates" / "egress"
+            mock_dir = repo / "cmux-tui" / "crates" / "mock"
+            hack_dir = repo / "cmux-tui" / "crates" / MODULE.HACK
+            for d in (tui_dir, core_dir, egress_dir, mock_dir, hack_dir):
+                d.mkdir(parents=True)
+            by_name = {
+                "tui": {
+                    "name": "tui",
+                    "targets": [{"kind": ["bin"]}],
+                    "features": {"default": ["egress"]},
+                    "dependencies": [
+                        {"name": "core", "path": str(core_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "core", "path": str(core_dir), "kind": "dev", "features": ["bundled-identify"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": "dev", "features": ["capture"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "mock", "path": str(mock_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                        {"name": "mock", "path": str(mock_dir), "kind": "dev", "features": ["mock-net"], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                    ],
+                },
+                "core": {"name": "core", "targets": [{"kind": ["lib"]}], "features": {"bundled-identify": []}, "dependencies": []},
+                "egress": {"name": "egress", "targets": [{"kind": ["lib"]}], "features": {"capture": []}, "dependencies": []},
+                "mock": {"name": "mock", "targets": [{"kind": ["lib"]}], "features": {"mock-net": []}, "dependencies": []},
+                MODULE.HACK: {"name": MODULE.HACK, "targets": [{"kind": ["lib"]}], "features": {}, "dependencies": []},
+            }
+            by_dir = {
+                tui_dir.resolve(): "tui",
+                core_dir.resolve(): "core",
+                egress_dir.resolve(): "egress",
+                mock_dir.resolve(): "mock",
+                hack_dir.resolve(): MODULE.HACK,
+            }
+            MODULE._WORKSPACE_FEATURE_META[repo] = (by_name, by_dir)
+            try:
+                cmd = [
+                    "cargo", "clippy", "--locked", "--keep-going",
+                    "-p", "tui", "-p", MODULE.HACK,
+                    "--all-targets", "--message-format=json", "--", "-W", "clippy::unwrap_used", *MODULE.CAP_LINTS,
+                ]
+                parts = MODULE.split_targets(cmd, {"tui"}, repo=repo, fuse_ratchet=True)
+                self.assertEqual(len(parts), 2)
+                prod, own_tests = parts
+                self.assertIn("--features", prod)
+                feats = prod[prod.index("--features") + 1].split(",")
+                self.assertIn("core/bundled-identify", feats)
+                # Duplicate normal+dev dep must not leak dev feature into Part 0 baseline
+                self.assertIn("egress/capture", feats)
+                if os.name == "posix":
+                    self.assertIn("mock/mock-net", feats)
+                # prod_handoff_spec strips --features so panic_ratchet handoff still matches -p packages
+                spec = MODULE.prod_handoff_spec(prod, ["-W", "clippy::unwrap_used"])
+                self.assertEqual(spec, (["-p", "tui", "-p", MODULE.HACK], ["--lib", "--bins", "--examples"]))
+                self.assertNotIn("--features", own_tests)
+            finally:
+                MODULE._WORKSPACE_FEATURE_META.pop(repo, None)
+
+    def test_target_matches_host(self) -> None:
+        self.assertTrue(MODULE._target_matches_host(None))
+        self.assertEqual(MODULE._target_matches_host("cfg(unix)"), os.name == "posix")
+        self.assertEqual(MODULE._target_matches_host("cfg(windows)"), os.name == "nt")
+        self.assertFalse(MODULE._target_matches_host("cfg(all(unix, target_arch = \"wasm32\"))"))
+class ChangedLinesVerdictReportTest(unittest.TestCase):
+    """--report-changed-lines-verdict / CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1 emits a single
+    machine-readable verdict line without altering clippy-changed exit status or annotations."""
+
+    def _run_report(self, lints: list[dict], *, touched: dict[str, set[int]], orphans: dict[str, set[str]] | None = None) -> str:
+        import contextlib, io
+        from unittest import mock
+
+        out = io.StringIO()
+        with mock.patch.object(MODULE, "changed_lines", return_value=touched), \
+                mock.patch.object(MODULE, "orphan_names", return_value=orphans or {}), \
+                contextlib.redirect_stdout(out):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "a" * 40, lints)
+        return out.getvalue()
+
+    def test_pass_when_all_lints_are_on_untouched_lines(self) -> None:
+        lints = [{"file": "crates/a/src/lib.rs", "line": 10, "column": 1, "code": "clippy::needless_return", "message": "unneeded return"}]
+        out = self._run_report(lints, touched={"crates/a/src/lib.rs": {20, 21}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), 1 elsewhere)")
+        self.assertNotIn("::error", out)
+
+    def test_fail_when_lint_is_on_added_line_without_error_annotations(self) -> None:
+        lints = [
+            {"file": "crates/a/src/lib.rs", "line": 20, "column": 1, "code": "clippy::needless_return", "message": "unneeded return"},
+            {"file": "crates/a/src/lib.rs", "line": 10, "column": 1, "code": "clippy::needless_return", "message": "other"},
+        ]
+        out = self._run_report(lints, touched={"crates/a/src/lib.rs": {20}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))")
+        self.assertNotIn("::error", out)
+
+    def test_fail_when_lint_is_orphaned_by_deleted_use(self) -> None:
+        lints = [{"file": "crates/a/src/lib.rs", "line": 3, "column": 1, "code": "dead_code", "message": "function `helper` is never used"}]
+        out = self._run_report(lints, touched={}, orphans={"crates/a": {"helper"}})
+        self.assertEqual(out.strip(), "cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))")
+
+    def test_main_emits_verdict_via_env_without_failing_clippy_changed(self) -> None:
+        import contextlib, io
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            lib = repo / "cmux-tui" / "crates" / "a" / "src" / "lib.rs"
+            lib.parent.mkdir(parents=True)
+            (repo / "cmux-tui" / "crates" / "a" / "Cargo.toml").write_text("[package]\nname = \"a\"\nversion = \"0.1.0\"\n")
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+            git("init", "-q")
+            lib.write_text("pub fn keep() {}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base_sha = git("rev-parse", "HEAD")
+            lib.write_text("pub fn keep() {}\nfn f() {}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "head")
+
+            lint = {"file": "crates/a/src/lib.rs", "line": 2, "column": 1, "code": "dead_code", "message": "function `f` is never used"}
+            fake_run = MODULE.ClippyRun(0, [], None, [lint], 0, 0)
+            out = io.StringIO()
+            with mock.patch.object(MODULE.fmt_changed, "packages", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "touched", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "changed", return_value=["crates/a/src/lib.rs"]), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=({"crates/a": "a"}, {"a": set()}, {}, {}, {}, {})), \
+                    mock.patch.object(MODULE, "run_split", return_value=fake_run), \
+                    mock.patch.dict(os.environ, {"CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT": "1"}), \
+                    contextlib.redirect_stdout(out):
+                rc = MODULE.main(["--repo", str(repo), "--base", base_sha])
+            # clippy-changed still passes (exit 0) and emits no ::error annotations,
+            # while reporting changed-lines-verdict: fail so fast-compile-rust sees the own lint.
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn("cmux-tui-clippy-changed: changed-lines-verdict: fail (1 own lint(s))", out.getvalue())
+            self.assertNotIn("::error", out.getvalue())
+
+            # Untouched line lint -> pass verdict
+            lint_old = {"file": "crates/a/src/lib.rs", "line": 1, "column": 1, "code": "dead_code", "message": "function `keep` is never used"}
+            fake_pass = MODULE.ClippyRun(0, [], None, [lint_old], 0, 0)
+            out2 = io.StringIO()
+            with mock.patch.object(MODULE.fmt_changed, "packages", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "touched", return_value={"crates/a"}), \
+                    mock.patch.object(MODULE.fmt_changed, "changed", return_value=["crates/a/src/lib.rs"]), \
+                    mock.patch.object(MODULE, "ratchet_flags", return_value=[]), \
+                    mock.patch.object(MODULE, "workspace_of", return_value=({"crates/a": "a"}, {"a": set()}, {}, {}, {}, {})), \
+                    mock.patch.object(MODULE, "run_split", return_value=fake_pass), \
+                    mock.patch.dict(os.environ, {"CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT": "1"}), \
+                    contextlib.redirect_stdout(out2):
+                rc2 = MODULE.main(["--repo", str(repo), "--base", base_sha])
+            self.assertEqual(rc2, 0, out2.getvalue())
+            self.assertIn("cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), 1 elsewhere)", out2.getvalue())
+
+    def test_silent_fail_closed_when_base_empty_or_diff_fails(self) -> None:
+        import contextlib, io
+        from unittest import mock
+
+        out1 = io.StringIO()
+        with contextlib.redirect_stdout(out1):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "", [])
+        self.assertEqual(out1.getvalue(), "")
+
+        out2 = io.StringIO()
+        with mock.patch.object(MODULE, "changed_lines", side_effect=subprocess.CalledProcessError(1, "git")), \
+                contextlib.redirect_stdout(out2):
+            MODULE.report_changed_lines_verdict(Path("/repo"), "a" * 40, [])
+        self.assertEqual(out2.getvalue(), "")
+
 _FORK_CLASSES.update({"ClippyChangedTests": ClippyChangedTests, "RatchetAgainstBaseTests": RatchetAgainstBaseTests})
 
 

@@ -29,6 +29,7 @@ import { popupAction } from "./popupDescriptors";
 import { markPopupWithin, popupOpener } from "./popupWithin";
 import { trackHeldMenuRelease } from "./pressRelease";
 import { usePopupSettle } from "./popupSettle";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { useExperimentArm } from "../experiments/useExperimentArm";
 import { menuStyleV2 } from "./menuStyleV2.experiment";
 import { menuRowStates } from "./menuRowStates.experiment";
@@ -164,6 +165,7 @@ export function ContextMenu(props: ContextMenuProps) {
   const hostKeyDown = (event: KeyboardEvent<Element>) =>
     engine.current ? engine.current.keyDown(event) : relayMenuKey(event, items, null);
   const hostContextMenu = (event: ReactMouseEvent<Element>) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     if (engine.current) return engine.current.contextMenu(event);
     if (!opensOn(props, event)) return;
     event.preventDefault();
@@ -248,7 +250,7 @@ function relayMenuKey(event: KeyboardEvent<Element>, items: readonly ContextMenu
   if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
   const target = event.target instanceof Element ? event.target : null;
   // A key in the open menu (a portal, so React passes it up here) is the menu's own.
-  if (!target || open?.contains(target)) return;
+  if (!target || open?.contains(target) || isPageHidden(target.ownerDocument)) return;
   event.preventDefault();
   // The same path as a right-click at the control's bottom start corner: a host that learns
   // the menu's subject from its own contextmenu capture handler sees this open too, and the
@@ -352,7 +354,7 @@ function ContextMenuEngine({
     shell: "self",
   });
   useLayoutEffect(() => {
-    if (placed) menu.current?.focus();
+    if (placed && menu.current && !isPageHidden(menu.current.ownerDocument)) menu.current.focus();
   }, [placed, point]);
   // The experiments' arms (a Settings flip redraws live); they shape only the page-drawn menu.
   const look = useExperimentArm(menuStyleV2);
@@ -367,13 +369,32 @@ function ContextMenuEngine({
           iconSlot: Boolean(item.icon),
         }))
       : arrangeMenuRows(items);
-  const enabled = rows.map((row) => row.item).filter((item) => !item.disabled);
+  const enabled: ContextMenuItem[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const item = rows[i]!.item;
+    if (!item.disabled) enabled.push(item);
+  }
   // The open submenu's row, and whether the keys move in it.
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [inSub, setInSub] = useState(false);
   const [subActive, setSubActive] = useState(0);
-  const subItem = openSub ? enabled.find((item) => item.id === openSub && item.submenu) : undefined;
-  const subEnabled = subItem?.submenu?.filter((item) => !item.disabled) ?? [];
+  let subItem: ContextMenuItem | undefined;
+  if (openSub) {
+    for (let i = 0; i < enabled.length; i += 1) {
+      const item = enabled[i]!;
+      if (item.id === openSub && item.submenu) {
+        subItem = item;
+        break;
+      }
+    }
+  }
+  const subEnabled: ContextMenuItem[] = [];
+  if (subItem?.submenu) {
+    for (let i = 0; i < subItem.submenu.length; i += 1) {
+      const item = subItem.submenu[i]!;
+      if (!item.disabled) subEnabled.push(item);
+    }
+  }
   // The async row whose work runs (menu-row-states): the menu waits, the row spins.
   const [pending, setPending] = useState<string | null>(null);
   const pendingRun = useRef(0);
@@ -384,6 +405,8 @@ function ContextMenuEngine({
     setSubActive(0);
   };
   const close = (restoreFocus = false) => {
+    heldPress.current?.();
+    heldPress.current = null;
     rejectedActivation.current = null;
     nativeRequest.current += 1;
     pendingRun.current += 1;
@@ -513,6 +536,7 @@ function ContextMenuEngine({
   };
   const hostKeyDown = (event: KeyboardEvent<Element>) => relayMenuKey(event, items, menu.current);
   const hostContextMenu = (event: MenuOpening) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     if (event.approved ? items.length === 0 : !opensOn({ items, targets, selection, ignore }, event)) return;
     const target = event.target instanceof Element ? event.target : null;
     // Find the invoking HTML surface even when the pointer is over a nested SVG. The
@@ -608,6 +632,13 @@ function ContextMenuEngine({
   // The open menu's mark where this menu sits (the hidden span below), for its row.
   const menuOpen = point !== null || nativeOpen;
   useLayoutEffect(() => (menuOpen ? markPopupWithin(openMark.current) : undefined), [menuOpen]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const doc = openMark.current?.ownerDocument ?? document;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) latestLegacy.current.close(false);
+    }, doc);
+  }, [menuOpen]);
   const reasonId = useId();
   // The arms on the menu's root (and a submenu's): popupSurface.css styles each. Off draws none.
   const menuArms = {

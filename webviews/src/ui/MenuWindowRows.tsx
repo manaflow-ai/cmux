@@ -44,23 +44,46 @@ export function MenuWindowRows({
   // drawn, so focus is never on a removed element.
   const rangeExtractor = useCallback(
     (range: Range) => {
-      let indexes = defaultRangeExtractor(range);
+      const raw = defaultRangeExtractor(range);
+      const focused = menu.focused - start;
+      const keepFocused = focused >= 0 && focused < count;
       const virtualizer = self.current;
       const height = virtualizer?.scrollRect?.height ?? 0;
       if (virtualizer && height > 0) {
         const offset = virtualizer.scrollOffset ?? 0;
+        const minEnd = offset - height;
+        const maxStart = offset + 2 * height;
         const measurements = virtualizer.measurementsCache;
-        indexes = indexes.filter((index) => {
+        const out: number[] = [];
+        let focusedAdded = !keepFocused;
+        for (let i = 0; i < raw.length; i += 1) {
+          const index = raw[i]!;
           const item = measurements[index];
-          return item !== undefined && item.end > offset - height && item.start < offset + 2 * height;
-        });
+          if (item === undefined || item.end <= minEnd || item.start >= maxStart) continue;
+          if (!focusedAdded && focused <= index) {
+            if (focused < index) out.push(focused);
+            focusedAdded = true;
+          }
+          out.push(index);
+        }
+        if (!focusedAdded) out.push(focused);
+        return out;
       }
-      const focused = menu.focused - start;
-      if (focused >= 0 && focused < count && !indexes.includes(focused)) {
-        indexes.push(focused);
-        indexes.sort((a, b) => a - b);
+      if (keepFocused) {
+        const len = raw.length;
+        if (len === 0 || focused > raw[len - 1]!) raw.push(focused);
+        else if (focused < raw[0]!) raw.unshift(focused);
+        else if (raw[len - 1]! - raw[0]! + 1 !== len) {
+          for (let i = 0; i < len; i += 1) {
+            if (raw[i] === focused) break;
+            if (raw[i]! > focused) {
+              raw.splice(i, 0, focused);
+              break;
+            }
+          }
+        }
       }
-      return indexes;
+      return raw;
     },
     [menu, start, count, self],
   );

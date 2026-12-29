@@ -6,6 +6,7 @@
 // Updated card also reads the notes of every build the update spans (`cmux.changelog.list` and
 // `get`, the page's own ChangelogStore), so it sums up skipped nightlies too.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
@@ -215,8 +216,18 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   // it opens on a hover with the host's items, and its list grows under the cap when the span's
   // notes come (they load as the update stages, before any hover).
   const settled = () => kind === "ready" || spans === null || spans.settled;
+  const doc = root.ownerDocument;
   let reported = "";
-  const report = () => {
+  let reportedPositive = false;
+  let pendingReport = false;
+  const prepareReport = (): (() => void) | undefined => {
+    // Keep allowing hidden reports until populated content reports a positive height (an empty
+    // height=0 report before SurfaceOps.get resolves must not block presentation), then defer
+    // subsequent hidden-tab measurements until visibility returns.
+    if (reportedPositive && isPageHidden(doc)) {
+      pendingReport = true;
+      return;
+    }
     if (kind === "updated") {
       // Nothing to show yet: the host keeps the card undrawn, not drawn and then emptied.
       if (latest === null && reported === "") return;
@@ -235,9 +246,12 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
       const final = spans === null || spans.done;
       const key = `${height}x0x${overlay}x${glass}x${title}x${final}`;
       if (key === reported) return;
-      reported = key;
-      call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
-      return;
+      return () => {
+        if (key === reported) return;
+        reported = key;
+        reportedPositive = latest !== null && height > 0;
+        call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
+      };
     }
     if (!settled()) return;
     const scroller = root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);
@@ -249,11 +263,25 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     const cap = style ? Number.parseFloat(style.getPropertyValue("--wn-pop-max")) : Number.NaN;
     const height = Math.ceil(Number.isFinite(cap) ? Math.min(whole, cap) : whole);
     const width = pop?.classList.contains("wn-pop-brief") ? Math.ceil(pop.getBoundingClientRect().width) : 0;
+    // Ignore hidden 0-height collapse while content is still rendered; allow height 0 when latest === null.
+    if (height <= 0 && latest !== null && reported !== "" && !reported.startsWith("0x")) return;
     const key = `${height}x${width}`;
     if (key === reported) return;
-    reported = key;
-    call(SurfaceOps.size, { height, width });
+    return () => {
+      if (key === reported) return;
+      reported = key;
+      reportedPositive = latest !== null && height > 0;
+      call(SurfaceOps.size, { height, width });
+    };
   };
+  const report = () => {
+    prepareReport()?.();
+  };
+  onPageVisibilityChange((hidden) => {
+    if (hidden || !pendingReport) return;
+    pendingReport = false;
+    report();
+  }, doc);
   root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
     const next = createStrings(table);
     if (next.language === strings.language) return;
@@ -262,7 +290,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   });
   const observed = new Map<Element, () => void>();
   const observeEl = (el: Element) => {
-    if (!observed.has(el)) observed.set(el, observeElementResize(el, report));
+    if (!observed.has(el)) observed.set(el, observeElementResize(el, prepareReport));
   };
   observeEl(root);
   const observeCard = () => {

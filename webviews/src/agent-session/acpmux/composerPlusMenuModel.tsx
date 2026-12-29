@@ -33,10 +33,15 @@ export type ComposerPlusCommandsArm = keyof typeof composerPlusCommands.arms;
 
 /** The commands group as the arm draws it: recents then the row (shipped), the row first, or the row alone. */
 function arrangeCommands(rows: ComposerPlusEntry[], arm: ComposerPlusCommandsArm): ComposerPlusEntry[] {
-  const recents = rows.filter((entry) => entry.id !== "add.commands");
-  const row = rows.filter((entry) => entry.id === "add.commands");
+  const recents: ComposerPlusEntry[] = [];
+  const row: ComposerPlusEntry[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const entry = rows[i]!;
+    if (entry.id === "add.commands") row.push(entry);
+    else recents.push(entry);
+  }
   if (arm === "row-only") return row.length ? row : recents;
-  return arm === "row-then-recents" ? [...row, ...recents] : [...recents, ...row];
+  return arm === "row-then-recents" ? row.concat(recents) : recents.concat(row);
 }
 
 /** The groups the menu draws, in COMPOSER_PLUS_SECTIONS order, empty ones left out. */
@@ -47,28 +52,27 @@ export function composerPlusMenuSections(
   /// Toggle Plan Mode's keycaps, shown on the Plan/Build row (unset: no key bound).
   planShortcut?: string,
 ): { section: ComposerPlusSection; entries: ComposerPlusEntry[]; choices: Choice[] }[] {
-  return [...composerPlusSections(entries)].flatMap(([section, all]) => {
+  const out: { section: ComposerPlusSection; entries: ComposerPlusEntry[]; choices: Choice[] }[] = [];
+  for (const [section, all] of composerPlusSections(entries)) {
     const rows = section === "commands" ? arrangeCommands(all, arm) : all;
-    return rows.length
-      ? [
-          {
-            section,
-            entries: rows,
-            choices: rows.map((entry): Choice => ({
-              id: entry.id,
-              name: entry.name,
-              // A description that only repeats the title (Goal) is left out.
-              description:
-                entry.description.trim() && entry.description.trim() !== entry.name.trim()
-                  ? entry.description
-                  : undefined,
-              icon: composerActionIcon(entry, planning),
-              ...(entry.id === "add.mention" ? { hint: "@" } : {}),
-              ...(entry.id === "add.commands" ? { hint: "/" } : {}),
-              ...(planShortcut && entry.id.startsWith("add.mode.") ? { hint: planShortcut } : {}),
-            })),
-          },
-        ]
-      : [];
-  });
+    if (rows.length === 0) continue;
+    const choices: Choice[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const entry = rows[i]!;
+      const desc = entry.description.trim();
+      const choice: Choice = {
+        id: entry.id,
+        name: entry.name,
+        // A description that only repeats the title (Goal) is left out.
+        description: desc && desc !== entry.name.trim() ? entry.description : undefined,
+        icon: composerActionIcon(entry, planning),
+      };
+      if (entry.id === "add.mention") choice.hint = "@";
+      else if (entry.id === "add.commands") choice.hint = "/";
+      else if (planShortcut && entry.id.startsWith("add.mode.")) choice.hint = planShortcut;
+      choices.push(choice);
+    }
+    out.push({ section, entries: rows, choices });
+  }
+  return out;
 }

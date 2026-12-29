@@ -10,6 +10,33 @@ import CmuxNextDesign
 /// It draws a ``PendingPermissionRequest`` value and reports presses
 /// through closures; it holds no reference to the request store.
 public final class PermissionRequestCardView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct RenderKey: Equatable {
+        let request: PendingPermissionRequest?
+        let waiting: Int
+        let granted: PendingPermissionRequest?
+        let primary: ColorKey
+        let secondary: ColorKey
+        let tertiary: ColorKey
+        let scale: CGFloat
+        let userScale: CGFloat
+        let dragURL: URL?
+    }
+
     /// The card's width (points).
     public static let width: CGFloat = 420
     /// Points from the card's edge to its content and buttons, the same on every side.
@@ -37,6 +64,9 @@ public final class PermissionRequestCardView: NSView {
     private let stack = NSStackView()
     /// The card shows the guide (Esc closes it, Return does nothing).
     private var isGuiding = false
+    private var lastInputs: (request: PendingPermissionRequest?, waiting: Int, granted: PendingPermissionRequest?)?
+    private var appliedRenderKey: RenderKey?
+    var onRenderRebuild: (@MainActor () -> Void)?
 
     /// - Parameters:
     ///   - actions: what the buttons do.
@@ -70,56 +100,113 @@ public final class PermissionRequestCardView: NSView {
     ///   - waiting: how many more requests wait behind it.
     ///   - granted: the request that just ended granted, drawn when `request` is nil.
     public func render(_ request: PendingPermissionRequest?, waiting: Int, granted: PendingPermissionRequest? = nil) {
-        for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
-        isGuiding = request?.phase == .guiding
-        guard let request else {
-            if let granted {
-                add(label(strings.title(granted.request.kind), size: TypeScale.title, weight: TypeScale.emphasis))
-                add(label("✓ " + strings.granted, size: TypeScale.body, color: Palette.textSecondary))
+        lastInputs = (request, waiting, granted)
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
+            let key: RenderKey?
+            if let primaryKey = ColorKey(primary),
+               let secondaryKey = ColorKey(secondary),
+               let tertiaryKey = ColorKey(tertiary) {
+                let dragURL: URL?
+                if let request, request.phase == .guiding {
+                    let grant = request.guidingGrant ?? request.request.kind.grants[0]
+                    dragURL = grant.usesDragHelper ? appURL(grant) : nil
+                } else {
+                    dragURL = nil
+                }
+                key = RenderKey(
+                    request: request,
+                    waiting: waiting,
+                    granted: granted,
+                    primary: primaryKey,
+                    secondary: secondaryKey,
+                    tertiary: tertiaryKey,
+                    scale: scale,
+                    userScale: Typography.userScale,
+                    dragURL: dragURL
+                )
+            } else {
+                key = nil
             }
-            return
-        }
-        let requester = request.request.requester
-        var who = strings.agentLine(requester)
-        if requester.isClaimed { who += " · " + strings.claimed }
-        add(label(who, size: TypeScale.caption, weight: TypeScale.emphasis, color: Palette.textSecondary))
-        add(label(strings.title(request.request.kind), size: TypeScale.title, weight: TypeScale.emphasis))
-        add(label(strings.summary(request.request.kind), size: TypeScale.detail, color: Palette.textSecondary))
-        switch request.phase {
-        case .asking: renderAsking(request, waiting: waiting)
-        case .guiding: renderGuiding(request)
+            if let key, appliedRenderKey == key { return }
+            for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
+            isGuiding = request?.phase == .guiding
+            guard let request else {
+                if let granted {
+                    add(label(strings.title(granted.request.kind), size: TypeScale.title, weight: TypeScale.emphasis, color: primary))
+                    add(label("✓ " + strings.granted, size: TypeScale.body, color: secondary))
+                }
+                appliedRenderKey = key
+                onRenderRebuild?()
+                return
+            }
+            let requester = request.request.requester
+            var who = strings.agentLine(requester)
+            if requester.isClaimed { who += " · " + strings.claimed }
+            add(label(who, size: TypeScale.caption, weight: TypeScale.emphasis, color: secondary))
+            add(label(strings.title(request.request.kind), size: TypeScale.title, weight: TypeScale.emphasis, color: primary))
+            add(label(strings.summary(request.request.kind), size: TypeScale.detail, color: secondary))
+            switch request.phase {
+            case .asking: renderAsking(request, waiting: waiting, primary: primary, tertiary: tertiary)
+            case .guiding: renderGuiding(request, primary: primary)
+            }
+            appliedRenderKey = key
+            onRenderRebuild?()
         }
     }
 
-    private func renderAsking(_ request: PendingPermissionRequest, waiting: Int) {
-        add(section(strings.why, "“" + request.request.reason + "”"))
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        rerenderIfNeeded()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        rerenderIfNeeded()
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        rerenderIfNeeded()
+    }
+
+    private func rerenderIfNeeded() {
+        guard let lastInputs else { return }
+        render(lastInputs.request, waiting: lastInputs.waiting, granted: lastInputs.granted)
+    }
+
+    private func renderAsking(_ request: PendingPermissionRequest, waiting: Int, primary: NSColor, tertiary: NSColor) {
+        add(section(strings.why, "“" + request.request.reason + "”", titleColor: tertiary, bodyColor: primary))
         if let prompt = request.request.prompt, !prompt.isEmpty {
-            add(section(strings.youAsked, prompt))
+            add(section(strings.youAsked, prompt, titleColor: tertiary, bodyColor: primary))
         } else {
-            add(label(strings.noPrompt, size: TypeScale.detail, color: Palette.textTertiary))
+            add(label(strings.noPrompt, size: TypeScale.detail, color: tertiary))
         }
         if request.reasonCheck == .unclear {
-            add(label("⚠︎ " + strings.unclear, size: TypeScale.detail, weight: TypeScale.emphasis, color: Palette.textPrimary, lines: 3))
+            add(label("⚠︎ " + strings.unclear, size: TypeScale.detail, weight: TypeScale.emphasis, color: primary, lines: 3))
         }
         let deny = CmuxDialogButtonView(CmuxDialogButton(id: "deny", title: strings.deny, role: .cancel), hint: .escape, keycap: true,
                                         target: self, action: #selector(denyPressed))
         let proceed = CmuxDialogButtonView(CmuxDialogButton(id: "continue", title: strings.proceed, role: .default), hint: .return, keycap: true,
                                            target: self, action: #selector(continuePressed))
         var row: [NSView] = []
-        if waiting > 0 { row.append(label(strings.more(waiting), size: TypeScale.caption, color: Palette.textTertiary)) }
+        if waiting > 0 { row.append(label(strings.more(waiting), size: TypeScale.caption, color: tertiary)) }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         row += [spacer, deny, proceed]
         add(buttonRow(row))
     }
 
-    private func renderGuiding(_ request: PendingPermissionRequest) {
+    private func renderGuiding(_ request: PendingPermissionRequest, primary: NSColor) {
         let grant = request.guidingGrant ?? request.request.kind.grants[0]
         if grant.usesDragHelper, let url = appURL(grant) {
-            add(label(strings.dragGuide(PermissionAppTile.displayName(url)), size: TypeScale.detail, color: Palette.textPrimary, lines: 2))
+            add(label(strings.dragGuide(PermissionAppTile.displayName(url)), size: TypeScale.detail, color: primary, lines: 2))
             add(PermissionAppTile(appURL: url, computerUseHelper: grant.heldByComputerUseHelper))
         } else {
-            add(label(strings.promptGuide, size: TypeScale.detail, color: Palette.textPrimary, lines: 2))
+            add(label(strings.promptGuide, size: TypeScale.detail, color: primary, lines: 2))
         }
         let close = CmuxDialogButtonView(CmuxDialogButton(id: "close", title: strings.close, role: .cancel), hint: .escape, keycap: true,
                                          target: self, action: #selector(closePressed))
@@ -135,7 +222,7 @@ public final class PermissionRequestCardView: NSView {
         if view is NSStackView { view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true }
     }
 
-    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = TypeScale.regular, color: NSColor = Palette.textPrimary,
+    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = TypeScale.regular, color: NSColor,
                        lines: Int = 4) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
         field.font = .systemFont(ofSize: size, weight: weight)
@@ -146,9 +233,9 @@ public final class PermissionRequestCardView: NSView {
         return field
     }
 
-    private func section(_ title: String, _ body: String) -> NSStackView {
-        let column = NSStackView(views: [label(title, size: TypeScale.caption, weight: TypeScale.emphasis, color: Palette.textTertiary),
-                                         label(body, size: TypeScale.body, lines: 3)])
+    private func section(_ title: String, _ body: String, titleColor: NSColor, bodyColor: NSColor) -> NSStackView {
+        let column = NSStackView(views: [label(title, size: TypeScale.caption, weight: TypeScale.emphasis, color: titleColor),
+                                         label(body, size: TypeScale.body, color: bodyColor, lines: 3)])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 2

@@ -468,3 +468,32 @@ fn a_spill_file_read_back_counts_once() {
     let c = d.turn_ended();
     assert_eq!((c.spills, c.spill_read_backs), (1, 1), "{c:?}");
 }
+
+#[test]
+fn push_stamp_from_meta_matches_stamp_and_handles_missing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "hello").unwrap();
+    let meta = std::fs::metadata(&file).unwrap();
+    let mut from_meta = String::new();
+    dedupe_shell::push_stamp_from_meta(&mut from_meta, &file, &meta);
+    assert_eq!(from_meta, dedupe_shell::stamp(&file));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let expected = format!(
+            "{}:{}:{}:{}:{}.{}:{}.{}",
+            file.display(),
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        );
+        assert_eq!(from_meta, expected);
+    }
+    let missing = dir.path().join("nope.txt");
+    assert_eq!(dedupe_shell::stamp(&missing), format!("{}:-", missing.display()));
+}

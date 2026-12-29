@@ -107,6 +107,7 @@ enum Phase {
 pub(super) struct Subscriber {
     conn: u64,
     sid: String,
+    encoded_sid: Box<[u8]>,
     sink: Arc<dyn OfferSink>,
     person: PersonId,
     edition: u32,
@@ -183,9 +184,12 @@ impl Subscribers {
 
 pub(super) fn subscribe(state: &mut ActorState, sub: ChatSub, ticket: Ticket) {
     let Some(sink) = ticket.take() else { return };
+    let mut encoded_sid = Vec::with_capacity(sub.sid.len().saturating_add(2));
+    let _ = crate::encode::push_json_str(&mut encoded_sid, &sub.sid);
     let subscriber = Subscriber {
         conn: sub.conn,
         sid: sub.sid.clone(),
+        encoded_sid: encoded_sid.into_boxed_slice(),
         sink,
         person: sub.person,
         edition: state.edition,
@@ -194,7 +198,7 @@ pub(super) fn subscribe(state: &mut ActorState, sub: ChatSub, ticket: Ticket) {
     };
     state.subs.list.retain(|old| !(old.conn == subscriber.conn && old.sid == subscriber.sid));
     state.subs.list.push(subscriber);
-    let at = state.subs.list.len() - 1;
+    let at = state.subs.list.len().saturating_sub(1);
     if state.ready {
         start(state, at);
     } else {
@@ -238,7 +242,7 @@ pub(super) fn ready(state: &mut ActorState) {
             start(state, at);
         }
         if state.subs.list.len() == before {
-            at += 1;
+            at = at.saturating_add(1);
         }
     }
 }
@@ -303,13 +307,18 @@ pub(super) fn step(state: &mut ActorState) -> Result<(), ChatError> {
     let mut at = 0;
     while at < state.subs.list.len() {
         let before = state.subs.list.len();
-        match state.subs.list.get(at).map(|sub| sub.phase.clone()) {
-            Some(Phase::Fresh) => send_window(state, at, log::Anchor::End, MAX_ROWS),
-            Some(Phase::Resuming { cursor, checked }) => resume_step(state, at, cursor, checked)?,
-            _ => {}
+        let action = match state.subs.list.get(at).map(|sub| &sub.phase) {
+            Some(Phase::Fresh) => Some(None),
+            Some(Phase::Resuming { cursor, checked }) => Some(Some((*cursor, *checked))),
+            _ => None,
+        };
+        match action {
+            Some(None) => send_window(state, at, log::Anchor::End, MAX_ROWS),
+            Some(Some((cursor, checked))) => resume_step(state, at, cursor, checked)?,
+            None => {}
         }
         if state.subs.list.len() == before {
-            at += 1;
+            at = at.saturating_add(1);
         }
     }
     // A record a window, a resume or a page refused, or a header a resume's measure could not
@@ -458,15 +467,17 @@ fn open_row(
     };
     let len = state.bodies.get(&id).map_or(2, |body| body.len());
     let mut encoded = Vec::new();
-    if len <= *left as u64 {
-        let mut body = Vec::with_capacity(len as usize);
+    if let Ok(len_usize) = usize::try_from(len)
+        && len_usize <= *left
+    {
+        let mut body = Vec::with_capacity(len_usize);
         match state.bodies.get(&id) {
             Some(stored) => state.blobs.write_body(stored, &mut body)?,
             None => body.extend_from_slice(b"{}"),
         }
         let text = std::str::from_utf8(&body).map_err(|_| ChatError::Response)?;
         if row.as_row(text).encode(None, &mut encoded).is_ok() {
-            *left -= len as usize;
+            *left = left.saturating_sub(len_usize);
             return Ok(Some((encoded, None)));
         }
         encoded.clear();
@@ -583,7 +594,7 @@ fn resume_step(
     }
     if !ops.is_empty() {
         let Some(sub) = state.subs.list.get_mut(at) else { return Ok(()) };
-        let frame = delta(&sub.sid, Some("replay"), &ops)?;
+        let frame = delta(&sub.encoded_sid, Some("replay"), &ops)?;
         if !offer(sub, frame, last) {
             state.subs.list.remove(at);
             return Ok(());
@@ -617,7 +628,7 @@ fn resume_step(
     op_queue(&mut ops, seq, None, None, head.count, Some(&head))?;
     let edition = state.edition;
     let Some(sub) = state.subs.list.get_mut(at) else { return Ok(()) };
-    let frame = delta(&sub.sid, Some("end"), &ops)?;
+    let frame = delta(&sub.encoded_sid, Some("end"), &ops)?;
     sub.phase = Phase::Live;
     sub.edition = edition;
     if !offer(sub, frame, seq) {
@@ -667,7 +678,10 @@ pub(super) fn text(state: &mut ActorState, row_id: u64, value: &str) {
     }
     let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
     state.subs.text.entry(row_id).or_default().extend_from_slice(inner.as_bytes());
-    state.subs.flush_at.get_or_insert_with(|| Instant::now() + COALESCE);
+    state
+        .subs
+        .flush_at
+        .get_or_insert_with(|| Instant::now().checked_add(COALESCE).unwrap_or_else(Instant::now));
 }
 
 /// Holds the latest complete presence set until the chat stream's 16 ms coalescing boundary.
@@ -677,7 +691,10 @@ pub(super) fn presence(state: &mut ActorState, participants: Vec<PresencePerson>
         return;
     }
     state.subs.presence = Some((participants, trimmed));
-    state.subs.flush_at.get_or_insert_with(|| Instant::now() + COALESCE);
+    state
+        .subs
+        .flush_at
+        .get_or_insert_with(|| Instant::now().checked_add(COALESCE).unwrap_or_else(Instant::now));
 }
 
 /// The queue changed: its head goes out once, after the batch of lines that changed it, so a
@@ -703,40 +720,45 @@ pub(super) fn publish(state: &mut ActorState) {
     if state.subs.ops.is_empty() {
         return;
     }
-    let ops = std::mem::take(&mut state.subs.ops);
+    let mut ops = std::mem::take(&mut state.subs.ops);
     let seq = state.log.last_seq();
     offer_live(state, &ops, seq);
+    ops.clear();
+    if ops.capacity() <= 64 * 1024 && state.subs.ops.is_empty() {
+        state.subs.ops = ops;
+    }
 }
 
 /// Offers the held text, of one row or of all, to every live subscriber.
 pub(super) fn flush_text(state: &mut ActorState, row: Option<u64>) {
-    let pieces: Vec<(u64, Vec<u8>)> = match row {
-        Some(row) => state.subs.text.remove(&row).map(|text| (row, text)).into_iter().collect(),
-        None => std::mem::take(&mut state.subs.text).into_iter().collect(),
-    };
+    let single = row.and_then(|r| state.subs.text.remove(&r).map(|text| (r, text)));
+    let all = if row.is_none() { Some(std::mem::take(&mut state.subs.text)) } else { None };
     if state.subs.text.is_empty() && state.subs.presence.is_none() {
         state.subs.flush_at = None;
     }
-    if pieces.is_empty() {
-        return;
-    }
-    // Frames of at most 256 KB: a row's text past that goes out in pieces, in order, each cut
-    // where it decodes on its own.
     let seq = state.log.last_seq();
     let mut ops = Vec::new();
-    for (row, text) in pieces {
+    for (row, text) in single.into_iter().chain(all.into_iter().flatten()) {
         let mut rest = text.as_slice();
         while !rest.is_empty() {
             let (piece, after) = rest.split_at(text_cut(rest, TEXT_PIECE));
-            if !ops.is_empty() && ops.len() + piece.len() + TEXT_OP_OVERHEAD > TEXT_PIECE {
+            if !ops.is_empty()
+                && ops.len().saturating_add(piece.len()).saturating_add(TEXT_OP_OVERHEAD)
+                    > TEXT_PIECE
+            {
                 offer_live(state, &ops, seq);
                 ops.clear();
+            }
+            if ops.is_empty() {
+                ops.reserve(piece.len().saturating_add(TEXT_OP_OVERHEAD));
             }
             op_text(&mut ops, seq, row, piece);
             rest = after;
         }
     }
-    offer_live(state, &ops, seq);
+    if !ops.is_empty() {
+        offer_live(state, &ops, seq);
+    }
 }
 
 fn flush_presence(state: &mut ActorState) {
@@ -774,16 +796,16 @@ const TEXT_OP_OVERHEAD: usize = 96;
 /// inside an escape, between a surrogate pair's halves or inside a character, so each piece
 /// decodes on its own. At least one whole unit, so a cut always moves on.
 fn text_cut(escaped: &[u8], max: usize) -> usize {
-    let mut at = 0;
+    if escaped.len() <= max {
+        return escaped.len();
+    }
+    let mut at = 0usize;
     while let Some(&byte) = escaped.get(at) {
         let step = match byte {
-            b'\\' if escaped.get(at + 1) == Some(&b'u') => {
-                let high = escaped
-                    .get(at + 2..at + 6)
-                    .and_then(|hex| std::str::from_utf8(hex).ok())
-                    .and_then(|hex| u16::from_str_radix(hex, 16).ok());
-                let paired = high.is_some_and(|high| (0xD800..0xDC00).contains(&high))
-                    && escaped.get(at + 6..at + 8) == Some(b"\\u");
+            b'\\' if escaped.get(at.saturating_add(1)) == Some(&b'u') => {
+                let high = crate::encode::hex4(escaped, at.saturating_add(2));
+                let paired = high.is_some_and(|h| (0xD800..0xDC00).contains(&h))
+                    && escaped.get(at.saturating_add(6)..at.saturating_add(8)) == Some(b"\\u");
                 if paired { 12 } else { 6 }
             }
             b'\\' => 2,
@@ -792,31 +814,31 @@ fn text_cut(escaped: &[u8], max: usize) -> usize {
             0xe0..=0xef => 3,
             _ => 4,
         };
-        if at + step > max {
+        if at.saturating_add(step) > max {
             return if at == 0 { step.min(escaped.len()) } else { at };
         }
-        at += step;
+        at = at.saturating_add(step);
     }
     escaped.len()
 }
 
 fn offer_live(state: &mut ActorState, ops: &[u8], seq: u64) {
     let edition = state.edition;
-    let mut at = 0;
+    let mut at = 0usize;
     while at < state.subs.list.len() {
         let Some(sub) = state.subs.list.get_mut(at) else { break };
         if !matches!(sub.phase, Phase::Live) {
-            at += 1;
+            at = at.saturating_add(1);
             continue;
         }
         if sub.edition != edition {
             sub.phase = Phase::Fresh;
-            at += 1;
+            at = at.saturating_add(1);
             continue;
         }
         // A frame that cannot be built is this subscriber's drop: it resumes from its cursor,
         // never goes on with ops missing.
-        let keep = match delta(&sub.sid, None, ops) {
+        let keep = match delta(&sub.encoded_sid, None, ops) {
             Ok(frame) => offer(sub, frame, seq),
             Err(_) => {
                 sub.sink.dropped(&sub.sid);
@@ -824,7 +846,7 @@ fn offer_live(state: &mut ActorState, ops: &[u8], seq: u64) {
             }
         };
         if keep {
-            at += 1;
+            at = at.saturating_add(1);
         } else {
             state.subs.list.remove(at);
         }
@@ -930,7 +952,7 @@ fn row_blob(state: &mut ActorState, blob: &Blob, row: u64) -> BlobAnswer {
             total,
             next: None,
             open: true,
-            generation: Some(format!("{:016x}", state.generation(row))),
+            generation: Some(crate::encode::hex_u64(state.generation(row))),
             fixed: Some(fixed),
         }
     } else {
@@ -1031,32 +1053,7 @@ fn prompt_blob(state: &mut ActorState, blob: &Blob, prompt: &str) -> BlobAnswer 
 
 // ---- encoding ----
 
-fn comma(ops: &mut Vec<u8>) {
-    if !ops.is_empty() {
-        ops.push(b',');
-    }
-}
-
-fn op_row(ops: &mut Vec<u8>, kind: &str, seq: u64, row: &[u8], body_len: Option<u64>) {
-    comma(ops);
-    ops.extend_from_slice(b"{\"op\":\"");
-    ops.extend_from_slice(kind.as_bytes());
-    ops.extend_from_slice(format!("\",\"seq\":{seq},\"row\":").as_bytes());
-    ops.extend_from_slice(row);
-    if let Some(len) = body_len {
-        ops.extend_from_slice(format!(",\"bodyLen\":{len}").as_bytes());
-    }
-    ops.push(b'}');
-}
-
-fn op_text(ops: &mut Vec<u8>, seq: u64, row: u64, escaped: &[u8]) {
-    comma(ops);
-    ops.extend_from_slice(
-        format!("{{\"op\":\"text\",\"seq\":{seq},\"rowId\":{row},\"text\":\"").as_bytes(),
-    );
-    ops.extend_from_slice(escaped);
-    ops.extend_from_slice(b"\"}");
-}
+use crate::encode::{push_comma as comma, push_op_row as op_row, push_op_text as op_text};
 
 fn op_queue(
     ops: &mut Vec<u8>,
@@ -1083,20 +1080,8 @@ fn op_queue(
         .map_err(|_| ChatError::Response)
 }
 
-/// `{sid, replay?, ops}` around ops encoded once.
-fn delta(sid: &str, replay: Option<&str>, ops: &[u8]) -> Result<Frame, ChatError> {
-    let mut payload = Vec::with_capacity(ops.len() + sid.len() + 48);
-    payload.extend_from_slice(b"{\"sid\":");
-    serde_json::to_writer(&mut payload, sid).map_err(|_| ChatError::Response)?;
-    if let Some(replay) = replay {
-        payload.extend_from_slice(b",\"replay\":\"");
-        payload.extend_from_slice(replay.as_bytes());
-        payload.push(b'"');
-    }
-    payload.extend_from_slice(b",\"ops\":[");
-    payload.extend_from_slice(ops);
-    payload.extend_from_slice(b"]}");
-    Frame::new(FrameKind::Delta, payload).map_err(|_| ChatError::Response)
+fn delta(encoded_sid: &[u8], replay: Option<&str>, ops: &[u8]) -> Result<Frame, ChatError> {
+    crate::encode::delta_frame(encoded_sid, replay, ops).map_err(|_| ChatError::Response)
 }
 
 #[cfg(test)]

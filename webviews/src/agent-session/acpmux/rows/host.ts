@@ -8,6 +8,7 @@
 // names each sid and blob id itself and the store holds it before the operation is posted: a
 // change that comes before the answer is applied, never dropped.
 import { ChatRowStore, type BlobTarget, type ChatAnchor } from "./store";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The host's `postNative`, injected so a test (and the browser dev slot) can give its own.
 export type ChatRowsPost = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -24,7 +25,7 @@ export type ChatRowsOpen = { sid: string } | { fallen: string };
 export function chatRowsNamer(): () => string {
   const bits = new Uint32Array(2);
   crypto.getRandomValues(bits);
-  const prefix = Array.from(bits, (word) => word.toString(16).padStart(8, "0")).join("");
+  const prefix = `${bits[0]!.toString(16).padStart(8, "0")}${bits[1]!.toString(16).padStart(8, "0")}`;
   let next = 0;
   return () => `${prefix}.${++next}`;
 }
@@ -84,9 +85,45 @@ export class ChatRowsHost {
     if (window !== undefined) params.window = window;
     this.store.open(sid, anchor);
     let reply: unknown;
+    const start = Date.now();
+    const waitMs = this.answerMs;
+    let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
     const late = new Promise<typeof CHAT_ROWS_LATE>((resolve) => {
-      timer = setTimeout(() => resolve(CHAT_ROWS_LATE), this.answerMs);
+      const finish = () => {
+        if (done) return;
+        done = true;
+        timer = undefined;
+        unsubscribe();
+        resolve(CHAT_ROWS_LATE);
+      };
+      const arm = (now = Date.now()) => {
+        if (done || timer !== undefined || isPageHidden()) return;
+        const remaining = Math.max(0, waitMs - Math.max(0, now - start));
+        if (remaining === 0) {
+          finish();
+          return;
+        }
+        // timeout: bound chat.rows.open wait to OPEN_ANSWER_MS before falling back (hibernates while hidden)
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (!done && !isPageHidden()) finish();
+        }, remaining);
+      };
+      arm(start);
+      if (!done) {
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+            return;
+          }
+          arm();
+        });
+      }
     });
     try {
       reply = await Promise.race([this.post("chat.rows.open", params), late]);
@@ -94,7 +131,12 @@ export class ChatRowsHost {
       this.store.close(sid);
       return { fallen: refusalCode(error) };
     } finally {
-      clearTimeout(timer);
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     }
     if (reply === CHAT_ROWS_LATE) {
       this.close(sid);

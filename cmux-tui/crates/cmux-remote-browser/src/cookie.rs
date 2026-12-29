@@ -87,15 +87,19 @@ pub fn resolve(
         (Some(_), None) => SyncOutcome::KeepLocal,
         (None, Some(_)) => SyncOutcome::TakeRemote,
         (Some(a), Some(b)) => {
-            let key = |n: &Norm<'_>| {
-                (
-                    n.version.last_update_us,
-                    n.version.origin.clone(),
-                    n.deleted,
-                    n.version.value.clone(),
-                )
-            };
-            if key(b) > key(a) { SyncOutcome::TakeRemote } else { SyncOutcome::KeepLocal }
+            let a_key = (
+                a.version.last_update_us,
+                a.version.origin.as_str(),
+                a.deleted,
+                a.version.value.as_str(),
+            );
+            let b_key = (
+                b.version.last_update_us,
+                b.version.origin.as_str(),
+                b.deleted,
+                b.version.value.as_str(),
+            );
+            if b_key > a_key { SyncOutcome::TakeRemote } else { SyncOutcome::KeepLocal }
         }
         (None, None) => SyncOutcome::NoopEqual,
     }

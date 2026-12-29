@@ -14,6 +14,7 @@
 // STABLE_FRAMES unchanged frames.
 import { observeRootAttributes } from "../rootAttributeObserver";
 import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
   BACKDROP_EVENT,
@@ -371,6 +372,9 @@ class GlassLens {
   private surfaces = new WeakMap<Element, Surface>();
   private readonly observed = new Set<Element>();
   private resizeObserver: SharedResizeObserverHandle | null = null;
+  private stopVisibility: (() => void) | null = null;
+  private pendingInvalidate = false;
+  private pendingResize = false;
   private readonly mutations: MutationObserver;
 
   private width = 0;
@@ -647,6 +651,12 @@ class GlassLens {
     this.invalidate();
   };
   private readonly onResize = () => {
+    if (isPageHidden(this.doc)) {
+      this.pendingResize = true;
+      this.pendingInvalidate = true;
+      return;
+    }
+    this.pendingResize = false;
     this.resize();
     this.invalidate();
   };
@@ -697,15 +707,43 @@ class GlassLens {
     this.view.addEventListener("resize", this.onResize, { passive: true });
     this.doc.addEventListener("transitionrun", this.onMotion, { capture: true, passive: true });
     this.doc.addEventListener("animationstart", this.onMotion, { capture: true, passive: true });
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!this.running) return;
+      if (hidden) {
+        if (this.frame) {
+          this.view.cancelAnimationFrame(this.frame);
+          this.frame = 0;
+          this.pendingInvalidate = true;
+        }
+        return;
+      }
+      if (this.pendingResize) {
+        this.pendingResize = false;
+        this.resize();
+      }
+      if (this.pendingInvalidate) {
+        this.pendingInvalidate = false;
+        this.invalidate();
+      }
+    }, this.doc);
     if (gpu.engine && !this.held) this.light.attach(this.doc);
     this.readColors();
-    this.resize();
+    if (isPageHidden(this.doc)) {
+      this.pendingResize = true;
+      this.pendingInvalidate = true;
+    } else {
+      this.resize();
+    }
     this.uploadTexture();
   }
 
   private stop(): void {
     if (!this.running) return;
     this.running = false;
+    this.stopVisibility?.();
+    this.stopVisibility = null;
+    this.pendingInvalidate = false;
+    this.pendingResize = false;
     if (this.frame) this.view.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.doc.removeEventListener("scroll", this.onScroll, { capture: true });
@@ -839,7 +877,13 @@ class GlassLens {
 
   private invalidate(): void {
     this.stable = 0;
-    if (this.running && !this.frame) this.frame = this.view.requestAnimationFrame(this.tick);
+    if (!this.running) return;
+    if (isPageHidden(this.doc)) {
+      this.pendingInvalidate = true;
+      return;
+    }
+    this.pendingInvalidate = false;
+    if (!this.frame) this.frame = this.view.requestAnimationFrame(this.tick);
   }
 
   private refresh(element: Element, previous: Surface | undefined): Surface {
@@ -995,6 +1039,10 @@ class GlassLens {
   private readonly tick = () => {
     this.frame = 0;
     if (!this.running) return;
+    if (isPageHidden(this.doc)) {
+      this.pendingInvalidate = true;
+      return;
+    }
     const count = this.measure();
     if (this.engine && this.light.step()) this.needsDraw = true;
     let changed = count !== this.currentCount;

@@ -35,7 +35,10 @@ pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
 
 pub(crate) fn snapshot_resume_enabled(value: Option<&str>) -> bool {
     !value.is_some_and(|raw| {
-        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
+        let trimmed = raw.trim();
+        trimmed == "0"
+            || trimmed.eq_ignore_ascii_case("off")
+            || trimmed.eq_ignore_ascii_case("false")
     })
 }
 
@@ -129,7 +132,7 @@ impl SentOutput {
 #[derive(Default)]
 pub(crate) struct SnapshotResumeOrder {
     surfaces: HashMap<u64, SurfaceCut>,
-    order: Vec<u64>,
+    order: VecDeque<u64>,
 }
 
 impl SnapshotResumeOrder {
@@ -178,6 +181,9 @@ impl SnapshotResumeOrder {
                     Some((ready_generation, ready_offset))
                         if ready_generation == generation && offset < ready_offset =>
                     {
+                        if end <= ready_offset {
+                            return Vec::new();
+                        }
                         let Some(rest) = trim_output(line, offset, ready_offset) else {
                             return Vec::new();
                         };
@@ -194,11 +200,12 @@ impl SnapshotResumeOrder {
 
     fn surface(&mut self, surface: u64) -> &mut SurfaceCut {
         if !self.surfaces.contains_key(&surface) {
-            if self.order.len() >= MAX_SURFACES {
-                let oldest = self.order.remove(0);
+            if self.order.len() >= MAX_SURFACES
+                && let Some(oldest) = self.order.pop_front()
+            {
                 self.surfaces.remove(&oldest);
             }
-            self.order.push(surface);
+            self.order.push_back(surface);
         }
         self.surfaces.entry(surface).or_default()
     }

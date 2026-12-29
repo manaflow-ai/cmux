@@ -16,6 +16,7 @@
 // Stop condition: one timer per transition, ended at `ms` (or early by `end`), and a transition
 // started on the same list ends the one before it (its settle runs first).
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { expect } from "./layoutWatch";
 
 export type Anchor = { rowId: string; offsetPx: number };
@@ -65,6 +66,13 @@ export type Transition = {
   readonly ended: boolean;
 };
 
+type MotionTimers = { set: (run: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+
+const DEFAULT_TIMERS: MotionTimers = {
+  set: (run, ms) => setTimeout(run, ms), // motion-allow: the transition's one end timer, not an animation
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 const running = new WeakMap<MotionList, Transition>();
 
 /**
@@ -74,10 +82,7 @@ const running = new WeakMap<MotionList, Transition>();
 export function transition(
   list: MotionList,
   request: TransitionRequest,
-  timers: { set: (run: () => void, ms: number) => unknown; clear: (handle: unknown) => void } = {
-    set: (run, ms) => setTimeout(run, ms), // motion-allow: the transition's one end timer, not an animation
-    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-  },
+  timers: MotionTimers = DEFAULT_TIMERS,
 ): Transition {
   running.get(list)?.end();
   const before = list.offsetOf(request.anchorRow);
@@ -93,6 +98,7 @@ export function transition(
   request.play?.(rows);
   let ended = false;
   let handle: unknown;
+  let stopVisibility: (() => void) | undefined;
   const item: Transition = {
     cause: request.cause,
     anchor,
@@ -103,14 +109,46 @@ export function transition(
     end() {
       if (ended) return;
       ended = true;
-      timers.clear(handle);
+      stopVisibility?.();
+      stopVisibility = undefined;
+      if (handle !== undefined) {
+        timers.clear(handle);
+        handle = undefined;
+      }
       if (running.get(list) === item) running.delete(list);
       list.settle();
       close();
     },
   };
-  handle = timers.set(() => item.end(), Math.max(0, request.ms));
+  const delayMs = Math.max(0, request.ms);
   running.set(list, item);
+  if (timers === DEFAULT_TIMERS) {
+    const nowAt = Date.now();
+    const dueAt = nowAt + delayMs;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (ended) {
+        stopVisibility?.();
+        stopVisibility = undefined;
+        return;
+      }
+      if (hidden) {
+        if (handle !== undefined) {
+          timers.clear(handle);
+          handle = undefined;
+        }
+        return;
+      }
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) {
+        if (handle === undefined) handle = timers.set(() => item.end(), remaining);
+      } else {
+        item.end();
+      }
+    });
+    if (!isPageHidden()) handle = timers.set(() => item.end(), delayMs);
+  } else {
+    handle = timers.set(() => item.end(), delayMs);
+  }
   return item;
 }
 

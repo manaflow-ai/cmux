@@ -18,6 +18,7 @@ const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
 
 type ScaleHub = {
   listeners: Set<() => void>;
+  snapshot: (() => void)[] | null;
   dispatch: () => void;
 };
 const scaleHubs = new WeakMap<Window, ScaleHub>();
@@ -116,6 +117,11 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
         console.error("[interfaceScale] scale change listener failed:", error);
       }
     };
+    const created: ScaleHub = {
+      listeners,
+      snapshot: null,
+      dispatch: () => {},
+    };
     const dispatch = () => {
       const size = listeners.size;
       if (size === 0) return;
@@ -123,22 +129,30 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
         invoke(listeners.values().next().value!);
         return;
       }
-      for (const fn of Array.from(listeners)) {
+      let snapshot = created.snapshot;
+      if (snapshot === null) {
+        snapshot = [...listeners];
+        created.snapshot = snapshot;
+      }
+      for (let i = 0; i < snapshot.length; i += 1) {
+        const fn = snapshot[i]!;
         if (!listeners.has(fn)) continue;
         invoke(fn);
       }
     };
-    hub = { listeners, dispatch };
+    created.dispatch = dispatch;
+    hub = created;
     scaleHubs.set(win, hub);
     win.addEventListener(INTERFACE_SCALE_EVENT, dispatch);
   }
   const current = hub;
   current.listeners.add(listener);
+  current.snapshot = null;
   let active = true;
   return () => {
     if (!active) return;
     active = false;
-    current.listeners.delete(listener);
+    if (current.listeners.delete(listener)) current.snapshot = null;
     if (current.listeners.size === 0 && scaleHubs.get(win) === current) {
       scaleHubs.delete(win);
       win.removeEventListener(INTERFACE_SCALE_EVENT, current.dispatch);

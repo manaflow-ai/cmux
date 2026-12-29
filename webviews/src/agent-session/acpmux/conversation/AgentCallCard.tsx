@@ -49,11 +49,7 @@ export function AgentCallCard({ call, tool, look = "report" }: { call: AgentCall
     <span className="cv-agentcall__status" data-state={state} title={t(SUBSESSION_STATE_LABEL[state])}>
       {call.running && <Spinner size={12} loading />}
       {/* Working is the spinner, no word (Leo, 2026-11-23: "\"running\" doesn't need text"). */}
-      <span className="cv-agentcall__status-text">
-        {[call.running ? "" : t(SUBSESSION_STATE_LABEL[state]), ...statusParts(t, call, tool, now)]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
+      <span className="cv-agentcall__status-text">{statusText(t, call, tool, now, state)}</span>
     </span>
   );
   const label = (
@@ -133,21 +129,46 @@ function PromptToggle({ prompt }: { prompt: string }) {
 
 /// After the state: how long it has run or ran (Claude's own `duration_ms` once it reports one, else
 /// the call's own times), then its tool uses and tokens when the result says them.
-function statusParts(t: Translate, call: AgentCall, tool: Tool, now: number): string[] {
+function statusText(
+  t: Translate,
+  call: AgentCall,
+  tool: Tool,
+  now: number,
+  state: "working" | "failed" | "done",
+): string {
+  let out = call.running ? "" : t(SUBSESSION_STATE_LABEL[state]);
   const end = call.running ? now : tool.endedAt;
   const ms = call.durationMs ?? (tool.startedAt !== undefined && end !== undefined ? end - tool.startedAt : undefined);
-  return [
-    ms !== undefined && ms >= 1000 ? formatDuration(ms) : undefined,
-    call.toolUses !== undefined ? t("subagents.toolUses", { n: call.toolUses }) : undefined,
-    call.tokens !== undefined
-      ? t("subagents.tokens", { n: call.tokens, tokens: compactTokens(call.tokens) })
-      : undefined,
-  ].filter((part): part is string => part !== undefined);
+  if (ms !== undefined && ms >= 1000) {
+    const dur = formatDuration(ms);
+    out = out ? `${out} · ${dur}` : dur;
+  }
+  if (call.toolUses !== undefined) {
+    const uses = t("subagents.toolUses", { n: call.toolUses });
+    out = out ? `${out} · ${uses}` : uses;
+  }
+  if (call.tokens !== undefined) {
+    const toks = t("subagents.tokens", { n: call.tokens, tokens: compactTokens(call.tokens) });
+    out = out ? `${out} · ${toks}` : toks;
+  }
+  return out;
 }
 
+const FIRST_WORDS_PREFIX_RE = /^\s*(?:#+|[-*>]|\d+\.)\s*/u;
+
 /// The report's first line of words, for the closed line's preview: no Markdown marks before it.
-const firstWords = (report: string) =>
-  report
-    .split("\n")
-    .map((line) => line.replace(/^\s*(?:#+|[-*>]|\d+\.)\s*/u, "").trim())
-    .find(Boolean);
+function firstWords(report: string): string | undefined {
+  let start = 0;
+  const len = report.length;
+  while (start <= len) {
+    const nl = report.indexOf("\n", start);
+    const end = nl === -1 ? len : nl;
+    if (end > start) {
+      const cleaned = report.slice(start, end).replace(FIRST_WORDS_PREFIX_RE, "").trim();
+      if (cleaned) return cleaned;
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return undefined;
+}

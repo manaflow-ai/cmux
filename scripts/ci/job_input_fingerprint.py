@@ -59,7 +59,9 @@ $GITHUB_OUTPUT and the inputs on stderr (`--list-inputs` lists every path).
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
+import functools
 import hashlib
 import importlib.util
 import json
@@ -101,13 +103,20 @@ MAC_COMMON = (
 ) + route.FULL_INPUTS + route.VENDORED_PINS + route.GENERATED_INPUTS
 
 
-def web_bundle_inputs() -> tuple[str, ...]:
-    """The web bundles' source pathspecs (web-bundle-key.py INPUTS), without pathspec magic."""
-    path = HERE.parent / "cmux-next" / "web-bundle-key.py"
-    spec = importlib.util.spec_from_file_location("web_bundle_key", path)
+@functools.lru_cache(maxsize=8)
+def _web_bundle_inputs_for(path_str: str, mtime_ns: int, size: int) -> tuple[str, ...]:
+    del mtime_ns, size
+    spec = importlib.util.spec_from_file_location("web_bundle_key", path_str)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return tuple(item for item in module.INPUTS if not item.startswith(":"))
+
+
+def web_bundle_inputs() -> tuple[str, ...]:
+    """The web bundles' source pathspecs (web-bundle-key.py INPUTS), without pathspec magic."""
+    path = (HERE.parent / "cmux-next" / "web-bundle-key.py").resolve()
+    st = path.stat()
+    return _web_bundle_inputs_for(str(path), st.st_mtime_ns, st.st_size)
 
 
 SWIFT_TEST = (
@@ -123,8 +132,15 @@ SWIFT_TEST = (
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
     "scripts/ci/job_deadline.sh",
+    # Select Xcode runs the console check and the prep that wraps it (run 49857419664).
+    "scripts/ci/swift-test-prep.sh", "scripts/ci/require-console-user.sh",
     # The Swift test wrapper and shards use these to bound processes and verify execution.
     "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
+    # The fleet step and the package, control and main-thread-heavy suite steps source it for their
+    # debug-info and --jobs flags (#8775): a change to it changes what the job builds.
+    "scripts/ci/swift-test-debug-info.sh",
+    # Names the one test bundle a suite run builds (#10428): a change to it changes which tests run.
+    "scripts/ci/swift_test_product.py",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
@@ -161,19 +177,32 @@ PRODUCT_EXCLUDES = (
 )
 
 
+_PRODUCT_EXCLUDE_PARTS: tuple[tuple[str, ...], ...] = tuple(
+    tuple(pattern.split("/")) for pattern in PRODUCT_EXCLUDES
+)
+
+
+@functools.lru_cache(maxsize=None)
 def product_excluded(path: str) -> bool:
     parts = path.split("/")
-    return any(len(pattern.split("/")) == len(parts)
-               and all(fnmatch.fnmatchcase(part, glob) for part, glob in zip(parts, pattern.split("/")))
-               for pattern in PRODUCT_EXCLUDES)
+    plen = len(parts)
+    return any(
+        len(pat_parts) == plen
+        and all(fnmatch.fnmatchcase(part, glob) for part, glob in zip(parts, pat_parts))
+        for pat_parts in _PRODUCT_EXCLUDE_PARTS
+    )
 
 
+@functools.lru_cache(maxsize=None)
 def product_may_exclude_below(path: str) -> bool:
     """Whether a pattern could exclude something under the directory `path`."""
     parts = path.split("/")
-    return any(len(pattern.split("/")) > len(parts)
-               and all(fnmatch.fnmatchcase(part, glob) for part, glob in zip(parts, pattern.split("/")))
-               for pattern in PRODUCT_EXCLUDES)
+    plen = len(parts)
+    return any(
+        len(pat_parts) > plen
+        and all(fnmatch.fnmatchcase(part, glob) for part, glob in zip(parts, pat_parts))
+        for pat_parts in _PRODUCT_EXCLUDE_PARTS
+    )
 
 
 # nightly.yml's `decide` outputs that build-nightly-app passes to (or around) xcodebuild. Every one is
@@ -362,8 +391,22 @@ def product_keeps(root: str, rev: str) -> set[str]:
     the Release compile's list, the web bundles' inputs, the bundled release notes, the bundled
     cmux-tui tree's inputs and the files the Xcode project names. app_input_digest.py keeps the same
     set, so the two keys cannot disagree on a listed path."""
-    keeps = set(input_paths(root, rev, "release-compile")) | {normalize(path) for path in web_bundle_inputs()}
-    keeps |= {normalize(path) for path in route.BUNDLE_INPUTS} | tui_tree_inputs(root, rev) | project_files(root, rev)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_graph = pool.submit(graph_reads, root, rev)
+        f_tui = pool.submit(tui_tree_inputs, root, rev)
+        f_proj = pool.submit(project_files, root, rev)
+        spec_paths = set(JOBS["release-compile"].inputs or ()) | set(MAC_COMMON) | f_graph.result()
+        spec_norm = {normalize(path) for path in spec_paths}
+        if "" in spec_norm:
+            raise Unresolved("an input pattern names the whole tree")
+        rc_inputs = {path for path in spec_norm if not any(path.startswith(other + "/") for other in spec_norm)}
+        keeps = (
+            rc_inputs
+            | {normalize(path) for path in web_bundle_inputs()}
+            | {normalize(path) for path in route.BUNDLE_INPUTS}
+            | f_tui.result()
+            | f_proj.result()
+        )
     return {path for path in keeps if path}
 
 
@@ -374,11 +417,17 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
     Release compile's list and the web bundles' inputs: this workflow, .github/actions, docs/mdm,
     tests/fixtures/classic-to-next, web/data/model-catalog). Outside one a listed directory is
     still split, so Packages' test targets never count."""
-    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
-                             capture_output=True, text=True, timeout=120)
-    if listing.returncode != 0:
-        raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
-    keeps = product_keeps(root, rev)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_listing = pool.submit(
+            run_bounded,
+            ["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
+            capture_output=True, text=True, timeout=120,
+        )
+        f_keeps = pool.submit(product_keeps, root, rev)
+        listing = f_listing.result()
+        if listing.returncode != 0:
+            raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
+        keeps = f_keeps.result()
     found: dict[str, str] = {}
     done = None  # a directory recorded or dropped whole: skip what the listing shows under it
     for line in listing.stdout.splitlines():
@@ -405,22 +454,58 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
     return found
 
 
+def _batch_show_texts(root: str, rev: str, paths: list[str]) -> dict[str, str]:
+    """Read multiple blobs at REV through one `git cat-file --batch` subprocess."""
+    if not paths:
+        return {}
+    specs = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    proc = run_bounded(
+        ["git", "-C", root, "cat-file", "--batch"],
+        input=specs, capture_output=True, timeout=120,
+    )
+    if proc.returncode != 0:
+        raise Unresolved(proc.stderr.decode("utf-8", errors="replace").strip() or f"git cat-file failed at {rev}")
+    out = proc.stdout
+    pos = 0
+    results: dict[str, str] = {}
+    for p in paths:
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            raise Unresolved(f"truncated git cat-file output reading {rev}:{p}")
+        header = out[pos:nl].decode("utf-8", errors="replace").split()
+        pos = nl + 1
+        if len(header) < 3 or header[1] == "missing":
+            raise Unresolved(f"no {p} at {rev}")
+        size = int(header[2])
+        blob = out[pos : pos + size]
+        pos += size + 1
+        results[p] = blob.decode("utf-8", errors="replace")
+    return results
+
+
 def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
     """`mode type oid` of every blob and gitlink at `rev` that the ci/steps.toml step `spec.routed` routes (its
     input globs less its ignores, read at `rev`), plus `spec.inputs` ('-' when absent)."""
     import ci_steps
-    try:
-        listed = git(root, "ls-tree", "--name-only", f"{rev}", f"ci/{ci_steps.ENTRIES}/")
-        entries = {Path(f).stem: git(root, "show", f"{rev}:{f}") for f in listed.split() if f.endswith(".toml")}
-        table = ci_steps.parse(ci_steps.merge_entries(
-            ci_steps.tomllib.loads(git(root, "show", f"{rev}:ci/steps.toml")), entries))
-    except (subprocess.CalledProcessError, ValueError) as error:
-        raise Unresolved(error.stderr.strip() or f"no ci/steps.toml at {rev}") from error
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_listing = pool.submit(
+            run_bounded,
+            ["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
+            capture_output=True, text=True, timeout=120,
+        )
+        try:
+            listed = git(root, "ls-tree", "--name-only", f"{rev}", f"ci/{ci_steps.ENTRIES}/")
+            entry_paths = [f for f in listed.split() if f.endswith(".toml")]
+            texts = _batch_show_texts(root, rev, ["ci/steps.toml", *entry_paths])
+            entries = {Path(f).stem: texts[f] for f in entry_paths}
+            table = ci_steps.parse(ci_steps.merge_entries(ci_steps.tomllib.loads(texts["ci/steps.toml"]), entries))
+        except (subprocess.CalledProcessError, ValueError) as error:
+            msg = getattr(error, "stderr", "")
+            raise Unresolved((msg.strip() if isinstance(msg, str) and msg.strip() else "") or f"no ci/steps.toml at {rev}") from error
+        listing = f_listing.result()
     step = table.steps.get(spec.routed)
     if step is None or not step.inputs:
         raise Unresolved(f"ci/steps.toml at {rev} has no {spec.routed} step inputs")
-    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
-                             capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
     # ios_fast_verdict.routes_ios's rule (an input glob takes the path; the last ignore that matches decides), with

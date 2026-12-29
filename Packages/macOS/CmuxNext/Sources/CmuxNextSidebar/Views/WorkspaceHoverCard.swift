@@ -182,6 +182,7 @@ final class WorkspaceHoverCardController: HoverCardSource {
             guard let list, list.hoverCardRow(ws)?.tabs.contains(where: { $0.id == tabID }) == true else { return }
             list.model.send(.closeTab(workspace: ws, tab: tabID))
         }
+        body.tabList.onHoverTab = { [weak list] tabID in list?.forwardHoverCardTab(tabID, workspace: ws) }
         // A port's row opens it in a browser tab of this workspace, on its machine's localhost (`SidebarIntent.openPort`).
         body.onOpenPort = { [weak self, weak list] url, label in
             guard let self else { return }
@@ -289,10 +290,9 @@ final class WorkspaceHoverCardController: HoverCardSource {
         if detailsRequested == id { detailsRequested = nil }
         resources.close()
         body?.resetResourceHistory()
-        body?.tabList.onSelect = nil
-        body?.tabList.onClose = nil
-        body?.onOpenPort = nil
-        body?.onDetailsChanged = nil
+        body?.tabList.clearHoverPrewarm(); body?.tabList.onHoverTab = nil
+        body?.tabList.onSelect = nil; body?.tabList.onClose = nil
+        body?.onOpenPort = nil; body?.onDetailsChanged = nil
         bodyID = nil
         releaseCustom()
         updateTicker()

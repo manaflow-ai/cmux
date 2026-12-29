@@ -20,6 +20,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Widget, Wrap};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 
@@ -104,7 +105,7 @@ impl SidebarModel {
             }
             SidebarViewItem::Unknown { kind, raw } => {
                 self.status = Some(format!("unknown event: {kind}"));
-                self.unknown_events += 1;
+                self.unknown_events = self.unknown_events.saturating_add(1);
                 self.last_unknown = Some(UnknownSidebarEvent { kind, raw });
             }
         }
@@ -117,6 +118,9 @@ impl SidebarModel {
         self.default_bg = Some(snapshot.default_bg);
         self.scrollback_rows = snapshot.scrollback_rows;
         self.rows = snapshot.rows;
+        if !self.rows.is_sorted_by_key(|row| row.row) {
+            self.rows.sort_by_key(|row| row.row);
+        }
     }
 
     fn apply_patch(&mut self, patch: RenderPatch) {
@@ -135,10 +139,17 @@ impl SidebarModel {
         }
         if patch.full_reset {
             self.rows = patch.rows;
+            if !self.rows.is_sorted_by_key(|row| row.row) {
+                self.rows.sort_by_key(|row| row.row);
+            }
         } else {
             for row in patch.rows {
                 match self.rows.binary_search_by_key(&row.row, |current| current.row) {
-                    Ok(index) => self.rows[index] = row,
+                    Ok(index) => {
+                        if let Some(slot) = self.rows.get_mut(index) {
+                            *slot = row;
+                        }
+                    }
                     Err(index) => self.rows.insert(index, row),
                 }
             }
@@ -220,10 +231,10 @@ impl SidebarRuntime {
 
     /// Drains currently queued updates without blocking.
     pub fn poll_updates(&mut self) -> usize {
-        let mut applied = 0;
+        let mut applied = 0usize;
         while let Ok(WorkerUpdate::Item(item)) = self.receiver.try_recv() {
             self.model.apply_item(*item);
-            applied += 1;
+            applied = applied.saturating_add(1);
         }
         loop {
             match self.lifecycle.try_recv() {
@@ -231,12 +242,12 @@ impl SidebarRuntime {
                     self.model.status = Some(format!("ended: {:?}", end.reason).to_lowercase());
                     self.model.error = end.error.as_ref().map(|error| error.message.clone());
                     self.state = SidebarRuntimeState::Ended(end);
-                    applied += 1;
+                    applied = applied.saturating_add(1);
                 }
                 Ok(WorkerLifecycle::Failed(error)) => {
                     self.model.error = Some(error.clone());
                     self.state = SidebarRuntimeState::Failed(error);
-                    applied += 1;
+                    applied = applied.saturating_add(1);
                 }
                 Ok(WorkerLifecycle::QueueOverflow) => {
                     self.model.error = Some(
@@ -244,7 +255,7 @@ impl SidebarRuntime {
                             .to_string(),
                     );
                     self.state = SidebarRuntimeState::QueueOverflow;
-                    applied += 1;
+                    applied = applied.saturating_add(1);
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
@@ -268,11 +279,9 @@ impl SidebarRuntime {
                 Ok(true)
             }
             _ => {
-                let Some(value) = encode_event(event) else {
+                let Some(data) = encode_event_bytes(event)? else {
                     return Ok(false);
                 };
-                let data =
-                    serde_json::to_vec(&value).map_err(|error| Error::Decode(error.to_string()))?;
                 self.view.input(SidebarInputOptions { data }).map(|_| true)
             }
         }
@@ -401,7 +410,7 @@ impl<'a> SidebarWidget<'a> {
     pub fn new(model: &'a SidebarModel) -> Self {
         Self {
             model,
-            block: Some(Block::default().borders(Borders::ALL).title(model.title.clone())),
+            block: Some(Block::default().borders(Borders::ALL).title(model.title.as_str())),
             footer: Vec::new(),
         }
     }
@@ -429,24 +438,25 @@ impl Widget for SidebarWidget<'_> {
     fn render(self, area: Rect, buffer: &mut Buffer) {
         let row_count =
             self.model.size.map_or_else(|| self.model.rows.len(), |size| usize::from(size.rows));
-        let mut lines = (0..row_count)
-            .map(|row| {
-                self.model
-                    .rows
-                    .binary_search_by_key(&(row as u16), |candidate| candidate.row)
-                    .ok()
-                    .map(|index| &self.model.rows[index])
-                    .map_or_else(|| Line::from(""), |row| render_row(row, self.model))
-            })
-            .collect::<Vec<_>>();
-        if let Some(status) = &self.model.status {
-            lines.push(Line::from(Span::styled(
-                status.clone(),
-                Style::default().fg(Color::DarkGray),
-            )));
+        let mut lines =
+            Vec::with_capacity(row_count.saturating_add(self.footer.len()).saturating_add(2));
+        let mut rows_iter = self.model.rows.iter().peekable();
+        for row_idx in 0..row_count {
+            while rows_iter.peek().is_some_and(|candidate| usize::from(candidate.row) < row_idx) {
+                rows_iter.next();
+            }
+            if let Some(row) = rows_iter.next_if(|candidate| usize::from(candidate.row) == row_idx)
+            {
+                lines.push(render_row(row, self.model));
+            } else {
+                lines.push(Line::from(""));
+            }
         }
-        if let Some(error) = &self.model.error {
-            lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(Color::Red))));
+        if let Some(status) = self.model.status.as_deref() {
+            lines.push(Line::from(Span::styled(status, Style::default().fg(Color::DarkGray))));
+        }
+        if let Some(error) = self.model.error.as_deref() {
+            lines.push(Line::from(Span::styled(error, Style::default().fg(Color::Red))));
         }
         lines.extend(self.footer);
         let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
@@ -457,11 +467,11 @@ impl Widget for SidebarWidget<'_> {
     }
 }
 
-fn render_row(row: &RenderRow, model: &SidebarModel) -> Line<'static> {
+fn render_row<'a>(row: &'a RenderRow, model: &'a SidebarModel) -> Line<'a> {
     Line::from(
         row.runs
             .iter()
-            .map(|run| Span::styled(run.text.clone(), render_style(run, model)))
+            .map(|run| Span::styled(run.text.as_str(), render_style(run, model)))
             .collect::<Vec<_>>(),
     )
 }
@@ -494,12 +504,28 @@ fn render_style(run: &RenderRun, model: &SidebarModel) -> Style {
     style.add_modifier(modifiers)
 }
 
+#[inline]
+fn hex_nibble(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte.wrapping_sub(b'0'),
+        b'a'..=b'f' => byte.wrapping_sub(b'a').wrapping_add(10),
+        b'A'..=b'F' => byte.wrapping_sub(b'A').wrapping_add(10),
+        _ => 0,
+    }
+}
+
+#[inline]
+fn hex_pair(hi: u8, lo: u8) -> u8 {
+    (hex_nibble(hi) << 4) | hex_nibble(lo)
+}
+
 fn ratatui_color(color: &ColorHex) -> Color {
-    let value = color.as_str();
-    let parse = |range: std::ops::Range<usize>| {
-        u8::from_str_radix(&value[range], 16).expect("validated color hex")
-    };
-    Color::Rgb(parse(1..3), parse(3..5), parse(5..7))
+    match *color.as_str().as_bytes() {
+        [b'#', r1, r2, g1, g2, b1, b2] => {
+            Color::Rgb(hex_pair(r1, r2), hex_pair(g1, g2), hex_pair(b1, b2))
+        }
+        _ => Color::Reset,
+    }
 }
 
 /// Converts supported Crossterm events to stable sidebar input records.
@@ -519,49 +545,158 @@ pub fn encode_event(event: &Event) -> Option<Value> {
     }
 }
 
-fn encode_key(key: KeyEvent) -> Value {
-    json!({
-        "kind": "key",
-        "code": key_code(key.code),
-        "modifiers": modifiers(key.modifiers),
-        "event": match key.kind {
-            KeyEventKind::Press => "press",
-            KeyEventKind::Repeat => "repeat",
-            KeyEventKind::Release => "release",
+/// Direct zero-DOM JSON encoding for [`SidebarRuntime::handle_event`],
+/// matching `serde_json::to_vec(&encode_event(event))` byte-for-byte in structure.
+#[allow(unreachable_patterns)]
+fn encode_event_bytes(event: &Event) -> Result<Option<Vec<u8>>> {
+    let mut out = Vec::with_capacity(96);
+    match event {
+        Event::Key(key) => {
+            let mut char_buf = [0u8; 4];
+            let mut fn_buf = [0u8; 4];
+            let code = key_code_str(key.code, &mut char_buf, &mut fn_buf);
+            out.extend_from_slice(br#"{"code":"#);
+            serde_json::to_writer(&mut out, code)
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            out.extend_from_slice(br#","event":""#);
+            out.extend_from_slice(key_kind_str(key.kind).as_bytes());
+            out.extend_from_slice(br#"","kind":"key","modifiers":"#);
+            write_modifiers_json(&mut out, key.modifiers);
+            out.push(b'}');
+            Ok(Some(out))
         }
-    })
+        Event::Mouse(mouse) => {
+            let (action, button) = mouse_action_button(mouse.kind);
+            out.extend_from_slice(br#"{"action":""#);
+            out.extend_from_slice(action.as_bytes());
+            out.extend_from_slice(br#"","button":"#);
+            match button {
+                Some(name) => {
+                    out.push(b'"');
+                    out.extend_from_slice(name.as_bytes());
+                    out.push(b'"');
+                }
+                None => out.extend_from_slice(b"null"),
+            }
+            out.extend_from_slice(br#","column":"#);
+            push_u16(&mut out, mouse.column);
+            out.extend_from_slice(br#","kind":"mouse","modifiers":"#);
+            write_modifiers_json(&mut out, mouse.modifiers);
+            out.extend_from_slice(br#","row":"#);
+            push_u16(&mut out, mouse.row);
+            out.push(b'}');
+            Ok(Some(out))
+        }
+        Event::Paste(text) => {
+            out.reserve(text.len().saturating_add(32));
+            out.extend_from_slice(br#"{"kind":"paste","text":"#);
+            serde_json::to_writer(&mut out, text)
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            out.push(b'}');
+            Ok(Some(out))
+        }
+        Event::FocusGained => Ok(Some(br#"{"focused":true,"kind":"focus"}"#.to_vec())),
+        Event::FocusLost => Ok(Some(br#"{"focused":false,"kind":"focus"}"#.to_vec())),
+        Event::Resize(_, _) => Ok(None),
+        _ => Ok(None),
+    }
 }
 
-fn key_code(code: KeyCode) -> String {
-    match code {
-        KeyCode::Backspace => "backspace".to_string(),
-        KeyCode::Enter => "enter".to_string(),
-        KeyCode::Left => "left".to_string(),
-        KeyCode::Right => "right".to_string(),
-        KeyCode::Up => "up".to_string(),
-        KeyCode::Down => "down".to_string(),
-        KeyCode::Home => "home".to_string(),
-        KeyCode::End => "end".to_string(),
-        KeyCode::PageUp => "page_up".to_string(),
-        KeyCode::PageDown => "page_down".to_string(),
-        KeyCode::Tab => "tab".to_string(),
-        KeyCode::BackTab => "back_tab".to_string(),
-        KeyCode::Delete => "delete".to_string(),
-        KeyCode::Insert => "insert".to_string(),
-        KeyCode::F(number) => format!("f{number}"),
-        KeyCode::Char(character) => character.to_string(),
-        KeyCode::Null => "null".to_string(),
-        KeyCode::Esc => "escape".to_string(),
-        KeyCode::CapsLock => "caps_lock".to_string(),
-        KeyCode::ScrollLock => "scroll_lock".to_string(),
-        KeyCode::NumLock => "num_lock".to_string(),
-        KeyCode::PrintScreen => "print_screen".to_string(),
-        KeyCode::Pause => "pause".to_string(),
-        KeyCode::Menu => "menu".to_string(),
-        KeyCode::KeypadBegin => "keypad_begin".to_string(),
-        KeyCode::Media(media) => media_key(media).to_string(),
-        KeyCode::Modifier(modifier) => modifier_key(modifier).to_string(),
+fn push_u16(out: &mut Vec<u8>, value: u16) {
+    use std::io::Write as _;
+    let _ = write!(out, "{value}");
+}
+
+fn write_modifiers_json(out: &mut Vec<u8>, mods: KeyModifiers) {
+    out.push(b'[');
+    let mut first = true;
+    for (flag, name) in MODIFIER_NAMES {
+        if mods.contains(flag) {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.push(b'"');
+            out.extend_from_slice(name.as_bytes());
+            out.push(b'"');
+        }
     }
+    out.push(b']');
+}
+
+fn key_kind_str(kind: KeyEventKind) -> &'static str {
+    match kind {
+        KeyEventKind::Press => "press",
+        KeyEventKind::Repeat => "repeat",
+        KeyEventKind::Release => "release",
+    }
+}
+
+fn key_code_str<'a>(code: KeyCode, char_buf: &'a mut [u8; 4], fn_buf: &'a mut [u8; 4]) -> &'a str {
+    match code {
+        KeyCode::Backspace => "backspace",
+        KeyCode::Enter => "enter",
+        KeyCode::Left => "left",
+        KeyCode::Right => "right",
+        KeyCode::Up => "up",
+        KeyCode::Down => "down",
+        KeyCode::Home => "home",
+        KeyCode::End => "end",
+        KeyCode::PageUp => "page_up",
+        KeyCode::PageDown => "page_down",
+        KeyCode::Tab => "tab",
+        KeyCode::BackTab => "back_tab",
+        KeyCode::Delete => "delete",
+        KeyCode::Insert => "insert",
+        KeyCode::F(number) => {
+            let (bytes, len) = if number >= 100 {
+                let hundreds = number.wrapping_div(100);
+                let tens = number.wrapping_div(10).wrapping_rem(10);
+                let ones = number.wrapping_rem(10);
+                (
+                    [
+                        b'f',
+                        b'0'.wrapping_add(hundreds),
+                        b'0'.wrapping_add(tens),
+                        b'0'.wrapping_add(ones),
+                    ],
+                    4,
+                )
+            } else if number >= 10 {
+                let tens = number.wrapping_div(10);
+                let ones = number.wrapping_rem(10);
+                ([b'f', b'0'.wrapping_add(tens), b'0'.wrapping_add(ones), 0], 3)
+            } else {
+                ([b'f', b'0'.wrapping_add(number), 0, 0], 2)
+            };
+            *fn_buf = bytes;
+            std::str::from_utf8(fn_buf.get(..len).unwrap_or(&[])).unwrap_or("")
+        }
+        KeyCode::Char(character) => character.encode_utf8(char_buf),
+        KeyCode::Null => "null",
+        KeyCode::Esc => "escape",
+        KeyCode::CapsLock => "caps_lock",
+        KeyCode::ScrollLock => "scroll_lock",
+        KeyCode::NumLock => "num_lock",
+        KeyCode::PrintScreen => "print_screen",
+        KeyCode::Pause => "pause",
+        KeyCode::Menu => "menu",
+        KeyCode::KeypadBegin => "keypad_begin",
+        KeyCode::Media(media) => media_key(media),
+        KeyCode::Modifier(modifier) => modifier_key(modifier),
+    }
+}
+
+fn encode_key(key: KeyEvent) -> Value {
+    let mut char_buf = [0u8; 4];
+    let mut fn_buf = [0u8; 4];
+    let code: Cow<'_, str> = Cow::Borrowed(key_code_str(key.code, &mut char_buf, &mut fn_buf));
+    json!({
+        "kind": "key",
+        "code": code,
+        "modifiers": modifiers(key.modifiers),
+        "event": key_kind_str(key.kind),
+    })
 }
 
 fn media_key(key: MediaKeyCode) -> &'static str {
@@ -601,22 +736,24 @@ fn modifier_key(key: ModifierKeyCode) -> &'static str {
     }
 }
 
+const MODIFIER_NAMES: [(KeyModifiers, &str); 6] = [
+    (KeyModifiers::SHIFT, "shift"),
+    (KeyModifiers::CONTROL, "control"),
+    (KeyModifiers::ALT, "alt"),
+    (KeyModifiers::SUPER, "super"),
+    (KeyModifiers::HYPER, "hyper"),
+    (KeyModifiers::META, "meta"),
+];
+
 fn modifiers(modifiers: KeyModifiers) -> Vec<&'static str> {
-    [
-        (KeyModifiers::SHIFT, "shift"),
-        (KeyModifiers::CONTROL, "control"),
-        (KeyModifiers::ALT, "alt"),
-        (KeyModifiers::SUPER, "super"),
-        (KeyModifiers::HYPER, "hyper"),
-        (KeyModifiers::META, "meta"),
-    ]
-    .into_iter()
-    .filter_map(|(flag, name)| modifiers.contains(flag).then_some(name))
-    .collect()
+    MODIFIER_NAMES
+        .into_iter()
+        .filter_map(|(flag, name)| modifiers.contains(flag).then_some(name))
+        .collect()
 }
 
-fn encode_mouse(mouse: MouseEvent) -> Value {
-    let (action, button) = match mouse.kind {
+fn mouse_action_button(kind: MouseEventKind) -> (&'static str, Option<&'static str>) {
+    match kind {
         MouseEventKind::Down(button) => ("down", Some(mouse_button(button))),
         MouseEventKind::Up(button) => ("up", Some(mouse_button(button))),
         MouseEventKind::Drag(button) => ("drag", Some(mouse_button(button))),
@@ -625,7 +762,11 @@ fn encode_mouse(mouse: MouseEvent) -> Value {
         MouseEventKind::ScrollUp => ("scroll_up", None),
         MouseEventKind::ScrollLeft => ("scroll_left", None),
         MouseEventKind::ScrollRight => ("scroll_right", None),
-    };
+    }
+}
+
+fn encode_mouse(mouse: MouseEvent) -> Value {
+    let (action, button) = mouse_action_button(mouse.kind);
     json!({
         "kind": "mouse",
         "action": action,
@@ -641,5 +782,134 @@ fn mouse_button(button: MouseButton) -> &'static str {
         MouseButton::Left => "left",
         MouseButton::Right => "right",
         MouseButton::Middle => "middle",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyEventState, MouseButton};
+
+    #[test]
+    fn encode_event_bytes_matches_encode_event_across_all_variants() {
+        let events = vec![
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Event::Key(KeyEvent::new(
+                KeyCode::Char('a'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            )),
+            Event::Key(KeyEvent::new(KeyCode::Char('"'), KeyModifiers::ALT)),
+            Event::Key(KeyEvent::new(KeyCode::Char('中'), KeyModifiers::META)),
+            Event::Key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)),
+            Event::Key(KeyEvent::new(KeyCode::F(12), KeyModifiers::SUPER)),
+            Event::Key(KeyEvent::new(KeyCode::F(128), KeyModifiers::HYPER)),
+            Event::Key(KeyEvent {
+                code: KeyCode::BackTab,
+                modifiers: KeyModifiers::SHIFT,
+                kind: KeyEventKind::Repeat,
+                state: KeyEventState::NONE,
+            }),
+            Event::Key(KeyEvent {
+                code: KeyCode::Media(MediaKeyCode::PlayPause),
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Release,
+                state: KeyEventState::NONE,
+            }),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 0,
+                row: 65535,
+                modifiers: KeyModifiers::CONTROL,
+            }),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 42,
+                row: 19,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 7,
+                row: 3,
+                modifiers: KeyModifiers::SHIFT | KeyModifiers::ALT,
+            }),
+            Event::Paste("hello \"world\"\nline2".to_string()),
+            Event::FocusGained,
+            Event::FocusLost,
+            Event::Resize(80, 24),
+        ];
+
+        for event in &events {
+            let expected = encode_event(event);
+            let actual_bytes = encode_event_bytes(event).unwrap();
+            match (expected, actual_bytes) {
+                (None, None) => {}
+                (Some(expected_val), Some(bytes)) => {
+                    let expected_bytes = serde_json::to_vec(&expected_val).unwrap();
+                    assert_eq!(bytes, expected_bytes, "exact byte parity mismatch for {event:?}");
+                }
+                (exp, act) => panic!("presence mismatch for {event:?}: {exp:?} vs {act:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn ratatui_color_decodes_hex_without_panicking() {
+        let c1 = ColorHex::parse("#1a2b3c").unwrap();
+        assert_eq!(ratatui_color(&c1), Color::Rgb(0x1a, 0x2b, 0x3c));
+        let c2 = ColorHex::parse("#00ff80").unwrap();
+        assert_eq!(ratatui_color(&c2), Color::Rgb(0x00, 0xff, 0x80));
+    }
+
+    #[test]
+    fn widget_render_handles_sparse_and_unsorted_snapshot_rows() {
+        let mut model = SidebarModel::new("sidebar");
+        let snapshot = RenderSnapshot {
+            size: Size::new(20, 4).unwrap(),
+            cursor: RenderCursor {
+                x: 0,
+                y: 0,
+                style: cmux::RenderCursorStyle::Block,
+                blink: false,
+                visible: false,
+                color: None,
+            },
+            default_fg: ColorHex::parse("#ffffff").unwrap(),
+            default_bg: ColorHex::parse("#000000").unwrap(),
+            scrollback_rows: 0,
+            rows: vec![
+                RenderRow {
+                    row: 2,
+                    runs: vec![RenderRun {
+                        text: "row2".to_string(),
+                        fg: None,
+                        bg: None,
+                        attrs: RenderRun::ATTR_BOLD,
+                        underline: None,
+                        width_hint: None,
+                    }],
+                },
+                RenderRow {
+                    row: 0,
+                    runs: vec![RenderRun {
+                        text: "row0".to_string(),
+                        fg: None,
+                        bg: None,
+                        attrs: 0,
+                        underline: None,
+                        width_hint: None,
+                    }],
+                },
+            ],
+        };
+        model.apply_snapshot(snapshot);
+        assert_eq!(model.rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![0, 2]);
+        let area = Rect::new(0, 0, 20, 6);
+        let mut buf = Buffer::empty(area);
+        SidebarWidget::new(&model).without_block().render(area, &mut buf);
+        let row_text = |y: u16| (0..4).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        assert_eq!(row_text(0), "row0");
+        assert_eq!(row_text(1), "    ");
+        assert_eq!(row_text(2), "row2");
     }
 }

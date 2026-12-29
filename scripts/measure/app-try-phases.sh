@@ -18,6 +18,8 @@
 # Prints one `APP_TRY_PHASES {json}` line per try (phases in ms, from `cmux --json app try status`) and an
 # `APP_TRY_SUMMARY {json}` line (median ms per phase and mode).
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 runs=3 modes="channel,sha" dmg="" keep=""
@@ -43,18 +45,18 @@ side="$root/scripts/cmux-next/side-instance.sh"
 current="" mnt=""
 cleanup() {
   if [[ -n "$current" ]]; then "$side" stop "$current" >/dev/null 2>&1; "$side" remove "$current" >/dev/null 2>&1; fi
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   [[ -n "$keep" ]] || rm -rf "$work"
 }
 trap cleanup EXIT
 
 echo "app-try-phases: host $(hostname -s) macOS $(sw_vers -productVersion) harness $(git rev-parse HEAD) dmg $dmg"
 t0=$SECONDS
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "app-try-phases: download failed" >&2; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "ATP" || { echo "app-try-phases: download failed" >&2; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app" || exit 3
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 rm -f "$work/nightly.dmg"
 golden="$work/app/cmux NIGHTLY.app"
 plist="$golden/Contents/Info.plist"

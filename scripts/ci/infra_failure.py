@@ -53,7 +53,7 @@ def pattern(name: str, regex: str, why: str, retry: bool = True) -> Pattern:
 RUNNER_LOST = (r"lost communication with the server|The runner has received a shutdown signal"
                r"|The hosted runner encountered an error")
 DISK_FULL = r"No space left on device"
-RUNNER_HOOK_REFUSED = r"glaeda-cmux-runner-hook: refused: "
+RUNNER_HOOK_REFUSED = r"(?:cmux-runner-hook|glaeda-cmux-runner-hook): refused: "
 # Shared with base_red_excuse.py's setup_tool_missing (it imports this string), not an INFRA retry: a tool-setup
 # action (`uses: oven-sh/setup-bun@...`) that restored its tool cache and then found no tool there, in @actions/io's
 # words. hq#47615's 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12, 2026-12-02): `Set up Bun`
@@ -124,6 +124,8 @@ CODE = (
     pattern("rust-error", r"^error(?:\[[\w:]+\])?: .*\n\s*--> \S+:\d+:\d+|^error: aborting due to", ""),
     pattern("compile-error", r"\S+\.(?:swift|m|mm|c|h|cc|cpp|ts|tsx|js|mjs|py|rs|zig|go):\d+:\d+: error: ", ""),
     pattern("swift-test", r"^✘ (?:Test|Suite) .+ (?:recorded an issue|failed after)|\.swift:\d+: error: -\[", ""),
+    pattern("simulator-test", r"^iOS simulator test cases: Failed [1-9]\d*,"
+            r"|^FAILED: CmuxMobileKit-Package / \S+ / \S+ / \S+", ""),
     pattern("rust-test", r"^test .+ \.\.\. FAILED$|^failures:$|panicked at ", ""),
     pattern("python-test", r"^(?:FAIL|ERROR): test\w* \(|^AssertionError|^FAILED \S+::", ""),
     pattern("js-test", r"^\(fail\) |^ FAIL |✗ .+ failed|Tests? Files? +\d+ failed|AssertionError", ""),

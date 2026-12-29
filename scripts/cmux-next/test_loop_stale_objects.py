@@ -5,6 +5,7 @@ A slot Mac, 2026-12-13: try/deps held 24.4 GiB, 19.0 GiB of it .rcgu.o in 168171
 unit's newest rlib; touch_live_units' mark by unit hash kept every one, so budget_profile freed nothing.
 Run: python3 scripts/cmux-next/test_loop_stale_objects.py
 """
+from __future__ import annotations
 import importlib.util
 import os
 import tempfile

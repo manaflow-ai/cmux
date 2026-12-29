@@ -98,12 +98,12 @@ export class SyntaxEngine {
   installLanguages(pack: unknown): void {
     const parsed = parseDiffLanguagePack(pack);
     const warnings = [...parsed.warnings];
-    const internal = new Map(
-      parsed.languages.map((language) => [
-        language.id.toLowerCase(),
-        `cmux-user-${language.id.toLowerCase()}-${language.fingerprint}`,
-      ]),
-    );
+    const internal = new Map<string, string>();
+    for (let i = 0; i < parsed.languages.length; i += 1) {
+      const language = parsed.languages[i]!;
+      const lower = language.id.toLowerCase();
+      internal.set(lower, `cmux-user-${lower}-${language.fingerprint}`);
+    }
     const grammars = new Map<string, { grammar: CustomGrammar; embedded: string[] }>();
     const custom = parsed.languages.map((language) => {
       const id = internal.get(language.id.toLowerCase())!;
@@ -138,7 +138,9 @@ export class SyntaxEngine {
   }
 
   private start(): Promise<HighlighterCore> {
-    this.highlighter ??= this.themes.then((themes) => this.dependencies.createHighlighter(themes));
+    if (!this.highlighter) {
+      this.highlighter = this.themes.then((themes) => this.dependencies.createHighlighter(themes));
+    }
     return this.highlighter;
   }
 

@@ -269,9 +269,11 @@ impl ColorHex {
 }
 
 fn valid_color(value: &str) -> bool {
-    value.len() == 7
-        && value.starts_with('#')
-        && value[1..].bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    matches!(
+        value.as_bytes(),
+        [b'#', rest @ ..]
+            if rest.len() == 6 && rest.iter().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

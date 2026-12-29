@@ -3,11 +3,12 @@
 //! Compiling one binary instead of one per `tests/*.rs` file avoids
 //! repeated rustc invocations and link steps for each test file.
 //! Standalone `[[test]]` entries remain in `Cargo.toml` for files that
-//! measure process-wide CPU usage (`encode_workers`) or are invoked
-//! directly by `--test <name>` (`grow_duress`).
+//! measure process-wide CPU usage (`encode_workers`).
 
 #[path = "../bundle_bounds.rs"]
 mod bundle_bounds;
+#[path = "../grow_duress.rs"]
+mod grow_duress;
 #[path = "../peer.rs"]
 mod peer;
 #[path = "../roundtrip.rs"]

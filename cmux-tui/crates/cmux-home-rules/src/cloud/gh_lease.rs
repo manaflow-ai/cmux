@@ -93,18 +93,18 @@ pub fn renew_wait_secs(expires_at_ms: u64, now_ms: f64) -> f64 {
 
 /// The wait after `failures` failures in a row.
 pub fn retry_delay_secs(failures: usize) -> u64 {
-    let last = RETRY_DELAYS_SECS.len() - 1;
+    let last = RETRY_DELAYS_SECS.len().saturating_sub(1);
     RETRY_DELAYS_SECS.get(failures.min(last)).copied().unwrap_or(300)
 }
 
 /// The seq an account change starts from: past the last one and at least now.
 pub fn account_seq(seq: u64, now_ms: f64) -> u64 {
-    (seq + 1).max(now_ms as u64)
+    seq.saturating_add(1).max(crate::ops::f64_to_u64_saturating(now_ms))
 }
 
 /// The seq to resend with after a stale reply that held `held` (or none).
 pub fn stale_seq(seq: u64, held: Option<u64>) -> u64 {
-    seq.max(held.unwrap_or(seq)) + 1
+    seq.max(held.unwrap_or(seq)).saturating_add(1)
 }
 
 /// How many times `take` sends before a still-stale reply counts as a failure.
@@ -208,7 +208,9 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "gh_lease_retry_delay" => {
             let r: TimingRequest = parse(request)?;
-            Ok(json!({ "waitSecs": retry_delay_secs(r.failures), "failures": r.failures + 1 }))
+            Ok(
+                json!({ "waitSecs": retry_delay_secs(r.failures), "failures": r.failures.saturating_add(1) }),
+            )
         }
         "gh_lease_account_seq" => {
             let r: TimingRequest = parse(request)?;

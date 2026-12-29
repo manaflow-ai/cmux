@@ -178,7 +178,9 @@ pub(super) type Chunks = Vec<([u8; 32], u32)>;
 pub(super) const RECIPE_MAGIC: &[u8] = b"cmux-cdc1\n";
 
 pub(super) fn encode_recipe(size: u64, chunks: &[([u8; 32], u32)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(RECIPE_MAGIC.len() + 8 + chunks.len() * 36);
+    let mut out = Vec::with_capacity(
+        RECIPE_MAGIC.len().saturating_add(8).saturating_add(chunks.len().saturating_mul(36)),
+    );
     out.extend_from_slice(RECIPE_MAGIC);
     out.extend_from_slice(&size.to_le_bytes());
     for (hash, len) in chunks {

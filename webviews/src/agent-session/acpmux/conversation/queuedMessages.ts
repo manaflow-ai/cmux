@@ -30,10 +30,15 @@ export const isAgentEntry = (entry: QueuedEntry) => entry.message !== undefined 
 
 /// Whether a queue entry is a guest's prompt: held for the owner, or a guest's the owner approved.
 /// A teammate's prompt stays a pending prompt under their name (ComposerQueue.tsx).
-export const isHeldEntry = (entry: QueuedEntry) => entry.awaitingOwner === true || isGuest(entry.author);
+export const isHeldEntry = (entry: QueuedEntry) =>
+  entry.awaitingOwner === true || (entry.author !== undefined && isGuest(entry.author));
 
 /// Whether a queue entry draws as a received message.
-const isReceivedEntry = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(entry);
+const isReceivedEntry = (entry: QueuedEntry) =>
+  entry.message !== undefined ||
+  entry.inbox !== undefined ||
+  entry.awaitingOwner === true ||
+  (entry.author !== undefined && isGuest(entry.author));
 
 /// Whether a queue entry is acpmux's own prompt to the chat's agent (a surge digest, a subagent's
 /// resume, a cut turn's continuation: model.ts `system`, acpmux hub/queue_origin.rs). Leo,
@@ -42,16 +47,36 @@ const isReceivedEntry = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEnt
 /// steer rows, with none of the person's actions (ComposerQueue.tsx `SystemNotes`).
 export const isSystemEntry = (entry: QueuedEntry) => entry.system !== undefined || entry.retry !== undefined;
 
-const notOwn = (entry: QueuedEntry) => isReceivedEntry(entry) || isSystemEntry(entry);
-
 /// The person's own queued prompts, in the queue's order.
 export function ownQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
-  return queue.some(notOwn) ? queue.filter((entry) => !notOwn(entry)) : queue;
+  const len = queue.length;
+  let out: QueuedEntry[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const entry = queue[i]!;
+    if (
+      entry.message !== undefined ||
+      entry.inbox !== undefined ||
+      entry.system !== undefined ||
+      entry.retry !== undefined ||
+      entry.awaitingOwner === true ||
+      (entry.author !== undefined && isGuest(entry.author))
+    ) {
+      if (out === undefined) out = queue.slice(0, i);
+    } else if (out !== undefined) {
+      out.push(entry);
+    }
+  }
+  return out ?? queue;
 }
 
 /// acpmux's own prompts waiting in the queue, in its order: the notes apart from the steer rows.
 export function systemQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
-  return queue.filter((entry) => !isReceivedEntry(entry) && isSystemEntry(entry));
+  const out: QueuedEntry[] = [];
+  for (let i = 0; i < queue.length; i += 1) {
+    const entry = queue[i]!;
+    if ((entry.system !== undefined || entry.retry !== undefined) && !isReceivedEntry(entry)) out.push(entry);
+  }
+  return out;
 }
 
 /// Whether a queue entry shows at once. A person's prompt does: one the person just sent is a whole
@@ -88,20 +113,36 @@ let version = 0;
 /// The queue's agent messages and guests' prompts as transcript rows (kind `QUEUED_MESSAGE`), in the
 /// queue's order. The same entries give the same array back, so the transcript's rows keep their identity.
 export function queuedMessageRows(queue: AcpmuxSnapshot["queue"], last?: readonly AcpmuxRow[]): readonly AcpmuxRow[] {
-  const rows: AcpmuxRow[] = [];
-  for (const entry of queue) {
-    const person = isHeldEntry(entry) ? entry.author : undefined;
-    const message = isHeldEntry(entry)
-      ? { name: person?.name ?? "", text: entry.prompt, raw: entry.prompt, fromPerson: true as const }
-      : entry.message;
-    // An inbox notice draws as its threads, each another agent's line, never its text for the agent.
-    // One that names no thread (direct.ts `mergeQueue`) has nothing to draw.
-    const notice = !message && !isHeldEntry(entry) && entry.inbox?.threads.length ? entry.inbox : undefined;
-    if (!message && !notice) continue;
+  let rows: AcpmuxRow[] | undefined;
+  let sameAsLast = last !== undefined;
+  let rowCount = 0;
+  for (let i = 0; i < queue.length; i += 1) {
+    const entry = queue[i]!;
+    const held = entry.awaitingOwner === true || (entry.author !== undefined && isGuest(entry.author));
+    if (!held && entry.message === undefined && !entry.inbox?.threads.length) continue;
     // The first message may explain a Stop hold, once for the run.
-    const lead = rows.length === 0;
+    const lead = rowCount === 0;
     let row = rowsByEntry.get(entry);
     if (!row || Boolean(row.queuedMessage?.lead) !== lead) {
+      const person = held ? entry.author : undefined;
+      const message = held
+        ? { name: person?.name ?? "", text: entry.prompt, raw: entry.prompt, fromPerson: true as const }
+        : entry.message;
+      // An inbox notice draws as its threads, each another agent's line, never its text for the agent.
+      // One that names no thread (direct.ts `mergeQueue`) has nothing to draw.
+      const notice = !message && !held && entry.inbox?.threads.length ? entry.inbox : undefined;
+      const qm: NonNullable<AcpmuxRow["queuedMessage"]> = { promptId: entry.id };
+      if (entry.next) qm.next = true;
+      if (lead) qm.lead = true;
+      if (entry.heldByStop) qm.heldByStop = true;
+      if (person) qm.person = person;
+      if (entry.awaitingOwner) {
+        qm.held = true;
+        if (entry.revision !== undefined) qm.revision = entry.revision;
+        // Approvable only with its record at the current revision (direct.ts Hold): the one place
+        // the card learns it may offer Approve.
+        if (entry.updating || entry.revision === undefined) qm.updating = true;
+      }
       row = {
         id: queuedMessageRowId(entry.id),
         version: ++version,
@@ -109,29 +150,44 @@ export function queuedMessageRows(queue: AcpmuxSnapshot["queue"], last?: readonl
         kind: QUEUED_MESSAGE,
         text: message ? message.text : inboxText(notice!),
         incoming: message ? { kind: "message", message } : { kind: "inbox", notice: notice! },
-        queuedMessage: {
-          promptId: entry.id,
-          ...(entry.next ? { next: true } : {}),
-          ...(lead ? { lead: true } : {}),
-          ...(entry.heldByStop ? { heldByStop: true } : {}),
-          ...(person ? { person } : {}),
-          ...(entry.awaitingOwner ? { held: true } : {}),
-          ...(entry.awaitingOwner && entry.revision !== undefined ? { revision: entry.revision } : {}),
-          // Approvable only with its record at the current revision (direct.ts Hold): the one place
-          // the card learns it may offer Approve.
-          ...(entry.awaitingOwner && (entry.updating || entry.revision === undefined) ? { updating: true } : {}),
-        },
+        queuedMessage: qm,
         untyped: true,
-        ...(entry.images?.length ? { images: entry.images } : {}),
-        // A held prompt's other attachments (documents, audio, links), drawn on its card.
-        ...(isHeldEntry(entry) && entry.inlineParts?.length ? { inlineParts: entry.inlineParts } : {}),
       };
+      if (entry.images?.length) row.images = entry.images;
+      // A held prompt's other attachments (documents, audio, links), drawn on its card.
+      if (held && entry.inlineParts?.length) row.inlineParts = entry.inlineParts;
       rowsByEntry.set(entry, row);
     }
+    if (sameAsLast) {
+      if (rowCount < last!.length && last![rowCount] === row) {
+        rowCount += 1;
+        continue;
+      }
+      sameAsLast = false;
+      rows = last!.slice(0, rowCount);
+    }
+    if (rows === undefined) rows = [];
     rows.push(row);
+    rowCount += 1;
   }
-  if (last && last.length === rows.length && last.every((row, index) => row === rows[index])) return last;
-  return rows;
+  if (sameAsLast) {
+    if (rowCount === last!.length) return last!;
+    return last!.slice(0, rowCount);
+  }
+  return rows ?? [];
+}
+
+function buildQueuedImageAttachment(image: QueuedPromptImage, src: string | undefined): ComposerAttachment {
+  const attachment: ComposerAttachment = {
+    id: image.id,
+    kind: "image",
+    name: image.name ?? "image",
+    mimeType: image.mimeType,
+    size: 0,
+  };
+  if (src?.startsWith("data:")) attachment.data = src.slice(src.indexOf(",") + 1);
+  if (image.source) attachment.source = image.source;
+  return attachment;
 }
 
 /// A queued prompt's images as the composer's attachments, each with its bytes (the entry's own, else
@@ -140,18 +196,28 @@ export function queuedAttachments(
   images: readonly QueuedPromptImage[] | undefined,
   readImage?: (id: string) => Promise<string | undefined>,
 ): Promise<ComposerAttachment[]> {
+  if (!images || images.length === 0) return Promise.resolve([]);
+  let needsRead = false;
+  if (readImage) {
+    for (let i = 0; i < images.length; i += 1) {
+      if (images[i]!.src === undefined) {
+        needsRead = true;
+        break;
+      }
+    }
+  }
+  if (!needsRead) {
+    const out: ComposerAttachment[] = [];
+    for (let i = 0; i < images.length; i += 1) {
+      const image = images[i]!;
+      out.push(buildQueuedImageAttachment(image, image.src));
+    }
+    return Promise.resolve(out);
+  }
   return Promise.all(
-    (images ?? []).map(async (image): Promise<ComposerAttachment> => {
+    images.map(async (image): Promise<ComposerAttachment> => {
       const src = image.src ?? (readImage ? await readImage(image.id) : undefined);
-      return {
-        id: image.id,
-        kind: "image",
-        name: image.name ?? "image",
-        mimeType: image.mimeType,
-        size: 0,
-        ...(src?.startsWith("data:") ? { data: src.slice(src.indexOf(",") + 1) } : {}),
-        ...(image.source ? { source: image.source } : {}),
-      };
+      return buildQueuedImageAttachment(image, src);
     }),
   );
 }
@@ -159,7 +225,11 @@ export function queuedAttachments(
 /// Whether an image of the prompt could not be read back (no local copy, and the read failed): taking
 /// the prompt into the composer then would lose it, so Edit message leaves it in the queue.
 export function lacksImageBytes(attachments: readonly ComposerAttachment[]): boolean {
-  return attachments.some((attachment) => attachment.kind === "image" && !attachment.data);
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "image" && !attachment.data) return true;
+  }
+  return false;
 }
 
 /// Restores a queued prompt's text and attachments (both inline base64 images and linked images /
@@ -175,13 +245,35 @@ export async function queuedPromptRestore(
       attachments: await queuedAttachments(entry.images, readImage),
     };
   }
-  const byId = new Map((entry.images ?? []).map((image) => [image.id, image]));
-  const usedImageIds = new Set<string>();
+  let byId: Map<string, QueuedPromptImage> | undefined;
+  let usedImageIds: Set<string> | undefined;
+  const entryImages = entry.images;
+  if (entryImages && entryImages.length > 0) {
+    byId = new Map();
+    usedImageIds = new Set();
+    for (let i = 0; i < entryImages.length; i += 1) {
+      const image = entryImages[i]!;
+      byId.set(image.id, image);
+    }
+  }
+  let imageBlockIndices: Set<number> | undefined;
+  let companionByBlockIndex: Map<number, (typeof parts)[number]> | undefined;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.kind === "image" && part.blockIndex !== undefined) {
+      if (imageBlockIndices === undefined) imageBlockIndices = new Set();
+      imageBlockIndices.add(part.blockIndex);
+    } else if (part.kind === "file" && part.companionOf !== undefined) {
+      if (companionByBlockIndex === undefined) companionByBlockIndex = new Map();
+      if (!companionByBlockIndex.has(part.companionOf)) companionByBlockIndex.set(part.companionOf, part);
+    }
+  }
   const attachments: ComposerAttachment[] = [];
   let text = "";
   let sawTextPart = false;
   let sawPlaced = false;
-  for (const [index, part] of parts.entries()) {
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!;
     if (part.kind === "text") {
       sawTextPart = true;
       text += withoutAttachedFileNotes(part.text);
@@ -197,33 +289,39 @@ export async function queuedPromptRestore(
     if (
       part.kind === "file" &&
       part.companionOf !== undefined &&
-      parts.some((image) => image.kind === "image" && image.blockIndex === part.companionOf)
+      imageBlockIndices !== undefined &&
+      imageBlockIndices.has(part.companionOf)
     ) {
       continue;
     }
     if (part.kind === "image") {
-      usedImageIds.add(part.id);
-      const known = byId.get(part.id);
+      if (usedImageIds !== undefined) usedImageIds.add(part.id);
+      const known = byId?.get(part.id);
       const src = part.src ?? known?.src ?? (readImage ? await readImage(part.id) : undefined);
       const companion =
-        part.blockIndex === undefined
+        part.blockIndex === undefined || companionByBlockIndex === undefined
           ? undefined
-          : parts.find((file) => file.kind === "file" && file.companionOf === part.blockIndex);
+          : companionByBlockIndex.get(part.blockIndex);
       const id = part.attachmentId ?? part.id;
       const placed = part.placed === true;
       const companionPath = companion?.kind === "file" && companion.uri ? attachmentPath(companion.uri) : undefined;
       const companionName = companion?.kind === "file" ? companion.name : undefined;
-      attachments.push({
+      const attachment: ComposerAttachment = {
         id,
         kind: "image",
-        ...(placed ? { inline: true } : {}),
         name: part.name ?? known?.name ?? "image",
         mimeType: part.mimeType,
         size: 0,
-        ...(src?.startsWith("data:") ? { data: src.slice(src.indexOf(",") + 1) } : {}),
-        ...(companionPath ? { originalPath: companionPath, originalName: companionName } : {}),
-        ...((part.source ?? known?.source) ? { source: part.source ?? known?.source } : {}),
-      });
+      };
+      if (placed) attachment.inline = true;
+      if (src?.startsWith("data:")) attachment.data = src.slice(src.indexOf(",") + 1);
+      if (companionPath) {
+        attachment.originalPath = companionPath;
+        attachment.originalName = companionName;
+      }
+      const source = part.source ?? known?.source;
+      if (source) attachment.source = source;
+      attachments.push(attachment);
       if (placed) {
         sawPlaced = true;
         text += inlineToken(id);
@@ -235,17 +333,18 @@ export async function queuedPromptRestore(
       if (!path) return { text: entry.prompt, attachments: [], unavailable: part.name };
       const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
       const placed = part.placed === true;
-      attachments.push({
+      const attachment: ComposerAttachment = {
         id,
         kind: "link",
-        ...(placed ? { inline: true } : {}),
         name: part.name,
         mimeType: part.mimeType ?? "",
         size: part.size ?? 0,
         path,
-        ...(part.video ? { video: part.video } : {}),
-        ...(part.source ? { source: part.source } : {}),
-      });
+      };
+      if (placed) attachment.inline = true;
+      if (part.video) attachment.video = part.video;
+      if (part.source) attachment.source = part.source;
+      attachments.push(attachment);
       if (placed) {
         sawPlaced = true;
         text += inlineToken(id);
@@ -255,15 +354,16 @@ export async function queuedPromptRestore(
     if (part.kind === "pasted" && part.text) {
       const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
       const placed = part.placed === true;
-      attachments.push({
+      const attachment: ComposerAttachment = {
         id,
         kind: "pasted",
-        ...(placed ? { inline: true } : {}),
         name: part.name,
         mimeType: "text/plain",
         size: part.text.length,
         text: part.text,
-      });
+      };
+      if (placed) attachment.inline = true;
+      attachments.push(attachment);
       if (placed) {
         sawPlaced = true;
         text += inlineToken(id);
@@ -274,9 +374,18 @@ export async function queuedPromptRestore(
     // report a partial draft as safe to dequeue (also covers unknown file parts).
     return { text: entry.prompt, attachments: [], unavailable: part.name };
   }
-  const extraImages = (entry.images ?? []).filter((image) => !usedImageIds.has(image.id));
-  if (extraImages.length) {
-    attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
+  if (entryImages && entryImages.length > 0 && usedImageIds !== undefined) {
+    let extraImages: QueuedPromptImage[] | undefined;
+    for (let i = 0; i < entryImages.length; i += 1) {
+      const image = entryImages[i]!;
+      if (!usedImageIds.has(image.id)) {
+        if (extraImages === undefined) extraImages = [];
+        extraImages.push(image);
+      }
+    }
+    if (extraImages) {
+      attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
+    }
   }
   const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt) || text;
   return { text: finalText, attachments };

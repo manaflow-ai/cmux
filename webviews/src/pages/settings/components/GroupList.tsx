@@ -105,7 +105,21 @@ export function GroupList({
 }) {
   // Opening a category draws the rows a window can show (and the focused one) at once and the
   // rest in a transition after that frame, so a 123-row category opens at the cost of 24 rows.
-  const focusIndex = focus ? groups.flatMap((group) => group.rows).findIndex((row) => row.key === focus) : -1;
+  let focusIndex = -1;
+  if (focus) {
+    let seen = 0;
+    for (let g = 0; g < groups.length; g += 1) {
+      const groupRows = groups[g]!.rows;
+      for (let r = 0; r < groupRows.length; r += 1) {
+        if (groupRows[r]!.key === focus) {
+          focusIndex = seen + r;
+          break;
+        }
+      }
+      if (focusIndex >= 0) break;
+      seen += groupRows.length;
+    }
+  }
   const [all, setAll] = useState(() => !drewFirstCategory);
   useEffect(() => {
     drewFirstCategory = true;
@@ -116,8 +130,16 @@ export function GroupList({
   // (SearchGroup), so a one-letter search that matches 300 rows draws the rows a window shows.
   if (shown)
     return groups.map((group) => {
-      const keys = group.rows.filter((row) => shown.has(row.key)).map((row) => row.key);
-      if (keys.length === 0) return null;
+      let keys = "";
+      let eagerKeys = "";
+      const groupRows = group.rows;
+      for (let i = 0; i < groupRows.length; i += 1) {
+        const key = groupRows[i]!.key;
+        if (!shown.has(key)) continue;
+        keys = keys ? `${keys}\n${key}` : key;
+        if (eager && eager.has(key)) eagerKeys = eagerKeys ? `${eagerKeys}\n${key}` : key;
+      }
+      if (!keys) return null;
       const proposed = group as ArrangedGroup;
       return (
         <SearchGroup
@@ -125,8 +147,8 @@ export function GroupList({
           group={group}
           title={proposed.untitled ? "" : text(group.title)}
           help={groupHelp?.[group.key]}
-          keys={keys.join("\n")}
-          eager={eager ? keys.filter((key) => eager.has(key)).join("\n") : keys.join("\n")}
+          keys={keys}
+          eager={eager ? eagerKeys : keys}
         />
       );
     });

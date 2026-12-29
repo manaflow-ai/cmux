@@ -249,38 +249,35 @@ final class HomeNewMessageView: NSView {
 
     /// The line under the field (a refusal), or nil to hide it.
     func say(_ text: String?) {
-        notice.stringValue = text ?? ""
-        notice.isHidden = text == nil
-        needsLayout = true
+        let next = text ?? "", hide = text == nil
+        guard notice.stringValue != next || notice.isHidden != hide else { return }
+        notice.stringValue = next; notice.isHidden = hide; needsLayout = true
     }
 
     // MARK: Layout
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        let width = bounds.width
-        let fieldHeight = field.height(forWidth: width)
+        let width = bounds.width, fieldHeight = field.height(forWidth: width), row = HomeSidebarHeaderLayout.chatTopRow
         // Under the chat's top row, as Messages puts To: under its toolbar: at the top the label sat
         // under the traffic lights and beside Chats (the person, 2026-11-24: "something under the
         // traffic light").
-        let row = HomeSidebarHeaderLayout.chatTopRow
-        field.frame = NSRect(x: 0, y: row, width: width, height: fieldHeight)
+        place(field, NSRect(x: 0, y: row, width: width, height: fieldHeight))
         var top = row + fieldHeight
         if !notice.isHidden {
             let height = ceil(notice.size(forWidth: width - 28).height)
-            notice.frame = NSRect(x: 14, y: top + 6, width: width - 28, height: height)
-            top += height + 12
+            place(notice, NSRect(x: 14, y: top + 6, width: width - 28, height: height)); top += height + 12
         }
-        content.frame = NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
+        place(content, NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top)))
         // The conversation's own header (name, avatar) sits under the To: field, as in Messages.
         let header = host?.headerHeight ?? composer?.headerHeight ?? 0
         let inner = NSRect(x: 0, y: -header, width: width, height: content.bounds.height + header)
-        for view in [host as NSView?, composer as NSView?].compactMap({ $0 }) where view.frame != inner { view.frame = inner }
-        let suggestions = field.suggestions
-        // Under the refusal line when it shows, so the Chiefs listed before anyone is chosen never hide it.
-        let listTop = notice.isHidden ? field.frame.maxY + 2 : notice.frame.maxY + 6
+        if let host { place(host, inner) }; if let composer { place(composer, inner) }
+        let suggestions = field.suggestions, listTop = notice.isHidden ? field.frame.maxY + 2 : notice.frame.maxY + 6
         let height = min(suggestions.preferredHeight, max(0, bounds.height - listTop - 18))
-        suggestions.frame = NSRect(x: 10, y: listTop, width: max(0, width - 20), height: height)
+        place(suggestions, NSRect(x: 10, y: listTop, width: max(0, width - 20), height: height))
     }
 }
 

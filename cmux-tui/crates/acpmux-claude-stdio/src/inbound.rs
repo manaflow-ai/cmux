@@ -12,15 +12,20 @@ impl Translator {
     /// Translate one line from claude's stdout into ACP messages for the hub.
     pub async fn inbound(&self, line: &Value) -> Vec<Message> {
         // A Ctrl-B the hub stopped waiting for leaves no mark (`end_background_asks`).
-        let now = std::time::Instant::now();
-        self.end_background_asks(false, |_, deadline| deadline.is_some_and(|d| d <= now)).await;
+        if self.has_background_asks.load(Ordering::Acquire) {
+            let now = std::time::Instant::now();
+            self.end_background_asks(false, |_, deadline| deadline.is_some_and(|d| d <= now)).await;
+        }
         // A `/rename` acpmux wrote is never the chat's (`live_name.rs`).
-        if let Some(answer) = self.rename_line(line).await {
+        if self.has_renaming.load(Ordering::Acquire)
+            && let Some(answer) = self.rename_line(line).await
+        {
             return answer;
         }
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
-        let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
+        let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
+        let main_line = parent.is_none();
         // A hook run's report (`--include-hook-events`): counted (hook_bytes.rs), and a run that
         // said something becomes one bounded `hook_run` row the Verbose view shows (hook_runs.rs);
         // the raw line itself stays out of the log.
@@ -28,12 +33,11 @@ impl Translator {
             if let Some(counted) = hook_bytes::response_bytes(line) {
                 self.hook_bytes.add(counted);
             }
-            let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
             let sid = self.line_session(parent);
             let Some(run) = self.hook_bytes.failures.accept(&sid, line) else { return Vec::new() };
             return vec![Message::notification(
                 method::SESSION_UPDATE,
-                json!({"sessionId": sid, "update": run}),
+                json!({"sessionId": &*sid, "update": run}),
             )];
         }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
@@ -76,10 +80,9 @@ impl Translator {
             }
         }
         // A subagent's lines stream under its own session, ended or not (`subagent_route`).
-        let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
         let sid = self.line_session(parent);
         let upd = |u: Value| {
-            Message::notification(method::SESSION_UPDATE, json!({"sessionId": sid, "update": u}))
+            Message::notification(method::SESSION_UPDATE, json!({"sessionId": &*sid, "update": u}))
         };
         let mut out = Vec::new();
         // A subagent line of a resume this harness never started: it runs again (`place_resume`).
@@ -191,7 +194,7 @@ impl Translator {
                 }
             }
             "stream_event" => {
-                let ev = line.get("event").cloned().unwrap_or(Value::Null);
+                let ev = line.get("event").unwrap_or(&Value::Null);
                 match ev.get("type").and_then(Value::as_str) {
                     Some("message_start") => {
                         if let Some(id) = ev.pointer("/message/id").and_then(Value::as_str) {
@@ -214,29 +217,26 @@ impl Translator {
                     }
                     // A tool call is named as its block starts (early_calls.rs).
                     Some("content_block_start") => {
-                        if let Some(call) = self.announce_tool(&ev, &sid, parent).await {
+                        if let Some(call) = self.announce_tool(ev, &sid, parent).await {
                             out.push(upd(call));
                         }
                     }
                     Some("content_block_delta") => {
-                        let d = ev.get("delta").cloned().unwrap_or(Value::Null);
+                        let d = ev.get("delta").unwrap_or(&Value::Null);
                         match d.get("type").and_then(Value::as_str) {
                             Some("text_delta") => {
+                                let text = d.get("text").and_then(Value::as_str).unwrap_or("");
                                 // Claude Code emits the chat's text as stream events (rather than
                                 // a whole `assistant` line). Mark real streamed output before the
                                 // result arrives, so a text-only turn whose result reports zero
                                 // API turns is not mistaken for resumed-process startup noise.
-                                if parent.is_none()
-                                    && d.get("text")
-                                        .and_then(Value::as_str)
-                                        .is_some_and(|text| !text.is_empty())
-                                {
+                                if parent.is_none() && !text.is_empty() {
                                     self.turn_output.store(true, Ordering::SeqCst);
                                 }
                                 if let Some(p) = parent {
-                                    self.streamed_subagents.lock().await.insert(p.to_owned());
+                                    self.mark_streamed_subagent(p).await;
                                 }
-                                let mut chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": d.get("text").and_then(Value::as_str).unwrap_or("")}});
+                                let mut chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
                                 if let Some(id) =
                                     self.message_ids.lock().await.get(parent.unwrap_or(""))
                                 {
@@ -246,7 +246,7 @@ impl Translator {
                             }
                             Some("thinking_delta") => {
                                 if let Some(p) = parent {
-                                    self.streamed_subagents.lock().await.insert(p.to_owned());
+                                    self.mark_streamed_subagent(p).await;
                                 } else {
                                     self.model_clock.thought();
                                 }
@@ -298,25 +298,22 @@ impl Translator {
                         out.push(upd(chunk));
                     }
                 }
-                for c in line
-                    .pointer("/message/content")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
+                for c in
+                    line.pointer("/message/content").and_then(Value::as_array).into_iter().flatten()
                 {
                     if c.get("type").and_then(Value::as_str) == Some("tool_use") {
                         let name = c.get("name").and_then(Value::as_str).unwrap_or("tool");
-                        let input = c.get("input").cloned().unwrap_or(Value::Null);
+                        let input = c.get("input").unwrap_or(&Value::Null);
                         // A subagent comes before its Agent tool call, so a client
                         // that draws subagents can leave the call out.
                         if let ("Task" | "Agent" | "Workflow", Some(id)) =
                             (name, c.get("id").and_then(Value::as_str))
                         {
-                            out.push(upd(self.spawn_subagent(id, name, &input).await));
+                            out.push(upd(self.spawn_subagent(id, name, input).await));
                         }
                         // A call of the chat's own that blocks its turn (`foreground_work.rs`).
                         if main_line && let Some(id) = c.get("id").and_then(Value::as_str) {
-                            self.foreground_call(name, id, &input).await;
+                            self.foreground_call(name, id, input).await;
                         }
                         // Every shell, so one moved to the background later
                         // keeps its command (cx-ncc.84). A Monitor runs its
@@ -333,7 +330,7 @@ impl Translator {
                             let mut shells = self.background_shells.lock().await;
                             let shell =
                                 shells.entry(id.to_owned()).or_insert_with(|| BackgroundShell {
-                                    sid: sid.clone(),
+                                    sid: sid.as_ref().to_owned(),
                                     command: String::new(),
                                     description: None,
                                     task: None,
@@ -375,9 +372,9 @@ impl Translator {
                         if parent.is_none()
                             && let Some(id) = c.get("id").and_then(Value::as_str)
                         {
-                            self.note_loop_call(id, name, &input).await;
+                            self.note_loop_call(id, name, input).await;
                         }
-                        let mut call = tool_call_fields(name, &input);
+                        let mut call = tool_call_fields(name, input);
                         call.set("sessionUpdate", json!("tool_call"));
                         call.set("toolCallId", c.get("id").cloned().unwrap_or(Value::Null));
                         call.set("status", json!("in_progress"));
@@ -479,11 +476,8 @@ impl Translator {
                 }
             }
             "user" => {
-                for c in line
-                    .pointer("/message/content")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
+                for c in
+                    line.pointer("/message/content").and_then(Value::as_array).into_iter().flatten()
                 {
                     if c.get("type").and_then(Value::as_str) == Some("tool_result") {
                         let text = match c.get("content") {
@@ -600,7 +594,7 @@ impl Translator {
                         let name = req.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
                         let input = req.get("input").cloned().unwrap_or(Value::Null);
                         let n = self.next_control.fetch_add(1, Ordering::SeqCst);
-                        let acp_id = Value::from(1_000_000 + n);
+                        let acp_id = Value::from(1_000_000_i64.saturating_add(n));
                         self.control_out.lock().await.insert(rid.clone(), acp_id.clone());
                         self.inputs.lock().await.insert(rid.clone(), input.clone());
                         // "Allow for this session" is offered only with a
@@ -632,7 +626,7 @@ impl Translator {
                             acp_id,
                             method::SESSION_REQUEST_PERMISSION,
                             json!({
-                                "sessionId": sid,
+                                "sessionId": &*sid,
                                 "toolCall": call,
                                 "options": options,
                             }),
@@ -700,10 +694,10 @@ impl Translator {
                 }
             }
             "control_response" => {
-                let resp = line.get("response").cloned().unwrap_or(Value::Null);
+                let resp = line.get("response").unwrap_or(&Value::Null);
                 let rid = resp.get("request_id").and_then(Value::as_str).unwrap_or("");
                 let ok = resp.get("subtype").and_then(Value::as_str) == Some("success");
-                let inner = resp.get("response").cloned().unwrap_or(Value::Null);
+                let inner = resp.get("response").unwrap_or(&Value::Null);
                 if rid.starts_with("init-") {
                     // The hub's `initialize` was answered when it was written
                     // (`outbound.rs`); Claude Code's own answer brings its commands.
@@ -755,7 +749,7 @@ impl Translator {
                     // task's end is its own event.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     self.pending.lock().await.remove(&id.to_string());
-                    out.push(super::workflows::stop_reply(acp, ok, &resp));
+                    out.push(super::workflows::stop_reply(acp, ok, resp));
                 } else if let Some(acp) = rid.strip_prefix("bg-") {
                     // A background_tasks answer (`BACKGROUND_TASKS`, Ctrl-B). Claude Code's
                     // SDK reads a missing `backgrounded` as true.
@@ -776,13 +770,13 @@ impl Translator {
                     });
                 } else if let Some(uuid) = rid.strip_prefix("rebatch-") {
                     // A line dropped to be written again with more messages (`steer_batch.rs`).
-                    out.extend(self.rebatched(uuid, ok, &inner).await);
+                    out.extend(self.rebatched(uuid, ok, inner).await);
                 } else if let Some(acp) = rid.strip_prefix("side-") {
                     // Claude Code's native `/btw` callback answers once with its result payload.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     self.pending.lock().await.remove(&id.to_string());
                     out.push(if ok {
-                        Message::ok(id, inner)
+                        Message::ok(id, inner.clone())
                     } else {
                         Message::err(
                             id,
@@ -795,7 +789,7 @@ impl Translator {
                     });
                 } else if let Some(rest) = rid.strip_prefix("unsteer-") {
                     // A steer taken back, or read first (`steer_withdraw.rs`).
-                    out.extend(self.steer_withdrawn(rest, ok, &inner).await);
+                    out.extend(self.steer_withdrawn(rest, ok, inner).await);
                 } else if let Some(acp) = rid.strip_prefix("now-") {
                     // A step stopped for a steer sent now (`MUX_STEP_NOW`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
@@ -807,7 +801,7 @@ impl Translator {
                     // Claude Code's own, whole.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     out.push(if ok {
-                        Message::ok(id, inner)
+                        Message::ok(id, inner.clone())
                     } else {
                         let why = resp.get("error").and_then(Value::as_str);
                         Message::err(
@@ -826,7 +820,7 @@ impl Translator {
                         Message::err(id, RpcError::internal(why))
                     });
                 } else if rid.starts_with("ctx-")
-                    && let Some(breakdown) = ok.then(|| context_breakdown(&inner)).flatten()
+                    && let Some(breakdown) = ok.then(|| context_breakdown(inner)).flatten()
                 {
                     // The turn's context breakdown (`get_context_usage`, asked at its result). A
                     // Claude Code that cannot answer leaves the last one, or none.

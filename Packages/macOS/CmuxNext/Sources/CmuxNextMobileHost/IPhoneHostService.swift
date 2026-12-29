@@ -1,9 +1,8 @@
 public import AppKit
 import CMUXAuthCore
-public import CmuxNextAgentPane
 public import CmuxNextCompat
-public import CmuxNextDesign
-import CmuxNextDaemon
+public import CmuxNextDesignTokens
+public import CmuxNextDaemon
 import CmuxNextKeepAwake
 import CmuxNextWakeups
 public import CmuxNextMobile
@@ -78,7 +77,7 @@ public final class IPhoneHostService {
         var newChatPicks: @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() }
         var computerName: @Sendable () async -> String
         /// The app's acpmux, for the phones' approval keys; nil without agents.
-        var acpmuxEnvironment: AcpmuxEnvironment?
+        var acpmuxEnvironment: (any AcpmuxLineEnvironment)?
         /// The app's browser hosts for the phone's streamed browser tabs; nil when this build has none.
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
@@ -157,7 +156,7 @@ public final class IPhoneHostService {
     /// The app's record of the state files the last quit cut off (set by the app before `wire`): asked,
     /// off the main thread on the paired file's queue, whether it names the paired file, and told when
     /// that fact is safe without it.
-    @ObservationIgnored public var pairedQuitRecord: AgentPaneStateLoss?
+    @ObservationIgnored public var pairedQuitRecord: (any PairedQuitRecordChecking)?
     /// That file for a quit deadline's end, on its own thread: a save it cuts off is marked.
     @ObservationIgnored public let pairedQuitWatch = MobileHostPairedQuitWatch()
     @ObservationIgnored private var listing: Task<Void, Never>?
@@ -188,8 +187,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private let folders = MobileHostWorkspaceFolders()
     @ObservationIgnored private var followingPicks: Task<Void, Never>?
     @ObservationIgnored private var followingBrowserWorkspaceSource: Task<Void, Never>?
-    /// This Mac's theme and wallpaper for the phones (`followAppearance(of:)`).
     @ObservationIgnored var followingAppearance: Task<Void, Never>?
+    @ObservationIgnored let dialogHost: WindowDialogHost
     @ObservationIgnored private var pairingWatch: Task<Void, Never>?
     /// App-lifetime sleep and wake observers (``IPhoneHostOffline/observePower(_:_:)``); released on stop or deinit.
     @ObservationIgnored private var powerObservers: [MainActorObservation] = []
@@ -254,10 +253,10 @@ public final class IPhoneHostService {
     #endif
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
 
-    /// A host that runs nothing until it is wired and an account with the setting on arrives.
-    /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5); `workspace`: where the Mac's sleep and wake are posted.
-    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: ThemeScope? = nil, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+    /// A host that runs nothing until wired; `appearance` provides theme/wallpaper, `dialogHost` presents pairing prompts.
+    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: MobileHostAppearanceProvider? = nil, dialogHost: WindowDialogHost = .noop, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.loginKeychain = loginKeychain
+        self.dialogHost = dialogHost
         let pairedStore = pairedStore ?? MobileHostPairedStore(loginKeychain: loginKeychain)
         self.pairedStore = pairedStore
         pairedStore.observe { [weak self] _ in

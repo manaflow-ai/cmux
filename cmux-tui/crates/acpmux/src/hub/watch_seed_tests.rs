@@ -1,7 +1,7 @@
 //! Failure-injection coverage for the first watched Claude page's durable native-history marker.
 use super::*;
 use crate::config::{Config, StoreMode};
-use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
+use crate::store::{EventRecord, MemoryStore, SessionMeta, Store, StoreOps};
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +18,7 @@ struct SeedStore {
     faults: Arc<Faults>,
 }
 
+impl StoreOps for SeedStore {}
 impl Store for SeedStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.memory.list()

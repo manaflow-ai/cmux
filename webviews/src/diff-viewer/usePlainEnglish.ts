@@ -16,6 +16,8 @@ import {
 } from "./hunkSummaries";
 import type { PlainEnglishFile } from "./PlainEnglishView";
 
+const EMPTY_PLAIN_ENGLISH_FILES: PlainEnglishFile[] = [];
+
 export function usePlainEnglish({
   config,
   items,
@@ -66,13 +68,15 @@ export function usePlainEnglish({
   useEffect(() => {
     if (!shown) store.want([]);
   }, [shown, store]);
-  const files = useMemo<PlainEnglishFile[]>(
-    () =>
-      shown
-        ? items.flatMap((item) => (item.fileDiff?.hunks ? [{ itemId: item.id, fileDiff: item.fileDiff }] : []))
-        : [],
-    [items, shown],
-  );
+  const files = useMemo<PlainEnglishFile[]>(() => {
+    if (!shown) return EMPTY_PLAIN_ENGLISH_FILES;
+    const out: PlainEnglishFile[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.fileDiff?.hunks) out.push({ itemId: item.id, fileDiff: item.fileDiff });
+    }
+    return out;
+  }, [items, shown]);
   const toggle = useCallback(() => {
     if (ready) setOn((value) => !value);
   }, [ready]);

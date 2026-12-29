@@ -6,10 +6,36 @@ import CmuxNextDesign
 /// tinted with the theme); `card` is the opaque elevated fill with a separator hairline. Children
 /// stack vertically with `spacing` (the kit's `space2` by default).
 final class AppScenePanelNSView: AppSceneNodeNSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct PaintKey: Equatable {
+        let text: ColorKey
+        let fill: ColorKey
+        let border: ColorKey
+        let scale: CGFloat
+    }
+
     private let surface = CardSurfaceView(cornerRadius: Metrics.surfaceCornerRadius)
     private let card = CALayer()
     private let title = ChromeLabel(labelWithString: "")
     private let content = PanelContentView()
+    private var cachedTitleSize: (text: String, font: NSFont?, size: CGSize)?
+    private var appliedPaintKey: PaintKey?
+    var measureTitleSize: @MainActor (ChromeLabel) -> CGSize = { $0.naturalSize }
+    var onPaint: (@MainActor () -> Void)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -34,10 +60,27 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        title.stringValue = node.string("title") ?? ""
-        title.isHidden = !hasTitle
+        let nextTitle = node.string("title") ?? ""
+        if title.stringValue != nextTitle {
+            title.stringValue = nextTitle
+            cachedTitleSize = nil
+        }
+        let nextTitleHidden = !hasTitle
+        if title.isHidden != nextTitleHidden { title.isHidden = nextTitleHidden }
         showSurface()
-        card.isHidden = !isCard
+        let nextCardHidden = !isCard
+        if card.isHidden != nextCardHidden { card.isHidden = nextCardHidden }
+    }
+
+    private func resolvedTitleSize() -> CGSize {
+        let text = title.stringValue
+        let font = title.font
+        if let cached = cachedTitleSize, cached.text == text, cached.font == font {
+            return cached.size
+        }
+        let size = measureTitleSize(title)
+        cachedTitleSize = (text, font, size)
+        return size
     }
 
     /// The glass surface is in the view only for `glass`: a `card` panel has no sidebar card surface, hidden or not.
@@ -50,11 +93,26 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
     }
 
     override func paint() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            title.textColor = Palette.textSecondary
+            let textColor = Palette.textSecondary
+            let fillColor = Palette.hoverFill
+            let borderColor = Palette.separator
+            let key: PaintKey?
+            if let tKey = ColorKey(textColor),
+               let fKey = ColorKey(fillColor),
+               let bKey = ColorKey(borderColor) {
+                key = PaintKey(text: tKey, fill: fKey, border: bKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedPaintKey == key { return }
+            title.textColor = textColor
             // An inline card on the sidebar: a translucent tint over the sidebar, never an opaque fill.
-            card.backgroundColor = Palette.hoverFill.cgColor
-            card.borderColor = Palette.separator.cgColor
+            card.backgroundColor = fillColor.cgColor
+            card.borderColor = borderColor.cgColor
+            appliedPaintKey = key
+            onPaint?()
         }
     }
 
@@ -62,7 +120,7 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
     private func rows(width: CGFloat) -> [(view: NSView, height: CGFloat)] {
         let inside = max(0, width - 2 * outer - 2 * inner)
         var out: [(NSView, CGFloat)] = []
-        if hasTitle { out.append((title, ceil(title.naturalSize.height))) }
+        if hasTitle { out.append((title, ceil(resolvedTitleSize().height))) }
         for child in childViews { out.append((child, child.height(width: min(child.naturalWidth ?? inside, inside)))) }
         return out
     }
@@ -74,15 +132,18 @@ final class AppScenePanelNSView: AppSceneNodeNSView {
 
     override func layoutContent(in rect: CGRect) {
         let box = rect.insetBy(dx: outer, dy: 0)
-        surface.frame = box
-        surface.cornerRadius = Metrics.surfaceCornerRadius
-        content.frame = box
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        card.frame = box
-        card.cornerRadius = Metrics.surfaceCornerRadius
-        card.borderWidth = 1
-        CATransaction.commit()
+        let corner = Metrics.surfaceCornerRadius
+        if surface.frame != box { surface.frame = box }
+        if surface.cornerRadius != corner { surface.cornerRadius = corner }
+        if content.frame != box { content.frame = box }
+        if card.frame != box || card.cornerRadius != corner || card.borderWidth != 1 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            card.frame = box
+            card.cornerRadius = corner
+            card.borderWidth = 1
+            CATransaction.commit()
+        }
         let inside = max(0, box.width - 2 * inner)
         var y = inner
         for (view, height) in rows(width: rect.width) {

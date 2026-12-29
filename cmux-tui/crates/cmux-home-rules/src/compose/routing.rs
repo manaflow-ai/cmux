@@ -183,12 +183,12 @@ pub fn mention_runs(text: &str, participants: &[Named]) -> Vec<Run> {
     let Some(longest) = names.iter().map(|(_, n)| n.encode_utf16().count()).max() else {
         return Vec::new();
     };
-    let window = longest + 8;
+    let window = longest.saturating_add(8);
     let mut runs = Vec::new();
     let mut index = 0;
     while index < utf16.len() {
         let at = index;
-        index += 1;
+        index = index.saturating_add(1);
         if utf16.get(at) != Some(&u16::from(b'@'))
             || at
                 .checked_sub(1)
@@ -197,9 +197,10 @@ pub fn mention_runs(text: &str, participants: &[Named]) -> Vec<Run> {
         {
             continue;
         }
-        let upper = utf16.len().min(at + 1 + window);
+        let upper = utf16.len().min(at.saturating_add(1).saturating_add(window));
         let rest =
-            String::from_utf16_lossy(utf16.get(at + 1..upper).unwrap_or_default()).to_lowercase();
+            String::from_utf16_lossy(utf16.get(at.saturating_add(1)..upper).unwrap_or_default())
+                .to_lowercase();
         let mut best: Option<(&Named, usize)> = None;
         for (participant, name) in &names {
             let units = name.encode_utf16().count();
@@ -210,11 +211,15 @@ pub fn mention_runs(text: &str, participants: &[Named]) -> Vec<Run> {
         let Some((participant, units)) = best else {
             continue;
         };
-        let end = at + 1 + units;
+        let end = at.saturating_add(1).saturating_add(units);
         if end > utf16.len() || utf16.get(end).is_some_and(|&unit| !is_boundary(unit)) {
             continue;
         }
-        runs.push(Run { start: at, length: end - at, mention: participant.id.clone() });
+        runs.push(Run {
+            start: at,
+            length: end.saturating_sub(at),
+            mention: participant.id.clone(),
+        });
         index = end;
     }
     runs

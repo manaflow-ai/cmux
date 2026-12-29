@@ -31,7 +31,7 @@ pub(crate) fn compacting(t: &Transcript) -> bool {
 
 /// What the line waits on, as `liveWait.ts` `waitingLabel` words it.
 fn wait_words(t: &Transcript) -> String {
-    let start = live_prompt(t).map_or(0, |i| i + 1);
+    let start = live_prompt(t).map_or(0, |i| i.saturating_add(1));
     let turn = t.items.get(start..).unwrap_or_default();
     let heard =
         |x: &Item| matches!(x, Item::Assistant { .. } | Item::Thought { .. } | Item::Tool { .. });

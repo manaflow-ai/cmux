@@ -11,6 +11,45 @@ import CmuxNextCompat
 /// titlebar and every gap share the one darker color and the panes keep
 /// the window's own surface (Ghostty background, art and opacity).
 public final class MainPaneChromeShadeView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct DividerKey: Equatable {
+        let bounds: NSRect
+        let strength: CGFloat
+        let weight: CGFloat
+        let segments: [CGRect]
+        let folders: [CGPath]
+        let islandFolders: [CGPath]
+        let fillColor: ColorKey?
+    }
+
+    private struct ShadeKey: Equatable {
+        let bounds: NSRect
+        let card: CGRect
+        let radius: CGFloat
+        let alpha: CGFloat
+        let floatingPanes: Bool
+        let paneCards: [PaneCard]
+        let islands: [IslandCutout]
+        let squareTopCorners: Bool
+        let squareTopLeading: Bool
+        let folders: [CGPath]
+        let fillColor: ColorKey?
+    }
+
     /// One pane island cutout in this view's coordinates (`CornerFlushChrome` Shell Islands).
     public struct IslandCutout: Equatable {
         public var card: CGRect
@@ -58,6 +97,10 @@ public final class MainPaneChromeShadeView: NSView {
     /// Repaints the divider on a live change to `chrome.dividerStrength` or `chrome.tabRowDivider` (Debug Settings), as the update and the
     /// appearance do.
     private var dividerStrengthWatch: Task<Void, Never>?
+    private var appliedDividerKey: DividerKey?
+    private var appliedShadeKey: ShadeKey?
+    var dividerRebuildCount = 0
+    var shadeRebuildCount = 0
     /// The shown workspace's pane cards; a sync of theirs reshapes the shade.
     public weak var paneCards: (any PaneCardSource)? {
         didSet {
@@ -138,36 +181,81 @@ public final class MainPaneChromeShadeView: NSView {
     /// The divider's line: `Metrics.dividerThickness` above each of `dividers` (maxY is the top, so it sits in the tab row),
     /// less the folder tabs; nil when there is no divider or the title area contrast leaves it no strength.
     private func rebuildDivider() {
-        dividerLayer.frame = bounds
         let strength = Metrics.tabRowDividerStrength
         let segments = dividers.filter { !$0.isNull && $0.width > 0 }
-        guard !segments.isEmpty, strength > 0 else {
+        let weight = Metrics.lineWidth(Metrics.dividerThickness)
+        let islandFolders = islands.compactMap(\.folder)
+        let resolvedFill: NSColor? = !segments.isEmpty && strength > 0
+            ? performWithTheme {
+                let ink = Palette.chromeDivider
+                return ink.withAlphaComponent(ink.alphaComponent * strength)
+            }
+            : nil
+        let key = DividerKey(
+            bounds: bounds,
+            strength: strength,
+            weight: weight,
+            segments: segments,
+            folders: folders,
+            islandFolders: islandFolders,
+            fillColor: resolvedFill.map(ColorKey.init)
+        )
+        guard appliedDividerKey != key else { return }
+        appliedDividerKey = key
+        dividerRebuildCount += 1
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if dividerLayer.frame != bounds { dividerLayer.frame = bounds }
+        guard let resolvedFill else {
             dividerLayer.path = nil
             return
         }
         // The split panes' and the sidebar's line weight (`Metrics.dividerThickness`), so the three dividers match.
-        let weight = Metrics.lineWidth(Metrics.dividerThickness)
         let rects = CGMutablePath()
         for segment in segments { rects.addRect(CGRect(x: segment.minX, y: segment.minY, width: segment.width, height: weight)) }
         var line: CGPath = rects
         for folder in folders { line = line.subtracting(folder) }
-        for island in islands {
-            if let folder = island.folder { line = line.subtracting(folder) }
-        }
+        for folder in islandFolders { line = line.subtracting(folder) }
         dividerLayer.path = line
         // In the window's theme scope, as the split lines and the tab separators read it: a workspace-specific theme's
         // divider, not the app theme's (#41989 F1).
-        let ink = performWithTheme { Palette.chromeDivider }
-        dividerLayer.fillColor = ink.withAlphaComponent(ink.alphaComponent * strength).cgColor
+        dividerLayer.fillColor = resolvedFill.cgColor
     }
 
     private func rebuild() {
+        rebuildDivider()
+        let floatingPanes = Metrics.floatingPanes
+        let liveCards: [PaneCard] = floatingPanes
+            ? (paneCards?.paneCardsInWindow ?? []).map { PaneCard(rect: convert($0.rect, from: nil), radius: $0.radius) }
+            : []
+        let active = alpha > 0 && !card.isEmpty
+        let resolvedFill: NSColor? = active
+            ? performWithTheme { Metrics.chromeFrameInk(frosted: frosted).withAlphaComponent(alpha) }
+            : nil
+        let key = ShadeKey(
+            bounds: bounds,
+            card: card,
+            radius: radius,
+            alpha: alpha,
+            floatingPanes: floatingPanes,
+            paneCards: liveCards,
+            islands: islands,
+            squareTopCorners: squareTopCorners,
+            squareTopLeading: squareTopLeading,
+            folders: folders,
+            fillColor: resolvedFill.map(ColorKey.init)
+        )
+        guard appliedShadeKey != key else { return }
+        appliedShadeKey = key
+        shadeRebuildCount += 1
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        shade.frame = bounds
-        rebuildDivider()
-        guard alpha > 0, !card.isEmpty else {
+        if shade.frame != bounds { shade.frame = bounds }
+        guard let resolvedFill else {
             shade.path = nil
             return
         }
@@ -175,9 +263,9 @@ public final class MainPaneChromeShadeView: NSView {
         // a loading workspace or a top page, keeps the main pane's card), as one union so holes
         // that overlap mid-motion stay unshaded.
         let outerPath: CGPath
-        if Metrics.floatingPanes, let cards = paneCards?.paneCardsInWindow, !cards.isEmpty {
-            let cut = cards.reduce(CGMutablePath()) { union, card in
-                let rect = convert(card.rect, from: nil), corner = min(card.radius, rect.width / 2, rect.height / 2)
+        if floatingPanes, !liveCards.isEmpty {
+            let cut = liveCards.reduce(CGMutablePath()) { union, card in
+                let rect = card.rect, corner = min(card.radius, rect.width / 2, rect.height / 2)
                 let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
                 return (union.isEmpty ? path : union.union(path)).mutableCopy() ?? union
             }
@@ -241,8 +329,7 @@ public final class MainPaneChromeShadeView: NSView {
         }
         shade.path = outerPath
         // Over dark wallpapers: black recess (`chromeFrameInk(frosted: true)`); otherwise Subtle Tone's ink.
-        let inkColor = performWithTheme { Metrics.chromeFrameInk(frosted: frosted) }
-        shade.fillColor = inkColor.withAlphaComponent(alpha).cgColor
+        shade.fillColor = resolvedFill.cgColor
     }
 }
 
