@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52480510471",
+  "recorded_at": "2026-12-29T08:33:37Z",
+  "reason": "cmux-tui f6ccfa1e570a changes the image's cmux-tui (pinned 8f16859234d2)",
+  "dry_run": false,
+  "cmux_tui": "f6ccfa1e570ade589cabecea0398376d4ab1fc31",
+  "fixes": [
+    {
+      "sha": "766b7a19f3380b8f6b844860657ff5f4240ed06d",
+      "mergedAt": "2026-12-29T07:39:41Z",
+      "subject": "perf(cmux-interactivity): single-load active_until, fixed-policy fast path, direct QoS set, cached Linux tid, and 4->0 panic-ratchet (#90963)"
+    },
+    {
+      "sha": "0cee4cd3a6cb0e7401d885b2f9190c0ae6c3b40c",
+      "mergedAt": "2026-12-28T23:32:37-08:00",
+      "subject": "build(rust): consolidate cmux-tui-core and cmux-tui integration test suites from 20 to 4 binaries (wave 66) (#90953)"
+    },
+    {
+      "sha": "c216be137c6e1cc3b7d4b3788d9eb376a0844033",
+      "mergedAt": "2026-12-29T07:24:53Z",
+      "subject": "perf(cmux-composer-send): O(N) PromptOutbox::pending, zero-alloc bigram transient matcher, O(1) Outbox pipeline/lazy push_keys, and 9->0 panic-ratchet (#90952)"
+    },
+    {
+      "sha": "3a353d85a1a0e13b6f8cc6231fa0c7ae1be935f1",
+      "mergedAt": "2026-12-29T07:19:35Z",
+      "subject": "perf(acpmux-list-types): zero-alloc JSON length, listed_under/filter/validate, in-place prepare, zero-clone Residency::of, and 5->0 panic-ratchet (#90935)"
+    },
+    {
+      "sha": "48027d3a59fbca736be2b2acf1bb7e539c04516f",
+      "mergedAt": "2026-12-29T07:11:35Z",
+      "subject": "perf(cmux-output-paint): O(N) u64 Quickselect percentiles, zero-alloc sorted paints, binary-search start, O(1) less_half_rtt, and 6->0 panic-ratchet (#90947)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T08:33:37Z",
+    "snapshot_id": "sh-0f2f30a0a92840119d7146228f5274f6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52480510471): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e798a2450e019f2a7edc01bb9c01335971cd8e5f",
+    "image": "cloud-native-auto-f6ccfa1e-52480510471-1",
+    "revision": "ci-52480510471-1",
+    "at": "2026-12-29T08:33:37Z"
+  },
+  "rolled_back": false
+}
