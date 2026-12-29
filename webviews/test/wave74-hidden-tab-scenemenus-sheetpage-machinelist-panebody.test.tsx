@@ -261,7 +261,7 @@ describe("Wave 74 hidden-tab guards", () => {
       // Unmounting while hidden cleans up the pending visibility listener cleanly.
       setHidden(doc, true);
       await act(async () => {
-        root!.render(<Harness focus={{ entry: "First change", n: 2 }} />);
+        root!.render(<Harness focus={{ entry: "First change", n: "2" }} />);
       });
       await act(async () => {
         root!.unmount();
