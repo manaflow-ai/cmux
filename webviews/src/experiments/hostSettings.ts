@@ -86,10 +86,11 @@ function buildSettingArms(on: (name: string) => boolean, off: (name: string) => 
 /** The switch that picks an arm of `experimentId`, if any. */
 const ALL_SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = { ...SETTING_ARMS, ...SETTING_OFF_ARMS };
 const EXPERIMENT_TO_SWITCH: ReadonlyMap<string, string> = (() => {
+  const all = ALL_SETTING_ARMS;
   const map = new Map<string, string>();
-  for (const name in ALL_SETTING_ARMS) {
-    if (!Object.hasOwn(ALL_SETTING_ARMS, name)) continue;
-    for (const arm of armsFor(ALL_SETTING_ARMS[name]!)) {
+  for (const name in all) {
+    if (!Object.hasOwn(all, name)) continue;
+    for (const arm of armsFor(all[name]!)) {
       if (!map.has(arm.experiment)) map.set(arm.experiment, name);
     }
   }
