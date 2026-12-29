@@ -4,9 +4,12 @@
 import type { PageClient } from "../../shared/pageClient";
 import { ServerOps, type ServerIntent, type ServerStatus } from "./types";
 
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 export class ServerStore {
   private status: ServerStatus | undefined;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private request = 0;
   private stopChanges?: () => void;
   private stopped = false;
@@ -15,7 +18,10 @@ export class ServerStore {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.status;
@@ -43,7 +49,7 @@ export class ServerStore {
     if (!this.client) return;
     const id = ++this.request;
     try {
-      const status = await this.client.call<ServerStatus>(ServerOps.status, {});
+      const status = await this.client.call<ServerStatus>(ServerOps.status, EMPTY_PARAMS);
       if (id === this.request) this.set(status);
     } catch {
       // The last status stays; the next change event reads again.
@@ -69,6 +75,9 @@ export class ServerStore {
 
   private set(status: ServerStatus) {
     this.status = status;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }
