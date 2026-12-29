@@ -214,7 +214,8 @@ mod feature_gate_tests {
 #[cfg(unix)]
 pub(crate) fn mentions_ghe_host(arg: &str) -> bool {
     let b = arg.as_bytes();
-    contains_ascii_ignore_case(b, b".ghe.com") || contains_ascii_ignore_case(b, b"ghe.com:")
+    contains_ascii_ignore_case(b, ".ghe.com".as_bytes())
+        || contains_ascii_ignore_case(b, "ghe.com:".as_bytes())
 }
 
 #[cfg(test)]
