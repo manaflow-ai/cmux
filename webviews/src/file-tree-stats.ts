@@ -132,7 +132,9 @@ export function diffStatSpriteSheet(
         `</symbol>`,
     );
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${Array.from(symbols.values()).join("")}</svg>`;
+  let symbolMarkup = extraSymbols;
+  for (const markup of symbols.values()) symbolMarkup += markup;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${symbolMarkup}</svg>`;
 }
 
 /**
@@ -269,5 +271,7 @@ export function diffChangeSpriteSheet(
       `<symbol id="${id}" viewBox="0 0 ${width} ${SYMBOL_HEIGHT}">${text}${changeSquare(change, squareX)}</symbol>`,
     );
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${extraSymbols}${Array.from(symbols.values()).join("")}</svg>`;
+  let symbolMarkup = extraSymbols;
+  for (const markup of symbols.values()) symbolMarkup += markup;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">${symbolMarkup}</svg>`;
 }

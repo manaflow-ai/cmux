@@ -96,14 +96,32 @@ export function moreLabel(
 ): { kind: "more"; count: number } | { kind: "less" } | null {
   if (layout.pages === 0) return null;
   if (open >= layout.pages) return { kind: "less" };
-  const hidden = layout.pageCounts.slice(open).reduce((sum, count) => sum + count, 0);
+  let hidden = 0;
+  for (let i = open; i < layout.pageCounts.length; i += 1) hidden += layout.pageCounts[i]!;
   return { kind: "more", count: Math.min(PAGE_SIZE, hidden) };
 }
 
 /** Needs you: yellow rows first, then blue, across projects in project order; at most 3 shown. */
 export function needsYou(projects: readonly CapProject[]): { shown: CapChat[]; rest: CapChat[]; more: number } {
-  const all = projects.flatMap((project) => project.chats);
-  const ordered = [...all.filter((chat) => chat.state === "waiting"), ...all.filter((chat) => chat.state === "unread")];
-  const rest = ordered.slice(NEEDS_YOU_CAP);
-  return { shown: ordered.slice(0, NEEDS_YOU_CAP), rest, more: rest.length };
+  const waiting: CapChat[] = [];
+  const unread: CapChat[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const chats = projects[i]!.chats;
+    for (let j = 0; j < chats.length; j += 1) {
+      const chat = chats[j]!;
+      if (chat.state === "waiting") waiting.push(chat);
+      else if (chat.state === "unread") unread.push(chat);
+    }
+  }
+  const shown: CapChat[] = [];
+  const rest: CapChat[] = [];
+  for (let i = 0; i < waiting.length; i += 1) {
+    if (shown.length < NEEDS_YOU_CAP) shown.push(waiting[i]!);
+    else rest.push(waiting[i]!);
+  }
+  for (let i = 0; i < unread.length; i += 1) {
+    if (shown.length < NEEDS_YOU_CAP) shown.push(unread[i]!);
+    else rest.push(unread[i]!);
+  }
+  return { shown, rest, more: rest.length };
 }
