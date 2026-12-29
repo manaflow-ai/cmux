@@ -19,7 +19,7 @@ use crate::handshake::{ServerInit, handshake};
 use crate::message::{self, Screen};
 use crate::pixel::PixelFormat;
 use crate::transport::{Closer, Transport};
-use crate::wire::{MAX_TEXT_BYTES, WireReader, latin1, to_latin1};
+use crate::wire::{MAX_TEXT_BYTES, WireReader, latin1_owned, push_latin1};
 
 /// Resident input operations. Admission backpressures the source, never the UI.
 /// A paste owns its source string and occupies one operation.
@@ -102,9 +102,14 @@ impl Session {
         };
         let input = Input::spawn(writer, closer)?;
         let format = PixelFormat::RGBX;
-        input.send(&message::set_pixel_format(&format))?;
-        input.send(&message::set_encodings(&encoding::advertised(options.local_cursor)))?;
-        input.send(&message::update_request(false, &Rect::new(0, 0, init.width, init.height)))?;
+        input.send_inline(&message::set_pixel_format_bytes(&format))?;
+        input.enqueue(PendingInput::Bytes(message::set_encodings(&encoding::advertised(
+            options.local_cursor,
+        ))))?;
+        input.send_inline(&message::update_request_bytes(
+            false,
+            &Rect::new(0, 0, init.width, init.height),
+        ))?;
         Ok(Self {
             reader,
             input,
@@ -156,17 +161,17 @@ impl Session {
                     self.reader.skip(1)?;
                     let _first = self.reader.u16()?;
                     let count = self.reader.u16()?;
-                    self.reader.skip(usize::from(count) * 6)?;
+                    self.reader.skip(usize::from(count).saturating_mul(6))?;
                 }
                 2 => return Ok(Event::Bell),
                 3 => {
                     self.reader.skip(3)?;
-                    let len = self.reader.u32()? as usize;
+                    let len = usize::try_from(self.reader.u32()?).unwrap_or(usize::MAX);
                     if len > MAX_TEXT_BYTES {
                         self.reader.skip(len)?;
                         continue;
                     }
-                    let text = latin1(&self.reader.bytes(len)?);
+                    let text = latin1_owned(self.reader.bytes(len)?);
                     return Ok(Event::Clipboard(text));
                 }
                 other => return Err(VncError::protocol(format!("server message type {other}"))),
@@ -288,11 +293,24 @@ struct QueueState {
     refresh_ahead: usize,
     closing: bool,
     closed: bool,
+    has_capacity_notifier: bool,
 }
 
 enum PendingInput {
+    Inline { len: u8, bytes: [u8; 24] },
     Bytes(Vec<u8>),
     Paste(String),
+}
+
+impl PendingInput {
+    fn inline(slice: &[u8]) -> Self {
+        let mut bytes = [0u8; 24];
+        let len = slice.len().min(bytes.len());
+        if let (Some(dst), Some(src)) = (bytes.get_mut(..len), slice.get(..len)) {
+            dst.copy_from_slice(src);
+        }
+        Self::Inline { len: u8::try_from(len).unwrap_or(24), bytes }
+    }
 }
 
 impl InputQueue {
@@ -312,10 +330,8 @@ impl InputQueue {
             if interrupt_paste || state.refresh_ahead == 0 { state.refresh.take() } else { None }
         };
         if let Some((incremental, width, height)) = refresh {
-            writer.write_all(&message::update_request(
-                incremental,
-                &Rect::new(0, 0, width, height),
-            ))?;
+            let frame = message::update_request_bytes(incremental, &Rect::new(0, 0, width, height));
+            writer.write_all(&frame)?;
             writer.flush()?;
         }
         Ok(())
@@ -330,15 +346,17 @@ impl InputQueue {
             if state.refresh_ahead == 0
                 && let Some((incremental, width, height)) = state.refresh.take()
             {
-                return Some(PendingInput::Bytes(message::update_request(
-                    incremental,
-                    &Rect::new(0, 0, width, height),
-                )));
+                let frame =
+                    message::update_request_bytes(incremental, &Rect::new(0, 0, width, height));
+                return Some(PendingInput::inline(&frame));
             }
             if let Some(message) = state.pending.pop_front() {
                 state.refresh_ahead = state.refresh_ahead.saturating_sub(1);
+                let has_notifier = state.has_capacity_notifier;
                 drop(state);
-                self.notify_capacity();
+                if has_notifier {
+                    self.notify_capacity();
+                }
                 return Some(message);
             }
             if state.closing {
@@ -369,6 +387,9 @@ impl Input {
             while let Some(message) = pending.next() {
                 let is_paste = matches!(&message, PendingInput::Paste(_));
                 let written = match message {
+                    PendingInput::Inline { len, bytes } => {
+                        writer.write_all(bytes.get(..usize::from(len)).unwrap_or_default())
+                    }
                     PendingInput::Bytes(bytes) => writer.write_all(&bytes),
                     PendingInput::Paste(text) => {
                         crate::paste::write(&mut writer, &text, |writer| {
@@ -392,18 +413,23 @@ impl Input {
                 if is_paste {
                     let mut state = pending.state.lock().unwrap_or_else(PoisonError::into_inner);
                     state.pastes = state.pastes.saturating_sub(1);
+                    let has_notifier = state.has_capacity_notifier;
                     drop(state);
-                    pending.notify_capacity();
+                    if has_notifier {
+                        pending.notify_capacity();
+                    }
                 }
             }
-            let (graceful, discarded) = {
+            let (graceful, discarded, has_notifier) = {
                 let mut state = pending.state.lock().unwrap_or_else(PoisonError::into_inner);
                 let graceful = !state.closed && !failed;
                 state.closed = true;
-                (graceful, std::mem::take(&mut state.pending))
+                (graceful, std::mem::take(&mut state.pending), state.has_capacity_notifier)
             };
             drop(discarded);
-            pending.notify_capacity();
+            if has_notifier {
+                pending.notify_capacity();
+            }
             drop(writer);
             if graceful {
                 writer_closer.finish(DRAIN_LIMIT);
@@ -432,13 +458,21 @@ impl Input {
     /// Wake a source that paused admission. The callback must not block.
     /// Install before checking capacity, so a dequeue cannot lose its wakeup.
     pub fn set_capacity_notifier(&self, notify: impl Fn() + Send + Sync + 'static) {
-        *self.inner.queue.capacity_notifier.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(Arc::new(notify));
+        let mut slot =
+            self.inner.queue.capacity_notifier.lock().unwrap_or_else(PoisonError::into_inner);
+        *slot = Some(Arc::new(notify));
+        drop(slot);
+        self.inner
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_capacity_notifier = true;
     }
 
-    /// Queues one message without waiting for the network.
-    fn send(&self, bytes: &[u8]) -> Result<()> {
-        self.enqueue(PendingInput::Bytes(bytes.to_vec()))
+    /// Queues one short fixed-size RFB message inline without heap allocation.
+    fn send_inline(&self, bytes: &[u8]) -> Result<()> {
+        self.enqueue(PendingInput::inline(bytes))
     }
 
     fn enqueue(&self, message: PendingInput) -> Result<()> {
@@ -482,7 +516,7 @@ impl Input {
 
     /// A key press or release (`keysym` from [`crate::keysym`]).
     pub fn key(&self, keysym: u32, down: bool) -> Result<()> {
-        self.send(&message::key_event(keysym, down))
+        self.send_inline(&message::key_event_bytes(keysym, down))
     }
 
     /// Key events in order, sent as one write: (keysym, down).
@@ -490,9 +524,14 @@ impl Input {
         if keys.is_empty() {
             return Ok(());
         }
-        let bytes: Vec<u8> =
-            keys.iter().flat_map(|&(keysym, down)| message::key_event(keysym, down)).collect();
-        self.send(&bytes)
+        if let &[(keysym, down)] = keys {
+            return self.send_inline(&message::key_event_bytes(keysym, down));
+        }
+        let mut bytes = Vec::with_capacity(keys.len().saturating_mul(8));
+        for &(keysym, down) in keys {
+            bytes.extend_from_slice(&message::key_event_bytes(keysym, down));
+        }
+        self.enqueue(PendingInput::Bytes(bytes))
     }
 
     /// Types an entire paste, then mirrors it to the classic RFB clipboard.
@@ -509,18 +548,25 @@ impl Input {
 
     /// Pointer position and the buttons held ([`message::button`] bits).
     pub fn pointer(&self, x: u16, y: u16, buttons: u8) -> Result<()> {
-        self.send(&message::pointer_event(buttons, x, y))
+        self.send_inline(&message::pointer_event_bytes(buttons, x, y))
     }
 
     /// Sends the local clipboard (Latin-1; other characters become `?`).
     pub fn clipboard(&self, text: &str) -> Result<()> {
-        self.send(&message::client_cut_text(&to_latin1(text)))
+        let mut bytes = Vec::with_capacity(text.len().saturating_add(8));
+        bytes.extend_from_slice(&[6, 0, 0, 0, 0, 0, 0, 0]);
+        push_latin1(text, &mut bytes);
+        let len = u32::try_from(bytes.len().saturating_sub(8)).unwrap_or(u32::MAX);
+        if let Some(slot) = bytes.get_mut(4..8) {
+            slot.copy_from_slice(&len.to_be_bytes());
+        }
+        self.enqueue(PendingInput::Bytes(bytes))
     }
 
     /// Asks the server to resize its desktop (only after
     /// [`Session::resize_supported`]); the answer is an [`Update`].
     pub fn resize(&self, width: u16, height: u16, screen_id: u32) -> Result<()> {
-        self.send(&message::set_desktop_size(width, height, screen_id))
+        self.send_inline(&message::set_desktop_size_bytes(width, height, screen_id))
     }
 
     /// Asks for a full frame (after a local redraw lost the picture).
