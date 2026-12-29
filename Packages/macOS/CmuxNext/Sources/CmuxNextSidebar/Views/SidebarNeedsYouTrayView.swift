@@ -35,6 +35,8 @@ final class SidebarNeedsYouTrayView: NSView {
         wantsLayer = true
         layer?.cornerRadius = Metrics.surfaceCornerRadius
         layer?.masksToBounds = true
+        let noActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
+        for sub in [backing, tintFill, countFill] { sub.actions = noActions }
         layer?.addSublayer(backing)
         layer?.addSublayer(tintFill)
         layer?.addSublayer(countFill)
@@ -232,6 +234,7 @@ final class SidebarNeedsYouTrayLine: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = Metrics.insetCornerRadius
+        glyph.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(glyph)
         [title, reason, detail, answers].forEach(addSubview)
         answers.isHidden = true

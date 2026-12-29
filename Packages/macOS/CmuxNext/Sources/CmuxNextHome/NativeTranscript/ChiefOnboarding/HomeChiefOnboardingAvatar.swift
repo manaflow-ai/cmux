@@ -63,6 +63,7 @@ final class HomeChiefOnboardingAvatar: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
+        gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull()]
         layer?.addSublayer(gradient)
         // colour-allow: the photo's edit veil, a black scrim as Messages' contact photo draws it, in both themes.
         veil.backgroundColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.48).cgColor
@@ -119,7 +120,10 @@ final class HomeChiefOnboardingAvatar: NSView {
             key = nil
         }
         if let key, appliedInkKey == key { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         gradient.colors = [ink.monogramTop.cgColor, ink.monogramBottom.cgColor]
+        CATransaction.commit()
         appliedInkKey = key
         onApplyInk?()
     }

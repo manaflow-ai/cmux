@@ -44,6 +44,8 @@ final class SidebarNowPlayingScrubber: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let noColorAction: [String: any CAAction] = ["backgroundColor": NSNull()]
+        for sub in [track, fill, thumb] { sub.actions = noColorAction }
         layer?.addSublayer(track)
         track.addSublayer(fill)
         layer?.addSublayer(thumb)
@@ -123,9 +125,12 @@ final class SidebarNowPlayingScrubber: NSView {
 
     func applyColors() {
         performWithTheme {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             track.backgroundColor = Palette.hoverFill.cgColor
             fill.backgroundColor = Palette.accentFill.cgColor
             thumb.backgroundColor = Palette.accentFill.cgColor
+            CATransaction.commit()
             elapsedLabel.textColor = Palette.textSecondary
             durationLabel.textColor = Palette.textSecondary
         }
