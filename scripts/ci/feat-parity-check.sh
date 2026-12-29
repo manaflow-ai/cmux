@@ -296,6 +296,9 @@ clippy_changed_run() {
     echo "::error title=cmux-tui clippy::the compiler was killed at -j1 too: this runner has too little memory for the build; no verdict (exit 3), the step is retried"
     rc=3
   fi
+  if [[ "$is_ratchet" -eq 0 && "${CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT:-0}" == 1 && "$rc" -ne 3 && -n "${tools:-}" ]]; then
+    grep -F "cmux-tui-clippy-changed: changed-lines-verdict: " "$_clippy_run_log" | tail -n 1 > "$tools/changed-lines-verdict" || true
+  fi
   unset CMUX_CLIPPY_SEED_MARKER_KEEP
   [[ -z "$_clippy_run_marker" ]] || rm -f -- "$_clippy_run_marker"
   rm -f -- "$_clippy_run_log"
@@ -783,8 +786,10 @@ if [[ "$mode" == clippy-changed ]]; then
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
   clippy_stay_serial=0
+  export CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1
   step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base"
   clippy_rc=$last_rc
+  unset CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT
   unset CMUX_CLIPPY_BASE_RED_FILE
   if [[ "$clippy_stay_serial" -eq 1 ]]; then
     export CARGO_BUILD_JOBS=1
@@ -818,6 +823,9 @@ if [[ "$mode" == clippy-changed ]]; then
     step "Rust panic ratchet on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
   unset CMUX_CLIPPY_BASE_VERDICT
+  if [[ -s "$tools/changed-lines-verdict" ]]; then
+    cat "$tools/changed-lines-verdict"
+  fi
   finish
 fi
 if [[ "$mode" == head-check ]]; then

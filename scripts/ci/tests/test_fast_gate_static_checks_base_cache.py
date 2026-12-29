@@ -124,7 +124,7 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
 
     def test_cold_run_skips_on_base_for_fast_green_merge_guards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "repo"
+            root = (Path(td) / "repo").resolve()
             self._make_repo(root)
             changed = Path(td) / "changed.txt"
             changed.write_text("x/f.txt\n", encoding="utf-8")
@@ -324,6 +324,68 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
             self.assertTrue(saw_abort.is_set(), "green merge must signal abort_event to speculative export")
             self.assertLess(elapsed, 2.0, f"green merge blocked on speculative export ({elapsed:.2f}s)")
 
+
+    def test_different_base_sha_with_unchanged_guard_inputs_hits_tree_cache_and_skips_export(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            cache_dir = Path(td) / "cache"
+            self._make_repo(root)
+            base1 = git(root, "rev-parse", "HEAD^1").strip()
+            # Advance base with a commit touching an unrelated directory (outside guard input "x/").
+            (root / "unrelated").mkdir()
+            (root / "unrelated/note.txt").write_text("move base\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base2-unrelated")
+            base2 = git(root, "rev-parse", "HEAD").strip()
+            (root / "x/other.txt").write_text("pr edit\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "head2")
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/other.txt\n", encoding="utf-8")
+            guards = [
+                ("debt guard", ["python3", "-c", "import sys; print('{root}/x/f.txt:1: base debt'); sys.exit(1)"], ("x/",)),
+            ]
+            orig_export = mod.export
+            export_calls = 0
+
+            def counting_export(repo, rev, into):
+                nonlocal export_calls
+                export_calls += 1
+                return orig_export(repo, rev, into)
+
+            env_patch = {
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_STATIC_CHECKS_BASE_CACHE_DIR": str(cache_dir),
+                "PRISM_DAEMON_SOCKET": str(Path(td) / "no-prismd.sock"),
+                "CMUX_PRISMD_SOCKET": str(Path(td) / "no-prismd.sock"),
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.object(mod, "export", side_effect=counting_export), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out1 = io.StringIO()
+                with contextlib.redirect_stdout(out1):
+                    rc1 = mod.main(["--repo", str(root), "--base", base1, "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc1, 0, out1.getvalue())
+                self.assertEqual(export_calls, 1)
+
+                # Different base SHA (base2 != base1), identical x/ subtree -> per-guard tree cache HIT, 0 exports!
+                out2 = io.StringIO()
+                with contextlib.redirect_stdout(out2):
+                    rc2 = mod.main(["--repo", str(root), "--base", base2, "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc2, 0, out2.getvalue())
+                self.assertEqual(export_calls, 1, "unchanged guard input tree on newer base SHA must skip export")
+                self.assertIn("fail (base debt)", out2.getvalue())
+
+                # Base commit that DOES modify x/ invalidates the tree cache fail-closed!
+                (root / "x/f.txt").write_text("debt-line-2\n", encoding="utf-8")
+                git(root, "add", "-A")
+                git(root, "commit", "-q", "-m", "base3-touches-x")
+                base3 = git(root, "rev-parse", "HEAD").strip()
+                out3 = io.StringIO()
+                with contextlib.redirect_stdout(out3):
+                    rc3 = mod.main(["--repo", str(root), "--base", base3, "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc3, 0, out3.getvalue())
+                self.assertEqual(export_calls, 2, "edit inside guard input prefix must miss tree cache")
 
 if __name__ == "__main__":
     unittest.main()

@@ -312,6 +312,42 @@ class CrateResultsNarrowDepsTests(unittest.TestCase):
         self.assertIn("cmux-tui/crates/sibling/src/lib.rs", set(ws2.inputs(app)))
         self.assertTrue(ws2.reaches(app, ["cmux-tui/crates/sibling/src/lib.rs"]))
 
+    def test_preceding_attrs_matches_regex_without_backtracking_and_escapes_cache_survives_reaches(self):
+        # Stacked attributes before non-mod items must match identically to ATTR_MOD_RE in linear time.
+        stacked = "".join(f'#[allow(dead_code, clippy::all, reason = "r{i}")]\n' for i in range(40))
+        src = (
+            stacked
+            + "pub struct S;\n"
+            + '#[cfg(test)]\n#[path = "custom_t.rs"]\npub(crate) mod t;\n'
+            + '#[cfg(test)]\n// comment breaks attribute run\nmod live_mod;\n'
+            + 'mod plain;\n'
+        )
+        fast_matches = [
+            (crate_results._preceding_attrs(src, m.start()), m.group(1))
+            for m in crate_results.MOD_DECL_RE.finditer(src)
+        ]
+        self.assertEqual(
+            fast_matches,
+            [
+                ('#[cfg(test)]\n#[path = "custom_t.rs"]\n', "t"),
+                ("", "live_mod"),
+                ("", "plain"),
+            ],
+        )
+
+        # Normal reaches() (no deleted paths) preserves _escapes cache across crates;
+        # deleted-path reaches() uses an isolated cache and restores normal _escapes afterward.
+        ws = make_ws(self.BASE_TREE)
+        app = "cmux-tui/crates/app"
+        dep = "cmux-tui/crates/dep"
+        self.assertFalse(ws.reaches(app, ["cmux-tui/crates/dep/tests/swift_parity.rs"]))
+        cached_count = len(ws._escapes)
+        self.assertGreater(cached_count, 0)
+        self.assertFalse(ws.reaches(app, ["cmux-tui/crates/dep/tests/deleted_test.rs"]))
+        self.assertEqual(len(ws._escapes), cached_count)
+        self.assertTrue(ws.reaches(dep, ["cmux-tui/crates/dep/tests/deleted_test.rs"]))
+        self.assertEqual(len(ws._escapes), cached_count)
+
 
 if __name__ == "__main__":
     unittest.main()

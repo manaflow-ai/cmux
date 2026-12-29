@@ -75,6 +75,7 @@ INNER_CFG_TEST_RE = re.compile(
     r"\A(?:\s*(?://[^\n]*\n|/\*.*?\*/))*\s*#!\[cfg\((?:test|all\(test\b[^)]*\))\)\]",
     re.S,
 )
+MOD_DECL_RE = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 ATTR_MOD_RE = re.compile(
     r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
     re.S,
@@ -82,6 +83,24 @@ ATTR_MOD_RE = re.compile(
 CFG_TEST_ATTR_RE = re.compile(r"#\[cfg\((?:test|all\(test\b[^)]*\))\)\]")
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"\\\n]+)"\]')
 INCLUDE_MACRO_RE = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*"([^"\\\n]+)"\s*\)')
+
+
+def _preceding_attrs(txt: str, pos: int) -> str:
+    """Return the contiguous `(?:#\\[[^\\]]*\\]\\s*)*` slice immediately before `pos` without regex backtracking."""
+    cur = pos
+    while cur > 0:
+        i = cur
+        while i > 0 and txt[i - 1].isspace():
+            i -= 1
+        if i <= 0 or txt[i - 1] != "]":
+            break
+        open_idx = txt.rfind("#[", 0, i - 1)
+        if open_idx < 0:
+            break
+        if "]" in txt[open_idx + 2 : i - 1]:
+            break
+        cur = open_idx
+    return txt[cur:pos]
 LITERAL = re.compile(rb'"([^"\\\n]{1,240})"')
 CLIMB = re.compile(r"\.\.(?:/\.\.)*/?")
 # Bare ".." / "../" directly in a string predicate, comparison, or match pattern (e.g.
@@ -208,6 +227,8 @@ class Workspace:
         self.dirs = self.under.keys()
         self._escapes: dict[str, list[str]] = {}
         self._dep_cfg_test: dict[str, tuple[set[str], set[tuple[str, str]], set[str]]] = {}
+        self._closure_cache: dict[str, list[str]] = {}
+        self._relevant_owned_cache: dict[tuple[bool, str], list[str]] = {}
         self.gone: set[str] = set()  # deleted paths `reaches` lets a `../` name resolve to
 
     def closure(self, folder: str) -> list[str]:
@@ -217,6 +238,9 @@ class Workspace:
         transitive dependencies follow only dependencies and build-dependencies (Cargo never builds
         a dependency crate's dev-dependencies).
         """
+        cached = self._closure_cache.get(folder)
+        if cached is not None:
+            return cached
         if folder not in self.docs:
             return []
         seen = {folder}
@@ -227,7 +251,9 @@ class Workspace:
                 continue
             seen.add(f)
             todo += self.runtime_deps[f]
-        return sorted(seen)
+        result = sorted(seen)
+        self._closure_cache[folder] = result
+        return result
 
     def _dep_bin_rel(self, dep_folder: str, rel: str) -> bool:
         """True when `rel` is a default binary target (src/main.rs or src/bin/**) of a library dependency."""
@@ -269,34 +295,42 @@ class Workspace:
             if raw is None:
                 continue
             txt = raw.decode("utf-8", "replace")
-            if INNER_CFG_TEST_RE.match(txt):
+            if "#![" in txt and INNER_CFG_TEST_RE.match(txt):
                 inner_cfg.add(p)
+            has_mod = "mod" in txt and ";" in txt
+            has_inc = "include" in txt and "!" in txt
+            if not has_mod and not has_inc:
+                continue
             base = posixpath.basename(p)
             d = posixpath.dirname(p)
             child_dir = d if base in ("lib.rs", "main.rs", "mod.rs") else p[:-3]
             file_edges: list[tuple[bool, str, object]] = []
-            for m in ATTR_MOD_RE.finditer(txt):
-                attrs, mod_name = m.group(1), m.group(2)
-                is_cfg = CFG_TEST_ATTR_RE.search(attrs) is not None
-                pm = PATH_ATTR_RE.search(attrs)
-                if pm:
-                    rel_t = pm.group(1).replace("\\", "/")
-                    t1 = norm(posixpath.join(d, rel_t))
-                    t2 = norm(posixpath.join(child_dir, rel_t)) if child_dir != d else None
-                    added = False
-                    for t in (t1, t2):
-                        if t and t in self.files:
-                            file_edges.append((is_cfg, "file", t))
-                            added = True
-                    if not added and t1:
-                        file_edges.append((is_cfg, "file", t1))
-                else:
-                    file_edges.append((is_cfg, "mod", (child_dir, mod_name)))
-            for im in INCLUDE_MACRO_RE.finditer(txt):
-                t = norm(posixpath.join(d, im.group(1).replace("\\", "/")))
-                if t:
-                    file_edges.append((False, "file", t))
-            edges[p] = file_edges
+            if has_mod:
+                for m in MOD_DECL_RE.finditer(txt):
+                    attrs = _preceding_attrs(txt, m.start())
+                    mod_name = m.group(1)
+                    is_cfg = ("cfg(" in attrs) and (CFG_TEST_ATTR_RE.search(attrs) is not None)
+                    pm = PATH_ATTR_RE.search(attrs) if ("path" in attrs) else None
+                    if pm:
+                        rel_t = pm.group(1).replace("\\", "/")
+                        t1 = norm(posixpath.join(d, rel_t))
+                        t2 = norm(posixpath.join(child_dir, rel_t)) if child_dir != d else None
+                        added = False
+                        for t in (t1, t2):
+                            if t and t in self.files:
+                                file_edges.append((is_cfg, "file", t))
+                                added = True
+                        if not added and t1:
+                            file_edges.append((is_cfg, "file", t1))
+                    else:
+                        file_edges.append((is_cfg, "mod", (child_dir, mod_name)))
+            if has_inc:
+                for im in INCLUDE_MACRO_RE.finditer(txt):
+                    t = norm(posixpath.join(d, im.group(1).replace("\\", "/")))
+                    if t:
+                        file_edges.append((False, "file", t))
+            if file_edges:
+                edges[p] = file_edges
 
         def matches_proven(path: str, p_files: set[str], p_mods: set[tuple[str, str]]) -> bool:
             if path in p_files:
@@ -375,7 +409,13 @@ class Workspace:
         return False
 
     def _relevant_owned(self, target_folder: str, pkg_folder: str) -> list[str]:
-        return [p for p in self.owned[pkg_folder] if not self._is_excluded_path(target_folder, pkg_folder, p)]
+        cache_key = (pkg_folder == target_folder, pkg_folder)
+        cached = self._relevant_owned_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        res = [p for p in self.owned[pkg_folder] if not self._is_excluded_path(target_folder, pkg_folder, p)]
+        self._relevant_owned_cache[cache_key] = res
+        return res
 
     def exists(self, path: str) -> bool:
         return path in self.files or path in self.dirs or path in self.gone
@@ -389,31 +429,38 @@ class Workspace:
         code names nothing), and never a folder that holds the package: that is a climb, not a file it reads."""
         oid = self.files[path][1]
         key = f"{oid}:{path}:{folder}"
-        if key not in self._escapes:
-            out = set()
-            raw = self.read(path) or b""
-            lits: list[tuple[str, int]] = []
-            for m in LITERAL.finditer(raw):
-                lit = m.group(1).decode("utf-8", "replace")
-                if lit.startswith("/.."):
-                    lit = lit[1:]
-                lits.append((lit, m.start()))
-            words = [lit for lit, _ in lits if lit and not lit.startswith(("/", "..")) and " " not in lit]
-            for base in (posixpath.dirname(path), folder):
-                for lit, start in lits:
-                    if not lit.startswith(".."):
-                        continue
-                    climb = CLIMB.fullmatch(lit) is not None
-                    if climb and NON_PATH_CLIMB_BEFORE_RE.search(raw[max(0, start - 64):start]):
-                        continue
-                    for tail in (words if climb else [""]):
-                        p = norm(posixpath.join(base, lit, tail) if tail else posixpath.join(base, lit))
-                        # Its own folder or one around it ("..".join("crates")) names no file of another package.
-                        if p and self.exists(p) and not (p == folder or p.startswith(folder + "/")
-                                                         or folder.startswith(p + "/")):
-                            out.add(p)
-            self._escapes[key] = sorted(out)
-        return self._escapes[key]
+        cached = self._escapes.get(key)
+        if cached is not None:
+            return cached
+        raw = self.read(path) or b""
+        # Any LITERAL match whose value starts with ".." (after optional leading "/") requires b'"..' or b'"/..' in raw.
+        if b'"..' not in raw and b'"/..' not in raw:
+            self._escapes[key] = []
+            return []
+        out = set()
+        lits: list[tuple[str, int]] = []
+        for m in LITERAL.finditer(raw):
+            lit = m.group(1).decode("utf-8", "replace")
+            if lit.startswith("/.."):
+                lit = lit[1:]
+            lits.append((lit, m.start()))
+        words = [lit for lit, _ in lits if lit and not lit.startswith(("/", "..")) and " " not in lit]
+        for base in (posixpath.dirname(path), folder):
+            for lit, start in lits:
+                if not lit.startswith(".."):
+                    continue
+                climb = CLIMB.fullmatch(lit) is not None
+                if climb and NON_PATH_CLIMB_BEFORE_RE.search(raw[max(0, start - 64):start]):
+                    continue
+                for tail in (words if climb else [""]):
+                    p = norm(posixpath.join(base, lit, tail) if tail else posixpath.join(base, lit))
+                    # Its own folder or one around it ("..".join("crates")) names no file of another package.
+                    if p and self.exists(p) and not (p == folder or p.startswith(folder + "/")
+                                                     or folder.startswith(p + "/")):
+                        out.add(p)
+        res = sorted(out)
+        self._escapes[key] = res
+        return res
 
     def inputs(self, folder: str) -> list[str]:
         """Every tracked path the crate's tests read, as far as the tree shows: see the module's list."""
@@ -454,8 +501,12 @@ class Workspace:
             if own in closure and not self._is_excluded_path(folder, own, p):
                 return True
         gone = {p for p in changed if p not in self.files}
-        gone |= {p.rsplit("/", i)[0] for p in gone for i in range(1, p.count("/") + 1)}
-        self.gone = gone
+        orig_escapes: dict[str, list[str]] | None = None
+        if gone:
+            gone |= {p.rsplit("/", i)[0] for p in gone for i in range(1, p.count("/") + 1)}
+            orig_escapes = self._escapes
+            self._escapes = {}
+            self.gone = gone
         try:
             prefixes = set(self.patches)
             for f in sorted(closure):
@@ -463,8 +514,9 @@ class Workspace:
                     if path.endswith(".rs"):
                         prefixes.update(self.escapes(path, f))
         finally:
-            self.gone = set()
-            self._escapes.clear()  # names resolved against the deleted paths are not the key's
+            if orig_escapes is not None:
+                self.gone = set()
+                self._escapes = orig_escapes  # names resolved against deleted paths never pollute normal keys
         if "" in prefixes:
             return True
         return any(p == x or p.startswith(x + "/") for p in changed for x in prefixes)

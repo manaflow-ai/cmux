@@ -175,6 +175,63 @@ class UiShellsLandRoute(unittest.TestCase):
             ["cmux-ui-layer", "cmux-ui-gallery", "cmux-ui-palette", "cmux-ui-terminal"],
         )
 
+    def test_build_passes_skip_update_when_resolved_and_seeds_binary_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "scripts" / "ci" / "ui-shell-shoot.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(SHOOT_SCRIPT, script)
+            guard_log = root / "guard.log"
+            (script.parent / "swiftpm-binary-module-guard.sh").write_text(
+                f'github_git_auth_env() {{ echo "auth" >> "{guard_log}"; }}\n'
+                f'swiftpm_seed_binary_artifacts() {{ echo "seed:$1" >> "{guard_log}"; }}\n',
+                encoding="utf-8",
+            )
+            package = root / "Prototypes" / "UiLayerHost"
+            package.mkdir(parents=True)
+            (package / "Package.swift").write_text(textwrap.dedent(OLD_MANIFEST), encoding="utf-8")
+            (package / "Package.resolved").write_text('{"pins":[],"version":2}\n', encoding="utf-8")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            swift_log = root / "swift.log"
+            fake_products = root / "fake-products"
+            fake_products.mkdir()
+            for prod in ("cmux-ui-layer", "cmux-ui-gallery"):
+                p = fake_products / prod
+                p.write_text("#!/bin/sh\n", encoding="utf-8")
+                p.chmod(0o755)
+            fake_swift = fake_bin / "swift"
+            fake_swift.write_text(
+                "#!/bin/sh\n"
+                'if printf "%s" "$*" | grep -q -- "--show-bin-path"; then\n'
+                '  printf "%s\\n" "$FAKE_BIN"\n'
+                "else\n"
+                '  printf "%s\\n" "$*" >> "$SWIFT_LOG"\n'
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_swift.chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                   "FAKE_BIN": str(fake_products), "SWIFT_LOG": str(swift_log)}
+
+            res = subprocess.run([str(script), "--build-all"], cwd=root, env=env, text=True, capture_output=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            builds = swift_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(builds), 1)
+            self.assertIn("--skip-update", builds[0])
+            events = guard_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(events, ["auth", f"seed:{package}"])
+
+            # Opt-out disables --skip-update.
+            swift_log.unlink()
+            res2 = subprocess.run(
+                [str(script), "--build-all"],
+                cwd=root, env={**env, "CMUX_SWIFTPM_SKIP_UPDATE": "0"}, text=True, capture_output=True,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertNotIn("--skip-update", swift_log.read_text(encoding="utf-8"))
+
 
 
 

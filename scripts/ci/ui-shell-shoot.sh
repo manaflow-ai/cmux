@@ -184,6 +184,15 @@ else
   fi
 fi
 
+if [ -f "$package/Package.resolved" ] && [ "${CMUX_SWIFTPM_SKIP_UPDATE:-1}" != 0 ]; then
+  swift_build_args+=(--skip-update)
+fi
+
+if [ -f "$script_dir/swiftpm-binary-module-guard.sh" ]; then
+  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+  source "$script_dir/swiftpm-binary-module-guard.sh"
+fi
+
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
 # error itself (ui shells build run 46275212249).
 report_build_log() {
@@ -229,18 +238,20 @@ link_package_frameworks() {
 }
 
 resolve_bin_dir() {
-  if [ -f "$script_dir/swiftpm-binary-module-guard.sh" ]; then
-    # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
-    source "$script_dir/swiftpm-binary-module-guard.sh"
-    if declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
-      swiftpm_cached_bin_path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"}
-      return $?
-    fi
+  if declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+    swiftpm_cached_bin_path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"}
+    return $?
   fi
   swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} --show-bin-path
 }
 
 t=$(now)
+if declare -F github_git_auth_env >/dev/null 2>&1; then
+  github_git_auth_env
+fi
+if declare -F swiftpm_seed_binary_artifacts >/dev/null 2>&1; then
+  swiftpm_seed_binary_artifacts "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} >&2
+fi
 bin_dir=""
 if [ "$mode" = build ] && [ "${CMUX_UI_SHOOT_SINGLE_BUILD:-1}" != 0 ]; then
   # Single SwiftPM build compiles every executable product of Prototypes/UiLayerHost in one graph
@@ -277,12 +288,36 @@ if [ "$gallery" = 1 ]; then
   # A state that fails to draw is named in gallery.json and the log (exit 1); none drawing is exit 2.
   rm -rf "$out"
   mkdir -p "$out"
+  tour="$(dirname "$out")/ui-gallery-tour"
+  tour_pid=""
+  tour_log=""
+  tour_world=""
+  tour_status=skipped
+  if [ -z "$scenes" ] && [ "${CMUX_UI_SHOOT_OVERLAP_TOUR:-1}" != 0 ]; then
+    # Start the dark-mode tour video concurrently with the offscreen gallery shards:
+    # --tour only reads $bin_dir/cmux-ui-gallery and writes into its own $tour folder,
+    # hiding gallery shoot_s (~60-100s) behind tour encoding. Isolated HOME/TMPDIR keeps
+    # tour state completely separate from every gallery shard.
+    rm -rf "$tour"
+    tour_world="$(mktemp -d "${TMPDIR:-/tmp}/cmux-ui-tour.XXXXXX")"
+    tour_log="$tour_world/tour.log"
+    (
+      mkdir -p "$tour_world/home/tmp" "$tour_world/home/.config" "$tour_world/home/.cache"
+      HOME="$tour_world/home" \
+      TMPDIR="$tour_world/home/tmp/" \
+      XDG_CONFIG_HOME="$tour_world/home/.config" \
+      XDG_CACHE_HOME="$tour_world/home/.cache" \
+        "$bin_dir/cmux-ui-gallery" --tour "$tour" --appearance dark --seconds 1.5
+    ) >"$tour_log" 2>&1 &
+    tour_pid=$!
+  fi
   status=0
   t=$(now)
   python3 - "$bin_dir/cmux-ui-gallery" "$out" "${appearance:-light,dark}" "$scenes" "$scene_check" "$jobs" <<'PY' || status=$?
 import concurrent.futures
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -291,6 +326,7 @@ import tempfile
 binary, out, appearance, scenes_arg, scene_check, jobs_raw = sys.argv[1:]
 default_jobs = min(os.cpu_count() or 4, 8)
 jobs = max(1, int(jobs_raw)) if jobs_raw.strip() else default_jobs
+dynamic_shards = os.environ.get("CMUX_UI_GALLERY_DYNAMIC_SHARDS", "1").strip() != "0"
 
 scene_list = [s.strip() for s in scenes_arg.split(",") if s.strip()]
 if not scene_list and jobs > 1 and os.path.isfile(scene_check):
@@ -303,37 +339,66 @@ if not scene_list and jobs > 1 and os.path.isfile(scene_check):
     except Exception:
         scene_list = []
 
-def run_isolated(shard_out, shard_scenes):
+def _isolated_env(world):
+    home = os.path.join(world, "home")
+    tmp = os.path.join(home, "tmp")
+    for p in (home, tmp, os.path.join(home, ".config"), os.path.join(home, ".cache")):
+        os.makedirs(p, mode=0o700, exist_ok=True)
+    env = dict(os.environ)
+    env.update({
+        "HOME": home,
+        "TMPDIR": tmp + "/",
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+    })
+    return env
+
+def run_isolated(shard_out, shard_scenes, env=None):
     os.makedirs(shard_out, exist_ok=True)
     cmd = [binary, "--shoot", shard_out, "--appearance", appearance]
     if shard_scenes:
         cmd += ["--scene", ",".join(shard_scenes)]
-    with tempfile.TemporaryDirectory(prefix="cmux-ui-shoot-") as world:
-        home = os.path.join(world, "home")
-        tmp = os.path.join(home, "tmp")
-        for p in (home, tmp, os.path.join(home, ".config"), os.path.join(home, ".cache")):
-            os.makedirs(p, mode=0o700, exist_ok=True)
-        env = dict(os.environ)
-        env.update({
-            "HOME": home,
-            "TMPDIR": tmp + "/",
-            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
-            "XDG_CACHE_HOME": os.path.join(home, ".cache"),
-        })
+    if env is not None:
         return subprocess.run(cmd, env=env, check=False).returncode
+    with tempfile.TemporaryDirectory(prefix="cmux-ui-shoot-") as world:
+        return subprocess.run(cmd, env=_isolated_env(world), check=False).returncode
 
 if jobs <= 1 or len(scene_list) <= 1:
     sys.exit(run_isolated(out, scene_list))
 
 shard_count = min(jobs, len(scene_list))
-shards = [[] for _ in range(shard_count)]
-for idx, sc in enumerate(scene_list):
-    shards[idx % shard_count].append(sc)
+if dynamic_shards:
+    # Dynamic work-stealing across shard_count isolated worker worlds prevents two slow
+    # scenes (e.g. sidebar-states + all-themes) from landing in the same static bucket.
+    work_q = queue.Queue()
+    for idx, sc in enumerate(scene_list):
+        work_q.put((idx, sc))
+    shard_dirs = [os.path.join(out, f".gallery-scene-{idx}") for idx in range(len(scene_list))]
+    codes = [0] * len(scene_list)
 
-shard_dirs = [os.path.join(out, f".gallery-shard-{i}") for i in range(shard_count)]
-with concurrent.futures.ThreadPoolExecutor(max_workers=shard_count) as pool:
-    futs = [pool.submit(run_isolated, shard_dirs[i], shards[i]) for i in range(shard_count)]
-    codes = [f.result() for f in futs]
+    def worker_loop():
+        with tempfile.TemporaryDirectory(prefix="cmux-ui-shoot-") as world:
+            env = _isolated_env(world)
+            while True:
+                try:
+                    idx, sc = work_q.get_nowait()
+                except queue.Empty:
+                    return
+                codes[idx] = run_isolated(shard_dirs[idx], [sc], env=env)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=shard_count) as pool:
+        futs = [pool.submit(worker_loop) for _ in range(shard_count)]
+        for f in futs:
+            f.result()
+else:
+    shards = [[] for _ in range(shard_count)]
+    for idx, sc in enumerate(scene_list):
+        shards[idx % shard_count].append(sc)
+
+    shard_dirs = [os.path.join(out, f".gallery-shard-{i}") for i in range(shard_count)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=shard_count) as pool:
+        futs = [pool.submit(run_isolated, shard_dirs[i], shards[i]) for i in range(shard_count)]
+        codes = [f.result() for f in futs]
 
 merged_gallery = None
 merged_receipt = None
@@ -389,9 +454,20 @@ PY
   shoot_s=$(since "$t")
   count="$(find "$out" -name '*.png' | wc -l | tr -d ' ')"
   # The gallery cycling through every state, as a video (tour.mp4 beside the shots; its frames stay out of the diff).
-  tour_status=skipped
-  if [ -z "$scenes" ] && [ "$status" -ne 2 ]; then
-    tour="$(dirname "$out")/ui-gallery-tour"
+  if [ -n "$tour_pid" ]; then
+    if [ "$status" -eq 2 ]; then
+      kill "$tour_pid" 2>/dev/null || true
+      wait "$tour_pid" 2>/dev/null || true
+      rm -rf "$tour"
+      tour_status=skipped
+    else
+      tour_status=0
+      wait "$tour_pid" || tour_status=$?
+      [ ! -s "$tour_log" ] || cat "$tour_log"
+      [ ! -f "$tour/tour.mp4" ] || cp "$tour/tour.mp4" "$out/tour.mp4"
+    fi
+    rm -rf "$tour_world"
+  elif [ -z "$scenes" ] && [ "$status" -ne 2 ]; then
     rm -rf "$tour"
     tour_status=0
     "$bin_dir/cmux-ui-gallery" --tour "$tour" --appearance dark --seconds 1.5 || tour_status=$?

@@ -967,7 +967,7 @@ def main(argv: list[str]) -> int:
     if sys.platform != "linux":
         # test_ci_change_areas.py forks one worker per test on Linux and runs
         # serially elsewhere (about two minutes on a Mac) unless asked.
-        env.setdefault("CMUX_TEST_WORKERS", str(max(2, (os.cpu_count() or 4) // 2)))
+        env.setdefault("CMUX_TEST_WORKERS", str(max(2, usable_cpus() // 2)))
     started = time.monotonic()
     safe_print(
         f"cmux guards: {len(units)} groups, {sum(len(u.steps) for u in units)} steps, "

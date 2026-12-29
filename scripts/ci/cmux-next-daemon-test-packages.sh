@@ -32,123 +32,261 @@ if [[ -n "$member" && ! -f "$member/Cargo.toml" ]]; then
   echo "$0: $member is not a member directory under cmux-tui/" >&2
   exit 2
 fi
-# The [[test]] target of an `autotests = false` member that builds tests/... file REL, or nothing.
-declared_test() {
-  local manifest="$1" rel="$2" top entries name path gather="" gathers=0
-  top="${rel#tests/}"; top="${top%%/*}"; top="${top%.rs}"
-  # One "name<TAB>path" line per [[test]] entry; a missing path is cargo's tests/NAME.rs.
-  entries="$(awk '
-    function emit() { if (inside && name != "") print name "\t" (path != "" ? path : "tests/" name ".rs") }
-    /^\[\[test\]\]/ { emit(); inside = 1; name = ""; path = ""; next }
-    /^\[/ { emit(); inside = 0; next }
-    inside && /^name *=/ { v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v); name = v }
-    inside && /^path *=/ { v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v); sub(/^\.\//, "", v); path = v }
-    END { emit() }' "$manifest")"
-  while IFS=$'\t' read -r name path; do
-    [[ -n "$name" ]] || continue
-    if [[ "$path" == "$rel" || "$path" == "tests/$top.rs" || "$path" == "tests/$top/main.rs" ]]; then
-      printf '%s\n' "$name"; return 0
-    fi
-    if [[ "$path" == tests/*/main.rs ]]; then gather="$name"; gathers=$((gathers + 1)); fi
-  done < <(printf '%s\n' "$entries")
-  (( gathers == 1 )) && printf '%s\n' "$gather"
-  return 0
-}
-# `--lib` for a member with a lib target, `--bins` for one with a bin target: cargo refuses `--lib` on a bin-only
-# package ("no library targets found in package `cmux-tui`"), and #60340 moved cmux-tui's lib into cmux-tui-lib, so
-# every pull request touching cmux-tui failed the cmux-next-tui step (job 141118493284, cmux#65372).
-# A bin-only member whose sources another member builds as its [lib] (cmux-tui-lib's `path = "../cmux-tui/src/..."`)
-# has its unit tests in that member: name it too, with `--lib`.
-src_targets() {
-  local dir="$1" other owner
-  if [[ -f "$dir/src/lib.rs" ]] || grep -q '^\[lib\]' "$dir/Cargo.toml"; then
-    targets+=("--lib")
-  else
-    for other in "${dir%/*}"/*/Cargo.toml; do
-      [[ "$other" == "$dir/Cargo.toml" ]] && continue
-      awk '/^\[lib\]/ { inside = 1; next } /^\[/ { inside = 0 } inside && /^path *=/' "$other" \
-        | grep -qF "\"../${dir##*/}/src/" || continue
-      owner="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "$other" | head -n 1)"
-      [[ -n "$owner" ]] && { packages+=("-p" "$owner"); targets+=("--lib"); }
-    done
-  fi
-  if [[ -f "$dir/src/main.rs" || -d "$dir/src/bin" ]] || grep -q '^\[\[bin\]\]' "$dir/Cargo.toml"; then targets+=("--bins"); fi
-  return 0
-}
-# The test target that builds tests/... file REL as a `#[path = ".../REL-under-tests"]` module of one of its files, or
-# nothing. #77270 (acpmux tests: 368 -> 127 test binaries) dropped tests/harness_health.rs and pulls
-# tests/harness_health/*.rs into tests/stand_in_tests/harness_health.rs by #[path]; with no target to place them in,
-# acpmux and the whole gate fell back to every test target (cmux-next-acpmux, -tui-core, -tui and -idle-wakeups red on
-# feat-cmux-next, run 48235546958).
-path_target() {
-  local dir="$1" rel="$2" sub includer top
-  sub="${rel#tests/}"
-  includer="$(grep -rlE --include='*.rs' "#\[path *= *\"([^\"]*/)?${sub//./\\.}\"\]" "$dir/tests" 2>/dev/null | head -n 1 || true)"
-  [[ -n "$includer" ]] || return 0
-  top="${includer#"$dir"/tests/}"; top="${top%%/*}"; top="${top%.rs}"
-  if [[ -f "$dir/tests/$top.rs" || -f "$dir/tests/$top/main.rs" ]]; then printf '%s\n' "$top"; fi
-  return 0
-}
-packages=()
-targets=()
-placed=1
-while IFS= read -r file; do
-  dir="$file"
-  while [[ "$dir" == */* ]]; do
-    dir="${dir%/*}"
-    [[ -f "$dir/Cargo.toml" ]] && grep -q '^\[package\]' "$dir/Cargo.toml" && break
-  done
-  if [[ "$dir" != */* && ! -f "$dir/Cargo.toml" ]] || ! grep -q '^\[package\]' "$dir/Cargo.toml" 2>/dev/null; then
-    echo "--workspace"; exit 0
-  fi
-  # A crate with its own [workspace] table is not a cmux-tui member (cmux-next-linux, cmux-rd-host: they link
-  # GTK and WebKitGTK, which the workspace build lacks), so `-p NAME` fails the whole job ("package ID
-  # specification `cmux-next-linux` did not match any packages"). #64481 added cmux-next-linux, whose
-  # `cmux_next_linux::` matched, at 2026-11-28 14:44Z: every feat-cmux-next window's run then failed
-  # here, no tree published, and no Cloud VM image roll was requested (run 46156345440). Its tests are
-  # its own workspace's, not this gate's.
-  grep -q '^\[workspace\]' "$dir/Cargo.toml" && continue
-  name="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "$dir/Cargo.toml" | head -n 1)"
-  [[ -n "$name" ]] || { echo "--workspace"; exit 0; }
-  packages+=("-p" "$name")
-  rel="${file#"$dir"/}"
-  # A member that names its own test targets: place the file through its [[test]] entries.
-  if grep -qE '^autotests *= *false' "$dir/Cargo.toml"; then
-    case "$rel" in
-      src/*) src_targets "$dir"; continue ;;
-      tests/*) ;;
-      *) placed=0; continue ;;
-    esac
-    test_name="$(declared_test "$dir/Cargo.toml" "$rel")"
-    if [[ -n "$test_name" ]]; then targets+=("--test" "$test_name"); else placed=0; fi
-    continue
-  fi
-  case "$rel" in
-    src/*) src_targets "$dir" ;;
-    tests/*)
-      test_name="${rel#tests/}"; test_name="${test_name%%/*}"; test_name="${test_name%.rs}"
-      if [[ -f "$dir/tests/$test_name.rs" || -f "$dir/tests/$test_name/main.rs" ]]; then
-        targets+=("--test" "$test_name")
-      else
-        test_name="$(path_target "$dir" "$rel")"
-        if [[ -n "$test_name" ]]; then targets+=("--test" "$test_name"); else placed=0; fi
-      fi
-      ;;
-    *) placed=0 ;;
-  esac
-done < <(git grep -l 'cmux_next_' -- "${member:+$member/}*.rs")
-if (( ${#packages[@]} == 0 )); then echo "--workspace"; exit 0; fi
-pairs() { printf '%s %s\n' "$@" | sort -u | tr '\n' ' '; }
-out="$(pairs "${packages[@]}")"
-if (( placed == 1 && ${#targets[@]} > 0 )); then
-  # --lib and --bins are one word each; the --test pairs stay pairs.
-  flags=()
-  for t in "${targets[@]}"; do [[ "$t" == --lib || "$t" == --bins ]] && flags+=("$t"); done
-  tests=()
-  for ((i = 0; i < ${#targets[@]}; i++)); do
-    [[ "${targets[$i]}" == --test ]] && tests+=("--test" "${targets[$((i + 1))]}")
-  done
-  out+="$(printf '%s\n' ${flags[@]+"${flags[@]}"} | sort -u | tr '\n' ' ')"
-  (( ${#tests[@]} > 0 )) && out+="$(pairs "${tests[@]}")"
-fi
-printf '%s\n' "${out% }"
+exec python3 -I - "$root" "$member" <<'PY'
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+member = sys.argv[2]
+
+pattern_arg = f"{member}/*.rs" if member else "*.rs"
+proc = subprocess.run(
+    ["git", "grep", "-l", "cmux_next_", "--", pattern_arg],
+    cwd=root,
+    capture_output=True,
+    text=True,
+)
+if proc.returncode not in (0, 1):
+    sys.stderr.write(proc.stderr)
+    sys.exit(proc.returncode)
+matched_files = [line for line in proc.stdout.splitlines() if line]
+if not matched_files:
+    print("--workspace")
+    sys.exit(0)
+
+manifest_cache: dict[str, str | None] = {}
+PKG_RE = re.compile(r"^\[package\]", re.M)
+WS_RE = re.compile(r"^\[workspace\]", re.M)
+NAME_RE = re.compile(r'^name *= *"([^"]*)"', re.M)
+AUTOTESTS_FALSE_RE = re.compile(r"^autotests *= *false", re.M)
+LIB_SEC_RE = re.compile(r"^\[lib\]", re.M)
+BIN_SEC_RE = re.compile(r"^\[\[bin\]\]", re.M)
+DECL_TEST_NAME_RE = re.compile(r'^name *= *"([^"]*)"')
+DECL_TEST_PATH_RE = re.compile(r'^path *= *"([^"]*)"')
+
+
+def read_manifest(rel_dir: str) -> str | None:
+    if rel_dir in manifest_cache:
+        return manifest_cache[rel_dir]
+    p = root / rel_dir / "Cargo.toml" if rel_dir else root / "Cargo.toml"
+    try:
+        txt = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+    except OSError:
+        txt = None
+    manifest_cache[rel_dir] = txt
+    return txt
+
+
+declared_tests_cache: dict[str, list[tuple[str, str]]] = {}
+
+
+def parse_declared_tests(rel_dir: str, txt: str) -> list[tuple[str, str]]:
+    cached = declared_tests_cache.get(rel_dir)
+    if cached is not None:
+        return cached
+    entries: list[tuple[str, str]] = []
+    inside = False
+    name = ""
+    path = ""
+
+    def emit() -> None:
+        if inside and name:
+            entries.append((name, path if path else f"tests/{name}.rs"))
+
+    for line in txt.splitlines():
+        if line.startswith("[[test]]"):
+            emit()
+            inside = True
+            name = ""
+            path = ""
+        elif line.startswith("["):
+            emit()
+            inside = False
+        elif inside:
+            mn = DECL_TEST_NAME_RE.match(line)
+            if mn:
+                name = mn.group(1)
+                continue
+            mp = DECL_TEST_PATH_RE.match(line)
+            if mp:
+                path = mp.group(1).removeprefix("./")
+    emit()
+    declared_tests_cache[rel_dir] = entries
+    return entries
+
+
+def declared_test(rel_dir: str, txt: str, rel: str) -> str:
+    top = rel.removeprefix("tests/").split("/", 1)[0].removesuffix(".rs")
+    gather = ""
+    gathers = 0
+    for name, path in parse_declared_tests(rel_dir, txt):
+        if path in (rel, f"tests/{top}.rs", f"tests/{top}/main.rs"):
+            return name
+        if path.startswith("tests/") and path.endswith("/main.rs") and len(path) > len("tests//main.rs"):
+            gather = name
+            gathers += 1
+    return gather if gathers == 1 else ""
+
+
+sibling_lib_owners_cache: dict[str, list[str]] = {}
+
+
+def sibling_lib_owners(rel_dir: str) -> list[str]:
+    cached = sibling_lib_owners_cache.get(rel_dir)
+    if cached is not None:
+        return cached
+    owners: list[str] = []
+    parent_rel = rel_dir.rsplit("/", 1)[0] if "/" in rel_dir else ""
+    dir_name = rel_dir.rsplit("/", 1)[-1]
+    needle = f'"../{dir_name}/src/'
+    parent_path = root / parent_rel if parent_rel else root
+    if parent_path.is_dir():
+        for child in sorted(parent_path.iterdir()):
+            if not child.is_dir():
+                continue
+            other_rel = f"{parent_rel}/{child.name}" if parent_rel else child.name
+            if other_rel == rel_dir:
+                continue
+            txt = read_manifest(other_rel)
+            if not txt or needle not in txt:
+                continue
+            inside = False
+            matched = False
+            for line in txt.splitlines():
+                if line.startswith("[lib]"):
+                    inside = True
+                elif line.startswith("["):
+                    inside = False
+                elif inside and re.match(r"^path *=", line) and needle in line:
+                    matched = True
+                    break
+            if matched:
+                mn = NAME_RE.search(txt)
+                if mn and mn.group(1):
+                    owners.append(mn.group(1))
+    sibling_lib_owners_cache[rel_dir] = owners
+    return owners
+
+
+tests_rs_cache: dict[str, list[tuple[str, str]]] = {}
+
+
+def path_target(rel_dir: str, rel: str) -> str:
+    sub = rel.removeprefix("tests/")
+    pat = re.compile(r'#\[path *= *"([^"]*/)?' + re.escape(sub) + r'"\]')
+    cached = tests_rs_cache.get(rel_dir)
+    if cached is None:
+        tests_dir = root / rel_dir / "tests"
+        items: list[tuple[str, str]] = []
+        if tests_dir.is_dir():
+            for dp, _dns, fns in os.walk(tests_dir):
+                for fn in sorted(fns):
+                    if fn.endswith(".rs"):
+                        full = Path(dp) / fn
+                        try:
+                            items.append((full.relative_to(tests_dir).as_posix(), full.read_text(encoding="utf-8", errors="replace")))
+                        except OSError:
+                            pass
+        cached = items
+        tests_rs_cache[rel_dir] = cached
+    for rel_under_tests, body in cached:
+        if "#[path" in body and pat.search(body):
+            top = rel_under_tests.split("/", 1)[0].removesuffix(".rs")
+            if (root / rel_dir / "tests" / f"{top}.rs").is_file() or (root / rel_dir / "tests" / top / "main.rs").is_file():
+                return top
+    return ""
+
+
+packages: set[str] = set()
+flags: set[str] = set()
+tests: set[str] = set()
+placed = True
+
+
+def add_src_targets(rel_dir: str, txt: str) -> None:
+    if (root / rel_dir / "src/lib.rs").is_file() or LIB_SEC_RE.search(txt):
+        flags.add("--lib")
+    else:
+        for owner in sibling_lib_owners(rel_dir):
+            packages.add(owner)
+            flags.add("--lib")
+    if (
+        (root / rel_dir / "src/main.rs").is_file()
+        or (root / rel_dir / "src/bin").is_dir()
+        or BIN_SEC_RE.search(txt)
+    ):
+        flags.add("--bins")
+
+
+for file in matched_files:
+    cur = file
+    pkg_dir = None
+    pkg_txt = None
+    while "/" in cur:
+        cur = cur.rsplit("/", 1)[0]
+        txt = read_manifest(cur)
+        if txt is not None and PKG_RE.search(txt):
+            pkg_dir = cur
+            pkg_txt = txt
+            break
+    if pkg_dir is None or pkg_txt is None:
+        txt = read_manifest("")
+        if txt is not None and PKG_RE.search(txt):
+            pkg_dir = ""
+            pkg_txt = txt
+        else:
+            print("--workspace")
+            sys.exit(0)
+    if WS_RE.search(pkg_txt):
+        continue
+    mn = NAME_RE.search(pkg_txt)
+    if not mn or not mn.group(1):
+        print("--workspace")
+        sys.exit(0)
+    packages.add(mn.group(1))
+    rel = file[len(pkg_dir) + 1 :] if pkg_dir else file
+    if AUTOTESTS_FALSE_RE.search(pkg_txt):
+        if rel.startswith("src/"):
+            add_src_targets(pkg_dir, pkg_txt)
+            continue
+        if not rel.startswith("tests/"):
+            placed = False
+            continue
+        tname = declared_test(pkg_dir, pkg_txt, rel)
+        if tname:
+            tests.add(tname)
+        else:
+            placed = False
+        continue
+    if rel.startswith("src/"):
+        add_src_targets(pkg_dir, pkg_txt)
+    elif rel.startswith("tests/"):
+        top = rel.removeprefix("tests/").split("/", 1)[0].removesuffix(".rs")
+        if (root / pkg_dir / "tests" / f"{top}.rs").is_file() or (root / pkg_dir / "tests" / top / "main.rs").is_file():
+            tests.add(top)
+        else:
+            tname = path_target(pkg_dir, rel)
+            if tname:
+                tests.add(tname)
+            else:
+                placed = False
+    else:
+        placed = False
+
+if not packages:
+    print("--workspace")
+    sys.exit(0)
+
+out_parts: list[str] = []
+for p in sorted(packages):
+    out_parts.extend(["-p", p])
+if placed and (flags or tests):
+    for f in sorted(flags):
+        out_parts.append(f)
+    for t in sorted(tests):
+        out_parts.extend(["--test", t])
+print(" ".join(out_parts))
+PY

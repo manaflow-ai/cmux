@@ -344,6 +344,83 @@ name = scene + "-dark.png"
             self.assertEqual(len(set(homes)), 4, f"gallery shards shared HOME: {homes}")
             self.assertIn('"pngs": 16', proc.stdout)
 
+    def test_gallery_overlaps_tour_with_shards_and_skips_when_zero_pngs(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            script, bin_dir, _, _ = self.make_fixture(tmp)
+            overlap_dir = tmp / "overlap"
+            overlap_dir.mkdir()
+            overlap_seen = tmp / "tour-saw-shoot.txt"
+            write_exec(
+                tmp / "built-bin" / "cmux-ui-gallery",
+                f"""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+ov = Path("{overlap_dir}")
+if "--tour" in args:
+    tour_out = Path(args[args.index("--tour") + 1])
+    tour_out.mkdir(parents=True, exist_ok=True)
+    marker = ov / "tour.active"
+    marker.write_text("1", encoding="utf-8")
+    deadline = time.monotonic() + 2.0
+    saw_shoot = False
+    while time.monotonic() < deadline:
+        if any(p.name.startswith("shoot-") for p in ov.iterdir()):
+            saw_shoot = True
+            break
+        time.sleep(0.02)
+    Path("{overlap_seen}").write_text("1" if saw_shoot else "0", encoding="utf-8")
+    (tour_out / "tour.mp4").write_bytes(b"mp4-fixture")
+    marker.unlink(missing_ok=True)
+    sys.exit(0)
+out = Path(args[args.index("--shoot") + 1])
+out.mkdir(parents=True, exist_ok=True)
+scenes = args[args.index("--scene") + 1].split(",") if "--scene" in args else ["default"]
+marker = ov / f"shoot-{{os.getpid()}}"
+marker.write_text("1", encoding="utf-8")
+deadline = time.monotonic() + 2.0
+while time.monotonic() < deadline and not (ov / "tour.active").exists():
+    time.sleep(0.02)
+time.sleep(0.05)
+marker.unlink(missing_ok=True)
+if os.environ.get("STUB_ZERO_PNGS") == "1":
+    sys.exit(0)
+shots = []
+for sc in scenes:
+    name = f"{{sc}}-dark.png"
+    (out / name).write_bytes(b"\\x89PNG\\r\\n\\x1a\\n" + name.encode())
+    shots.append({{"scene": sc, "files": [name], "ms": 10.0}})
+(out / "gallery.json").write_text(json.dumps({{"states": shots, "totalMs": 10.0 * len(shots)}}), encoding="utf-8")
+""",
+            )
+            out_dir = tmp / "gallery-out"
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
+            proc = subprocess.run(
+                ["bash", str(script), "--gallery", "--appearance", "dark", "--out", str(out_dir), "--jobs", "4"],
+                env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(overlap_seen.read_text(encoding="utf-8").strip(), "1", "expected --tour to overlap with gallery shards")
+            self.assertTrue((out_dir / "tour.mp4").is_file())
+            self.assertEqual((out_dir / "tour.mp4").read_bytes(), b"mp4-fixture")
+            self.assertIn('"tour": "0"', proc.stdout)
+            gjson = json.loads((out_dir / "gallery.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                [s["scene"] for s in gjson["states"]],
+                ["tabs", "sidebar", "home-a", "home-b", "g5", "g6", "g7", "g8"],
+            )
+
+            # Zero PNGs drawn -> status 2 -> tour discarded and exit 1.
+            out_empty = tmp / "gallery-empty"
+            env_empty = {**env, "STUB_ZERO_PNGS": "1"}
+            proc_empty = subprocess.run(
+                ["bash", str(script), "--gallery", "--appearance", "dark", "--out", str(out_empty), "--jobs", "2"],
+                env=env_empty, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(proc_empty.returncode, 1)
+            self.assertFalse((out_empty / "tour.mp4").exists())
+            self.assertIn('"tour": "skipped"', proc_empty.stdout)
+
 
 
 

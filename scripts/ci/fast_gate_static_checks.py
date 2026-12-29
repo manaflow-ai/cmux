@@ -1057,12 +1057,84 @@ def _base_cache_context(repo: Path, base_rev: str) -> dict | None:
     }
 
 
+# Guards whose base output depends on the entire tree, git history (HEAD^1), or added paths cannot use
+# a prefix-scoped tree digest across different base SHAs and stay keyed on base_sha only.
+_TREE_KEY_EXCLUDED_GUARDS = frozenset({
+    FLEET_RULE_GUARD,
+    COPY_GUARD,
+    MAPPED_GUARD,
+    "Connection notices",
+})
+
+
 def _guard_cache_key(ctx: dict, name: str, argv: list[str]) -> str:
     return hashlib.sha256(json.dumps(
         {"schema": BASE_CACHE_SCHEMA, "kind": "guard", "base": ctx["base_sha"], "has_parent": ctx["has_parent"],
          "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
+
+
+def _guard_tree_prefixes(name: str, prefixes: tuple[str, ...]) -> tuple[str, ...] | None:
+    if name in _TREE_KEY_EXCLUDED_GUARDS or not prefixes:
+        return None
+    cleaned: list[str] = []
+    for pre in prefixes:
+        if not pre or pre == ADDED or any(ch in pre for ch in ("*", "?", "[")):
+            return None
+        cleaned.append(pre)
+    return tuple(sorted(set(cleaned)))
+
+
+def _build_guard_tree_cache_keys(repo: Path, ctx: dict, guards: list[Guard]) -> dict[str, str]:
+    """Compute content-addressed per-guard input-tree cache keys at ctx['base_sha'] via one batched git ls-tree.
+
+    When feat-cmux-next advances touching unrelated directories, guards whose declared input prefixes
+    have identical git tree entries still hit cache and avoid re-exporting the 1.6 GB base tree."""
+    eligible: list[tuple[str, list[str], tuple[str, ...]]] = []
+    pathspecs: set[str] = set()
+    for name, argv, prefixes in guards:
+        clean = _guard_tree_prefixes(name, prefixes)
+        if clean is None:
+            continue
+        eligible.append((name, argv, clean))
+        for pre in clean:
+            # Strip trailing slash for git pathspec; prefix matching handles prefix-of-filename patterns
+            # (e.g. scripts/cmux-next/check-retry-prompts -> scan its parent dir).
+            if pre.endswith("/"):
+                pathspecs.add(pre.rstrip("/"))
+            else:
+                parent = pre.rsplit("/", 1)[0] if "/" in pre else pre
+                pathspecs.add(parent)
+    if not eligible or not pathspecs:
+        return {}
+    try:
+        raw = subprocess.run(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", ctx["base_sha"], "--", *sorted(pathspecs)],
+            check=True, capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    entries: list[tuple[str, bytes]] = []
+    for rec in raw.split(b"\0"):
+        if not rec:
+            continue
+        meta, sep, rel_b = rec.partition(b"\t")
+        if not sep:
+            continue
+        entries.append((rel_b.decode("utf-8", "surrogateescape"), meta))
+    out: dict[str, str] = {}
+    for name, argv, clean in eligible:
+        th = hashlib.sha256()
+        for rel, meta in entries:
+            if any(rel.startswith(pre) for pre in clean):
+                th.update(meta + b"\t" + rel.encode("utf-8", "surrogateescape") + b"\0")
+        out[name] = hashlib.sha256(json.dumps(
+            {"schema": BASE_CACHE_SCHEMA, "kind": "guard-tree", "tree": th.hexdigest(),
+             "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+    return out
 
 
 def _base_verdict_cacheable(result: tuple[int, str, float]) -> bool:
@@ -1125,6 +1197,10 @@ def main(argv: list[str] | None = None) -> int:
         {name: _guard_cache_key(cache_ctx, name, cmd) for name, cmd, _ in guards}
         if cache_ctx is not None else {}
     )
+    tree_guard_keys = (
+        _build_guard_tree_cache_keys(repo, cache_ctx, guards)
+        if cache_ctx is not None else {}
+    )
     base_seen = (
         _cache_get(cache_ctx["seen_key"], cache_ctx["sock"], cache_ctx["disk"]) is not None
         if cache_ctx is not None else False
@@ -1143,25 +1219,40 @@ def main(argv: list[str] | None = None) -> int:
             norm_out = out_b.replace(tmp.rstrip("/") + "/", BASE_CACHE_SENTINEL_ROOT + "/").replace(
                 tmp.rstrip("/"), BASE_CACHE_SENTINEL_ROOT
             )
-            _cache_put(guard_keys[name], {"rc": rc_b, "out": norm_out}, cache_ctx["sock"], cache_ctx["disk"])
+            payload = {"rc": rc_b, "out": norm_out}
+            _cache_put(guard_keys[name], payload, cache_ctx["sock"], cache_ctx["disk"])
+            tkey = tree_guard_keys.get(name)
+            if tkey:
+                _cache_put(tkey, payload, cache_ctx["sock"], cache_ctx["disk"])
+
+        def _lookup_one(name: str) -> dict | None:
+            doc = _cache_get(guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+            if doc is None and name in tree_guard_keys:
+                doc = _cache_get(tree_guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+            return doc
 
         def _lookup_cached_base(names: list[str]) -> None:
             if cache_ctx is None or not names:
                 return
-            if len(names) == 1:
-                name = names[0]
-                doc = _cache_get(guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+            pending = [name for name in names if name not in cached_base]
+            if not pending:
+                return
+            if len(pending) == 1:
+                name = pending[0]
+                doc = _lookup_one(name)
                 if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
                     cached_base[name] = (doc["rc"], doc["out"], 0.0)
                 return
-            futs = {
-                name: pool.submit(_cache_get, guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
-                for name in names
-            }
+            futs = {name: pool.submit(_lookup_one, name) for name in pending}
             for name, fut in futs.items():
                 doc = fut.result()
                 if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
                     cached_base[name] = (doc["rc"], doc["out"], 0.0)
+
+        if not base_seen and tree_guard_keys:
+            _lookup_cached_base([name for name, _, _ in guards])
+            if len(cached_base) == len(guards):
+                base_seen = True
 
         if base_seen:
             # A prior run already evaluated this exact (base_sha, overlay): skip the speculative
