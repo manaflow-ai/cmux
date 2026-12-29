@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52464305631",
+  "recorded_at": "2026-12-29T06:39:04Z",
+  "reason": "cmux-tui 94f43e0a4fd4 changes the image's cmux-tui (pinned 9ce3b1025fad)",
+  "dry_run": false,
+  "cmux_tui": "94f43e0a4fd400123a8c2dd5e0f26191db7ae22e",
+  "fixes": [
+    {
+      "sha": "141b68abb0847fd74cd5e379d755a317a5cd0f55",
+      "mergedAt": "2026-12-28T21:37:35-08:00",
+      "subject": "perf(cmux-server-core): stack base64/key validation, LUT reexec marker, and single-pass pg/launchd config formatting (Wave 85) (#90852)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T06:39:04Z",
+    "snapshot_id": "sh-ef8ba6d885ae4656b321ca3860cedaf9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52464305631): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2c495cc7b4566d2e36cf7ae0c150d8e3346a8cc8",
+    "image": "cloud-native-auto-94f43e0a-52464305631-1",
+    "revision": "ci-52464305631-1",
+    "at": "2026-12-29T06:39:04Z"
+  },
+  "rolled_back": false
+}
