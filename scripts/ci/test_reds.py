@@ -2,7 +2,7 @@
 """Whether a red test job is the base's or the pull request's own, judged per test.
 
 The one classifier every "red on the base, so not ours" decision uses for a job that runs tests: cmux's
-gh-merge-green excuse (scripts/ci/base_red_excuse.py), the next-batch queue, HQ's next-autoland and
+gh-merge-green excuse (scripts/ci/base_red_excuse.py), HQ's next-autoland and
 leo-workspace's lane tools load this file from feat-cmux-next rather than keep a copy.
 
 Why per test (2026-10-28): cmux#26346 landed while its own `cmux-next swift test` job was red. The job was red
@@ -57,7 +57,22 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
+import urllib.request
+
+_STDLIB_URLOPEN = urllib.request.urlopen
+urlopen = _STDLIB_URLOPEN
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
 
 # Each line of `gh run view --log` or of the job-logs endpoint starts with its time.
 STAMP = re.compile(r"^(?:[^\t]*\t[^\t]*\t)?﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
@@ -78,7 +93,7 @@ ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b" + LINE_BOUNDARIES +
 
 FAILED = (
     # Swift Testing: `name()`, or a display name (`@Test("A capped plan …")` prints `✘ Test "A capped plan …"`).
-    re.compile(r"✘ Test (\"[^\"\n]*\"|.+?\)) (?:recorded an issue|failed)"),
+    re.compile(r"✘ Test (\"[^\"\n]*\"|[^✘\n]+?\)) (?:recorded an issue|(?:with \d+ test cases? )?failed)"),
     re.compile(r"Test Case '-\[(\S+ \S+)\]' failed"),  # XCTest
     re.compile(r"^test (\S+) \.\.\. FAILED$"),  # cargo test
     # unittest, with a subTest's message and parameters kept (`FAIL: test_x (mod.C.test_x) [msg] (path='a.py')`):
@@ -88,7 +103,7 @@ FAILED = (
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
     re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
-    re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
+    re.compile(r"^\s*FAIL\s+(?:(?:\|[^|]*\||[\w-]+)\s+)?(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
     # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
     # Unread, a Go job named no test and the excuse compared its last words (`FAIL`), the same on every red Go run, so
     # a head that failed a test the base passed was excused as the base's red (cmuxterm-hq#45339 at e85830ae: 'go vet
@@ -116,9 +131,9 @@ def go_timeouts(lines) -> list[str]:
     found: list[str] = []
     bound = None
     for text in lines:
-        if match := GO_TIMEOUT.match(text):
+        if text.startswith("panic: ") and (match := GO_TIMEOUT.match(text)):
             bound = match.group(1)
-        elif GO_PACKAGE_FAILED.match(text):
+        elif text.startswith("FAIL\t") and GO_PACKAGE_FAILED.match(text):
             if bound is not None and (match := GO_PACKAGE.match(text)):
                 found.append(f"{match.group(1)}: test timed out after {bound}")
             bound = None
@@ -145,10 +160,10 @@ def go_compile_errors(lines) -> dict[str, list[str]]:
     found: dict[str, set[str]] = {}
     pkg = None
     for text in lines:
-        if match := GO_BUILD_HEADER.match(text):
+        if text.startswith("# ") and (match := GO_BUILD_HEADER.match(text)):
             pkg = match.group(1)
             continue
-        if pkg is not None and (match := GO_COMPILE_ERROR.match(text)):
+        if pkg is not None and ".go:" in text and (match := GO_COMPILE_ERROR.match(text)):
             found.setdefault(pkg, set()).add(match.group(1))
             continue
         pkg = None
@@ -158,9 +173,11 @@ def go_compile_errors(lines) -> dict[str, list[str]]:
 def go_build_failures(lines) -> list[str]:
     """`PKG: build failed: ERRORS`, once per `FAIL\tPKG [build failed]` line whose package printed compiler lines."""
     lines = list(lines)
+    if not any(text.startswith("FAIL\t") and "[build failed]" in text for text in lines):
+        return []
     errors = go_compile_errors(lines)
     return [f"{match.group(1)}: build failed: {'; '.join(errors[match.group(1)])}" for text in lines
-            if (match := GO_BUILD_FAILED.match(text)) and errors.get(match.group(1))]
+            if text.startswith("FAIL\t") and (match := GO_BUILD_FAILED.match(text)) and errors.get(match.group(1))]
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -172,7 +189,9 @@ def go_build_failures(lines) -> list[str]:
 # red then reads as the head's own. The arguments clause is skipped non-greedily, since an argument value may
 # hold a `.swift:` of its own (cmux#35902). The filename class takes `/` so a module-relative location
 # (`Package/CloudPlanTests.swift`) records its file instead of nothing (cmux#35961).
-ISSUE_SITE = re.compile(r'✘ Test ("[^"\n]*") recorded an issue(?: with \d+ argument.*?)? at '
+# A function name (`offByDefault()`) prints with no suite either, and 107 of CmuxNext's 27,533 are in more than one suite
+# (2026-12-25), so its files are read too. The name stops at the next ✘, so a long line is read once.
+ISSUE_SITE = re.compile(r'✘ Test ("[^"\n]*"|[^"\s✘][^✘\n]*?\)) recorded an issue(?: with \d+ argument.*?)? at '
                         r'([\w/+.-]+\.swift):\d+:\d+')
 # Swift Testing emits type suites without quotes and custom suite names in quotes.
 SUITE_FAILED = re.compile(r'✘ Suite ("[^"]+"|\S+) (?:recorded an issue|failed)\b')
@@ -255,7 +274,7 @@ TEST_LINE = re.compile(r"^[◇✔✘↪] (?:Test|Suite) |^Test Case '-\[")
 # line that closes it: what the code under test logged, never a runtime diagnostic. cmux backend run 43060098319
 # (2026-11-11): a test's JSON log line `"error":"claude exited on signal 9: "` (a fake runner it stops on purpose) read
 # as "the test process crashed", though vitest failed cleanly on one assertion.
-VITEST_CONSOLE = re.compile(r"^(?:stdout|stderr) \| \S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .*)?$")
+VITEST_CONSOLE = re.compile(r"^(?:stdout|stderr) \| (?:(?:\|[^|]*\||[\w-]+)\s+)?\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .*)?$")
 # workerd's log of an exception one request or promise of a Worker left uncaught (`uncaught exception; source =
 # Uncaught (in promise); stack = ...`, `uncaught exception; exception = workerd/io/...`): workerd reports it and keeps
 # serving, so it is that test's output, never the process ending. The same run printed 2447 of them (tests that drive
@@ -381,7 +400,7 @@ class Result:
         self.failed: set = set()
         self.passed: set = set()
         self.messages: dict = {}
-        # A display-named failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
+        # A Swift Testing failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
         # whose name already says its suite (`a()`, `Suite.test()`), and for a log that prints no issue line.
         self.sites: dict = {}
         # A unittest failure's offender units (offender_units): {"test_x (m.C.test_x)": {"tests/a.py"}}, the files and
@@ -634,13 +653,46 @@ def is_rule_failure(name: str) -> bool:
     return name.split(" ", 1)[0] in CRASH_RULES + CHECK_RULES
 
 
+def _line_failed_names(text: str) -> list[str]:
+    """The failing test and rule names matched on a single outer line (failed_names / failed_tests)."""
+    names: list[str] = []
+    if "✘ Test " in text and (match := FAILED[0].search(text)):
+        names.append(match.group(1))
+    if "Test Case '-[" in text and (match := FAILED[1].search(text)):
+        names.append(match.group(1))
+    if text.startswith("test ") and " ... FAILED" in text and (match := FAILED[2].search(text)):
+        names.append(match.group(1))
+    if text.startswith(("FAIL: ", "ERROR: ")) and (match := FAILED[3].search(text)):
+        names.append(match.group(1))
+    if text.startswith("FAILED ") and (match := FAILED[4].search(text)):
+        names.append(match.group(1))
+    if text.startswith("not ok ") and (match := FAILED[5].search(text)):
+        names.append(match.group(1))
+    if "FAIL" in text:
+        if match := FAILED[6].search(text):
+            names.append(match.group(1))
+        if "--- FAIL: " in text and (match := FAILED[7].search(text)):
+            names.append(match.group(1))
+    rule = crash_rule_failure(text) if ("objc-selectors:" in text or "cef-objc-contract:" in text) else None
+    if rule is None and "check-spawn-owner:" in text:
+        rule = check_rule_failure(text)
+    if rule:
+        names.append(rule)
+    if "✘ Suite " in text and (match := SUITE_FAILED.search(text)):
+        names.append(match.group(1).strip('"'))
+    if text.startswith("FAILED: ") and (match := XCRESULT_FAILED.match(text)):
+        names.append(f"{match.group(1)}.{match.group(2)}")
+    return names
+
+
 def failed_names(lines: list[str]) -> set[str]:
     """The failing tests LINES name: each FAILED pattern's, an xcresult `FAILED:` line's and the names under
     xcodebuild's `Failing tests:` (XCRESULT_FAILED). LINES are a step's output (lines_of), never its echoed script; what
     a failed cargo test printed is not read (cargo_captured)."""
     found: set[str] = set()
     listing = False
-    for text in outer_lines(lines):
+    outer = outer_lines(lines)
+    for text in outer:
         if text.startswith(TAP_MARKER):
             continue  # structured diagnostics are data, never another raw failure/runtime line
         if listing:
@@ -651,17 +703,9 @@ def failed_names(lines: list[str]) -> set[str]:
         if text.strip() == XCODEBUILD_FAILING:
             listing = True
             continue
-        for pattern in FAILED:
-            if match := pattern.search(text):
-                found.add(match.group(1))
-        if rule := crash_rule_failure(text) or check_rule_failure(text):
-            found.add(rule)
-        if match := SUITE_FAILED.search(text):
-            found.add(match.group(1).strip('"'))
-        if match := XCRESULT_FAILED.match(text):
-            found.add(f"{match.group(1)}.{match.group(2)}")
-    found.update(go_timeouts(outer_lines(lines)))
-    found.update(go_build_failures(outer_lines(lines)))
+        found.update(_line_failed_names(text))
+    found.update(go_timeouts(outer))
+    found.update(go_build_failures(outer))
     return found
 
 
@@ -710,7 +754,7 @@ def _cargo_closing_lists(lines: list[str]) -> tuple[list[int], dict]:
 def cargo_captured(lines: list[str]) -> set[int]:
     """The indices of LINES (lines_of) that are a failed cargo test's captured output: the lines of a run's
     `failures:` section before its closing list (see above), which no failure reader counts as the job's."""
-    if not any(text == CARGO_FAILURES_HEADER for text in lines):
+    if CARGO_FAILURES_HEADER not in lines:
         return set()
     segments, last = _cargo_closing_lists(lines)
     hidden: set[int] = set()
@@ -787,6 +831,13 @@ PYTEST_TOTAL = re.compile(r"^=+ (.*?) =+$")
 PYTEST_COUNTED = re.compile(r"\b(\d+) (failed|errors?)\b")
 SWIFT_ISSUES = re.compile(r"^✘ Test run with \d+ tests?\b.*\bwith (\d+) issues?\b(?:.*?\bincluding (\d+) known issues?)?")
 SWIFT_ISSUE_LINE = re.compile(r"✘ (?:Test|Suite) .* recorded an issue\b")
+# A failed test's closing line names the test (FAILED[0] reads it, a parametrised test's too) and counts its issues; those
+# counts add up to the run's (2026-12-25: in 8 of the 18 runs of one full suite they did while the issue lines alone fell
+# short, 5 of 10 in one run: a parametrised test's, or a line lost to the test process's own output). The issue lines alone
+# called such a red "not whole". The totals speak only when they are the run's count exactly, each closing line once: one
+# printed twice, or any other sum, leaves the issue lines to decide.
+SWIFT_TEST_TOTAL = re.compile(r"✘ Test (?!run with )(?:\"[^\"\n]*\"|[^✘\n]+?\)) (?:with \d+ test cases? )?failed after \S+ seconds"
+                              r" with (\d+) issues?\b(?:[^✘\n]*?\bincluding (\d+) known issues?)?")
 
 
 def unnamed_failures(lines: list[str], steps: list[list[str]] | None = None) -> list[str]:
@@ -807,52 +858,63 @@ def unnamed_why(unnamed: list[str]) -> str:
     return f"{UNNAMED_WHY} ({unnamed[0][:200]}), so no failure can be told from another"
 
 
-def runner_unnamed(lines: list[str]) -> list[str]:
+def runner_unnamed(lines: list[str], _outer: list[str] | None = None) -> list[str]:
     """unnamed_failures of every runner but bun, whose count read_bun sets against the identities it keeps."""
     found: list[str] = []
     since = Counter()  # per runner, named failures not yet accounted for by a summary
+    swift_totals: dict[str, int] = {}  # the run's failures by their tests' closing lines (SWIFT_TEST_TOTAL), each once
     cargo_parents: list[int] = []
     xc_family = 0  # XCTest, xcresult `FAILED:` and xcodebuild listing names, anywhere in LINES
     xc_summaries: list[str] = []
     listing = False
     cargo_listed: set | None = None  # the names under cargo's last `failures:` heading, while only names follow it
     go_timeout = False  # a go test deadline panic since the last package line (go_timeouts)
-    compiled = go_compile_errors(outer_lines(lines))  # they name a build failure's package line (go_build_failures)
-    for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
+    outer = outer_lines(lines) if _outer is None else _outer
+    compiled: dict[str, list[str]] | None = None  # computed lazily if a go build-failed line appears
+    for text in outer:  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
         # A failed test can print a child libtest run in its captured stdout (bwrap, #46751).
         # Its summary closes only the child; the parent's named failures still await their summary.
-        if CARGO_RUNNING.match(text):
+        if text.startswith("running ") and CARGO_RUNNING.match(text):
             cargo_parents.append(since["cargo"])
             since["cargo"] = 0
-        if text.strip() == "failures:":
+        stripped = text.strip()
+        if stripped == "failures:":
             cargo_listed = set()
-        elif cargo_listed is not None and (match := CARGO_LISTED.match(text)):
-            cargo_listed.add(match.group(1))
-        elif text.strip() and not CARGO_FAILED_TOTAL.match(text):
-            cargo_listed = None
+        elif cargo_listed is not None:
+            if text.startswith("    ") and (match := CARGO_LISTED.match(text)):
+                cargo_listed.add(match.group(1))
+            elif stripped and not (text.startswith("test result: FAILED.") and CARGO_FAILED_TOTAL.match(text)):
+                cargo_listed = None
         if listing:
             if XCODEBUILD_FAILED.match(text):
                 xc_family += 1
                 continue
             listing = False
-        if text.strip() == XCODEBUILD_FAILING:
+        if stripped == XCODEBUILD_FAILING:
             listing = True
             continue
-        if FAILED[0].search(text) and SWIFT_ISSUE_LINE.search(text) or \
-                SUITE_FAILED.search(text) and SWIFT_ISSUE_LINE.search(text):
-            since["swift"] += 1
-        for runner, n in (("cargo", 2), ("unittest", 3), ("pytest", 4)):
-            if FAILED[n].search(text):
-                since[runner] += 1
-        if GO_FAILED.search(text):
+        if "recorded an issue" in text and "✘ " in text and SWIFT_ISSUE_LINE.search(text):
+            if ("✘ Test " in text and FAILED[0].search(text)) or ("✘ Suite " in text and SUITE_FAILED.search(text)):
+                since["swift"] += 1
+        elif "✘ Test " in text and (match := SWIFT_TEST_TOTAL.search(text)) and FAILED[0].search(text):
+            swift_totals[match.group(0)] = int(match.group(1)) - int(match.group(2) or 0)
+        if text.startswith("test ") and " ... FAILED" in text and FAILED[2].search(text):
+            since["cargo"] += 1
+        if text.startswith(("FAIL: ", "ERROR: ")) and FAILED[3].search(text):
+            since["unittest"] += 1
+        if text.startswith("FAILED ") and FAILED[4].search(text):
+            since["pytest"] += 1
+        if "--- FAIL: " in text and GO_FAILED.search(text):
             since["go"] += 1
-        elif GO_TIMEOUT.match(text):
+        elif text.startswith("panic: ") and GO_TIMEOUT.match(text):
             go_timeout = True  # the package line it ends is named by it (go_timeouts)
-        elif GO_PACKAGE_FAILED.match(text):
+        elif text.startswith("FAIL\t") and GO_PACKAGE_FAILED.match(text):
             # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
             built = GO_BUILD_FAILED.match(text)
+            if built and compiled is None:
+                compiled = go_compile_errors(outer)
             if not since["go"] and not (go_timeout and GO_PACKAGE.match(text)) and \
                     not (built and compiled.get(built.group(1))):
                 found.append(text)
@@ -860,24 +922,28 @@ def runner_unnamed(lines: list[str]) -> list[str]:
             go_timeout = False
         elif text.startswith("ok  \t"):
             go_timeout = False
-        if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
+        if ("Test Case '-[" in text and FAILED[1].search(text)) or (
+                text.startswith("FAILED: ") and XCRESULT_FAILED.match(text)):
             xc_family += 1
         reported, runner = None, ""
-        if FAILURE_MARKERS[0].search(text):
+        if text.startswith("test result: FAILED.") and FAILURE_MARKERS[0].search(text):
             runner, match = "cargo", CARGO_FAILED_TOTAL.match(text)
             reported = int(match.group(1)) if match else None
             since[runner] = max(since[runner], len(cargo_listed or ()))
             cargo_listed = None
-        elif (match := UNITTEST_FAILED_TOTAL.match(text)) and (FAILURE_MARKERS[1].search(text)
-                                                              or UNITTEST_COUNTED.search(match.group(1))):
+        elif text.startswith("FAILED (") and (match := UNITTEST_FAILED_TOTAL.match(text)) and (
+                FAILURE_MARKERS[1].search(text) or UNITTEST_COUNTED.search(match.group(1))):
             counts = UNITTEST_COUNTED.findall(match.group(1))
             runner, reported = "unittest", sum(int(n) for _, n in counts) if counts else None
-        elif (match := PYTEST_TOTAL.match(text)) and PYTEST_COUNTED.search(match.group(1)):
+        elif text.startswith("=") and (match := PYTEST_TOTAL.match(text)) and PYTEST_COUNTED.search(match.group(1)):
             runner, reported = "pytest", sum(int(n) for n, _ in PYTEST_COUNTED.findall(match.group(1)))
-        elif FAILURE_MARKERS[4].search(text):
+        elif text.startswith("✘ Test run with ") and FAILURE_MARKERS[4].search(text):
             match = SWIFT_ISSUES.match(text)
             runner, reported = "swift", int(match.group(1)) - int(match.group(2) or 0) if match else None
-        elif FAILURE_MARKERS[3].search(text):
+            if reported is not None and reported == sum(swift_totals.values()):
+                since[runner] = max(since[runner], reported)
+            swift_totals = {}
+        elif "Executed " in text and FAILURE_MARKERS[3].search(text):
             xc_summaries.append(text)
         if runner:
             # Cumulative, per runner, across the whole step: each summary's total is drawn from every name that
@@ -923,7 +989,8 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
     (unnamed_failures) is added to it."""
     counted: Counter = Counter()
     listing = False
-    for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
+    outer = outer_lines(lines)
+    for text in outer:  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
         if listing:
@@ -934,13 +1001,17 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
         if text.strip() == XCODEBUILD_FAILING:
             listing = True
             continue
-        counted.update(failed_names([text]))
-    counted.update(go_timeouts(outer_lines(lines)))
-    counted.update(go_build_failures(outer_lines(lines)))
+        line_names = _line_failed_names(text)
+        if len(line_names) == 1:
+            counted[line_names[0]] += 1
+        elif line_names:
+            counted.update(set(line_names))
+    counted.update(go_timeouts(outer))
+    counted.update(go_build_failures(outer))
     bun = Result()
     read_bun(lines, bun, steps)  # STEPS: LINES split by step, so no bun state crosses one
     if unnamed is not None:
-        unnamed.extend(runner_unnamed(lines) + bun.unnamed)
+        unnamed.extend(runner_unnamed(lines, _outer=outer) + bun.unnamed)
     counted.update(bun.counts)
     return counted
 
@@ -1021,7 +1092,7 @@ def offender_units(lines: list[str]) -> dict:
 
 
 def issue_sites(lines: list[str]) -> dict:
-    """The files each display-named failure in LINES recorded an issue in (ISSUE_SITE)."""
+    """The files each Swift Testing failure in LINES recorded an issue in (ISSUE_SITE)."""
     found: dict = {}
     for text in lines:
         if match := ISSUE_SITE.search(text):
@@ -1919,8 +1990,19 @@ def load_flake_state(path: str | Path | None = None, *, fetch: bool = False) -> 
         if selected:
             state = json.loads(Path(selected).read_text())
         elif fetch:
-            with urlopen(TAP_STATE_URL, timeout=5) as response:
-                state = json.load(response)
+            opener = urlopen if urlopen is not _STDLIB_URLOPEN else urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(TAP_STATE_URL, timeout=5) as response:
+                    state = json.load(response)
+            else:
+                try:
+                    pool = _http_pool()
+                except ImportError:
+                    with opener(TAP_STATE_URL, timeout=5) as response:
+                        state = json.load(response)
+                else:
+                    _, raw, _ = pool.request(TAP_STATE_URL, 5, raise_errors=True)
+                    state = json.loads(raw)
         else:
             return {}
     except (OSError, ValueError, TypeError, URLError):
@@ -2066,15 +2148,20 @@ def classify(head_log: str | None, base_log: str | None, job: str = "", base: st
     # A display name says nothing about its suite, so the same one in two suites is two tests: compare the files
     # their issues name, and call it the head's own when neither side's files are the other's. The same test
     # failing at another line, or at a second expectation, still overlaps; with no file on a side, the name alone
-    # decides, as before (cmux#35902).
-    elsewhere = [name for name in sorted(head.failed & seen)
-                 if head.sites.get(name) and base_result.sites.get(name)
-                 and not (head.sites[name] & base_result.sites[name])
+    # decides, as before (cmux#35902). A function name may also be red here in two suites and there in one: a file of tests
+    # (`...Tests.swift`) that the base's reds of that name do not touch is one more red test, whatever else they share.
+    def another_test(name: str) -> bool:
+        here, there = head.sites.get(name), base_result.sites.get(name)
+        if not here or not there:
+            return False
+        return not here & there or (not name.startswith('"') and any(f.endswith("Tests.swift") for f in here - there))
+
+    elsewhere = [name for name in sorted(head.failed & seen) if another_test(name)
                  and name not in flaky and name not in differ]
     if elsewhere:
         said = [f"{name} (here in {', '.join(sorted(head.sites[name]))}; "
                 f"on {base} in {', '.join(sorted(base_result.sites[name]))})" for name in elsewhere]
-        reasons.append(f"{len(elsewhere)} display-named test(s) fail in different files on {base}, so the name is "
+        reasons.append(f"{len(elsewhere)} test(s) fail in other files than on {base}, so the name is "
                        f"two tests, not one red: {'; '.join(said)[:600]}")
     # A test failing on both sides fails as the base's only when the offenders its message lists are among the base's
     # (offender_units). With no offender read on a side, the name decides as before, and stderr says so.
