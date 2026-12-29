@@ -34,14 +34,15 @@ extension TerminalPlainTextPasteStartupTests {
         return retry
     }
 
-    @Test("Only a delivered multiline write suppresses its retry", arguments: [true, false])
-    func deferredMultilineDelivery(deliver: Bool) async throws {
+    @Test("Only the original clipboard text can retry a delivered write", arguments: [
+        "one\ntwo", "\u{1b}[31mone\ntwo", "one\u{7}\ntwo\u{7f}", "\u{1b}[31mone\ntwo\n", "\u{1b}[31mone"
+    ], [true, false])
+    func deferredMultilineDelivery(words: String, deliver: Bool) async throws {
         let fixture = try PlainPastePTYFixture(optimized: true)
         defer { fixture.close() }
         try await fixture.waitUntilReady()
         let view = fixture.view
         let key = try dictationRetry(in: fixture.window)
-        let words = "one\ntwo"
         let before = try #require(view.accessibilityValue() as? String)
         let surface = try #require(TerminalClipboardRequestSurfaceIdentity(terminalSurface: fixture.surface))
         let epoch = fixture.surface.runtimeSurfaceGeneration
@@ -56,6 +57,9 @@ extension TerminalPlainTextPasteStartupTests {
             view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard)
         }
         #expect((retry.delivery?.matches(words, on: surface) == true) == deliver)
+        if words != "one\ntwo" {
+            #expect(retry.delivery?.matches("one\ntwo", on: surface) != true)
+        }
     }
 
     @Test("Only a matching dictation fallback is redundant", arguments: DictationCase.allCases)
