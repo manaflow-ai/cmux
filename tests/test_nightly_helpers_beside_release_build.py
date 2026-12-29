@@ -589,6 +589,31 @@ class NightlyInputsTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             nightly_inputs.bundle_notices(app)
 
+    def test_pack_web_streams_hash_and_install_web_overlaps_record_with_source_key(self):
+        from unittest import mock
+
+        nightly_inputs.pack_web(self.handoff, "key-stream")
+        rec = json.loads((self.handoff / nightly_inputs.WEB_RECORD).read_text())
+        self.assertEqual(rec["sha256"], nightly_inputs.sha256(self.handoff / nightly_inputs.WEB_TAR))
+
+        barrier = threading.Barrier(2)
+        real_read_record = nightly_inputs.read_record
+        real_run = nightly_inputs.subprocess.run
+
+        def synced_read_record(*args, **kwargs):
+            barrier.wait(timeout=5.0)
+            return real_read_record(*args, **kwargs)
+
+        def synced_run(argv, *args, **kwargs):
+            if any("web-bundle-key.py" in str(a) for a in argv):
+                barrier.wait(timeout=5.0)
+                return mock.Mock(stdout="key-stream\n", returncode=0)
+            return real_run(argv, *args, **kwargs)
+
+        with mock.patch.object(nightly_inputs, "read_record", side_effect=synced_read_record), \
+                mock.patch.object(nightly_inputs.subprocess, "run", side_effect=synced_run):
+            nightly_inputs.install_web(self.handoff)
+
 
 FALLBACK = ROOT / "scripts/ci/nightly-steps/mobile-host-fallback.sh"
 
