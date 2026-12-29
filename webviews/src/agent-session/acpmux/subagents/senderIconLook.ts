@@ -29,32 +29,49 @@ export const SENDER_ICON_CORNERS: readonly SenderIconCorner[] = [
 
 export const DEFAULT_SENDER_ICON_LOOK: SenderIconLook = { lead: "family", badge: "diamond", corner: "bottom-right" };
 
-const pick = <T extends string>(choices: readonly T[], value: unknown, fallback: T): T =>
-  choices.find((choice) => choice === value) ?? fallback;
-
 /// The look the chat's keys name; a key missing or unknown keeps its default.
 export function resolveSenderIconLook(values: Readonly<Record<string, unknown>>): SenderIconLook {
-  return {
-    lead: pick(SENDER_ICON_LEADS, values[SENDER_ICON_LEAD_KEY], DEFAULT_SENDER_ICON_LOOK.lead),
-    badge: pick(SENDER_ICON_BADGES, values[SENDER_ICON_BADGE_KEY], DEFAULT_SENDER_ICON_LOOK.badge),
-    corner: pick(SENDER_ICON_CORNERS, values[SENDER_ICON_CORNER_KEY], DEFAULT_SENDER_ICON_LOOK.corner),
-  };
+  const rawLead = values[SENDER_ICON_LEAD_KEY];
+  const lead: SenderIconLead = rawLead === "family" || rawLead === "session" ? rawLead : DEFAULT_SENDER_ICON_LOOK.lead;
+  const rawBadge = values[SENDER_ICON_BADGE_KEY];
+  const badge: SenderIconBadge =
+    rawBadge === "diamond" || rawBadge === "robot" || rawBadge === "none" ? rawBadge : DEFAULT_SENDER_ICON_LOOK.badge;
+  const rawCorner = values[SENDER_ICON_CORNER_KEY];
+  const corner: SenderIconCorner =
+    rawCorner === "bottom-right" || rawCorner === "bottom-left" || rawCorner === "top-right" || rawCorner === "top-left"
+      ? rawCorner
+      : DEFAULT_SENDER_ICON_LOOK.corner;
+  return { lead, badge, corner };
 }
 
 let current = DEFAULT_SENDER_ICON_LOOK;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The host's chat keys (chatDisplay.ts `setChatDisplay`): every sender icon follows at once.
 export function configureSenderIconLook(values: Readonly<Record<string, unknown>>): void {
   const next = resolveSenderIconLook(values);
   if (next.lead === current.lead && next.badge === current.badge && next.corner === current.corner) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 
