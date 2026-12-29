@@ -8,10 +8,21 @@ export type ToolMentionTileId = "computer-use" | "browser-use";
 
 type TileMap = Partial<Record<ToolMentionTileId, string>>;
 
+const IGNORE = () => undefined;
 let tiles: TileMap = {};
 let loaded = false;
 let tileLoad: Promise<TileMap> | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /** Registers the lazily loaded tool tile data URLs and wakes any mounted consumers. */
 export function registerToolMentionTiles(next: Record<ToolMentionTileId, string>): void {
@@ -20,7 +31,7 @@ export function registerToolMentionTiles(next: Record<ToolMentionTileId, string>
   if (unchanged) return;
   tiles = { ...tiles, ...next };
   loaded = true;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /** Returns the cached PNG data URL for a tool mention if the lazy tile chunk has loaded. */
@@ -45,8 +56,12 @@ export const loadToolMentionTiles = lazyChunk((): Promise<TileMap> => {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (!loaded) void loadToolMentionTiles().catch(() => undefined);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  if (!loaded) void loadToolMentionTiles().catch(IGNORE);
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 function snapshot(): TileMap {

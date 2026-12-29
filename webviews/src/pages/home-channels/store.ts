@@ -1147,17 +1147,37 @@ export class HomeChannelsStore {
     const messages = this.withRetracting(this.snapshot.messages);
     const thread = view && this.withRetracting(view.messages);
     const patch: Partial<HomeSnapshot> = {};
-    if (messages !== this.snapshot.messages) patch.messages = messages;
-    if (view && thread && thread !== view.messages) patch.threadView = { ...view, messages: thread };
-    if (Object.keys(patch).length) this.set(patch);
+    let hasPatch = false;
+    if (messages !== this.snapshot.messages) {
+      patch.messages = messages;
+      hasPatch = true;
+    }
+    if (view && thread && thread !== view.messages) {
+      patch.threadView = { ...view, messages: thread };
+      hasPatch = true;
+    }
+    if (hasPatch) this.set(patch);
   }
 
   /** A refused delete: puts `original` back over the retracted copy. */
   private restoreRetracted(original: HomeMessage): void {
-    const back = (messages: readonly HomeMessage[]) =>
-      messages.some((m) => m.id === original.id && m.retracted && m.parts.length === 0)
-        ? messages.map((m) => (m.id === original.id && m.retracted ? original : m))
-        : messages;
+    const back = (messages: readonly HomeMessage[]) => {
+      let hasTarget = false;
+      for (let i = 0; i < messages.length; i += 1) {
+        const m = messages[i]!;
+        if (m.id === original.id && m.retracted && m.parts.length === 0) {
+          hasTarget = true;
+          break;
+        }
+      }
+      if (!hasTarget) return messages;
+      const out: HomeMessage[] = [];
+      for (let i = 0; i < messages.length; i += 1) {
+        const m = messages[i]!;
+        out.push(m.id === original.id && m.retracted ? original : m);
+      }
+      return out;
+    };
     const view = this.snapshot.threadView;
     const patch: Partial<HomeSnapshot> = { messages: back(this.snapshot.messages) };
     if (view) patch.threadView = { ...view, messages: back(view.messages) };
@@ -1479,20 +1499,24 @@ export class HomeChannelsStore {
         .map((participant) => participant.id),
     );
     const active = () => generation === this.generation && life === this.life;
-    const replyKeys = new Set(
-      messages
-        .filter((message) => message.clientMessageId && agents.has(message.author))
-        .map((message) => `${message.author}\0${message.clientMessageId}`),
-    );
-    const turns = [
-      ...new Set(
-        messages
-          .filter((message) => agents.has(message.author))
-          .flatMap((message) => (message.clientMessageId ? [message.clientMessageId] : [])),
-      ),
-    ];
-    const messageIds = new Set(messages.map((message) => message.id));
-    const unresolvedReplies = new Set(replyKeys);
+    const replyKeys = new Set<string>();
+    const unresolvedReplies = new Set<string>();
+    const seenTurns = new Set<string>();
+    const turns: string[] = [];
+    const messageIds = new Set<string>();
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
+      messageIds.add(message.id);
+      if (message.clientMessageId && agents.has(message.author)) {
+        const key = `${message.author}\0${message.clientMessageId}`;
+        replyKeys.add(key);
+        unresolvedReplies.add(key);
+        if (!seenTurns.has(message.clientMessageId)) {
+          seenTurns.add(message.clientMessageId);
+          turns.push(message.clientMessageId);
+        }
+      }
+    }
     const published = new Map<string, HomeRun>();
     // With no messages there are no answer keys to resolve, but the newest-runs query still restores background activity on reopen.
     let answersComplete = true;

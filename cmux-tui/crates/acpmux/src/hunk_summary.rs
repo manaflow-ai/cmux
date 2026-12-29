@@ -11,7 +11,6 @@
 //! The unix socket only, as `_acpmux/complete` (`complete::allowed`): it runs a harness CLI with
 //! the user's own login. The patch is never logged.
 
-use cmux_tui_util::sort::SliceSortErased as _;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -46,27 +45,41 @@ pub fn key(path: &str, patch: &str) -> String {
         hash.update(part.as_bytes());
         hash.update([0]);
     }
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    let digest: [u8; 32] = hash.finalize().into();
+    crate::sha256::hex_lower(&digest)
 }
 
 /// The `_acpmux/complete` prompt for one hunk, within `max_bytes`: a patch that does not fit is
 /// cut on a line boundary, and the prompt says so.
 pub fn prompt(path: &str, patch: &str, max_bytes: usize) -> String {
+    const MID1: &str = "\n\nFile: ";
+    const MID2: &str = "\n\n```diff\n";
+    const TAIL: &str = "\n```\n";
+    const CUT_NOTE: &str = "\n(the rest of this hunk was cut)";
     let path = crate::complete::cut(path.trim(), MAX_PATH_BYTES);
-    let head = format!("{INSTRUCTIONS}\n\nFile: {path}\n\n```diff\n");
-    let tail = "\n```\n";
-    let cut_note = "\n(the rest of this hunk was cut)";
-    let room = max_bytes.saturating_sub(head.len() + tail.len());
+    let head_len = INSTRUCTIONS.len() + MID1.len() + path.len() + MID2.len();
+    let room = max_bytes.saturating_sub(head_len + TAIL.len());
     let patch = patch.trim_end_matches('\n');
-    let body = if patch.len() <= room {
-        patch.to_owned()
+    let (body, truncated) = if patch.len() <= room {
+        (patch, false)
     } else {
-        let kept = crate::complete::cut(patch, room.saturating_sub(cut_note.len()));
+        let kept = crate::complete::cut(patch, room.saturating_sub(CUT_NOTE.len()));
         // A whole line is kept or none of it.
         let kept = kept.rfind('\n').and_then(|at| kept.get(..at)).unwrap_or("");
-        format!("{kept}{cut_note}")
+        (kept, true)
     };
-    format!("{head}{body}{tail}")
+    let cap = head_len + body.len() + if truncated { CUT_NOTE.len() } else { 0 } + TAIL.len();
+    let mut out = String::with_capacity(cap);
+    out.push_str(INSTRUCTIONS);
+    out.push_str(MID1);
+    out.push_str(path);
+    out.push_str(MID2);
+    out.push_str(body);
+    if truncated {
+        out.push_str(CUT_NOTE);
+    }
+    out.push_str(TAIL);
+    out
 }
 
 /// The model's answer as one sentence: its first non-empty line, without a list mark,
@@ -76,21 +89,41 @@ pub fn sentence(answer: &str) -> Option<String> {
     let line = answer.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = line.trim_start_matches(['-', '*', '•', '>', ' ']);
     let line = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”' | ' '));
-    let line: String = line.chars().filter(|c| !c.is_control() && *c != '`').collect();
-    let mut line = crate::complete::cut(line.trim(), MAX_SENTENCE_BYTES).trim_end().to_owned();
-    if line.is_empty() {
-        return None;
+    let needs_filter = if line.is_ascii() {
+        line.bytes().any(|b| b < 0x20 || b == 0x7f || b == b'`')
+    } else {
+        line.chars().any(|c| c.is_control() || c == '`')
+    };
+    let cleaned_owned;
+    let cleaned = if needs_filter {
+        cleaned_owned = line.chars().filter(|c| !c.is_control() && *c != '`').collect::<String>();
+        cleaned_owned.as_str()
+    } else {
+        line
+    };
+    let trimmed = crate::complete::cut(cleaned.trim(), MAX_SENTENCE_BYTES).trim_end();
+    let first = trimmed.chars().next()?;
+    let needs_dot = !trimmed.ends_with(['.', '!', '?', '…']);
+    let mut out = String::with_capacity(trimmed.len() + usize::from(needs_dot) + 3);
+    if first.is_ascii_lowercase() {
+        out.push(first.to_ascii_uppercase());
+        if let Some(rest) = trimmed.get(1..) {
+            out.push_str(rest);
+        }
+    } else if first.is_lowercase() {
+        for ch in first.to_uppercase() {
+            out.push(ch);
+        }
+        if let Some(rest) = trimmed.get(first.len_utf8()..) {
+            out.push_str(rest);
+        }
+    } else {
+        out.push_str(trimmed);
     }
-    if let Some(first) = line.chars().next()
-        && first.is_lowercase()
-    {
-        let upper: String = first.to_uppercase().collect();
-        line.replace_range(..first.len_utf8(), &upper);
+    if needs_dot {
+        out.push('.');
     }
-    if !line.ends_with(['.', '!', '?', '…']) {
-        line.push('.');
-    }
-    Some(line)
+    Some(out)
 }
 
 /// Whether `key` is a cache key ([`key`]): 64 lowercase hex digits, so it names a file safely.
@@ -147,8 +180,15 @@ impl Cache {
     /// to `keep`; returns how many. Under `cap` it only lists the folder.
     pub fn prune(&self, cap: usize, keep: usize) -> usize {
         let Ok(entries) = std::fs::read_dir(&self.root) else { return 0 };
-        let names: Vec<_> =
-            entries.flatten().filter(|e| is_key(&e.file_name().to_string_lossy())).collect();
+        let names: Vec<_> = entries
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let bytes = name.as_encoded_bytes();
+                bytes.len() == 64
+                    && bytes.iter().all(|&b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+            .collect();
         if names.len() <= cap {
             return 0;
         }
@@ -159,8 +199,13 @@ impl Cache {
                 (at, e.path())
             })
             .collect();
-        aged.sort_by_key_erased(|(at, _)| *at);
         let extra = aged.len().saturating_sub(keep);
+        if extra == 0 {
+            return 0;
+        }
+        if extra < aged.len() {
+            aged.select_nth_unstable_by_key(extra, |(at, _)| *at);
+        }
         aged.into_iter()
             .take(extra)
             .filter(|(_, path)| crate::home_fs::remove_file(path).is_ok())

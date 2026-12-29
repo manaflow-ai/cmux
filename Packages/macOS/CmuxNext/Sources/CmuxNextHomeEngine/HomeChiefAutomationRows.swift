@@ -14,9 +14,18 @@ final class HomeChiefAutomationRows: NSStackView {
     var onAction: (_ id: String, _ action: ChiefAutomationAction) -> Void = { _, _ in }
     /// The automations shown, oldest first.
     private(set) var shown: [ChiefAutomation] = []
+    private struct AppliedKey: Equatable {
+        let automations: [ChiefAutomation]
+        let userScale: CGFloat
+        let localeID: String
+        let timeZoneID: String
+    }
+
     /// What each row's buttons do, by button.
     private var actions: [ObjectIdentifier: (id: String, action: ChiefAutomationAction)] = [:]
     private let width: CGFloat
+    private var appliedKey: AppliedKey?
+    var onRebuild: (@MainActor () -> Void)?
 
     init(width: CGFloat) {
         self.width = width
@@ -33,6 +42,10 @@ final class HomeChiefAutomationRows: NSStackView {
 
     /// Shows `automations` (the brain's list), or how to make one when there is none.
     func show(_ automations: [ChiefAutomation]) {
+        let key = AppliedKey(automations: automations, userScale: Typography.userScale,
+                             localeID: Locale.current.identifier, timeZoneID: TimeZone.current.identifier)
+        if appliedKey == key, arrangedSubviews.count == max(automations.count, 1) { return }
+        appliedKey = key
         shown = automations
         actions = [:]
         // visible-only: the list holds at most AUTOMATIONS_MAX (20) automations, so teardown touches a handful of rows.
@@ -40,26 +53,29 @@ final class HomeChiefAutomationRows: NSStackView {
             removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        onRebuild?()
         guard !automations.isEmpty else {
             let empty = HomeChiefSettingsView.footnote(HomeEngineStrings.automationsEmpty)
             empty.preferredMaxLayoutWidth = width
             add(empty)
             return
         }
-        for automation in automations { add(row(automation)) }
+        let bodyFont = Typography.body
+        let captionFont = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
+        for automation in automations { add(row(automation, bodyFont: bodyFont, captionFont: captionFont)) }
     }
 
     /// One compact V3 horizontal automation row: name + schedule/status on the left, quiet actions on the right.
-    private func row(_ automation: ChiefAutomation) -> NSView {
+    private func row(_ automation: ChiefAutomation, bodyFont: NSFont, captionFont: NSFont) -> NSView {
         let name = ThemedLabel(labelWithString: automation.name)
-        name.font = Typography.body
+        name.font = bodyFont
         name.ink = .primary
         name.lineBreakMode = .byTruncatingTail
         name.toolTip = automation.prompt
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let detailText = Self.detail(automation)
         let detail = ThemedLabel(labelWithString: detailText)
-        detail.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
+        detail.font = captionFont
         detail.ink = .secondary
         detail.lineBreakMode = .byTruncatingTail
         detail.toolTip = detailText

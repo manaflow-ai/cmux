@@ -14,12 +14,16 @@
 // No React here (the hook is useDisclosure.ts), so the estimators (model.ts) import it freely.
 
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let revision = 0;
 
 /// Hears every change to any open state in the transcript.
 export function subscribeDisclosure(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// Grows by one on every change to any open state: a memo keyed by it re-reads the store.
@@ -71,7 +75,13 @@ function emitDisclosure(): void {
     listeners.values().next().value!();
     return;
   }
-  for (const listener of Array.from(listeners)) listener();
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 function notifySingleRow(sessionId: string | undefined, row: string): void {

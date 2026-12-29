@@ -18,11 +18,11 @@ use acpmux::transcript::{Item, Transcript};
 /// completed yet, so it supersedes nothing while it runs.
 pub(crate) fn superseded_error(t: &Transcript, i: usize) -> bool {
     let prompt = |x: &Item| matches!(x, Item::User { queued: false, steer: false, .. });
-    let mut at = i + 1;
+    let mut at = i.saturating_add(1);
     while let Some(off) = t.items.get(at..).and_then(|rest| rest.iter().position(prompt)) {
-        let start = at + off + 1;
+        let start = at.saturating_add(off).saturating_add(1);
         let rest = t.items.get(start..).unwrap_or_default();
-        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start + p);
+        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start.saturating_add(p));
         let live = end == t.items.len() && t.status == "running";
         let turn = t.items.get(start..end).unwrap_or_default();
         if !live
