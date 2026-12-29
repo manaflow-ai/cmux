@@ -187,13 +187,13 @@ describe("Wave 160 120Hz perf regressions", () => {
         { id: "1", title: "Bash", command: "cat a.ts", status: "completed" as const },
         { id: "2", title: "Bash", command: "cat b.ts", status: "completed" as const },
       ];
-      expect(commandGroupSaid(t, reads, "action")).toBe("tools.read.other:n=2");
+      expect(commandGroupSaid(t, reads, "verbs")).toBe("tools.read.other:n=2");
 
       const listings = [
         { id: "1", title: "Bash", command: "ls src", status: "completed" as const },
         { id: "2", title: "Bash", command: "ls test", status: "completed" as const },
       ];
-      expect(commandGroupSaid(t, listings, "action")).toBe("commandGroup.twice:action=command.listedFiles");
+      expect(commandGroupSaid(t, listings, "verbs")).toBe("commandGroup.twice:action=command.listedFiles");
     });
   });
 
