@@ -41,6 +41,10 @@
 # /Users/Shared/cmux-build-fleet/expected-dialogs, removed on exit) and answers each itself: Open for the measured open, Cancel for one still up after a launch or at exit (LF-PROMPT lines). It never presses
 # anything on a keychain or password panel; each launch's home gets its own login keychain so none comes up.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 LF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # load=N (duress): N busy-loop processes run across every launch (no load wait; each row carries its load1), for the
@@ -80,7 +84,11 @@ main() {
   else
     [[ "$dmg" == https://* ]] || { echo "LF no nightly DMG in the feed"; exit 3; }
     echo "LF dmg $dmg"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-fresh-install/1 -o "$out/app.dmg" "$dmg" || { echo "LF download failed"; exit 3; }
+    if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+      measure_download_nightly_dmg "$dmg" "$out/app.dmg" cmux-launch-fresh-install/1 "LF" || { echo "LF download failed"; exit 3; }
+    else
+      curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-fresh-install/1 -o "$out/app.dmg" "$dmg" || { echo "LF download failed"; exit 3; }
+    fi
   fi
   gate dmg open "$out/app.dmg"
   source scripts/ci/lib/signing-runtime-guard.sh

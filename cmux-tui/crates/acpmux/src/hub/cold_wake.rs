@@ -263,7 +263,7 @@ pub(crate) fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
     let usage = meta.usage.as_ref();
     let expires = cache_expires_at(meta)?;
     let cold = now.checked_sub(expires).filter(|c| *c > 0)?;
-    let tokens = usage.and_then(|u| u.get("used")).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = usage.and_then(|u| u.get_u64("used")).unwrap_or(0);
     (tokens >= MIN_BATCH_TOKENS).then_some((cold, tokens))
 }
 
@@ -271,12 +271,11 @@ pub(crate) fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
 /// [`NO_EXPIRY_TTL_MS`] after its last turn ended, the later of the two; None when neither is
 /// known. The inbox's warm hold (`inbox.rs` `WARM_HOLD_MS`) ends by it.
 pub(crate) fn cache_expires_at(meta: &SessionMeta) -> Option<u64> {
-    let expires = meta
-        .usage
-        .as_ref()
-        .and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt"))
-        .and_then(Value::as_u64);
-    let ended = meta.last_turn.as_ref().and_then(|t| t.get("endedAt")).and_then(Value::as_u64);
+    let expires =
+        meta.usage.as_ref().filter(|u| u.as_str().contains("cacheExpiresAt")).and_then(|u| {
+            u.to_value().pointer("/_meta/acpmux/cacheExpiresAt").and_then(Value::as_u64)
+        });
+    let ended = meta.last_turn.as_ref().and_then(|t| t.get_u64("endedAt"));
     // The later of the two: a turn that ended after the usage that named the expiry (one that
     // reported none) still warmed the cache.
     match (expires, ended.map(|e| e.saturating_add(NO_EXPIRY_TTL_MS))) {
@@ -453,11 +452,11 @@ impl Hub {
         if !self.can_compact(session).await {
             return;
         }
-        let last = session
-            .read_meta(|m| m.last_turn.clone())
-            .as_ref()
-            .and_then(|t| t.get("turnId").cloned());
-        let Some(last) = last.and_then(|t| t.as_str().map(str::to_owned)) else { return };
+        let Some(last) =
+            session.read_meta(|m| m.last_turn.as_ref().and_then(|t| t.get_str("turnId")))
+        else {
+            return;
+        };
         if session.turn().is_some() || !self.cold_compact_ready(session) {
             tracing::info!(session = %session.id, tokens, "cold wake compaction skipped: chat busy");
             return;

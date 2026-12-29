@@ -5,6 +5,7 @@ public import AppKit
 @MainActor
 public final class ThemeEdgeView: NSView {
     private let stroke = CAShapeLayer()
+    private(set) var cachedLayoutKey: (size: CGSize, width: CGFloat, lineWidth: CGFloat, radius: CGFloat)?
 
     /// The continuous corner radius of the surface it outlines.
     public var cornerRadius: CGFloat {
@@ -39,12 +40,22 @@ public final class ThemeEdgeView: NSView {
     public override func layout() {
         super.layout()
         let width = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        let lineWidth = Borders.width(width)
+        let inset = bounds.insetBy(dx: width / 2, dy: width / 2)
+        let radius = min(max(cornerRadius - width / 2, 0), max(min(inset.width, inset.height) / 2, 0))
+        if let cached = cachedLayoutKey,
+           cached.size == bounds.size,
+           cached.width == width,
+           cached.lineWidth == lineWidth,
+           cached.radius == radius,
+           stroke.frame == bounds {
+            return
+        }
+        cachedLayoutKey = (bounds.size, width, lineWidth, radius)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         stroke.frame = bounds
-        stroke.lineWidth = Borders.width(width)
-        let inset = bounds.insetBy(dx: width / 2, dy: width / 2)
-        let radius = min(max(cornerRadius - width / 2, 0), max(min(inset.width, inset.height) / 2, 0))
+        stroke.lineWidth = lineWidth
         stroke.path = inset.width > 0 && inset.height > 0
             ? CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
         CATransaction.commit()

@@ -592,7 +592,7 @@ async fn a_chat_done_or_waiting_for_hours_does_not_count_toward_the_cap() {
     {
         hub.set_status(s, NotWaiting::Ready);
         s.edit_meta_for_test(|m| {
-            m.last_turn = Some(json!({"endedAt": ended, "status": "completed"}));
+            m.last_turn = Some(json!({"endedAt": ended, "status": "completed"}).into());
         });
     }
     // Waiting on the person's answer: one for hours, one since now.

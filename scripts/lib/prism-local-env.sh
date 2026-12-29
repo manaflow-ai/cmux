@@ -198,12 +198,29 @@ cmux_prism_git_checkout() {
             local stage_dir="$stage_parent/checkout"
             if (
               cmux_prism_export_daemon_socket
-              local -a cmd=(prism-bench materialize "$store" "$tree_hash" "$stage_dir" --clone)
-              local inc
-              for inc in "${includes[@]}"; do
-                cmd+=(--include "$inc")
-              done
-              "${cmd[@]}" >/dev/null 2>&1 || exit 1
+              local materialized="0"
+              local apfs_flag
+              apfs_flag="$(printf '%s' "${CMUX_PRISM_APFS_TREE_CACHE:-1}" | tr '[:upper:]' '[:lower:]')"
+              if [[ ${#includes[@]} -eq 0 && "$(uname -s)" == "Darwin" ]]                  && [[ "$apfs_flag" != "0" && "$apfs_flag" != "off" && "$apfs_flag" != "false" && "$apfs_flag" != "no" ]]; then
+                local apfs_dir="$store/apfs-trees/$tree_hash"
+                local apfs_complete="$store/apfs-trees/$tree_hash.complete"
+                if [[ -d "$apfs_dir" && ! -L "$apfs_dir" && -f "$apfs_complete" && ! -L "$apfs_complete" ]]; then
+                  if cp -cR "$apfs_dir" "$stage_dir" >/dev/null 2>&1; then
+                    touch "$apfs_complete" >/dev/null 2>&1 || true
+                    materialized="1"
+                  else
+                    rm -rf "$stage_dir" >/dev/null 2>&1 || true
+                  fi
+                fi
+              fi
+              if [[ "$materialized" != "1" ]]; then
+                local -a cmd=(prism-bench materialize "$store" "$tree_hash" "$stage_dir" --clone)
+                local inc
+                for inc in "${includes[@]}"; do
+                  cmd+=(--include "$inc")
+                done
+                "${cmd[@]}" >/dev/null 2>&1 || exit 1
+              fi
               local indexed="0"
               if [[ ${#includes[@]} -eq 0 ]]; then
                 if python3 -I - "$dest" "$stage_dir" "$common_git_dir" "$commit" <<'PY'
@@ -670,15 +687,13 @@ if input_paths:
     }
 else:
     clean = git("status", "--porcelain", "--untracked-files=normal") == ""
-    head = git("rev-parse", "HEAD") if clean else None
     tree = git("rev-parse", "HEAD^{tree}") if clean else None
-    if not (clean and head and tree):
+    if not (clean and tree):
         sys.exit(subprocess.run(cmd).returncode)
-    schema = "cmux-prism-ac-run/v1"
+    schema = "cmux-prism-ac-run/v2-tree"
     key_obj = {
         "schema": schema,
         "scope": scope,
-        "head": head,
         "tree": tree,
         "cwd": cwd_key,
         "cmd": cmd,
@@ -716,7 +731,7 @@ try:
             and data.get("status") == "passed"
             and (
                 (scoped_inputs_sha is not None and data.get("inputs_sha256") == scoped_inputs_sha)
-                or (scoped_inputs_sha is None and data.get("head") == head and data.get("tree") == tree)
+                or (scoped_inputs_sha is None and data.get("tree") == tree)
             )
         )
         if matched:
@@ -743,7 +758,6 @@ if proc.returncode == 0:
         or (
             scoped_inputs_sha is None
             and git("status", "--porcelain", "--untracked-files=normal") == ""
-            and git("rev-parse", "HEAD") == head
             and git("rev-parse", "HEAD^{tree}") == tree
         )
     )
@@ -752,26 +766,27 @@ if proc.returncode == 0:
             "schema": schema,
             "status": "passed",
             "elapsed_s": elapsed,
-            "stdout": proc.stdout[:262144],
+            "stdout": proc.stdout[:56000],
         }
         if scoped_inputs_sha is not None:
             entry["inputs_sha256"] = scoped_inputs_sha
         else:
-            entry["head"] = head
             entry["tree"] = tree
         payload = json.dumps(entry, separators=(",", ":")).encode("utf-8")
-        try:
-            c = _UnixConn(sock)
+        if len(payload) <= 60000:
             try:
-                c.request("PUT", ac_path, body=payload, headers={
-                    "Content-Type": "application/json",
-                    "Content-Length": str(len(payload)),
-                })
-                c.getresponse().read(4096)
-            finally:
-                c.close()
-        except Exception:
-            pass
+                c = _UnixConn(sock)
+                try:
+                    c.request("PUT", ac_path, body=payload, headers={
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(payload)),
+                        "X-Prism-TTL-Seconds": "604800",
+                    })
+                    c.getresponse().read(4096)
+                finally:
+                    c.close()
+            except Exception:
+                pass
 
 sys.exit(proc.returncode)
 '

@@ -25,8 +25,45 @@ final class NativePopupRailTab: NSView {
 
     let markView: NSView?
     let nameLabel: ThemedLabel?
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct StyleKey: Equatable {
+        let lit: Bool
+        let enabled: Bool
+        let ink: ColorKey
+    }
+
     private var isHovering = false { didSet { if oldValue != isHovering { restyle() } } }
     private var tracking: NSTrackingArea?
+    private var appliedStyleKey: StyleKey?
+    private var cachedNaturalSize: (font: NSFont?, size: NSSize)?
+    private var cachedWrappedHeight: (width: CGFloat, font: NSFont?, height: CGFloat)?
+    private var cachedFillPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
+    private var cachedBarPath: (bounds: NSRect, space1: CGFloat, path: NSBezierPath)?
+    var measureNameNaturalSize: @MainActor (ThemedLabel) -> NSSize = { $0.naturalSize }
+    var measureNameHeight: @MainActor (ThemedLabel, CGFloat) -> CGFloat = { label, width in
+        label.preferredMaxLayoutWidth = width
+        return ceil(label.size(forWidth: width).height)
+    }
+    var onRestyle: (@MainActor () -> Void)?
 
     init(row: NativePopupRow, placement: NativePopupRailPlacement) {
         self.row = row
@@ -109,22 +146,32 @@ final class NativePopupRailTab: NSView {
 
     private func restyle() {
         let lit = isLit
+        var changed = false
         performWithTheme {
             let ink = isEnabled ? (lit ? Palette.textPrimary : Palette.textSecondary) : Palette.textTertiary
+            let imageReady = row.mark == nil || (markView as? NSImageView)?.image != nil
+            let key = imageReady ? ColorKey(ink, in: effectiveAppearance).map { StyleKey(lit: lit, enabled: isEnabled, ink: $0) } : nil
+            if let key, appliedStyleKey == key { return }
             if let image = markView as? NSImageView {
                 if row.mark != nil, image.image == nil { image.image = markImage() }
                 image.contentTintColor = image.image?.isTemplate == true ? ink : nil
                 image.alphaValue = isEnabled ? 1 : 0.5
             }
-            (markView as? NativePopupMonogram)?.ink = isEnabled ? (lit ? .primary : .secondary) : .tertiary
-            nameLabel?.ink = isEnabled ? (lit ? .primary : .secondary) : .tertiary
+            let targetInk: ThemeInk = isEnabled ? (lit ? .primary : .secondary) : .tertiary
+            (markView as? NativePopupMonogram)?.ink = targetInk
+            nameLabel?.ink = targetInk
+            let readyAfter = row.mark == nil || (markView as? NSImageView)?.image != nil
+            appliedStyleKey = readyAfter ? ColorKey(ink, in: effectiveAppearance).map { StyleKey(lit: lit, enabled: isEnabled, ink: $0) } : nil
+            changed = true
+            onRestyle?()
         }
-        needsDisplay = true
+        if changed { needsDisplay = true }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         restyle()
+        needsDisplay = true
     }
 
     // MARK: Size
@@ -139,7 +186,7 @@ final class NativePopupRailTab: NSView {
         case .symbols:
             return NSSize(width: height, height: height)
         case .top:
-            let text = ceil(nameLabel?.naturalSize.width ?? 0)
+            let text = ceil(nameNaturalSize().width)
             let width = pad + mark + (mark > 0 ? pad : 0) + text + pad
             return NSSize(width: min(available, width), height: height)
         case .left:
@@ -152,10 +199,26 @@ final class NativePopupRailTab: NSView {
         }
     }
 
+    private func nameNaturalSize() -> NSSize {
+        guard let nameLabel else { return .zero }
+        let font = nameLabel.font
+        if let cached = cachedNaturalSize, cached.font == font {
+            return cached.size
+        }
+        let size = measureNameNaturalSize(nameLabel)
+        cachedNaturalSize = (font, size)
+        return size
+    }
+
     private func textHeight(width: CGFloat) -> CGFloat {
         guard let nameLabel else { return 0 }
-        nameLabel.preferredMaxLayoutWidth = width
-        return ceil(nameLabel.size(forWidth: width).height)
+        let font = nameLabel.font
+        if let cached = cachedWrappedHeight, cached.width == width, cached.font == font {
+            return cached.height
+        }
+        let height = measureNameHeight(nameLabel, width)
+        cachedWrappedHeight = (width, font, height)
+        return height
     }
 
     override func layout() {
@@ -172,7 +235,7 @@ final class NativePopupRailTab: NSView {
                 x += side + pad
             }
             let width = max(0, bounds.width - x - pad)
-            let height = min(bounds.height, placement == .top ? ceil(nameLabel?.naturalSize.height ?? 0) : textHeight(width: width))
+            let height = min(bounds.height, placement == .top ? ceil(nameNaturalSize().height) : textHeight(width: width))
             nameLabel?.frame = NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
         case .compact:
             var y = Metrics.space1
@@ -190,14 +253,28 @@ final class NativePopupRailTab: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard isLit else { return }
         let radius = PopupStyle.standard.rowCornerRadius
+        let fillPath: NSBezierPath
+        if let cached = cachedFillPath, cached.bounds == bounds, cached.radius == radius {
+            fillPath = cached.path
+        } else {
+            fillPath = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+            cachedFillPath = (bounds, radius, fillPath)
+        }
         performWithTheme {
             Palette.hoverFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            fillPath.fill()
             // The symbols row's accent bar under the checked mark: half the tab wide, half a grid step tall.
             guard placement == .symbols, showsAccentBar, isSelected else { return }
-            let bar = NSRect(x: bounds.width / 4, y: bounds.maxY - Metrics.space1 / 2, width: bounds.width / 2, height: Metrics.space1 / 2)
+            let barPath: NSBezierPath
+            if let cached = cachedBarPath, cached.bounds == bounds, cached.space1 == Metrics.space1 {
+                barPath = cached.path
+            } else {
+                let bar = NSRect(x: bounds.width / 4, y: bounds.maxY - Metrics.space1 / 2, width: bounds.width / 2, height: Metrics.space1 / 2)
+                barPath = NSBezierPath(roundedRect: bar, xRadius: Metrics.capsuleRadius(bar.size), yRadius: Metrics.capsuleRadius(bar.size))
+                cachedBarPath = (bounds, Metrics.space1, barPath)
+            }
             Palette.accentFill.setFill()
-            NSBezierPath(roundedRect: bar, xRadius: Metrics.capsuleRadius(bar.size), yRadius: Metrics.capsuleRadius(bar.size)).fill()
+            barPath.fill()
         }
     }
 
@@ -235,6 +312,7 @@ final class NativePopupRailTab: NSView {
 @MainActor
 final class NativePopupMonogram: NSView {
     let label: ThemedLabel
+    private var cachedLabelHeight: (font: NSFont?, height: CGFloat)?
     var ink: ThemeInk = .secondary { didSet { guard ink != oldValue else { return }; label.ink = ink; needsDisplay = true } }
 
     init(text: String) {
@@ -251,7 +329,14 @@ final class NativePopupMonogram: NSView {
 
     override func layout() {
         super.layout()
-        let height = ceil(label.naturalSize.height)
+        let font = label.font
+        let height: CGFloat
+        if let cached = cachedLabelHeight, cached.font == font {
+            height = cached.height
+        } else {
+            height = ceil(label.naturalSize.height)
+            cachedLabelHeight = (font, height)
+        }
         label.frame = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
     }
 

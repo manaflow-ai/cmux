@@ -55,23 +55,32 @@ impl InteractionKind {
     }
 }
 
-/// How long a kind stays active after its last note: long enough to bridge the gap between two events of one
-/// gesture (a drag's frames, keys of a burst), short enough that background work waits at most this long. Every
-/// value is below 500 ms, so a lowered class is never lowered for longer than that after the last input.
-pub const fn decay(kind: InteractionKind) -> Duration {
-    Duration::from_millis(match kind {
+#[inline]
+const fn decay_ms(kind: InteractionKind) -> u64 {
+    match kind {
         InteractionKind::Drag => 400,
         InteractionKind::Typing => 500,
         InteractionKind::Scroll => 300,
         InteractionKind::Focus => 300,
-    })
+    }
 }
 
-/// The last time of each kind, lock-free: a note is one atomic store, a check four loads.
+/// How long a kind stays active after its last note: long enough to bridge the gap between two events of one
+/// gesture (a drag's frames, keys of a burst), short enough that background work waits at most this long. Every
+/// value is below 500 ms, so a lowered class is never lowered for longer than that after the last input.
+pub const fn decay(kind: InteractionKind) -> Duration {
+    Duration::from_millis(decay_ms(kind))
+}
+
+/// The last time of each kind, lock-free: a note updates the kind slot and the combined active
+/// deadline; [`is_interacting`](Self::is_interacting) is a single atomic load and integer compare.
 pub struct InteractionState {
     epoch: Instant,
     /// Milliseconds since `epoch` plus one; 0 is "never".
     last: [AtomicU64; KINDS],
+    /// Maximum `last_ms + decay_ms(kind)` across all noted kinds; 0 is "never noted".
+    /// Since every `decay_ms(kind) >= 300`, any noted interaction produces a non-zero deadline.
+    active_until: AtomicU64,
 }
 
 impl Default for InteractionState {
@@ -87,25 +96,31 @@ impl InteractionState {
 
     /// A state whose clock starts at `epoch` (tests pass their own instants).
     pub fn with_epoch(epoch: Instant) -> Self {
-        Self { epoch, last: [const { AtomicU64::new(0) }; KINDS] }
+        Self { epoch, last: [const { AtomicU64::new(0) }; KINDS], active_until: AtomicU64::new(0) }
     }
 
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "InteractionKind has exactly KINDS variants, so its discriminant is always in range"
-    )]
+    #[inline]
     fn slot(&self, kind: InteractionKind) -> &AtomicU64 {
-        &self.last[kind as usize]
+        let [drag, typing, scroll, focus] = &self.last;
+        match kind {
+            InteractionKind::Drag => drag,
+            InteractionKind::Typing => typing,
+            InteractionKind::Scroll => scroll,
+            InteractionKind::Focus => focus,
+        }
     }
 
-    fn stamp(&self, now: Instant) -> u64 {
-        u64::try_from(now.saturating_duration_since(self.epoch).as_millis()).unwrap_or(u64::MAX - 1)
-            + 1
+    #[inline]
+    fn elapsed_ms(&self, now: Instant) -> u64 {
+        u64::try_from(now.saturating_duration_since(self.epoch).as_millis())
+            .unwrap_or(u64::MAX.saturating_sub(1))
     }
 
     /// The person did `kind` at `now`. Never moves a kind's time backwards.
     pub fn note(&self, kind: InteractionKind, now: Instant) {
-        self.slot(kind).fetch_max(self.stamp(now), Ordering::AcqRel);
+        let ms = self.elapsed_ms(now);
+        self.slot(kind).fetch_max(ms.saturating_add(1), Ordering::AcqRel);
+        self.active_until.fetch_max(ms.saturating_add(decay_ms(kind)), Ordering::AcqRel);
     }
 
     /// Whether `kind` is active at `now`: noted within its decay.
@@ -114,13 +129,17 @@ impl InteractionState {
         if last == 0 {
             return false;
         }
-        let at = self.epoch + Duration::from_millis(last - 1);
-        now.saturating_duration_since(at) < decay(kind)
+        let until = last.saturating_sub(1).saturating_add(decay_ms(kind));
+        self.elapsed_ms(now) < until
     }
 
     /// Whether any kind is active at `now`.
     pub fn is_interacting(&self, now: Instant) -> bool {
-        InteractionKind::ALL.iter().any(|kind| self.is_kind_active(*kind, now))
+        let until = self.active_until.load(Ordering::Acquire);
+        if until == 0 {
+            return false;
+        }
+        self.elapsed_ms(now) < until
     }
 }
 
@@ -138,7 +157,12 @@ pub fn note(kind: InteractionKind) {
 
 /// Whether the person is interacting now, per the process's state.
 pub fn is_interacting() -> bool {
-    global().is_interacting(Instant::now())
+    let state = global();
+    let until = state.active_until.load(Ordering::Acquire);
+    if until == 0 {
+        return false;
+    }
+    state.elapsed_ms(Instant::now()) < until
 }
 
 /// What a piece of work is for.
@@ -217,6 +241,16 @@ impl Qos {
     }
 }
 
+/// Returns `Some(qos)` for classes whose QoS does not depend on whether the person is interacting.
+#[inline]
+const fn fixed_policy(class: WorkClass) -> Option<Qos> {
+    match class {
+        WorkClass::Input | WorkClass::Frame => Some(Qos::UserInteractive),
+        WorkClass::Maintenance => Some(Qos::Background),
+        _ => None,
+    }
+}
+
 /// The table: the QoS of `class` at `now`. Pure.
 ///
 /// | class | idle | interacting |
@@ -229,6 +263,9 @@ impl Qos {
 /// | Index, Sync | utility | background |
 /// | Maintenance | background | background |
 pub fn policy(class: WorkClass, state: &InteractionState, now: Instant) -> Qos {
+    if let Some(qos) = fixed_policy(class) {
+        return qos;
+    }
     policy_for(class, state.is_interacting(now))
 }
 
@@ -251,6 +288,9 @@ pub const fn policy_for(class: WorkClass, interacting: bool) -> Qos {
 
 /// [`policy`] against the process's state, now.
 pub fn qos_for(class: WorkClass) -> Qos {
+    if let Some(qos) = fixed_policy(class) {
+        return qos;
+    }
     policy_for(class, is_interacting())
 }
 
@@ -266,25 +306,33 @@ pub struct Previous {
     nice: Option<libc::c_int>,
 }
 
+#[cfg(target_vendor = "apple")]
+#[inline]
+const fn apple_qos(qos: Qos) -> libc::qos_class_t {
+    use libc::qos_class_t as Q;
+    match qos {
+        Qos::UserInteractive => Q::QOS_CLASS_USER_INTERACTIVE,
+        Qos::UserInitiated => Q::QOS_CLASS_USER_INITIATED,
+        Qos::Default => Q::QOS_CLASS_DEFAULT,
+        Qos::Utility => Q::QOS_CLASS_UTILITY,
+        Qos::Background => Q::QOS_CLASS_BACKGROUND,
+    }
+}
+
 /// Sets the calling thread's QoS and returns what it had. Off macOS and Linux this sets nothing.
 pub fn apply_current_thread(qos: Qos) -> Previous {
     #[cfg(target_vendor = "apple")]
     {
-        use libc::qos_class_t as Q;
-        let mut previous = Q::QOS_CLASS_UNSPECIFIED;
+        let mut previous = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
         let mut relative = 0;
         // SAFETY: valid out pointers for this thread's own QoS.
         unsafe {
             libc::pthread_get_qos_class_np(libc::pthread_self(), &mut previous, &mut relative)
         };
-        let class = match qos {
-            Qos::UserInteractive => Q::QOS_CLASS_USER_INTERACTIVE,
-            Qos::UserInitiated => Q::QOS_CLASS_USER_INITIATED,
-            Qos::Default => Q::QOS_CLASS_DEFAULT,
-            Qos::Utility => Q::QOS_CLASS_UTILITY,
-            Qos::Background => Q::QOS_CLASS_BACKGROUND,
-        };
-        set_apple(class, 0);
+        let class = apple_qos(qos);
+        if previous as u32 != class as u32 || relative != 0 {
+            set_apple(class, 0);
+        }
         Previous { qos: previous, relative }
     }
     #[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
@@ -334,8 +382,23 @@ fn set_apple(class: libc::qos_class_t, relative: libc::c_int) {
 
 #[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
 fn thread_id() -> libc::id_t {
-    // SAFETY: plain syscall on the calling thread.
-    unsafe { libc::syscall(libc::SYS_gettid) as libc::id_t }
+    thread_local! {
+        static TID: std::cell::Cell<libc::id_t> = const { std::cell::Cell::new(0) };
+    }
+    TID.try_with(|cell| {
+        let cached = cell.get();
+        if cached != 0 {
+            return cached;
+        }
+        // SAFETY: plain syscall on the calling thread.
+        let tid = libc::id_t::try_from(unsafe { libc::syscall(libc::SYS_gettid) }).unwrap_or(0);
+        cell.set(tid);
+        tid
+    })
+    .unwrap_or_else(|_| {
+        // SAFETY: plain syscall on the calling thread.
+        libc::id_t::try_from(unsafe { libc::syscall(libc::SYS_gettid) }).unwrap_or(0)
+    })
 }
 
 #[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
@@ -355,18 +418,21 @@ fn get_nice(tid: libc::id_t) -> Option<libc::c_int> {
 fn can_restore(nice: libc::c_int) -> bool {
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: valid out pointer.
-    let ok = unsafe { libc::getrlimit(libc::RLIMIT_NICE, &mut limit) } == 0;
-    let cap = std::fs::read_to_string("/proc/thread-self/status")
+    if unsafe { libc::getrlimit(libc::RLIMIT_NICE, &mut limit) } == 0
+        && rlimit_allows(limit.rlim_cur, nice)
+    {
+        return true;
+    }
+    std::fs::read_to_string("/proc/thread-self/status")
         .ok()
         .and_then(|status| cap_eff_has_sys_nice(&status))
-        .unwrap_or(false);
-    cap || (ok && rlimit_allows(limit.rlim_cur, nice))
+        .unwrap_or(false)
 }
 
 /// RLIMIT_NICE's rule: a thread may set nice values down to `20 - limit`.
 #[cfg(any(test, all(target_os = "linux", not(target_vendor = "apple"))))]
 fn rlimit_allows(limit: u64, nice: i32) -> bool {
-    20 - i64::try_from(limit).unwrap_or(i64::MAX) <= i64::from(nice)
+    20i64.saturating_sub(i64::try_from(limit).unwrap_or(i64::MAX)) <= i64::from(nice)
 }
 
 /// Whether a `/proc/.../status` text's `CapEff` holds CAP_SYS_NICE (bit 23); `None` when it has no readable line.
@@ -396,7 +462,7 @@ fn set_idle_io(tid: libc::id_t) {
 /// back (the thread is the pass).
 pub fn lower_current_thread_for_life() {
     #[cfg(target_vendor = "apple")]
-    apply_current_thread(Qos::Background);
+    set_apple(apple_qos(Qos::Background), 0);
     // One way on Linux: the thread is never put back, so it needs no permission to restore and gets nice 19
     // even unprivileged (apply_current_thread skips a demotion it could not undo).
     #[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
@@ -445,9 +511,9 @@ impl Follower {
         }
     }
 
-    #[cfg(not(all(target_os = "linux", not(target_vendor = "apple"))))]
+    #[cfg(target_vendor = "apple")]
     fn set(&mut self, qos: Qos) {
-        apply_current_thread(qos);
+        set_apple(apple_qos(qos), 0);
     }
 
     #[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
@@ -459,6 +525,9 @@ impl Follower {
             set_nice(tid, linux_target(base, qos));
         }
     }
+
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    fn set(&mut self, _qos: Qos) {}
 }
 
 /// The nice a Linux follower sets for `qos` from its base: never above its base's priority.

@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 // The two New Tab screens (NewTabScreen and the classic NewTabPage) load from their own chunk, not
 // from the chat page's first script: a restored chat's first paint never draws them. The chunk
@@ -17,10 +18,19 @@ const importChunk = (): Promise<NewTabModules> =>
 let importNewTab = importChunk;
 let loaded: NewTabModules | undefined;
 let pending: Promise<NewTabModules> | undefined;
+let cancelDeferredPreload: (() => void) | undefined;
+let deferredPreloadDoc: Document | undefined;
 const listeners = new Set<() => void>();
+
+function clearDeferredPreload(): void {
+  cancelDeferredPreload?.();
+  cancelDeferredPreload = undefined;
+  deferredPreloadDoc = undefined;
+}
 
 /// Starts (or joins) the New Tab chunk's load.
 export function loadNewTab(): Promise<NewTabModules> {
+  clearDeferredPreload();
   if (loaded) return Promise.resolve(loaded);
   pending ??= importNewTab().then(
     (modules) => {
@@ -50,12 +60,49 @@ if (shouldEagerLoadNewTab()) {
   void loadNewTab().catch(() => undefined);
 }
 
-/// Loads the chunk at the first idle moment after the page has drawn (no-op once loaded).
+/// Loads the chunk at the first idle moment after the page has drawn (deferred while parked/hidden).
 export function preloadNewTabWhenIdle(): void {
   if (loaded || pending || typeof window === "undefined") return;
-  const start = () => void loadNewTab().catch(() => undefined);
-  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(start, { timeout: 2000 });
-  else setTimeout(start, 200);
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (cancelDeferredPreload) {
+    if (deferredPreloadDoc === doc) return;
+    clearDeferredPreload();
+  }
+  deferredPreloadDoc = doc;
+  let idleHandle: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clearPending = () => {
+    if (idleHandle !== undefined && typeof window.cancelIdleCallback === "function") {
+      window.cancelIdleCallback(idleHandle);
+    }
+    if (timer !== undefined) clearTimeout(timer);
+    idleHandle = undefined;
+    timer = undefined;
+  };
+  const start = () => {
+    idleHandle = undefined;
+    timer = undefined;
+    if (isPageHidden()) return;
+    clearDeferredPreload();
+    void loadNewTab().catch(() => undefined);
+  };
+  const arm = () => {
+    if (loaded || pending || idleHandle !== undefined || timer !== undefined || isPageHidden()) return;
+    if (typeof window.requestIdleCallback === "function") {
+      idleHandle = window.requestIdleCallback(start, { timeout: 2000 });
+    } else {
+      timer = setTimeout(start, 200);
+    }
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) clearPending();
+    else arm();
+  });
+  cancelDeferredPreload = () => {
+    clearPending();
+    stopVisibility();
+  };
+  arm();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -84,16 +131,45 @@ export function useNewTabModules(): NewTabModules | undefined {
     if (modules) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let retryAt: number | undefined;
+    let nextFailures = 0;
+    let stopVisibility: (() => void) | undefined;
+    const armRetry = () => {
+      if (!live || timer !== undefined || retryAt === undefined || isPageHidden()) return;
+      const remaining = retryAt - Date.now();
+      if (remaining <= 0) {
+        retryAt = undefined;
+        attempt(nextFailures);
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        retryAt = undefined;
+        if (live) attempt(nextFailures);
+      }, remaining);
+    };
     const attempt = (failures: number) => {
       loadNewTab().catch(() => {
         if (!live) return;
-        timer = setTimeout(() => attempt(failures + 1), NEW_TAB_RETRY_MS[failures] ?? NEW_TAB_RETRY_MAX_MS);
+        nextFailures = failures + 1;
+        retryAt = Date.now() + (NEW_TAB_RETRY_MS[failures] ?? NEW_TAB_RETRY_MAX_MS);
+        stopVisibility ??= onPageVisibilityChange((hidden) => {
+          if (!live || retryAt === undefined) return;
+          if (hidden) {
+            if (timer !== undefined) clearTimeout(timer);
+            timer = undefined;
+          } else {
+            armRetry();
+          }
+        });
+        armRetry();
       });
     };
     attempt(0);
     return () => {
       live = false;
       if (timer !== undefined) clearTimeout(timer);
+      stopVisibility?.();
     };
   }, [modules]);
   return modules;
@@ -101,6 +177,7 @@ export function useNewTabModules(): NewTabModules | undefined {
 
 /// For tests: forget the loaded chunk.
 export function resetNewTabForTests(importer: () => Promise<NewTabModules> = importChunk): void {
+  clearDeferredPreload();
   loaded = undefined;
   pending = undefined;
   importNewTab = importer;

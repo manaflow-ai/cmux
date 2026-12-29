@@ -48,8 +48,39 @@ impl Residency {
     /// Reads a summary's `residency` (its `extra` member, or the full summary's field). None from
     /// an older acpmux that writes none, or a value that is not one.
     pub fn of(value: Option<&serde_json::Value>) -> Option<Self> {
-        let r: Self = serde_json::from_value(value?.clone()).ok()?;
-        (r.v >= 1).then_some(r)
+        let obj = value?.as_object()?;
+        let v = u32::try_from(obj.get("v")?.as_u64()?).ok()?;
+        if v < 1 {
+            return None;
+        }
+        let resident = match obj.get("resident") {
+            None => false,
+            Some(val) => val.as_bool()?,
+        };
+        let busy = match obj.get("busy") {
+            None => false,
+            Some(val) => val.as_bool()?,
+        };
+        let hibernated_at = match obj.get("hibernatedAt") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(val) => Some(val.as_u64()?),
+        };
+        let policy = match obj.get("policy") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(val) => {
+                let map = val.as_object()?;
+                let name = match map.get("name") {
+                    None => String::new(),
+                    Some(name_val) => name_val.as_str()?.to_owned(),
+                };
+                let idle_secs = match map.get("idleSecs") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(secs_val) => Some(secs_val.as_u64()?),
+                };
+                Some(IdlePolicy { name, idle_secs })
+            }
+        };
+        Some(Self { v, resident, busy, hibernated_at, policy })
     }
 
     /// What a cap counts: every resident harness. A hibernated chat holds nothing.
