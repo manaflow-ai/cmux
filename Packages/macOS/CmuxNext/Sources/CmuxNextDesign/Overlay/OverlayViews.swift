@@ -23,6 +23,15 @@ final class OverlayContainerView: NSView {
 
 /// Clips a `.pane` overlay to its pane minus the occluders (a mask with holes).
 final class OverlayClipView: NSView {
+    private struct ClipKey: Equatable {
+        let whole: Bool
+        let rects: [NSRect]
+        let bounds: NSRect
+    }
+
+    private var appliedClipKey: ClipKey?
+    var clipMaskUpdateCount = 0
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -36,25 +45,33 @@ final class OverlayClipView: NSView {
     /// when no occluder touches the clip (no mask).
     func setVisibleRects(_ rects: [NSRect], whole: Bool) {
         guard let layer else { return }
+        let key = ClipKey(whole: whole, rects: whole ? [] : rects, bounds: whole ? .zero : bounds)
+        guard appliedClipKey != key else { return }
+        appliedClipKey = key
+        clipMaskUpdateCount += 1
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard !whole else {
-            layer.mask = nil
+            if layer.mask != nil { layer.mask = nil }
             return
         }
         let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
         let path = CGMutablePath()
         for rect in rects { path.addRect(rect) }
-        mask.frame = bounds
-        mask.fillRule = .nonZero
+        if mask.frame != bounds { mask.frame = bounds }
+        if mask.fillRule != .nonZero { mask.fillRule = .nonZero }
         mask.path = path
-        layer.mask = mask
+        if layer.mask !== mask { layer.mask = mask }
     }
 }
 
 /// A scrim over the whole window under a dimming overlay, in the theme's ``Scrim`` strength.
 final class OverlayScrimView: NSView {
+    private var appliedAlpha: CGFloat?
+    var scrimPaintCount = 0
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -66,6 +83,9 @@ final class OverlayScrimView: NSView {
 
     override func updateLayer() {
         let alpha = performWithTheme { (ThemeContext.active ?? ThemeScope.app.tokens).scrimAlpha }
+        guard appliedAlpha != alpha else { return }
+        appliedAlpha = alpha
+        scrimPaintCount += 1
         layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha).cgColor
     }
 
