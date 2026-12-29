@@ -141,6 +141,7 @@ export function useSyncListMotion<R extends SyncRow>(
   }, [rows, exiting]);
 
   const drawnPlan = useRef<SyncPlan | undefined>(undefined);
+  const pageHidden = isPageHidden(typeof document === "undefined" ? undefined : document);
   useLayoutEffect(() => {
     const root = list.current;
     if (!root) return;
@@ -148,7 +149,7 @@ export function useSyncListMotion<R extends SyncRow>(
     if (isPageHidden(doc)) {
       cancelAllRunning();
       places.current = new Map();
-      drawnPlan.current = plan;
+      drawnPlan.current = undefined;
       drawnRows.current = undefined;
       if (exiting.size > 0) setExiting(new Map());
       return;
@@ -263,7 +264,7 @@ export function useSyncListMotion<R extends SyncRow>(
         });
       }
     }
-    if (plan.still !== undefined || reduced || motionOff) return;
+    if (!previousRows || plan.still !== undefined || reduced || motionOff) return;
 
     // Moves and pushes: every surviving row that changed place slides from where it is drawn.
     const move = spring("move");
@@ -306,7 +307,7 @@ export function useSyncListMotion<R extends SyncRow>(
     }
     ensureVisibilityWatch(doc);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `rows` is represented by `plan`.
-  }, [list, plan, items]);
+  }, [list, plan, items, pageHidden]);
 
   function ensureVisibilityWatch(doc: Document | null | undefined) {
     if (stopVisibility.current || running.current.size === 0 || typeof doc?.addEventListener !== "function") return;
@@ -314,6 +315,7 @@ export function useSyncListMotion<R extends SyncRow>(
       if (!hidden) return;
       cancelAllRunning();
       places.current = new Map();
+      drawnPlan.current = undefined;
       drawnRows.current = undefined;
       setExiting((current) => (current.size > 0 ? new Map() : current));
     }, doc);

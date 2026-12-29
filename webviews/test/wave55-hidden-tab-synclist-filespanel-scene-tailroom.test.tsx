@@ -240,6 +240,36 @@ describe("Wave 55: hidden-tab WAAPI & layout-read guards in useSyncListMotion, f
     });
     expect(animations.every((a) => a.cancelled)).toBe(true);
     expect(host.querySelector('[data-sync-exiting="true"]')).toBeNull();
+
+    // 3. Re-render identical rows while hidden, then wake and re-render the same rows to rebuild baseline,
+    // and verify the next visible mutation animates normally (not skipped as initial).
+    const sameRows: Row[] = [
+      { id: "b", title: "B" },
+      { id: "c", title: "C" },
+    ];
+    await act(async () => {
+      root!.render(<SyncList rows={sameRows} />);
+    });
+    const countBeforeWake = animations.length;
+    setHidden(false);
+    await act(async () => {
+      root!.render(<SyncList rows={sameRows} />);
+    });
+    expect(animations.length).toBe(countBeforeWake); // baseline rebuilt without spurious fade-in
+
+    rowTops.c = 0;
+    rowTops.b = 40;
+    await act(async () => {
+      root!.render(
+        <SyncList
+          rows={[
+            { id: "c", title: "C" },
+            { id: "b", title: "B" },
+          ]}
+        />,
+      );
+    });
+    expect(animations.length).toBeGreaterThan(countBeforeWake);
   });
 
   test("createFilesPanelMotion skips hidden layout reads/slides and settles mid-slide on page hide", () => {
