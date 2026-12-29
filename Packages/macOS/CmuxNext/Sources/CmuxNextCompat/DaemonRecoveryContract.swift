@@ -31,4 +31,3 @@ public protocol DaemonRecoveryNoticeTarget: AnyObject, Sendable {
     var isDaemonRecoveryStoreDisconnected: Bool { get }
     var daemonRecovery: any DaemonRecoveryControlling { get }
 }
-

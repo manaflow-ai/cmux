@@ -101,4 +101,3 @@ public nonisolated struct RestoreProgressReport: Sendable, Equatable {
                                      waitedMs: decoded.waitedMs, updatedAt: now)
     }
 }
-
