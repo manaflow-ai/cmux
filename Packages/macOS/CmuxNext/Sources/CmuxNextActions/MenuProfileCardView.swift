@@ -23,6 +23,8 @@ public final class MenuProfileCardView: NSView {
     private let titleHeight: CGFloat
     private let subtitleHeight: CGFloat
     private var cachedPlatePath: (rect: NSRect, path: NSBezierPath)?
+    private var appliedLayoutBounds: NSRect?
+    var layoutApplyCount = 0
 
     /// `image` is drawn at ``avatarSide``: a drawn (vector) avatar keeps its letter in proportion.
     public init(title: String, subtitle: String?, image: NSImage?) {
@@ -74,15 +76,22 @@ public final class MenuProfileCardView: NSView {
     }
 
     private func layoutParts() {
+        guard appliedLayoutBounds != bounds else { return }
+        appliedLayoutBounds = bounds
+        layoutApplyCount += 1
+
         let plate = plateRect
         var y = plate.minY + Self.padding
-        avatar.frame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        let avatarFrame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        if avatar.frame != avatarFrame { avatar.frame = avatarFrame }
         y += Self.avatarSide + Self.gap
         let width = plate.width - Self.padding * 2
-        titleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        let titleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
         y += titleHeight + 2
         if let subtitleLabel {
-            subtitleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            let subtitleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            if subtitleLabel.frame != subtitleFrame { subtitleLabel.frame = subtitleFrame }
         }
     }
 

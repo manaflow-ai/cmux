@@ -25,7 +25,26 @@ export type PierreFileTreeSelectionModel = {
   selectOnlyPath?: (path: string) => void;
 };
 
-type PathFolder = { entries: (PathFolder | string)[]; folders: Map<string, PathFolder> };
+type PathFolder = { entries: (PathFolder | string)[]; folders: Map<string, PathFolder> | undefined };
+
+function samePrefix(a: string, b: string, end: number): boolean {
+  for (let i = end - 1; i >= 0; i -= 1) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function collectFolderEntries(folder: PathFolder, ordered: string[]): void {
+  const entries = folder.entries;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (typeof entry === "string") {
+      ordered.push(entry);
+    } else {
+      collectFolderEntries(entry, ordered);
+    }
+  }
+}
 
 /**
  * `paths` in folder order: each folder's files and subfolders together, in the order each first
@@ -36,31 +55,49 @@ type PathFolder = { entries: (PathFolder | string)[]; folders: Map<string, PathF
  * A row the tree appends later (`model.batch` add) lands in the same place.
  */
 export function folderOrderedPaths(paths: readonly string[]): string[] {
-  const root: PathFolder = { entries: [], folders: new Map() };
-  for (const path of paths) {
+  const count = paths.length;
+  if (count === 0) return [];
+  if (count === 1) return [paths[0]!];
+  const root: PathFolder = { entries: [], folders: undefined };
+  let cachedPath = "";
+  let cachedSlash = -1;
+  let cachedFolder: PathFolder = root;
+  for (let i = 0; i < count; i += 1) {
+    const path = paths[i]!;
+    const lastSlash = path.lastIndexOf("/");
+    if (lastSlash < 0) {
+      root.entries.push(path);
+      continue;
+    }
+    if (lastSlash === cachedSlash && samePrefix(path, cachedPath, lastSlash)) {
+      cachedFolder.entries.push(path);
+      continue;
+    }
     let folder = root;
     let start = 0;
     for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", start)) {
       const name = path.slice(start, slash);
       start = slash + 1;
-      let next = folder.folders.get(name);
-      if (next == null) {
-        next = { entries: [], folders: new Map() };
-        folder.folders.set(name, next);
+      let folders = folder.folders;
+      let next = folders?.get(name);
+      if (next === undefined) {
+        if (folders === undefined) {
+          folders = new Map();
+          folder.folders = folders;
+        }
+        next = { entries: [], folders: undefined };
+        folders.set(name, next);
         folder.entries.push(next);
       }
       folder = next;
     }
     folder.entries.push(path);
+    cachedPath = path;
+    cachedSlash = lastSlash;
+    cachedFolder = folder;
   }
   const ordered: string[] = [];
-  const visit = (folder: PathFolder) => {
-    for (const entry of folder.entries) {
-      if (typeof entry === "string") ordered.push(entry);
-      else visit(entry);
-    }
-  };
-  visit(root);
+  collectFolderEntries(root, ordered);
   return ordered;
 }
 

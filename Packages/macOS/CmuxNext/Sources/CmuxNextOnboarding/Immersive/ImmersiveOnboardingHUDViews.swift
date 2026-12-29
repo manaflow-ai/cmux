@@ -5,12 +5,29 @@ import QuartzCore
 /// Screen Studio / Keycastr-style transient white keystroke HUD (pure AppKit).
 @MainActor
 final class KeystrokeHUDNSView: NSView {
+    private struct PillLayoutKey: Equatable {
+        let boundsSize: NSSize
+        let keysSize: NSSize
+        let descSize: NSSize
+        let hasLabel: Bool
+    }
+
+    private struct StateKey: Equatable {
+        let visible: Bool
+        let popped: Bool
+        let pillBounds: NSRect
+    }
+
     let pill = NSView()
     private var pillShadowCache = ShadowPathCache()
     private let keysLabel = NSTextField(labelWithString: "")
     private let divider = NSView()
     private let descLabel = NSTextField(labelWithString: "")
     private(set) var cachedContent: (keys: String, label: String)?
+    private var appliedPillLayoutKey: PillLayoutKey?
+    private var appliedStateKey: StateKey?
+    var pillLayoutCount = 0
+    var stateApplyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -74,6 +91,16 @@ final class KeystrokeHUDNSView: NSView {
 
     private func layoutPill() {
         let hasLabel = !descLabel.isHidden
+        let key = PillLayoutKey(
+            boundsSize: bounds.size,
+            keysSize: keysLabel.frame.size,
+            descSize: hasLabel ? descLabel.frame.size : .zero,
+            hasLabel: hasLabel
+        )
+        guard appliedPillLayoutKey != key else { return }
+        appliedPillLayoutKey = key
+        pillLayoutCount += 1
+
         let padX: CGFloat = 20, padY: CGFloat = 12, spacing: CGFloat = 13
         let contentW = keysLabel.frame.width + (hasLabel ? spacing + 1 + spacing + descLabel.frame.width : 0)
         let contentH = max(keysLabel.frame.height, hasLabel ? descLabel.frame.height : 0)
@@ -94,6 +121,11 @@ final class KeystrokeHUDNSView: NSView {
 
     func setState(visible: Bool, popped: Bool, duration: CFTimeInterval) {
         guard let layer = pill.layer else { return }
+        let key = StateKey(visible: visible, popped: popped, pillBounds: pill.bounds)
+        guard appliedStateKey != key else { return }
+        appliedStateKey = key
+        stateApplyCount += 1
+
         let scale: CGFloat = visible ? (popped ? 1.055 : 1.0) : 0.93
         let yOff: CGFloat = visible ? 0 : -7
         let targetOp: Float = visible ? 1 : 0
@@ -130,6 +162,17 @@ final class KeystrokeHUDNSView: NSView {
 /// Pure AppKit Beat 4 sidebar row highlight + bouncing monochrome pointer pill.
 @MainActor
 final class SidebarClickPointerNSView: NSView {
+    private struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let sidebarWidth: CGFloat
+        let rowHeight: CGFloat
+    }
+
+    private struct AppearanceKey: Equatable {
+        let isNudged: Bool
+        let shakeHighlight: Bool
+    }
+
     private let ringView = NSView()
     let pillView = NSView()
     private var pillShadowCache = ShadowPathCache()
@@ -144,6 +187,10 @@ final class SidebarClickPointerNSView: NSView {
     private var isNudged = false
     private var shakeHighlight = false
     private var shakeTask: Task<Void, Never>?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedAppearanceKey: AppearanceKey?
+    var layoutApplyCount = 0
+    var appearanceApplyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -203,6 +250,11 @@ final class SidebarClickPointerNSView: NSView {
 
     override func layout() {
         super.layout()
+        let key = LayoutKey(boundsSize: bounds.size, sidebarWidth: sidebarWidth, rowHeight: rowHeight)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         let ringW = max(80, sidebarWidth - 16)
         place(ringView, NSRect(x: 8, y: (bounds.height - rowHeight) * 0.5, width: ringW, height: rowHeight))
 
@@ -266,6 +318,11 @@ final class SidebarClickPointerNSView: NSView {
     }
 
     private func applyAppearance() {
+        let key = AppearanceKey(isNudged: isNudged, shakeHighlight: shakeHighlight)
+        guard appliedAppearanceKey != key else { return }
+        appliedAppearanceKey = key
+        appearanceApplyCount += 1
+
         let emphasized = isNudged || shakeHighlight
         ringView.layer?.borderColor = NSColor.white.withAlphaComponent(shakeHighlight ? 0.85 : (emphasized ? 0.68 : 0.28)).cgColor
         ringView.layer?.borderWidth = shakeHighlight ? 1.6 : (emphasized ? 1.5 : 1.0)

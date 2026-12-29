@@ -57,3 +57,72 @@ fn the_same_bytes_always_cut_the_same_way() {
     let data = noise(20 * 1024 * 1024, 3);
     assert_eq!(chunks(&mut data.as_slice()).unwrap(), chunks(&mut data.as_slice()).unwrap());
 }
+
+#[test]
+fn chunks_short_reads_encode_plan_and_hex_match_expected() {
+    use super::super::local::{LocalFile, Source};
+    use super::{Pending, Piece, encode_plan, hex};
+    use std::io::Read;
+
+    struct ShortReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        step: usize,
+    }
+    impl Read for ShortReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let rem = self.data.len().saturating_sub(self.pos);
+            let n = rem.min(self.step).min(buf.len());
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    assert!(chunks(&mut [].as_slice()).unwrap().is_empty());
+
+    let data = noise(20 * 1024 * 1024 + 333, 29);
+    let contiguous = chunks(&mut data.as_slice()).unwrap();
+    let streamed = chunks(&mut ShortReader { data: &data, pos: 0, step: 65_537 }).unwrap();
+    assert_eq!(contiguous, streamed);
+
+    assert_eq!(hex(&[]), "");
+    assert_eq!(hex(&[0x00, 0x09, 0x0a, 0x7f, 0x80, 0xff]), "00090a7f80ff");
+
+    let local = LocalFile { permissions: 0o755, id: None, source: Source::Bytes(Vec::new()) };
+    let pending = vec![
+        Pending { target: "empty.txt".into(), file: &local, sha256: "e3b0".into(), size: 0 },
+        Pending { target: "small.txt".into(), file: &local, sha256: "abcd".into(), size: 12 },
+        Pending { target: "big.bin".into(), file: &local, sha256: "ffff".into(), size: 100 },
+    ];
+    let file_pieces = vec![
+        vec![],
+        vec![Piece { offset: 0, size: 12, sha256: "abcd".into() }],
+        vec![
+            Piece { offset: 0, size: 60, sha256: "1111".into() },
+            Piece { offset: 60, size: 40, sha256: "2222".into() },
+        ],
+    ];
+    let plan: serde_json::Value =
+        serde_json::from_slice(&encode_plan(&pending, &file_pieces).unwrap()).unwrap();
+    assert_eq!(
+        plan,
+        json!({
+            "version": 1,
+            "files": [
+                {"path": "empty.txt", "permissions": 0o755, "size": 0, "sha256": "e3b0"},
+                {"path": "small.txt", "permissions": 0o755, "size": 12, "sha256": "abcd"},
+                {
+                    "path": "big.bin",
+                    "permissions": 0o755,
+                    "size": 100,
+                    "sha256": "ffff",
+                    "chunks": [
+                        {"sha256": "1111", "size": 60},
+                        {"sha256": "2222", "size": 40},
+                    ],
+                },
+            ],
+        })
+    );
+}
