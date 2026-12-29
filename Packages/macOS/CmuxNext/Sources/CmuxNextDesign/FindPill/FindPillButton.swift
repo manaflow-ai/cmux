@@ -31,7 +31,15 @@ final class FindPillButton: ClickableButton {
     private var hovering = false {
         didSet { if hovering != oldValue { applyColors() } }
     }
+    struct AppliedColorState: Equatable {
+        let inkColor: CGColor
+        let fillColor: CGColor
+        let alpha: CGFloat
+    }
+
     private var tracking: NSTrackingArea?
+    private(set) var appliedColorState: AppliedColorState?
+    private(set) var cachedIntrinsicSize: NSSize?
     private(set) var cachedAttributedTitle: (title: String, font: NSFont, ink: NSColor, attributed: NSAttributedString)?
     private var renderedTitleKey: TitleRenderKey?
     var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, ink in
@@ -93,12 +101,13 @@ final class FindPillButton: ClickableButton {
         performWithTheme {
             let on = state == .on
             let ink = on ? Palette.litGlyph : (hovering && isEnabled ? Palette.textPrimary : Palette.textSecondary)
-            contentTintColor = ink
+            let inkCG = ink.cgColor
             if !title.isEmpty {
                 let font = Typography.system(.default, size: TypeScale.caption, weight: .semibold)
                 let key = TitleRenderKey(title: title, font: font, ink: ink, appearance: effectiveAppearance)
                 if key == nil || renderedTitleKey != key || attributedTitle.string != title {
                     let built = makeAttributedTitle(title, font, ink)
+                    cachedIntrinsicSize = nil
                     attributedTitle = built
                     cachedAttributedTitle = (title, font, ink, built)
                     renderedTitleKey = key
@@ -108,14 +117,31 @@ final class FindPillButton: ClickableButton {
                 renderedTitleKey = nil
             }
             let fill: NSColor = on ? Palette.accent.withAlphaComponent(0.2) : (hovering && isEnabled && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : .clear)
-            layer?.backgroundColor = fill.cgColor
-            alphaValue = isEnabled ? 1 : 0.4
+            let fillCG = fill.cgColor
+            let nextAlpha: CGFloat = isEnabled ? 1 : 0.4
+            let nextState = AppliedColorState(inkColor: inkCG, fillColor: fillCG, alpha: nextAlpha)
+            if appliedColorState != nextState || layer?.backgroundColor != fillCG || alphaValue != nextAlpha {
+                contentTintColor = ink
+                if layer?.backgroundColor != fillCG { layer?.backgroundColor = fillCG }
+                if alphaValue != nextAlpha { alphaValue = nextAlpha }
+                appliedColorState = nextState
+            }
         }
     }
 
+    override func invalidateIntrinsicContentSize() {
+        cachedIntrinsicSize = nil
+        super.invalidateIntrinsicContentSize()
+    }
+
     override var intrinsicContentSize: NSSize {
+        if title.isEmpty {
+            return NSSize(width: FindPillMetrics.buttonSize, height: FindPillMetrics.buttonSize)
+        }
+        if let cachedIntrinsicSize { return cachedIntrinsicSize }
         let size = super.intrinsicContentSize
-        let width = title.isEmpty ? FindPillMetrics.buttonSize : max(FindPillMetrics.buttonSize, size.width + 12)
-        return NSSize(width: width, height: FindPillMetrics.buttonSize)
+        let computed = NSSize(width: max(FindPillMetrics.buttonSize, size.width + 12), height: FindPillMetrics.buttonSize)
+        cachedIntrinsicSize = computed
+        return computed
     }
 }

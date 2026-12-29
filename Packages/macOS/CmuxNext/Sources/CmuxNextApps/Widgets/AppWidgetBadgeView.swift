@@ -7,8 +7,17 @@ final class AppWidgetBadgeView: NSView {
     /// The badge's side.
     static let side: CGFloat = 18
     var onPress: (() -> Void)?
+    struct PaintState: Equatable {
+        let discBackgroundColor: CGColor
+        let discBorderColor: CGColor
+        let discBorderWidth: CGFloat
+        let barBackgroundColor: CGColor
+    }
+
     private let disc = CALayer()
     private let bar = CALayer()
+    private(set) var lastLayoutBounds: NSRect?
+    private(set) var appliedPaintState: PaintState?
     private var isPressed = false {
         didSet { if isPressed != oldValue { needsDisplay = true } }
     }
@@ -34,22 +43,45 @@ final class AppWidgetBadgeView: NSView {
 
     override func layout() {
         super.layout()
+        if lastLayoutBounds == bounds, disc.frame == bounds { return }
+        lastLayoutBounds = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        disc.frame = bounds
-        disc.cornerRadius = bounds.height / 2
+        if disc.frame != bounds { disc.frame = bounds }
+        let discRadius = bounds.height / 2
+        if disc.cornerRadius != discRadius { disc.cornerRadius = discRadius }
         let width = floor(bounds.width * 0.5), height: CGFloat = 2
-        bar.frame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2, width: width, height: height)
-        bar.cornerRadius = height / 2
+        let barFrame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2, width: width, height: height)
+        if bar.frame != barFrame { bar.frame = barFrame }
+        let barRadius = height / 2
+        if bar.cornerRadius != barRadius { bar.cornerRadius = barRadius }
         CATransaction.commit()
     }
 
     override func updateLayer() {
+        let borderWidth = Metrics.dividerThickness
         performWithTheme {
-            disc.backgroundColor = (isPressed ? Palette.pressedFill : Palette.badgeFill).cgColor
-            disc.borderColor = Palette.separator.cgColor
-            disc.borderWidth = Metrics.dividerThickness
-            bar.backgroundColor = Palette.textPrimary.cgColor
+            let discBg = (isPressed ? Palette.pressedFill : Palette.badgeFill).cgColor
+            let discBorder = Palette.separator.cgColor
+            let barBg = Palette.textPrimary.cgColor
+            let nextState = PaintState(
+                discBackgroundColor: discBg,
+                discBorderColor: discBorder,
+                discBorderWidth: borderWidth,
+                barBackgroundColor: barBg
+            )
+            if appliedPaintState == nextState,
+               disc.backgroundColor == discBg,
+               disc.borderColor == discBorder,
+               disc.borderWidth == borderWidth,
+               bar.backgroundColor == barBg {
+                return
+            }
+            if disc.backgroundColor != discBg { disc.backgroundColor = discBg }
+            if disc.borderColor != discBorder { disc.borderColor = discBorder }
+            if disc.borderWidth != borderWidth { disc.borderWidth = borderWidth }
+            if bar.backgroundColor != barBg { bar.backgroundColor = barBg }
+            appliedPaintState = nextState
         }
     }
 
