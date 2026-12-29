@@ -224,9 +224,7 @@ describe("wave, Thinking dwell, passive resize, and parked-page visibility", () 
       });
       await billing.load();
       expect(calls).toBe(1);
-      expect(scheduled.length).toBe(1);
-      scheduled.pop()!();
-      expect(calls).toBe(1);
+      expect(scheduled.length).toBe(0);
 
       const gh = new GitHubStore(client);
       const issues = new IssuesStore(client);
@@ -264,6 +262,11 @@ describe("wave, Thinking dwell, passive resize, and parked-page visibility", () 
       expect(featureLoads).toBe(initialLoads + 1);
       expect((gh as unknown as { visible: () => boolean }).visible()).toBe(true);
       expect((issues as unknown as { visible: () => boolean }).visible()).toBe(true);
+      expect(scheduled.length).toBe(1);
+      scheduled.pop()!();
+      await Promise.resolve();
+      expect(calls).toBe(2);
+      billing.stop();
       await act(async () => root.unmount());
     });
   });
