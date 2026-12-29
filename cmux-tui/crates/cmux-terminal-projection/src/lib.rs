@@ -392,7 +392,7 @@ impl Projection {
             let past = step.saturating_sub(take);
             if past > 0 {
                 let back = if self.alt_forwarded { 0 } else { self.alt_back };
-                forward = back.saturating_add(past) as f64;
+                forward = f64::from(u32::try_from(back.saturating_add(past)).unwrap_or(u32::MAX));
                 self.alt_forwarded = true;
             }
         } else {
@@ -400,7 +400,7 @@ impl Projection {
             self.alt_back = self.alt_back.saturating_sub(take);
             let past = step.saturating_sub(take);
             if past > 0 {
-                forward = -(past as f64);
+                forward = -f64::from(u32::try_from(past).unwrap_or(u32::MAX));
             }
         }
         let paint = if self.alt_back == before {

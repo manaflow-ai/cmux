@@ -133,7 +133,7 @@ const PRIVATE_MODES: &[(u16, u32)] = &[
 ];
 
 /// A cell's style, self-contained (with the hyperlink's own text).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, Eq)]
 pub struct SyncStyle {
     pub fg: Color,
     pub bg: Color,
@@ -143,6 +143,31 @@ pub struct SyncStyle {
     pub underline: u8,
     /// Empty: no hyperlink.
     pub link: String,
+}
+
+impl PartialEq for SyncStyle {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.flags == other.flags
+            && self.underline == other.underline
+            && self.fg.pack_u32() == other.fg.pack_u32()
+            && self.bg.pack_u32() == other.bg.pack_u32()
+            && self.underline_color.pack_u32() == other.underline_color.pack_u32()
+            && ((self.link.is_empty() && other.link.is_empty())
+                || self.link.as_bytes() == other.link.as_bytes())
+    }
+}
+
+impl std::hash::Hash for SyncStyle {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.fg.pack_u32());
+        state.write_u32(self.bg.pack_u32());
+        state.write_u32(self.underline_color.pack_u32());
+        state.write_u16(self.flags);
+        state.write_u8(self.underline);
+        std::hash::Hash::hash(&self.link, state);
+    }
 }
 
 impl SyncStyle {
@@ -169,13 +194,34 @@ impl SyncStyle {
 }
 
 /// One cell of [`ScreenState`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, Eq)]
 pub struct SyncCell {
     /// Empty: a blank cell.
     pub text: String,
     /// [`NARROW`], [`WIDE`], [`WIDE_TAIL`], or [`SPACER_HEAD`].
     pub width: u8,
     pub style: SyncStyle,
+}
+
+impl PartialEq for SyncCell {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        let a = self.text.as_bytes();
+        let b = other.text.as_bytes();
+        self.width == other.width
+            && a.len() == b.len()
+            && (a.is_empty() || (a.len() == 1 && a.first() == b.first()) || a == b)
+            && self.style == other.style
+    }
+}
+
+impl std::hash::Hash for SyncCell {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.text, state);
+        state.write_u8(self.width);
+        std::hash::Hash::hash(&self.style, state);
+    }
 }
 
 impl SyncCell {
@@ -217,23 +263,56 @@ impl ScreenState {
     pub fn capture(term: &Terminal) -> ScreenState {
         let (cols, rows) = (term.cols, term.rows);
         let mut cells = Vec::with_capacity(cols.saturating_mul(rows));
-        let mut styles: Vec<Option<SyncStyle>> = vec![None; term.styles.len()];
-        let mut last_style_id: Option<u16> = None;
+        // Small stack cache of recently resolved non-default styles avoids allocating
+        // a `vec![None; term.styles.len()]` table on every frame in long sessions.
+        const SMALL_STYLE_CACHE: usize = 8;
+        let mut small_keys = [0u16; SMALL_STYLE_CACHE];
+        let mut small_vals: [SyncStyle; SMALL_STYLE_CACHE] =
+            std::array::from_fn(|_| SyncStyle::default());
+        let mut small_len = 0usize;
+        let mut overflow: Option<Vec<Option<SyncStyle>>> = None;
+        let mut last_style_id = 0u16;
         let mut last_style = SyncStyle::default();
         let screen = term.screen_rows();
         for y in 0..rows {
             let row_cells = screen.get(y).map_or(&[][..], |r| r.cells.as_slice());
             let present = row_cells.len().min(cols);
             for &cell in row_cells.get(..present).unwrap_or_default() {
-                if last_style_id != Some(cell.style) {
-                    let idx = usize::from(cell.style);
-                    let resolved = if let Some(slot) = styles.get_mut(idx) {
-                        slot.get_or_insert_with(|| sync_style(term, cell.style)).clone()
+                if cell.ch == 0 && cell.kind == NARROW && cell.style == 0 {
+                    cells.push(SyncCell::default());
+                    continue;
+                }
+                if last_style_id != cell.style {
+                    if cell.style == 0 {
+                        last_style = SyncStyle::default();
+                    } else if let Some(pos) = small_keys
+                        .get(..small_len)
+                        .and_then(|ks| ks.iter().position(|&k| k == cell.style))
+                    {
+                        if let Some(cached) = small_vals.get(pos) {
+                            last_style.clone_from(cached);
+                        }
+                    } else if small_len < SMALL_STYLE_CACHE {
+                        let resolved = sync_style(term, cell.style);
+                        last_style.clone_from(&resolved);
+                        if let Some(k) = small_keys.get_mut(small_len) {
+                            *k = cell.style;
+                        }
+                        if let Some(v) = small_vals.get_mut(small_len) {
+                            *v = resolved;
+                        }
+                        small_len = small_len.saturating_add(1);
                     } else {
-                        sync_style(term, cell.style)
-                    };
-                    last_style = resolved;
-                    last_style_id = Some(cell.style);
+                        let tbl = overflow.get_or_insert_with(|| vec![None; term.styles.len()]);
+                        let idx = usize::from(cell.style);
+                        if let Some(slot) = tbl.get_mut(idx) {
+                            let cached = slot.get_or_insert_with(|| sync_style(term, cell.style));
+                            last_style.clone_from(cached);
+                        } else {
+                            last_style = sync_style(term, cell.style);
+                        }
+                    }
+                    last_style_id = cell.style;
                 }
                 let text = if cell.ch == 0 {
                     String::new()
@@ -327,73 +406,90 @@ impl ScreenState {
         h.u64(usize_to_u64(self.cells.len()));
         const FNV_PRIME: u32 = 0x0100_0193;
         const FNV_PRIME_SQ: u32 = FNV_PRIME.wrapping_mul(FNV_PRIME);
-        // Equal styles side by side are hashed once.
-        let mut previous: Option<&SyncStyle> = None;
+        // Keep hash state and last style packed in registers to avoid stack spills
+        // and out-of-line enum/slice equality calls under `opt-level = "z"`.
+        let mut acc = h.0;
+        let mut prev_fg = u32::MAX;
+        let mut prev_bg = 0u32;
+        let mut prev_ul_color = 0u32;
+        let mut prev_flags_ul = 0u32;
+        let mut prev_link: &str = "";
         for cell in &self.cells {
             let text = cell.text.as_bytes();
             if cell.width == NARROW {
                 match text {
                     [] => {
                         // Equivalent to h.byte(0); h.byte(0); since XOR with 0 is a no-op.
-                        h.0 = h.0.wrapping_mul(FNV_PRIME_SQ);
+                        acc = acc.wrapping_mul(FNV_PRIME_SQ);
                     }
                     &[b] => {
                         // Equivalent to h.byte(1); h.byte(b); h.byte(0);
-                        h.0 = ((h.0 ^ 1).wrapping_mul(FNV_PRIME) ^ u32::from(b))
+                        acc = ((acc ^ 1).wrapping_mul(FNV_PRIME) ^ u32::from(b))
                             .wrapping_mul(FNV_PRIME_SQ);
                     }
                     _ => {
-                        h.bytes(text);
-                        h.0 = h.0.wrapping_mul(FNV_PRIME);
+                        let mut tmp = Fnv(acc);
+                        tmp.bytes(text);
+                        acc = tmp.0.wrapping_mul(FNV_PRIME);
                     }
                 }
             } else {
                 match text {
-                    [] => h.0 = h.0.wrapping_mul(FNV_PRIME),
+                    [] => acc = acc.wrapping_mul(FNV_PRIME),
                     &[b] => {
-                        h.0 = ((h.0 ^ 1).wrapping_mul(FNV_PRIME) ^ u32::from(b))
+                        acc = ((acc ^ 1).wrapping_mul(FNV_PRIME) ^ u32::from(b))
                             .wrapping_mul(FNV_PRIME);
                     }
-                    _ => h.bytes(text),
+                    _ => {
+                        let mut tmp = Fnv(acc);
+                        tmp.bytes(text);
+                        acc = tmp.0;
+                    }
                 }
                 if cell.width < 0x80 {
-                    h.byte(cell.width);
+                    acc = (acc ^ u32::from(cell.width)).wrapping_mul(FNV_PRIME);
                 } else {
-                    h.u64(u64::from(cell.width));
+                    let mut tmp = Fnv(acc);
+                    tmp.u64(u64::from(cell.width));
+                    acc = tmp.0;
                 }
             }
-            let same_style = match previous {
-                Some(prev) => {
-                    prev.flags == cell.style.flags
-                        && prev.underline == cell.style.underline
-                        && prev.fg == cell.style.fg
-                        && prev.bg == cell.style.bg
-                        && prev.underline_color == cell.style.underline_color
-                        && prev.link.as_bytes() == cell.style.link.as_bytes()
-                }
-                None => false,
-            };
+            let s = &cell.style;
+            let fg = s.fg.pack_u32();
+            let bg = s.bg.pack_u32();
+            let ul_color = s.underline_color.pack_u32();
+            let flags_ul = (u32::from(s.flags) << 8) | u32::from(s.underline);
+            let same_style = prev_fg == fg
+                && prev_bg == bg
+                && prev_ul_color == ul_color
+                && prev_flags_ul == flags_ul
+                && ((prev_link.is_empty() && s.link.is_empty())
+                    || prev_link.as_bytes() == s.link.as_bytes());
             if !same_style {
-                h.byte(0xFE);
-                let s = &cell.style;
-                h.color(s.fg);
-                h.color(s.bg);
-                h.color(s.underline_color);
-                h.u64(u64::from(s.flags));
+                let mut tmp = Fnv((acc ^ 0xFE).wrapping_mul(FNV_PRIME));
+                tmp.color(s.fg);
+                tmp.color(s.bg);
+                tmp.color(s.underline_color);
+                tmp.u64(u64::from(s.flags));
                 if s.underline < 0x80 {
-                    h.byte(s.underline);
+                    tmp.0 = (tmp.0 ^ u32::from(s.underline)).wrapping_mul(FNV_PRIME);
                 } else {
-                    h.u64(u64::from(s.underline));
+                    tmp.u64(u64::from(s.underline));
                 }
                 if s.link.is_empty() {
-                    h.0 = h.0.wrapping_mul(FNV_PRIME);
+                    tmp.0 = tmp.0.wrapping_mul(FNV_PRIME);
                 } else {
-                    h.bytes(s.link.as_bytes());
+                    tmp.bytes(s.link.as_bytes());
                 }
-                previous = Some(&cell.style);
+                acc = tmp.0;
+                prev_fg = fg;
+                prev_bg = bg;
+                prev_ul_color = ul_color;
+                prev_flags_ul = flags_ul;
+                prev_link = s.link.as_str();
             }
         }
-        h.0
+        acc
     }
 }
 
