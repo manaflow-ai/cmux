@@ -265,7 +265,9 @@ impl CompactJson {
 
     #[cfg(test)]
     pub(crate) fn from_raw_for_test(raw: &str) -> Self {
-        Self(Arc::from(RawValue::from_string(raw.to_owned()).unwrap()))
+        let raw =
+            RawValue::from_string(raw.to_owned()).unwrap_or_else(|_| RawValue::NULL.to_owned());
+        Self(Arc::from(raw))
     }
 
     fn intern_in(pool: &LazyLock<Mutex<Interner<RawValue>>>, raw: Box<RawValue>) -> Self {
