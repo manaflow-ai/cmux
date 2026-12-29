@@ -228,8 +228,8 @@ struct TerminalAccessibilityTextTests {
         #expect(queued.committedText == "one\ntwo\n")
     }
 
-    @Test("An unconfirmed write expires with the no-echo notification", .timeLimit(.minutes(1)))
-    func retryExpiresWithoutEcho() async throws {
+    @Test("The no-echo notification cannot decide whether the client already saw a stale screen", .timeLimit(.minutes(1)))
+    func retryAfterNoEchoNotification() async throws {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         let view = NSView()
@@ -240,6 +240,7 @@ struct TerminalAccessibilityTextTests {
             text.invalidate()
             _ = text.value(now: testNow) { screen }
         }
+        #expect(text.takePasteRetry(for: retry)?.committedText == "words")
         #expect(text.takePasteRetry(for: retry) == nil)
     }
 
