@@ -7,6 +7,33 @@ import CmuxNextDesign
 /// it collides with, and the choices with their keys. A small glass panel
 /// like the Actions menu; rebuilt on each change (a handful of rows).
 final class PaletteShortcutRecorderView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let secondary: ColorKey
+        let glassTint: ColorKey
+        let separator: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct RowSpec: Equatable {
+        let options: [PaletteShortcutOption]
+        let selectsFirst: Bool
+    }
+
     var onChoose: ((PaletteShortcutOption) -> Void)?
 
     /// The panel's material: glass, or opaque under Reduce Transparency.
@@ -19,6 +46,17 @@ final class PaletteShortcutRecorderView: NSView {
     private let recorded = PaletteKeycapsView()
     private let message = ChromeLabel(wrappingLabelWithString: "")
     private var rowViews: [PaletteMenuRow] = []
+    private var appliedState: PaletteShortcutRecorderState?
+    private var appliedRowSpec: RowSpec?
+    private var appliedThemeKey: ThemeKey?
+    private var cachedTitleHeight: (text: String, font: NSFont?, height: CGFloat)?
+    private var cachedActionHeight: (text: String, font: NSFont?, height: CGFloat)?
+    private var cachedNoneSize: (text: String, font: NSFont?, size: CGSize)?
+    var measureLabelHeight: @MainActor (NSTextField) -> CGFloat = { PaletteText.height($0) }
+    var measureLabelSize: @MainActor (NSTextField) -> CGSize = { CGSize(width: PaletteText.fittingWidth($0), height: PaletteText.height($0)) }
+    var onUpdateState: (@MainActor () -> Void)?
+    var onRebuildRows: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -47,9 +85,24 @@ final class PaletteShortcutRecorderView: NSView {
     }
 
     private func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
+            let secondary = Palette.textSecondary
+            let glassTint = Palette.glassTint
+            let separator = Palette.separator
+            let key: ThemeKey?
+            if let secondaryKey = ColorKey(secondary),
+               let tintKey = ColorKey(glassTint),
+               let separatorKey = ColorKey(separator) {
+                key = ThemeKey(secondary: secondaryKey, glassTint: tintKey, separator: separatorKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
             glass.applyTheme()
-            message.textColor = Palette.textSecondary
+            message.textColor = secondary
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 
@@ -62,30 +115,47 @@ final class PaletteShortcutRecorderView: NSView {
     }
 
     func update(_ state: PaletteShortcutRecorderState) {
-        action.stringValue = state.actionTitle
-        current.keycaps = state.currentKeycaps ?? []
-        current.isHidden = state.currentKeycaps == nil
-        noneLabel.isHidden = state.currentKeycaps != nil
-        recorded.keycaps = state.recorded?.keycaps ?? []
-        recorded.isHidden = state.recorded == nil
-        message.font = Typography.body
-        message.stringValue = state.message ?? ""
-        rowViews.forEach { $0.removeFromSuperview() }
-        let options = state.options
-        rowViews = options.enumerated().map { index, option in
-            let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil)
-            // Press, drag and release, as in the Actions menu: the release picks the option it ends on.
-            row.onPress = { [weak self] event in
-                guard let self else { return }
-                PalettePress.track(event, in: self.content, row: { point in
-                    self.rowViews.firstIndex { $0.frame.contains(point) }
-                }, select: { _ in }, release: { index in
-                    if options.indices.contains(index) { self.onChoose?(options[index]) }
-                })
-            }
-            content.addSubview(row)
-            return row
+        let bodyFont = Typography.body
+        if appliedState == state, message.font == bodyFont { return }
+        appliedState = state
+        if action.stringValue != state.actionTitle {
+            action.stringValue = state.actionTitle
+            cachedActionHeight = nil
         }
+        let nextCurrent = state.currentKeycaps ?? []
+        if current.keycaps != nextCurrent { current.keycaps = nextCurrent }
+        let currentHidden = state.currentKeycaps == nil
+        if current.isHidden != currentHidden { current.isHidden = currentHidden }
+        if noneLabel.isHidden != !currentHidden { noneLabel.isHidden = !currentHidden }
+        let nextRecorded = state.recorded?.keycaps ?? []
+        if recorded.keycaps != nextRecorded { recorded.keycaps = nextRecorded }
+        let recordedHidden = state.recorded == nil
+        if recorded.isHidden != recordedHidden { recorded.isHidden = recordedHidden }
+        if message.font != bodyFont { message.font = bodyFont }
+        let nextMessage = state.message ?? ""
+        if message.stringValue != nextMessage { message.stringValue = nextMessage }
+        let options = state.options
+        let rowSpec = RowSpec(options: options, selectsFirst: state.pending != nil)
+        if appliedRowSpec != rowSpec {
+            rowViews.forEach { $0.removeFromSuperview() }
+            rowViews = options.enumerated().map { index, option in
+                let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil)
+                // Press, drag and release, as in the Actions menu: the release picks the option it ends on.
+                row.onPress = { [weak self] event in
+                    guard let self else { return }
+                    PalettePress.track(event, in: self.content, row: { point in
+                        self.rowViews.firstIndex { $0.frame.contains(point) }
+                    }, select: { _ in }, release: { index in
+                        if options.indices.contains(index) { self.onChoose?(options[index]) }
+                    })
+                }
+                content.addSubview(row)
+                return row
+            }
+            appliedRowSpec = rowSpec
+            onRebuildRows?()
+        }
+        onUpdateState?()
         needsLayout = true
     }
 
@@ -111,37 +181,70 @@ final class PaletteShortcutRecorderView: NSView {
         }
     }
 
+    private func resolvedTitleHeight() -> CGFloat {
+        let text = title.stringValue
+        let font = title.font
+        if let cached = cachedTitleHeight, cached.text == text, cached.font == font { return cached.height }
+        let height = measureLabelHeight(title)
+        cachedTitleHeight = (text, font, height)
+        return height
+    }
+
+    private func resolvedActionHeight() -> CGFloat {
+        let text = action.stringValue
+        let font = action.font
+        if let cached = cachedActionHeight, cached.text == text, cached.font == font { return cached.height }
+        let height = measureLabelHeight(action)
+        cachedActionHeight = (text, font, height)
+        return height
+    }
+
+    private func resolvedNoneSize() -> CGSize {
+        let text = noneLabel.stringValue
+        let font = noneLabel.font
+        if let cached = cachedNoneSize, cached.text == text, cached.font == font { return cached.size }
+        let size = measureLabelSize(noneLabel)
+        cachedNoneSize = (text, font, size)
+        return size
+    }
+
     override func layout() {
         super.layout()
-        glass.frame = bounds
-        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
-        content.frame = CGRect(origin: .zero, size: glass.bounds.size)
+        if glass.frame != bounds { glass.frame = bounds }
+        let cornerRadius = PaletteLayout.actionsMenuCornerRadius
+        if glass.cornerRadius != cornerRadius { glass.cornerRadius = cornerRadius }
+        let contentFrame = CGRect(origin: .zero, size: glass.bounds.size)
+        if content.frame != contentFrame { content.frame = contentFrame }
         let padding = PaletteLayout.horizontalPadding
         let width = bounds.width - 2 * padding
         var y = Metrics.space4
-        title.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: PaletteText.height(title)))
+        let nextTitleFrame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: resolvedTitleHeight()))
+        if title.frame != nextTitleFrame { title.frame = nextTitleFrame }
         y += PaletteLayout.firstHeaderRowHeight
-        let actionHeight = PaletteText.height(action)
-        let currentSize = current.isHidden ? CGSize(width: PaletteText.fittingWidth(noneLabel), height: PaletteText.height(noneLabel))
-            : current.intrinsicContentSize
+        let actionHeight = resolvedActionHeight()
+        let currentSize = current.isHidden ? resolvedNoneSize() : current.intrinsicContentSize
         let right = bounds.width - padding - currentSize.width
-        action.frame = content.pixelAligned(NSRect(x: padding, y: y + (PaletteLayout.rowHeight - actionHeight) / 2,
-                                                   width: max(0, right - padding - Metrics.space4), height: actionHeight))
+        let nextActionFrame = content.pixelAligned(NSRect(x: padding, y: y + (PaletteLayout.rowHeight - actionHeight) / 2,
+                                                          width: max(0, right - padding - Metrics.space4), height: actionHeight))
+        if action.frame != nextActionFrame { action.frame = nextActionFrame }
         let currentFrame = content.pixelAligned(NSRect(x: right, y: y + (PaletteLayout.rowHeight - currentSize.height) / 2,
                                                        width: currentSize.width, height: currentSize.height))
-        current.frame = currentFrame
-        noneLabel.frame = currentFrame
+        if current.frame != currentFrame { current.frame = currentFrame }
+        if noneLabel.frame != currentFrame { noneLabel.frame = currentFrame }
         y += PaletteLayout.rowHeight
         let recordedSize = recorded.intrinsicContentSize
-        recorded.frame = content.pixelAligned(NSRect(x: (bounds.width - recordedSize.width) / 2, y: y,
-                                                     width: recordedSize.width, height: recordedSize.height))
+        let nextRecordedFrame = content.pixelAligned(NSRect(x: (bounds.width - recordedSize.width) / 2, y: y,
+                                                            width: recordedSize.width, height: recordedSize.height))
+        if recorded.frame != nextRecordedFrame { recorded.frame = nextRecordedFrame }
         y += PaletteLayout.keycapSize + Metrics.space4
-        message.preferredMaxLayoutWidth = width
-        message.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: Self.messageHeight))
+        if message.preferredMaxLayoutWidth != width { message.preferredMaxLayoutWidth = width }
+        let nextMessageFrame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: Self.messageHeight))
+        if message.frame != nextMessageFrame { message.frame = nextMessageFrame }
         y += Self.messageHeight + Metrics.space2
         let rowInset = PaletteLayout.listInset
         for row in rowViews {
-            row.frame = NSRect(x: rowInset, y: y, width: bounds.width - 2 * rowInset, height: PaletteLayout.actionsMenuRowHeight)
+            let nextRowFrame = NSRect(x: rowInset, y: y, width: bounds.width - 2 * rowInset, height: PaletteLayout.actionsMenuRowHeight)
+            if row.frame != nextRowFrame { row.frame = nextRowFrame }
             y += PaletteLayout.actionsMenuRowHeight
         }
     }
