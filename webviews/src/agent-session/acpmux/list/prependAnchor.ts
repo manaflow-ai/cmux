@@ -216,7 +216,7 @@ export function resolvePreCommitCandidate<T extends { readonly id: string }>(
     if (candidate.nextRowId !== undefined) {
       const nextIdx = rowIndexOf(rows, candidate.nextRowId);
       if (nextIdx !== undefined && nextIdx < idx) {
-        fallback ??= resolved;
+        if (fallback === null) fallback = resolved;
         continue;
       }
     }

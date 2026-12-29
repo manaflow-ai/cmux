@@ -27,8 +27,24 @@ let stores = 0;
 export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
   let rows = initial;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const key = `rows:${(stores += 1)}`;
   const snapshot = () => rows;
+  const notifyListeners = () => {
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  };
   return {
     get current() {
       return rows;
@@ -39,13 +55,14 @@ export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
       rows = next;
       // Not while the pane's draw is pending: a reader's update then restarted that render
       // (paneSettle.ts).
-      whenSettled(key, () => {
-        for (const listener of [...listeners]) listener();
-      });
+      whenSettled(key, notifyListeners);
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        if (listeners.delete(listener)) listenersSnapshot = null;
+      };
     },
     snapshot,
     readersFollow: false,
@@ -127,9 +144,17 @@ export function sameShallowList<T extends object>(a: readonly T[], b: readonly T
     const x = a[i] as Record<string, unknown>;
     const y = b[i] as Record<string, unknown>;
     if (x === y) continue;
-    const keys = Object.keys(x);
-    if (keys.length !== Object.keys(y).length) return false;
-    for (const key of keys) if (!Object.is(x[key], y[key])) return false;
+    let xCount = 0;
+    for (const key in x) {
+      if (!Object.hasOwn(x, key)) continue;
+      xCount += 1;
+      if (!Object.hasOwn(y, key) || !Object.is(x[key], y[key])) return false;
+    }
+    let yCount = 0;
+    for (const key in y) {
+      if (Object.hasOwn(y, key)) yCount += 1;
+    }
+    if (xCount !== yCount) return false;
   }
   return true;
 }

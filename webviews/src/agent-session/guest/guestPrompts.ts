@@ -30,26 +30,48 @@ const key = (shareId: string) => `cmux.guest.${shareId}.prompts`;
 const draftKey = (shareId: string) => `cmux.guest.${shareId}.draft`;
 const STATES = new Set(["sending", "held", "sent", "approved", "declined", "removed", "refused"]);
 
+const HEX = "0123456789abcdef";
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i]!;
+    out += HEX[b >> 4]! + HEX[b & 0x0f]!;
+  }
+  return out;
+}
+
 function read(storage: Storage, shareId: string): GuestPrompt[] {
   try {
-    const kept = JSON.parse(storage.getItem(key(shareId)) ?? "[]");
-    return Array.isArray(kept)
-      ? kept.filter(
-          (prompt): prompt is GuestPrompt =>
-            typeof prompt?.clientId === "string" && typeof prompt.text === "string" && STATES.has(prompt.state),
-        )
-      : [];
+    const raw = storage.getItem(key(shareId));
+    if (!raw) return [];
+    const kept: unknown = JSON.parse(raw);
+    if (!Array.isArray(kept)) return [];
+    const out: GuestPrompt[] = [];
+    for (let i = 0; i < kept.length; i += 1) {
+      const prompt = kept[i] as Record<string, unknown> | null | undefined;
+      if (
+        prompt &&
+        typeof prompt.clientId === "string" &&
+        typeof prompt.text === "string" &&
+        typeof prompt.state === "string" &&
+        STATES.has(prompt.state)
+      ) {
+        out.push(prompt as unknown as GuestPrompt);
+      }
+    }
+    return out;
   } catch {
     return [];
   }
 }
 
-const newClientId = (random: (bytes: Uint8Array) => Uint8Array) =>
-  Array.from(random(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const newClientId = (random: (bytes: Uint8Array) => Uint8Array) => bytesToHex(random(new Uint8Array(16)));
 
 export class GuestPrompts {
   private prompts: GuestPrompt[];
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
 
   constructor(
     private readonly shareId: string,
@@ -85,7 +107,10 @@ export class GuestPrompts {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   /** A new message, `sending` until the room answers. */
@@ -146,7 +171,12 @@ export class GuestPrompts {
 
   /** Messages the room never acknowledged: sent again, with the same client id, on each snapshot. */
   unsent(): GuestPrompt[] {
-    return this.prompts.filter((prompt) => prompt.state === "sending");
+    const out: GuestPrompt[] = [];
+    for (let i = 0; i < this.prompts.length; i += 1) {
+      const prompt = this.prompts[i]!;
+      if (prompt.state === "sending") out.push(prompt);
+    }
+    return out;
   }
 
   /** Retry an explicitly refused send with its original id and saved text. */
@@ -189,6 +219,20 @@ export class GuestPrompts {
     } catch {
       // A full or refused storage only loses the messages across a reload.
     }
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }

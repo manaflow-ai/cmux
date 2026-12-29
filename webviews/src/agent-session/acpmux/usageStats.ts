@@ -52,32 +52,68 @@ const share = (value: unknown) => {
 };
 const label = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
+const COST_WHOLE_OPTS: Intl.NumberFormatOptions = {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 0,
+  minimumFractionDigits: 0,
+};
+const COST_CENTS_OPTS: Intl.NumberFormatOptions = {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+};
+const SHARE_OPTS: Intl.NumberFormatOptions = {
+  style: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+};
+const SMALL_COST_OPTS: Intl.NumberFormatOptions = {
+  style: "currency",
+  currency: "USD",
+  maximumSignificantDigits: 2,
+};
+const COMPACT_TOKEN_OPTS: Intl.NumberFormatOptions = { notation: "compact", maximumFractionDigits: 1 };
+
 /** acpmux's `usageStats`, or undefined when it sent none or sent something else. */
 export function usageStatsOf(value: unknown): SessionUsageStats | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const updatedAt = count(raw.updatedAt);
   if (updatedAt === undefined) return undefined;
-  const optional = <K extends string, V>(key: K, v: V | undefined) =>
-    (v === undefined ? {} : { [key]: v }) as { [P in K]?: V };
-  return {
-    ...optional("launcher", label(raw.launcher)),
+  const stats: SessionUsageStats = {
     autocompact: raw.autocompact === "capped" || raw.autocompact === "none" ? raw.autocompact : "unknown",
-    // A cap of 0 is no window: acpmux never sends one.
-    ...optional("autocompactCap", count(raw.autocompactCap) || undefined),
-    ...optional("contextTokens", count(raw.contextTokens)),
-    ...optional("contextWindow", count(raw.contextWindow) || undefined),
-    ...optional("compactions24h", count(raw.compactions24h)),
-    ...optional("subagentsLive", count(raw.subagentsLive)),
-    ...optional("subagents1h", count(raw.subagents1h)),
-    ...optional("subagents24h", count(raw.subagents24h)),
-    ...optional("tokens24h", count(raw.tokens24h)),
-    ...optional("costUsd24h", count(raw.costUsd24h)),
-    ...optional("calls24h", count(raw.calls24h)),
-    ...optional("cacheReadShare24h", share(raw.cacheReadShare24h)),
-    ...optional("costPerCallUsd24h", count(raw.costPerCallUsd24h)),
     updatedAt,
   };
+  const launcher = label(raw.launcher);
+  if (launcher !== undefined) stats.launcher = launcher;
+  // A cap of 0 is no window: acpmux never sends one.
+  const autocompactCap = count(raw.autocompactCap);
+  if (autocompactCap) stats.autocompactCap = autocompactCap;
+  const contextTokens = count(raw.contextTokens);
+  if (contextTokens !== undefined) stats.contextTokens = contextTokens;
+  const contextWindow = count(raw.contextWindow);
+  if (contextWindow) stats.contextWindow = contextWindow;
+  const compactions24h = count(raw.compactions24h);
+  if (compactions24h !== undefined) stats.compactions24h = compactions24h;
+  const subagentsLive = count(raw.subagentsLive);
+  if (subagentsLive !== undefined) stats.subagentsLive = subagentsLive;
+  const subagents1h = count(raw.subagents1h);
+  if (subagents1h !== undefined) stats.subagents1h = subagents1h;
+  const subagents24h = count(raw.subagents24h);
+  if (subagents24h !== undefined) stats.subagents24h = subagents24h;
+  const tokens24h = count(raw.tokens24h);
+  if (tokens24h !== undefined) stats.tokens24h = tokens24h;
+  const costUsd24h = count(raw.costUsd24h);
+  if (costUsd24h !== undefined) stats.costUsd24h = costUsd24h;
+  const calls24h = count(raw.calls24h);
+  if (calls24h !== undefined) stats.calls24h = calls24h;
+  const cacheReadShare24h = share(raw.cacheReadShare24h);
+  if (cacheReadShare24h !== undefined) stats.cacheReadShare24h = cacheReadShare24h;
+  const costPerCallUsd24h = count(raw.costPerCallUsd24h);
+  if (costPerCallUsd24h !== undefined) stats.costPerCallUsd24h = costPerCallUsd24h;
+  return stats;
 }
 
 /** `usageStatsOf(value)`, or `previous` when that reads the same: a snapshot per token then hands
@@ -85,34 +121,42 @@ export function usageStatsOf(value: unknown): SessionUsageStats | undefined {
 export function sameUsageStats(value: unknown, previous: SessionUsageStats | undefined): SessionUsageStats | undefined {
   const next = usageStatsOf(value);
   if (!next || !previous) return next;
-  const keys = new Set([...Object.keys(next), ...Object.keys(previous)]) as Set<keyof SessionUsageStats>;
-  for (const key of keys) if (next[key] !== previous[key]) return next;
-  return previous;
+  if (
+    next.updatedAt === previous.updatedAt &&
+    next.autocompact === previous.autocompact &&
+    next.launcher === previous.launcher &&
+    next.autocompactCap === previous.autocompactCap &&
+    next.contextTokens === previous.contextTokens &&
+    next.contextWindow === previous.contextWindow &&
+    next.compactions24h === previous.compactions24h &&
+    next.subagentsLive === previous.subagentsLive &&
+    next.subagents1h === previous.subagents1h &&
+    next.subagents24h === previous.subagents24h &&
+    next.tokens24h === previous.tokens24h &&
+    next.costUsd24h === previous.costUsd24h &&
+    next.calls24h === previous.calls24h &&
+    next.cacheReadShare24h === previous.cacheReadShare24h &&
+    next.costPerCallUsd24h === previous.costPerCallUsd24h
+  ) {
+    return previous;
+  }
+  return next;
 }
 
 /** "$1,240" from 1240.4, "$12.40", "$0.08": whole dollars from $100, cents below. */
 export function usageCost(usd: number, locale?: string): string {
-  return intl
-    .NumberFormat(locale, {
-      style: "currency",
-      currency: "USD",
-      maximumFractionDigits: usd >= 100 ? 0 : 2,
-      minimumFractionDigits: usd >= 100 ? 0 : 2,
-    })
-    .format(usd);
+  return intl.NumberFormat(locale, usd >= 100 ? COST_WHOLE_OPTS : COST_CENTS_OPTS).format(usd);
 }
 
 /** "94.3%" from 0.9431: one decimal, so a 94.3% and a 98.1% chat read apart. */
 export function usageShare(share: number, locale?: string): string {
-  return intl
-    .NumberFormat(locale, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    .format(share);
+  return intl.NumberFormat(locale, SHARE_OPTS).format(share);
 }
 
 /** "$0.35", "$0.004": a call can cost under a cent, so small costs keep two significant digits. */
 export function usageCallCost(usd: number, locale?: string): string {
   if (usd >= 0.01) return usageCost(usd, locale);
-  return intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumSignificantDigits: 2 }).format(usd);
+  return intl.NumberFormat(locale, SMALL_COST_OPTS).format(usd);
 }
 
 /** How Usage draws the prompt cache's numbers: two rows (shipped), or one row with both. */
@@ -148,7 +192,7 @@ export const UNKNOWN = "—";
 
 /** "312K", "1.2M": the compact token count the Context section uses. */
 export function usageTokens(tokens: number, locale?: string): string {
-  return intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(tokens);
+  return intl.NumberFormat(locale, COMPACT_TOKEN_OPTS).format(tokens);
 }
 
 /** How the Sessions by usage list orders its rows. */
@@ -160,17 +204,24 @@ export function byUsage<T extends { sessionId: string; usageStats?: SessionUsage
   sessions: readonly T[],
   sort: UsageSort,
 ): T[] {
-  const cost = (entry: T) => entry.usageStats?.costUsd24h ?? -1;
-  const context = (entry: T) => entry.usageStats?.contextTokens ?? -1;
-  const [first, second] = sort === "cost" ? [cost, context] : [context, cost];
-  return sessions
-    .filter((entry) => entry.usageStats)
-    .sort(
-      (a, b) =>
-        first(b) - first(a) ||
-        second(b) - second(a) ||
-        (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0),
-    );
+  const out: T[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
+    if (entry.usageStats) out.push(entry);
+  }
+  const byCost = sort === "cost";
+  out.sort((a, b) => {
+    const aCost = a.usageStats?.costUsd24h ?? -1;
+    const bCost = b.usageStats?.costUsd24h ?? -1;
+    const aCtx = a.usageStats?.contextTokens ?? -1;
+    const bCtx = b.usageStats?.contextTokens ?? -1;
+    const primary = byCost ? bCost - aCost : bCtx - aCtx;
+    if (primary !== 0) return primary;
+    const secondary = byCost ? bCtx - aCtx : bCost - aCost;
+    if (secondary !== 0) return secondary;
+    return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
+  });
+  return out;
 }
 
 type ContextUsage = NonNullable<AcpmuxSnapshot["summary"]>["usage"];

@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import CmuxNextDaemon
 public import Observation
 public import CmuxNextWakeups

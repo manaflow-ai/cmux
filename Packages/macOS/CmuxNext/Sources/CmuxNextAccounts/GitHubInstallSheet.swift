@@ -1,8 +1,7 @@
-import CmuxNextBrowser
 package import CmuxNextCloud
+package import CmuxNextPageContract
 import CmuxNextPages
-package import CmuxNextPopups
-import Foundation
+package import Foundation
 
 /// Connect GitHub's pages (the App's install page, its account chooser, an installation's settings, GitHub's authorize
 /// page) open in the app's own sign-in panel over the window the person clicked in, not a browser tab or another app.
@@ -13,30 +12,26 @@ import Foundation
 @MainActor
 package struct GitHubInstallSheet {
     package init() {}
-    /// The app's sign-in panel at launch: other apps' sign-ins (installed as the system's session handler when the build
-    /// serves them) and the app's own Connect GitHub (every ``LinkRouter/openGitHubConnect(_:)`` link, and GitHub's return
-    /// in a WebKit tab, ``BrowserExternalApps/ownReturn``). Returns the handler, which the app keeps.
-    package static func install(opener: any WebAuthSessionOpening, auth: CloudAuth) -> WebAuthSessionHandler {
-        let broker = WebAuthSessionBroker(opener: opener)
+    /// Wires Connect GitHub's in-app panel (every ``LinkRouter/openGitHubConnect(_:)`` link, and GitHub's return
+    /// in a WebKit tab via `setOwnReturn`) onto `broker`.
+    package static func wire(broker: any GitHubInstallWebAuthRequesting, auth: CloudAuth,
+                             setOwnReturn: (@escaping @MainActor (URL) -> URL?) -> Void) {
         LinkRouter.shared.openGitHubInstall = { open($0, broker: broker, auth: auth) }
-        BrowserExternalApps.shared.ownReturn = { CloudGitHubCompletion.ownReturn($0, auth: auth) }
-        let handler = WebAuthSessionHandler(broker: broker)
-        WebAuthSessionHandler.install(handler)
-        return handler
+        setOwnReturn { CloudGitHubCompletion.ownReturn($0, auth: auth) }
     }
 
     /// Opens `url` in the panel when it is a github.com page; false for anything else (the caller opens it as before).
-    static func open(_ url: URL, broker: WebAuthSessionBroker, auth: CloudAuth) -> Bool {
+    static func open(_ url: URL, broker: any GitHubInstallWebAuthRequesting, auth: CloudAuth) -> Bool {
         guard CloudGitHubCompletion.opensInApp(url) else { return false }
         let scheme = auth.configuration.callbackScheme, api = auth.configuration.ownerAPIBaseURL()
         let console = CloudGitHubCompletion.consoleHost(production: auth.configuration.isProductionAuth)
-        broker.begin(InAppWebAuthRequest(
-            url: url, callback: .https(host: console, path: CloudGitHubCompletion.consoleCallbackPath),
+        broker.beginHTTPS(
+            url: url, callbackHost: console, callbackPath: CloudGitHubCompletion.consoleCallbackPath,
             matches: { CloudGitHubCompletion.endsInApp($0, scheme: scheme, api: api) },
             redirect: { CloudGitHubCompletion.nextInApp($0, scheme: scheme, api: api) },
             complete: { CloudGitHubCompletion.finishInApp($0, auth: auth) },
             cancel: { auth.gitHubChanges.closedGitHub() }
-        ))
+        )
         auth.gitHubChanges.openedGitHub()
         return true
     }

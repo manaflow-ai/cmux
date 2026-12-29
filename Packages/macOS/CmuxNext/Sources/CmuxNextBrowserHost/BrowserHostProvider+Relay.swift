@@ -1,6 +1,6 @@
+import CmuxNextCompat
 import CmuxNextBrowserCore
 import CmuxNextBrowserAutomation
-import CmuxNextWakeups
 import Foundation
 
 /// One CEF tab's DevTools relay on the current link.

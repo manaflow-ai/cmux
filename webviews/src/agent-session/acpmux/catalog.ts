@@ -5,6 +5,7 @@ import { picksOwnModel } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 // TanStack Query holds acpmux server state the pane reads on request: today the
 // harness and model catalog. The transcript, session list, queue and permission
@@ -73,20 +74,26 @@ export class HarnessCatalogCache {
   /// `fresh` with each harness's cached models where `fresh` has none yet; stored for next time.
   /// A folder's profiles pass through but are never stored: they belong to one chat's folder.
   merge(fresh: HarnessCatalog, at: number, generation = this.fetchGeneration): HarnessCatalog {
-    const profiles = fresh.filter((entry) => entry.folder);
+    const profiles: HarnessCatalog = [];
+    for (let i = 0; i < fresh.length; i += 1) if (fresh[i]!.folder) profiles.push(fresh[i]!);
     if (generation < this.fetchGeneration) {
       const current = this.read()?.catalog ?? [];
       return profiles.length > 0 ? [...current, ...profiles] : current;
     }
     this.fetchGeneration = generation;
-    const cached = new Map((this.read()?.catalog ?? []).map((entry) => [entry.id, entry]));
-    const merged = fresh
-      .filter((entry) => !entry.folder)
-      .map((entry) =>
-        probedModels(entry) || !cached.get(entry.id) || !probedModels(cached.get(entry.id)!)
-          ? entry
-          : { ...entry, models: cached.get(entry.id)!.models },
-      );
+    const existing = this.read()?.catalog;
+    let cached: Map<string, HarnessCatalog[number]> | undefined;
+    if (existing && existing.length > 0) {
+      cached = new Map();
+      for (let i = 0; i < existing.length; i += 1) cached.set(existing[i]!.id, existing[i]!);
+    }
+    const merged: HarnessCatalog = [];
+    for (let i = 0; i < fresh.length; i += 1) {
+      const entry = fresh[i]!;
+      if (entry.folder) continue;
+      const prior = !probedModels(entry) && cached ? cached.get(entry.id) : undefined;
+      merged.push(prior && probedModels(prior) ? { ...entry, models: prior.models } : entry);
+    }
     this.memory = { catalog: merged, at };
     try {
       const store = this.storage();
@@ -105,18 +112,63 @@ export class HarnessCatalogCache {
 /// unavailable bug"). A launcher refusal (`unavailable` without `probeFailed`) is acpmux's config
 /// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
-  return catalog.map((entry) => {
-    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) return entry;
+  let out: HarnessCatalog | undefined;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) {
+      if (out) out.push(entry);
+      continue;
+    }
+    if (!out) out = catalog.slice(0, i);
     const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
-    return { ...rest, checking: true as const };
-  });
+    out.push({ ...rest, checking: true as const });
+  }
+  return out ?? catalog;
 }
 
 /// Whether acpmux has a real list for the harness: until an agent's probe ends it reports only its
 /// default placeholder (`[{id: "default"}]`), which must not replace the list cached last time
 /// (OpenCode's picker read empty on every launch).
 function probedModels(entry: HarnessCatalog[number]): boolean {
-  return entry.models.some((model) => !isDefaultChoice(model));
+  for (let i = 0; i < entry.models.length; i += 1) {
+    if (!isDefaultChoice(entry.models[i]!)) return true;
+  }
+  return false;
+}
+
+function scheduleVisibleTimeout(delayMs: number, onFire: () => void): () => void {
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const clear = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  const finish = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    onFire();
+  };
+  const arm = (now = Date.now(), initial = false) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, delayMs - Math.max(0, now - start));
+    if (remaining === 0 && !initial) return finish();
+    // timeout: run catalog probe retry / checking bound once elapsed while visible (hibernates while hidden)
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!done && !isPageHidden()) finish();
+    }, remaining);
+  };
+  arm(start, true);
+  if (!done) unsubscribe = onPageVisibilityChange((hidden) => (hidden ? clear() : arm()));
+  return () => {
+    done = true;
+    unsubscribe();
+    clear();
+  };
 }
 
 function defaultStorage(): Storage | undefined {
@@ -197,8 +249,7 @@ export function useRefreshOnPickerOpen(shown: boolean) {
         { cancelRefetch: false },
       );
     void read(true);
-    const retry = setTimeout(() => void read(false), 3000);
-    return () => clearTimeout(retry);
+    return scheduleVisibleTimeout(3000, () => void read(false));
   }, [client, shown]);
 }
 
@@ -281,13 +332,18 @@ export function useHarnessCatalog(
   else catalog = query.data ?? cached();
   const checkingOutlasted = useOutlasted(query.isFetching, checkingBoundMs);
   if (query.isFetching && !checkingOutlasted) catalog = unknownUntilFetched(catalog);
-  return useMemo(
-    () =>
-      catalog.some((entry) => entry.folder && !profileCovers(entry.folder.folder, cwd))
-        ? catalog.filter((entry) => !entry.folder || profileCovers(entry.folder.folder, cwd))
-        : catalog,
-    [catalog, cwd],
-  );
+  return useMemo(() => {
+    let filtered: HarnessCatalog | undefined;
+    for (let i = 0; i < catalog.length; i += 1) {
+      const entry = catalog[i]!;
+      if (entry.folder && !profileCovers(entry.folder.folder, cwd)) {
+        if (!filtered) filtered = catalog.slice(0, i);
+      } else if (filtered) {
+        filtered.push(entry);
+      }
+    }
+    return filtered ?? catalog;
+  }, [catalog, cwd]);
 }
 
 /// True once a harness fetch of this pane landed (acpmux answered). A cached catalog from an earlier
@@ -322,8 +378,7 @@ function useOutlasted(active: boolean, boundMs: number): boolean {
   useEffect(() => {
     setOutlasted(false);
     if (!active) return;
-    const timer = setTimeout(() => setOutlasted(true), boundMs);
-    return () => clearTimeout(timer);
+    return scheduleVisibleTimeout(boundMs, () => setOutlasted(true));
   }, [active, boundMs]);
   return active && outlasted;
 }

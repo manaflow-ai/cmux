@@ -411,37 +411,70 @@ const LOAD_LABELS: Record<(typeof LOADS)[number], string> = {
   saturated: "Load: saturated (two thirds, stalls)",
 };
 
+const THEME_NAME_SET = new Set(themes.map((theme) => theme.name));
+const THEME_OPTIONS_BASE = [
+  ...themes.filter(themeIsDark).map((theme) => ({ value: theme.name, label: `Dark · ${theme.name}` })),
+  ...themes
+    .filter((theme) => !themeIsDark(theme))
+    .map((theme) => ({ value: theme.name, label: `Light · ${theme.name}` })),
+];
+const APPEARANCE_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+];
+const BACKGROUND_OPTIONS = BACKGROUNDS.map((value) => ({ value, label: BACKGROUND_LABELS[value] }));
+const LOAD_OPTIONS = LOADS.map((value) => ({ value, label: LOAD_LABELS[value] }));
+const TONE_OPTIONS = TITLE_AREA_TONES.map((value) => ({ value, label: TONE_LABELS[value] }));
+const FRAME_OPTIONS = [
+  { value: "window", label: "Window" },
+  { value: "component", label: "Component" },
+];
+const LOCALE_OPTIONS = [...LOCALES, ...PSEUDO_LOCALES].map((locale) => ({
+  value: locale,
+  label: `${locale} · ${LOCALE_NAMES[locale]}`,
+}));
+const ACCENT_OPTIONS = APP_ACCENTS.map((accent) => ({ value: accent, label: `Accent: ${accent}` }));
+const NON_EMPTY_FONTS = FONTS.filter(Boolean);
+const DENSITY_OPTIONS = DENSITIES.map((density) => ({ value: density, label: density }));
+const SCALE_SET = new Set<number>(SCALES);
+const SCALE_OPTIONS_BASE = SCALES.map((scale) => ({ value: String(scale), label: `${Math.round(scale * 100)}%` }));
+const WINDOW_PRESET_OPTIONS = [
+  ...Object.entries(WINDOW_PRESETS).map(([name, preset]) => ({
+    value: name,
+    label: `${preset.label} (${preset.width}x${preset.height})`,
+  })),
+  { value: "custom", label: "Custom" },
+];
+const ZOOM_SET = new Set<string | number>(ZOOMS);
+const ZOOM_OPTIONS_BASE = ZOOMS.map((zoom) => ({
+  value: String(zoom),
+  label: zoom === "fit" ? "Fit" : `${Math.round(Number(zoom) * 100)}%`,
+}));
+const PANE_LAYOUT_OPTIONS = Object.entries(PANE_LAYOUTS).map(([name, label]) => ({ value: name, label }));
+const WIDTH_OPTIONS = [
+  ...Object.entries(WIDTHS).map(([name, px]) => ({ value: name, label: `${name} (${px})` })),
+  { value: "custom", label: "Custom" },
+];
+const DYNAMIC_SIZE_OPTIONS = DYNAMIC_SIZES.map((size) => ({ value: size, label: size }));
+const CUSTOM_WINDOW_RE = /^\d{3,4}x\d{3,4}$/;
+const SELECT_CLASS = "gallery-control-select";
+
 export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: GalleryEnv) => void }) {
   const set = <K extends keyof GalleryEnv>(key: K, value: GalleryEnv[K]) => onChange({ ...env, [key]: value });
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreAnchor, setMoreAnchor] = useState<HTMLButtonElement | null>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
-  const darkThemes = themes.filter(themeIsDark);
-  const lightThemes = themes.filter((theme) => !themeIsDark(theme));
-  const themeOptions = [
-    ...darkThemes.map((theme) => ({ value: theme.name, label: `Dark · ${theme.name}` })),
-    ...lightThemes.map((theme) => ({ value: theme.name, label: `Light · ${theme.name}` })),
-    ...(!themes.some((theme) => theme.name === env.theme)
-      ? [{ value: env.theme, label: `${env.theme} (missing)` }]
-      : []),
-  ];
-  const appearanceOptions = [
-    { value: "auto", label: "Auto" },
-    { value: "dark", label: "Dark" },
-    { value: "light", label: "Light" },
-  ];
-  const backgroundOptions = BACKGROUNDS.map((value) => ({ value, label: BACKGROUND_LABELS[value] }));
-  const loadOptions = LOADS.map((value) => ({ value, label: LOAD_LABELS[value] }));
-  const toneOptions = TITLE_AREA_TONES.map((value) => ({ value, label: TONE_LABELS[value] }));
-  const frameOptions = [
-    { value: "window", label: "Window" },
-    { value: "component", label: "Component" },
-  ];
-  const localeOptions = [...LOCALES, ...PSEUDO_LOCALES].map((locale) => ({
-    value: locale,
-    label: `${locale} · ${LOCALE_NAMES[locale]}`,
-  }));
-  const selectClass = "gallery-control-select";
+  const themeOptions = THEME_NAME_SET.has(env.theme)
+    ? THEME_OPTIONS_BASE
+    : [...THEME_OPTIONS_BASE, { value: env.theme, label: `${env.theme} (missing)` }];
+  const scaleOptions = SCALE_SET.has(env.scale)
+    ? SCALE_OPTIONS_BASE
+    : [{ value: String(env.scale), label: `${Math.round(env.scale * 100)}%` }, ...SCALE_OPTIONS_BASE];
+  const zoomOptions = ZOOM_SET.has(env.zoom)
+    ? ZOOM_OPTIONS_BASE
+    : [{ value: String(env.zoom), label: `${Math.round(Number(env.zoom) * 100)}%` }, ...ZOOM_OPTIONS_BASE];
+  const selectClass = SELECT_CLASS;
   return (
     <div className="gallery-controls">
       <Select
@@ -454,35 +487,35 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
       <Select
         className={selectClass}
         value={env.accent ?? "neutral"}
-        options={APP_ACCENTS.map((accent) => ({ value: accent, label: `Accent: ${accent}` }))}
+        options={ACCENT_OPTIONS}
         onChange={(value) => set("accent", value as GalleryEnv["accent"])}
         label="Accent"
       />
       <Select
         className={selectClass}
         value={env.colorScheme}
-        options={appearanceOptions}
+        options={APPEARANCE_OPTIONS}
         onChange={(value) => onChange(withColorScheme(env, value as GalleryEnv["colorScheme"]))}
         label="Appearance"
       />
       <Select
         className={selectClass}
         value={env.background ?? SHELL_DEFAULT_BACKGROUND}
-        options={backgroundOptions}
+        options={BACKGROUND_OPTIONS}
         onChange={(value) => set("background", value as GalleryEnv["background"])}
         label="Background"
       />
       <Select
         className={selectClass}
         value={env.titleAreaTone ?? "one-color"}
-        options={toneOptions}
+        options={TONE_OPTIONS}
         onChange={(value) => set("titleAreaTone", value as GalleryEnv["titleAreaTone"])}
         label="Title area tone"
       />
       <Select
         className={selectClass}
         value={env.load ?? "none"}
-        options={loadOptions}
+        options={LOAD_OPTIONS}
         onChange={(value) => set("load", value as GalleryEnv["load"])}
         label="Load"
       />
@@ -511,7 +544,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
           <Select
             className={selectClass}
             value={env.locale}
-            options={localeOptions}
+            options={LOCALE_OPTIONS}
             onChange={(value) => set("locale", value)}
             label="Locale"
           />
@@ -525,7 +558,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
               onChange={(event) => set("fontFamily", event.target.value)}
             />
             <datalist id="gallery-fonts">
-              {FONTS.filter(Boolean).map((font) => (
+              {NON_EMPTY_FONTS.map((font) => (
                 <option key={font} value={font}>
                   {font}
                 </option>
@@ -547,26 +580,21 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
           <Select
             className={selectClass}
             value={env.density}
-            options={DENSITIES.map((density) => ({ value: density, label: density }))}
+            options={DENSITY_OPTIONS}
             onChange={(value) => set("density", value as GalleryEnv["density"])}
             label="Density"
           />
           <Select
             className={selectClass}
             value={String(env.scale)}
-            options={[
-              ...(!(SCALES as readonly number[]).includes(env.scale)
-                ? [{ value: String(env.scale), label: `${Math.round(env.scale * 100)}%` }]
-                : []),
-              ...SCALES.map((scale) => ({ value: String(scale), label: `${Math.round(scale * 100)}%` })),
-            ]}
+            options={scaleOptions}
             onChange={(value) => set("scale", Number(value))}
             label="Scale"
           />
           <Select
             className={selectClass}
             value={env.frame}
-            options={frameOptions}
+            options={FRAME_OPTIONS}
             onChange={(value) => set("frame", value as GalleryEnv["frame"])}
             label="Frame"
           />
@@ -575,13 +603,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
               <Select
                 className={selectClass}
                 value={env.window in WINDOW_PRESETS ? env.window : "custom"}
-                options={[
-                  ...Object.entries(WINDOW_PRESETS).map(([name, preset]) => ({
-                    value: name,
-                    label: `${preset.label} (${preset.width}x${preset.height})`,
-                  })),
-                  { value: "custom", label: "Custom" },
-                ]}
+                options={WINDOW_PRESET_OPTIONS}
                 onChange={(value) =>
                   set(
                     "window",
@@ -597,31 +619,21 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
                     value={env.window}
                     aria-label="Custom window size"
                     placeholder="1440x900"
-                    onChange={(event) =>
-                      /^\d{3,4}x\d{3,4}$/.test(event.target.value) && set("window", event.target.value)
-                    }
+                    onChange={(event) => CUSTOM_WINDOW_RE.test(event.target.value) && set("window", event.target.value)}
                   />
                 </label>
               )}
               <Select
                 className={selectClass}
                 value={String(env.zoom)}
-                options={[
-                  ...(!(ZOOMS as readonly (string | number)[]).includes(env.zoom)
-                    ? [{ value: String(env.zoom), label: `${Math.round(Number(env.zoom) * 100)}%` }]
-                    : []),
-                  ...ZOOMS.map((zoom) => ({
-                    value: String(zoom),
-                    label: zoom === "fit" ? "Fit" : `${Math.round(Number(zoom) * 100)}%`,
-                  })),
-                ]}
+                options={zoomOptions}
                 onChange={(value) => set("zoom", value === "fit" ? "fit" : Number(value))}
                 label="Zoom"
               />
               <Select
                 className={selectClass}
                 value={env.layout}
-                options={Object.entries(PANE_LAYOUTS).map(([name, label]) => ({ value: name, label }))}
+                options={PANE_LAYOUT_OPTIONS}
                 onChange={(value) => set("layout", value as PaneLayout)}
                 label="Panes"
               />
@@ -632,10 +644,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
               <Select
                 className={selectClass}
                 value={typeof env.width === "number" ? "custom" : env.width}
-                options={[
-                  ...Object.entries(WIDTHS).map(([name, px]) => ({ value: name, label: `${name} (${px})` })),
-                  { value: "custom", label: "Custom" },
-                ]}
+                options={WIDTH_OPTIONS}
                 onChange={(value) =>
                   set("width", value === "custom" ? widthPx(env.width) : (value as keyof typeof WIDTHS))
                 }
@@ -659,7 +668,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
           <Select
             className={selectClass}
             value={env.dynamicSize}
-            options={DYNAMIC_SIZES.map((size) => ({ value: size, label: size }))}
+            options={DYNAMIC_SIZE_OPTIONS}
             onChange={(value) => set("dynamicSize", value as GalleryEnv["dynamicSize"])}
             label="Dynamic size"
           />

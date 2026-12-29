@@ -25,6 +25,8 @@
 # Prints CMM lines and the matrix table; report.tgz holds matrix.json, matrix.md and every CLI answer per scenario.
 # Exit 0 when every scenario passed (or was skipped), 1 when one failed, 3 for the rig.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-move-matrix"
@@ -79,7 +81,7 @@ cleanup() {
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   # Always measure_remove_scratch: with build-at= the folder holds a build (read-only Go cache), and the helper
   # is a plain rm -rf otherwise (scripts/measure/tests/build-tree-removal.test.py).
   . "$root/scripts/measure/remove-scratch.sh"; measure_remove_scratch "$work"
@@ -106,11 +108,11 @@ else
   fi
   [[ "$dmg" == https://* ]] || { echo "CMM FAIL rig: no nightly DMG in the feed"; exit 3; }
   echo "CMM dmg $dmg"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMM FAIL rig: download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "CMM" || { echo "CMM FAIL rig: download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-  hdiutil detach "$mnt" >/dev/null; mnt=""
+  measure_detach_dmg "$mnt"; mnt=""
 fi
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux move matrix" --neutral-shell >&2 || exit 3
 app="$("$side" path "$name")"

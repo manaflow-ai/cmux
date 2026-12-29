@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextCompat
-import CmuxNextWakeups
 
 /// The card's own view: the title on one line and the change line wrapped in full, drawn with TextKit so each
 /// line's capitals and baseline sit exactly where the page's trimmed boxes put them. Flipped.
