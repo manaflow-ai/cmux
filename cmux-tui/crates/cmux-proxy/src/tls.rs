@@ -66,7 +66,8 @@ impl fmt::Debug for TlsTrust {
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
+    Arc::clone(PROVIDER.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider())))
 }
 
 /// The public roots the platform itself ships, which the "inspected" verdict
@@ -297,9 +298,9 @@ pub fn client_config(trust: &TlsTrust) -> Result<Arc<ClientConfig>, String> {
 /// chain on a platform that lists no public roots (iOS).
 pub fn chain_inspected(server_name: &str, chain: &[CertificateDer<'_>]) -> bool {
     let Some((leaf, intermediates)) = chain.split_first() else { return false };
-    let bare = server_name.trim_start_matches('[').trim_end_matches(']');
-    let Ok(name) = ServerName::try_from(bare.to_owned()) else { return false };
     let Some(verifier) = public_verifier() else { return false };
+    let bare = server_name.trim_start_matches('[').trim_end_matches(']');
+    let Ok(name) = ServerName::try_from(bare) else { return false };
     verifier.verify_server_cert(leaf, intermediates, &name, &[], UnixTime::now()).is_err()
 }
 
