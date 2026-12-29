@@ -25,7 +25,7 @@ fn write_if_changed_skips_identical_and_updates_mode_or_symlink() {
     assert_eq!(mode_of(&fs::symlink_metadata(&path).expect("meta")), 0o644);
 
     // Same length, different byte at end -> true, updated.
-    let mut modified = body.clone();
+    let mut modified = body;
     if let Some(last) = modified.last_mut() {
         *last = 0x42;
     }

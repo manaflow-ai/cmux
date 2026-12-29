@@ -98,14 +98,14 @@ pub fn build(store: &Path, profiles: &Path, input: &ProfileInput<'_>) -> Result<
 }
 
 fn fill(store: &Path, staging: &Path, input: &ProfileInput<'_>) -> Result<()> {
-    fs::create_dir(staging).ctx(staging.display())?;
+    // Keep staging private (0o700) while populating so no other local account
+    // can plant entries even under a permissive umask; widen to 0o755 only
+    // after every link and metadata file is in place.
+    create_dir_mode(staging, 0o700)?;
     let bin = staging.join("bin");
     let pkgs = staging.join("pkgs");
-    fs::create_dir(&bin).ctx(bin.display())?;
-    fs::create_dir(&pkgs).ctx(pkgs.display())?;
-    fsx::set_mode(staging, 0o755).ctx(staging.display())?;
-    fsx::set_mode(&bin, 0o755).ctx(bin.display())?;
-    fsx::set_mode(&pkgs, 0o755).ctx(pkgs.display())?;
+    create_dir_mode(&bin, 0o755)?;
+    create_dir_mode(&pkgs, 0o755)?;
     // From profiles/<g>/bin and profiles/<g>/pkgs, the store is ../../../store.
     let up = Path::new("../../../store");
     for entry in input.entries {
@@ -131,7 +131,19 @@ fn fill(store: &Path, staging: &Path, input: &ProfileInput<'_>) -> Result<()> {
     fsx::write_new_file(&staging.join("manifest.json.sig"), input.signature, 0o644)?;
     let sha = format!("{}\n", input.manifest_sha256);
     fsx::write_new_file(&staging.join("manifest.sha256"), sha.as_bytes(), 0o644)?;
+    fsx::set_mode(staging, 0o755).ctx(staging.display())?;
     crate::sys::fsync_dir(staging).ctx(staging.display())
+}
+
+fn create_dir_mode(path: &Path, mode: u32) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(mode);
+    }
+    builder.create(path).ctx(path.display())?;
+    fsx::set_mode(path, mode).ctx(path.display())
 }
 
 fn link(target: &Path, at: &Path) -> Result<()> {
@@ -210,6 +222,16 @@ mod tests {
             assert!(!build(&store, &profiles, &ok_input).expect("idempotent gen 7"));
             fs::write(profiles.join("99"), b"not a dir").expect("file named 99");
             fs::create_dir_all(profiles.join("42")).expect("incomplete gen 42");
+            let gen7 = profile_dir(&profiles, 7);
+            assert_eq!(fsx::mode_of(&fs::symlink_metadata(&gen7).expect("gen7 meta")), 0o755);
+            assert_eq!(
+                fsx::mode_of(&fs::symlink_metadata(gen7.join("bin")).expect("bin meta")),
+                0o755
+            );
+            assert_eq!(
+                fsx::mode_of(&fs::symlink_metadata(gen7.join("pkgs")).expect("pkgs meta")),
+                0o755
+            );
             assert_eq!(generations(&profiles), vec![7]);
         }
     }
