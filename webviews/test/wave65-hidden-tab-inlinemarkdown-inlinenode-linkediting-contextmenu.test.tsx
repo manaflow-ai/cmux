@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import type { EditorView } from "prosemirror-view";
+import type { UiVirtualAnchor } from "../src/ui/Popover";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -230,14 +231,15 @@ describe("Wave 65 hidden-tab guards", () => {
       };
 
       setPageHidden(false);
-      const visibleRect = bubble!.anchor.getBoundingClientRect();
+      const anchor = bubble!.anchor as UiVirtualAnchor;
+      const visibleRect = anchor.getBoundingClientRect();
       expect(visibleRect.left).toBe(40);
       expect(visibleRect.top).toBe(80);
       expect(coordsCalls).toBe(2);
 
       // While hidden, rangeAnchor returns the cached rect without calling coordsAtPos.
       setPageHidden(true);
-      const hiddenRect = bubble!.anchor.getBoundingClientRect();
+      const hiddenRect = anchor.getBoundingClientRect();
       expect(hiddenRect.left).toBe(40);
       expect(hiddenRect.top).toBe(80);
       expect(coordsCalls).toBe(2);
