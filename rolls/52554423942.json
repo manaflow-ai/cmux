@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52554423942",
+  "recorded_at": "2026-12-29T15:50:15Z",
+  "reason": "cmux-tui 9d1deab70d70 changes the image's cmux-tui (pinned e19dce13e53c)",
+  "dry_run": false,
+  "cmux_tui": "9d1deab70d7061318971c4481bae4c07eff5d739",
+  "fixes": [
+    {
+      "sha": "9d1deab70d7061318971c4481bae4c07eff5d739",
+      "mergedAt": "2026-12-29T14:55:36Z",
+      "subject": "perf(cmux-tui-link-sync): single-file history newest, LUT hex, HashSet-deduped plan/has_changes, and zero-clone restore (#91215)"
+    },
+    {
+      "sha": "6bead5349edb83a67b2d08cbcedb342a066988c1",
+      "mergedAt": "2026-12-29T14:44:02Z",
+      "subject": "perf(cmux-tcp-listeners): fixed-chunk pcblist64 parsing, state-first filtering, pre-sized output, and sysctl buffer reuse (#91206)"
+    },
+    {
+      "sha": "9c42bc6029de805cff70e81a225dd26d99cf3a01",
+      "mergedAt": "2026-12-29T14:37:32Z",
+      "subject": "perf(cmux-tui-link-sync): batched window pread lookup, word-chunked DiskRecord codec, atomic relist fast path, and zero-alloc git_pick (#91195)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T15:50:15Z",
+    "snapshot_id": "sh-f6428cc0c2e64744ba8108cf01bb503e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52554423942): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7068e773415a7898228c9b1180b0a271893b940b",
+    "image": "cloud-native-auto-9d1deab7-52554423942-1",
+    "revision": "ci-52554423942-1",
+    "at": "2026-12-29T15:50:15Z"
+  },
+  "rolled_back": false
+}
