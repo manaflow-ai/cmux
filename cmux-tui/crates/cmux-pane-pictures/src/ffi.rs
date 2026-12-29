@@ -8,7 +8,6 @@
 //! unwinds across the boundary.
 
 use crate::schedule::{Event, Outcome, PAGE_GAP_MS, PictureSchedule};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Bumped on any change to a type or a function.
 pub const CMUX_PANE_PICTURES_ABI_VERSION: u32 = 1;
@@ -24,10 +23,7 @@ pub struct CmuxPanePictureSchedule {
     inner: PictureSchedule,
 }
 
-fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
-}
-
+#[inline]
 fn reply(ms: Option<u64>) -> i64 {
     ms.and_then(|ms| i64::try_from(ms).ok()).unwrap_or(CMUX_PANE_PICTURES_NOT_DUE)
 }
@@ -72,11 +68,9 @@ pub unsafe extern "C" fn cmux_pane_pictures_schedule_note(
 ) -> i64 {
     // SAFETY: caller contract.
     let Some(schedule) = (unsafe { schedule.as_mut() }) else { return CMUX_PANE_PICTURES_NOT_DUE };
-    guard(CMUX_PANE_PICTURES_NOT_DUE, || {
-        reply(match Event::from_raw(event) {
-            Some(event) => schedule.inner.note(event, now_ms),
-            None => schedule.inner.due_at(),
-        })
+    reply(match Event::from_raw(event) {
+        Some(event) => schedule.inner.note(event, now_ms),
+        None => schedule.inner.due_at(),
     })
 }
 
@@ -93,7 +87,7 @@ pub unsafe extern "C" fn cmux_pane_pictures_schedule_take_due(
 ) -> i64 {
     // SAFETY: caller contract.
     let Some(schedule) = (unsafe { schedule.as_mut() }) else { return CMUX_PANE_PICTURES_NOT_DUE };
-    guard(CMUX_PANE_PICTURES_NOT_DUE, || reply(schedule.inner.take_due(now_ms)))
+    reply(schedule.inner.take_due(now_ms))
 }
 
 /// A capture of `generation` ended: `outcome` 1 done (the picture was kept), 2 failed (retry after
@@ -111,11 +105,9 @@ pub unsafe extern "C" fn cmux_pane_pictures_schedule_finish(
 ) -> i64 {
     // SAFETY: caller contract.
     let Some(schedule) = (unsafe { schedule.as_mut() }) else { return CMUX_PANE_PICTURES_NOT_DUE };
-    guard(CMUX_PANE_PICTURES_NOT_DUE, || {
-        reply(match Outcome::from_raw(outcome) {
-            Some(outcome) => schedule.inner.finish(generation, outcome, now_ms),
-            None => schedule.inner.due_at(),
-        })
+    reply(match Outcome::from_raw(outcome) {
+        Some(outcome) => schedule.inner.finish(generation, outcome, now_ms),
+        None => schedule.inner.due_at(),
     })
 }
 

@@ -12,8 +12,13 @@
 //! both: the answer is copied into the caller's buffer, and a buffer too small
 //! gives `ERR_BUFFER` with the length it needs in `output_len`.
 
+use std::cell::Cell;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+mod fast_json;
+mod fast_screen;
+mod fast_vnc;
 
 pub const ABI_VERSION: u32 = 1;
 pub const OK: i32 = 0;
@@ -23,6 +28,36 @@ pub const ERR_BUFFER: i32 = -3;
 pub const ERR_PANIC: i32 = -4;
 /// No `screen_*` or `vnc_*` op of that name.
 pub const ERR_UNKNOWN: i32 = -5;
+
+/// Cap retained capacity of the thread-local scratch buffer so an occasional large reply
+/// does not hold megabytes across quiet calls.
+const MAX_RETAINED_SCRATCH: usize = 64 * 1024;
+
+thread_local! {
+    static SCRATCH: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+struct ScratchGuard(Vec<u8>);
+
+impl ScratchGuard {
+    #[inline]
+    fn take() -> Self {
+        let mut buf = SCRATCH.with(Cell::take);
+        buf.clear();
+        Self(buf)
+    }
+}
+
+impl Drop for ScratchGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let mut buf = std::mem::take(&mut self.0);
+        if buf.capacity() <= MAX_RETAINED_SCRATCH {
+            buf.clear();
+            SCRATCH.with(|cell| cell.set(buf));
+        }
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_rd_screen_abi_version() -> u32 {
@@ -57,11 +92,13 @@ pub unsafe extern "C" fn cmux_rd_screen_json(
     };
     // SAFETY: a NUL-terminated C string owned by the caller.
     let operation = unsafe { CStr::from_ptr(operation) };
-    let answer = match catch_unwind(AssertUnwindSafe(|| answer(operation, request))) {
-        Ok(Ok(bytes)) => bytes,
+    let mut scratch = ScratchGuard::take();
+    match catch_unwind(AssertUnwindSafe(|| write_answer(operation, request, &mut scratch.0))) {
+        Ok(Ok(())) => {}
         Ok(Err(code)) => return code,
         Err(_) => return ERR_PANIC,
-    };
+    }
+    let answer = scratch.0.as_slice();
     // SAFETY: checked non-null above; writable per the caller.
     unsafe { *output_len = answer.len() };
     if answer.len() > output_capacity {
@@ -75,10 +112,21 @@ pub unsafe extern "C" fn cmux_rd_screen_json(
     OK
 }
 
-fn answer(operation: &CStr, request: &[u8]) -> Result<Vec<u8>, i32> {
+fn write_answer(operation: &CStr, request: &[u8], out: &mut Vec<u8>) -> Result<(), i32> {
     use cmux_rd_screen::json::{self, JsonError};
     let operation = operation.to_str().map_err(|_| ERR_INVALID)?;
-    let answer = if operation.starts_with(cmux_vnc::json::OPERATION_PREFIX) {
+    let is_vnc = operation.starts_with(cmux_vnc::json::OPERATION_PREFIX);
+    let fast_result = if is_vnc {
+        fast_vnc::try_write(operation, request, out)
+    } else {
+        fast_screen::try_write(operation, request, out)
+    };
+    match fast_result {
+        fast_json::FastOutcome::Written => return Ok(()),
+        fast_json::FastOutcome::Err(code) => return Err(code),
+        fast_json::FastOutcome::Fallback => out.clear(),
+    }
+    let answer = if is_vnc {
         cmux_vnc::json::respond(operation, request).map_err(|error| match error {
             cmux_vnc::json::JsonError::UnknownOperation(_) => ERR_UNKNOWN,
             cmux_vnc::json::JsonError::Invalid(_) => ERR_INVALID,
@@ -89,7 +137,7 @@ fn answer(operation: &CStr, request: &[u8]) -> Result<Vec<u8>, i32> {
             JsonError::Invalid(_) => ERR_INVALID,
         })?
     };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+    serde_json::to_writer(out, &answer).map_err(|_| ERR_INVALID)
 }
 
 #[cfg(test)]

@@ -166,3 +166,159 @@ fn a_stale_failure_does_not_raise_the_backoff() {
     // (the backoff counts from the capture's start at GAP; three counted failures would put it at GAP + 8 * GAP)
     assert_eq!(s.finish(g2, Outcome::Failed, GAP + 3), Some(GAP + 2 * GAP));
 }
+
+#[test]
+fn schedule_fits_in_one_cache_line_and_matches_reference_model() {
+    assert!(size_of::<PictureSchedule>() <= 64);
+
+    struct RefSchedule {
+        gap_ms: u64,
+        watched: bool,
+        generation: u64,
+        captured: Option<u64>,
+        in_flight: Option<u64>,
+        last_start_ms: Option<u64>,
+        unavailable: Option<u64>,
+        failures: u32,
+    }
+    impl RefSchedule {
+        fn new(gap_ms: u64) -> Self {
+            Self {
+                gap_ms,
+                watched: false,
+                generation: 0,
+                captured: None,
+                in_flight: None,
+                last_start_ms: None,
+                unavailable: None,
+                failures: 0,
+            }
+        }
+        fn is_current(&self) -> bool {
+            self.captured == Some(self.generation)
+        }
+        fn due_at(&self) -> Option<u64> {
+            if !self.watched
+                || self.in_flight.is_some()
+                || self.is_current()
+                || self.unavailable == Some(self.generation)
+            {
+                return None;
+            }
+            let factor = 1_u64.checked_shl(self.failures).unwrap_or(8).min(8);
+            Some(
+                self.last_start_ms
+                    .map_or(0, |s| s.saturating_add(self.gap_ms.saturating_mul(factor))),
+            )
+        }
+        fn note(&mut self, event: Event, _now_ms: u64) -> Option<u64> {
+            match event {
+                Event::Watched => {
+                    self.watched = true;
+                    self.unavailable = None;
+                }
+                Event::Unwatched => self.watched = false,
+                Event::Damaged => self.generation = self.generation.saturating_add(1),
+            }
+            self.due_at()
+        }
+        fn take_due(&mut self, now_ms: u64) -> Option<u64> {
+            if self.due_at()? > now_ms {
+                return None;
+            }
+            self.in_flight = Some(self.generation);
+            self.last_start_ms = Some(now_ms);
+            Some(self.generation)
+        }
+        fn finish(&mut self, generation: u64, outcome: Outcome, _now_ms: u64) -> Option<u64> {
+            let current = self.in_flight == Some(generation);
+            if current {
+                self.in_flight = None;
+            }
+            match outcome {
+                Outcome::Done => {
+                    self.captured = Some(self.captured.map_or(generation, |c| c.max(generation)));
+                    self.failures = 0;
+                }
+                Outcome::Failed if current => self.failures = self.failures.saturating_add(1),
+                Outcome::Failed => {}
+                Outcome::Unavailable => {
+                    self.unavailable = Some(generation);
+                    self.failures = 0;
+                }
+            }
+            self.due_at()
+        }
+    }
+
+    let mut actual = PictureSchedule::new(TERMINAL_GAP_MS);
+    let mut expected = RefSchedule::new(TERMINAL_GAP_MS);
+    let mut state: u64 = 0x1234_5678_9ABC_DEF0;
+    let mut now_ms: u64 = 0;
+    let mut last_taken: u64 = 0;
+
+    for step in 0..20_000u64 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        now_ms = now_ms.saturating_add(state % 400);
+        match state % 8 {
+            0 => {
+                assert_eq!(
+                    actual.note(Event::Watched, now_ms),
+                    expected.note(Event::Watched, now_ms),
+                    "step {step}"
+                );
+            }
+            1 => {
+                assert_eq!(
+                    actual.note(Event::Unwatched, now_ms),
+                    expected.note(Event::Unwatched, now_ms),
+                    "step {step}"
+                );
+            }
+            2 | 3 => {
+                assert_eq!(
+                    actual.note(Event::Damaged, now_ms),
+                    expected.note(Event::Damaged, now_ms),
+                    "step {step}"
+                );
+            }
+            4 => {
+                let a = actual.take_due(now_ms);
+                let e = expected.take_due(now_ms);
+                assert_eq!(a, e, "take_due step {step}");
+                if let Some(g) = a {
+                    last_taken = g;
+                }
+            }
+            5 => {
+                let g = if state & 1 == 0 { last_taken } else { last_taken.saturating_sub(1) };
+                assert_eq!(
+                    actual.finish(g, Outcome::Done, now_ms),
+                    expected.finish(g, Outcome::Done, now_ms),
+                    "step {step}"
+                );
+            }
+            6 => {
+                let g = if state & 1 == 0 { last_taken } else { last_taken.saturating_sub(1) };
+                assert_eq!(
+                    actual.finish(g, Outcome::Failed, now_ms),
+                    expected.finish(g, Outcome::Failed, now_ms),
+                    "step {step}"
+                );
+            }
+            _ => {
+                let g = if state & 1 == 0 { last_taken } else { actual.generation() };
+                assert_eq!(
+                    actual.finish(g, Outcome::Unavailable, now_ms),
+                    expected.finish(g, Outcome::Unavailable, now_ms),
+                    "step {step}"
+                );
+            }
+        }
+        assert_eq!(actual.due_at(), expected.due_at(), "due_at step {step}");
+        assert_eq!(actual.is_current(), expected.is_current(), "is_current step {step}");
+        assert_eq!(actual.generation(), expected.generation, "generation step {step}");
+    }
+}
