@@ -361,15 +361,18 @@ export const SubagentTray = memo(function SubagentTray({
   const [lineLook] = useState(() => lineDeckLook ?? experimentArm(hatLineLook));
   const showLatest = latestAt !== "tooltip";
   const latestPlacement = latestAt === "tooltip" ? undefined : latestAt;
-  const agentsById = useMemo(
-    () =>
-      new Map(
-        [...items, ...finished]
-          .filter((item): item is Extract<TrayItem, { kind: "agent" }> => item.kind === "agent")
-          .map((item) => [item.agent.id, item.agent] as const),
-      ),
-    [items, finished],
-  );
+  const agentsById = useMemo(() => {
+    const map = new Map<string, Subagent>();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.kind === "agent") map.set(item.agent.id, item.agent);
+    }
+    for (let i = 0; i < finished.length; i += 1) {
+      const item = finished[i]!;
+      if (item.kind === "agent") map.set(item.agent.id, item.agent);
+    }
+    return map;
+  }, [items, finished]);
   // How the header reaches the Background tasks panel (Leo, 2026-11-03: "a thing like this that can either expand OR open up to this sort of thing"): a panel button beside the chevron (default), or the whole header, Claude's chip.
   const opensPanel = onOpenPanel && opensArm !== "none" ? opensArm : undefined;
   // Only the bottom stack's tray leaves on a snapshot; one in the transcript moves with it.
@@ -411,7 +414,10 @@ export const SubagentTray = memo(function SubagentTray({
   const headed = items.length + finished.length > 0;
   // A header that opens the panel never expands in place; a single-item crown navigates directly.
   // The crown omits finished turns (crownModel.ts `crownGroups`), so count what it shows.
-  const crownCount = items.length + finished.filter((item) => item.kind !== "turn").length;
+  let crownCount = items.length;
+  for (let i = 0; i < finished.length; i += 1) {
+    if (finished[i]!.kind !== "turn") crownCount += 1;
+  }
   const open =
     foldHead === "crown" && crownCount === 1 ? false : !headed || (opened === true && opensPanel !== "header");
   // `hide` arm (hatOpen.experiment.ts): a headed hat hides from a header button, not the top edge.
@@ -599,17 +605,19 @@ export const SubagentTray = memo(function SubagentTray({
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
   const baseCards = foldPresent ? (crownHead && crown ? crown.flatList : ordered) : NO_CARDS;
-  const [listTrackHolder] = useState(
-    () =>
-      new TrayListTrackHolder({
-        items,
-        finished,
-        seen: new Set([...items.map(itemKey), ...finished.map(itemKey)]),
-        baseCards,
-        leaving: NO_LEAVING,
-        drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
-      }),
-  );
+  const [listTrackHolder] = useState(() => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i += 1) seen.add(itemKey(items[i]!));
+    for (let i = 0; i < finished.length; i += 1) seen.add(itemKey(finished[i]!));
+    return new TrayListTrackHolder({
+      items,
+      finished,
+      seen,
+      baseCards,
+      leaving: NO_LEAVING,
+      drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
+    });
+  });
   const prevTrack = listTrackHolder.value;
   let activeLeaving = leaving;
   if (!foldPresent && activeLeaving.size > 0) {
@@ -621,31 +629,88 @@ export const SubagentTray = memo(function SubagentTray({
     // A Stop's state lasts one run: a line that ends or leaves drops it, so a run resuming under the
     // same id can be stopped again (#28533's review).
     if (stops.size > 0) {
-      const stoppable = new Set(items.map(stopKey).filter((key): key is string => key !== undefined));
-      if ([...stops.keys()].some((key) => !stoppable.has(key)))
-        setStops((current) => new Map([...current].filter(([key]) => stoppable.has(key))));
+      const stoppable = new Set<string>();
+      for (let i = 0; i < items.length; i += 1) {
+        const key = stopKey(items[i]!);
+        if (key !== undefined) stoppable.add(key);
+      }
+      let hasStaleStop = false;
+      for (const key of stops.keys()) {
+        if (!stoppable.has(key)) {
+          hasStaleStop = true;
+          break;
+        }
+      }
+      if (hasStaleStop) {
+        setStops((current) => {
+          const next = new Map<string, "stopping" | "failed">();
+          for (const [key, value] of current) {
+            if (stoppable.has(key)) next.set(key, value);
+          }
+          return next;
+        });
+      }
     }
-    const keys = new Set([...items.map(itemKey), ...finished.map(itemKey)]);
+    const keys = new Set<string>();
+    for (let i = 0; i < items.length; i += 1) keys.add(itemKey(items[i]!));
+    for (let i = 0; i < finished.length; i += 1) keys.add(itemKey(finished[i]!));
     const known = prevTrack.seen;
-    const fresh = [...keys].filter((key) => !known.has(key) && !activeLeaving.has(key));
+    let fresh: string[] | undefined;
+    let hasUnarrivedFresh = false;
+    for (const key of keys) {
+      if (!known.has(key) && !activeLeaving.has(key)) {
+        if (!fresh) fresh = [];
+        fresh.push(key);
+        if (!arrived.has(key)) hasUnarrivedFresh = true;
+      }
+    }
     const moves = open && foldPresent && !foldMotion.reducedMotion() && entranceMayRun();
-    if (fresh.length > 0 && fresh.length <= ARRIVALS_PER_UPDATE && moves && fresh.some((key) => !arrived.has(key)))
-      setArrived((current) => new Set([...current, ...fresh]));
+    if (fresh && fresh.length <= ARRIVALS_PER_UPDATE && moves && hasUnarrivedFresh) {
+      const newlyArrived = fresh;
+      setArrived((current) => {
+        const next = new Set(current);
+        for (let i = 0; i < newlyArrived.length; i += 1) next.add(newlyArrived[i]!);
+        return next;
+      });
+    }
     // A line returning while it leaves turns back in place; one that leaves keeps its node.
-    const back = [...activeLeaving.keys()].filter((key) => keys.has(key));
-    const left = [...known].filter((key) => !keys.has(key));
-    const going =
-      left.length > 0 && left.length <= ARRIVALS_PER_UPDATE && moves
-        ? prevTrack.drawn.flatMap((drawn, index) =>
-            !drawn.leaving && !activeLeaving.has(drawn.key) && left.includes(drawn.key)
-              ? [[drawn.key, { card: drawn.card, index }] as const]
-              : [],
-          )
-        : [];
-    if (back.length > 0 || going.length > 0) {
+    let back: string[] | undefined;
+    if (activeLeaving.size > 0) {
+      for (const key of activeLeaving.keys()) {
+        if (keys.has(key)) {
+          if (!back) back = [];
+          back.push(key);
+        }
+      }
+    }
+    let leftSet: Set<string> | undefined;
+    for (const key of known) {
+      if (!keys.has(key)) {
+        if (!leftSet) leftSet = new Set();
+        leftSet.add(key);
+      }
+    }
+    let going: (readonly [string, { card: TrayCard; index: number }])[] | undefined;
+    if (leftSet && leftSet.size <= ARRIVALS_PER_UPDATE && moves) {
+      for (let index = 0; index < prevTrack.drawn.length; index += 1) {
+        const drawn = prevTrack.drawn[index]!;
+        if (!drawn.leaving && !activeLeaving.has(drawn.key) && leftSet.has(drawn.key)) {
+          if (!going) going = [];
+          going.push([drawn.key, { card: drawn.card, index }] as const);
+        }
+      }
+    }
+    if (back || going) {
       const next = new Map(activeLeaving);
-      for (const key of back) next.delete(key);
-      for (const [key, value] of going) next.set(key, value);
+      if (back) {
+        for (let i = 0; i < back.length; i += 1) next.delete(back[i]!);
+      }
+      if (going) {
+        for (let i = 0; i < going.length; i += 1) {
+          const [key, value] = going[i]!;
+          next.set(key, value);
+        }
+      }
       activeLeaving = next;
       setLeaving(next);
     }
@@ -697,16 +762,31 @@ export const SubagentTray = memo(function SubagentTray({
   // 0px, keeps all, as `oneName` keeps two names). A family already shown by drawn marks is not
   // repeated after the counts; one they leave out is.
   const drawnMarks = headMarks.slice(0, oneName ? 1 : STACK_MARKS);
-  const stacked = new Set(drawnMarks.flatMap((mark) => (mark.harness ? [harnessFamily(mark.harness)] : [])));
-  const trailingMarks = counts.marks.filter((harness) => !stacked.has(harnessFamily(harness)));
+  const trailingMarks: string[] = [];
+  if (counts.marks.length > 0) {
+    const stacked = new Set<string>();
+    for (let i = 0; i < drawnMarks.length; i += 1) {
+      const harness = drawnMarks[i]!.harness;
+      if (harness) stacked.add(harnessFamily(harness));
+    }
+    for (let i = 0; i < counts.marks.length; i += 1) {
+      const harness = counts.marks[i]!;
+      if (!stacked.has(harnessFamily(harness))) trailingMarks.push(harness);
+    }
+  }
   const title = counts.text;
   // Its subagents and started chats run, or a command does: the header's mark is lit.
-  const commands = items.filter((item) => item.kind === "command").length;
-  const running = items.filter((item) =>
-    item.kind === "agent"
-      ? subagentStatus(item.agent, waiting) !== "waiting"
-      : item.kind === "session" && item.session.state !== "waiting",
-  ).length;
+  let commands = 0;
+  let running = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind === "command") commands += 1;
+    else if (item.kind === "agent") {
+      if (subagentStatus(item.agent, waiting) !== "waiting") running += 1;
+    } else if (item.kind === "session" && item.session.state !== "waiting") {
+      running += 1;
+    }
+  }
   // Folded, the header is the one line above the composer, so it names what runs, as Claude Code's
   // running-tasks list does (trayFoldHead.experiment.ts; Leo, 2026-11-03: "the "running" bar above
   // the composer is currently no longer usable bc it doesn't display much"): longest-running first,

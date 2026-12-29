@@ -9,15 +9,14 @@ impl Translator {
     pub async fn outbound(&self, msg: &Message) -> Outbound {
         match msg {
             Message::Request { id, method: m, params } => {
-                let p = params.clone().unwrap_or(Value::Null);
+                let p = params.as_ref().unwrap_or(&Value::Null);
                 match m.as_str() {
                     method::INITIALIZE => {
                         // None for a process no person started (`hub/host_level.rs`).
                         let for_agent = p
-                            .pointer(&format!(
-                                "/_meta/acpmux/{}",
-                                prompt_suggestions::NO_SUGGESTIONS
-                            ))
+                            .get("_meta")
+                            .and_then(|m| m.get("acpmux"))
+                            .and_then(|a| a.get(prompt_suggestions::NO_SUGGESTIONS))
                             .and_then(Value::as_bool)
                             == Some(true);
                         let suggestions = prompt_suggestions::enabled_in_settings() && !for_agent;
@@ -103,11 +102,13 @@ impl Translator {
                         if p.pointer("/_meta/carried").and_then(Value::as_bool) == Some(true) {
                             return self.adopt_carried(id).await;
                         }
-                        let blocks =
-                            p.get("prompt").and_then(Value::as_array).cloned().unwrap_or_default();
+                        let blocks = p
+                            .get("prompt")
+                            .and_then(Value::as_array)
+                            .map_or(&[][..], Vec::as_slice);
                         // The files the hub's prefetch attached are in the context from now
                         // on: a later Read of them is stubbed (dedupe.rs, RFD 0160).
-                        self.dedupe_prefetch(&blocks).await;
+                        self.dedupe_prefetch(blocks).await;
                         let content: Vec<Value> = blocks
                             .iter()
                             .map(|b| match b.get("type").and_then(Value::as_str) {
@@ -150,14 +151,14 @@ impl Translator {
                             // Claude Code reads it at its next tool boundary and echoes it; the
                             // echo answers this request. Another session's message may join the
                             // waiting line of others' (`steer_batch.rs`).
-                            return self.write_steer(id, &p, content).await;
+                            return self.write_steer(id, p, content).await;
                         }
                         // Claude Code echoes the line with this uuid when it reads it.
                         let uuid = uuid::Uuid::now_v7().to_string();
                         let line = json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}});
                         // Suggestions only after a person's own turn (`prompt_suggestions.rs`):
                         // the pause line goes ahead of the prompt.
-                        let pause = self.suggestion_turn(&p, &uuid);
+                        let pause = self.suggestion_turn(p, &uuid);
                         // A new prompt of the hub's: no carried turn waits for one any more.
                         self.clear_carry().await;
                         self.in_turn.store(true, Ordering::SeqCst);
@@ -358,6 +359,7 @@ impl Translator {
                             .lock()
                             .await
                             .insert(id.to_string(), Pending::Background(asked, deadline));
+                        self.has_background_asks.store(true, Ordering::Release);
                         let mut request = json!({"subtype": "background_tasks"});
                         if let Some(tool) = tool {
                             request.set("tool_use_id", json!(tool));
@@ -477,9 +479,9 @@ impl Translator {
                             "request": {"subtype": "side_question", "question": WARM_QUESTION},
                         })])
                     }
-                    RENAME => self.rename(id, &p).await,
-                    method::MUX_SUBAGENT_STOP => self.subagent_stop(id, &p).await,
-                    method::MUX_STEER_WITHDRAW => self.withdraw_steer(id, &p).await,
+                    RENAME => self.rename(id, p).await,
+                    method::MUX_SUBAGENT_STOP => self.subagent_stop(id, p).await,
+                    method::MUX_STEER_WITHDRAW => self.withdraw_steer(id, p).await,
                     // Send now on a steer Claude Code has not read: its step stops, so it
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.

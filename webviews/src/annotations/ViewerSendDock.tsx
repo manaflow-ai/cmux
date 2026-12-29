@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../ui/Menu";
 import { MenuCheckGlyph } from "../ui/MenuCheckGlyph";
 import { Surface } from "../ui/surface/Surface";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { currentTarget, type SendTarget, type SendTargets } from "./sendTargets";
 import "./viewerSendDock.css";
 
@@ -55,12 +56,21 @@ function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
     </svg>
   );
 }
+const GRIP_DOTS = [
+  [9, 6],
+  [15, 6],
+  [9, 12],
+  [15, 12],
+  [9, 18],
+  [15, 18],
+] as const;
+
 function GripGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-      {[6, 12, 18].flatMap((y) =>
-        [9, 15].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />),
-      )}
+      {GRIP_DOTS.map(([x, y]) => (
+        <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />
+      ))}
     </svg>
   );
 }
@@ -200,6 +210,7 @@ export function ViewerSendDock({
     event.preventDefault();
     stopDrag.current?.();
     const grip = event.currentTarget;
+    const doc = grip.ownerDocument;
     grip.setPointerCapture(event.pointerId);
     const dx = event.clientX - box.left;
     const dy = event.clientY - box.top;
@@ -216,6 +227,7 @@ export function ViewerSendDock({
       setMoved((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
     };
     const move = (next: PointerEvent) => {
+      if (isPageHidden(doc)) return;
       latestX = next.clientX;
       latestY = next.clientY;
       dirty = true;
@@ -225,7 +237,11 @@ export function ViewerSendDock({
       }
       if (!frame) frame = requestAnimationFrame(commit);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+    }, doc);
     const cleanup = () => {
+      stopVisibility();
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -265,6 +281,7 @@ export function ViewerSendDock({
   return (
     <Surface
       ref={dock}
+      // oxlint-disable-next-line jsx-a11y/aria-role -- Surface visual role prop, not an ARIA role
       role="popover"
       className="cv-send-dock"
       data-moved={moved ? "" : undefined}
