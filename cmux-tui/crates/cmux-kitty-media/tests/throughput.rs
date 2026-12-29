@@ -1,7 +1,7 @@
 //! Throughput on output with no Kitty file commands, against the copy the
 //! PTY reader makes anyway (`to_vec` of each 64 KiB read).
 //!
-//! `cargo test --release -p cmux-kitty-media --test throughput -- --ignored --nocapture`
+//! `cargo test --release -p cmux-kitty-media --test it throughput:: -- --ignored --nocapture`
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};

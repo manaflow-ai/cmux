@@ -41,6 +41,8 @@ mod default_keymap_conflicts;
 mod diff_zoom_rows;
 #[path = "../documentation_opens_directly.rs"]
 mod documentation_opens_directly;
+#[path = "../ffi.rs"]
+mod ffi;
 #[path = "../file_open_on_machine.rs"]
 mod file_open_on_machine;
 #[path = "../floating_pane_rows.rs"]
