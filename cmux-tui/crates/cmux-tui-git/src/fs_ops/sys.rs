@@ -133,8 +133,10 @@ pub(super) fn symlink_at(dir: BorrowedFd<'_>, name: &str, target: &str) -> io::R
 
 pub(super) fn mkdir_at(dir: BorrowedFd<'_>, name: &str, mode: u32) -> io::Result<()> {
     with_c_name(name, |ptr| {
+        #[allow(clippy::useless_conversion)]
+        let raw_mode = libc::mode_t::try_from(mode & 0o7777).unwrap_or(0);
         // SAFETY: valid descriptor and NUL-terminated name.
-        check(unsafe { libc::mkdirat(dir.as_raw_fd(), ptr, mode as libc::mode_t) }).map(drop)
+        check(unsafe { libc::mkdirat(dir.as_raw_fd(), ptr, raw_mode) }).map(drop)
     })
 }
 
@@ -217,8 +219,10 @@ pub(super) fn fsync(fd: BorrowedFd<'_>) -> io::Result<()> {
 }
 
 pub(super) fn fchmod(fd: BorrowedFd<'_>, mode: u32) -> io::Result<()> {
+    #[allow(clippy::useless_conversion)]
+    let raw_mode = libc::mode_t::try_from(mode & 0o7777).unwrap_or(0);
     // SAFETY: valid descriptor.
-    check(unsafe { libc::fchmod(fd.as_raw_fd(), mode as libc::mode_t) }).map(drop)
+    check(unsafe { libc::fchmod(fd.as_raw_fd(), raw_mode) }).map(drop)
 }
 
 /// Bytes an unprivileged writer may still use on the file system of `fd`.

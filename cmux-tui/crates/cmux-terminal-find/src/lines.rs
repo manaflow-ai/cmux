@@ -26,6 +26,11 @@ pub fn find_in_lines<S: AsRef<str>>(
     lines: &[S],
     max_matches: usize,
 ) -> (Vec<LineMatch>, bool) {
+    if max_matches == 0 {
+        let truncated =
+            lines.iter().rev().any(|line| matcher.ranges(line.as_ref()).next().is_some());
+        return (Vec::new(), truncated);
+    }
     let mut out = Vec::new();
     let mut found: Vec<(usize, usize, u32)> = Vec::new();
     let defer_ascii_check = matcher.is_utf8_agnostic_literal();
@@ -102,13 +107,23 @@ pub fn find_in_lines<S: AsRef<str>>(
     (out, false)
 }
 
+/// Counts UTF-16 code units of valid UTF-8 without decoding chars or encoding surrogates.
+///
+/// Every non-continuation byte (`(b & 0xC0) != 0x80`) starts a Unicode scalar value (1 UTF-16
+/// unit), and every 4-byte UTF-8 lead (`b >= 0xF0`) encodes a supplementary scalar (`>= U+10000`)
+/// requiring a 2nd UTF-16 code unit (surrogate pair).
 #[inline]
-fn utf16_len(text: &str) -> u32 {
+pub(crate) fn utf16_len(text: &str) -> u32 {
     if text.is_ascii() {
-        u32::try_from(text.len()).unwrap_or(u32::MAX)
-    } else {
-        u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
+        return u32::try_from(text.len()).unwrap_or(u32::MAX);
     }
+    let mut units = 0usize;
+    for &b in text.as_bytes() {
+        units = units
+            .saturating_add(usize::from((b & 0xC0) != 0x80))
+            .saturating_add(usize::from(b >= 0xF0));
+    }
+    u32::try_from(units).unwrap_or(u32::MAX)
 }
 
 /// ASCII subset of `char::is_whitespace` (`\t`, `\n`, `\x0B`, `\x0C`, `\r`, `' '`).
@@ -122,7 +137,7 @@ fn trim_ascii_char_start(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut start = 0usize;
     while bytes.get(start).is_some_and(|&b| is_ascii_char_whitespace(b)) {
-        start += 1;
+        start = start.saturating_add(1);
     }
     text.get(start..).unwrap_or_default()
 }
@@ -131,10 +146,41 @@ fn trim_ascii_char_start(text: &str) -> &str {
 fn trim_ascii_char_end(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut end = bytes.len();
-    while end > 0 && bytes.get(end - 1).is_some_and(|&b| is_ascii_char_whitespace(b)) {
-        end -= 1;
+    while let Some(prev) = end.checked_sub(1) {
+        if bytes.get(prev).is_some_and(|&b| is_ascii_char_whitespace(b)) {
+            end = prev;
+        } else {
+            break;
+        }
     }
     text.get(..end).unwrap_or_default()
+}
+
+/// Copies `lead + matched + tail` in one contiguous `memcpy` when `start..end` is a valid subslice
+/// of `line` (always true for matcher ranges), with a safe fallback for out-of-range test calls.
+#[inline]
+fn assemble_snippet(
+    line: &str,
+    start: usize,
+    end: usize,
+    valid_range: bool,
+    lead: &str,
+    matched: &str,
+    tail: &str,
+) -> String {
+    if valid_range {
+        let trim_start = start.saturating_sub(lead.len());
+        let trim_end = end.saturating_add(tail.len());
+        if let Some(slice) = line.get(trim_start..trim_end) {
+            return slice.to_owned();
+        }
+    }
+    let cap = lead.len().saturating_add(matched.len()).saturating_add(tail.len());
+    let mut text = String::with_capacity(cap);
+    text.push_str(lead);
+    text.push_str(matched);
+    text.push_str(tail);
+    text
 }
 
 /// The part of `line` around bytes `start..end`, at most [`SNIPPET_CHARS`] characters (more
@@ -155,7 +201,9 @@ pub(crate) fn snippet_with_ascii(
 ) -> (String, u32, u32) {
     // `start..end` come from the matcher's ranges, on char boundaries; an empty snippet is the
     // fallback, never a panic. Every scan below is bounded by `SNIPPET_CHARS`, never `line.len()`.
-    let matched = line.get(start..end).unwrap_or_default();
+    let matched_opt = line.get(start..end);
+    let valid_range = matched_opt.is_some();
+    let matched = matched_opt.unwrap_or_default();
     let before = line.get(..start).unwrap_or_default();
     let after = line.get(end..).unwrap_or_default();
     if line_is_ascii {
@@ -168,10 +216,7 @@ pub(crate) fn snippet_with_ascii(
         let raw_tail = after.get(..tail_end).unwrap_or_default();
         let lead = trim_ascii_char_start(raw_lead);
         let tail = trim_ascii_char_end(raw_tail);
-        let mut text = String::with_capacity(lead.len() + matched.len() + tail.len());
-        text.push_str(lead);
-        text.push_str(matched);
-        text.push_str(tail);
+        let text = assemble_snippet(line, start, end, valid_range, lead, matched, tail);
         return (
             text,
             u32::try_from(lead.len()).unwrap_or(u32::MAX),
@@ -196,7 +241,7 @@ pub(crate) fn snippet_with_ascii(
             let mut lead_start = start;
             for (at, _) in before.char_indices().rev().take(before_room) {
                 lead_start = at;
-                take_before += 1;
+                take_before = take_before.saturating_add(1);
             }
             (before.get(lead_start..).unwrap_or_default(), take_before)
         };
@@ -211,9 +256,6 @@ pub(crate) fn snippet_with_ascii(
     };
     let lead = raw_lead.trim_start();
     let tail = raw_tail.trim_end();
-    let mut text = String::with_capacity(lead.len() + matched.len() + tail.len());
-    text.push_str(lead);
-    text.push_str(matched);
-    text.push_str(tail);
+    let text = assemble_snippet(line, start, end, valid_range, lead, matched, tail);
     (text, utf16_len(lead), utf16_len(matched))
 }
