@@ -91,13 +91,14 @@ fn read_and_shred(path: &Path) -> Result<String, ManagedEnrollmentError> {
         }
     }
 
+    let max_read = u64::try_from(MAX_ENROLLMENT_BYTES).unwrap_or(u64::MAX).saturating_add(1);
     let mut contents =
-        Vec::with_capacity(metadata.len().min((MAX_ENROLLMENT_BYTES as u64) + 1) as usize);
+        Vec::with_capacity(usize::try_from(metadata.len().min(max_read)).unwrap_or(0));
     // `Take` bounds every read from the file. Read one byte past the accepted
     // size so an exact-limit enrollment remains valid and an oversized one is
     // detected without reading the rest of the file.
     let read_result = {
-        let mut limited = Read::by_ref(&mut file).take((MAX_ENROLLMENT_BYTES as u64) + 1);
+        let mut limited = Read::by_ref(&mut file).take(max_read);
         limited.read_to_end(&mut contents).map(|_| ())
     };
     let oversized = contents.len() > MAX_ENROLLMENT_BYTES;
@@ -125,14 +126,16 @@ fn read_and_shred(path: &Path) -> Result<String, ManagedEnrollmentError> {
         // Truncation removes all logical contents. Limit the best-effort
         // physical overwrite so a large sparse file cannot force unbounded
         // cleanup I/O or temporary disk allocation.
-        let mut remaining = metadata.len().min((MAX_ENROLLMENT_BYTES as u64) + 1);
+        let mut remaining = metadata.len().min(max_read);
         let zeros = [0_u8; 4096];
+        let zeros_len = u64::try_from(zeros.len()).unwrap_or(4096);
         while remaining > 0 {
-            let chunk = remaining.min(zeros.len() as u64) as usize;
-            if write_file.write_all(&zeros[..chunk]).is_err() {
+            let chunk = usize::try_from(remaining.min(zeros_len)).unwrap_or(zeros.len());
+            let Some(slice) = zeros.get(..chunk) else { break };
+            if write_file.write_all(slice).is_err() {
                 break;
             }
-            remaining -= chunk as u64;
+            remaining = remaining.saturating_sub(u64::try_from(chunk).unwrap_or(0));
         }
         let _ = write_file.set_len(0);
         let _ = write_file.sync_all();

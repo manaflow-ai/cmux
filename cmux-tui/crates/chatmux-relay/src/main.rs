@@ -85,7 +85,8 @@ fn hostname() -> String {
             unsafe { libc::gethostname(buffer.as_mut_ptr().cast::<libc::c_char>(), buffer.len()) };
         if result == 0 {
             let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
-            if let Ok(name) = std::str::from_utf8(&buffer[..end])
+            if let Some(slice) = buffer.get(..end)
+                && let Ok(name) = std::str::from_utf8(slice)
                 && !name.is_empty()
             {
                 return name.to_owned();
@@ -291,8 +292,13 @@ async fn shutdown_signal() {
     #[cfg(unix)]
     {
         let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("failed to install SIGTERM handler");
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(_) => {
+                    let _ = tokio::signal::ctrl_c().await;
+                    return;
+                }
+            };
         tokio::select! {
             result = tokio::signal::ctrl_c() => {
                 let _ = result;
@@ -481,7 +487,12 @@ async fn pick_trust(
     let levels = [Trust::Observe, Trust::Supervised, Trust::Autonomous];
     println!("\nChoose how much this machine trusts chatmux agents:");
     for (index, level) in levels.iter().enumerate() {
-        println!("  {}. {:<11} {}", index + 1, level.as_str(), trust_description(*level));
+        println!(
+            "  {}. {:<11} {}",
+            index.saturating_add(1),
+            level.as_str(),
+            trust_description(*level)
+        );
     }
     let answer = prompt_line("Trust level [2]: ").await.trim().to_ascii_lowercase();
     let requested = Trust::parse(&answer)

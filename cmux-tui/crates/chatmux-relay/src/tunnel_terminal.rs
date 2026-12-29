@@ -105,7 +105,7 @@ pub struct TunnelFrame {
 /// Encode one frame: u32be payload length, u8 kind, payload.
 pub fn encode_tunnel_frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     debug_assert!(payload.len() <= MAX_TUNNEL_FRAME_BYTES);
-    let mut frame = Vec::with_capacity(HEADER_BYTES + payload.len());
+    let mut frame = Vec::with_capacity(HEADER_BYTES.saturating_add(payload.len()));
     frame.extend_from_slice(&u32::try_from(payload.len()).unwrap_or(0).to_be_bytes());
     frame.push(kind);
     frame.extend_from_slice(payload);
@@ -148,14 +148,11 @@ impl TunnelFrameDecoder {
         self.buffer.extend_from_slice(chunk);
         self.storage_capacity = self.storage_capacity.max(self.buffer.capacity());
         let mut frames = Vec::new();
-        while self.buffer.len() >= HEADER_BYTES {
-            let length = u32::from_be_bytes([
-                self.buffer[0],
-                self.buffer[1],
-                self.buffer[2],
-                self.buffer[3],
-            ]) as usize;
-            let kind = self.buffer[4];
+        while let Some(&[b0, b1, b2, b3, kind]) = self.buffer.get(..HEADER_BYTES) {
+            let Ok(length) = usize::try_from(u32::from_be_bytes([b0, b1, b2, b3])) else {
+                self.failed = true;
+                return Err("frame_too_large");
+            };
             if length > self.max_frame_bytes {
                 self.failed = true;
                 return Err("frame_too_large");
@@ -164,7 +161,7 @@ impl TunnelFrameDecoder {
                 self.failed = true;
                 return Err("unknown_frame_kind");
             }
-            if self.buffer.len() < HEADER_BYTES + length {
+            if self.buffer.len() < HEADER_BYTES.saturating_add(length) {
                 break;
             }
             self.buffer.advance(HEADER_BYTES);
@@ -174,7 +171,7 @@ impl TunnelFrameDecoder {
         // A single read may contain many frames. Keep the retained decoder
         // storage bounded by one maximum-size frame plus its header instead
         // of holding the capacity of that whole read forever.
-        let retained_limit = self.max_frame_bytes + HEADER_BYTES;
+        let retained_limit = self.max_frame_bytes.saturating_add(HEADER_BYTES);
         if self.storage_capacity > retained_limit && self.buffer.len() <= retained_limit {
             let mut compacted = BytesMut::with_capacity(retained_limit);
             compacted.extend_from_slice(&self.buffer);
@@ -196,49 +193,202 @@ pub enum ClientFrame {
     Detach,
 }
 
-fn valid_dims(raw: &Value) -> Option<(u16, u16)> {
-    let dim = |key: &str| {
-        raw.get(key)
-            .and_then(Value::as_u64)
-            .filter(|value| (1..=10_000).contains(value))
-            .and_then(|value| u16::try_from(value).ok())
-    };
-    Some((dim("cols")?, dim("rows")?))
+enum OptDim {
+    Valid(u16),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for OptDim {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = OptDim;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                if (1..=10_000).contains(&v)
+                    && let Ok(dim) = u16::try_from(v)
+                {
+                    Ok(OptDim::Valid(dim))
+                } else {
+                    Ok(OptDim::Invalid)
+                }
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptDim::Invalid)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptDim::Invalid)
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptDim::Invalid)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptDim::Invalid)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptDim::Invalid)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(OptDim::Invalid)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(OptDim::Invalid)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+enum OptStr<'a> {
+    Valid(std::borrow::Cow<'a, str>),
+    Invalid,
+}
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for OptStr<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = OptStr<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(OptStr::Valid(std::borrow::Cow::Borrowed(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptStr::Valid(std::borrow::Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(OptStr::Valid(std::borrow::Cow::Owned(v)))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptStr::Invalid)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptStr::Invalid)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptStr::Invalid)
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptStr::Invalid)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(OptStr::Invalid)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(OptStr::Invalid)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(OptStr::Invalid)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct RawClientFrame<'a> {
+    t: Option<OptStr<'a>>,
+    cols: Option<OptDim>,
+    rows: Option<OptDim>,
+    session: Option<OptStr<'a>>,
+    surface: Option<OptStr<'a>>,
+}
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for RawClientFrame<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = RawClientFrame<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("tunnel client frame object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut frame = RawClientFrame {
+                    t: None,
+                    cols: None,
+                    rows: None,
+                    session: None,
+                    surface: None,
+                };
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "t" => frame.t = Some(map.next_value()?),
+                        "cols" => frame.cols = Some(map.next_value()?),
+                        "rows" => frame.rows = Some(map.next_value()?),
+                        "session" => frame.session = Some(map.next_value()?),
+                        "surface" => frame.surface = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(frame)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
 }
 
 /// None = malformed (a protocol error; the caller closes).
 pub fn parse_tunnel_client_frame(payload: &[u8]) -> Option<ClientFrame> {
-    let raw: Value = serde_json::from_slice(payload).ok()?;
-    if !raw.is_object() {
-        return None;
-    }
-    match raw.get("t").and_then(Value::as_str) {
-        Some("open") => {
-            let (cols, rows) = valid_dims(&raw)?;
-            let session = match raw.get("session") {
-                None => None,
-                Some(value) => {
-                    let name = value.as_str().filter(|name| session_name_ok(name))?;
-                    Some(name.to_owned())
-                }
+    let raw: RawClientFrame<'_> = serde_json::from_slice(payload).ok()?;
+    let OptStr::Valid(kind) = raw.t? else { return None };
+    match kind.as_ref() {
+        "open" => {
+            let (Some(OptDim::Valid(cols)), Some(OptDim::Valid(rows))) = (raw.cols, raw.rows)
+            else {
+                return None;
             };
-            let surface = match raw.get("surface") {
+            let session = match raw.session {
                 None => None,
-                Some(value) => {
-                    // A surface ref without a session has nothing to resolve
-                    // against.
-                    session.as_ref()?;
-                    let surface = value.as_str().filter(|surface| surface_ref_ok(surface))?;
-                    Some(surface.to_owned())
+                Some(OptStr::Valid(name)) if session_name_ok(name.as_ref()) => {
+                    Some(name.into_owned())
                 }
+                Some(_) => return None,
+            };
+            let surface = match raw.surface {
+                None => None,
+                Some(OptStr::Valid(surface)) => {
+                    session.as_ref()?;
+                    if !surface_ref_ok(surface.as_ref()) {
+                        return None;
+                    }
+                    Some(surface.into_owned())
+                }
+                Some(OptStr::Invalid) => return None,
             };
             Some(ClientFrame::Open { session, surface, cols, rows })
         }
-        Some("resize") => {
-            let (cols, rows) = valid_dims(&raw)?;
+        "resize" => {
+            let (Some(OptDim::Valid(cols)), Some(OptDim::Valid(rows))) = (raw.cols, raw.rows)
+            else {
+                return None;
+            };
             Some(ClientFrame::Resize { cols, rows })
         }
-        Some("detach") => Some(ClientFrame::Detach),
+        "detach" => Some(ClientFrame::Detach),
         _ => None,
     }
 }
@@ -246,12 +396,15 @@ pub fn parse_tunnel_client_frame(payload: &[u8]) -> Option<ClientFrame> {
 /// Server-generated session names: same alphabet and prefix the Worker route
 /// uses, so pickers and process tables read consistently.
 pub fn generate_session_name() -> String {
-    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    const ALPHABET: &[u8; 31] = b"abcdefghjkmnpqrstuvwxyz23456789";
     let mut bytes = [0_u8; 4];
     let _ = getrandom::fill(&mut bytes);
-    let suffix: String =
-        bytes.iter().map(|byte| ALPHABET[*byte as usize % ALPHABET.len()] as char).collect();
-    format!("web-{suffix}")
+    let mut out = [b'w', b'e', b'b', b'-', 0, 0, 0, 0];
+    for (slot, byte) in out.iter_mut().skip(4).zip(bytes.iter()) {
+        let idx = usize::from(*byte).checked_rem(ALPHABET.len()).unwrap_or(0);
+        *slot = ALPHABET.get(idx).copied().unwrap_or(b'a');
+    }
+    String::from_utf8(out.to_vec()).unwrap_or_else(|_| "web-aaaa".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -561,7 +714,7 @@ async fn serve_connection(stream: TcpStream, manager: Arc<PtyManager>, parent: C
                     }
                     Ok(count) => count,
                 };
-                match decoder.push(&buffer[..count]) {
+                match decoder.push(buffer.get(..count).unwrap_or_default()) {
                     Ok(frames) => {
                         for frame in frames {
                             handle_client_frame(&connection, &context, frame).await;

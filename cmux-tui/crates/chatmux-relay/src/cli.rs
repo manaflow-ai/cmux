@@ -79,11 +79,9 @@ where
     let args: Vec<String> = args.into_iter().map(Into::into).collect();
     let mut parsed = ParsedArgs::default();
     let mut index = 0;
-    while index < args.len() {
-        let argument = args[index].as_str();
-
+    while let Some(argument) = args.get(index).map(String::as_str) {
         if is_value_flag(argument) {
-            let value = match args.get(index + 1).map(String::as_str) {
+            let value = match args.get(index.saturating_add(1)).map(String::as_str) {
                 Some(value)
                     if !value.is_empty()
                         && value != "--"
@@ -100,7 +98,7 @@ where
                 "--config" => parsed.config_path = Some(value),
                 _ => parsed.enrollment_file = Some(value),
             }
-            index += 2;
+            index = index.saturating_add(2);
             continue;
         }
 
@@ -110,7 +108,7 @@ where
                 "--code" => parsed.code_mode = true,
                 _ => parsed.managed_mode = true,
             }
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         }
 
@@ -120,7 +118,7 @@ where
             }
             parsed.command = Some(command);
             parsed.command_flag = Some(argument.to_owned());
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         }
 

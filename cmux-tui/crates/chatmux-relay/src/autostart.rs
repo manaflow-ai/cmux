@@ -39,25 +39,43 @@ fn home() -> Result<PathBuf, String> {
 }
 #[cfg(target_os = "macos")]
 fn xml_escape(v: &str) -> String {
-    v.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(v.len());
+    for ch in v.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 #[cfg(target_os = "linux")]
 fn systemd_quote(v: &str) -> String {
     // ExecStart is parsed by systemd's unit-file lexer, not a POSIX shell.
     // Double-quoted items preserve whitespace. Escape literal percent signs
     // so systemd does not treat path components as specifiers.
-    format!("\"{}\"", v.replace('%', "%%").replace('\\', "\\\\").replace('"', "\\\""))
+    let mut out = String::with_capacity(v.len().saturating_add(2));
+    out.push('"');
+    for ch in v.chars() {
+        match ch {
+            '%' => out.push_str("%%"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 fn atomic_write(p: &Path, b: &str) -> Result<(), String> {
     let d = p.parent().ok_or("autostart path has no parent")?;
     fs::create_dir_all(d).map_err(|e| e.to_string())?;
     let n = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
     for i in 0..16 {
-        let t = d.join(format!(".autostart-{}-{}", std::process::id(), n + i));
+        let t = d.join(format!(".autostart-{}-{}", std::process::id(), n.saturating_add(i)));
         match fs::OpenOptions::new().write(true).create_new(true).open(&t) {
             Ok(mut f) => {
                 #[cfg(unix)]

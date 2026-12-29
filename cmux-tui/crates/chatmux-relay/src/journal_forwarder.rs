@@ -127,8 +127,30 @@ fn delivery_disposition(status: u16, record_count: usize) -> DeliveryDisposition
     }
 }
 
+#[derive(Serialize)]
+struct SessionsPayload<'a> {
+    sessions: &'a [SessionBatch],
+}
+
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn batch_body_bytes(sessions: &[SessionBatch]) -> usize {
-    serde_json::to_vec(&json!({ "sessions": sessions })).map_or(usize::MAX, |body| body.len())
+    let mut writer = CountingWriter(0);
+    serde_json::to_writer(&mut writer, &SessionsPayload { sessions })
+        .map_or(usize::MAX, |()| writer.0)
 }
 
 /// One JSONL line to one usable envelope. Torn, empty, and non-object lines
@@ -146,7 +168,7 @@ async fn read_bounded_line<R>(reader: &mut R, max_bytes: usize) -> std::io::Resu
 where
     R: tokio::io::AsyncBufRead + Unpin,
 {
-    let mut bytes = Vec::with_capacity(max_bytes.min(8 * 1024));
+    let mut bytes: Vec<u8> = Vec::new();
     loop {
         let buffer = reader.fill_buf().await?;
         if buffer.is_empty() {
@@ -161,15 +183,23 @@ where
                 })
             };
         }
-        let newline = buffer.iter().position(|byte| *byte == b'\n');
-        let take = newline.map_or(buffer.len(), |index| index + 1);
+        let newline = crate::perf_util::find_byte(buffer, b'\n');
+        let take = newline.map_or(buffer.len(), |index| index.saturating_add(1));
         if bytes.len().saturating_add(take) > max_bytes {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "journal line exceeds the configured bound",
             ));
         }
-        bytes.extend_from_slice(&buffer[..take]);
+        let slice = buffer.get(..take).unwrap_or_default();
+        if newline.is_some() && bytes.is_empty() {
+            let line = std::str::from_utf8(slice).map(str::to_owned).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "journal line is not UTF-8")
+            });
+            reader.consume(take);
+            return line.map(Some);
+        }
+        bytes.extend_from_slice(slice);
         reader.consume(take);
         if newline.is_some() {
             return String::from_utf8(bytes).map(Some).map_err(|_| {
@@ -234,10 +264,10 @@ pub fn split_batch(sessions: &[SessionBatch]) -> Option<(Vec<SessionBatch>, Vec<
         let room = first_count.saturating_sub(taken);
         if room >= session.records.len() {
             first.push(session.clone());
-            taken += session.records.len();
+            taken = taken.saturating_add(session.records.len());
         } else if room > 0 {
-            let head = session.records[..room].to_vec();
-            let tail = session.records[room..].to_vec();
+            let head = session.records.get(..room).unwrap_or_default().to_vec();
+            let tail = session.records.get(room..).unwrap_or_default().to_vec();
             let cursor = head
                 .iter()
                 .rev()
@@ -252,7 +282,7 @@ pub fn split_batch(sessions: &[SessionBatch]) -> Option<(Vec<SessionBatch>, Vec<
                 });
             }
             second.push(SessionBatch { records: tail, ..session.clone() });
-            taken += room;
+            taken = taken.saturating_add(room);
         } else {
             second.push(session.clone());
         }
@@ -460,7 +490,7 @@ async fn discover_session_candidates(socket_dirs: &[PathBuf]) -> Vec<SessionCand
         let mut entries_seen = 0;
         while entries_seen < MAX_SOCKET_ENTRIES_PER_ROOT {
             let Ok(Some(entry)) = entries.next_entry().await else { break };
-            entries_seen += 1;
+            entries_seen = entries_seen.saturating_add(1);
             let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else { continue };
             let Some(session_name) = file_name.strip_suffix(".sock") else { continue };
             let Ok(metadata) = tokio::fs::symlink_metadata(entry.path()).await else { continue };
@@ -641,7 +671,8 @@ fn identity_matches(expected_name: &Option<String>, session_key: &str, actual_na
     }
     let Some(stem) = session_key.strip_prefix(OPAQUE_SESSION_PREFIX) else { return false };
     let digest = Sha256::digest(actual_name.as_bytes());
-    format!("{digest:x}") == stem
+    let hex = crate::perf_util::hex_encode_32(digest.as_slice());
+    stem.as_bytes() == hex.as_slice()
 }
 
 #[cfg(unix)]
@@ -857,7 +888,7 @@ async fn run_session(
             },
         });
         let mut request = request;
-        if request["params"]["cursor"].is_null() {
+        if request.get("params").and_then(|p| p.get("cursor")).is_some_and(Value::is_null) {
             let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
                 return;
             };
@@ -989,7 +1020,7 @@ fn enqueue_pending(
                 generation: None,
                 records: Vec::new(),
             });
-            pool.pending.len() - 1
+            pool.pending.len().saturating_sub(1)
         }
     };
     if let Some(entry) = pool.pending.get_mut(index) {
@@ -1060,7 +1091,7 @@ async fn run_flusher(shared: Shared) {
                     }
                 } else if !armed {
                     armed = true;
-                    timer.as_mut().reset(tokio::time::Instant::now() + DEFAULT_FLUSH_DEBOUNCE);
+                    if let Some(at) = tokio::time::Instant::now().checked_add(DEFAULT_FLUSH_DEBOUNCE) { timer.as_mut().reset(at); }
                 }
                 wake = Box::pin(shared.flush_wake.notified());
             }
@@ -1124,7 +1155,9 @@ async fn flush_cycle(
         }
         if total > 0 && !*armed {
             *armed = true;
-            timer.as_mut().reset(tokio::time::Instant::now() + DEFAULT_FLUSH_DEBOUNCE);
+            if let Some(at) = tokio::time::Instant::now().checked_add(DEFAULT_FLUSH_DEBOUNCE) {
+                timer.as_mut().reset(at);
+            }
         }
         return true;
     }
@@ -1416,7 +1449,7 @@ async fn cursor_path_is_replaceable(path: &Path) -> bool {
 #[cfg(unix)]
 fn cursor_temp_path(path: &Path, nonce: &[u8; 16]) -> Option<PathBuf> {
     let file_name = path.file_name()?.to_str()?;
-    let suffix = nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let suffix = crate::perf_util::hex_encode_lower(nonce);
     Some(path.with_file_name(format!(".{file_name}.{suffix}.tmp")))
 }
 
