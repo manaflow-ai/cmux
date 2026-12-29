@@ -27,7 +27,9 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -576,6 +578,206 @@ def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tu
     return new
 
 
+
+BASE_CACHE_SCHEMA = 1
+BASE_CACHE_TTL_S = 86400
+BASE_CACHE_PRISM_SCOPE = "static-checks-base"
+BASE_CACHE_PRISM_TIMEOUT_S = 0.25
+BASE_CACHE_MAX_BYTES = 256 * 1024
+BASE_CACHE_DISK_MAX_ENTRIES = 512
+BASE_CACHE_SENTINEL_ROOT = "{BASE_ROOT}"
+DEFAULT_PRISMD_SOCKET = "/run/cmux-prismd/prismd.sock"
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _base_cache_enabled() -> bool:
+    raw = os.environ.get("CMUX_STATIC_CHECKS_BASE_CACHE", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _resolve_prismd_socket() -> str | None:
+    explicit = (os.environ.get("PRISM_DAEMON_SOCKET") or os.environ.get("CMUX_PRISMD_SOCKET") or "").strip()
+    if explicit:
+        return explicit if os.path.exists(explicit) else None
+    return DEFAULT_PRISMD_SOCKET if os.path.exists(DEFAULT_PRISMD_SOCKET) else None
+
+
+def _resolve_disk_cache_dir() -> Path | None:
+    override = os.environ.get("CMUX_STATIC_CHECKS_BASE_CACHE_DIR", "").strip()
+    if override:
+        base = Path(override)
+    else:
+        shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+        if not shared:
+            return None
+        base = Path(shared) / "static-checks-base-cache"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base if os.access(base, os.R_OK | os.W_OK) else None
+    except OSError:
+        return None
+
+
+def _prismd_request(sock_path: str, method: str, key: str, body: bytes | None = None) -> tuple[int, bytes]:
+    req_path = f"/v1/ac/{BASE_CACHE_PRISM_SCOPE}/{key}"
+    headers = [f"{method} {req_path} HTTP/1.1", "Host: prismd", "Connection: close"]
+    if body is not None:
+        headers.append("Content-Type: application/json")
+        headers.append(f"X-Prism-TTL-Seconds: {BASE_CACHE_TTL_S}")
+        headers.append(f"Content-Length: {len(body)}")
+    raw_req = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + (body or b"")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(BASE_CACHE_PRISM_TIMEOUT_S)
+        sock.connect(sock_path)
+        sock.sendall(raw_req)
+        chunks: list[bytes] = []
+        total = 0
+        while total < BASE_CACHE_MAX_BYTES + 4096:
+            chunk = sock.recv(16384)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        resp = b"".join(chunks)
+    finally:
+        sock.close()
+    head, sep, payload = resp.partition(b"\r\n\r\n")
+    if not sep:
+        return 0, b""
+    first = head.split(b"\r\n", 1)[0].split()
+    status = int(first[1]) if len(first) >= 2 and first[1].isdigit() else 0
+    return status, payload
+
+
+def _cache_get(key: str, sock_path: str | None, disk_dir: Path | None) -> dict | None:
+    now = time.time()
+    for raw in _cache_read_raws(key, sock_path, disk_dir):
+        if len(raw) > BASE_CACHE_MAX_BYTES:
+            continue
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(doc, dict) or doc.get("schema") != BASE_CACHE_SCHEMA or doc.get("key") != key:
+            continue
+        ts = doc.get("ts")
+        if not isinstance(ts, (int, float)) or now - ts > BASE_CACHE_TTL_S or ts - now > 300:
+            continue
+        return doc
+    return None
+
+
+def _cache_read_raws(key: str, sock_path: str | None, disk_dir: Path | None):
+    if sock_path:
+        try:
+            status, payload = _prismd_request(sock_path, "GET", key)
+            if status == 200 and payload:
+                yield payload
+        except OSError:
+            pass
+    if disk_dir is not None:
+        fp = disk_dir / f"{key}.json"
+        try:
+            if fp.is_file() and fp.stat().st_size <= BASE_CACHE_MAX_BYTES:
+                yield fp.read_bytes()
+        except OSError:
+            pass
+
+
+def _cache_put(key: str, doc: dict, sock_path: str | None, disk_dir: Path | None) -> None:
+    payload = json.dumps({**doc, "schema": BASE_CACHE_SCHEMA, "key": key, "ts": int(time.time())},
+                         sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(payload) > BASE_CACHE_MAX_BYTES:
+        return
+    if sock_path:
+        try:
+            _prismd_request(sock_path, "PUT", key, payload)
+        except OSError:
+            pass
+    if disk_dir is not None:
+        tmp = disk_dir / f".{key}.{secrets.token_hex(4)}.tmp"
+        dst = disk_dir / f"{key}.json"
+        try:
+            tmp.write_bytes(payload)
+            os.replace(tmp, dst)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _overlay_digest(repo: Path) -> str:
+    """Digest of fast_gate_static_checks.py plus every uncommitted file lay_head_overlay() copies onto base."""
+    h = hashlib.sha256()
+    try:
+        h.update(Path(__file__).read_bytes())
+    except OSError:
+        h.update(b"missing-self")
+    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
+                             *OVERLAY_ROOTS], capture_output=True, text=True)
+    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
+                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    if listed.returncode != 0 or untracked.returncode != 0:
+        return ""
+    for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0")))):
+        src = repo / rel
+        if not src.is_file() or src.is_symlink():
+            continue
+        try:
+            data = src.read_bytes()
+        except OSError:
+            return ""
+        h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(data).hexdigest().encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
+def _base_cache_context(repo: Path, base_rev: str) -> dict | None:
+    if not _base_cache_enabled():
+        return None
+    sock_path = _resolve_prismd_socket()
+    disk_dir = _resolve_disk_cache_dir()
+    if sock_path is None and disk_dir is None:
+        return None
+    try:
+        base_sha = git(repo, "rev-parse", f"{base_rev}^{{commit}}").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if not _SHA40_RE.fullmatch(base_sha):
+        return None
+    has_parent = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{base_sha}^1^{{commit}}"],
+        capture_output=True,
+    ).returncode == 0
+    ov = _overlay_digest(repo)
+    if not ov:
+        return None
+    plat = [platform.system(), platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
+    seen_key = hashlib.sha256(json.dumps(
+        {"schema": BASE_CACHE_SCHEMA, "kind": "base-seen", "base": base_sha, "has_parent": has_parent,
+         "overlay": ov, "platform": plat},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    return {
+        "base_sha": base_sha, "has_parent": has_parent, "overlay": ov, "platform": plat,
+        "sock": sock_path, "disk": disk_dir, "seen_key": seen_key,
+    }
+
+
+def _guard_cache_key(ctx: dict, name: str, argv: list[str]) -> str:
+    return hashlib.sha256(json.dumps(
+        {"schema": BASE_CACHE_SCHEMA, "kind": "guard", "base": ctx["base_sha"], "has_parent": ctx["has_parent"],
+         "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+
+
+def _base_verdict_cacheable(result: tuple[int, str, float]) -> bool:
+    rc, out, secs = result
+    return rc != 124 and rc < 128 and not cannot_judge((rc, out, secs))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=".")
@@ -626,28 +828,93 @@ def main(argv: list[str] | None = None) -> int:
     # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
     # red on the merge, as before; one green on the merge is computed and dropped. Detector:
     # test_ci_fast_gate_static_checks.BaseBesideMerge
+    cache_ctx = _base_cache_context(repo, args.base)
+    guard_keys = (
+        {name: _guard_cache_key(cache_ctx, name, cmd) for name, cmd, _ in guards}
+        if cache_ctx is not None else {}
+    )
+    base_seen = (
+        _cache_get(cache_ctx["seen_key"], cache_ctx["sock"], cache_ctx["disk"]) is not None
+        if cache_ctx is not None else False
+    )
     with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
             concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
         base_root = tmp
-        exported = pool.submit(export, repo, args.base, Path(tmp))
         merge_base = copy_base(repo, args.base, args.head)
         merge_futs = {name: pool.submit(run, on_merge(cmd, merge_base), repo) for name, cmd, _ in guards}
+        cached_base: dict[str, tuple[int, str, float]] = {}
 
-        def on_base(cmd: list[str]) -> tuple[int, str, float]:
-            exported.result()
-            return run(cmd, Path(tmp))
+        def _store_base(name: str, res: tuple[int, str, float]) -> None:
+            if cache_ctx is None or not _base_verdict_cacheable(res):
+                return
+            rc_b, out_b, _ = res
+            norm_out = out_b.replace(tmp.rstrip("/") + "/", BASE_CACHE_SENTINEL_ROOT + "/").replace(
+                tmp.rstrip("/"), BASE_CACHE_SENTINEL_ROOT
+            )
+            _cache_put(guard_keys[name], {"rc": rc_b, "out": norm_out}, cache_ctx["sock"], cache_ctx["disk"])
 
-        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
-        results = {n: f.result() for n, f in merge_futs.items()}
-        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
-        for n, f in base_futs.items():
-            if n not in base_results:
-                f.cancel()
-        if not reds:
-            base_root = ""
+        def _lookup_cached_base(names: list[str]) -> None:
+            if cache_ctx is None or not names:
+                return
+            for name in names:
+                doc = _cache_get(guard_keys[name], cache_ctx["sock"], cache_ctx["disk"])
+                if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
+                    cached_base[name] = (doc["rc"], doc["out"], 0.0)
+
+        if base_seen:
+            # A prior run already evaluated this exact (base_sha, overlay): skip the speculative 1.6 GB
+            # git archive export and resolve any merge reds from the base cache first.
+            results = {n: f.result() for n, f in merge_futs.items()}
+            reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+            _lookup_cached_base(reds)
+            missing_reds = [n for n in reds if n not in cached_base]
+            base_results: dict[str, tuple[int, str, float]] = {n: cached_base[n] for n in reds if n in cached_base}
+            if missing_reds:
+                export(repo, args.base, Path(tmp))
+                cmd_by_name = {name: cmd for name, cmd, _ in guards}
+                miss_futs = {n: pool.submit(run, cmd_by_name[n], Path(tmp)) for n in missing_reds}
+                for n, fut in miss_futs.items():
+                    res = fut.result()
+                    base_results[n] = res
+                    _store_base(n, res)
+            elif not reds:
+                base_root = ""
+            else:
+                base_root = BASE_CACHE_SENTINEL_ROOT
         else:
-            exported.result()
+            # Cold base_sha: run export + base beside merge (BaseBesideMerge), but skip launching on_base
+            # for guards that already passed on merge while export() was running or already hit cache.
+            _lookup_cached_base([name for name, _, _ in guards])
+            exported = pool.submit(export, repo, args.base, Path(tmp))
+
+            def on_base(name: str, cmd: list[str]) -> tuple[int, str, float]:
+                if name in cached_base:
+                    return cached_base[name]
+                exported.result()
+                mf = merge_futs[name]
+                if mf.done():
+                    try:
+                        if mf.result()[0] == 0:
+                            return (0, "", 0.0)
+                    except Exception:
+                        pass
+                res = run(cmd, Path(tmp))
+                _store_base(name, res)
+                return res
+
+            base_futs = {name: pool.submit(on_base, name, cmd) for name, cmd, _ in guards}
+            results = {n: f.result() for n, f in merge_futs.items()}
+            reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+            base_results = {n: base_futs[n].result() for n in reds}
+            for n, f in base_futs.items():
+                if n not in base_results:
+                    f.cancel()
+            if not reds:
+                base_root = ""
+            else:
+                exported.result()
+            if cache_ctx is not None:
+                _cache_put(cache_ctx["seen_key"], {"seen": True}, cache_ctx["sock"], cache_ctx["disk"])
         # The merge's reds again on a full export of HEAD when the checkout is sparse: the base runs on a full tree, so
         # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
         # reds: a guard green on the sparse tree read nothing the sparse paths hold.
@@ -667,7 +934,7 @@ def main(argv: list[str] | None = None) -> int:
                       "results stand")
             finally:
                 shutil.rmtree(head_tmp, ignore_errors=True)
-    roots = (str(repo), str(base_root), head_root)
+    roots = (str(repo), str(base_root), BASE_CACHE_SENTINEL_ROOT, head_root)
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
     for name, (rc, out, secs) in results.items():

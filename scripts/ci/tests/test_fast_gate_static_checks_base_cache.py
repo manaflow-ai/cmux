@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Hermetic tests for fast_gate_static_checks.py base-verdict cache (disk + prismd) and green-merge skip."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import fast_gate_static_checks as mod  # noqa: E402
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+class StaticChecksBaseCacheTests(unittest.TestCase):
+    def _make_repo(self, root: Path) -> None:
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "tests").mkdir()
+        (root / "x").mkdir()
+        git(root, "init", "-q")
+        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "parent")
+        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
+        git(root, "commit", "-q", "--allow-empty", "-m", "base")
+        (root / "x/f.txt").write_text("debt-line\n", encoding="utf-8")
+        git(root, "commit", "-q", "--allow-empty", "-m", "head")
+
+    def test_second_run_on_same_base_hits_cache_and_skips_export(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            cache_dir = Path(td) / "cache"
+            self._make_repo(root)
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/f.txt\n", encoding="utf-8")
+            guards = [
+                ("debt guard", ["python3", "-c", "import sys; print('{root}/x/f.txt:1: base debt'); sys.exit(1)"], ("x/",)),
+                ("green guard", ["python3", "-c", "print('ok')"], ("x/",)),
+            ]
+            orig_export = mod.export
+            export_calls = 0
+
+            def counting_export(repo, rev, into):
+                nonlocal export_calls
+                export_calls += 1
+                return orig_export(repo, rev, into)
+
+            env_patch = {
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_STATIC_CHECKS_BASE_CACHE_DIR": str(cache_dir),
+                "PRISM_DAEMON_SOCKET": str(Path(td) / "no-prismd.sock"),
+                "CMUX_PRISMD_SOCKET": str(Path(td) / "no-prismd.sock"),
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.object(mod, "export", side_effect=counting_export), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out1 = io.StringIO()
+                with contextlib.redirect_stdout(out1):
+                    rc1 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc1, 0, out1.getvalue())
+                self.assertEqual(export_calls, 1)
+
+                # Second run against the exact same base + overlay: 0 exports, identical base-debt verdict!
+                out2 = io.StringIO()
+                with contextlib.redirect_stdout(out2):
+                    rc2 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc2, 0, out2.getvalue())
+                self.assertEqual(export_calls, 1, "warm base cache must skip git archive export")
+                self.assertIn("fail (base debt)", out2.getvalue())
+
+                # Overlay change invalidates cache fail-closed!
+                (root / "scripts/ci/overlay_file.py").write_text("# changed overlay\n", encoding="utf-8")
+                out3 = io.StringIO()
+                with contextlib.redirect_stdout(out3):
+                    rc3 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc3, 0, out3.getvalue())
+                self.assertEqual(export_calls, 2, "overlay change must invalidate base cache")
+
+    def test_new_red_on_cached_base_still_fails_and_catches_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            cache_dir = Path(td) / "cache"
+            self._make_repo(root)
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/f.txt\n", encoding="utf-8")
+            guards = [
+                ("debt guard", ["python3", "-c", "import sys; print(open('{root}/x/f.txt').read()); sys.exit(1)"], ("x/",)),
+            ]
+            env_patch = {
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_STATIC_CHECKS_BASE_CACHE_DIR": str(cache_dir),
+                "PRISM_DAEMON_SOCKET": str(Path(td) / "no-prismd.sock"),
+                "CMUX_PRISMD_SOCKET": str(Path(td) / "no-prismd.sock"),
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                # Warm cache with base = "debt-line"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)]), 0)
+
+                # Now add a new finding on head (keeping the exact same base HEAD^1) -> MUST fail using cached base!
+                (root / "x/f.txt").write_text("debt-line\nnew-pr-bug\n", encoding="utf-8")
+                git(root, "commit", "-q", "-am", "add-bug")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mod.main(["--repo", str(root), "--base", "HEAD~2", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc, 1, out.getvalue())
+                self.assertIn("adds 1 finding(s)", out.getvalue())
+
+    def test_cold_run_skips_on_base_for_fast_green_merge_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            self._make_repo(root)
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/f.txt\n", encoding="utf-8")
+            marker = Path(td) / "base-ran.txt"
+            guards = [
+                (
+                    "fast green",
+                    ["python3", "-c", f"import pathlib; p = pathlib.Path('{marker}'); "
+                     f"('{root}' == '{{root}}') or p.write_text('ran')"],
+                    ("x/",),
+                ),
+            ]
+            orig_export = mod.export
+
+            def slow_export(repo, rev, into):
+                time.sleep(0.35)
+                return orig_export(repo, rev, into)
+
+            env_patch = {"CMUX_STATIC_CHECKS_BASE_CACHE": "0"}
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.object(mod, "export", side_effect=slow_export), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc, 0)
+                self.assertFalse(marker.exists(), "on_base must not spawn when merge guard already passed")
+
+
+
+    def test_prismd_unix_socket_l1_put_and_get_round_trip(self) -> None:
+        import socket as _socket
+
+        with tempfile.TemporaryDirectory(prefix="sc-prismd-") as td:
+            sock_path = os.path.join(td, "prismd.sock")
+            store: dict[str, bytes] = {}
+            reqs: list[tuple[str, str]] = []
+            stop = threading.Event()
+            srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            srv.bind(sock_path)
+            srv.listen(8)
+            srv.settimeout(0.05)
+
+            def serve() -> None:
+                while not stop.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except _socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    with conn:
+                        data = b""
+                        while b"\r\n\r\n" not in data:
+                            chunk = conn.recv(4096)
+                            if not chunk:
+                                break
+                            data += chunk
+                        head, _, rest = data.partition(b"\r\n\r\n")
+                        lines = head.decode("ascii", "replace").split("\r\n")
+                        method, path = lines[0].split()[:2]
+                        clen = 0
+                        for ln in lines[1:]:
+                            if ln.lower().startswith("content-length:"):
+                                clen = int(ln.split(":", 1)[1].strip())
+                        while len(rest) < clen:
+                            chunk = conn.recv(4096)
+                            if not chunk:
+                                break
+                            rest += chunk
+                        reqs.append((method, path))
+                        if method == "PUT":
+                            store[path] = rest[:clen]
+                            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        elif method == "GET" and path in store:
+                            body = store[path]
+                            conn.sendall(
+                                f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+                                + body
+                            )
+                        else:
+                            conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+            th = threading.Thread(target=serve, daemon=True)
+            th.start()
+            try:
+                k = "a" * 64
+                self.assertIsNone(mod._cache_get(k, sock_path, None))
+                mod._cache_put(k, {"rc": 1, "out": "base-hit"}, sock_path, None)
+                got = mod._cache_get(k, sock_path, None)
+                self.assertIsNotNone(got)
+                self.assertEqual(got["rc"], 1)
+                self.assertEqual(got["out"], "base-hit")
+                self.assertIn(("PUT", f"/v1/ac/{mod.BASE_CACHE_PRISM_SCOPE}/{k}"), reqs)
+                self.assertIn(("GET", f"/v1/ac/{mod.BASE_CACHE_PRISM_SCOPE}/{k}"), reqs)
+            finally:
+                stop.set()
+                srv.close()
+                th.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

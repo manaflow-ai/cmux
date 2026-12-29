@@ -921,6 +921,86 @@ class BatchedStepPrefetchTest(unittest.TestCase):
         self.assertEqual([m for m, _p in calls404].count("POST"), 1)
         self.assertEqual([m for m, _p in calls404].count("GET"), 2)
 
+
+    def test_controller_batch_503_short_circuits_without_get_storm_and_falls_back_to_prism_ac(self) -> None:
+        import http.server
+        import threading
+
+        k1, k2 = "d" * 64, "e" * 64
+        calls: list[tuple[str, str]] = []
+
+        class Failing503Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or "0")
+                if length:
+                    self.rfile.read(length)
+                calls.append(("POST", self.path))
+                self.send_response(503)
+                self.end_headers()
+
+            def do_GET(self):
+                calls.append(("GET", self.path))
+                self.send_response(503)
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Failing503Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+
+        class StubPrismAC:
+            daemon_socket = None
+            down = False
+            def lookup_many(self, items):
+                return {name: ({"key": key, "step": name, "run_url": "prism://hit"} if key == k1 else None)
+                        for name, key, _a in items}
+
+        store = ci_steps.StepResults(base, True, {"repo": "o/r"}, prism_ac=StubPrismAC(), batch=True)
+        found = store.lookup_many([("s1", k1, False), ("s2", k2, False)])
+        self.assertTrue(store.down, "503 after retries must latch lookup down to stop GET storms")
+        self.assertFalse(store.write_down, "lookup 503 must not disable end-of-job writes")
+        self.assertEqual([m for m, _p in calls].count("GET"), 0, f"must not fall back to individual GETs on 503: {calls}")
+        self.assertEqual([m for m, _p in calls].count("POST"), ci_steps.RETRY_CALLS)
+        self.assertEqual(found["s1"]["run_url"], "prism://hit")
+        self.assertIsNone(found["s2"])
+
+    def test_step_results_probes_local_prismd_l1_before_controller_and_backfills(self) -> None:
+        k1, k2 = "1" * 64, "2" * 64
+        entries = {"s2": {"key": k2, "step": "s2", "run_url": "https://run/from-controller", "seconds": 5.0}}
+        base, calls = self._start_batch_controller(entries, support_batch=True)
+
+        class FakeL1PrismAC:
+            down = False
+            def __init__(self):
+                self.l1 = {(k1, "s1"): {"key": k1, "step": "s1", "run_url": "prismd://local-l1"}}
+                self.puts: list[tuple[str, str]] = []
+            def _live_daemon_socket(self):
+                return "/tmp/fake-prismd.sock"
+            def _daemon_has_many(self, _sock, pairs):
+                return {pair for pair in pairs if pair in self.l1}
+            def _daemon_get(self, _sock, key, step):
+                return self.l1.get((key, step))
+            def _daemon_put(self, _sock, key, step, _raw):
+                self.puts.append((key, step))
+                return True
+            def lookup_many(self, items):
+                return {name: None for name, _k, _a in items}
+
+        l1 = FakeL1PrismAC()
+        store = ci_steps.StepResults(base, True, {"repo": "o/r"}, prism_ac=l1, batch=True)
+        found = store.lookup_many([("s1", k1, False), ("s2", k2, False)])
+        self.assertEqual(found["s1"]["run_url"], "prismd://local-l1")
+        self.assertEqual(found["s2"]["run_url"], "https://run/from-controller")
+        # Only s2 missed L1, so controller received a single GET (not s1), and s2 was backfilled to L1!
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][0], "GET")
+        self.assertIn((k2, "s2"), l1.puts)
+
     def test_reuse_passes_batches_upfront_logs_summary_and_defers_unbuilt_inputs(self) -> None:
         import io
         from types import SimpleNamespace

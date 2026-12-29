@@ -2795,6 +2795,8 @@ class StepResults:
                 continue
             if status != 200:
                 self.failed("lookup", RuntimeError(f"HTTP {status}"))
+                if status in RETRY_STATUS:
+                    self.down = True
                 return None
             try:
                 found = json.loads(raw)
@@ -2848,6 +2850,8 @@ class StepResults:
                 continue
             if status != 200:
                 self.failed("batch lookup", RuntimeError(f"HTTP {status}"))
+                if status in RETRY_STATUS:
+                    self.down = True
                 return None
             try:
                 doc = json.loads(raw.decode("utf-8"))
@@ -2876,20 +2880,41 @@ class StepResults:
                 seen_names.add(name)
                 unique.append((name, key, is_audit))
         found: dict[str, dict | None] = {name: None for name, _k, _a in unique}
-        if not self.down:
-            batched = self._lookup_batch(unique) if self._batch_supported and len(unique) > 1 else None
+        l1_sock: str | None = None
+        if self.prism_ac is not None and hasattr(self.prism_ac, "_live_daemon_socket"):
+            l1_sock = self.prism_ac._live_daemon_socket()
+            if l1_sock:
+                local_present = self.prism_ac._daemon_has_many(l1_sock, [(key, name) for name, key, _a in unique])
+                for name, key, _a in unique:
+                    if (key, name) in local_present:
+                        hit = self.prism_ac._daemon_get(l1_sock, key, name)
+                        if hit is not None:
+                            found[name] = hit
+        controller_todo = [it for it in unique if not found.get(it[0])]
+        if controller_todo and not self.down:
+            batched = self._lookup_batch(controller_todo) if self._batch_supported and len(controller_todo) > 1 else None
             if batched is not None:
                 found.update(batched)
             elif not self.down:
-                if len(unique) == 1:
-                    name, key, is_audit = unique[0]
+                if len(controller_todo) == 1:
+                    name, key, is_audit = controller_todo[0]
                     found[name] = self.lookup(key, name, is_audit)
                 else:
-                    with ThreadPoolExecutor(max_workers=min(16, len(unique))) as pool:
-                        found = dict(zip(
-                            (name for name, _k, _a in unique),
-                            pool.map(lambda it: self.lookup(it[1], it[0], it[2]), unique),
-                        ))
+                    with ThreadPoolExecutor(max_workers=min(16, len(controller_todo))) as pool:
+                        for (name, _k, _a), hit in zip(
+                            controller_todo,
+                            pool.map(lambda it: self.lookup(it[1], it[0], it[2]), controller_todo),
+                        ):
+                            found[name] = hit
+            if l1_sock and self.prism_ac is not None:
+                for name, key, _a in controller_todo:
+                    hit = found.get(name)
+                    if hit is not None:
+                        try:
+                            raw_hit = json.dumps(hit, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                            self.prism_ac._daemon_put(l1_sock, key, name, raw_hit)
+                        except (OSError, TypeError, ValueError):
+                            pass
         if self.prism_ac is not None:
             missed = [it for it in unique if not found.get(it[0])]
             if missed:
