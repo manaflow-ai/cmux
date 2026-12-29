@@ -12,6 +12,7 @@
 // resizes; a step grows back only with room to spare (hysteresis), so a boundary never flaps. The
 // line fills the header's free room, so the time and the controls after it never move or clip.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Translate } from "../i18n";
@@ -75,26 +76,72 @@ export function HeadSummary({
     const box = line.current;
     const probes = probe.current;
     if (!box || !probes) return undefined;
-    const measured = readWidths(probes, kinds.length);
-    const fitWidth = (width: number) => {
-      const fitted = nextSummaryLevel(measured, width, levelRef.current);
+    const doc = box.ownerDocument;
+    let active = true;
+    let pending = false;
+    let measured: ReturnType<typeof readWidths> | undefined;
+    const fitWidth = (m: ReturnType<typeof readWidths>, width: number) => {
+      const fitted = nextSummaryLevel(m, width, levelRef.current);
       return countOnly && fitted > 0 ? Math.max(fitted, SUMMARY_COUNT_LEVEL) : fitted;
     };
-    setWidths(measured);
-    const initial = fitWidth(box.clientWidth);
-    levelRef.current = initial;
-    setLevel(initial);
-    return observeElementResize(box, (entry) => {
+    const ensureMeasured = () => {
+      if (!measured) measured = readWidths(probes, kinds.length);
+      return measured;
+    };
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const m = ensureMeasured();
+      setWidths(m);
+      if (box.clientWidth > 0) {
+        const initial = fitWidth(m, box.clientWidth);
+        levelRef.current = initial;
+        setLevel(initial);
+      }
+    }
+    let observing = false;
+    const stopResize = observeElementResize(box, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const raw = entry?.contentRect?.width;
       const width = raw && raw > 0 ? raw : box.clientWidth;
       if (width <= 0) return;
-      const next = fitWidth(width);
-      if (next === levelRef.current) return;
+      const hadMeasured = measured !== undefined;
+      const m = ensureMeasured();
+      const next = fitWidth(m, width);
+      if (hadMeasured && next === levelRef.current) return;
       levelRef.current = next;
-      return () => {
-        flushSync(() => setLevel(next));
+      const apply = () => {
+        if (!active) return;
+        if (!hadMeasured) setWidths(m);
+        setLevel(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const width = box.clientWidth;
+      if (width <= 0) return;
+      const hadMeasured = measured !== undefined;
+      const m = ensureMeasured();
+      const next = fitWidth(m, width);
+      if (hadMeasured && next === levelRef.current) return;
+      levelRef.current = next;
+      flushSync(() => {
+        if (!hadMeasured) setWidths(m);
+        setLevel(next);
+      });
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [kinds, countOnly]);
   const step =
     widths && level !== undefined && widths.kinds.length === kinds.length

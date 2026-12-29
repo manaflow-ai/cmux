@@ -15,6 +15,7 @@
 // An agent names its model only where it is not the workflow's. A running agent is a spinner, never
 // a pulsing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { compactTokens } from "../conversation/compactionNoteModel";
@@ -584,21 +585,54 @@ function OutputPreview({ text }: { text: string }) {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastLong: boolean | undefined;
-    if (node.clientHeight > 0) {
-      lastLong = node.scrollHeight - node.clientHeight > 1;
-      setLong(lastLong);
+    const readLong = () => {
+      if (node.clientHeight <= 0) return undefined;
+      return node.scrollHeight - node.clientHeight > 1;
+    };
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = readLong();
+      if (initial !== undefined) {
+        lastLong = initial;
+        setLong(initial);
+      }
     }
     // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
-    return observeElementResize(node, () => {
-      if (node.clientHeight <= 0) return;
-      const next = node.scrollHeight - node.clientHeight > 1;
-      if (next === lastLong) return;
+    let observing = false;
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readLong();
+      if (next === undefined || next === lastLong) return;
       lastLong = next;
-      return () => {
-        flushSync(() => setLong(next));
+      const apply = () => {
+        if (active) setLong(next);
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = readLong();
+      if (next !== undefined && next !== lastLong) {
+        lastLong = next;
+        flushSync(() => setLong(next));
+      }
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [text, open]);
   return (
     <>
