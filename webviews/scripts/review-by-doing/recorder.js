@@ -112,9 +112,24 @@
   };
   let typing;
   const flushTyping = () => {
-    if (typing) steps.push({ type: typing.text, into: typing.into });
+    if (typing) steps.push(typing.step);
     typing = undefined;
   };
+  // Monaco mirrors surrounding code into its textarea. Filling that value on replay would
+  // overwrite the candidate's code. A type step without `into` uses the focused editor's keyboard.
+  const editorInput = (el) => el instanceof HTMLTextAreaElement && el.matches(".monaco-editor textarea.inputarea");
+  const queueTyping = (el, step) => {
+    if (typing && typing.el !== el) flushTyping();
+    if (typing && !step.into) typing.step.type += step.type;
+    else typing = { el, step };
+  };
+  addEventListener(
+    "compositionend",
+    (event) => {
+      if (armed && editorInput(event.target) && event.data) queueTyping(event.target, { type: event.data });
+    },
+    true,
+  );
   let press;
   addEventListener(
     "pointerdown",
@@ -153,7 +168,12 @@
       const el = event.target;
       if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
       if (el instanceof HTMLInputElement && el.type === "password") return;
-      typing = { text: el.value, into: targetOf(el) };
+      if (editorInput(el)) {
+        // Keydown already recorded Enter and Backspace. Composition commits once at compositionend.
+        if (event.inputType === "insertText" && !event.isComposing && event.data) queueTyping(el, { type: event.data });
+        return;
+      }
+      queueTyping(el, { type: el.value, into: targetOf(el) });
     },
     true,
   );
@@ -163,7 +183,9 @@
       if (!armed) return;
       const named = ["Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Backspace"];
       const chord = event.metaKey || event.ctrlKey || event.altKey;
-      if (!named.includes(event.key) && !chord) return;
+      const editor = editorInput(event.target);
+      if (editor && event.isComposing) return;
+      if (!named.includes(event.key) && !chord && !(editor && event.key === "Delete")) return;
       flushTyping();
       const mods = [
         event.metaKey && "Meta",
