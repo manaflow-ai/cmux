@@ -53,7 +53,13 @@ export function hoverMessages(
     if (!message) continue;
     const at = message.at ?? ats[index];
     const count = Math.max(1, counts[index] ?? 1);
-    listed.push({ message, ...(at !== undefined && { at }), order: index, count });
+    const entry: { message: IncomingMessage; at?: number; order: number; count: number } = {
+      message,
+      order: index,
+      count,
+    };
+    if (at !== undefined) entry.at = at;
+    listed.push(entry);
     total += count;
   }
   if (listed.length > 1) {
@@ -70,40 +76,38 @@ export function hoverMessages(
 export function inboxHover(threads: readonly InboxThread[]): GroupHoverList {
   const entries: { message: IncomingMessage; at?: number; order: number; count: number }[] = [];
   let total = 0;
-  for (const thread of threads) {
+  for (let t = 0; t < threads.length; t += 1) {
+    const thread = threads[t]!;
     const newest = thread.messages?.at(-1)?.from || thread.from.at(-1) || "";
     const session = thread.fromSession ?? thread.sender?.session;
-    const sent = (name: string) => ({
-      name,
-      raw: "",
-      // The thread's session and family are its newest sender's: another sender's are its own.
-      ...(name === newest && session && { sessionId: session }),
-      ...(name === newest && thread.fromHarness && { harness: thread.fromHarness }),
-    });
     if (thread.messages?.length) {
-      for (const message of thread.messages) {
-        const own = message.sender?.session;
-        entries.push({
-          message: {
-            ...sent(message.from || newest),
-            text: message.text,
-            ...(own && { sessionId: own }),
-            ...(message.harness && { harness: message.harness }),
-            ...(message.unverified && { unverified: true as const }),
-          },
-          ...(message.at !== undefined && { at: message.at }),
+      for (let m = 0; m < thread.messages.length; m += 1) {
+        const message = thread.messages[m]!;
+        const name = message.from || newest;
+        const incoming: IncomingMessage = { name, raw: "", text: message.text };
+        // The thread's session and family are its newest sender's: another sender's are its own.
+        const resolvedSession = message.sender?.session || (name === newest ? session : undefined);
+        if (resolvedSession) incoming.sessionId = resolvedSession;
+        const resolvedHarness = message.harness || (name === newest ? thread.fromHarness : undefined);
+        if (resolvedHarness) incoming.harness = resolvedHarness;
+        if (message.unverified) incoming.unverified = true;
+        const entry: { message: IncomingMessage; at?: number; order: number; count: number } = {
+          message: incoming,
           order: entries.length,
           count: 1,
-        });
+        };
+        if (message.at !== undefined) entry.at = message.at;
+        entries.push(entry);
       }
       total += Math.max(thread.count, thread.messages.length);
     } else {
-      entries.push({
-        message: { ...sent(newest), text: thread.preview, ...(thread.unverified && { unverified: true as const }) },
-        order: entries.length,
-        count: Math.max(1, thread.count),
-      });
-      total += Math.max(1, thread.count);
+      const incoming: IncomingMessage = { name: newest, raw: "", text: thread.preview };
+      if (session) incoming.sessionId = session;
+      if (thread.fromHarness) incoming.harness = thread.fromHarness;
+      if (thread.unverified) incoming.unverified = true;
+      const count = Math.max(1, thread.count);
+      entries.push({ message: incoming, order: entries.length, count });
+      total += count;
     }
   }
   // Newest first: the messages acpmux timed by their time (a tie, the later in the notice first),
@@ -136,7 +140,7 @@ export function hoverSenders(list: GroupHoverList): { message: IncomingMessage; 
     }
     const sender = senders[at]!;
     sender.count += count;
-    sender.unverified ||= message.unverified === true;
+    if (message.unverified === true) sender.unverified = true;
   };
   // A newest line that stands for several (a thread that held only its preview): the rest are that
   // sender's earlier messages.
@@ -165,7 +169,7 @@ export function hoverThreads(list: GroupHoverList): { message: IncomingMessage; 
     }
     const thread = threads[seen]!;
     thread.count += count;
-    thread.unverified ||= message.unverified === true;
+    if (message.unverified === true) thread.unverified = true;
   }
   return threads;
 }

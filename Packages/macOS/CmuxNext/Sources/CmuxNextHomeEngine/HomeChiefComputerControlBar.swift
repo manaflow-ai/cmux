@@ -10,6 +10,36 @@ import CmuxNextHomeModel
 /// the status at its leading edge and the button at its trailing edge (Lawrence's reference, 2026-11-04).
 @MainActor
 public final class HomeChiefComputerControlBar: NSStackView {
+    struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    struct AppliedFillKey: Equatable {
+        let fill: ColorKey
+        let border: ColorKey
+        let borderWidth: CGFloat
+    }
+
+    private struct AppliedRedrawKey: Equatable {
+        let line: Line
+        let statusText: String
+        let isFailed: Bool
+        let buttonTitle: String
+        let isPrimary: Bool
+        let isEnabled: Bool
+    }
+
     /// What the bar shows for a lease.
     public nonisolated struct Line: Equatable, Sendable {
         public nonisolated enum Action: String, Equatable, Sendable, Decodable { case takeOver, giveBack }
@@ -64,12 +94,10 @@ public final class HomeChiefComputerControlBar: NSStackView {
     private(set) var shown: Line?
     /// Why the last Take Over or Give Back did not go through; cleared by the next lease change.
     private var failed = false
-    struct FillState: Equatable {
-        let backgroundColor: CGColor
-        let borderColor: CGColor
-        let borderWidth: CGFloat
-    }
-    struct RedrawKey: Equatable {
+    /// A Take Over or Give Back on its way.
+    private var busy: Task<Void, Never>?
+    private var token: AnyObject?
+    struct RedrawInputKey: Equatable {
         let hasSource: Bool
         let state: HomeChiefComputerControlState?
         let chief: String
@@ -77,11 +105,11 @@ public final class HomeChiefComputerControlBar: NSStackView {
         let isBusy: Bool
         let language: String?
     }
-    /// A Take Over or Give Back on its way.
-    private var busy: Task<Void, Never>?
-    private var token: AnyObject?
-    private(set) var appliedFillState: FillState?
-    private(set) var appliedRedrawKey: RedrawKey?
+    private(set) var appliedFillKey: AppliedFillKey?
+    private var appliedRedrawKey: AppliedRedrawKey?
+    private(set) var appliedRedrawInputKey: RedrawInputKey?
+    var onApplyFill: (@MainActor () -> Void)?
+    var onRedrawControls: (@MainActor () -> Void)?
 
     public init() {
         super.init(frame: .zero)
@@ -124,16 +152,20 @@ public final class HomeChiefComputerControlBar: NSStackView {
 
     /// The bar's V3 surface (`Palette.groupFill` + hairline border), in its view's theme.
     private func applyFill() {
-        let borderWidth = Metrics.lineWidth(1 / (window?.backingScaleFactor ?? 2))
+        let scale = window?.backingScaleFactor ?? 2
+        let borderWidth = Metrics.lineWidth(1 / scale)
         performWithTheme {
-            let bg = Palette.groupFill.cgColor
-            let border = Palette.paneBorder.cgColor
-            let state = FillState(backgroundColor: bg, borderColor: border, borderWidth: borderWidth)
-            guard appliedFillState != state else { return }
-            appliedFillState = state
+            let fill = Palette.groupFill
+            let border = Palette.paneBorder
+            let key = AppliedFillKey(fill: ColorKey(fill), border: ColorKey(border), borderWidth: borderWidth)
+            guard appliedFillKey != key else { return }
+            appliedFillKey = key
+            let bg = fill.cgColor
+            let bc = border.cgColor
             if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
-            if layer?.borderColor != border { layer?.borderColor = border }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
             if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            onApplyFill?()
         }
     }
 
@@ -166,25 +198,39 @@ public final class HomeChiefComputerControlBar: NSStackView {
         let hasSource = source != nil
         let currentState = hasSource ? state : nil
         let chiefName = hasSource ? chief() : ""
-        let key = RedrawKey(hasSource: hasSource, state: currentState, chief: chiefName,
-                            failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage)
-        guard appliedRedrawKey != key else { return }
-        appliedRedrawKey = key
+        let inputKey = RedrawInputKey(hasSource: hasSource, state: currentState, chief: chiefName,
+                                      failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage)
+        guard appliedRedrawInputKey != inputKey else { return }
+        appliedRedrawInputKey = inputKey
         let line = hasSource ? Self.line(currentState, chief: chiefName) : nil
         shown = line
         let hidden = line == nil
         if isHidden != hidden { isHidden = hidden }
-        guard let line else { return }
-        let nextStatus = failed ? HomeEngineStrings.computerControlFailed(chiefName) : line.status
-        if status.stringValue != nextStatus { status.stringValue = nextStatus }
+        guard let line else {
+            appliedRedrawKey = nil
+            return
+        }
+        let statusText = failed ? HomeEngineStrings.computerControlFailed(chiefName) : line.status
+        let isPrimary = line.action == .giveBack
+        let buttonTitle = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chiefName)
+        let isEnabled = busy == nil
+        let key = AppliedRedrawKey(
+            line: line,
+            statusText: statusText,
+            isFailed: failed,
+            buttonTitle: buttonTitle,
+            isPrimary: isPrimary,
+            isEnabled: isEnabled
+        )
+        guard appliedRedrawKey != key else { return }
+        appliedRedrawKey = key
+        if status.stringValue != statusText { status.stringValue = statusText }
         let nextInk: ThemeInk = failed ? .danger : .primary
         if status.ink != nextInk { status.ink = nextInk }
-        let nextPrimary = line.action == .giveBack
-        if button.isPrimary != nextPrimary { button.isPrimary = nextPrimary }
-        let nextTitle = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chiefName)
-        if button.title != nextTitle { button.title = nextTitle }
-        let nextEnabled = busy == nil
-        if button.isEnabled != nextEnabled { button.isEnabled = nextEnabled }
+        if button.isPrimary != isPrimary { button.isPrimary = isPrimary }
+        if button.title != buttonTitle { button.title = buttonTitle }
+        if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
+        onRedrawControls?()
     }
 
     /// Take Over (a Cloud machine's desktop opens to drive it) or Give Back. The lease's own change

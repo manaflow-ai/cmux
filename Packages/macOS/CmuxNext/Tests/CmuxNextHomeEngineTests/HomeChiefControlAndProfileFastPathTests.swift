@@ -6,15 +6,15 @@ import Testing
     @Test func controlBarCachesFillStateAndRedrawKey() throws {
         let bar = HomeChiefComputerControlBar()
         bar.viewDidChangeEffectiveAppearance()
-        let fill = try #require(bar.appliedFillState)
+        let fill = try #require(bar.appliedFillKey)
         bar.viewDidChangeEffectiveAppearance()
-        #expect(bar.appliedFillState == fill)
+        #expect(bar.appliedFillKey == fill)
 
         bar.redraw()
-        let key1 = try #require(bar.appliedRedrawKey)
+        let key1 = try #require(bar.appliedRedrawInputKey)
         #expect(!key1.hasSource)
         bar.redraw()
-        #expect(bar.appliedRedrawKey == key1)
+        #expect(bar.appliedRedrawInputKey == key1)
     }
 
     @Test func profileViewUsesZeroAllocShapeKeyAndControlKey() throws {
