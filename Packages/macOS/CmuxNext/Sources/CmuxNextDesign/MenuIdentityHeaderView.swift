@@ -48,15 +48,18 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         FocusRoute(.person, "a click on the menu's name field box").moveKeyboard(in: window, to: field)
     }
 
+    private var cachedFieldBoxPath: (rect: NSRect, path: CGPath)?
+
     /// The field's box: a faint fill in the label's ink, so it reads in a light or dark menu.
     public override func draw(_ dirtyRect: NSRect) {
         guard field != nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let box = fieldBox
-        guard box.width > 0, box.height > 0 else { return }
-        let radius = max(0, min(Self.boxRadius, min(box.width, box.height) / 2))
-        ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.07).cgColor)
-        ctx.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.fillPath()
+        let box = fieldBox; guard box.width > 0, box.height > 0 else { return }
+        let path: CGPath
+        if let cached = cachedFieldBoxPath, cached.rect == box { path = cached.path } else {
+            let r = max(0, min(Self.boxRadius, min(box.width, box.height) / 2))
+            let built = CGPath(roundedRect: box, cornerWidth: r, cornerHeight: r, transform: nil); cachedFieldBoxPath = (box, built); path = built
+        }
+        ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.07).cgColor); ctx.addPath(path); ctx.fillPath()
     }
 
     public override func layout() {
@@ -332,18 +335,14 @@ public final class MenuSwatchStrip: NSView {
                 ctx.addLine(to: CGPoint(x: inset.maxX, y: inset.maxY))
                 ctx.strokePath()
                 if let ringColor = index == hovered ? hoverRing : clearIsCurrent ? currentRing : nil {
-                    ctx.setStrokeColor(ringColor)
-                    ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
+                    ctx.setStrokeColor(ringColor); ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
                 }
                 continue
             }
-            let choice = index - offset
-            let color = colors.indices.contains(choice) ? colors[choice] : nil
-            ctx.setFillColor(color?.markColor.cgColor ?? unknown)
-            ctx.fillEllipse(in: rect)
+            let choice = index - offset, color = colors.indices.contains(choice) ? colors[choice] : nil
+            ctx.setFillColor(color?.markColor.cgColor ?? unknown); ctx.fillEllipse(in: rect)
             if let ringColor = index == hovered ? hoverRing : (color != nil && color == current) ? currentRing : nil {
-                ctx.setStrokeColor(ringColor)
-                ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
+                ctx.setStrokeColor(ringColor); ctx.strokeEllipse(in: rect.insetBy(dx: -2.5, dy: -2.5))
             }
         }
     }
