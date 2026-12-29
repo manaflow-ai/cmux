@@ -54,7 +54,7 @@ export CMUX_HOT_APPLY_STATE_DIR="$work/state"
 side="$root/scripts/cmux-next/side-instance.sh"
 cleanup() {
   "$side" remove hotapply >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && { if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$mnt"; else hdiutil detach "$mnt" >/dev/null 2>&1; fi; }
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -67,7 +67,7 @@ fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$mnt"; else hdiutil detach "$mnt" >/dev/null; fi; mnt=""
 "$side" make hotapply --from "$work/app/cmux NIGHTLY.app" --label "cmux hot-apply" >&2 || exit 3
 app="$("$side" path hotapply)"
 eval "$("$side" env hotapply)"

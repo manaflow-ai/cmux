@@ -2,31 +2,56 @@ import type { AcpmuxRow } from "../agent-session/acpmux/model";
 
 /** Topology changes notify the virtualizer; token changes notify only their mounted reply.
  * The committed prefix is copied only when committed rows or live run membership changes. */
+type RowListenerGroup = {
+  set: Set<() => void>;
+  snapshot: (() => void)[] | null;
+};
+
+const EMPTY_ROWS: readonly AcpmuxRow[] = [];
+
 export class ChiefTranscript {
-  private committed: readonly AcpmuxRow[] = [];
-  private live: readonly AcpmuxRow[] = [];
-  private value: { rows: readonly AcpmuxRow[]; working: boolean } = { rows: [], working: false };
+  private committed: readonly AcpmuxRow[] = EMPTY_ROWS;
+  private live: readonly AcpmuxRow[] = EMPTY_ROWS;
+  private value: { rows: readonly AcpmuxRow[]; working: boolean } = { rows: EMPTY_ROWS, working: false };
   private readonly listeners = new Set<() => void>();
-  private readonly rowListeners = new Map<string, Set<() => void>>();
+  private listenersSnapshot: (() => void)[] | null = null;
+  private readonly rowListeners = new Map<string, RowListenerGroup>();
   private current = new Map<string, AcpmuxRow>();
 
   snapshot = () => this.value;
   row = (id: string) => this.current.get(id);
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
       this.listeners.delete(listener);
+      this.listenersSnapshot = null;
     };
   };
   subscribeRow = (id: string, listener: () => void) => {
     let group = this.rowListeners.get(id);
-    if (!group) this.rowListeners.set(id, (group = new Set()));
-    group.add(listener);
+    if (!group) {
+      group = { set: new Set(), snapshot: null };
+      this.rowListeners.set(id, group);
+    }
+    group.set.add(listener);
+    group.snapshot = null;
     return () => {
-      group.delete(listener);
-      if (!group.size) this.rowListeners.delete(id);
+      group.set.delete(listener);
+      group.snapshot = null;
+      if (group.set.size === 0) this.rowListeners.delete(id);
     };
   };
+
+  private notifyRow(id: string): void {
+    const group = this.rowListeners.get(id);
+    if (!group || group.set.size === 0) return;
+    if (group.snapshot === null) {
+      group.snapshot = Array.from(group.set);
+    }
+    const snapshot = group.snapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  }
 
   update = (committed: readonly AcpmuxRow[], live: readonly AcpmuxRow[]) => {
     const prevLive = this.live;
@@ -65,30 +90,31 @@ export class ChiefTranscript {
         }
       }
       if (changedIds) {
-        for (let i = 0; i < changedIds.length; i += 1) {
-          const group = rowListeners.get(changedIds[i]!);
-          if (group) for (const listener of group) listener();
-        }
+        for (let i = 0; i < changedIds.length; i += 1) this.notifyRow(changedIds[i]!);
       } else if (changedId !== undefined) {
-        const group = rowListeners.get(changedId);
-        if (group) for (const listener of group) listener();
+        this.notifyRow(changedId);
       }
       return;
     }
     const previous = this.current;
     const nextCurrent = new Map<string, AcpmuxRow>();
     if (structural) {
-      const rows = committed.slice();
+      const rows = committed.length === 0 ? live : liveLen === 0 ? committed : [...committed, ...live];
       let working = false;
       for (let i = 0; i < liveLen; i += 1) {
         const row = live[i]!;
-        rows.push(row);
         nextCurrent.set(row.id, row);
         if (row.streaming) working = true;
       }
       this.current = nextCurrent;
       this.value = { rows, working };
-      for (const listener of this.listeners) listener();
+      if (this.listeners.size > 0) {
+        if (this.listenersSnapshot === null) {
+          this.listenersSnapshot = Array.from(this.listeners);
+        }
+        const snapshot = this.listenersSnapshot;
+        for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+      }
     } else {
       for (let i = 0; i < liveLen; i += 1) {
         const row = live[i]!;
@@ -96,19 +122,12 @@ export class ChiefTranscript {
       }
       this.current = nextCurrent;
     }
-    if (this.rowListeners.size > 0) {
-      for (const [id, prevRow] of previous) {
-        if (nextCurrent.get(id) !== prevRow) {
-          const group = this.rowListeners.get(id);
-          if (group) for (const listener of group) listener();
-        }
-      }
-      for (const [id, nextRow] of nextCurrent) {
-        if (!previous.has(id) && nextRow !== undefined) {
-          const group = this.rowListeners.get(id);
-          if (group) for (const listener of group) listener();
-        }
-      }
+    if (this.rowListeners.size === 0) return;
+    for (const [id, prevRow] of previous) {
+      if (nextCurrent.get(id) !== prevRow) this.notifyRow(id);
+    }
+    for (const [id] of nextCurrent) {
+      if (!previous.has(id)) this.notifyRow(id);
     }
   };
 }

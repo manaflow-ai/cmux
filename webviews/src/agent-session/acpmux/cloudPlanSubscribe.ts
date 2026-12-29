@@ -23,13 +23,15 @@ export type CloudPlanSubscribeState = {
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 const INITIAL: CloudPlanSubscribeState = { waiting: false };
+const DEFAULT_READ_PLAN = () => readCloudPlanFresh();
+const NOOP = () => undefined;
 
 export function createCloudPlanSubscribe({
   call = postNative,
   watchKey = watchPageKey,
   isKey = pageIsKey,
-  readPlan = () => readCloudPlanFresh(),
-  onReady = () => undefined,
+  readPlan = DEFAULT_READ_PLAN,
+  onReady = NOOP,
 }: {
   call?: Call;
   watchKey?: (run: () => void) => () => void;
@@ -41,14 +43,23 @@ export function createCloudPlanSubscribe({
 } = {}) {
   let state = INITIAL;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   let unwatch: (() => void) | undefined;
   /// What the held start needs of the plan; undefined once it went, or after a reset.
   let wanted: ((plan: CloudPlanView) => boolean) | undefined;
   /// Each read's turn: an answer to an older read than the latest, or one after a reset, changes nothing.
   let turn = 0;
+  const notifyListeners = () => {
+    if (listeners.size === 0) return;
+    if (listenersSnapshot === null) {
+      listenersSnapshot = Array.from(listeners);
+    }
+    const snapshot = listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+  };
   const set = (next: Partial<CloudPlanSubscribeState>) => {
     state = { ...state, ...next };
-    for (const listener of listeners) listener();
+    notifyListeners();
   };
   const stopWaiting = () => {
     unwatch?.();
@@ -71,7 +82,11 @@ export function createCloudPlanSubscribe({
     snapshot: () => state,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
-      return () => void listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        listeners.delete(listener);
+        listenersSnapshot = null;
+      };
     },
     /// Subscribe to `plan`; `ready` says whether a plan read later admits the held start.
     start(plan: CloudPlanId, ready: (plan: CloudPlanView) => boolean) {
@@ -105,7 +120,7 @@ export function createCloudPlanSubscribe({
       stopWaiting();
       if (state !== INITIAL) {
         state = INITIAL;
-        for (const listener of listeners) listener();
+        notifyListeners();
       }
     },
   };

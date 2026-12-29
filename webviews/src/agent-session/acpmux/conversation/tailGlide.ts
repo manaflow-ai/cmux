@@ -215,6 +215,15 @@ const VIEW_EDGE_PX = 1;
 const missesView = (top: number, bottom: number, view: { top: number; bottom: number }) =>
   bottom <= view.top + VIEW_EDGE_PX || top >= view.bottom - VIEW_EDGE_PX;
 
+function maxOverDepth(over: readonly { by: number }[]): number {
+  let max = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < over.length; i += 1) {
+    const by = over[i]!.by;
+    if (by > max) max = by;
+  }
+  return Math.ceil(max);
+}
+
 export function createTailGlide(): TailGlide {
   let last: Placement | undefined;
   let lastTracked = false;
@@ -251,9 +260,18 @@ export function createTailGlide(): TailGlide {
     const done = () => {
       const ended = playing.delete(animation) && playing.size === 0;
       if (ended) clearance = [];
-      const left = onRow.get(row)?.filter((other) => other !== animation);
-      if (left?.length) onRow.set(row, left);
-      else onRow.delete(row);
+      const current = onRow.get(row);
+      if (current) {
+        if (current.length === 1 && current[0] === animation) {
+          onRow.delete(row);
+        } else {
+          const idx = current.indexOf(animation);
+          if (idx >= 0) {
+            current.splice(idx, 1);
+            if (current.length === 0) onRow.delete(row);
+          }
+        }
+      }
       if (ended) rested?.();
     };
     animation.addEventListener("finish", done, { once: true });
@@ -276,8 +294,7 @@ export function createTailGlide(): TailGlide {
         clip.cancel();
         continue;
       }
-      const depth = (over: { by: number }[]) => Math.ceil(Math.max(...over.map((each) => each.by)));
-      if (depth(rest) === depth(of.over)) {
+      if (maxOverDepth(rest) === maxOverDepth(of.over)) {
         of.over = rest;
         continue;
       }
@@ -303,7 +320,7 @@ export function createTailGlide(): TailGlide {
   };
   /// Clips `row`'s bottom by the most any row under it needs, opening on `timed`.
   const clipOn = (row: HTMLElement, over: { glide?: Animation; by: number }[], timed: KeyframeAnimationOptions) => {
-    const by = Math.ceil(Math.max(...over.map((each) => each.by)));
+    const by = maxOverDepth(over);
     const animation = row.animate([{ clipPath: clipBottom(by) }, { clipPath: clipBottom(0) }], timed);
     keep(row, animation);
     clips.set(animation, { row, timed, over });
@@ -328,16 +345,35 @@ export function createTailGlide(): TailGlide {
     slides: Map<HTMLElement, Animation>,
     passClips: { row: HTMLElement; clip: Animation }[],
   ) => {
-    const moving = [...slides].filter(([, slide]) => live(slide));
-    if (!moving.length && !passClips.some(({ clip }) => live(clip))) return;
+    let hasLiveSlide = false;
+    for (const slide of slides.values()) {
+      if (live(slide)) {
+        hasLiveSlide = true;
+        break;
+      }
+    }
+    let hasLiveClip = false;
+    if (!hasLiveSlide) {
+      for (let i = 0; i < passClips.length; i += 1) {
+        if (live(passClips[i]!.clip)) {
+          hasLiveClip = true;
+          break;
+        }
+      }
+    }
+    if (!hasLiveSlide && !hasLiveClip) return;
     const shown = readView();
     if (!shown) return;
-    for (const [row] of moving) {
-      const box = row.getBoundingClientRect();
-      const by = drawnY(row);
-      if (missesView(box.top + Math.min(0, -by), box.bottom + Math.max(0, -by), shown)) cancelOn(row);
+    if (hasLiveSlide) {
+      for (const [row, slide] of slides) {
+        if (!live(slide)) continue;
+        const box = row.getBoundingClientRect();
+        const by = drawnY(row);
+        if (missesView(box.top + Math.min(0, -by), box.bottom + Math.max(0, -by), shown)) cancelOn(row);
+      }
     }
-    for (const { row, clip } of passClips) {
+    for (let i = 0; i < passClips.length; i += 1) {
+      const { row, clip } = passClips[i]!;
       if (!live(clip)) continue;
       const box = row.getBoundingClientRect();
       if (missesView(box.top, box.bottom, shown)) clip.cancel();
@@ -360,8 +396,14 @@ export function createTailGlide(): TailGlide {
     stop,
     refresh(thread, view) {
       if (!thread || !last || !activePass || !clearance.length || refreshing) return;
-      if (![...playing].some((animation) => glides.has(animation) && live(animation))) return;
-      const held = [...playing].some((animation) => glides.has(animation) && animation.playState === "paused");
+      let hasLiveGlide = false;
+      let held = false;
+      for (const animation of playing) {
+        if (!glides.has(animation)) continue;
+        if (live(animation)) hasLiveGlide = true;
+        if (animation.playState === "paused") held = true;
+      }
+      if (!hasLiveGlide) return;
       refreshing = true;
       try {
         api.place(
@@ -382,8 +424,12 @@ export function createTailGlide(): TailGlide {
     onRest(next) {
       rested = next;
     },
-    moving: () =>
-      [...playing].some((animation) => animation.playState !== "finished" && animation.playState !== "idle"),
+    moving: () => {
+      for (const animation of playing) {
+        if (live(animation)) return true;
+      }
+      return false;
+    },
     hold() {
       for (const animation of playing) animation.pause();
     },
@@ -436,8 +482,15 @@ export function createTailGlide(): TailGlide {
         anchor = activePass.anchor;
       }
       if (anchor === undefined) return;
-      const heldBeforeRefresh =
-        updateOnly && [...playing].some((animation) => glides.has(animation) && animation.playState === "paused");
+      let heldBeforeRefresh = false;
+      if (updateOnly) {
+        for (const animation of playing) {
+          if (glides.has(animation) && animation.playState === "paused") {
+            heldBeforeRefresh = true;
+            break;
+          }
+        }
+      }
       // Clearance belongs to live glides even after their chase anchor unmounts.
       // An update-only pass applies no deltas and needs no anchor.
       const toIndex = updateOnly ? (now.placed.mounted[0]?.first ?? -1) : now.placed.indexOf(anchor);
@@ -478,7 +531,13 @@ export function createTailGlide(): TailGlide {
         start: number;
       };
       const moving: { id: string; moved: number; held: number }[] = [];
-      const hasGlide = [...playing].some((animation) => glides.has(animation) && live(animation));
+      let hasGlide = false;
+      for (const animation of playing) {
+        if (glides.has(animation) && live(animation)) {
+          hasGlide = true;
+          break;
+        }
+      }
       const mayCarry = !updateOnly && carry !== undefined && now.placed.indexOf(carry.id) >= toIndex;
       if (!refreshing)
         for (const { first, last: end } of now.placed.mounted)
@@ -530,11 +589,15 @@ export function createTailGlide(): TailGlide {
         moved,
         start,
       });
-      for (const { id, moved, held } of moving) {
+      const inParts = new Set<HTMLElement>();
+      for (let i = 0; i < moving.length; i += 1) {
+        const { id, moved, held } = moving[i]!;
         const row = rowOf(thread, now.placed, id);
-        if (row) parts.push(read(row, id, moved, -moved - held));
+        if (row) {
+          parts.push(read(row, id, moved, -moved - held));
+          inParts.add(row);
+        }
       }
-      const inParts = new Set(parts.map((part) => part.row));
       for (const row of onRow.keys()) {
         const id = row.dataset.rowId;
         if (inParts.has(row) || id === undefined || id === pinned) continue;
@@ -548,28 +611,42 @@ export function createTailGlide(): TailGlide {
       if (!parts.length) return;
       // A gliding row starts from where it is drawn: the glide's part of its translate, read with and
       // without it (a CSS entrance on the row plays on under it), in two style reads for all.
-      const gliding = parts.filter((part) => onRow.has(part.row));
-      if (gliding.length) {
-        const drawn = gliding.map((part) => drawnY(part.row));
-        for (const part of gliding) cancelOn(part.row);
-        gliding.forEach((part, index) => (part.start += drawn[index]! - drawnY(part.row)));
+      let gliding: Part[] | undefined;
+      let drawn: number[] | undefined;
+      for (let i = 0; i < parts.length; i += 1) {
+        const part = parts[i]!;
+        if (onRow.has(part.row)) {
+          gliding ??= [];
+          drawn ??= [];
+          gliding.push(part);
+          drawn.push(drawnY(part.row));
+        }
+      }
+      if (gliding && drawn) {
+        for (let i = 0; i < gliding.length; i += 1) cancelOn(gliding[i]!.row);
+        for (let i = 0; i < gliding.length; i += 1) {
+          const part = gliding[i]!;
+          part.start += drawn[i]! - drawnY(part.row);
+        }
       }
       // Out of the view, a row is drawn at its place at once: no glide plays where nobody sees it
       // (Leo, 2026-11-22: "some nonsense ABOVE folds...? and plays an animation!?"). Uses the drawn box
       // now and where its glide would start; a row whose span misses the view glides for no one. One
       // view read and one box read per moving row.
       const shown = readView?.();
-      const seen = (part: Part) => {
+      const seenRow = (row: HTMLElement, start: number) => {
         if (!shown) return true;
-        const box = part.row.getBoundingClientRect();
-        return !missesView(box.top + Math.min(0, part.start), box.bottom + Math.max(0, part.start), shown);
+        const box = row.getBoundingClientRect();
+        return !missesView(box.top + Math.min(0, start), box.bottom + Math.max(0, start), shown);
       };
-      if (shown) for (const part of parts) if (part.start !== 0 && !seen(part)) part.start = 0;
-      const { ms, easing } = timing(
-        thread,
-        look,
-        parts.reduce((most, part) => Math.max(most, Math.abs(part.start)), 0),
-      );
+      let maxMove = 0;
+      for (let i = 0; i < parts.length; i += 1) {
+        const part = parts[i]!;
+        if (shown && part.start !== 0 && !seenRow(part.row, part.start)) part.start = 0;
+        const absStart = Math.abs(part.start);
+        if (absStart > maxMove) maxMove = absStart;
+      }
+      const { ms, easing } = timing(thread, look, maxMove);
       if (!(ms > 0)) return;
       if (mayCarry && carry && parts.some((part) => part.row.dataset.rowId === carry.id)) carry.used = true;
       const timed = { duration: ms, easing };
@@ -629,23 +706,33 @@ export function createTailGlide(): TailGlide {
           take(index);
         }
       }
-      const laid = [...still.filter((part) => part.bottom > reach), ...parts]
-        .filter((part) => part.bottom > part.top)
-        .sort((a, b) => a.top - b.top);
+      const laid: Part[] = [];
+      for (let i = 0; i < still.length; i += 1) {
+        const part = still[i]!;
+        if (part.bottom > reach && part.bottom > part.top) laid.push(part);
+      }
+      for (let i = 0; i < parts.length; i += 1) {
+        const part = parts[i]!;
+        if (part.bottom > part.top) laid.push(part);
+      }
+      if (laid.length > 1) laid.sort((a, b) => a.top - b.top);
       // Keep the first clear predecessor too: its next line can reach this glide before placement
       // changes. It joins the clipping sweep only once its box reaches it.
       clearance = slides.size ? [...still, ...parts] : [];
       activePass = slides.size ? { anchor, pinned, view: readView } : undefined;
       for (let index = 0; index < laid.length; index++) {
         const upper = laid[index]!;
-        const over: { glide?: Animation; by: number }[] = [];
-        for (const lower of laid.slice(index + 1)) {
+        let over: { glide?: Animation; by: number }[] | undefined;
+        for (let j = index + 1; j < laid.length; j += 1) {
+          const lower = laid[j]!;
           const by = upper.start - lower.start - (lower.top - upper.bottom);
-          if (by >= MIN_MOVE_PX) over.push({ glide: slides.get(lower.row), by });
+          if (by >= MIN_MOVE_PX) {
+            over ??= [];
+            over.push({ glide: slides.get(lower.row), by });
+          }
         }
         // A row out of the view is never clipped: nothing it draws over shows.
-        if (over.length && seen({ ...upper, start: 0 }))
-          passClips.push({ row: upper.row, clip: clipOn(upper.row, over, timed) });
+        if (over && seenRow(upper.row, 0)) passClips.push({ row: upper.row, clip: clipOn(upper.row, over, timed) });
       }
       // The scroller can move before the first frame (follow chase, same-frame scroll): then a glide
       // whose remaining path misses the view ends drawn at its place with its clips, and a clip on a
@@ -654,8 +741,22 @@ export function createTailGlide(): TailGlide {
         thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
           // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
           // active clearance span; unchanged boxes start no new pass or frame.
-          if ([...slides.values()].some(live) || passClips.some(({ clip }) => live(clip)))
-            api.refresh(thread, readView);
+          let anyLive = false;
+          for (const slide of slides.values()) {
+            if (live(slide)) {
+              anyLive = true;
+              break;
+            }
+          }
+          if (!anyLive) {
+            for (let i = 0; i < passClips.length; i += 1) {
+              if (live(passClips[i]!.clip)) {
+                anyLive = true;
+                break;
+              }
+            }
+          }
+          if (anyLive) api.refresh(thread, readView);
           finishUnseen(readView, slides, passClips);
         });
       if (heldBeforeRefresh) api.hold();

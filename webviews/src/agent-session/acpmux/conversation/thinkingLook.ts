@@ -125,6 +125,7 @@ const same = (a: ThinkingLook, b: ThinkingLook) =>
 
 let current = DEFAULT_THINKING_LOOK;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /** Writes the look on `root`: nothing at all for a default, so today's page is unchanged. */
 export function applyThinkingLook(root: HTMLElement, look: ThinkingLook): void {
@@ -158,12 +159,22 @@ export function configureThinkingLook(values: Record<string, unknown> | undefine
   if (target) applyThinkingLook(target, next);
   if (same(next, current)) return;
   current = next;
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 
