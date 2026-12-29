@@ -192,16 +192,17 @@ export function awaitsOriginals(
 function originalLink(image: ComposerAttachment): ComposerAttachment {
   const path = image.originalPath!;
   const name = image.originalName || path.slice(path.lastIndexOf("/") + 1) || image.name;
-  return {
+  const link: ComposerAttachment = {
     id: image.id,
     kind: "link",
-    ...(image.inline ? { inline: true } : {}),
     name,
     mimeType: "",
     size: 0,
     path,
     saved: true,
   };
+  if (image.inline) link.inline = true;
+  return link;
 }
 
 /// The attachments that must upload at the Send for the prompt to fit `budget` once the saved

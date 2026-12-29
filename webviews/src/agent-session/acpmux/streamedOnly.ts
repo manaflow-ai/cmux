@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { drawsAsIs, streamingRowBlocked, textOnlyRow } from "./streamingRow";
 import { inlineThoughtRows } from "./conversation/inlineThoughts";
 import { keptPrefix } from "./conversation/prefixFlatMap";
@@ -12,12 +12,24 @@ import { sameButRows, toolRowOutputGrew } from "./liveToolOutput";
 /// pane's rows is open (`streamingRowBlocked`), and never for text that holds the model's reasoning
 /// (conversation/inlineThoughts.ts): the pane's shaping draws that as thoughts, the fast path would
 /// paste it in as the reply.
+// Reusable 1-element scratch arrays for single-row `textOnlyRow` checks (cleared immediately after use).
+const ONE_SHOWN: AcpmuxRow[] = [undefined as unknown as AcpmuxRow];
+const ONE_REPLY: AcpmuxRow[] = [undefined as unknown as AcpmuxRow];
+
 export function streamedOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): number {
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  if (keys.length !== Object.keys(before).length) return -1;
-  for (const key of keys) if (key !== "rows" && !Object.is(before[key], after[key])) return -1;
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (key !== "rows" && (!Object.hasOwn(before, key) || !Object.is(before[key], after[key]))) return -1;
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  if (afterCount !== beforeCount) return -1;
   if (streamingRowBlocked()) return -1;
   const at = textOnlyRow(drawn.rows, next.rows);
   return at >= 0 && drawsAsIs(drawn.rows[at]!) && !inlineThoughtRows(next.rows[at]!) ? at : -1;
@@ -58,7 +70,12 @@ export function streamedWithToolOutput(
   if (text < 0) return undefined;
   const shown = drawn.rows[text]!;
   const reply = rows[text]!;
-  if (textOnlyRow([shown], [reply]) !== 0 || !drawsAsIs(shown) || inlineThoughtRows(reply)) return undefined;
+  ONE_SHOWN[0] = shown;
+  ONE_REPLY[0] = reply;
+  const singleMatch = textOnlyRow(ONE_SHOWN, ONE_REPLY);
+  ONE_SHOWN[0] = undefined as unknown as AcpmuxRow;
+  ONE_REPLY[0] = undefined as unknown as AcpmuxRow;
+  if (singleMatch !== 0 || !drawsAsIs(shown) || inlineThoughtRows(reply)) return undefined;
   if (tool < 0) return { at: text, call: undefined };
   // Last: the call's test keeps the end of the output it read (liveToolOutput.ts `namesSomething`).
   const call = toolRowOutputGrew(received.rows[tool], rows[tool]);

@@ -79,6 +79,7 @@ chmod +x "$TMP_DIR/fake-xcodebuild.sh"
 # calls reload.sh directly), while a local reload keeps invoking xcodebuild.
 set_xcodebuild_command_body="$(sed -n '/^set_xcodebuild_command() {/,/^}/p' "$RELOAD")"
 reload_is_measurement_step() { return 1; }
+reload_derived_data_is_warm_slot() { return 1; }
 SCRIPT_DIR="$ROOT_DIR/scripts"
 DERIVED_DATA="$TMP_DIR/derived"
 RELOAD_LOG="$TMP_DIR/reload.log"
@@ -328,10 +329,12 @@ fi
 
 # A silent build that is still using CPU (one long Swift-driver step) is not
 # stalled, however long its silence.
-# Why 4 s: on Linux, ps prints CPU time in whole seconds and the idle clock counts whole seconds, so a 2 s window
-# could close after about 1 s of wall time with the busy loop's CPU still reading the same whole second. On a loaded
-# guard runner that read as a stall (status 124; cmux-next guards run 45383801233, job 138410334575). A 4 s window
-# needs only about a third of a core to tick the next whole CPU second inside it. macOS ps keeps fractions.
+# Why 4 s and 0.05 s CPU: build_tree_snapshot reads /proc/<pid>/stat ticks (10 ms resolution) on Linux and fractional
+# ps CPU time on macOS, while the idle clock counts whole epoch seconds so a 4 s window can close in ~3.01 s of wall
+# time. Under parallel shell-guards-reading-changes load on Blacksmith runners (8-10x CPU oversubscription; PR #91168
+# runs 52592973214 and 52603944767), each runnable Python worker gets ~10-12% of a core (~0.35-0.45 s CPU in 3-4 s),
+# tripping a 0.5 s threshold. 0.05 s (5 Linux clock ticks) stays strictly above an idle/stalled tree (0.00 s) while
+# needing under 2% of a core so a genuinely busy silent build never false-stalls under heavy contention.
 cat >"$TMP_DIR/fake-busy-silent.sh" <<'EOF'
 #!/usr/bin/env bash
 python3 -c '
@@ -344,7 +347,7 @@ echo "fake busy build finished"
 EOF
 chmod +x "$TMP_DIR/fake-busy-silent.sh"
 set +e
-CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=4 CMUX_XCODEBUILD_STALL_CPU_SECONDS=0.5 \
+CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=4 CMUX_XCODEBUILD_STALL_CPU_SECONDS=0.05 \
   "$WRAPPER" -- "$TMP_DIR/fake-busy-silent.sh" >"$TMP_DIR/busy-silent.log" 2>&1
 status=$?
 set -e

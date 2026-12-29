@@ -125,10 +125,10 @@ impl<'de> de::Deserialize<'de> for WireTimestamp {
                 Ok(WireTimestamp(parse_rfc3339_ms(v)))
             }
             fn visit_f64<E: de::Error>(self, seconds: f64) -> Result<Self::Value, E> {
-                Ok(WireTimestamp(
-                    (seconds.is_finite() && seconds > 0.0 && seconds < 1e12)
-                        .then_some((seconds * 1000.0) as i64),
-                ))
+                let ms = (seconds.is_finite() && seconds > 0.0 && seconds < 1e12)
+                    .then(|| crate::time::f64_trunc_to_i64(seconds * 1000.0))
+                    .flatten();
+                Ok(WireTimestamp(ms))
             }
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
                 self.visit_f64(v as f64)
@@ -433,7 +433,7 @@ pub(super) fn read_cli(
         {
             return;
         }
-        tally.messages += 1;
+        tally.messages = tally.messages.saturating_add(1);
         if tally.first_prompt.is_none()
             && has_pair_finders(line, &ROLE_USER_TIGHT, &ROLE_USER_SPACED)
             && let Ok(record) = serde_json::from_slice::<KimiContentLine>(line)
@@ -531,7 +531,7 @@ fn read_wire_meta(path: &Path, meta: &mut SessionMeta) {
                 break;
             }
         }
-        start = end + 1;
+        start = end.saturating_add(1);
     }
 }
 
@@ -785,14 +785,29 @@ const MD5_K: [u32; 64] = [
 fn md5_hex(input: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    let mut message = Vec::with_capacity((input.len() + 9 + 63) & !63);
-    message.extend_from_slice(input);
+    let padded_len = input.len().saturating_add(72) & !63;
     let bit_len = (input.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_len.to_le_bytes());
+    let mut stack_buf = [0u8; 128];
+    let mut heap_buf;
+    let message: &[u8] = if padded_len <= stack_buf.len() {
+        if let Some(dst) = stack_buf.get_mut(..input.len()) {
+            dst.copy_from_slice(input);
+        }
+        if let Some(marker) = stack_buf.get_mut(input.len()) {
+            *marker = 0x80;
+        }
+        if let Some(len_dst) = stack_buf.get_mut(padded_len.saturating_sub(8)..padded_len) {
+            len_dst.copy_from_slice(&bit_len.to_le_bytes());
+        }
+        stack_buf.get(..padded_len).unwrap_or_default()
+    } else {
+        heap_buf = Vec::with_capacity(padded_len);
+        heap_buf.extend_from_slice(input);
+        heap_buf.push(0x80);
+        heap_buf.resize(padded_len.saturating_sub(8), 0);
+        heap_buf.extend_from_slice(&bit_len.to_le_bytes());
+        &heap_buf
+    };
     for chunk in message.as_chunks::<64>().0 {
         let mut words = [0u32; 16];
         for (dst, &word) in words.iter_mut().zip(chunk.as_chunks::<4>().0) {
@@ -802,9 +817,9 @@ fn md5_hex(input: &[u8]) -> String {
         for (i, (&shift, &constant)) in MD5_S.iter().zip(MD5_K.iter()).enumerate() {
             let (f, g) = match i / 16 {
                 0 => ((b & c) | (!b & d), i),
-                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
-                2 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | !d), (7 * i) % 16),
+                1 => ((d & b) | (!d & c), i.wrapping_mul(5).wrapping_add(1) & 15),
+                2 => (b ^ c ^ d, i.wrapping_mul(3).wrapping_add(5) & 15),
+                _ => (c ^ (b | !d), i.wrapping_mul(7) & 15),
             };
             let word = words.get(g).copied().unwrap_or(0);
             let rotated =
@@ -818,12 +833,13 @@ fn md5_hex(input: &[u8]) -> String {
         state = [s0.wrapping_add(a), s1.wrapping_add(b), s2.wrapping_add(c), s3.wrapping_add(d)];
     }
     let mut out = [0u8; 32];
-    for (idx, byte) in state.iter().flat_map(|word| word.to_le_bytes()).enumerate() {
-        if let Some(dst) = out.get_mut(idx * 2..idx * 2 + 2)
+    for (pair, byte) in out.chunks_exact_mut(2).zip(state.iter().flat_map(|w| w.to_le_bytes())) {
+        if let [hi_slot, lo_slot] = pair
             && let (Some(&hi), Some(&lo)) =
                 (HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
         {
-            dst.copy_from_slice(&[hi, lo]);
+            *hi_slot = hi;
+            *lo_slot = lo;
         }
     }
     String::from_utf8(out.to_vec()).unwrap_or_default()
