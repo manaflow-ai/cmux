@@ -357,27 +357,7 @@ impl<'a, E: Environment + ?Sized> Detector<'a, E> {
 /// The sources as the C ABI's JSON: an array of `{id, folder, origin, tool, toolName,
 /// acceptsDrops, rule: {kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}}`.
 pub fn sources_json(sources: &[Source]) -> String {
-    let list: Vec<serde_json::Value> = sources
-        .iter()
-        .map(|s| {
-            serde_json::json!({
-                "id": s.id,
-                "folder": s.folder,
-                "origin": s.origin.name(),
-                "tool": s.origin.tool().map(Tool::raw),
-                "toolName": s.origin.tool().map(Tool::display_name),
-                "acceptsDrops": s.accepts_drops(),
-                "rule": {
-                    "kinds": s.rule.kinds,
-                    "extraImageExtensions": s.rule.extra_image_extensions,
-                    "namePrefixes": s.rule.name_prefixes,
-                    "depth": s.rule.depth,
-                    "folderPrefix": s.rule.folder_prefix,
-                },
-            })
-        })
-        .collect();
-    serde_json::Value::Array(list).to_string()
+    crate::json_wire::encode_sources_json(sources)
 }
 
 #[cfg(test)]

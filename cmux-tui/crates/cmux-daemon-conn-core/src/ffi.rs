@@ -16,10 +16,10 @@
 use crate::envelope::{self, LineType};
 use crate::heartbeat::{CmuxHeartbeat, CmuxHeartbeatStep};
 use crate::latency::{self, Latency, Outcome};
-use crate::ops::{self, OpError};
+use crate::ops::OpError;
+use crate::ops_bytes;
 use crate::retry::{CmuxRetryPacer, CmuxRetryPolicy, Preset};
 use crate::scope::Scope;
-use serde_json::Value;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
@@ -77,16 +77,15 @@ fn guarded(body: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(ERR_PANIC)
 }
 
-unsafe fn request_value(ptr: *const u8, len: usize) -> Result<Value, i32> {
+unsafe fn request_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], i32> {
     if len == 0 {
-        return Ok(Value::Object(serde_json::Map::new()));
+        return Ok(b"{}");
     }
     if ptr.is_null() {
         return Err(ERR_NULL);
     }
     // SAFETY: the C caller guarantees `len` readable bytes at `ptr`.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    serde_json::from_slice(bytes).map_err(|_| ERR_INVALID)
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
 unsafe fn op_name<'a>(op: *const c_char) -> Result<&'a str, i32> {
@@ -97,10 +96,9 @@ unsafe fn op_name<'a>(op: *const c_char) -> Result<&'a str, i32> {
     unsafe { CStr::from_ptr(op) }.to_str().map_err(|_| ERR_INVALID)
 }
 
-unsafe fn give(out: *mut CmuxDaemonConnBytes, result: Result<Value, OpError>) -> i32 {
+unsafe fn give(out: *mut CmuxDaemonConnBytes, result: Result<Vec<u8>, OpError>) -> i32 {
     match result {
-        Ok(value) => {
-            let Ok(bytes) = serde_json::to_vec(&value) else { return ERR_INVALID };
+        Ok(bytes) => {
             // SAFETY: `out` is writable (checked non-null by every caller).
             unsafe { *out = CmuxDaemonConnBytes::from_vec(bytes) };
             OK
@@ -147,12 +145,12 @@ pub unsafe extern "C" fn cmux_daemon_conn_call(
     }
     guarded(|| {
         // SAFETY: the caller's pointer rules.
-        let (op, request) = match unsafe { (op_name(op), request_value(request, request_len)) } {
+        let (op, request) = match unsafe { (op_name(op), request_bytes(request, request_len)) } {
             (Ok(op), Ok(request)) => (op, request),
             (Err(code), _) | (_, Err(code)) => return code,
         };
         // SAFETY: `out` checked non-null.
-        unsafe { give(out, ops::call(op, &request)) }
+        unsafe { give(out, ops_bytes::call_bytes(op, request)) }
     })
 }
 
@@ -477,7 +475,7 @@ pub unsafe extern "C" fn cmux_daemon_scope_call(
     }
     guarded(|| {
         // SAFETY: the caller's pointer rules.
-        let (op, request) = match unsafe { (op_name(op), request_value(request, request_len)) } {
+        let (op, request) = match unsafe { (op_name(op), request_bytes(request, request_len)) } {
             (Ok(op), Ok(request)) => (op, request),
             (Err(code), _) | (_, Err(code)) => return code,
         };
@@ -487,7 +485,7 @@ pub unsafe extern "C" fn cmux_daemon_scope_call(
             Ok(scope) => scope,
             Err(poisoned) => poisoned.into_inner(),
         };
-        let result = ops::scope_call(&mut scope, op, &request);
+        let result = ops_bytes::scope_call_bytes(&mut scope, op, request);
         drop(scope);
         // SAFETY: `out` checked non-null.
         unsafe { give(out, result) }
