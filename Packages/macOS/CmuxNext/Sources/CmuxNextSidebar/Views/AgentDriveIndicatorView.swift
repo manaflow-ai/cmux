@@ -13,6 +13,43 @@ import QuartzCore
 /// short ease-out `fadeIn`. Under Reduce Motion both are off and the indicator shows at once, at full
 /// strength.
 final class AgentDriveIndicatorView: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let variant: SidebarDriveIndicatorVariant
+        let space1: CGFloat
+        let dotSize: CGFloat
+        let nameText: String
+        let nameFont: NSFont?
+    }
+
+    private struct PaintKey: Equatable {
+        let variant: SidebarDriveIndicatorVariant
+        let drive: SidebarDriveKind
+        let color: ColorKey
+        let ink: ColorKey
+        let scale: CGFloat
+    }
+
     /// The glyph's opacity at the bottom of a breath: low enough to see, high enough to stay legible.
     static let breathFloor: Float = 0.5
     static let glyphSide: CGFloat = 11
@@ -27,6 +64,10 @@ final class AgentDriveIndicatorView: ClickableButton {
     private let fill = CALayer()
     private let glyph = CALayer()
     private let nameLabel = SidebarRowView.label(font: SidebarStyle.subtitleFont)
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedPaintKey: PaintKey?
+    var onApplyLayout: (@MainActor () -> Void)?
+    var onApplyPaint: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -64,13 +105,15 @@ final class AgentDriveIndicatorView: ClickableButton {
         let wasHidden = self.drivers.isEmpty
         self.drivers = drivers
         self.variant = variant
-        isHidden = drivers.isEmpty
+        let shouldHide = drivers.isEmpty
+        if isHidden != shouldHide { isHidden = shouldHide }
         nameLabel.setString(variant == .capsule ? shown.map { Self.shortName($0.name) } ?? "" : "")
-        nameLabel.isHidden = variant != .capsule
-        let summary = drivers.map(Strings.presenceLine).joined(separator: "\n")
+        let hideLabel = variant != .capsule
+        if nameLabel.isHidden != hideLabel { nameLabel.isHidden = hideLabel }
+        let summary = drivers.isEmpty ? nil : drivers.map(Strings.presenceLine).joined(separator: "\n")
         // No tooltip: it sits on a workspace row, whose hover card names who drives what (a1315's cut 3: rows carry
         // no tooltips). VoiceOver hears who drives and what a click does.
-        setAccessibilityLabel(drivers.isEmpty ? nil : summary)
+        setAccessibilityLabel(summary)
         setAccessibilityHelp(drivers.isEmpty ? nil : Strings.driveClickHint)
         setAccessibilityRole(.button)
         needsLayout = true
@@ -114,34 +157,55 @@ final class AgentDriveIndicatorView: ClickableButton {
 
     override func layout() {
         super.layout()
+        let b = bounds, g = Self.glyphSide
+        let space1 = Metrics.space1
+        let dotSize = SidebarStyle.dotSize
+        let key = LayoutKey(
+            bounds: b,
+            variant: variant,
+            space1: space1,
+            dotSize: dotSize,
+            nameText: variant == .capsule ? nameLabel.stringValue : "",
+            nameFont: variant == .capsule ? nameLabel.font : nil
+        )
+        if appliedLayoutKey == key { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let b = bounds, g = Self.glyphSide
         switch variant {
         case .capsule:
-            fill.frame = b
-            fill.cornerRadius = b.height / 2 // radius-allow: the agent-drive status capsule, a status mark
-            glyph.frame = CGRect(x: Metrics.space1 * 1.5, y: (b.height - g) / 2, width: g, height: g)
+            if fill.frame != b { fill.frame = b }
+            let radius = b.height / 2 // radius-allow: the agent-drive status capsule, a status mark
+            if fill.cornerRadius != radius { fill.cornerRadius = radius }
+            let glyphFrame = CGRect(x: space1 * 1.5, y: (b.height - g) / 2, width: g, height: g)
+            if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
             let size = nameLabel.naturalSize
-            nameLabel.frame = NSRect(x: glyph.frame.maxX + Metrics.space1, y: (b.height - ceil(size.height)) / 2,
-                                     width: max(0, b.width - glyph.frame.maxX - Metrics.space1 * 2.5), height: ceil(size.height))
+            let labelFrame = NSRect(x: glyphFrame.maxX + space1, y: (b.height - ceil(size.height)) / 2,
+                                    width: max(0, b.width - glyphFrame.maxX - space1 * 2.5), height: ceil(size.height))
+            if nameLabel.frame != labelFrame { nameLabel.frame = labelFrame }
         case .glyph:
-            fill.frame = .zero
-            glyph.frame = CGRect(x: (b.width - g) / 2, y: (b.height - g) / 2, width: g, height: g)
+            if fill.frame != .zero { fill.frame = .zero }
+            let glyphFrame = CGRect(x: (b.width - g) / 2, y: (b.height - g) / 2, width: g, height: g)
+            if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
         case .badge:
             let d = min(b.width, b.height)
-            fill.frame = CGRect(x: (b.width - d) / 2, y: (b.height - d) / 2, width: d, height: d)
-            fill.cornerRadius = d / 2 // radius-allow: a round status badge
+            let fillFrame = CGRect(x: (b.width - d) / 2, y: (b.height - d) / 2, width: d, height: d)
+            if fill.frame != fillFrame { fill.frame = fillFrame }
+            let radius = d / 2 // radius-allow: a round status badge
+            if fill.cornerRadius != radius { fill.cornerRadius = radius }
             let inner = g - 3
-            glyph.frame = CGRect(x: (b.width - inner) / 2, y: (b.height - inner) / 2, width: inner, height: inner)
+            let glyphFrame = CGRect(x: (b.width - inner) / 2, y: (b.height - inner) / 2, width: inner, height: inner)
+            if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
         case .dot:
-            let d = SidebarStyle.dotSize
             // Width equals height and the radius is half of it: a true circle.
-            fill.frame = CGRect(x: (b.width - d) / 2, y: (b.height - d) / 2, width: d, height: d)
-            fill.cornerRadius = d / 2 // radius-allow: a status dot
-            glyph.frame = .zero
+            let fillFrame = CGRect(x: (b.width - dotSize) / 2, y: (b.height - dotSize) / 2, width: dotSize, height: dotSize)
+            if fill.frame != fillFrame { fill.frame = fillFrame }
+            let radius = dotSize / 2 // radius-allow: a status dot
+            if fill.cornerRadius != radius { fill.cornerRadius = radius }
+            if glyph.frame != .zero { glyph.frame = .zero }
         }
+        appliedLayoutKey = key
+        onApplyLayout?()
     }
 
     override func updateLayer() {
@@ -149,7 +213,15 @@ final class AgentDriveIndicatorView: ClickableButton {
         performWithTheme {
             let agent = AgentPresenceColor(key: shown.id)
             let color = agent.color
+            let ink = agent.ink
             let scale = window?.backingScaleFactor ?? 2
+            let paintKey: PaintKey? = if let colorKey = ColorKey(color, in: effectiveAppearance),
+                                         let inkKey = ColorKey(ink, in: effectiveAppearance) {
+                PaintKey(variant: variant, drive: drive, color: colorKey, ink: inkKey, scale: scale)
+            } else {
+                nil
+            }
+            if let paintKey, appliedPaintKey == paintKey { return }
             switch variant {
             case .capsule:
                 fill.backgroundColor = color.withAlphaComponent(0.16).cgColor
@@ -160,13 +232,15 @@ final class AgentDriveIndicatorView: ClickableButton {
                 glyph.contents = cachedSymbol(drive, color: color, scale: scale)
             case .badge:
                 fill.backgroundColor = color.cgColor
-                glyph.contents = cachedSymbol(drive, color: agent.ink, scale: scale)
+                glyph.contents = cachedSymbol(drive, color: ink, scale: scale)
             case .dot:
                 fill.backgroundColor = color.cgColor
                 glyph.contents = nil
                 cachedGlyph = nil
             }
-            glyph.contentsScale = scale
+            if glyph.contentsScale != scale { glyph.contentsScale = scale }
+            appliedPaintKey = paintKey
+            onApplyPaint?()
         }
     }
 
@@ -257,6 +331,11 @@ final class AgentDriveIndicatorView: ClickableButton {
         guard let item = makeItem?(command, title) else { return }
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         menu.addItem(item)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
     }
 
     override func viewDidMoveToWindow() {
