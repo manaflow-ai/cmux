@@ -19,22 +19,26 @@ import QuartzCore
     /// `visible` on both axes: a flowed section (tiles, a grid, one line)
     /// reorders sideways as well as up and down.
     static func follow(_ lift: DragLiftView, origin: CGPoint, visible: NSRect) {
-        var frame = lift.frame
-        frame.origin.x = min(max(origin.x, visible.minX - frame.width / 2), visible.maxX - frame.width / 2)
-        frame.origin.y = min(max(origin.y, visible.minY - frame.height / 2), visible.maxY - frame.height / 2)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        lift.setFrameOrigin(frame.origin) // the position only: a running morph's additive springs keep their shape
-        CATransaction.commit()
+        let frame = lift.frame
+        let next = CGPoint(
+            x: min(max(origin.x, visible.minX - frame.width / 2), visible.maxX - frame.width / 2),
+            y: min(max(origin.y, visible.minY - frame.height / 2), visible.maxY - frame.height / 2)
+        )
+        moveOrigin(lift, to: next)
     }
 
     /// Moves the card to `y` (its top), at once, kept half inside `visible`.
     static func follow(_ lift: DragLiftView, top y: CGFloat, visible: NSRect) {
-        var frame = lift.frame
-        frame.origin.y = min(max(y, visible.minY - frame.height / 2), visible.maxY - frame.height / 2)
+        let frame = lift.frame
+        let next = CGPoint(x: frame.origin.x, y: min(max(y, visible.minY - frame.height / 2), visible.maxY - frame.height / 2))
+        moveOrigin(lift, to: next)
+    }
+
+    private static func moveOrigin(_ lift: DragLiftView, to origin: CGPoint) {
+        guard lift.frame.origin != origin else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        lift.setFrameOrigin(frame.origin)
+        lift.setFrameOrigin(origin) // the position only: a running morph's additive springs keep their shape
         CATransaction.commit()
     }
 
