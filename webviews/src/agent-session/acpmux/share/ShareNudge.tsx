@@ -8,7 +8,7 @@
 // line. Under Reduce Motion (or motion off) both are instant. Stop conditions: the close ends on
 // its animation's end, or at once when no animation runs; unmount ends it either way.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Notice } from "../NoticeSlot";
@@ -53,7 +53,7 @@ function ShareNudgeView({
   const closing = present && !open;
   // A close while another notice holds the slot has nothing on screen to fold: it ends at once.
   const node = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (closing && !node.current) setPresent(false);
   }, [closing]);
   const lines =

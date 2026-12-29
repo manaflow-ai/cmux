@@ -1819,11 +1819,10 @@ function LocationPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   useLocationOpener(disabled ? undefined : menu, () => setOpen(true));
   const shortcut = useLocationShortcut(disabled ? undefined : menu);
-  useEffect(() => {
-    if (!closeOnTrustAsk || !open) return;
+  if (closeOnTrustAsk && open) {
     setPopoverOpen(false);
     setQuery("");
-  }, [closeOnTrustAsk, open, setPopoverOpen]);
+  }
   useMachineRefresh(open && !disabled, onOpen);
   // Duplicate folder names get a short suffix, the path only on hover (projectSuffix.ts).
   const suffixes = useMemo(
