@@ -22,6 +22,7 @@ export function usedNames(elements: Iterable<Element>): UsedNames {
 
 const UNESCAPE_RE = /\\(.)/g;
 const KEYFRAMES_RE = /^@(?:-webkit-)?keyframes/;
+const EDGE_QUOTES_RE = /^["']|["']$/g;
 
 function isNameChar(code: number): boolean {
   return (
@@ -139,7 +140,7 @@ function keep(rules: CSSRuleList, used: UsedNames, faces: Deferred[], frames: De
     const face = rule.constructor?.name === "CSSFontFaceRule" || rule.cssText.startsWith("@font-face");
     if (face) {
       const family = (rule as CSSFontFaceRule).style?.getPropertyValue("font-family") ?? "";
-      faces.push({ name: family.replace(/^["']|["']$/g, "").trim(), text: rule.cssText });
+      faces.push({ name: family.replace(EDGE_QUOTES_RE, "").trim(), text: rule.cssText });
       continue;
     }
     const keyframes = rule as CSSKeyframesRule;
@@ -176,7 +177,18 @@ export function usedRules(sheet: CSSStyleSheet, used: UsedNames, alsoNamed: stri
   const faces: Deferred[] = [];
   const frames: Deferred[] = [];
   const kept = keep(rules, used, faces, frames);
-  const named = `${kept.join("\n")}\n${alsoNamed}`;
-  const extra = [...faces, ...frames].filter((item) => item.name && named.includes(item.name));
-  return [...extra.map((item) => item.text), ...kept].join("\n");
+  const keptText = kept.join("\n");
+  if (faces.length === 0 && frames.length === 0) return keptText;
+  const named = `${keptText}\n${alsoNamed}`;
+  const extra: string[] = [];
+  for (let i = 0; i < faces.length; i += 1) {
+    const item = faces[i]!;
+    if (item.name && named.includes(item.name)) extra.push(item.text);
+  }
+  for (let i = 0; i < frames.length; i += 1) {
+    const item = frames[i]!;
+    if (item.name && named.includes(item.name)) extra.push(item.text);
+  }
+  if (extra.length === 0) return keptText;
+  return keptText ? `${extra.join("\n")}\n${keptText}` : extra.join("\n");
 }

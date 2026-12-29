@@ -39,6 +39,18 @@ function parseIds(raw: string | null): Set<string> {
 cachedRaw = readRaw();
 let ids = parseIds(cachedRaw);
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
+}
 
 const keyOf = (chat: string, rowId: string) => `${chat}:${rowId}`;
 
@@ -58,14 +70,16 @@ export function dismissFailure(chat: string, rowId: string): void {
   try {
     const store = globalThis.localStorage;
     if (store) {
-      const raw = JSON.stringify(Array.from(ids));
+      const list: string[] = [];
+      for (const item of ids) list.push(item);
+      const raw = JSON.stringify(list);
       if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
       cachedRaw = raw;
     }
   } catch {
     // A blocked store keeps the card closed for this page only.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // Another page (the same chat in another tab) closed a card: one listener for the page, which reads
@@ -76,7 +90,7 @@ const changed = (event: StorageEvent) => {
   if (raw === cachedRaw) return;
   cachedRaw = raw;
   ids = parseIds(raw);
-  for (const listener of listeners) listener();
+  notifyListeners();
 };
 
 let storageAttached = false;
@@ -107,7 +121,7 @@ function startStorageWatch() {
     if (raw !== cachedRaw) {
       cachedRaw = raw;
       ids = parseIds(raw);
-      for (const listener of listeners) listener();
+      notifyListeners();
     }
   });
 }
@@ -121,8 +135,9 @@ function stopStorageWatch() {
 function subscribe(listener: () => void) {
   if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) stopStorageWatch();
   };
 }

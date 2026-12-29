@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 public import CmuxNextAgentPane
 import CmuxNextCompat
 public import CmuxNextWakeups

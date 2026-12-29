@@ -20,6 +20,7 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SPRING, MOTION_SPRING_STEP } from "../../motion/scale.generated";
 import { cx } from "../cx";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { motionMode, springEasing } from "./motionMode";
 import "./motion.css";
 
@@ -79,10 +80,18 @@ export function ViewSwap({ swapKey, order, look = "slide", className, children }
   const band = useRef<HTMLSpanElement>(null);
   const last = useRef<{ key: string | number; order?: number } | null>(null);
   const playing = useRef<Animation[]>([]);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
 
   const stop = () => {
-    for (const animation of playing.current) animation.cancel();
+    clearVisibility();
+    const active = playing.current;
     playing.current = [];
+    for (const animation of active) animation.cancel();
   };
 
   useLayoutEffect(() => {
@@ -91,8 +100,10 @@ export function ViewSwap({ swapKey, order, look = "slide", className, children }
     const element = root.current;
     if (!was || was.key === swapKey || !element) return;
     stop();
-    const mode = motionMode(element.ownerDocument);
-    if (look === "none" || mode === "none") return;
+    const doc = element.ownerDocument;
+    if (look === "none" || isPageHidden(doc)) return;
+    const mode = motionMode(doc);
+    if (mode === "none") return;
     const direction: SwapDirection =
       order !== undefined && was.order !== undefined && order < was.order ? "back" : "forward";
     const chosen = mode === "reduced" ? "fade" : look;
@@ -102,7 +113,7 @@ export function ViewSwap({ swapKey, order, look = "slide", className, children }
         chosen === "slide"
           ? {
               duration: MOTION_MS[MOTION_SPRING_STEP],
-              easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT, element.ownerDocument),
+              easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc),
             }
           : { duration: chosen === "fade" ? MOTION_MS.micro : MOTION_MS.standard, easing: MOTION_EASE_OUT };
       playing.current.push(element.animate(frames.content, timing));
@@ -111,10 +122,19 @@ export function ViewSwap({ swapKey, order, look = "slide", className, children }
       playing.current.push(
         band.current.animate(frames.band, { duration: MOTION_MS.standard, easing: MOTION_EASE_OUT }),
       );
-    for (const animation of playing.current)
-      animation.onfinish = () => {
+    for (const animation of playing.current) {
+      const settle = () => {
         playing.current = playing.current.filter((other) => other !== animation);
+        if (playing.current.length === 0) clearVisibility();
       };
+      animation.onfinish = settle;
+      animation.oncancel = settle;
+    }
+    if (playing.current.length > 0 && typeof doc?.addEventListener === "function") {
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (hidden) stop();
+      }, doc);
+    }
   }, [swapKey, order, look]);
 
   useLayoutEffect(() => stop, []);

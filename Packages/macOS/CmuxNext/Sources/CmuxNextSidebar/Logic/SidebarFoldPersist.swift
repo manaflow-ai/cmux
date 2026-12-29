@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
 /// How a group fold's save goes on after its command failed. A fold is this window's look: it shows on the

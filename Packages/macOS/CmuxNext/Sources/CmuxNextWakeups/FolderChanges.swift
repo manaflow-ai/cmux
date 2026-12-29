@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Changes to the contents of some folders as an `AsyncStream`: one element per burst of

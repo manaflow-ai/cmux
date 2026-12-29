@@ -10,6 +10,7 @@
 //! - `vnc_password_response` / `vnc_apple_dh`: the authentication responses.
 //! - `vnc_demo_receive|flush|rect`: the loopback demo server ([`crate::demo`]).
 
+use std::borrow::Cow;
 use std::fmt;
 
 use base64::Engine;
@@ -74,15 +75,38 @@ fn random(count: usize) -> Result<Vec<u8>, JsonError> {
     Ok(out)
 }
 
+fn decode_fixed<const N: usize>(field: &str, text: &str) -> Result<[u8; N], JsonError> {
+    let mut buf = [0u8; N];
+    let mut scratch = [0u8; 256];
+    let estimate = base64::decoded_len_estimate(text.len());
+    if estimate <= scratch.len() {
+        let len = STANDARD
+            .decode_slice(text, &mut scratch)
+            .map_err(|e| JsonError::Invalid(format!("{field}: {e}")))?;
+        let slice = scratch
+            .get(..len)
+            .ok_or_else(|| JsonError::Invalid(format!("{field}: not {N} bytes")))?;
+        if slice.len() != N {
+            return Err(JsonError::Invalid(format!("{field}: not {N} bytes")));
+        }
+        buf.copy_from_slice(slice);
+        return Ok(buf);
+    }
+    bytes(field, text)?
+        .try_into()
+        .map_err(|_| JsonError::Invalid(format!("{field}: not {N} bytes")))
+}
+
 pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
     let answer = match operation {
         // An address and the credentials a vnc:// URL carried (null: not an address).
         "vnc_address_parse" => {
             #[derive(Deserialize)]
-            struct Request {
-                text: String,
+            struct Request<'a> {
+                #[serde(borrow)]
+                text: Cow<'a, str>,
             }
-            let r: Request = read(request)?;
+            let r: Request<'_> = read(request)?;
             match rules::parse_address(&r.text) {
                 Some(a) => json!({
                     "host": a.host,
@@ -98,15 +122,15 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
         "vnc_keysym" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
-            struct Request {
-                #[serde(default)]
-                character: Option<String>,
+            struct Request<'a> {
+                #[serde(default, borrow)]
+                character: Option<Cow<'a, str>>,
                 #[serde(default)]
                 hid_usage: Option<u32>,
                 #[serde(default)]
                 function: Option<i64>,
             }
-            let r: Request = read(request)?;
+            let r: Request<'_> = read(request)?;
             let keysym = match (r.character, r.hid_usage, r.function) {
                 (Some(c), None, None) => Some(rules::character_keysym(&c)),
                 (None, Some(usage), None) => rules::hid_keysym(usage),
@@ -154,17 +178,23 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
         // The 12-byte banner: the minors and the banner to answer (null: not RFB 3.x).
         "vnc_version" => {
             #[derive(Deserialize)]
-            struct Request {
-                banner: String,
+            struct Request<'a> {
+                #[serde(borrow)]
+                banner: Cow<'a, str>,
             }
-            let r: Request = read(request)?;
+            let r: Request<'_> = read(request)?;
             match rules::server_minor(&bytes("banner", &r.banner)?) {
                 Some(server) => {
                     let client = rules::client_minor(server);
+                    let reply_bytes: &[u8] = match client {
+                        8 => b"RFB 003.008\n",
+                        7 => b"RFB 003.007\n",
+                        _ => b"RFB 003.003\n",
+                    };
                     json!({
                         "serverMinor": server,
                         "minor": client,
-                        "reply": STANDARD.encode(format!("RFB 003.00{client}\n")),
+                        "reply": STANDARD.encode(reply_bytes),
                     })
                 }
                 None => Value::Null,
@@ -173,14 +203,14 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
         // VNC authentication: DES of the 16-byte challenge keyed by the password.
         "vnc_password_response" => {
             #[derive(Deserialize)]
-            struct Request {
-                password: String,
-                challenge: String,
+            struct Request<'a> {
+                #[serde(borrow)]
+                password: Cow<'a, str>,
+                #[serde(borrow)]
+                challenge: Cow<'a, str>,
             }
-            let r: Request = read(request)?;
-            let challenge: [u8; 16] = bytes("challenge", &r.challenge)?
-                .try_into()
-                .map_err(|_| JsonError::Invalid("challenge: not 16 bytes".into()))?;
+            let r: Request<'_> = read(request)?;
+            let challenge: [u8; 16] = decode_fixed("challenge", &r.challenge)?;
             json!({ "response": STANDARD.encode(des::vnc_response(r.password.as_bytes(), challenge)) })
         }
         // Apple DH: the encrypted credentials and this side's public key (null: bad key).
@@ -209,13 +239,15 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
                 Some(key) => bytes("privateKey", &key)?,
                 None => random(prime.len())?,
             };
-            let padding = match r.padding {
-                Some(p) => bytes("padding", &p)?,
-                None => random(128)?,
+            let padding: [u8; 128] = match r.padding {
+                Some(p) => decode_fixed("padding", &p)?,
+                None => {
+                    let mut out = [0u8; 128];
+                    getrandom::fill(&mut out)
+                        .map_err(|e| JsonError::Invalid(format!("no randomness: {e}")))?;
+                    out
+                }
             };
-            let padding: [u8; 128] = padding
-                .try_into()
-                .map_err(|_| JsonError::Invalid("padding: not 128 bytes".into()))?;
             match ard::response(
                 r.generator,
                 &prime,
@@ -247,11 +279,14 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             let r: Request = read(request)?;
             let input = bytes("input", &r.input)?;
             let challenge: [u8; 16] = match r.challenge {
-                Some(c) => bytes("challenge", &c)?,
-                None => random(16)?,
-            }
-            .try_into()
-            .map_err(|_| JsonError::Invalid("challenge: not 16 bytes".into()))?;
+                Some(c) => decode_fixed("challenge", &c)?,
+                None => {
+                    let mut out = [0u8; 16];
+                    getrandom::fill(&mut out)
+                        .map_err(|e| JsonError::Invalid(format!("no randomness: {e}")))?;
+                    out
+                }
+            };
             let mut connection = r.connection;
             let step = demo::receive(&mut connection, &input, &r.config, challenge);
             json!({
@@ -278,7 +313,7 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             let mut connection = r.connection;
             let send = demo::flush(&mut connection, r.damage_pending);
             let cursor = send == Some(true);
-            let count = r.damage_count + u16::from(cursor);
+            let count = r.damage_count.saturating_add(u16::from(cursor));
             let mut head = Vec::new();
             if send.is_some() {
                 head = demo::update_header(count);
@@ -307,14 +342,19 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             let r: Request = read(request)?;
             let raw = bytes("pixels", &r.pixels)?;
             let (w, h) = (usize::from(r.width), usize::from(r.height));
-            if raw.len() != w * h * 4 {
+            let expected_len = w.saturating_mul(h).saturating_mul(4);
+            if raw.len() != expected_len {
                 return Err(JsonError::Invalid("pixels: not width*height*4 bytes".into()));
             }
-            let pixels: Vec<u32> =
-                raw.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
             let zrle = demo::uses_zrle(&r.connection);
             let encoding = if zrle { demo::ENCODING_ZRLE } else { demo::ENCODING_RAW };
-            let payload = if zrle { demo::zrle_tiles(&pixels, w, h) } else { demo::raw(&pixels) };
+            let payload = if zrle {
+                let (chunks, _) = raw.as_chunks::<4>();
+                let pixels: Vec<u32> = chunks.iter().map(|&p| u32::from_le_bytes(p)).collect();
+                demo::zrle_tiles(&pixels, w, h)
+            } else {
+                raw
+            };
             json!({
                 "header": STANDARD.encode(demo::rect_header(r.x, r.y, r.width, r.height, encoding)),
                 "zrle": zrle,

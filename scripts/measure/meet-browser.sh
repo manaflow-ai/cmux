@@ -22,6 +22,8 @@
 #             ffmpeg). Each recording's failure reason is in results.json. Changes no measured number.
 # Prints MEET_BROWSER {json} and the table. report.tgz also includes Chrome startup logs.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/meet-browser"
@@ -55,7 +57,7 @@ mnt=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -101,12 +103,12 @@ elif [[ -n "$build_job" ]]; then
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 else
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "MEET download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "MB" || { echo "MEET download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   app="$work/app/cmux NIGHTLY.app"
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-  hdiutil detach "$mnt" >/dev/null || exit 3
+  measure_detach_dmg "$mnt" || exit 3
   mnt=""
 fi
 [[ -f "$app/Contents/Info.plist" ]] || { echo "MEET no app in the supplied artifact" >&2; exit 3; }

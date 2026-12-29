@@ -259,31 +259,40 @@ export function queueAnswers(item: QueueItem): NeedsYouAnswer[] {
     const question = itemQuestion(item);
     return question ? questionAnswers(question) : [];
   }
-  const allow = item.options.find((option) => option.kind === "allow_once");
-  const deny = item.options.find((option) => option.kind === "reject_once");
-  return [
-    ...(allow ? [{ id: allow.optionId, label: allow.name, tone: "allow" as const }] : []),
-    ...(deny ? [{ id: deny.optionId, label: deny.name, tone: "deny" as const }] : []),
-  ];
+  let allow: QueueItem["options"][number] | undefined;
+  let deny: QueueItem["options"][number] | undefined;
+  for (let i = 0; i < item.options.length; i += 1) {
+    const option = item.options[i]!;
+    if (allow === undefined && option.kind === "allow_once") allow = option;
+    else if (deny === undefined && option.kind === "reject_once") deny = option;
+    if (allow !== undefined && deny !== undefined) break;
+  }
+  const answers: NeedsYouAnswer[] = [];
+  if (allow) answers.push({ id: allow.optionId, label: allow.name, tone: "allow" });
+  if (deny) answers.push({ id: deny.optionId, label: deny.name, tone: "deny" });
+  return answers;
 }
 
 /// The item as Needs you's shape, so its answer goes through Needs you's own path
 /// (needsYou/useNeedsYou.ts `answerParams` and `answerAnotherChat`), never a copy of it.
 export function needsYouItem(item: QueueItem): NeedsYouItem {
   const question = item.kind === "question" ? itemQuestion(item) : undefined;
-  return {
+  const who: NeedsYouItem["who"] = { name: item.title, chief: item.harness === "chief" };
+  if (item.harness) who.harness = item.harness;
+  const out: NeedsYouItem = {
     id: item.id,
     kind: item.kind === "question" ? "decision" : "approval",
     sessionId: item.sessionId,
     ask: item.ask,
-    ...(item.detail ? { detail: item.detail } : {}),
-    who: { name: item.title, ...(item.harness ? { harness: item.harness } : {}), chief: item.harness === "chief" },
+    who,
     at: item.at,
     answers: queueAnswers(item),
-    ...(item.permissionId ? { permissionId: item.permissionId } : {}),
-    ...(item.turnId ? { turnId: item.turnId } : {}),
-    ...(question ? { question } : {}),
   };
+  if (item.detail) out.detail = item.detail;
+  if (item.permissionId) out.permissionId = item.permissionId;
+  if (item.turnId) out.turnId = item.turnId;
+  if (question) out.question = question;
+  return out;
 }
 
 /// Why an item ranks where it does, from acpmux's `impactReasons` (`name` or `name:value`). Only the
@@ -331,12 +340,14 @@ export function verdictParams(
   comment?: string,
 ): Record<string, unknown> | undefined {
   if (item.kind !== "pr" || !item.prUrl || !item.sessionId || item.host) return undefined;
-  return {
+  const params: Record<string, unknown> = {
     prUrl: item.prUrl,
     sessionId: item.sessionId,
     verdict: verdict === "accept" ? "accepted" : "changes",
-    ...(comment?.trim() ? { comment: comment.trim() } : {}),
   };
+  const trimmed = comment?.trim();
+  if (trimmed) params.comment = trimmed;
+  return params;
 }
 
 /// Whether acpmux (or the host relaying to it) does not know the method yet: an older daemon.
