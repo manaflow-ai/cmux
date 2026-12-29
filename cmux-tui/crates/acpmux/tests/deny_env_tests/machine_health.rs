@@ -3,11 +3,6 @@
 //! stale, not valid, gone. Its own test binary, so no other test reads the
 //! file while this one rewrites it.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// No agent starts here; the hub reads the file below instead of /run/cmux.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::deny().with_env(&[("ACPMUX_MACHINE_HEALTH_FILE", HEALTH_FILE)]);
 const HEALTH_FILE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/machine-health-test.json");
 
 use acpmux::config::{Config, StoreMode};
@@ -57,6 +52,7 @@ fn rfc3339(secs: u64) -> String {
 
 #[tokio::test]
 async fn host_health_follows_the_file_fresh_stale_invalid_and_gone() {
+    let _env = enter().await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let fresh = json!({"schema": 1, "checkedAt": rfc3339(now), "problems": [
         {"check": "peer", "detail": "peer cosmic-gray: handshake not finished"}]});
@@ -99,10 +95,17 @@ async fn host_health_follows_the_file_fresh_stale_invalid_and_gone() {
 /// `cmux-device-kind` reads it.
 #[tokio::test]
 async fn host_health_names_this_device_kind() {
+    let _env = enter().await;
     let health = host_health().await;
     let device = health["device"].as_str().unwrap_or_else(|| panic!("no device: {health}"));
     let kind = cmux_device_kind::DeviceKind::parse(device);
     assert_eq!(kind.as_str(), device, "{health}");
     assert_eq!(kind, cmux_device_kind::this_device().kind);
     assert_eq!(health["deviceSymbol"].as_str(), Some(kind.symbol()), "{health}");
+}
+
+async fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock().await;
+    crate::env_guard::set("ACPMUX_MACHINE_HEALTH_FILE", HEALTH_FILE);
+    guard
 }

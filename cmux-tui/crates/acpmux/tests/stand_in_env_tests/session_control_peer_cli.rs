@@ -1,11 +1,7 @@
 //! Session lifecycle commands resolve once, retain the owning peer in the id, and
 //! refuse a name that names more than one session.
-#![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .with_env(&[("ACPMUX_AGENT_HOSTS", "0"), ("ACPMUX_LOGIN_ENV", "0")]);
+use crate::daemon_env;
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
@@ -349,6 +345,7 @@ async fn cli_until(
 
 #[tokio::test]
 async fn lifecycle_commands_use_peer_stable_ids_and_refuse_ambiguous_names() {
+    let _env = enter().await;
     let root = PathBuf::from("/tmp").join(format!("amx-scp-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let b = hub(&root);
@@ -588,6 +585,7 @@ async fn lifecycle_commands_use_peer_stable_ids_and_refuse_ambiguous_names() {
 
 #[tokio::test]
 async fn cli_output_ignores_local_events_when_a_peer_reuses_the_raw_id() {
+    let _env = enter().await;
     let root = PathBuf::from("/tmp").join(format!("amx-scp-output-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let a = hub(&root);
@@ -652,6 +650,7 @@ async fn cli_output_ignores_local_events_when_a_peer_reuses_the_raw_id() {
 
 #[tokio::test]
 async fn lifecycle_commands_keep_a_peer_owner_when_raw_ids_collide() {
+    let _env = enter().await;
     let root = PathBuf::from("/tmp").join(format!("amx-scp-collision-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let a = hub(&root);
@@ -717,4 +716,11 @@ async fn lifecycle_commands_keep_a_peer_owner_when_raw_ids_collide() {
     a.end_agents_at_shutdown(Default::default()).unwrap();
     a.shutdown_all().await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+async fn enter() -> crate::env_guard::EnvGuard {
+    let guard = crate::env_guard::lock().await;
+    crate::env_guard::set("ACPMUX_AGENT_HOSTS", "0");
+    crate::env_guard::set("ACPMUX_LOGIN_ENV", "0");
+    guard
 }

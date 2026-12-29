@@ -7,14 +7,7 @@
 //! budget and the registry are read from this process's environment.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
-#![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process runs stand-in agents (the fake agents under tests/). Its hub reads the registry
-// the test writes, and a budget this host is always over: any load, and less than all its RAM free.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .with_env(&[("FLEET_REGISTRY", REGISTRY), ("ACPMUX_HOST_BUDGET", BUDGET)]);
 const REGISTRY: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/peer-dispatch-origin-registry.json");
 const BUDGET: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/peer-dispatch-origin-budget.json");
 
@@ -117,6 +110,9 @@ async fn fake_peer() -> u16 {
 /// connections run on workers with room, as in `tests/inherit_start.rs`.
 #[test]
 fn a_peer_connections_dispatch_names_none_of_this_hosts_peers() {
+    let _env = crate::env_guard::lock_blocking();
+    crate::env_guard::set("FLEET_REGISTRY", REGISTRY);
+    crate::env_guard::set("ACPMUX_HOST_BUDGET", BUDGET);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_stack_size(32 << 20)
