@@ -195,11 +195,7 @@ fn fail(output: OutputMode, error: SettingsError) -> i32 {
     } else {
         format!("cmux: {}", error.message)
     };
-    crate::host::print_local_error(
-        &json!({"code": error.code, "message": message}),
-        output,
-        1,
-    )
+    crate::host::print_local_error(&json!({"code": error.code, "message": message}), output, 1)
 }
 
 fn parse(words: &[String]) -> Result<Request, String> {

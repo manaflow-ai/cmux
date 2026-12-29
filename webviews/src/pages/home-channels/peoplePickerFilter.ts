@@ -8,8 +8,17 @@ export function shownPeople(
   order: readonly string[],
   needle: string,
 ): HomeParticipant[] {
-  const byId = new Map(people.map((person) => [person.id, person]));
-  const first = order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-  const rest = people.filter((person) => !picked.has(person.id));
-  return [...first, ...rest.filter((person) => !needle || person.name.toLocaleLowerCase().includes(needle))];
+  const byId = new Map<string, HomeParticipant>();
+  for (let i = 0; i < people.length; i += 1) byId.set(people[i]!.id, people[i]!);
+  const out: HomeParticipant[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const person = byId.get(order[i]!);
+    if (person) out.push(person);
+  }
+  for (let i = 0; i < people.length; i += 1) {
+    const person = people[i]!;
+    if (picked.has(person.id)) continue;
+    if (!needle || person.name.toLocaleLowerCase().includes(needle)) out.push(person);
+  }
+  return out;
 }

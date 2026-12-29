@@ -60,6 +60,8 @@ pub struct HostHooks {
     pub wallpaper_settings_edit: fn(&GlobalArgs, Value, u64) -> Result<(), Value>,
     pub wallpaper_settings_snapshot: fn(&GlobalArgs) -> Result<Value, ()>,
     pub wallpaper_app_debug_themes: fn(&GlobalArgs) -> Option<Value>,
+    pub ext_remix_fetch: fn(&Path, &str, &str) -> Result<String, String>,
+    pub ext_source_fetch_origin: fn(&Path, &str) -> Result<(), String>,
 }
 
 static HOOKS: OnceLock<HostHooks> = OnceLock::new();
@@ -195,12 +197,7 @@ fn standalone_scan_globals(
     Ok((global, command))
 }
 
-pub(crate) fn scope_usage_failure(
-    output: OutputMode,
-    scope: &str,
-    what: &str,
-    usage: &str,
-) -> i32 {
+pub(crate) fn scope_usage_failure(output: OutputMode, scope: &str, what: &str, usage: &str) -> i32 {
     if let Some(h) = hooks() {
         return (h.scope_usage_failure)(output, scope, what, usage);
     }
@@ -232,10 +229,7 @@ pub(crate) fn print_local_error(error: &Value, output: OutputMode, exit_code: i3
             eprintln!("{}", json!({ "ok": false, "error": error }));
         }
         OutputMode::Human | OutputMode::Quiet => {
-            let msg = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("command failed");
+            let msg = error.get("message").and_then(Value::as_str).unwrap_or("command failed");
             eprintln!("error: {msg}");
         }
     }
@@ -339,7 +333,11 @@ pub(crate) fn install_rustls_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-pub(crate) fn wallpaper_settings_edit(global: &GlobalArgs, edits: Value, revision: u64) -> Result<(), Value> {
+pub(crate) fn wallpaper_settings_edit(
+    global: &GlobalArgs,
+    edits: Value,
+    revision: u64,
+) -> Result<(), Value> {
     match hooks() {
         Some(h) => (h.wallpaper_settings_edit)(global, edits, revision),
         None => Err(json!({
@@ -358,6 +356,14 @@ pub(crate) fn wallpaper_settings_snapshot(global: &GlobalArgs) -> Result<Value, 
 
 pub(crate) fn wallpaper_app_debug_themes(global: &GlobalArgs) -> Option<Value> {
     hooks().and_then(|h| (h.wallpaper_app_debug_themes)(global))
+}
+
+pub(crate) fn ext_remix_fetch(work: &Path, url: &str, rev: &str) -> Option<Result<String, String>> {
+    hooks().map(|h| (h.ext_remix_fetch)(work, url, rev))
+}
+
+pub(crate) fn ext_source_fetch_origin(clone: &Path, url: &str) -> Option<Result<(), String>> {
+    hooks().map(|h| (h.ext_source_fetch_origin)(clone, url))
 }
 
 /// Serializes `global` back into CLI global flags for child invocations.

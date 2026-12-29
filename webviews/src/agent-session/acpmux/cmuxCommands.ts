@@ -235,10 +235,13 @@ const PASS_THROUGH_FALLBACKS: readonly CmuxCommand[] = [
   },
 ];
 
+const CLOUD_HINT_RE = /\[--on=cloud\]\s*/;
+const ALL_CMUX_ACTIONS: ReadonlySet<CmuxCommand["action"]> = new Set(CMUX_COMMANDS.map((command) => command.action));
+
 /// A command's argument hint without `--on=cloud` while cmux Cloud is off by release flag (cmuxCommandRefusal refuses it).
 function withoutCloudHint(command: CmuxCommand): CmuxCommand {
   if (releaseFlagOn("cloudRelease") || !command.hint?.includes("--on=cloud")) return command;
-  return { ...command, hint: command.hint.replace(/\[--on=cloud\]\s*/, "") };
+  return { ...command, hint: command.hint.replace(CLOUD_HINT_RE, "") };
 }
 
 /** cmux commands come first, while a harness keeps the order it advertised. A command of the
@@ -246,19 +249,25 @@ function withoutCloudHint(command: CmuxCommand): CmuxCommand {
  *  it is the only meaning (slashCommands.ts goesAsText), and at the start cmux's still runs. */
 export function mergedCommands(
   agent: readonly SlashCommand[] | undefined,
-  enabledCmuxActions: ReadonlySet<CmuxCommand["action"]> = new Set(CMUX_COMMANDS.map((command) => command.action)),
+  enabledCmuxActions: ReadonlySet<CmuxCommand["action"]> = ALL_CMUX_ACTIONS,
 ): SlashCommand[] {
   const seen = new Set<string>();
-  const merged = [
-    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)).map(withoutCloudHint),
-    ...(agent ?? []),
-  ].filter((command) => {
+  const merged: SlashCommand[] = [];
+  const pushUnique = (command: SlashCommand) => {
     const name = command.name.trim().toLowerCase();
+    if (!name) return;
     const key = `${goesAsText(command) ? "text" : "run"}:${name}`;
-    if (!name || seen.has(key)) return false;
+    if (seen.has(key)) return;
     seen.add(key);
-    return true;
-  });
+    merged.push(command);
+  };
+  for (let i = 0; i < CMUX_COMMANDS.length; i += 1) {
+    const command = CMUX_COMMANDS[i]!;
+    if (enabledCmuxActions.has(command.action)) pushUnique(withoutCloudHint(command));
+  }
+  if (agent) {
+    for (let i = 0; i < agent.length; i += 1) pushUnique(agent[i]!);
+  }
   for (const fallback of PASS_THROUGH_FALLBACKS) {
     if (!seen.has(`run:${fallback.name}`)) {
       seen.add(`run:${fallback.name}`);

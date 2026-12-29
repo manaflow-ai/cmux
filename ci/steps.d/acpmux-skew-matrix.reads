@@ -483,6 +483,8 @@ cmux-tui/crates/cmux-tui-core/Cargo.toml
 cmux-tui/crates/cmux-tui-core/data/**
 cmux-tui/crates/cmux-tui-core/src/**
 cmux-tui/crates/cmux-tui-core/tests/fixtures/browser_site_engines.json
+cmux-tui/crates/cmux-tui-customize-cli/Cargo.toml
+cmux-tui/crates/cmux-tui-customize-cli/src/**
 cmux-tui/crates/cmux-tui-git/Cargo.toml
 cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-hooks/Cargo.toml

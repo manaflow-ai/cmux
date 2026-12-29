@@ -4523,6 +4523,27 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/command/tests/*",
   "cmux-tui/crates/cmux-tui/src/cli/docs/*",
   "cmux-tui/crates/cmux-tui/src/cli/env_command/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/src/*",
   "cmux-tui/crates/cmux-tui/src/cli/extra_help/*",
   "cmux-tui/crates/cmux-tui/src/cli/frontend_browser/*",
   "cmux-tui/crates/cmux-tui/src/cli/intent/*",
@@ -5002,6 +5023,7 @@ scripts/ci/new_red_only.sh "ObjC selector table" -- python3 -I scripts/cmux-next
 
 # The job's 2026-11 runs took about 2 min (its bound was 30). Its tests need no database.
 [step.cmux-vm-cloud]
+reads_diff = false
 job = "linux"
 # reuse = false: narrow routing inputs (workers/cmux-vm/ and team-vm-api*) intentionally omit
 # backend/**, clients/ts/cloud/**, and cmux-tui/crates/cmux-cloud-wire/** that typecheck,

@@ -24,11 +24,8 @@ use std::path::{Component, Path, PathBuf};
 
 use cmux_config::Schema;
 use cmux_config::domains::Domains;
-use cmux_config::schema::{
-    Kind, accepts, is_background, previous_background,
-};
+use cmux_config::schema::{Kind, accepts, is_background, previous_background};
 use serde_json::{Map, Value, json};
-
 
 pub(super) const USAGE: &str = "\
 cmux wallpaper: the picture behind the window, and how it changes by itself.
@@ -62,7 +59,8 @@ pub(super) const DYNAMIC: &str = "appearance.backgroundDynamic";
 pub(super) const LOCATION: &str = "appearance.backgroundLocation";
 pub(super) const ROTATION: &str = "appearance.backgroundRotation";
 pub(super) const RECENTS: &str = "appearance.backgroundRecents";
-pub(super) const KEYS: [&str; 8] = [BACKGROUND, LIGHT, DARK, SCHEDULE, DYNAMIC, LOCATION, ROTATION, RECENTS];
+pub(super) const KEYS: [&str; 8] =
+    [BACKGROUND, LIGHT, DARK, SCHEDULE, DYNAMIC, LOCATION, ROTATION, RECENTS];
 
 /// Where macOS keeps its wallpapers.
 const SYSTEM_PICTURES: &str = "/System/Library/Desktop Pictures";
@@ -853,7 +851,6 @@ pub fn validate(edits: &[Edit]) -> Result<(), String> {
     }
     Ok(())
 }
-
 
 mod run;
 pub use run::run;

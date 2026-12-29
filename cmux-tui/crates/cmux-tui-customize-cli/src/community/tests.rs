@@ -10,11 +10,11 @@ use std::path::Path;
 use cmux_customize::community::Tier;
 use cmux_customize::{Customize, Roots};
 
-use crate::host::{GlobalArgs, OutputMode};
 use super::{
     Consent, Git, RepoRef, Request, Routed, install_link, link_reference, listed, parse,
     resolve_in, routed, run,
 };
+use crate::host::{GlobalArgs, OutputMode};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")

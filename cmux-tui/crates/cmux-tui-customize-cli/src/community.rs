@@ -278,7 +278,12 @@ pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let request = match parse(&rest) {
         Ok(request) => request,
         Err(what) => {
-            return Some(crate::host::scope_usage_failure(global.output, tier.name(), &what, usage));
+            return Some(crate::host::scope_usage_failure(
+                global.output,
+                tier.name(),
+                &what,
+                usage,
+            ));
         }
     };
     if request == Request::Help {
@@ -671,7 +676,6 @@ fn install(
 fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
-
 
 mod git;
 pub(super) use git::{Git, RepoRef};

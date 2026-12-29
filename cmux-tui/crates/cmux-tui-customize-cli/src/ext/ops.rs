@@ -95,10 +95,7 @@ pub fn load_customize_folder(global: &GlobalArgs, folder: &std::path::Path) -> F
 
 /// One daemon request on the session socket `global` names: the answer's data, or the daemon's
 /// refusal as `code: message`; `Err` when there is no daemon or it did not answer.
-pub fn daemon_call(
-    global: &GlobalArgs,
-    request: Value,
-) -> Result<Result<Value, String>, String> {
+pub fn daemon_call(global: &GlobalArgs, request: Value) -> Result<Result<Value, String>, String> {
     let (sender, wakes) = channel();
     let mut daemon = daemon::Daemon::connect(global, sender, wakes)?;
     daemon.call(request).map_err(|_| "the cmux daemon did not answer".to_string())

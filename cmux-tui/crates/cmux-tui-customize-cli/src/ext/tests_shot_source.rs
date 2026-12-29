@@ -912,4 +912,3 @@ fn the_new_tab_pick_reads_the_settings_file() {
     assert_eq!(dev::NewTabPick::of("{}"), dev::NewTabPick::default());
     assert_eq!(dev::NewTabPick::of("not json"), dev::NewTabPick::default());
 }
-

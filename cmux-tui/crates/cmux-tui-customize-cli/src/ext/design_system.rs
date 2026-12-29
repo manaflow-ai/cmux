@@ -21,9 +21,8 @@ const FORMAT: &str = "cmux.design/1";
 /// The SDK's scales, each step tied to the app scale it comes from: the file
 /// `scripts/cmux-next/gen-type-scale.py` writes the SDK's `SPACE` from (its `--check` fails when
 /// the two drift), so the check holds a scene to the steps the SDK names.
-static SCENE_SCALE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
-    "../../../../../schemas/design-scale/scene-scale.json"
-));
+static SCENE_SCALE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/design-scale/scene-scale.json"));
 
 /// cmux's spacing scale, in points (the SDK's `SPACE`): a 4 pt grid with 2 and 6 for tight rows.
 fn cmux_space() -> Vec<f64> {

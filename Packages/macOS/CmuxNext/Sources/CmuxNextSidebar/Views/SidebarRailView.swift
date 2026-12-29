@@ -34,11 +34,16 @@ public final class SidebarRailView: NSView {
     private(set) var railLayout = SidebarRailLayout(groups: [], top: 0, available: 0)
     private(set) var cachedTickPaths: (key: TickPathsKey, entries: [(rect: CGRect, path: NSBezierPath)])?
     private var marks: [[SidebarRailMark]] = []
+    var onBuildTickPaths: (@MainActor () -> Void)?
 
     override public var isFlipped: Bool { true }
     /// Ticks start at the trailing edge (a sidebar on the window's right side).
     var hugsTrailingEdge = false {
-        didSet { if hugsTrailingEdge != oldValue { needsDisplay = true } }
+        didSet {
+            guard hugsTrailingEdge != oldValue else { return }
+            cachedTickPaths = nil
+            needsDisplay = true
+        }
     }
 
     /// The first tick's top: below the traffic lights' row.
@@ -117,6 +122,7 @@ public final class SidebarRailView: NSView {
         let next = SidebarRailLayout(groups: marks, top: topInset, available: max(0, bounds.height - topInset - Metrics.space4))
         guard next != railLayout else { return }
         railLayout = next
+        cachedTickPaths = nil
         if let point = lastPointerLocation {
             updateHoveredWorkspace(at: point)
         } else if hoveredWorkspace != nil {
@@ -134,6 +140,7 @@ public final class SidebarRailView: NSView {
             return (rect, NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2))
         }
         cachedTickPaths = (key, entries)
+        onBuildTickPaths?()
         return entries
     }
 
@@ -163,6 +170,11 @@ public final class SidebarRailView: NSView {
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         needsDisplay = true
     }
 

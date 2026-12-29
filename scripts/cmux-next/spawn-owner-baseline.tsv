@@ -261,8 +261,6 @@ cmux-tui/crates/cmux-tui/src/cli/chief/acp.rs	1
 cmux-tui/crates/cmux-tui/src/cli/chief/launch.rs	1
 cmux-tui/crates/cmux-tui/src/cli/cloud_hands.rs	3
 cmux-tui/crates/cmux-tui/src/cli/codex_app_server.rs	2
-cmux-tui/crates/cmux-tui-customize-cli/src/ext/dev.rs	1
-cmux-tui/crates/cmux-tui-customize-cli/src/ext/dev/session.rs	2
 cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs	2
 cmux-tui/crates/cmux-tui/src/cli/mcp.rs	1
 cmux-tui/crates/cmux-tui/src/cli/mcp/upstream.rs	1

@@ -12,7 +12,8 @@
 // Reduce Motion or the agent motion policy `off` never starts one. A label that fits never moves.
 import { prefersReducedMotion } from "./mediaQuery";
 import { observeRootAttributes } from "./rootAttributeObserver";
-import { useEffect, type RefObject } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
+import { useEffect, useEffectEvent, type RefObject } from "react";
 import { MOTION_SPRINGS, springCurve } from "../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming } from "./titleFade";
 import "./hoverMarquee.css";
@@ -136,21 +137,41 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
     focused = false;
     if (!hovered) update();
   };
-  // A policy change mid-scroll (`ui.animationSpeed: off`) stops it at once.
-  const stopPolicy = observeRootAttributes(doc, ["data-agent-motion"], () => {
-    if (motionOff(doc)) stop(false);
-  });
-  target.addEventListener("pointerenter", onEnter);
-  target.addEventListener("pointerleave", onLeave);
-  target.addEventListener("focusin", onFocusIn);
-  target.addEventListener("focusout", onFocusOut);
-  return () => {
-    stopPolicy();
+  let attached = false;
+  let stopPolicy: (() => void) | undefined;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    // A policy change mid-scroll (`ui.animationSpeed: off`) stops it at once.
+    stopPolicy = observeRootAttributes(doc, ["data-agent-motion"], () => {
+      if (motionOff(doc)) stop(false);
+    });
+    target.addEventListener("pointerenter", onEnter);
+    target.addEventListener("pointerleave", onLeave);
+    target.addEventListener("focusin", onFocusIn);
+    target.addEventListener("focusout", onFocusOut);
+  };
+  const detach = () => {
+    hovered = false;
+    focused = false;
+    stop(false);
+    if (!attached) return;
+    attached = false;
+    stopPolicy?.();
+    stopPolicy = undefined;
     target.removeEventListener("pointerenter", onEnter);
     target.removeEventListener("pointerleave", onLeave);
     target.removeEventListener("focusin", onFocusIn);
     target.removeEventListener("focusout", onFocusOut);
-    stop(false);
+  };
+  if (!isPageHidden(doc)) attach();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    unsubscribe();
+    detach();
   };
 }
 
@@ -159,11 +180,10 @@ export function useHoverMarquee(
   target: RefObject<HTMLElement | null>,
   lines: (target: HTMLElement) => readonly HTMLElement[],
 ): void {
+  const readLines = useEffectEvent(lines);
   useEffect(() => {
     const node = target.current;
     if (!node || typeof node.animate !== "function") return undefined;
-    return attachHoverMarquee(node, () => lines(node));
-    // `lines` is a selector read on each hover; a new closure each render must not re-attach.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return attachHoverMarquee(node, () => readLines(node));
   }, [target]);
 }

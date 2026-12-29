@@ -1,14 +1,14 @@
 //! Live dev-loop session, file watcher, reload orchestration, and CLI entry points.
 
+use cmux_process::{Command, Stdio};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use notify::event::{AccessKind, AccessMode};
 use cmux_json::JsonSet as _;
 use notify::EventKind;
+use notify::event::{AccessKind, AccessMode};
 use serde_json::{Value, json};
 
 use super::super::daemon::{Daemon, Stop, Wake};
@@ -789,11 +789,7 @@ fn ask_install(app: &str, mut argv: Vec<String>, sender: Sender<Wake>) {
     let Ok(exe) = std::env::current_exe() else { return };
     argv.extend(["apps".into(), "install".into(), app.into()]);
     println!("asking you to install {app} in cmux (until then it loads as a preview)");
-    let child = Command::new(exe)
-        .args(argv)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .spawn();
+    let child = Command::new(exe).args(argv).stdin(Stdio::null()).stdout(Stdio::null()).spawn();
     let Ok(mut child) = child else { return };
     let _ = std::thread::Builder::new().name("cmux-ext-install".into()).spawn(move || {
         let installed = child.wait().is_ok_and(|status| status.success());

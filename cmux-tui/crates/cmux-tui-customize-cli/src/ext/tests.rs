@@ -943,7 +943,6 @@ fn the_fingerprint_follows_contents_and_skips_dot_files() {
     assert_ne!(dev::fingerprint(&dir), before);
 }
 
-
 /// Seeded secrets on the wire (cmux_egress::capture): `ext search` sends a GitHub token only in
 /// `Authorization` and the person's search words only in the query.
 /// tests/egress_seeded.json names this test for `cmux_tui::cli::ext::share`.

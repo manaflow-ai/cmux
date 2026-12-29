@@ -3551,16 +3551,16 @@ CLI_ROOT = Path("crates/cmux-tui/src/cli")
 CUSTOMIZE_CLI_ROOT = Path("crates/cmux-tui-customize-cli/src")
 CUSTOMIZE_DOCS_FILES = {
     CUSTOMIZE_CLI_ROOT / "customize.rs", CUSTOMIZE_CLI_ROOT / "customize/docs.rs",
-    CUSTOMIZE_CLI_ROOT / "ext.rs", CLI_ROOT / "mcp/customize_tools.rs",
+    CUSTOMIZE_CLI_ROOT / "ext.rs", CUSTOMIZE_CLI_ROOT / "ext/ops.rs", CLI_ROOT / "mcp/customize_tools.rs",
 }
 
 # Fixed JSON/descriptor fields are allowed only at their respective producer.
 # Match the source expression so another literal with the same key still fails.
 UI_FIELD_EXPRESSIONS = {
-    CLI_ROOT / "customize/docs.rs": re.compile(
+    CUSTOMIZE_CLI_ROOT / "customize/docs.rs": re.compile(
         r'"(surfaces)"\s*:\s*all\.iter\(\)\.map\(surface_json\)'
     ),
-    CLI_ROOT / "ext/headless.rs": re.compile(
+    CUSTOMIZE_CLI_ROOT / "ext/headless.rs": re.compile(
         r'\bcontext\["(surface)"\]\s*=\s*json!\(\s*"widget"\s*\)'
     ),
     CLI_ROOT / "mcp/customize_tools.rs": re.compile(

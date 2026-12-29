@@ -19,10 +19,10 @@
 //! differs from the project's `cmux-app.d.ts`, writes the live one there, so
 //! the types the editor checks against are the API the daemon serves.
 
+use cmux_process::{Command, Stdio};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -328,9 +328,6 @@ fn run_bounded(
     deadline: Duration,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::io::Read;
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    use wait_timeout::ChildExt;
 
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = command.spawn()?;
@@ -345,7 +342,7 @@ fn run_bounded(
     for (is_stdout, mut pipe) in readers.into_iter().flatten() {
         pending = pending.saturating_add(1);
         let sender = sender.clone();
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("cmux-ext-build-pipe".into()).spawn(move || {
             let mut bytes = Vec::new();
             let _ = pipe.read_to_end(&mut bytes);
             let _ = sender.send((is_stdout, bytes));
@@ -738,7 +735,6 @@ pub(super) fn write_types(dir: &Path, types: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
-
 mod probe;
 mod session;
 
@@ -746,6 +742,6 @@ pub(super) use probe::{
     NewTabPick, Outcome, placements, probe_context, probe_interface, view_interface, web_check,
     widget_sizes,
 };
-pub(super) use session::{find_bun, list_rows, list_table, once, run_once, run_watch, running};
 #[cfg(test)]
 pub(super) use session::{Session, relevant, settle, watch};
+pub(super) use session::{find_bun, list_rows, list_table, once, run_once, run_watch, running};

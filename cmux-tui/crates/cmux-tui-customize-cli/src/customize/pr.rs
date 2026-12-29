@@ -519,7 +519,11 @@ pub(super) fn layer_from(
 
 /// Fetches layer `layer`'s web bundles into its folder, checked, unless it
 /// is there already. A fork's archive is its release's, named by its sha256.
-pub(super) fn install(customize: &Customize, http: &Http, layer: &CodeLayer) -> Result<(), Failure> {
+pub(super) fn install(
+    customize: &Customize,
+    http: &Http,
+    layer: &CodeLayer,
+) -> Result<(), Failure> {
     if !layer.has_web() || customize.layer_ready(&layer.web) {
         return Ok(());
     }
@@ -878,10 +882,9 @@ pub(super) fn put_on(
     Ok(Answer::Library { json: json!({ "name": name, "layer": layer, "change": change }), human })
 }
 
-
-pub(super) use super::pr_refresh::{branch_tip, dev_server_wins, refresh, refresh_with, short};
 #[cfg(test)]
 use super::pr_refresh::{Step, fork_update_waits, refresh_step};
+pub(super) use super::pr_refresh::{branch_tip, dev_server_wins, refresh, refresh_with, short};
 
 #[cfg(test)]
 #[path = "pr_tests.rs"]

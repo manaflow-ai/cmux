@@ -85,9 +85,8 @@ fn prompt_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 /// cmux's motion scale: the default length of every chrome animation (hover, fold, fade, ...),
 /// the file `gen-motion-scale.py` writes the pages' `--cmux-motion-*` tokens from.
-static MOTION_SCALE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
-    "../../../../../schemas/motion-scale/motion-scale.json"
-));
+static MOTION_SCALE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/motion-scale/motion-scale.json"));
 
 /// Generated reference surfaces that are neither one recipe nor one brief line: every public
 /// action, every key binding action, and the motion settings beside the timings they scale.

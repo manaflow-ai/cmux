@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use cmux_tui_platform::platform::transport;
 use serde_json::{Value, json};
 
-use crate::host::GlobalArgs;
 use super::Field as _;
+use crate::host::GlobalArgs;
 
 /// How long one request may take to answer: a hang breaker only, so a daemon slow to answer while
 /// it restarts or reloads is waited for, not reported as failed.

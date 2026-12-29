@@ -825,7 +825,6 @@ fn absolute_new(dir: PathBuf) -> PathBuf {
     }
 }
 
-
 mod ops;
 pub use ops::{FolderLoad, daemon_call, load_customize_folder, run_reload_config_if_requested};
 pub(super) use ops::{capabilities, list_or_remove, reload, reload_target};

@@ -15,6 +15,7 @@ import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ThemeBall } from "../../../ui/ThemeBall";
 import type { GhosttyTheme } from "../../../theme/ghosttyTheme";
 import { useSettingsSelector, useStore } from "../context";
@@ -93,10 +94,10 @@ export function ThemePicker({
   const showing = useRef<string | null>(null);
   const owner = useRef<object | null>(null);
   // The pending pointer-rest preview; any other preview, a pick or a close cancels it.
-  const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dwellCleanup = useRef<(() => void) | null>(null);
   const cancelDwell = () => {
-    if (dwell.current !== null) clearTimeout(dwell.current);
-    dwell.current = null;
+    dwellCleanup.current?.();
+    dwellCleanup.current = null;
   };
   const preview = (name: string | null) => {
     cancelDwell();
@@ -132,7 +133,46 @@ export function ThemePicker({
     // The pointer passing over, or the list re-highlighting its first row while typing: wait for a rest.
     cancelDwell();
     if (target === showing.current) return;
-    dwell.current = setTimeout(() => preview(target), DWELL_MS);
+    const startNow = Date.now();
+    const dueAt = startNow + DWELL_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    const clearTimer = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    let unsubscribe: () => void = () => {};
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      unsubscribe();
+      if (dwellCleanup.current === cleanup) dwellCleanup.current = null;
+    };
+    const arm = (now: number) => {
+      if (stopped || isPageHidden()) return;
+      clearTimer();
+      const remaining = Math.max(0, dueAt - now);
+      // timeout: pointer dwell delay before live-previewing a highlighted theme row
+      timer = setTimeout(() => {
+        timer = null;
+        if (stopped) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        cleanup();
+        preview(target);
+      }, remaining);
+    };
+    dwellCleanup.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (stopped) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    arm(startNow);
   };
   const label = (name: string) => (custom(name) ? t("settingsPage.theme.custom", name) : name);
   const popupOpen = open && !disabled;

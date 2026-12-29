@@ -9,6 +9,7 @@
 // `id={trigger["aria-controls"]}`; a caller that draws its own popup passes its id as `popupId`.
 import { useEffect, useId, useRef, type PointerEvent } from "react";
 import { isMousePress, trackPressRelease } from "./pressRelease";
+import { onPageVisibilityChange } from "./visibleInterval";
 
 export interface PopoverTriggerOptions {
   /** The popup's role, for `aria-haspopup` (default `dialog`, a `Popover`'s role). */
@@ -53,7 +54,10 @@ export function usePopoverTrigger(
       target.dataset.pressActive = "true";
       // A press can end with no pointerup reaching the page (the window loses focus, Escape), so
       // those clear the marker too.
-      const view = target.ownerDocument.defaultView;
+      const doc = target.ownerDocument;
+      const view = doc.defaultView;
+      let cleared = false;
+      let unsubscribeVisibility: () => void = () => {};
       const onKey = (key: KeyboardEvent) => {
         if (
           key.key === "Escape" &&
@@ -68,13 +72,19 @@ export function usePopoverTrigger(
           clear();
       };
       const clear = () => {
+        if (cleared) return;
+        cleared = true;
+        unsubscribeVisibility();
         delete target.dataset.pressActive;
         view?.removeEventListener("blur", clear);
-        target.ownerDocument.removeEventListener("keydown", onKey, true);
+        doc.removeEventListener("keydown", onKey, true);
         if (unmark.current === clear) unmark.current = null;
       };
+      unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) clear();
+      }, doc);
       view?.addEventListener("blur", clear);
-      target.ownerDocument.addEventListener("keydown", onKey, true);
+      doc.addEventListener("keydown", onKey, true);
       unmark.current = clear;
       pressed.current = true;
       press.current?.();

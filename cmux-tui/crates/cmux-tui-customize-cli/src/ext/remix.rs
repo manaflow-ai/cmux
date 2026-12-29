@@ -291,7 +291,19 @@ fn fetch(work: &Path, source: &SourceRef, base: Option<&Path>) -> Result<String,
     run_quiet(git(work).args(["init", "-q"]))?;
     let url = source.clone_url(base);
     let rev = source.rev.as_deref().unwrap_or("HEAD");
-    let shallow = run_quiet(git(work).args(["fetch", "-q", "--depth", "1", "--", &url, rev]));
+    if let Some(result) = crate::host::ext_remix_fetch(work, &url, rev) {
+        return result.map_err(|first| format!("cannot fetch {}: {first}", source.display(None)));
+    }
+    let shallow = run_quiet(git(work).args([
+        "fetch",
+        "--no-recurse-submodules",
+        "-q",
+        "--depth",
+        "1",
+        "--",
+        &url,
+        rev,
+    ]));
     let target = match shallow {
         Ok(_) => "FETCH_HEAD".to_string(),
         Err(first) => {
@@ -301,6 +313,7 @@ fn fetch(work: &Path, source: &SourceRef, base: Option<&Path>) -> Result<String,
             }
             run_quiet(git(work).args([
                 "fetch",
+                "--no-recurse-submodules",
                 "-q",
                 "--",
                 &url,

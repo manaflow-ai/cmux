@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BACKGROUND, DARK, DYNAMIC, Edit, Env, KEYS, LIGHT, LOCATION, Plan, RECENTS, ROTATION, Request,
-    SCHEDULE, SystemPicture, mode_of, mode_words, plan, plan_recent, recent_choices, system_pictures, validate,
+    SCHEDULE, SystemPicture, mode_of, mode_words, plan, plan_recent, recent_choices,
+    system_pictures, validate,
 };
 use crate::host::{GlobalArgs, OutputMode};
 
@@ -296,4 +297,3 @@ fn show(global: &GlobalArgs) -> i32 {
     println!("file: {}", file.display());
     0
 }
-

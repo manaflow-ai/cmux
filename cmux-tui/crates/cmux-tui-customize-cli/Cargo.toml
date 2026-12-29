@@ -45,7 +45,6 @@ tar.workspace = true
 tempfile = "3"
 tokio.workspace = true
 url.workspace = true
-wait-timeout.workspace = true
 
 [dev-dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }

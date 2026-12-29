@@ -161,7 +161,7 @@ pub fn prunable(records: &[Stored], now_ms: u64) -> Vec<String> {
         let expired = now_ms.saturating_sub(stored.created_at_ms) > RETENTION_MS;
         if expired || remaining > RETAINED_PER_REPOSITORY {
             pruned.push(stored.record.checkpoint_id.clone());
-            remaining -= 1;
+            remaining = remaining.saturating_sub(1);
         }
     }
     pruned
@@ -185,16 +185,34 @@ pub fn rfc3339(ms: u64) -> String {
     let days = i64::try_from(seconds / 86_400).unwrap_or(i64::MAX / 2);
     let of_day = seconds % 86_400;
     // Howard Hinnant's civil_from_days.
-    let shifted = days + 719_468;
+    let shifted = days.saturating_add(719_468);
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let year_of_era = day_of_era
+        .saturating_sub(day_of_era.checked_div(1460).unwrap_or(0))
+        .saturating_add(day_of_era.checked_div(36_524).unwrap_or(0))
+        .saturating_sub(day_of_era.checked_div(146_096).unwrap_or(0))
+        .checked_div(365)
+        .unwrap_or(0);
+    let day_of_year = day_of_era.saturating_sub(
+        year_of_era
+            .saturating_mul(365)
+            .saturating_add(year_of_era.checked_div(4).unwrap_or(0))
+            .saturating_sub(year_of_era.checked_div(100).unwrap_or(0)),
+    );
+    let month_index = day_of_year.saturating_mul(5).saturating_add(2).checked_div(153).unwrap_or(0);
+    let day = day_of_year
+        .saturating_sub(
+            month_index.saturating_mul(153).saturating_add(2).checked_div(5).unwrap_or(0),
+        )
+        .saturating_add(1);
+    let month = if month_index < 10 {
+        month_index.saturating_add(3)
+    } else {
+        month_index.saturating_sub(9)
+    };
+    let year =
+        year_of_era.saturating_add(era.saturating_mul(400)).saturating_add(i64::from(month <= 2));
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
         of_day / 3600,

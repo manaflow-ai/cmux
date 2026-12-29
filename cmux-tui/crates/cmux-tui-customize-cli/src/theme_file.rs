@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use crate::host::{GlobalArgs, OutputMode};
 
 pub const USAGE: &str = "\
-cmux theme: the whole look of cmux as one file, ~/.config/cmux-next/themes/NAME.json (cmux/ off macOS).
+cmux theme: the whole look of cmux as one file, themes/NAME.json in your cmux config folder (see `cmux theme path`).
   cmux theme list                                   the theme files, the active one marked
   cmux theme export [--save NAME [--use] | --output FILE] [--name TITLE]
       the current look as a theme file (applying it changes nothing)
@@ -57,8 +57,7 @@ cmux theme: the whole look of cmux as one file, ~/.config/cmux-next/themes/NAME.
   cmux theme installed                               community themes and where they came from";
 
 /// The verbs this module answers; the rest of `cmux theme` is `theme_scheme`.
-pub const VERBS: &[&str] =
-    &["list", "path", "get", "set", "reset", "use", "check", "schema"];
+pub const VERBS: &[&str] = &["list", "path", "get", "set", "reset", "use", "check", "schema"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {

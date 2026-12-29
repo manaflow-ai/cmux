@@ -92,5 +92,8 @@ fn write_take_reveal_round_trip_over_the_c_abi() {
     };
     assert!(again.contains("\"reason\":\"no_manifest\""), "{again}");
     assert!(unsafe { cmux_relaunch_cover_reveal_new(cs(&again).as_ptr(), 1, 0) }.is_null());
+    // Missing required fields in a "show" plan must still be rejected by direct deserialization.
+    let incomplete = cs(r#"{"reason":"show","windows":[{"id":"w","surfaces":[]}]}"#);
+    assert!(unsafe { cmux_relaunch_cover_reveal_new(incomplete.as_ptr(), 1, 0) }.is_null());
     let _ = std::fs::remove_dir_all(&dir);
 }
