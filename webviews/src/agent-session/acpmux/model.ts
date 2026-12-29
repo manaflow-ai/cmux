@@ -2182,11 +2182,15 @@ const NOTE_LINE = 20;
 const noteGap = () => TRANSCRIPT_RUN_GAP * chromeScale;
 /// Prepared texts of notes for estimates; cleared past 256, as a row's are.
 const notePrepared = new Map<string, PreparedText | null>();
+const MODEL_WS_RUN_RE = /\s+/g;
+const CODESPAN_NON_WS_RE = /\S/g;
+const CODESPAN_SPACE_RE = / /g;
+
 function noteHeight(text: string | undefined, width: number): number {
   while (notePrepared.size > 256) notePrepared.delete(notePrepared.keys().next().value!);
   // `.cv-tool-note` wraps with `white-space: normal`, so newlines and space runs draw as one space: measure that way,
   // not as the replies' pre-wrap.
-  const flat = text?.replace(/\s+/g, " ").trim();
+  const flat = text?.replace(MODEL_WS_RUN_RE, " ").trim();
   const lines = flat ? textHeight(flat, width, notePrepared, undefined, NOTE_LINE) : NOTE_LINE;
   return Math.max(NOTE_LINE, lines) + 2 * noteGap();
 }
@@ -2356,12 +2360,28 @@ function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number,
   if (!tool.command || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
   // A monospace cell is about 0.6 of the 12px font; the card's sides take 12px padding.
   const perLine = Math.max(20, Math.floor((width - 24) / 7.2));
-  const command = tool.command
-    .trim()
-    .split("\n")
-    .reduce((sum, line) => sum + Math.max(1, Math.ceil((line.length + 2) / perLine)), 0);
-  const output = tool.output?.replace(/\n$/, "") ?? "";
-  const lines = output ? Math.min(PREVIEW_LINES, output.split("\n").length) : 0;
+  const trimmedCmd = tool.command.trim();
+  let command = 0;
+  let cmdStart = 0;
+  while (true) {
+    const nl = trimmedCmd.indexOf("\n", cmdStart);
+    const lineLen = (nl < 0 ? trimmedCmd.length : nl) - cmdStart;
+    command += Math.max(1, Math.ceil((lineLen + 2) / perLine));
+    if (nl < 0) break;
+    cmdStart = nl + 1;
+  }
+  const rawOutput = tool.output ?? "";
+  const output =
+    rawOutput.length > 0 && rawOutput.charCodeAt(rawOutput.length - 1) === 10 ? rawOutput.slice(0, -1) : rawOutput;
+  let lines = 0;
+  if (output) {
+    lines = 1;
+    let at = output.indexOf("\n");
+    while (at >= 0 && lines < PREVIEW_LINES) {
+      lines += 1;
+      at = output.indexOf("\n", at + 1);
+    }
+  }
   const failed = tool.exitCode !== undefined && tool.exitCode !== 0;
   const card = 12 + 20 + 8 + command * SHELL_LINE + 9 + (failed ? 28 : 0) + (lines ? 8 + lines * SHELL_LINE : 0) + 12;
   const more = output && outputTail(stripAnsi(output)) !== undefined ? gridLength("base") + 16 : 0;
@@ -2476,7 +2496,12 @@ function openEditsBody(
   rowId = "",
   thoughts = 0,
 ): number {
-  const files = toolFiles(items.flatMap((item) => (item.tool ? [item.tool] : [])));
+  const tools: AcpmuxTool[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (tool) tools.push(tool);
+  }
+  const files = toolFiles(tools);
   const gap = gridLength("base") * chromeScale;
   if (!files.length) return gap + stepsHeight(items, width, sessionId, rowId, thoughts);
   const plain = items.filter((item) => !item.tool?.diffs?.length);
@@ -3182,11 +3207,15 @@ function fallbackRowHeight(
     // copy in an open "Worked for" draws.
     const edits = items.filter((item) => item.tool?.kind === "edit" || item.tool?.kind === "fileChange");
     if (edits.length && row.foldRun === undefined && !isFoldedCopy(row)) {
-      const files = new Set(
-        edits.flatMap(
-          (item) => item.tool?.diffs?.flatMap((diff) => (contentsUnknown(diff) ? [] : [pathKey(diff)])) ?? [],
-        ),
-      );
+      const files = new Set<string>();
+      for (let i = 0; i < edits.length; i += 1) {
+        const diffs = edits[i]!.tool?.diffs;
+        if (!diffs) continue;
+        for (let j = 0; j < diffs.length; j += 1) {
+          const diff = diffs[j]!;
+          if (!contentsUnknown(diff)) files.add(pathKey(diff));
+        }
+      }
       const plain = plainEditLabels(edits).filter((entry) => !entry.path || !files.has(entry.canonical ?? entry.path));
       // One row until opened (EditedFilesCard.tsx, turnChanges/openStore.ts); opened, stacked diffs in a
       // box at most 60% of the view tall.
@@ -3418,7 +3447,8 @@ export function measuredText(tokens: Token[] | undefined, fallback: string): str
   if (!tokens?.length) return fallback;
   return tokens
     .map((token) => {
-      if (token.type === "codespan") return (token as Tokens.Codespan).text.replace(/\S/g, "0").replace(/ /g, "0 ");
+      if (token.type === "codespan")
+        return (token as Tokens.Codespan).text.replace(CODESPAN_NON_WS_RE, "0").replace(CODESPAN_SPACE_RE, "0 ");
       if (token.type === "link" && !linkHref((token as Tokens.Link).href)) return (token as Tokens.Link).text;
       if ("tokens" in token) return measuredText(token.tokens, "text" in token ? token.text : (token.raw ?? ""));
       return token.raw ?? ("text" in token ? token.text : "");
@@ -3578,14 +3608,35 @@ function listHeight(
 export function codeCardHeight(text: string, info: string | undefined, width: number): number {
   // marked keeps the fence's whole info string; the card reads only its first word (Markdown.tsx),
   // so `text title="tree"` draws unlabeled.
-  const lang = info?.trim().split(/\s/, 1)[0];
-  const lines = text.split("\n");
+  let lang: string | undefined;
+  if (info !== undefined) {
+    const trimmedInfo = info.trim();
+    let ws = -1;
+    for (let i = 0; i < trimmedInfo.length; i += 1) {
+      if (trimmedInfo.charCodeAt(i) <= 32) {
+        ws = i;
+        break;
+      }
+    }
+    lang = ws >= 0 ? trimmedInfo.slice(0, ws) : trimmedInfo;
+  }
   const { codeCharWidth, codeLineHeight, blockCodeSize } = metrics();
   const unlabeled = isUnlabeledLang(lang);
   const diagram = isDiagram(text, lang);
   const room = width - CODE_TEXT_INSET;
   const reserve = unlabeled ? codeCornerReserve(diagram) : 0;
-  const scrolls = lines.some((line, index) => line.length * codeCharWidth + (index ? 0 : reserve) > room);
+  let lineCount = 0;
+  let scrolls = false;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const len = (nl < 0 ? text.length : nl) - start;
+    if (!scrolls && len * codeCharWidth + (lineCount ? 0 : reserve) > room) scrolls = true;
+    lineCount += 1;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  const lines = { length: lineCount };
   const chrome = unlabeled ? UNLABELED_CODE_CHROME : CODE_CHROME;
   const lineHeight = diagram ? blockCodeSize * DIAGRAM_LINE_RATIO : codeLineHeight;
   return chrome + lines.length * lineHeight + (scrolls ? SCROLLBAR_HEIGHT : 0);
@@ -4094,7 +4145,10 @@ function flowRun(
   used.add(key);
   if (!prepared.has(key)) prepared.set(key, { text });
   const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
-  const word = text.match(/^\s*\S*/)![0].length * charWidth;
+  let wordLen = 0;
+  while (wordLen < text.length && text.charCodeAt(wordLen) <= 32) wordLen += 1;
+  while (wordLen < text.length && text.charCodeAt(wordLen) > 32) wordLen += 1;
+  const word = wordLen * charWidth;
   const wraps = x > 0 && x + word > width;
   const total = (wraps ? 0 : x) + text.length * charWidth;
   const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);
@@ -5237,11 +5291,23 @@ export type RowRange = { first: number; last: number };
 
 /// Sorted, non-overlapping ranges covering all of `ranges`.
 export function mergeRowRanges(ranges: RowRange[]): RowRange[] {
-  const merged: RowRange[] = [];
-  for (const range of [...ranges].filter((each) => each.last > each.first).sort((a, b) => a.first - b.first)) {
-    const previous = merged.at(-1);
-    if (previous && range.first <= previous.last) previous.last = Math.max(previous.last, range.last);
-    else merged.push({ ...range });
+  const valid: RowRange[] = [];
+  for (let i = 0; i < ranges.length; i += 1) {
+    const each = ranges[i]!;
+    if (each.last > each.first) valid.push(each);
+  }
+  if (valid.length === 0) return valid;
+  if (valid.length === 1) return [{ first: valid[0]!.first, last: valid[0]!.last }];
+  valid.sort((a, b) => a.first - b.first);
+  const merged: RowRange[] = [{ first: valid[0]!.first, last: valid[0]!.last }];
+  for (let i = 1; i < valid.length; i += 1) {
+    const range = valid[i]!;
+    const previous = merged[merged.length - 1]!;
+    if (range.first <= previous.last) {
+      if (range.last > previous.last) previous.last = range.last;
+    } else {
+      merged.push({ first: range.first, last: range.last });
+    }
   }
   return merged;
 }

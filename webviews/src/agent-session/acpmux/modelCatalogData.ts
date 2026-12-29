@@ -395,8 +395,15 @@ export const PROBE_HARNESS_STUBS: readonly CatalogHarness[] = [
   },
 ];
 
+const CLAUDE_PREFIX_RE = /^claude\s+/i;
+const CATALOG_WS_RE = /\s+/g;
+
 export function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
-  const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
+  const byId = new Map<string, CatalogHarness>();
+  for (let i = 0; i < harnesses.length; i += 1) {
+    const harness = harnesses[i]!;
+    byId.set(harness.id, harness);
+  }
   // The network feed can predate a newly supported CLI (for example Kiro).
   // Preserve its install row without reviving models removed by the feed.
   for (const bundled of bundledCatalogFallback?.harnesses ?? PROBE_HARNESS_STUBS) {
@@ -991,14 +998,16 @@ export function buildPickerCatalog({
     return collected.map((item) => item.entry);
   };
   const covered = new Set<string>();
-  const harnesses = layered.harnesses.flatMap((harness) => {
+  const harnesses: CatalogHarness[] = [];
+  for (let i = 0; i < layered.harnesses.length; i += 1) {
+    const harness = layered.harnesses[i]!;
     const members = membersForFamilies(harness.families);
-    for (const member of members) covered.add(member.id);
+    for (let j = 0; j < members.length; j += 1) covered.add(members[j]!.id);
     // The remote feed's `cmux` entry is the model router's list, never a CLI a person installs on this Mac:
     // drop it unless acpmux actually serves an installed, pickable `cmux` harness (avoids "Cmux not installed").
-    if ((harness.id === "cmux" || hiddenProfiles.has(harness.id)) && !members.some(entryPickable)) return [];
-    return [catalogHarness(harness, members, join)];
-  });
+    if ((harness.id === "cmux" || hiddenProfiles.has(harness.id)) && !members.some(entryPickable)) continue;
+    harnesses.push(catalogHarness(harness, members, join));
+  }
   // A profile whose family a hidden catalog harness covers stays hidden with it.
   if (hidden.size > 0) {
     for (const harness of catalog.harnesses) {
@@ -1459,7 +1468,8 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     models.push(probedModel(probe, entry.id, join, kin?.id));
   }
   if (join.hasOverrides) {
-    const modelIds = new Set(models.map((row) => row.id));
+    const modelIds = new Set<string>();
+    for (let i = 0; i < models.length; i += 1) modelIds.add(models[i]!.id);
     for (const model of listed) {
       if (
         !userDeclaresModel(model.id, entry.id, kin?.id ?? entry.id, join) &&
@@ -1621,11 +1631,7 @@ function nameKey(name: string | undefined): string | undefined {
       pos = 7;
       while (pos < len && isAsciiSpace(name.charCodeAt(pos))) pos += 1;
     } else if (c6 >= 128) {
-      return name
-        .replace(/^claude\s+/i, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
+      return name.replace(CLAUDE_PREFIX_RE, "").replace(CATALOG_WS_RE, " ").trim().toLowerCase();
     }
   }
   while (pos < len && isAsciiSpace(name.charCodeAt(pos))) pos += 1;
@@ -1638,11 +1644,7 @@ function nameKey(name: string | undefined): string | undefined {
   for (let i = pos; i < end; i += 1) {
     const c = name.charCodeAt(i);
     if (c >= 128) {
-      return name
-        .replace(/^claude\s+/i, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
+      return name.replace(CLAUDE_PREFIX_RE, "").replace(CATALOG_WS_RE, " ").trim().toLowerCase();
     }
     if (isAsciiSpace(c)) {
       inSpace = true;

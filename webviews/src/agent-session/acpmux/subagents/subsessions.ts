@@ -669,10 +669,17 @@ export class SubsessionStore {
       let at = 0;
       while (at < last.length && sessions[at] === last[at]) at++;
       if (at === last.length) {
-        const added = sessions.slice(at);
-        const ids = new Set(added.map((entry) => entry.sessionId));
-        if (ids.size === added.length && added.every((entry) => !rows.has(entry.sessionId)))
-          return { removed: [], upserts: added };
+        const ids = new Set<string>();
+        let cleanAppend = true;
+        for (let i = at; i < sessions.length; i += 1) {
+          const id = sessions[i]!.sessionId;
+          if (ids.has(id) || rows.has(id)) {
+            cleanAppend = false;
+            break;
+          }
+          ids.add(id);
+        }
+        if (cleanAppend) return { removed: [], upserts: sessions.slice(at) };
       }
     }
     const upserts: AcpmuxSessionEntry[] = [];
@@ -820,7 +827,8 @@ export class SubsessionStore {
       }
       // Reordering the list with the same identities and metadata must not notify every sender card.
       const sorted = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      const ids = new Set(sessions.map((entry) => entry.sessionId));
+      const ids = new Set<string>();
+      for (let i = 0; i < sessions.length; i += 1) ids.add(sessions[i]!.sessionId);
       for (const chats of machines.values())
         chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
       const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) =>
@@ -847,7 +855,14 @@ export class SubsessionStore {
       this.ids = ids;
       this.harnesses = harnesses;
       this.hosts = hosts;
-      if (renamed) this.senders = new Map(sessions.map((entry) => [entry.sessionId, entry]));
+      if (renamed) {
+        const senders = new Map<string, AcpmuxSessionEntry>();
+        for (let i = 0; i < sessions.length; i += 1) {
+          const entry = sessions[i]!;
+          senders.set(entry.sessionId, entry);
+        }
+        this.senders = senders;
+      }
       if (renamed) this.sendersView = undefined;
       if (renamed) this.places = places;
       if (renamed) this.runs = runs;

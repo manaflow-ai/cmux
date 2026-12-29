@@ -403,10 +403,20 @@ function valueEntry(
 const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
 function searchable(devBuild: boolean): SchemaRow[] {
   const side = devBuild ? "dev" : "user";
+  const cached = searchableRows[side];
+  if (cached) return cached;
   // buildVisibleGroups already left out the unlisted rows.
-  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
-    groups.flatMap((group) => group.rows),
-  ));
+  const out: SchemaRow[] = [];
+  const candidates = visibleSearchCandidates(devBuild);
+  for (let i = 0; i < candidates.length; i += 1) {
+    const groups = candidates[i]!.groups;
+    for (let j = 0; j < groups.length; j += 1) {
+      const rows = groups[j]!.rows;
+      for (let k = 0; k < rows.length; k += 1) out.push(rows[k]!);
+    }
+  }
+  searchableRows[side] = out;
+  return out;
 }
 
 /**
@@ -724,13 +734,20 @@ function runFilterPass(
     }
     if (rankedGroups.length === 0) continue;
     rankedGroups.sort((a, b) => b.topScore - a.topScore || a.order - b.order);
-    const groups = rankedGroups.map((entry) => entry.group);
-    const rows = groups.flatMap((g) => g.rows);
+    const groups: SearchSubgroup[] = [];
+    const rows: SchemaRow[] = [];
+    for (let i = 0; i < rankedGroups.length; i += 1) {
+      const g = rankedGroups[i]!.group;
+      groups.push(g);
+      for (let j = 0; j < g.rows.length; j += 1) rows.push(g.rows[j]!);
+    }
     const topScore = rankedGroups[0]!.topScore + categoryMatchBonus(category, terms, phrase, allowFuzzy);
     rankedCategories.push({ group: { category, groups, rows }, topScore, navOrder });
   }
   rankedCategories.sort((a, b) => b.topScore - a.topScore || a.navOrder - b.navOrder);
-  return rankedCategories.map((entry) => entry.group);
+  const result: SearchGroup[] = [];
+  for (let i = 0; i < rankedCategories.length; i += 1) result.push(rankedCategories[i]!.group);
+  return result;
 }
 
 export function filterRows({

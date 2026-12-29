@@ -42,7 +42,8 @@ export function commandsFromUpdate(update: any): SlashCommand[] | undefined {
   const commands: SlashCommand[] = [];
   for (const entry of update.availableCommands) {
     // Harness commands, skills and prompts share one update, picker and insertion path. A skill or prompt may carry `_meta.kind` (ACP's extension slot; acpmux tags Claude's skills from system/init `skills`). codex-acp names a skill `$name` and passes `/$name` to Codex as a skill mention, so only a leading `/` is dropped.
-    const name = typeof entry?.name === "string" ? entry.name.replace(/^\//, "").trim() : "";
+    const rawName = typeof entry?.name === "string" ? entry.name : "";
+    const name = (rawName.charCodeAt(0) === 47 ? rawName.slice(1) : rawName).trim();
     if (!name) continue;
     const hint = typeof entry.input?.hint === "string" && entry.input.hint.trim() ? entry.input.hint.trim() : undefined;
     commands.push({
@@ -61,7 +62,8 @@ export function commandsFromUpdate(update: any): SlashCommand[] | undefined {
 }
 
 /// The name the prompt and menu use: a Codex skill without its `$` (codex-acp lists `$name`). The person types `/emil-color`; send writes `/$emil-color` (`withSkillDollars`), which Codex needs to take it as a skill.
-export const shownName = (command: SlashCommand) => command.name.replace(/^\$(?=.)/, "");
+export const shownName = (command: SlashCommand) =>
+  command.name.length > 1 && command.name.charCodeAt(0) === 36 ? command.name.slice(1) : command.name;
 
 /// Codex skills by the name the prompt shows (`dollar`: `emil-color` for `$emil-color`) and other commands' names (`plain`), for adding and removing the `$`. Only listed names count: a typed `/$source` or `/$5` is never one.
 export type SkillCatalog = { dollar: ReadonlySet<string>; plain: ReadonlySet<string> };
@@ -405,7 +407,7 @@ export function returnPicks(
   // A `$word` is often a price or shell variable (`$5`, `echo $BROWSER`): Return picks only after the arrows chose a row (Tab still picks); else it's text.
   if (mark === "$") return arrowed;
   const name = shownName(match.command);
-  const typed = query.replace(/^\$/, "");
+  const typed = query.charCodeAt(0) === 36 ? query.slice(1) : query;
   // An extension's command is only text: Return on its full name writes the text, never sends. A saved prompt typed in full is picked too.
   if ((insertsText(match.command) || match.command.source === "saved") && name === typed) return true;
   return !(name === typed && (!match.command.hint || match.command.source === "cmux"));
@@ -420,17 +422,29 @@ export type SlashNames = {
 
 export function slashNames(commands: readonly SlashCommand[] | undefined): SlashNames {
   // An extension's command never stays as `/name` (its pick writes text): no blue.
-  const list = (commands ?? []).filter((command) => !insertsText(command));
-  // A `$` skill by its shown name (`/emil-color`) and its own (`/$emil-color`).
-  const names = (each: readonly SlashCommand[]) => each.flatMap((command) => [command.name, shownName(command)]);
+  const leading = new Set<string>();
+  const anywhere = new Set<string>();
   const descriptions = new Map<string, string>();
-  for (const command of list.filter(goesAsText)) {
-    const description = command.description.trim();
-    if (!description) continue;
-    descriptions.set(command.name, description);
-    descriptions.set(shownName(command), description);
+  if (commands) {
+    for (let i = 0; i < commands.length; i += 1) {
+      const command = commands[i]!;
+      if (insertsText(command)) continue;
+      // A `$` skill by its shown name (`/emil-color`) and its own (`/$emil-color`).
+      const shown = shownName(command);
+      leading.add(command.name);
+      leading.add(shown);
+      if (goesAsText(command)) {
+        anywhere.add(command.name);
+        anywhere.add(shown);
+        const description = command.description.trim();
+        if (description) {
+          descriptions.set(command.name, description);
+          descriptions.set(shown, description);
+        }
+      }
+    }
   }
-  return { leading: new Set(names(list)), anywhere: new Set(names(list.filter(goesAsText))), descriptions };
+  return { leading, anywhere, descriptions };
 }
 
 /// `slashNames` kept while the list's names and kinds are unchanged: a chat snapshot rebuilds the list on every update, and the prompt recolours only when names change.
@@ -508,20 +522,38 @@ export function slashTokens(
 }
 
 /// Commands matching `query`, best first: name prefix, then word start inside the name, then in-order subsequence; ties keep the agent's order. Names are as shown (`shownName`), ranges index that name, and a leading `$` is skipped. The full name typed ranks first (`/emil` lists `emil` above `emil-color`). `scattered` false drops subsequences: mid-prompt, `/dev` or `/s` is usually a path or word.
+const SLASH_WORD_RE = /^[^\s\uFFFC]*/;
+const SLASH_TRAILING_PUNCT_RE = /[.,;:!?)\]"'\u201D\u2019]+$/;
+const LEADING_NON_WS_RE = /^\S*/;
+const LEADING_NON_WS_SPACE_RE = /^\S*\s?/;
+
 export function matchCommands(commands: SlashCommand[], query: string, scattered = true): SlashMatch[] {
-  const needle = query.replace(/^\$/, "").toLowerCase();
+  const needle = (query.charCodeAt(0) === 36 ? query.slice(1) : query).toLowerCase();
+  if (!needle) {
+    const matches: SlashMatch[] = [];
+    for (let i = 0; i < commands.length; i += 1) matches.push({ command: commands[i]!, ranges: [] });
+    return matches;
+  }
   const scored: { match: SlashMatch; score: number; index: number }[] = [];
-  commands.forEach((command, index) => {
+  for (let index = 0; index < commands.length; index += 1) {
+    const command = commands[index]!;
     const name = shownName(command).toLowerCase();
-    if (!needle) return scored.push({ match: { command, ranges: [] }, score: 0, index });
-    if (name.startsWith(needle))
-      return scored.push({ match: { command, ranges: [[0, needle.length]] }, score: name === needle ? -1 : 0, index });
+    if (name.startsWith(needle)) {
+      scored.push({ match: { command, ranges: [[0, needle.length]] }, score: name === needle ? -1 : 0, index });
+      continue;
+    }
     const word = wordStart(name, needle);
-    if (word >= 0) return scored.push({ match: { command, ranges: [[word, word + needle.length]] }, score: 1, index });
+    if (word >= 0) {
+      scored.push({ match: { command, ranges: [[word, word + needle.length]] }, score: 1, index });
+      continue;
+    }
     const ranges = scattered ? subsequence(name, needle) : undefined;
     if (ranges) scored.push({ match: { command, ranges }, score: 2, index });
-  });
-  return scored.sort((a, b) => a.score - b.score || a.index - b.index).map((entry) => entry.match);
+  }
+  scored.sort((a, b) => a.score - b.score || a.index - b.index);
+  const out: SlashMatch[] = [];
+  for (let i = 0; i < scored.length; i += 1) out.push(scored[i]!.match);
+  return out;
 }
 
 /// Where `needle` starts a word of `name` after `-`, `_`, `:`, `.` or `$` (some agents list `$name`), or -1.
@@ -555,22 +587,23 @@ export function commandSplice(
   cut = false,
   insert?: string,
 ): { back: number; forward: number; text: string } {
-  const word = /^[^\s\uFFFC]*/.exec(after)?.[0] ?? "";
+  const word = SLASH_WORD_RE.exec(after)?.[0] ?? "";
   if (word.length === after.length && cut) return { back: trigger.length, forward: 0, text: insert ?? `/${name} ` };
   // A row with its own `insert` text (e.g. `@browser-use `) keeps trailing punctuation (`/brow|.` keeps the period).
   if (insert !== undefined)
-    return { back: trigger.length, forward: word.replace(/[.,;:!?)\]"'\u201D\u2019]+$/, "").length, text: insert };
-  const forward = word.length + (/^[ \t]/.test(after.slice(word.length)) ? 1 : 0);
+    return { back: trigger.length, forward: word.replace(SLASH_TRAILING_PUNCT_RE, "").length, text: insert };
+  const nextChar = after.charCodeAt(word.length);
+  const forward = word.length + (nextChar === 32 || nextChar === 9 ? 1 : 0);
   return { back: trigger.length, forward, text: `/${name} ` };
 }
 
 /// Prompt after picking `command` with no editor: `/name ` replacing a leading `/word`, or its insert text.
 export function applyCommand(text: string, caret: number, command: SlashCommand): { text: string; caret: number } {
   if (insertsText(command)) {
-    const rest = text.slice(caret).replace(/^\S*/, "");
+    const rest = text.slice(caret).replace(LEADING_NON_WS_RE, "");
     return { text: command.insert + rest, caret: command.insert.length };
   }
   const inserted = `/${shownName(command)} `;
-  const rest = text.slice(caret).replace(/^\S*\s?/, "");
+  const rest = text.slice(caret).replace(LEADING_NON_WS_SPACE_RE, "");
   return { text: inserted + rest, caret: inserted.length };
 }
