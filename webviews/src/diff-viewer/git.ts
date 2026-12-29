@@ -22,15 +22,14 @@ export const DIFF_GIT_OPS = {
   pullRequest: "cmux.diff.git.pullRequest",
 } as const;
 
-const REQUIRED_DIFF_GIT_OPS = [
+const REQUIRED_DIFF_GIT_OPS: readonly string[] = [
   DIFF_GIT_OPS.status,
   DIFF_GIT_OPS.diff,
   DIFF_GIT_OPS.commit,
   DIFF_GIT_OPS.push,
   DIFF_GIT_OPS.stage,
   DIFF_GIT_OPS.unstage,
-] as const;
-
+];
 const EMPTY_PATHS: ReadonlySet<string> = new Set();
 
 /** The viewer's git, when the host lists every op it needs; undefined otherwise. */
@@ -97,12 +96,12 @@ export function useDiffStageAction(
 function changedPaths(value: unknown): ReadonlySet<string> {
   const files = (value as { files?: unknown } | null)?.files;
   if (!Array.isArray(files) || files.length === 0) return EMPTY_PATHS;
-  const out = new Set<string>();
+  const paths = new Set<string>();
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i] as { path?: unknown } | null | undefined;
-    if (typeof file?.path === "string") out.add(file.path);
+    if (typeof file?.path === "string") paths.add(file.path);
   }
-  return out.size > 0 ? out : EMPTY_PATHS;
+  return paths.size > 0 ? paths : EMPTY_PATHS;
 }
 
 /// The reused components read the agent pane's string tables; the viewer's table carries their

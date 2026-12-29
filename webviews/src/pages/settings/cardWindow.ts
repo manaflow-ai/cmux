@@ -33,6 +33,41 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 /** About one viewport of rows each side (a row is 60 to 90 px; the page is 600 to 1,000 tall). */
 const OVERSCAN = 12;
 
+function mergeKeptIndexes(base: number[], kept: readonly number[], count: number): number[] {
+  if (count <= 0) return base;
+  const baseLen = base.length;
+  if (baseLen > 0) {
+    const lo = base[0]!;
+    const hi = base[baseLen - 1]!;
+    if (hi - lo + 1 === baseLen) {
+      let before: number[] | undefined;
+      let after: number[] | undefined;
+      for (let i = 0; i < kept.length; i += 1) {
+        const index = kept[i]!;
+        if (index < 0 || index >= count || (index >= lo && index <= hi)) continue;
+        if (index < lo) {
+          before ??= [];
+          if (!before.includes(index)) before.push(index);
+        } else {
+          after ??= [];
+          if (!after.includes(index)) after.push(index);
+        }
+      }
+      if (!before && !after) return base;
+      if (before && before.length > 1) before.sort((a, b) => a - b);
+      if (after && after.length > 1) after.sort((a, b) => a - b);
+      if (before && after) return [...before, ...base, ...after];
+      return before ? [...before, ...base] : [...base, ...after!];
+    }
+  }
+  const indexes = new Set(base);
+  for (let i = 0; i < kept.length; i += 1) {
+    const index = kept[i]!;
+    if (index >= 0 && index < count) indexes.add(index);
+  }
+  return [...indexes].sort((a, b) => a - b);
+}
+
 /** The page's scroller: Settings' `main.content`, else the nearest ancestor that scrolls. */
 function scrollParent(node: HTMLElement): HTMLElement | null {
   const content = node.closest<HTMLElement>("main.content");
@@ -171,11 +206,7 @@ export function useCardWindow(
     getItemKey,
     overscan: OVERSCAN,
     scrollMargin,
-    rangeExtractor: (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      for (const index of kept) if (index >= 0 && index < keys.length) indexes.add(index);
-      return [...indexes].sort((a, b) => a - b);
-    },
+    rangeExtractor: (range: Range) => mergeKeptIndexes(defaultRangeExtractor(range), kept, keys.length),
   });
   const measure = useCallback(
     (row: HTMLElement | null) => {
@@ -295,7 +326,10 @@ export function useWaitingControls(
     };
     const node = root !== null && "current" in root ? root.current : root;
     if (!node) return;
-    for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    const scan = () => {
+      for (const control of node.querySelectorAll<HTMLElement>(selector)) mark(control);
+    };
+    scan();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver((records) => {
       for (const record of records) {
@@ -306,7 +340,27 @@ export function useWaitingControls(
         }
       }
     });
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    const doc = node.ownerDocument;
+    let observing = false;
+    if (!isPageHidden(doc)) {
+      observer.observe(node, { childList: true, subtree: true });
+      observing = true;
+    }
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (observing) {
+          observer.disconnect();
+          observing = false;
+        }
+      } else if (!observing) {
+        scan();
+        observer.observe(node, { childList: true, subtree: true });
+        observing = true;
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      if (observing) observer.disconnect();
+    };
   }, [root, selector, busy, mounted]);
 }

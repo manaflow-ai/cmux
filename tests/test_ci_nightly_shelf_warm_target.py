@@ -68,6 +68,14 @@ class NightlyShelfWarmTarget(unittest.TestCase):
         job_limit = int(re.search(r"\n    timeout-minutes: (\d+)", self.shelf).group(1))
         self.assertLess(step_limit, job_limit)
 
+    def test_nightly_shelf_uses_opt_level_zero_to_match_seed(self) -> None:
+        self.assertIn('CARGO_PROFILE_DEV_OPT_LEVEL: "0"', self.shelf)
+        self.assertIn('CARGO_PROFILE_TEST_OPT_LEVEL: "0"', self.shelf)
+
+    def test_nightly_shelf_skips_superseded_and_already_published_runs(self) -> None:
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", self.shelf)
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true'", self.shelf)
+
 
 if __name__ == "__main__":
     unittest.main()

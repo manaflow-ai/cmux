@@ -14,6 +14,7 @@
 // only shared.ts and the focus route (which imports nothing).
 import { focusRoute } from "../../../ui/focusRoute";
 import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
 
 /// The copy's prompt: the editor's editable as the page drew it, else its root (an editor not yet up),
@@ -53,8 +54,8 @@ export function copyPrompt(copy: ParentNode): HTMLElement | undefined {
   // The first of them with a size: an empty editable can lay out with no height (the copy writes no
   // field's text, so its empty line may be gone), and then the prompt's own box stands in for it.
   let prompt: HTMLElement | undefined;
-  const candidates = [...COPY_PROMPT.map((selector) => copy.querySelector<HTMLElement>(selector)), box as HTMLElement];
-  for (const candidate of candidates) {
+  for (let i = 0; i <= COPY_PROMPT.length; i += 1) {
+    const candidate = i < COPY_PROMPT.length ? copy.querySelector<HTMLElement>(COPY_PROMPT[i]!) : (box as HTMLElement);
     if (!candidate) continue;
     prompt ??= candidate;
     const rect = candidate.getBoundingClientRect();
@@ -90,7 +91,12 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
   // The prompt's own label as the page localized it, else its placeholder's words.
   const label = prompt.getAttribute("aria-label") ?? placeholder?.textContent?.trim();
   if (label) field.setAttribute("aria-label", label);
-  const copied = COPIED.map((name) => `${name}:${style.getPropertyValue(name)}`).join(";");
+  let copied = "";
+  for (let i = 0; i < COPIED.length; i += 1) {
+    const name = COPIED[i]!;
+    if (i > 0) copied += ";";
+    copied += `${name}:${style.getPropertyValue(name)}`;
+  }
   // The prompt's size, never more: the copy's composer box is a picture and never grows, so a field that grew down
   // from the prompt's line as its text wrapped drew its second line under the box, over the footer's controls,
   // until the live composer came (seconds in a busy app). Its text scrolls inside, the caret's line in view, as the
@@ -154,7 +160,8 @@ function placeField(field: HTMLElement, rect: { left: number; top: number; width
 function livePrompt(doc: Document): HTMLElement | undefined {
   const box = doc.getElementById("root")?.querySelector<HTMLElement>(".acpmux-composer-prompt");
   if (!box || box.classList.contains("is-hidden")) return undefined;
-  for (const candidate of [...COPY_PROMPT.map((selector) => box.querySelector<HTMLElement>(selector)), box]) {
+  for (let i = 0; i <= COPY_PROMPT.length; i += 1) {
+    const candidate = i < COPY_PROMPT.length ? box.querySelector<HTMLElement>(COPY_PROMPT[i]!) : box;
     if (!candidate) continue;
     const rect = candidate.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) return candidate;
@@ -211,15 +218,35 @@ function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy
       field.style.caretColor = "transparent";
     }
   };
-  const fit = () => applyFit(planFit());
+  const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
+  let pendingFit = false;
+  const fit = () => {
+    if (isPageHidden(visibilityDoc)) {
+      pendingFit = true;
+      return;
+    }
+    pendingFit = false;
+    applyFit(planFit());
+  };
   const observer =
     typeof (view as Window & typeof globalThis).ResizeObserver === "function"
       ? createSharedResizeObserver(() => {
+          if (isPageHidden(visibilityDoc)) {
+            pendingFit = true;
+            return;
+          }
+          pendingFit = false;
           const plan = planFit();
           return () => applyFit(plan);
         })
       : undefined;
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden || !pendingFit) return;
+    pendingFit = false;
+    applyFit(planFit());
+  }, visibilityDoc);
   const stop = () => {
+    stopVisibility();
     view.removeEventListener("resize", fit);
     observer?.disconnect();
     followers.delete(field);
