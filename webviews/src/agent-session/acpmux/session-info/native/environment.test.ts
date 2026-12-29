@@ -91,18 +91,28 @@ test("the shipped machine row exposes the symmetric move dropdown with subtitles
     machineMenu: [
       { id: "move-cloud", label: "Move to Cloud", symbol: "icloud.and.arrow.up", run: () => undefined },
       {
-        id: "move-cloud:cloud-box",
-        label: "Move to Cloud (cloud-box)",
+        id: "move-remote:peer:workstation-1",
+        label: "Move to workstation-1",
         subtitle: "Connected",
         symbol: "server.rack",
+        separatorBefore: true,
+        sectionTitle: "Remote",
         run: () => undefined,
       },
     ],
   });
   const shippedMachine = shipped.find((row) => row.id === "machine");
-  expect(shippedMachine?.menu?.map((item) => [item.label, item.subtitle, item.symbol])).toEqual([
-    ["Move to Cloud", undefined, "icloud.and.arrow.up"],
-    ["Move to Cloud (cloud-box)", "Connected", "server.rack"],
+  expect(
+    shippedMachine?.menu?.map((item) => [
+      item.label,
+      item.subtitle,
+      item.symbol,
+      item.separatorBefore,
+      item.sectionTitle,
+    ]),
+  ).toEqual([
+    ["Move to Cloud", undefined, "icloud.and.arrow.up", undefined, undefined],
+    ["Move to workstation-1", "Connected", "server.rack", true, "Remote"],
   ]);
   expect(shippedMachine?.menuLabel).toBe(translate("place.label"));
   expect(shipped.some((row) => row.id === "runsOn")).toBe(false);

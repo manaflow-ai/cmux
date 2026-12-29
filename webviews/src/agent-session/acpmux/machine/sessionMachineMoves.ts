@@ -142,6 +142,8 @@ export type MachineMenuEntry = {
   subtitle?: string;
   symbol?: string;
   disabled?: boolean;
+  separatorBefore?: boolean;
+  sectionTitle?: string;
   run(): void;
 };
 
@@ -216,17 +218,25 @@ export function machineMenuEntries(
     t,
   );
   const shownLocal = shownMachineName(localName);
+  let emittedRemoteSection = false;
   for (const item of moveItems) {
-    const targetKind = item.targetId ? targets.find((target) => target.id === item.targetId)?.kind : undefined;
     const symbol =
-      item.direction === "toLocal" ? "laptopcomputer" : targetKind === "ssh" ? "server.rack" : "icloud.and.arrow.up";
+      item.targetKind === "local"
+        ? "laptopcomputer"
+        : item.targetKind === "ssh"
+          ? "server.rack"
+          : "icloud.and.arrow.up";
     const subtitle = item.subtitle ?? (item.direction === "toLocal" && !item.disabled ? shownLocal : undefined);
+    const startsRemoteSection = item.group === "remote" && !emittedRemoteSection;
+    if (startsRemoteSection) emittedRemoteSection = true;
     out.push({
       id: item.id,
       label: item.label,
       ...(subtitle ? { subtitle } : {}),
       symbol,
       ...(item.disabled ? { disabled: true } : {}),
+      ...(startsRemoteSection && out.length > 0 ? { separatorBefore: true } : {}),
+      ...(startsRemoteSection ? { sectionTitle: t("machineChip.remoteSection") } : {}),
       run: () => runMachineMoveItem(item, actions, choices),
     });
   }

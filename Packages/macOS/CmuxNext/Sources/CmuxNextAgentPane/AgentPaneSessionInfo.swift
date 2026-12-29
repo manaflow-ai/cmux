@@ -17,6 +17,8 @@ public nonisolated struct AgentPaneSessionInfoModel: Codable, Equatable, Sendabl
         public var symbol: String?
         public var action: String
         public var disabled: Bool?
+        public var separatorBefore: Bool?
+        public var sectionTitle: String?
     }
 
     public struct Segment: Codable, Equatable, Sendable {

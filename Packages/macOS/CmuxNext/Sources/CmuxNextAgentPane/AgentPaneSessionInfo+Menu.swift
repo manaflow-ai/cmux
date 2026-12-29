@@ -7,6 +7,8 @@ extension SessionInfoLineView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for item in line.menu {
+            if item.separatorBefore == true, menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            if let sectionTitle = item.sectionTitle, !sectionTitle.isEmpty { menu.addItem(.sectionHeader(title: sectionTitle)) }
             // The row runs the line's own session-info action, the one its buttons run (`ink.act`).
             let action = item.action
             let menuItem = AgentPaneMenuAction.item(item.label, symbol: item.symbol ?? "") { [weak self] in self?.runMenuAction(action) }
