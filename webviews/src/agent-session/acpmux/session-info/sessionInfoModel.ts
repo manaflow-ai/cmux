@@ -204,10 +204,12 @@ export const pushedRoom = (paneWidth: number, panel: number, column?: ChatColumn
   const end = paneWidth - panel - 2 * FLOAT_MARGIN - Math.max(0, overflow);
   if (columnEnd(paneWidth, column) <= end) return 0;
   if (paneWidth - all <= 0 || pinnedColumnEnd(paneWidth - all, pinned, edge) > end) return all;
-  // Else the least room, in steps of 2, whose column still ends by `end`. The column's inset is a whole
-  // pixel (model.ts transcriptColumn), so a coarser step lets a 1 px wider panel flip between push and
-  // overlay during a drag. At most about 300 steps, run once per layout of the panel.
-  let room = 2;
+  // Closed-form O(1) solution for the least even room >= 2 with pinnedColumnEnd(paneWidth - room) <= end,
+  // with boundary adjustment so floating-point cases match step-by-2 search exactly.
+  const minRoom = Math.min(paneWidth - edge - end, paneWidth + pinned - 2 * end);
+  const raw = Math.max(2, Math.ceil(minRoom));
+  let room = raw % 2 === 0 ? raw : raw + 1;
+  while (room > 2 && pinnedColumnEnd(paneWidth - (room - 2), pinned, edge) <= end) room -= 2;
   while (room < all && pinnedColumnEnd(paneWidth - room, pinned, edge) > end) room += 2;
   // Once the chat would end under the panel itself (its page edge under the card), the whole room: the
   // chat's right edge, its scrollbar with it, is then the panel's left margin, as Push always draws it.
@@ -332,9 +334,14 @@ const callIds = new PrefixFold<AcpmuxRow, string, ReadonlySet<string>>(
     if (!row.items?.length) return NO_IDS;
     const kept = rowCallIds.get(row);
     if (kept?.items === row.items) return kept.ids;
-    const ids = row.items.flatMap((item) => (item.tool?.id ? [item.tool.id] : []));
-    rowCallIds.set(row, { items: row.items, ids });
-    return ids;
+    const ids: string[] = [];
+    for (let i = 0; i < row.items.length; i += 1) {
+      const id = row.items[i]!.tool?.id;
+      if (id) ids.push(id);
+    }
+    const result = ids.length > 0 ? ids : NO_IDS;
+    rowCallIds.set(row, { items: row.items, ids: result });
+    return result;
   },
   (ids) => new Set(ids),
 );
