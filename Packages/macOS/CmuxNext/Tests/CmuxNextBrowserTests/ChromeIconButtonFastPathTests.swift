@@ -45,6 +45,6 @@ import Testing
         #expect(shapeLayers.first?.path === firstPath)
         #expect(shapeLayers.last?.strokeEnd == 0.75)
         button.progress = nil
-        #expect(shapeLayers.allSatisfy(\.isHidden))
+        #expect(shapeLayers.allSatisfy { $0.isHidden })
     }
 }
