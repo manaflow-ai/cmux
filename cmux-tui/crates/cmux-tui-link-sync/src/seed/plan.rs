@@ -760,6 +760,6 @@ const SEED_DATE: &str = "946684800 +0000";
 #[path = "plan_build.rs"]
 mod plan_build;
 #[cfg(test)]
-pub(super) use plan_build::big_left_here;
+pub(super) use plan_build::{big_left_here, submodule_entries};
 use plan_build::*;
 pub use plan_build::{BIG_UNTRACKED_FILE_CAP, BIG_UNTRACKED_TOTAL_CAP, Current, current};

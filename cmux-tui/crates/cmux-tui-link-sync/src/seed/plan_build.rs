@@ -286,7 +286,15 @@ pub(crate) fn borrow_objects(repo: &Repo, store: &Path) -> Result<(), Fallback> 
 
 /// Points each of `refs` at its commit in the scratch repository at `store`, in one git.
 pub(crate) fn name_refs(store: &Path, refs: &[(&str, &str)]) -> Result<(), Fallback> {
-    let input: String = refs.iter().map(|(name, id)| format!("update {name} {id}\n")).collect();
+    let cap: usize = refs.iter().map(|(name, id)| 9 + name.len() + id.len()).sum();
+    let mut input = String::with_capacity(cap);
+    for (name, id) in refs {
+        input.push_str("update ");
+        input.push_str(name);
+        input.push(' ');
+        input.push_str(id);
+        input.push('\n');
+    }
     git::output_fed(git::bare(store).args(["update-ref", "--stdin"]), input.as_bytes())
         .map(drop)
         .map_err(|error| failed("naming the seed commits", error))
@@ -328,11 +336,9 @@ pub(crate) fn untracked_left_out(repo: &Here) -> Result<(Vec<Skipped>, Vec<u8>),
     let mut skipped = Vec::new();
     let mut heavy_named = std::collections::BTreeSet::new();
     let mut big_sent = 0_u64;
-    for raw in listed.split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
-        let path = String::from_utf8_lossy(raw).into_owned();
-        if let Some((folder, why)) =
-            std::str::from_utf8(raw).ok().and_then(|name| sync_cli::heavy_folder(&repo.top, name))
-        {
+    for raw in listed.split(|&byte| byte == 0).filter(|path| !path.is_empty()) {
+        let utf8 = std::str::from_utf8(raw).ok();
+        if let Some((folder, why)) = utf8.and_then(|name| sync_cli::heavy_folder(&repo.top, name)) {
             if heavy_named.insert(folder.clone()) {
                 skipped.push(Skipped {
                     raw: folder.clone().into_bytes(),
@@ -342,12 +348,20 @@ pub(crate) fn untracked_left_out(repo: &Here) -> Result<(Vec<Skipped>, Vec<u8>),
             }
             continue;
         }
-        let why = if path.ends_with('/') {
+        let mut lossy = None;
+        let why = if raw.ends_with(b"/") {
             Some("a separate git repository inside this folder (not a submodule)".to_string())
-        } else if let Some(why) =
+        } else if let Some(why) = secrets::reason(&repo.top, raw).or_else(|| {
             // A plain copy's credential rule too (`.aws/credentials`, `.config/gh/hosts.yml`).
-            secrets::reason(&repo.top, raw).or_else(|| skips::credential_text(&path))
-        {
+            if let Some(name) = utf8 {
+                skips::credential_text(name)
+            } else {
+                let text = String::from_utf8_lossy(raw).into_owned();
+                let hit = skips::credential_text(&text);
+                lossy = Some(text);
+                hit
+            }
+        }) {
             Some(why.to_string())
         } else {
             std::fs::symlink_metadata(repo.top.join(std::ffi::OsStr::from_bytes(raw)))
@@ -356,6 +370,9 @@ pub(crate) fn untracked_left_out(repo: &Here) -> Result<(Vec<Skipped>, Vec<u8>),
                 .and_then(|meta| big_left_here(meta.len(), &mut big_sent))
         };
         if let Some(why) = why {
+            let path = lossy
+                .or_else(|| utf8.map(str::to_owned))
+                .unwrap_or_else(|| String::from_utf8_lossy(raw).into_owned());
             skipped.push(Skipped { path, why, raw: raw.to_vec() });
         }
     }
@@ -397,14 +414,10 @@ pub(crate) fn submodules(repo: &Repo) -> Result<SubmoduleScan, Fallback> {
         .map_err(|error| failed("listing the index", error))?;
     let mut found = Vec::new();
     let mut left_here = Vec::new();
-    for entry in staged.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
-        let entry = String::from_utf8_lossy(entry);
-        let Some((meta, path)) = entry.split_once('\t') else { continue };
-        let mut fields = meta.split(' ');
-        if fields.next() != Some("160000") {
-            continue;
-        }
-        let recorded = fields.next().unwrap_or_default().to_string();
+    for (recorded_raw, path_raw) in submodule_entries(&staged) {
+        let recorded = String::from_utf8_lossy(recorded_raw).into_owned();
+        let path_cow = String::from_utf8_lossy(path_raw);
+        let path = path_cow.as_ref();
         let checkout = repo.top.join(path);
         if !checkout.join(".git").exists() {
             found.push(Submodule { path: path.to_string(), commit: recorded });
@@ -471,6 +484,25 @@ pub(crate) fn attribute_files<'a>(
 
 /// The `.gitattributes` files in the working tree (tracked, or untracked and
 /// going) that name `filter=lfs`, from the top, out of `listed`. The seed uses LFS when any does.
+/// Extracts `(recorded_oid, path)` byte slices for every `160000` gitlink entry in
+/// `git ls-files -z -s` output without UTF-8 scanning or allocating on regular files.
+pub(crate) fn submodule_entries(staged: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    staged.split(|&byte| byte == 0).filter_map(|entry| {
+        let rest = entry.strip_prefix(b"160000")?;
+        match rest.first().copied() {
+            Some(b' ') => {
+                let after = &rest[1..];
+                let tab = after.iter().position(|&b| b == b'\t')?;
+                let (meta, path) = (after.get(..tab)?, after.get(tab + 1..)?);
+                let oid = meta.split(|&b| b == b' ').next().unwrap_or_default();
+                Some((oid, path))
+            }
+            Some(b'\t') => Some((&b""[..], rest.get(1..)?)),
+            _ => None,
+        }
+    })
+}
+
 pub(crate) fn lfs_attributes<'a>(
     repo: &Repo,
     listed: impl Iterator<Item = &'a [u8]>,
