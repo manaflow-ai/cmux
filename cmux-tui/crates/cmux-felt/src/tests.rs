@@ -155,3 +155,39 @@ fn the_global_records_and_snapshots() {
     // Names and numbers only: no string value anywhere but the metric names.
     assert!(!snapshot.to_string().contains("text"));
 }
+
+#[test]
+fn bucket_upper_lut_matches_formula_for_all_indices() {
+    for index in 0..=BUCKETS + 5 {
+        let expected = if index < 4 {
+            index as u64
+        } else if index >= BUCKETS - 1 {
+            u64::MAX
+        } else {
+            let idx = index as u64;
+            let power = (idx / 4) as u32 + 1;
+            let sub = idx % 4;
+            let step = 1u64 << (power - 2);
+            (1u64 << power) + step * (sub + 1) - 1
+        };
+        assert_eq!(bucket_upper(index), expected, "index={index}");
+    }
+}
+
+#[test]
+fn single_pass_snapshot_percentiles_match_percentile_us_exact() {
+    let mut merged = [0u64; BUCKETS];
+    merged[0] = 3;
+    merged[12] = 45;
+    merged[40] = 40;
+    merged[88] = 10;
+    merged[140] = 2;
+    let total: u64 = merged.iter().sum();
+    let max_us = 1_234_567_890u64;
+    let stats = stats_from_merged(&merged, total, max_us);
+    assert_eq!(stats["count"], total);
+    assert_eq!(stats["max_us"], max_us);
+    assert_eq!(stats["p50_us"], percentile_us(&merged, max_us, 50).unwrap());
+    assert_eq!(stats["p90_us"], percentile_us(&merged, max_us, 90).unwrap());
+    assert_eq!(stats["p99_us"], percentile_us(&merged, max_us, 99).unwrap());
+}

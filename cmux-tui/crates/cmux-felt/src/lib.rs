@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 /// What is timed. The set is small and fixed: it is the histogram's index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -67,10 +67,6 @@ impl Metric {
             Self::FrameIntervalBrowser => "frame_interval_browser",
         }
     }
-
-    const fn index(self) -> usize {
-        self as usize
-    }
 }
 
 /// Buckets: values 0 to 3 µs are one each; then four per power of two up to 2^36 µs (about 19
@@ -85,35 +81,65 @@ const TOP_POWER: u32 = 35;
 const SLOTS: usize = 6;
 const SLOT_MS: u64 = 10_000;
 /// The window `felt.snapshot` calls "last_60s".
-pub const WINDOW_MS: u64 = SLOTS as u64 * SLOT_MS;
+pub const WINDOW_MS: u64 = (SLOTS as u64).saturating_mul(SLOT_MS);
+
+const fn bucket_upper_const(i: usize) -> u64 {
+    let idx = i as u64;
+    if idx < SUBS {
+        return idx;
+    }
+    if i >= BUCKETS.saturating_sub(1) {
+        return u64::MAX;
+    }
+    let [low, ..] = (idx >> SUB_BITS).to_le_bytes();
+    let power = (low as u32).saturating_add(1);
+    let sub = idx & (SUBS.saturating_sub(1));
+    let step = 1u64 << power.saturating_sub(SUB_BITS);
+    (1u64 << power).saturating_add(step.saturating_mul(sub.saturating_add(1))).saturating_sub(1)
+}
+
+macro_rules! bucket_upper_quads {
+    ($($q:literal),* $(,)?) => {
+        [
+            $(
+                bucket_upper_const($q << 2),
+                bucket_upper_const(($q << 2) | 1),
+                bucket_upper_const(($q << 2) | 2),
+                bucket_upper_const(($q << 2) | 3),
+            )*
+            u64::MAX,
+        ]
+    };
+}
+
+/// Compile-time lookup table of each bucket's upper bound in microseconds.
+const BUCKET_UPPER: [u64; BUCKETS] = bucket_upper_quads!(
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34
+);
 
 /// The bucket of `micros`.
+#[inline]
 pub fn bucket_of(micros: u64) -> usize {
     if micros < SUBS {
-        return usize::try_from(micros).unwrap_or(0);
+        let [low, ..] = micros.to_le_bytes();
+        return usize::from(low);
     }
     let power = 63u32.saturating_sub(micros.leading_zeros());
     if power > TOP_POWER {
         return BUCKETS.saturating_sub(1);
     }
-    let sub = (micros >> power.saturating_sub(SUB_BITS)) & (SUBS - 1);
-    let index = u64::from(power.saturating_sub(1)) * SUBS + sub;
-    usize::try_from(index).unwrap_or(0)
+    let sub = (micros >> power.saturating_sub(SUB_BITS)) & SUBS.saturating_sub(1);
+    // `power <= 35`, so `((power - 1) << 2) | sub <= 139 < 256`.
+    let index = (u64::from(power.saturating_sub(1)) << SUB_BITS) | sub;
+    let [low, ..] = index.to_le_bytes();
+    usize::from(low)
 }
 
 /// The largest value the bucket holds (`u64::MAX` for the last).
+#[inline]
 pub fn bucket_upper(index: usize) -> u64 {
-    let index = u64::try_from(index).unwrap_or(u64::MAX);
-    if index < SUBS {
-        return index;
-    }
-    if index >= u64::try_from(BUCKETS).unwrap_or(0).saturating_sub(1) {
-        return u64::MAX;
-    }
-    let power = u32::try_from(index / SUBS).unwrap_or(0).saturating_add(1);
-    let sub = index % SUBS;
-    let step = 1u64 << power.saturating_sub(SUB_BITS);
-    (1u64 << power).saturating_add(step.saturating_mul(sub.saturating_add(1))).saturating_sub(1)
+    BUCKET_UPPER.get(index).copied().unwrap_or(u64::MAX)
 }
 
 struct Counts {
@@ -126,8 +152,9 @@ impl Counts {
         Self { buckets: [const { AtomicU64::new(0) }; BUCKETS], max_us: AtomicU64::new(0) }
     }
 
-    fn add(&self, micros: u64) {
-        if let Some(count) = self.buckets.get(bucket_of(micros)) {
+    #[inline]
+    fn add_bucket(&self, bucket: usize, micros: u64) {
+        if let Some(count) = self.buckets.get(bucket) {
             count.fetch_add(1, Ordering::Relaxed);
         }
         // A read first: the maximum rarely moves, and a read-modify-write on one shared word is
@@ -163,6 +190,19 @@ impl One {
             slots: [const { Slot { epoch: AtomicU64::new(0), counts: Counts::new() } }; SLOTS],
         }
     }
+
+    #[inline]
+    fn slot_for_epoch(&self, epoch: u64) -> &Slot {
+        let [s0, s1, s2, s3, s4, s5] = &self.slots;
+        match epoch.checked_rem(SLOTS as u64).unwrap_or(0) {
+            0 => s0,
+            1 => s1,
+            2 => s2,
+            3 => s3,
+            4 => s4,
+            _ => s5,
+        }
+    }
 }
 
 /// A set of histograms, one per [`Metric`]. The process has one ([`record`], [`snapshot`]); tests
@@ -182,18 +222,27 @@ impl Felt {
         Self { metrics: [const { One::new() }; 6] }
     }
 
+    #[inline]
+    fn metric_one(&self, metric: Metric) -> &One {
+        let [m0, m1, m2, m3, m4, m5] = &self.metrics;
+        match metric {
+            Metric::TerminalEcho => m0,
+            Metric::PromptSendToAck => m1,
+            Metric::PromptSendToFirstToken => m2,
+            Metric::FrameIntervalTerminal => m3,
+            Metric::FrameIntervalChat => m4,
+            Metric::FrameIntervalBrowser => m5,
+        }
+    }
+
     /// Records one sample of `metric` at `now_ms` (any monotonic clock, in milliseconds).
+    #[inline]
     pub fn record_at(&self, metric: Metric, micros: u64, now_ms: u64) {
-        let Some(one) = self.metrics.get(metric.index()) else { return };
-        one.total.add(micros);
+        let one = self.metric_one(metric);
+        let bucket = bucket_of(micros);
+        one.total.add_bucket(bucket, micros);
         let epoch = (now_ms / SLOT_MS).saturating_add(1);
-        let Some(slot) = usize::try_from(epoch)
-            .ok()
-            .and_then(|e| e.checked_rem(SLOTS))
-            .and_then(|i| one.slots.get(i))
-        else {
-            return;
-        };
+        let slot = one.slot_for_epoch(epoch);
         let held = slot.epoch.load(Ordering::Acquire);
         if held != epoch {
             // A sample for an older epoch than the slot holds (a clock read before a newer
@@ -206,10 +255,11 @@ impl Felt {
                 slot.counts.clear();
             }
         }
-        slot.counts.add(micros);
+        slot.counts.add_bucket(bucket, micros);
     }
 
     /// Records one sample of `metric` now.
+    #[inline]
     pub fn record(&self, metric: Metric, elapsed: Duration) {
         let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         self.record_at(metric, micros, now_ms());
@@ -219,26 +269,21 @@ impl Felt {
     /// `count`, `p50_us`, `p90_us`, `p99_us` and `max_us` (null percentiles with no samples).
     pub fn snapshot_at(&self, now_ms: u64) -> Value {
         let epoch = (now_ms / SLOT_MS).saturating_add(1);
-        let oldest = epoch.saturating_sub(u64::try_from(SLOTS).unwrap_or(0)).saturating_add(1);
-        let mut out = serde_json::Map::new();
+        let oldest = epoch.saturating_sub(SLOTS as u64).saturating_add(1);
+        let mut out = Map::with_capacity(METRICS.len());
         for metric in METRICS {
-            let Some(one) = self.metrics.get(metric.index()) else { continue };
-            let since_start = read(std::iter::once(&one.total));
-            let window = read(
-                one.slots
-                    .iter()
-                    .filter(|s| {
-                        let held = s.epoch.load(Ordering::Acquire);
-                        held >= oldest && held <= epoch
-                    })
-                    .map(|s| &s.counts),
-            );
-            out.insert(
-                metric.name().to_owned(),
-                json!({"since_start": since_start, "last_60s": window}),
-            );
+            let one = self.metric_one(metric);
+            let since_start = read_single(&one.total);
+            let window = read_window(&one.slots, oldest, epoch);
+            let mut entry = Map::with_capacity(2);
+            entry.insert("since_start".to_owned(), since_start);
+            entry.insert("last_60s".to_owned(), window);
+            out.insert(metric.name().to_owned(), Value::Object(entry));
         }
-        json!({"windowMs": WINDOW_MS, "metrics": out})
+        let mut root = Map::with_capacity(2);
+        root.insert("windowMs".to_owned(), Value::from(WINDOW_MS));
+        root.insert("metrics".to_owned(), Value::Object(out));
+        Value::Object(root)
     }
 
     /// [`Felt::snapshot_at`] now.
@@ -247,43 +292,109 @@ impl Felt {
     }
 }
 
-/// Merges `counts` and reads its percentiles.
-fn read<'a>(counts: impl Iterator<Item = &'a Counts>) -> Value {
-    let mut merged = [0u64; BUCKETS];
-    let mut max_us = 0u64;
-    for one in counts {
-        for (into, from) in merged.iter_mut().zip(&one.buckets) {
-            *into = into.saturating_add(from.load(Ordering::Relaxed));
-        }
-        max_us = max_us.max(one.max_us.load(Ordering::Relaxed));
+fn empty_stats() -> Value {
+    let mut map = Map::with_capacity(5);
+    map.insert("count".to_owned(), Value::from(0u64));
+    map.insert("p50_us".to_owned(), Value::Null);
+    map.insert("p90_us".to_owned(), Value::Null);
+    map.insert("p99_us".to_owned(), Value::Null);
+    map.insert("max_us".to_owned(), Value::Null);
+    Value::Object(map)
+}
+
+/// Computes `p50_us`, `p90_us`, and `p99_us` in a single forward pass over `merged`, stopping once
+/// the 99th-percentile rank is reached.
+fn stats_from_merged(merged: &[u64; BUCKETS], total: u64, max_us: u64) -> Value {
+    if total == 0 {
+        return empty_stats();
     }
-    let count: u64 = merged.iter().sum();
-    let percentile = |percent: u64| -> Value {
-        match percentile_us(&merged, max_us, percent) {
-            Some(us) => json!(us),
-            None => Value::Null,
+    let rank50 = 50u64.saturating_mul(total).div_ceil(100).max(1);
+    let rank90 = 90u64.saturating_mul(total).div_ceil(100).max(1);
+    let rank99 = 99u64.saturating_mul(total).div_ceil(100).max(1);
+    let mut seen = 0u64;
+    let mut p50: Option<u64> = None;
+    let mut p90: Option<u64> = None;
+    let mut p99: Option<u64> = None;
+    for (index, &bucket_count) in merged.iter().enumerate() {
+        if bucket_count == 0 {
+            continue;
         }
-    };
-    json!({
-        "count": count,
-        "p50_us": percentile(50),
-        "p90_us": percentile(90),
-        "p99_us": percentile(99),
-        "max_us": if count == 0 { Value::Null } else { json!(max_us) },
-    })
+        seen = seen.saturating_add(bucket_count);
+        if p50.is_none() && seen >= rank50 {
+            p50 = Some(bucket_upper(index).min(max_us));
+        }
+        if p90.is_none() && seen >= rank90 {
+            p90 = Some(bucket_upper(index).min(max_us));
+        }
+        if seen >= rank99 {
+            p99 = Some(bucket_upper(index).min(max_us));
+            break;
+        }
+    }
+    let mut map = Map::with_capacity(5);
+    map.insert("count".to_owned(), Value::from(total));
+    map.insert("p50_us".to_owned(), Value::from(p50.unwrap_or(max_us)));
+    map.insert("p90_us".to_owned(), Value::from(p90.unwrap_or(max_us)));
+    map.insert("p99_us".to_owned(), Value::from(p99.unwrap_or(max_us)));
+    map.insert("max_us".to_owned(), Value::from(max_us));
+    Value::Object(map)
+}
+
+fn read_single(one: &Counts) -> Value {
+    let mut merged = [0u64; BUCKETS];
+    let mut total = 0u64;
+    for (into, from) in merged.iter_mut().zip(&one.buckets) {
+        let c = from.load(Ordering::Relaxed);
+        *into = c;
+        total = total.saturating_add(c);
+    }
+    if total == 0 {
+        return empty_stats();
+    }
+    let max_us = one.max_us.load(Ordering::Relaxed);
+    stats_from_merged(&merged, total, max_us)
+}
+
+fn read_window(slots: &[Slot; SLOTS], oldest: u64, epoch: u64) -> Value {
+    let mut merged = [0u64; BUCKETS];
+    let mut total = 0u64;
+    let mut max_us = 0u64;
+    let mut any_slot = false;
+    for slot in slots {
+        let held = slot.epoch.load(Ordering::Acquire);
+        if held < oldest || held > epoch {
+            continue;
+        }
+        any_slot = true;
+        for (into, from) in merged.iter_mut().zip(&slot.counts.buckets) {
+            let c = from.load(Ordering::Relaxed);
+            if c != 0 {
+                *into = into.saturating_add(c);
+                total = total.saturating_add(c);
+            }
+        }
+        max_us = max_us.max(slot.counts.max_us.load(Ordering::Relaxed));
+    }
+    if !any_slot || total == 0 {
+        return empty_stats();
+    }
+    stats_from_merged(&merged, total, max_us)
 }
 
 /// The `percent`th percentile (nearest rank) of `counts`, as its bucket's upper bound capped at
 /// `max_us`; `None` with no samples.
 pub fn percentile_us(counts: &[u64], max_us: u64, percent: u64) -> Option<u64> {
-    let total: u64 = counts.iter().sum();
+    let total: u64 = counts.iter().copied().fold(0u64, u64::saturating_add);
     if total == 0 {
         return None;
     }
     let rank = percent.min(100).saturating_mul(total).div_ceil(100).max(1);
     let mut seen = 0u64;
-    for (index, count) in counts.iter().enumerate() {
-        seen = seen.saturating_add(*count);
+    for (index, &count) in counts.iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        seen = seen.saturating_add(count);
         if seen >= rank {
             return Some(bucket_upper(index).min(max_us));
         }
@@ -301,6 +412,7 @@ fn now_ms() -> u64 {
 }
 
 /// Records one sample of `metric` in the process's histograms.
+#[inline]
 pub fn record(metric: Metric, elapsed: Duration) {
     GLOBAL.record(metric, elapsed);
 }
