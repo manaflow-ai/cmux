@@ -325,7 +325,7 @@ describe("Wave 47: hidden-tab rAF and paste-scroll guards", () => {
     const client: PageClient = {
       call: async <R,>() => ({}) as R,
       subscribe: async () => () => {},
-      onDisconnect: () => () => {},
+      handle: () => () => {},
     };
     const container = env.doc.getElementById("root")!;
     const root: Root = createRoot(container);
