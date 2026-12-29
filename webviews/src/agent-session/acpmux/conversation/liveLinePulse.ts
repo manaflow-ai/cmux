@@ -48,23 +48,49 @@ export function createLiveLinePulse(now: () => number = Date.now): LiveLinePulse
   let shaped: AcpmuxRow | undefined;
   let drawn: ((line: AcpmuxRow) => AcpmuxRow) | undefined;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const take = (line: AcpmuxRow) => {
     if (line === current) return;
     const before = current;
     current = line;
-    if (!before || PULSE_FIELDS.every((field) => Object.is(before[field], line[field]))) return;
+    if (
+      !before ||
+      (Object.is(before.version, line.version) &&
+        Object.is(before.quietKey, line.quietKey) &&
+        Object.is(before.quietAt, line.quietAt) &&
+        Object.is(before.heardKey, line.heardKey) &&
+        Object.is(before.heardAt, line.heardAt))
+    )
+      return;
     if (line.heardKey !== undefined && line.heardKey !== before.heardKey) {
       const at = Math.max(line.heardAt ?? 0, now());
       heard = Math.ceil(at / 1000) * 1000;
     }
-    for (const listener of listeners) listener();
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    let snapshot = listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...listeners];
+      listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (listeners.has(listener)) listener();
+    }
   };
   return {
     line: () => current,
     heard: () => heard,
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        if (listeners.delete(listener)) listenersSnapshot = null;
+      };
     },
     note(rows, drawnNow) {
       let line: AcpmuxRow | undefined;

@@ -27,10 +27,10 @@ export function sendCause(fields: CauseFields): SendCause {
   // More than one message carries (`rpc::MAX_MESSAGE_BYTES`): the same prompt is refused again.
   if (reason === "message.too_large") return "too-large";
   // A request the pane's host would not take is the pane's bug, not something the person did.
-  if (text(fields?.code) === "transport.intent_invalid") return "pane";
+  const code = text(fields?.code);
+  if (code === "transport.intent_invalid") return "pane";
   // acpmux was still starting or reconnecting when the send's wait for it ran out
   // (sendWhenReady.ts): a plain sentence and Retry, never the transport's words or restart advice.
-  const code = text(fields?.code);
   if (code === "native.not_connected" || code === "native.timed_out") return "host-away";
   return "other";
 }
@@ -54,18 +54,21 @@ export const retryHelps = (cause: SendCause) => cause !== "too-large";
 export function sendRetriesItself(
   fields: { code?: unknown; reason?: unknown; error?: unknown } | null | undefined,
 ): boolean {
-  const cause = sendCause(fields);
-  if (cause === "host-away") return true;
-  if (cause !== "other") return false;
-  const code = text(fields?.code);
-  const reason = text(fields?.reason);
+  if (!fields) return false;
+  const reason = text(fields.reason);
+  if (reason === "trust.pending" || reason === "trust.untrusted" || reason === "message.too_large") return false;
+  const code = text(fields.code);
+  if (code === "transport.intent_invalid") return false;
+  if (code === "native.not_connected" || code === "native.timed_out") return true;
   // acpmux ran out of its answer bound while it prepared the prompt (rpc.rs `deadline_exceeded`,
   // `retryable`): the same prompt goes on the next try (Leo, 2026-11-30: "and this doesnt disappear").
   if (reason === "deadline_exceeded") return true;
   if (code === "timeout" || code === "transport.closed" || code?.startsWith("native.")) return true;
-  if (peerLinkFailure({ reason, message: text(fields?.error) ?? "" })) return true;
-  if ([code, reason].some((value) => value !== undefined && BUSY_CODE.test(value))) return true;
-  return connectionClosed(text(fields?.error), fields ?? undefined);
+  if (reason === "peer_unreachable" || reason === "peer_disconnected") return true;
+  const errText = text(fields.error);
+  if (errText && errText.startsWith("peer") && peerLinkFailure(errText)) return true;
+  if ((code !== undefined && BUSY_CODE.test(code)) || (reason !== undefined && BUSY_CODE.test(reason))) return true;
+  return errText !== undefined && CLOSED_WORDS.test(errText);
 }
 /// A refusal for want of room right now, which passes by itself: an overloaded provider, a busy host.
 const BUSY_CODE = /overload|capacity|rate_limit|busy|unavailable/i;
@@ -75,10 +78,16 @@ const promptBytes = (attachment: ComposerAttachment) => (attachment.data?.length
 
 /// A prompt too large to send: the attachment that takes the most of it, by name, when one does.
 function tooLargeText(attachments: readonly ComposerAttachment[]): string {
-  const largest = attachments.reduce<ComposerAttachment | undefined>(
-    (most, attachment) => (promptBytes(attachment) > (most ? promptBytes(most) : 0) ? attachment : most),
-    undefined,
-  );
+  let largest: ComposerAttachment | undefined;
+  let maxBytes = 0;
+  for (let i = 0; i < attachments.length; i++) {
+    const attachment = attachments[i]!;
+    const bytes = promptBytes(attachment);
+    if (bytes > maxBytes) {
+      maxBytes = bytes;
+      largest = attachment;
+    }
+  }
   return largest
     ? translate("prompt.failure.tooLargeFile", { name: largest.name })
     : translate("prompt.failure.tooLarge");
@@ -156,7 +165,9 @@ export function heldSendNotice(error: unknown, attachments: readonly ComposerAtt
 
 /// acpmux words a refusal `<code>: <words>`: the words without the code the error already names.
 function withoutCode(message: string, code: string | undefined): string {
-  if (!code || !message.startsWith(`${code}:`)) return message;
+  if (!code || message.length <= code.length || message.charCodeAt(code.length) !== 58 || !message.startsWith(code)) {
+    return message;
+  }
   return message.slice(code.length + 1).trim() || message;
 }
 
@@ -175,9 +186,13 @@ const failedReads = new PrefixFlatCache<AcpmuxRow, Failure>((row, index, rows) =
 
 /// What makes two failures the same: acpmux's reason and the code, else the refuser's own words.
 function runKey(row: AcpmuxRow): string {
-  const { reason, code, error } = row.delivery ?? {};
-  if (reason || code) return `${reason ?? ""}\u0000${code ?? ""}`;
-  return `\u0001${error ?? row.error ?? row.id}`;
+  const delivery = row.delivery;
+  if (delivery) {
+    const { reason, code, error } = delivery;
+    if (reason || code) return `${reason ?? ""}\u0000${code ?? ""}`;
+    if (error !== undefined) return `\u0001${error}`;
+  }
+  return `\u0001${row.error ?? row.id}`;
 }
 
 /// The run each failed prompt of the transcript is in. Only date lines may sit between two
@@ -187,11 +202,14 @@ export function failedRuns(
   rows: readonly AcpmuxRow[],
   previous?: ReadonlyMap<string, FailedRun>,
 ): ReadonlyMap<string, FailedRun> {
-  const runs = new Map<string, FailedRun>();
-  let run: { key: string; rowIds: string[] } | undefined;
   // Only the failed prompts, from a pass that reads only the rows a snapshot changed
   // (conversation/prefixFlatMap.ts); each says whether it follows another with only date lines between.
-  for (const failure of failedReads.read(rows).items) {
+  const items = failedReads.read(rows).items;
+  if (items.length === 0) return previous && previous.size === 0 ? previous : new Map<string, FailedRun>();
+  const runs = new Map<string, FailedRun>();
+  let run: { key: string; rowIds: string[] } | undefined;
+  for (let i = 0; i < items.length; i++) {
+    const failure = items[i]!;
     if (!failure.joins) run = undefined;
     if (run?.key !== failure.key) run = { key: failure.key, rowIds: [] };
     run.rowIds.push(failure.id);
@@ -201,10 +219,18 @@ export function failedRuns(
     let same = true;
     for (const [id, entry] of runs) {
       const was = previous.get(id)?.rowIds;
-      if (!was || was.length !== entry.rowIds.length || was.some((other, index) => other !== entry.rowIds[index])) {
+      const cur = entry.rowIds;
+      if (!was || was.length !== cur.length) {
         same = false;
         break;
       }
+      for (let j = 0; j < cur.length; j++) {
+        if (was[j] !== cur[j]) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) break;
     }
     if (same) return previous;
   }

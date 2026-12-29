@@ -367,6 +367,46 @@ fn cmux_next_git_head_reads_branches_worktrees_and_detached_heads() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn cmux_next_git_head_skips_dot_git_dirs_without_valid_head() {
+    let root = std::env::temp_dir()
+        .join(format!("cmux-git-head-empty-dotgit-{}", WorkspacePublicId::random().unwrap()));
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap();
+
+    // A stray empty `.git` directory in an ancestor (e.g. `/tmp/.git`) must not be treated as a
+    // repository or hijack the directory the HEAD cache watches.
+    let stray_parent = root.join("stray");
+    let plain = stray_parent.join("workspace").join("plain");
+    std::fs::create_dir_all(stray_parent.join(".git")).unwrap();
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(read_git_head_at(&plain), (None, real(&plain)));
+
+    // A `.git` directory whose `HEAD` file is invalid is likewise skipped.
+    std::fs::write(stray_parent.join(".git/HEAD"), "not a valid head\n").unwrap();
+    assert_eq!(read_git_head_at(&plain), (None, real(&plain)));
+
+    // Inside a real outer repository, an intermediate empty or invalid `.git` directory must be
+    // skipped so upward discovery still resolves the enclosing repository's git dir.
+    let outer = root.join("outer");
+    let inner = outer.join("inner");
+    let deep = inner.join("src");
+    std::fs::create_dir_all(outer.join(".git")).unwrap();
+    std::fs::write(outer.join(".git/HEAD"), "ref: refs/heads/outer-main\n").unwrap();
+    std::fs::create_dir_all(inner.join(".git")).unwrap();
+    std::fs::create_dir_all(&deep).unwrap();
+    assert_eq!(
+        read_git_head_at(&deep),
+        (Some(GitHead { name: "outer-main".into(), detached: false }), real(&outer.join(".git")))
+    );
+    std::fs::write(inner.join(".git/HEAD"), "garbage\n").unwrap();
+    assert_eq!(
+        read_git_head_at(&deep),
+        (Some(GitHead { name: "outer-main".into(), detached: false }), real(&outer.join(".git")))
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn tab_json(mux: &Mux, surface: SurfaceId) -> Value {
     let decorations = mux.tree_decorations();
     mux.with_state(|state| {

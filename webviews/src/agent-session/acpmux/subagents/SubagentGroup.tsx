@@ -63,19 +63,29 @@ export function Avatar({ agent, wave }: { agent: Subagent; wave?: number }) {
 /// state and the mark already says it, so it is never worded (Leo, 2026-11-23: "it's running or it's
 /// failed or it's done").
 /// Each count takes the pane language's plural form.
+const LIST_FORMAT_OPTS: Intl.ListFormatOptions = { type: "unit", style: "short" };
+
 function groupLabel(t: Translate, language: PaneLanguage, agents: readonly Subagent[]): string {
   const n = agents.length;
-  const count = (state: string) => agents.filter((agent) => agent.state === state).length;
-  const [runningCount, failed, done] = [count("running"), count("failed"), count("completed")];
+  let runningCount = 0;
+  let failed = 0;
+  let done = 0;
   // Stopped by the person (cancelled) or lost by acpmux (disconnected): ended, not failed.
-  const stopped = count("cancelled") + count("disconnected");
+  let stopped = 0;
+  for (let i = 0; i < n; i += 1) {
+    const s = agents[i]!.state;
+    if (s === "running") runningCount += 1;
+    else if (s === "failed") failed += 1;
+    else if (s === "completed") done += 1;
+    else if (s === "cancelled" || s === "disconnected") stopped += 1;
+  }
   if (n > 0 && done === n) return t("subagents.allDone", { n });
   if (n > 0 && failed === n) return t("subagents.allFailed", { n });
   // Running is the default the mark carries; only the states that differ are worded, in the shared order.
   const states = orderedCountWords({ failed, stopped, done: runningCount === 0 ? done : 0 }, t);
   const total = t("subagents.count", { n });
   if (states.length === 0) return total;
-  const list = intl.ListFormat(language, { type: "unit", style: "short" }).format(states);
+  const list = intl.ListFormat(language, LIST_FORMAT_OPTS).format(states);
   return t("subagents.countAndStates", { count: total, states: list });
 }
 
@@ -129,13 +139,14 @@ export function SubagentListRow({ row }: { row: AcpmuxRow }) {
   const now = useNow(agent ? ticking(agent) : false);
   if (!agent) return null;
   const label = STATE_LABEL[agent.state as keyof typeof STATE_LABEL] ?? STATE_LABEL.completed;
-  const state = [
-    // Running is the avatar's spinner, never a word (Leo, 2026-11-23): a bare shell step says nothing.
-    running(agent) ? namedAction(t, agent.action, agent.actionShell) : t(label),
-    ...subagentProgress(t, language, agent, { usage: false }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // Running is the avatar's spinner, never a word (Leo, 2026-11-23): a bare shell step says nothing.
+  let state = running(agent) ? namedAction(t, agent.action, agent.actionShell) : t(label);
+  const progress = subagentProgress(t, language, agent, { usage: false });
+  for (let i = 0; i < progress.length; i += 1) {
+    const part = progress[i];
+    if (!part) continue;
+    state = state ? `${state} · ${part}` : part;
+  }
   const time = subagentTime(agent, now);
   const content = (
     <>

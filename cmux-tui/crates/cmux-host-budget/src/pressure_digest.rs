@@ -69,16 +69,13 @@ impl Fnv1a {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut out = String::with_capacity(24);
         out.push_str("fnv1a64:");
-        let mut shift = 60u32;
-        loop {
-            let nibble = ((self.0 >> shift) & 0xf) as usize;
-            if let Some(&b) = HEX.get(nibble) {
-                out.push(char::from(b));
+        for byte in self.0.to_be_bytes() {
+            if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+                out.push(char::from(hi));
             }
-            if shift == 0 {
-                break;
+            if let Some(&lo) = HEX.get(usize::from(byte & 0xf)) {
+                out.push(char::from(lo));
             }
-            shift -= 4;
         }
         out
     }
@@ -138,11 +135,11 @@ pub(crate) fn write_u64(mut n: u64, out: &mut impl CanonicalSink) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     while n > 0 && i > 0 {
-        i -= 1;
+        i = i.saturating_sub(1);
         if let Some(slot) = buf.get_mut(i) {
-            *slot = b'0' + (n % 10) as u8;
+            *slot = b'0'.saturating_add(u8::try_from(n.wrapping_rem(10)).unwrap_or(0));
         }
-        n /= 10;
+        n = n.wrapping_div(10);
     }
     if let Some(digits) = buf.get(i..)
         && let Ok(s) = std::str::from_utf8(digits)

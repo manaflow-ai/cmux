@@ -67,11 +67,40 @@ this_build() {
   [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
   printf '%s %s\n' "$NIGHTLY_BUILD" "$digest"
 }
+this_app_build() {
+  local app="${1:?}" seal digest
+  [ -f "$app/Contents/Info.plist" ] || return 1
+  if [ -f "$app/Contents/_CodeSignature/CodeResources" ]; then
+    seal="$app/Contents/_CodeSignature/CodeResources"
+  elif [ -f "$app/Contents/CodeResources" ]; then
+    seal="$app/Contents/CodeResources"
+  else
+    return 1
+  fi
+  digest="$(cat "$app/Contents/Info.plist" "$seal" | shasum -a 256 | awk '{print $1}')" || return 1
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s %s
+' "$NIGHTLY_BUILD" "$digest"
+}
 prebuild_matches() {
-  local actual
-  [ -f "$prebuilt/done" ] || return 1
-  actual="$(this_build)" || return 1
-  [ "$(cat "$prebuilt/done")" = "$actual" ]
+  local actual app_actual candidate
+  if [ -f "$prebuilt/done" ]; then
+    actual="$(this_build)" || return 1
+    [ "$(cat "$prebuilt/done")" = "$actual" ] && return 0
+  fi
+  if [ -f "$prebuilt/app-done" ]; then
+    for candidate in "${CMUX_FINAL_DMG_MOUNT:+$CMUX_FINAL_DMG_MOUNT/${CHANNEL_APP_NAME:-}.app}" "${CHANNEL_APP_PATH:-}"; do
+      [ -n "$candidate" ] && [ -d "$candidate" ] || continue
+      app_actual="$(this_app_build "$candidate")" || continue
+      if [ "$(cat "$prebuilt/app-done")" = "$app_actual" ]; then
+        actual="$(this_build)" || return 1
+        printf '%s
+' "$actual" > "$prebuilt/done"
+        return 0
+      fi
+    done
+  fi
+  return 1
 }
 
 # The earlier builds' DMGs do not depend on this build's notarization, so `bases` fetches them while the
@@ -115,8 +144,13 @@ if [ "${1:-}" = prebuild ]; then
     SPARKLE_PREBUILD_ONLY_DIR="$prebuilt/deltas" SPARKLE_PREVIOUS_ARCHIVES_DIR="$prebuilt/bases" SPARKLE_MAXIMUM_DELTAS="$bases" \
       ./scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"
   fi
-  receipt="$(this_build)"
-  printf '%s\n' "$receipt" > "$prebuilt/done"
+  if [ -n "${SPARKLE_NEW_APP_DIR:-}" ]; then
+    app_receipt="$(this_app_build "$SPARKLE_NEW_APP_DIR")"
+    printf '%s\n' "$app_receipt" > "$prebuilt/app-done"
+  else
+    receipt="$(this_build)"
+    printf '%s\n' "$receipt" > "$prebuilt/done"
+  fi
   echo "prebuild: done in $((SECONDS - started)) s"
   exit 0
 fi

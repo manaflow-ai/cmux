@@ -314,6 +314,7 @@ fn trigger_delivery_rejects_incomplete_or_other_session_provenance() {
 }
 
 struct UnreadableStore(crate::store::MemoryStore);
+impl crate::store::StoreOps for UnreadableStore {}
 impl crate::store::Store for UnreadableStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.0.list()

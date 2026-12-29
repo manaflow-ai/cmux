@@ -281,7 +281,7 @@ fn pairs<S: Serializer, V: Serialize>(
     pairs: &[(String, V)],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let mut seq = serializer.serialize_seq(Some(pairs.len() * 2))?;
+    let mut seq = serializer.serialize_seq(Some(pairs.len().saturating_mul(2)))?;
     for (key, value) in pairs {
         seq.serialize_element(key)?;
         seq.serialize_element(value)?;

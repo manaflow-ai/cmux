@@ -180,7 +180,7 @@ impl Overlay {
                     continue;
                 }
                 picked.insert(file);
-                bytes += size;
+                bytes = bytes.saturating_add(size);
             }
         }
         self.sync
@@ -257,14 +257,14 @@ impl Overlay {
         if check && Self::hidden(&inner, path) {
             return Err(ENOENT);
         }
-        let (mut files, mut bytes) = (HashSet::new(), 0);
+        let (mut files, mut bytes) = (HashSet::new(), 0u64);
         let mut stack = vec![(top, path.to_owned())];
         while let Some((index, at)) = stack.pop() {
             let Some(entry) = self.manifest.entry(index) else { continue };
             match entry.kind {
                 Kind::File => {
                     files.insert(index);
-                    bytes += entry.size;
+                    bytes = bytes.saturating_add(entry.size);
                 }
                 Kind::Link => {}
                 Kind::Dir => {
@@ -314,7 +314,7 @@ impl Overlay {
             let Some(size) = self.manifest.entry(file).map(|entry| entry.size) else { continue };
             let lacking = !Self::keys_of(file, size).all(|key| self.cache_lock().has(key));
             if lacking && size.saturating_add(self.pin_reserve) > self.disk_free().unwrap_or(0) {
-                report.failed += 1;
+                report.failed = report.failed.saturating_add(1);
                 report.first_error.get_or_insert(libc::ENOSPC);
                 break;
             }
@@ -335,7 +335,7 @@ impl Overlay {
                 }
             }
             if let Some(errno) = failed {
-                report.failed += 1;
+                report.failed = report.failed.saturating_add(1);
                 report.first_error.get_or_insert(errno);
                 if errno == FetchError::Away.errno() {
                     break;

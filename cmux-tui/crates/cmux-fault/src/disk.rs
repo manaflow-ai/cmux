@@ -57,7 +57,7 @@ impl DiskFault {
     }
 
     pub fn fill(&self, full: Full) -> std::io::Result<()> {
-        self.trace.note(format!("fault disk-full {full:?}"));
+        self.trace.note(format_args!("fault disk-full {full:?}"));
         self.set(match full {
             Full::NoSpace => "enospc",
             Full::Quota => "edquot",
@@ -65,8 +65,9 @@ impl DiskFault {
     }
 
     pub fn slow_fsync(&self, by: Duration) -> std::io::Result<()> {
-        self.trace.note(format!("fault slow-fsync {} ms", by.as_millis()));
-        self.set(&format!("slow-fsync {}", by.as_millis()))
+        let ms = by.as_millis();
+        self.trace.note(format_args!("fault slow-fsync {ms} ms"));
+        self.set(&format!("slow-fsync {ms}"))
     }
 
     /// Space returns (and syncs are fast again).

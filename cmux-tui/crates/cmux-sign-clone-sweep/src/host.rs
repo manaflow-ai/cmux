@@ -51,11 +51,12 @@ pub fn process_start() -> Option<SystemTime> {
             size,
         )
     };
-    (got == size).then(|| {
-        UNIX_EPOCH
-            + Duration::from_secs(info.pbi_start_tvsec)
-            + Duration::from_micros(info.pbi_start_tvusec)
-    })
+    if got != size {
+        return None;
+    }
+    UNIX_EPOCH
+        .checked_add(Duration::from_secs(info.pbi_start_tvsec))?
+        .checked_add(Duration::from_micros(info.pbi_start_tvusec))
 }
 
 /// Free bytes for this user on the volume of `path`.
@@ -94,11 +95,15 @@ impl Probe for MacProbe {
     }
 
     fn installed_apps(&mut self, app_name: &OsStr) -> Vec<PathBuf> {
-        let mut roots = vec![PathBuf::from("/Applications")];
+        let mut apps = Vec::with_capacity(2);
+        apps.push(Path::new("/Applications").join(app_name));
         if let Some(home) = std::env::var_os("HOME") {
-            roots.push(Path::new(&home).join("Applications"));
+            let mut user_app = PathBuf::from(home);
+            user_app.push("Applications");
+            user_app.push(app_name);
+            apps.push(user_app);
         }
-        roots.into_iter().map(|root| root.join(app_name)).collect()
+        apps
     }
 }
 

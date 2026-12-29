@@ -141,6 +141,28 @@ class CanonicalFingerprintTests(unittest.TestCase):
             "/private/tmp/cmux-ci-cloud-mac-9-glaeda-1",
         ])
 
+    def test_scheduler_one_job_runners_key_on_their_workspace_slot(self):
+        # A cv2 runner name is new every job; the asker's reused JOBS/ws-<k> slot is not, so two jobs in one slot
+        # share a root (warm) and two slots never do. Outside a slot the name still keys the root.
+        def root(name, workspace):
+            with tempfile.TemporaryDirectory() as fleet_dir:
+                return subprocess.run(
+                    [str(ROOT_SCRIPT), "--print-root"],
+                    env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted",
+                         "RUNNER_NAME": name, "GITHUB_WORKSPACE": workspace,
+                         "CMUX_CI_CANONICAL_ROOT_HELPER": "/nonexistent/glaeda-canonical-root",
+                         "CMUX_CI_FLEET_DIR": fleet_dir}),
+                    text=True, capture_output=True, check=True,
+                ).stdout.strip()
+        ws0 = "/Users/ci/sched-mac-asker/jobs/ws-0/runner/_work/cmux/cmux"
+        ws1 = "/Users/ci/sched-mac-asker/jobs/ws-1/runner/_work/cmux/cmux"
+        a = root("studio-cv2-261210063350-4050", ws0)
+        self.assertEqual(a, "/private/tmp/cmux-ci-studio-cv2-ws-0")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws0), a)
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws1), "/private/tmp/cmux-ci-studio-cv2-ws-1")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", "/Users/ci/sched-mac-asker/jobs/studio-cv2-x/runner/_work/c/c"),
+                         "/private/tmp/cmux-ci-studio-cv2-261210071122-9f0e")
+
     def test_an_ephemeral_self_hosted_runner_keeps_the_shared_default(self):
         # Blacksmith macOS runners report RUNNER_ENVIRONMENT=self-hosted but run
         # one job per VM and are not fleet Macs. A per-runner root there made
@@ -350,6 +372,168 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         copied = self.root / "src" / "sub" / "keep.txt"
         self.assertEqual(copied.read_text(), "keep")
         self.assertEqual(copied.stat().st_mtime, 1_600_000_000)
+
+
+    def test_verified_cross_volume_sync_repairs_equal_size_and_mtime(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_VERIFY_CONTENT": "1"}
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        source = self.workspace / "sub" / "keep.txt"
+        target = self.root / "src" / "sub" / "keep.txt"
+        stamp = source.stat()
+        target.write_text("stale"[:stamp.st_size])
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(target.stat().st_size, stamp.st_size)
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        repaired = self.run_script(extra_env=env)
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        inode = target.stat().st_ino
+        unchanged = self.run_script(extra_env=env)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(target.stat().st_ino, inode)
+
+    def test_a_root_on_another_volume_is_synced_in_place_exactly(self):
+        # The NIGHTLY publisher's workspace sits on its own volume: no clone there, and copying the whole tree each
+        # run took 110 s. CMUX_CI_CANONICAL_SYNC=1 takes the cross-volume path on one volume.
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_KEEP": ".spm-cache build-universal"}
+        os.utime(self.workspace / "sub" / "keep.txt", ns=(1_600_000_000_123_456_789, 1_600_000_000_123_456_789))
+        (self.workspace / "gone.txt").write_text("gone")
+        (self.workspace / "link").symlink_to("sub/keep.txt")
+        (self.workspace / "build-universal").mkdir()
+        (self.workspace / "build-universal" / "big").write_text("slot products")
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("sync_tree:", first.stderr)
+        src = self.root / "src"
+        kept = src / "sub" / "keep.txt"
+        self.assertEqual(kept.stat().st_mtime_ns, 1_600_000_000_123_456_789)
+        self.assertFalse((src / "build-universal").exists())
+        # The caller's own entries survive; an unchanged file is not rewritten; a deleted one goes; a changed one
+        # and a retargeted link follow the workspace.
+        (src / ".spm-cache").symlink_to(self.base)
+        inode = kept.stat().st_ino
+        (self.workspace / "gone.txt").unlink()
+        (self.workspace / "link").unlink()
+        (self.workspace / "link").symlink_to("elsewhere")
+        (self.workspace / ".git" / "HEAD").write_text("ref: refs/heads/next\n")
+        second = self.run_script(extra_env=env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(kept.stat().st_ino, inode)
+        self.assertFalse((src / "gone.txt").exists())
+        self.assertEqual(os.readlink(src / "link"), "elsewhere")
+        self.assertEqual((src / ".git" / "HEAD").read_text(), "ref: refs/heads/next\n")
+        self.assertTrue((src / ".spm-cache").is_symlink())
+        # Without a keep list the tree is exact: the stray entry goes.
+        third = self.run_script(extra_env={"CMUX_CI_CANONICAL_SYNC": "1"})
+        self.assertEqual(third.returncode, 0, third.stderr)
+        self.assertFalse((src / ".spm-cache").exists() or (src / ".spm-cache").is_symlink())
+
+    def test_a_same_size_edit_with_a_new_time_is_copied(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1"}
+        self.assertEqual(self.run_script(extra_env=env).returncode, 0)
+        (self.workspace / "sub" / "keep.txt").write_text("KEEP")
+        result = self.run_script(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "KEEP")
+
+    def test_excluded_nested_trees_are_skipped_and_pruned_from_destination(self):
+        # Background builds write into cmux-tui/target while sync_tree runs; excluding it avoids walking tens of
+        # thousands of transient .rcgu.o files and removes any stale copy left by an earlier whole-tree fallback.
+        target = self.workspace / "cmux-tui" / "target" / "client-app" / "release" / "deps"
+        target.mkdir(parents=True)
+        (target / "cmux.rcgu.o").write_text("transient")
+        (self.workspace / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
+        nm = self.workspace / "webviews" / "node_modules" / "pkg"
+        nm.mkdir(parents=True)
+        (nm / "index.js").write_text("module.exports = 1\n")
+        (self.workspace / "webviews" / "package.json").write_text("{}\n")
+        stale = self.root / "src" / "cmux-tui" / "target" / "stale.o"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale")
+        env = {
+            "CMUX_CI_CANONICAL_SYNC": "1",
+            "CMUX_CI_CANONICAL_EXCLUDE": "cmux-tui/target webviews/node_modules",
+        }
+        result = self.run_script(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sync_tree:", result.stderr)
+        self.assertNotIn("in-place sync failed", result.stderr)
+        src = self.root / "src"
+        self.assertEqual((src / "cmux-tui" / "Cargo.toml").read_text(), "[workspace]\n")
+        self.assertEqual((src / "webviews" / "package.json").read_text(), "{}\n")
+        self.assertFalse((src / "cmux-tui" / "target").exists())
+        self.assertFalse((src / "webviews" / "node_modules").exists())
+
+    def test_sync_tree_skips_source_file_that_vanishes_mid_walk(self):
+        # A concurrent background process removing an ephemeral file in SOURCE must not abort sync_tree.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_tree_mod", ROOT / "scripts/ci/sync_tree.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        vanishing = self.workspace / "sub" / "ephemeral.o"
+        vanishing.write_text("temp")
+        real_copy = mod.copy_file
+        def copy_and_vanish(src_path, dst_path, entry_stat, counts, now=False):
+            if src_path.endswith("ephemeral.o"):
+                os.unlink(src_path)
+            return real_copy(src_path, dst_path, entry_stat, counts, now=now)
+        mod.copy_file = copy_and_vanish
+        try:
+            counts = mod.sync_tree(self.workspace, self.root / "src", identical_times=True)
+        finally:
+            mod.copy_file = real_copy
+        self.assertEqual(counts.vanished, 1)
+        self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "keep")
+        self.assertFalse((self.root / "src" / "sub" / "ephemeral.o").exists())
+
+    def test_sync_tree_parallel_subtrees_preserve_identical_times_and_prune_excludes(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_tree_mod", ROOT / "scripts/ci/sync_tree.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # Create multiple depth-2 subtrees so parallel dispatch runs across workers.
+        for pkg in ("PkgA", "PkgB", "PkgC", "PkgD"):
+            d = self.workspace / "Packages" / pkg / "Sources"
+            d.mkdir(parents=True)
+            (d / "file.swift").write_text(f"struct {pkg} {{}}\n")
+            (d / "empty.swift").write_text("")
+        excl = self.workspace / "cmux-tui" / "target" / "debug"
+        excl.mkdir(parents=True)
+        (excl / "artifact.o").write_text("skip")
+        dst = self.root / "src"
+        first = mod.sync_tree(
+            self.workspace, dst, identical_times=True, exclude=frozenset({"cmux-tui/target"})
+        )
+        self.assertGreaterEqual(first.copied, 8)
+        self.assertFalse((dst / "cmux-tui" / "target").exists())
+        # Pin old mtimes on dst, advance mtimes on workspace, and edit only PkgB.
+        old_ns = 1_650_000_000_000_000_000
+        new_ns = 1_750_000_000_000_000_000
+        inodes = {}
+        for pkg in ("PkgA", "PkgB", "PkgC", "PkgD"):
+            dst_f = dst / "Packages" / pkg / "Sources" / "file.swift"
+            dst_e = dst / "Packages" / pkg / "Sources" / "empty.swift"
+            os.utime(dst_f, ns=(old_ns, old_ns))
+            os.utime(dst_e, ns=(old_ns, old_ns))
+            inodes[pkg] = dst_f.stat().st_ino
+            os.utime(self.workspace / "Packages" / pkg / "Sources" / "file.swift", ns=(new_ns, new_ns))
+            os.utime(self.workspace / "Packages" / pkg / "Sources" / "empty.swift", ns=(new_ns, new_ns))
+        (self.workspace / "Packages" / "PkgB" / "Sources" / "file.swift").write_text("struct PkgB { let v = 2 }\n")
+        second = mod.sync_tree(
+            self.workspace, dst, identical_times=True, exclude=frozenset({"cmux-tui/target"})
+        )
+        self.assertEqual(second.copied, 1)
+        self.assertGreaterEqual(second.identical, 7)
+        for pkg in ("PkgA", "PkgC", "PkgD"):
+            dst_f = dst / "Packages" / pkg / "Sources" / "file.swift"
+            self.assertEqual(dst_f.stat().st_ino, inodes[pkg])
+            self.assertEqual(dst_f.stat().st_mtime_ns, old_ns)
+        self.assertEqual(
+            (dst / "Packages" / "PkgB" / "Sources" / "file.swift").read_text(),
+            "struct PkgB { let v = 2 }\n",
+        )
 
     def test_it_refuses_inputs_that_would_produce_a_wrong_build(self):
         cases = {

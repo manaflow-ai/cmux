@@ -722,7 +722,7 @@ mod tests {
                 .unwrap();
             hub.edit_test_meta(&session, |meta| {
                 meta.last_turn =
-                    Some(json!({"status": "error", "errorText": "OAuth token revoked"}));
+                    Some(json!({"status": "error", "errorText": "OAuth token revoked"}).into());
                 if id == "legacy-claude" {
                     meta.claude_token_recovery =
                         Some(crate::store::ClaudeTokenRecovery::LegacyRejected);
@@ -736,7 +736,8 @@ mod tests {
         assert_eq!(hub.credential_status(&target.id).await.unwrap()["held"], true);
 
         hub.edit_test_meta(target, |meta| {
-            meta.last_turn = Some(json!({"status": "error", "errorText": "a later retry failed"}));
+            meta.last_turn =
+                Some(json!({"status": "error", "errorText": "a later retry failed"}).into());
         });
         // An upgraded daemon may have only the saved connection id until the Mac reconnects.
         hub.revoke_credential(&target.id).await.unwrap();

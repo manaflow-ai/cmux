@@ -46,9 +46,68 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
   export DEVELOPER_DIR
 fi
 
+# Source swift-test-debug-info.sh early so both the prismd AC probe and swift build/test use the exact same flags.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+debug_info_script="$script_dir/swift-test-debug-info.sh"
+build_args=()
+test_build_args=()
+if [ -f "$debug_info_script" ]; then
+  # shellcheck source=scripts/ci/swift-test-debug-info.sh
+  source "$debug_info_script" || exit 2
+  build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+  test_build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+elif [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+  build_args=(--jobs "$CMUX_CI_CPU_BUDGET")
+fi
+
+# Fail-open cross-commit overlay-aware prismd L1 AC for `whole` fallback reruns: avoids re-running
+# 5-78 min Mac fallback builds/tests (FFI restore, SwiftPM resolve, swift build, swift test) when the
+# exact package closure, script bytes, filter, and Xcode/Swift toolchain already passed.
+fallback_prism_state=""
+fallback_prism_filter=""
+fallback_cleanup_prism() {
+  [ -z "$fallback_prism_state" ] || rm -f "$fallback_prism_state"
+}
+trap fallback_cleanup_prism EXIT
+if [ -f "$script_dir/reuse_package_results.py" ]; then
+  has_tests=0
+  [ -d "$package/Tests" ] && has_tests=1
+  fallback_prism_filter="$(python3 -I - "${BASH_SOURCE[0]}" "$extra" "$has_tests" <<'PY' 2>/dev/null || true
+import hashlib, pathlib, sys
+script_bytes = pathlib.Path(sys.argv[1]).read_bytes()
+h = hashlib.sha256()
+h.update(script_bytes)
+h.update(b"\0")
+h.update(sys.argv[2].encode("utf-8"))
+h.update(b"\0")
+h.update(sys.argv[3].encode("utf-8"))
+print(f"mac-fallback-whole:{h.hexdigest()[:16]}")
+PY
+)"
+  if [ -n "$fallback_prism_filter" ]; then
+    fallback_prism_state="$(mktemp "${TMPDIR:-/tmp}/mac-fallback-prism-state.XXXXXX")"
+    fallback_prism_hits="$(mktemp "${TMPDIR:-/tmp}/mac-fallback-prism-hits.XXXXXX")"
+    python3 -I "$script_dir/reuse_package_results.py" \
+      --repo "$PWD" --package "$package" \
+      --state "$fallback_prism_state" --hits-out "$fallback_prism_hits" \
+      --filter "$fallback_prism_filter" \
+      --suite-config debug \
+      --suite-debug-info "${CMUX_SWIFT_TEST_DEBUG_INFO:-none}" \
+      --suite-index-store "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" \
+      --suite-sanitize "${CMUX_SWIFT_SANITIZE:-}" \
+      --suite-check >/dev/null 2>&1 || true
+    if [ -s "$fallback_prism_hits" ] && grep -qxF "$fallback_prism_filter" "$fallback_prism_hits"; then
+      echo "swift-mac-fallback-rerun: prismd L1 AC hit ($package, $fallback_prism_filter)" >&2
+      rm -f "$fallback_prism_hits"
+      exit 0
+    fi
+    rm -f "$fallback_prism_hits"
+  fi
+fi
+
 # Source swiftpm-binary-module-guard.sh early so CmuxMobileKit can overlap binary-artifact prefetching
 # (reads only Package.swift/Package.resolved) with FFI cache restore/build.
-guard_script="$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+guard_script="$script_dir/swiftpm-binary-module-guard.sh"
 has_guard=0
 if [ -f "$guard_script" ]; then
   # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
@@ -121,25 +180,25 @@ if [ "$has_guard" -eq 1 ]; then
   [ "$resolve_rc" -ne 75 ] || exit 75
 fi
 
-# Use swift-test-debug-info.sh (-debug-info-format none --disable-index-store [--jobs N]) when present so
-# fallback Mac builds skip full DWARF + dsymutil dSYM emission and IDE index-store writes, passing the same
-# build flags to both `swift build` and `swift test --skip-build`.
-debug_info_script="$(dirname "${BASH_SOURCE[0]}")/swift-test-debug-info.sh"
-build_args=()
-test_build_args=()
-if [ -f "$debug_info_script" ]; then
-  # shellcheck source=scripts/ci/swift-test-debug-info.sh
-  source "$debug_info_script" || exit 2
-  build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
-  test_build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
-elif [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
-  build_args=(--jobs "$CMUX_CI_CPU_BUDGET")
-fi
+fallback_record_prism() {
+  if [ -n "$fallback_prism_state" ] && [ -s "$fallback_prism_state" ] && [ -n "$fallback_prism_filter" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
+    python3 -I "$script_dir/reuse_package_results.py" \
+      --repo "$PWD" --state "$fallback_prism_state" --suite-record "$fallback_prism_filter" >/dev/null 2>&1 || true
+  fi
+}
 
 filter=()
 [ -z "$extra" ] || filter=(--filter "$extra")
 # Swift Testing's width: the cores, as package-test-lane.sh caps it (tests/test_ci_kit_test_width.py).
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
 swift build --package-path "$package" --build-tests ${build_args[@]+"${build_args[@]}"} || exit 1
-[ -d "$package/Tests" ] || exit 0
-swift test --package-path "$package" --skip-build --parallel ${test_build_args[@]+"${test_build_args[@]}"} ${filter[@]+"${filter[@]}"}
+if [ ! -d "$package/Tests" ]; then
+  fallback_record_prism
+  exit 0
+fi
+test_rc=0
+swift test --package-path "$package" --skip-build --parallel ${test_build_args[@]+"${test_build_args[@]}"} ${filter[@]+"${filter[@]}"} || test_rc=$?
+if [ "$test_rc" -eq 0 ]; then
+  fallback_record_prism
+fi
+exit "$test_rc"

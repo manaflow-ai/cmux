@@ -512,3 +512,85 @@ fn databases_without_edit_columns_report_no_changes() {
     let listed = reader.messages(chat, None, 50).unwrap();
     assert!(!listed[0].edited && !listed[0].unsent);
 }
+
+#[test]
+fn batched_threads_and_messages_match_single_and_multi_item_edge_cases() {
+    let fx = Fixture::new();
+    let h1 = fx.handle("+15550001001");
+    let h2 = fx.handle("+15550001002");
+    let h3 = fx.handle("+15550001003");
+
+    // 1. Single chat fast path
+    let c1 = fx.chat("iMessage;-;+15550001001", 45, None, &[h1]);
+    let m1 = fx.message_with(
+        c1,
+        h1,
+        false,
+        1,
+        Some("  plain with text  "),
+        Some(attributed_body("ignored body")),
+        0,
+        0,
+    );
+    fx.attach(m1, "first.png", "image/png");
+    fx.attach(m1, "second.pdf", "application/pdf");
+
+    let reader = fx.reader();
+    let single_threads = reader.threads(10).unwrap();
+    assert_eq!(single_threads.len(), 1);
+    assert_eq!(single_threads[0].participants, vec!["+15550001001"]);
+    assert_eq!(
+        single_threads[0].last_message.as_ref().and_then(|p| p.text.as_deref()),
+        Some("plain with text")
+    );
+    let single_msgs = reader.messages(c1, None, 10).unwrap();
+    assert_eq!(single_msgs.len(), 1);
+    assert_eq!(single_msgs[0].attachments.len(), 2);
+    assert_eq!(single_msgs[0].attachments[0].name.as_deref(), Some("first.png"));
+    assert_eq!(single_msgs[0].attachments[1].name.as_deref(), Some("second.pdf"));
+
+    // 2. Multi-chat & multi-message batched paths (including U+FFFC trimming & empty participants)
+    let c2 = fx.chat("iMessage;+;group-empty", 43, Some("No Handles"), &[]);
+    fx.message_with(
+        c2,
+        h2,
+        true,
+        2,
+        None,
+        Some(attributed_body("\u{FFFC}  caption \u{FFFC} ")),
+        0,
+        0,
+    );
+
+    let c3 = fx.chat("iMessage;+;group-three", 43, None, &[h3, h1, h2]);
+    for i in 0..12 {
+        let mid = if i % 3 == 0 {
+            fx.message_with(c3, h2, false, 10 + i, None, Some(attributed_body("\u{FFFC}  ")), 0, 0)
+        } else {
+            fx.message(c3, h1, i % 2 == 0, 10 + i, Some(&format!("msg-{i}")))
+        };
+        if i % 4 == 0 {
+            fx.attach(mid, &format!("a-{i}.jpg"), "image/jpeg");
+            fx.attach(mid, &format!("b-{i}.txt"), "text/plain");
+        }
+    }
+
+    let threads = reader.threads(10).unwrap();
+    assert_eq!(threads.len(), 3);
+    assert_eq!(threads[0].chat_id, c3);
+    assert_eq!(threads[0].participants, vec!["+15550001001", "+15550001002", "+15550001003"]);
+    assert_eq!(threads[1].chat_id, c2);
+    assert!(threads[1].participants.is_empty());
+    assert_eq!(threads[1].last_message.as_ref().and_then(|p| p.text.as_deref()), Some("caption"));
+    assert_eq!(threads[2].chat_id, c1);
+
+    let msgs = reader.messages(c3, None, 50).unwrap();
+    assert_eq!(msgs.len(), 12);
+    assert_eq!(msgs[0].text, None);
+    assert_eq!(msgs[0].attachments.len(), 2);
+    assert_eq!(msgs[0].attachments[0].name.as_deref(), Some("a-0.jpg"));
+    assert_eq!(msgs[0].attachments[1].name.as_deref(), Some("b-0.txt"));
+    assert!(msgs[1].attachments.is_empty());
+    assert_eq!(msgs[4].attachments.len(), 2);
+    assert_eq!(msgs[8].attachments.len(), 2);
+}

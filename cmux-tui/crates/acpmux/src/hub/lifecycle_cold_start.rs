@@ -119,7 +119,7 @@ impl Hub {
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
-        let claude_store = is_claude.then(|| meta.claude_store(&profile.env));
+        let claude_store = is_claude.then(|| crate::store::claude_store(&meta, &profile.env));
         *session.claude_store.lock_or_recover() = claude_store.clone();
         // Claude deletes transcripts past its retention: the kept copy goes
         // back before the resume (or the fork) looks for it (claude_keep.rs).

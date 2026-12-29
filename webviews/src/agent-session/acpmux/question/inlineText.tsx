@@ -29,10 +29,20 @@ const MARKS = new RegExp(
   "gu",
 );
 
+/// Fast ASCII charCode pre-check for the six syntax starters (` * ~ _ [ \).
+/// Plain labels skip the Unicode lookbehind RegExp completely.
+function hasMarkTrigger(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 96 || code === 42 || code === 126 || code === 95 || code === 91 || code === 92) return true;
+  }
+  return false;
+}
+
 /// True when `text` holds a mark this reads (so plain text keeps its exact string).
 // Built once: a non-global copy, so `test` keeps no `lastIndex` and a call builds no RegExp.
 const HAS_MARK = new RegExp(MARKS.source, "u");
-export const hasMarks = (text: string): boolean => HAS_MARK.test(text);
+export const hasMarks = (text: string): boolean => hasMarkTrigger(text) && HAS_MARK.test(text);
 
 /// `text` with its inline marks drawn; plain text comes back as the same string.
 export function inlineText(text: string): ReactNode {
@@ -43,30 +53,42 @@ export function inlineText(text: string): ReactNode {
 /// `text` as it reads with its marks drawn, as a string: for a caption or a name built from it.
 export function plainText(text: string): string {
   if (!hasMarks(text)) return text;
+  const savedLastIndex = MARKS.lastIndex;
+  MARKS.lastIndex = 0;
   let out = "";
   let last = 0;
-  for (const match of text.matchAll(MARKS)) {
-    out += text.slice(last, match.index);
+  let match: RegExpExecArray | null;
+  while ((match = MARKS.exec(text)) !== null) {
+    const at = match.index;
+    if (at > last) out += text.slice(last, at);
     const whole = match[0];
+    const resume = MARKS.lastIndex;
     if (match[1]) out += whole.slice(1, -1);
     else if (match[2] || match[3]) out += plainText(whole.slice(2, -2));
     else if (match[4]) out += plainText(whole.slice(1, -1));
     else if (match[5]) out += plainText(whole.slice(1, whole.indexOf("](")));
     else out += whole.slice(1);
-    last = match.index! + whole.length;
+    MARKS.lastIndex = resume;
+    last = at + whole.length;
   }
-  return out + text.slice(last);
+  MARKS.lastIndex = savedLastIndex;
+  return last < text.length ? out + text.slice(last) : out;
 }
 
 function marks(text: string, key: string): ReactNode[] {
+  if (!hasMarkTrigger(text)) return [text];
+  const savedLastIndex = MARKS.lastIndex;
+  MARKS.lastIndex = 0;
   const out: ReactNode[] = [];
   let last = 0;
   let index = 0;
-  for (const match of text.matchAll(MARKS)) {
-    const at = match.index!;
+  let match: RegExpExecArray | null;
+  while ((match = MARKS.exec(text)) !== null) {
+    const at = match.index;
     if (at > last) out.push(text.slice(last, at));
     const whole = match[0];
     const k = `${key}.${index++}`;
+    const resume = MARKS.lastIndex;
     if (match[1])
       out.push(
         <code key={k} className="acpmux-question-code">
@@ -78,8 +100,10 @@ function marks(text: string, key: string): ReactNode[] {
     else if (match[4]) out.push(<em key={k}>{marks(whole.slice(1, -1), k)}</em>);
     else if (match[5]) out.push(<Fragment key={k}>{marks(whole.slice(1, whole.indexOf("](")), k)}</Fragment>);
     else out.push(whole.slice(1));
+    MARKS.lastIndex = resume;
     last = at + whole.length;
   }
+  MARKS.lastIndex = savedLastIndex;
   if (last < text.length) out.push(text.slice(last));
   return out;
 }

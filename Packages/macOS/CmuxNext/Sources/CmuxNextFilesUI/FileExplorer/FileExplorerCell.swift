@@ -5,11 +5,22 @@ import CmuxNextDesign
 /// name, indented by its depth, and its git state's letter at the end. The
 /// name becomes editable for Rename.
 package final class FileExplorerCell: NSTableCellView {
+    private struct RowKey: Equatable {
+        let name: String
+        let depth: Int
+        let isFolder: Bool
+        let isExpanded: Bool
+        let git: FileGitState?
+        let space2: CGFloat
+    }
+
     private let arrow = NSImageView()
     private let icon = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let badge = NSTextField(labelWithString: "")
     private var indent: NSLayoutConstraint?
+    private var appliedRowKey: RowKey?
+    package var showApplyCount = 0
 
     package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -63,17 +74,32 @@ package final class FileExplorerCell: NSTableCellView {
     private static let docImage = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
 
     package func show(_ row: FileExplorerRow) {
-        let nextIndent = Metrics.space2 + CGFloat(row.depth) * 14
+        let wasEditing = name.isEditable || name.isSelectable || name.delegate != nil
+        if wasEditing { endEditing() }
+        let space2 = Metrics.space2
+        let key = RowKey(
+            name: row.name,
+            depth: row.depth,
+            isFolder: row.isFolder,
+            isExpanded: row.isExpanded,
+            git: row.git,
+            space2: space2
+        )
+        guard appliedRowKey != key || name.stringValue != row.name else { return }
+        appliedRowKey = key
+        showApplyCount += 1
+
+        let nextIndent = space2 + CGFloat(row.depth) * 14
         if indent?.constant != nextIndent { indent?.constant = nextIndent }
         let nextArrow = row.isFolder ? (row.isExpanded ? Self.chevronDownImage : Self.chevronRightImage) : nil
         if arrow.image !== nextArrow { arrow.image = nextArrow }
         let nextIcon = row.isFolder ? Self.folderImage : Self.docImage
         if icon.image !== nextIcon { icon.image = nextIcon }
         if name.stringValue != row.name { name.stringValue = row.name }
-        endEditing()
         let nextBadge = row.git?.badge ?? ""
         if badge.stringValue != nextBadge { badge.stringValue = nextBadge }
-        badge.textColor = row.git.map(Self.color) ?? .secondaryLabelColor
+        let nextColor = row.git.map(Self.color) ?? .secondaryLabelColor
+        if badge.textColor != nextColor { badge.textColor = nextColor }
         setAccessibilityLabel(row.git.map { "\(row.name), \(FileExplorerStrings.gitState($0))" } ?? row.name)
     }
 

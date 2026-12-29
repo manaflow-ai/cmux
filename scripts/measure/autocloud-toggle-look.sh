@@ -16,6 +16,8 @@
 # answers and the window shots. Exit 0 when every check passed, 1 on a product failure, 3 on a rig failure.
 # The copy, its chats and its sign-in are removed at the end.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/autocloud-toggle-look"
@@ -47,18 +49,18 @@ name="actoggle"
 cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "ATL FAIL rig: download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "ATL" || { echo "ATL FAIL rig: download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux autocloud toggle" --neutral-shell >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"

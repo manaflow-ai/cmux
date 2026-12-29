@@ -1,8 +1,7 @@
 import AppKit
 import CmuxNextCompat
-public import CmuxNextControl
 public import CmuxNextDaemon
-public import CmuxNextPages
+public import CmuxNextPageContract
 public import CmuxNextWakeups
 import Darwin
 public import Foundation
@@ -37,13 +36,14 @@ public final class AppHealthFeeds {
     /// - Parameters:
     ///   - stateDirectory: The session daemon's state directory, whose registry size is read once.
     ///   - work: The app's blocking-work lanes (the size read runs on `.files`).
-    public init(daemon: any DaemonHealthTarget, stateDirectory: URL?, work: BackgroundWork) {
+    public init(daemon: any DaemonHealthTarget, stateDirectory: URL?, work: BackgroundWork,
+                allPages: @escaping @MainActor () -> [any PageHealthTarget] = { [] }) {
         let health = AppHealth()
         self.health = health
         self.daemon = daemon
         self.stateDirectory = stateDirectory
         self.work = work
-        pageFeed = AppHealthPageFeed(health: health)
+        pageFeed = AppHealthPageFeed(health: health, allPages: allPages)
     }
 
     /// Before the daemon starts (its first ensure is a health fact). The debug socket's `debug.health`

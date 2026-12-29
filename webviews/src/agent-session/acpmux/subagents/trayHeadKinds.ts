@@ -38,6 +38,18 @@ export type TrayHead = {
 };
 
 const MAX_MARKS = 3;
+const EMPTY_MARKS: readonly string[] = [];
+const EMPTY_ITEMS: readonly TrayItem[] = [];
+
+const COMMAND_KIND_INDEX: Record<CommandKind, number> = {
+  sends: 0,
+  reviews: 1,
+  tests: 2,
+  builds: 3,
+  waits: 4,
+  servers: 5,
+  commands: 6,
+};
 
 export function trayHead(
   t: Translate,
@@ -64,18 +76,22 @@ export function trayHead(
   // Sessions the agent started read as sessions, except in the `sub` and `running` arms, which count
   // them with the subagents as the tray did before.
   const sessionsApart = arm === "kinds" || arm === "plain";
+  const isRunningArm = arm === "running";
   let agents = 0;
   let sessions = 0;
   let waitingOnYou = 0;
   let commands = 0;
   // The commands by what they do (trayCommandKinds.ts), except in the `running` arm, which keeps the
   // one count it had before (Leo, 2026-11-03: "you can split up commands/waits/bg tasks/subagents").
-  const byKind = new Map<CommandKind, number>();
-  for (const item of items) {
+  let kindCounts: [number, number, number, number, number, number, number] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     if (item.kind === "command") {
       commands += 1;
-      const kind = commandKind(item.command.command);
-      byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+      if (!isRunningArm) {
+        if (kindCounts === undefined) kindCounts = [0, 0, 0, 0, 0, 0, 0];
+        kindCounts[COMMAND_KIND_INDEX[commandKind(item.command.command)]] += 1;
+      }
     } else if (
       item.kind === "agent"
         ? subagentStatus(item.agent, waiting) === "waiting"
@@ -85,19 +101,25 @@ export function trayHead(
     else if (item.kind === "session" && sessionsApart) sessions += 1;
     else agents += 1;
   }
-  const parts: (string | false)[] = [
-    // Between turns too, the work is counted, never headed "Running in background" (Leo, 2026-11-23:
-    // "there's no point in even saying it's running").
-    agents > 0 && t("subagents.count", { n: agents }),
-    sessions > 0 && t("turn.working.sessions", { n: sessions }),
-    waitingOnYou > 0 && t("summary.subagents.waiting", { n: waitingOnYou }),
-    ...(arm === "running"
-      ? [commands > 0 && t("turn.working.commands", { n: commands })]
-      : COMMAND_KINDS.map(
-          (kind) => (byKind.get(kind) ?? 0) > 0 && t(COMMAND_KIND_COUNT[kind], { n: byKind.get(kind)! }),
-        )),
-  ];
-  if (arm === "running") return { text: joined(parts, separator) || t("summary.subagents"), failed: 0, marks: [] };
+  let text = "";
+  const appendPart = (part: string) => {
+    if (part.length > 0) text = text.length > 0 ? `${text}${separator}${part}` : part;
+  };
+  // Between turns too, the work is counted, never headed "Running in background" (Leo, 2026-11-23:
+  // "there's no point in even saying it's running").
+  if (agents > 0) appendPart(t("subagents.count", { n: agents }));
+  if (sessions > 0) appendPart(t("turn.working.sessions", { n: sessions }));
+  if (waitingOnYou > 0) appendPart(t("summary.subagents.waiting", { n: waitingOnYou }));
+  if (isRunningArm) {
+    if (commands > 0) appendPart(t("turn.working.commands", { n: commands }));
+    return { text: text || t("summary.subagents"), failed: 0, marks: EMPTY_MARKS };
+  }
+  if (kindCounts !== undefined) {
+    for (let i = 0; i < COMMAND_KINDS.length; i += 1) {
+      const count = kindCounts[i]!;
+      if (count > 0) appendPart(t(COMMAND_KIND_COUNT[COMMAND_KINDS[i]!], { n: count }));
+    }
+  }
   // What ended and stays in the list: done (a session whose turn ended is done), failed, and stopped
   // (cancelled or disconnected: the person or the link ended it), each counted apart.
   let done = 0;
@@ -106,7 +128,8 @@ export function trayHead(
   let doneOthers = 0;
   let failed = 0;
   let stopped = 0;
-  for (const item of finished) {
+  for (let i = 0; i < finished.length; i += 1) {
+    const item = finished[i]!;
     const status =
       item.kind === "agent"
         ? subagentStatus(item.agent, waiting)
@@ -129,29 +152,27 @@ export function trayHead(
     }
   }
   // All of what ended were subagents (or count as them): "1 subagent done"; a mix says "2 done".
-  parts.push(
-    done > 0 && (doneOthers === 0 ? t("subagents.allDone", { n: done }) : t("summary.subagents.done", { n: done })),
-    // What the person or the link stopped, so a list of only those never heads as a bare "Subagents".
-    stopped > 0 && t("summary.subagents.stopped", { n: stopped }),
-  );
+  if (done > 0)
+    appendPart(doneOthers === 0 ? t("subagents.allDone", { n: done }) : t("summary.subagents.done", { n: done }));
+  // What the person or the link stopped, so a list of only those never heads as a bare "Subagents".
+  if (stopped > 0) appendPart(t("summary.subagents.stopped", { n: stopped }));
   return {
-    text: joined(parts, separator) || (failed > 0 ? "" : t("summary.subagents")),
+    text: text || (failed > 0 ? "" : t("summary.subagents")),
     failed,
-    marks: arm === "kinds" ? otherFamilies(items, chatHarness) : [],
+    marks: arm === "kinds" ? otherFamilies(items, chatHarness) : EMPTY_MARKS,
   };
 }
 
-const joined = (parts: readonly (string | false)[], separator: string) =>
-  parts.filter((part): part is string => typeof part === "string" && part.length > 0).join(separator);
-
 /// The harnesses of the running work of another model family than the chat's (a Codex subagent or
 /// session under a Claude chat), each family once.
-function otherFamilies(items: readonly TrayItem[], chatHarness: string | undefined): string[] {
-  if (!chatHarness) return [];
+function otherFamilies(items: readonly TrayItem[], chatHarness: string | undefined): readonly string[] {
+  if (!chatHarness || items.length === 0) return EMPTY_MARKS;
   const own = harnessFamily(chatHarness);
-  const seen = new Set<string>();
-  const marks: string[] = [];
-  for (const item of items) {
+  let seen0: string | undefined;
+  let seen1: string | undefined;
+  let marks: string[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const harness =
       item.kind === "agent"
         ? item.agent.harness
@@ -160,12 +181,17 @@ function otherFamilies(items: readonly TrayItem[], chatHarness: string | undefin
           : undefined;
     if (!harness) continue;
     const family = harnessFamily(harness);
-    if (family === own || seen.has(family)) continue;
-    seen.add(family);
-    marks.push(harness);
-    if (marks.length === MAX_MARKS) break;
+    if (family === own || family === seen0 || family === seen1) continue;
+    if (marks === undefined) {
+      seen0 = family;
+      marks = [harness];
+    } else {
+      if (marks.length === 1) seen1 = family;
+      marks.push(harness);
+      if (marks.length === MAX_MARKS) break;
+    }
   }
-  return marks;
+  return marks ?? EMPTY_MARKS;
 }
 
 /// One kind in the header's `kinds` arm (trayFoldHead.experiment.ts): its mark, its count in words and
@@ -207,30 +233,39 @@ export function trayHeadParts(
   tally = false,
   chatHarness?: string,
 ): readonly TrayHeadPart[] {
-  const agents: TrayItem[] = [];
-  const sessions: TrayItem[] = [];
-  const waits: TrayItem[] = [];
-  const byKind = new Map<CommandKind, TrayItem[]>();
-  for (const item of items) {
+  let agents: TrayItem[] | undefined;
+  let sessions: TrayItem[] | undefined;
+  let waits: TrayItem[] | undefined;
+  let byKind: (TrayItem[] | undefined)[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     if (item.kind === "command") {
-      const kind = commandKind(item.command.command);
-      const list = byKind.get(kind);
+      const idx = COMMAND_KIND_INDEX[commandKind(item.command.command)];
+      if (byKind === undefined) byKind = [undefined, undefined, undefined, undefined, undefined, undefined, undefined];
+      const list = byKind[idx];
       if (list) list.push(item);
-      else byKind.set(kind, [item]);
+      else byKind[idx] = [item];
     } else if (
       item.kind === "agent"
         ? subagentStatus(item.agent, waiting) === "waiting"
         : item.kind === "session" && item.session.state === "waiting"
-    )
-      waits.push(item);
-    else if (item.kind === "session") sessions.push(item);
-    else agents.push(item);
+    ) {
+      if (waits === undefined) waits = [item];
+      else waits.push(item);
+    } else if (item.kind === "session") {
+      if (sessions === undefined) sessions = [item];
+      else sessions.push(item);
+    } else {
+      if (agents === undefined) agents = [item];
+      else agents.push(item);
+    }
   }
-  const done: TrayItem[] = [];
-  const stopped: TrayItem[] = [];
-  const failed: TrayItem[] = [];
+  let done: TrayItem[] | undefined;
+  let stopped: TrayItem[] | undefined;
+  let failed: TrayItem[] | undefined;
   let doneOthers = false;
-  for (const item of finished) {
+  for (let i = 0; i < finished.length; i += 1) {
+    const item = finished[i]!;
     const status =
       item.kind === "agent"
         ? subagentStatus(item.agent, waiting)
@@ -243,51 +278,134 @@ export function trayHeadParts(
           : item.kind === "command"
             ? commandStatus(item.command)
             : "done";
-    if (status === "failed") failed.push(item);
-    else if (status === "stopped") stopped.push(item);
-    else if (status === "done") {
-      done.push(item);
-      if (item.kind !== "agent") doneOthers = true;
+    if (status === "failed") {
+      if (failed === undefined) failed = [item];
+      else failed.push(item);
+    } else if (!tally) {
+      if (status === "stopped") {
+        if (stopped === undefined) stopped = [item];
+        else stopped.push(item);
+      } else if (status === "done") {
+        if (done === undefined) done = [item];
+        else done.push(item);
+        if (item.kind !== "agent") doneOthers = true;
+      }
     }
   }
   const parts: TrayHeadPart[] = [];
-  const add = (key: string, icon: string, list: readonly TrayItem[], text: string, tone?: TrayHeadPart["tone"]) => {
-    if (list.length > 0) parts.push({ key, icon, text, items: list, ...(tone ? { tone } : {}) });
-  };
-  const n = (list: readonly TrayItem[]) => ({ n: list.length });
-  if (tally) {
-    // One part per harness family, in the order each first appears (the longest-running first).
-    const families = new Map<string, { harness: string | undefined; list: TrayItem[] }>();
-    for (const item of agents) {
-      const harness = item.kind === "agent" ? (item.agent.harness ?? chatHarness) : chatHarness;
-      const family = harness ? harnessFamily(harness) : "";
-      const entry = families.get(family);
-      if (entry) entry.list.push(item);
-      else families.set(family, { harness, list: [item] });
+  if (agents !== undefined) {
+    if (tally) {
+      // One part per harness family, in the order each first appears (the longest-running first).
+      if (agents.length === 1) {
+        const only = agents[0]!;
+        const harness = only.kind === "agent" ? (only.agent.harness ?? chatHarness) : chatHarness;
+        const family = harness ? harnessFamily(harness) : "";
+        const part: TrayHeadPart = {
+          key: `agents:${family}`,
+          icon: SUBAGENT_ICON,
+          text: t("subagents.count", { n: 1 }),
+          items: agents,
+        };
+        if (harness) part.harness = harness;
+        parts.push(part);
+      } else {
+        const families = new Map<string, { harness: string | undefined; list: TrayItem[] }>();
+        for (let i = 0; i < agents.length; i += 1) {
+          const item = agents[i]!;
+          const harness = item.kind === "agent" ? (item.agent.harness ?? chatHarness) : chatHarness;
+          const family = harness ? harnessFamily(harness) : "";
+          const entry = families.get(family);
+          if (entry) entry.list.push(item);
+          else families.set(family, { harness, list: [item] });
+        }
+        for (const [family, { harness, list }] of families) {
+          const part: TrayHeadPart = {
+            key: `agents:${family}`,
+            icon: SUBAGENT_ICON,
+            text: t("subagents.count", { n: list.length }),
+            items: list,
+          };
+          if (harness) part.harness = harness;
+          parts.push(part);
+        }
+      }
+    } else {
+      parts.push({
+        key: "agents",
+        icon: SUBAGENT_ICON,
+        text: t("subagents.count", { n: agents.length }),
+        items: agents,
+      });
     }
-    for (const [family, { harness, list }] of families) {
-      const text = t("subagents.count", n(list));
-      parts.push({ key: `agents:${family}`, icon: SUBAGENT_ICON, text, items: list, ...(harness ? { harness } : {}) });
+  }
+  if (sessions !== undefined) {
+    parts.push({
+      key: "sessions",
+      icon: "agent.session",
+      text: t("turn.working.sessions", { n: sessions.length }),
+      items: sessions,
+    });
+  }
+  if (waits !== undefined) {
+    parts.push({
+      key: "waiting",
+      icon: "status.needsinput",
+      text: t("summary.subagents.waiting", { n: waits.length }),
+      items: waits,
+      tone: "waiting",
+    });
+  }
+  if (byKind !== undefined) {
+    for (let i = 0; i < COMMAND_KINDS.length; i += 1) {
+      const list = byKind[i];
+      if (list !== undefined) {
+        const kind = COMMAND_KINDS[i]!;
+        parts.push({
+          key: kind,
+          icon: COMMAND_KIND_ICON[kind],
+          text: t(COMMAND_KIND_COUNT[kind], { n: list.length }),
+          items: list,
+        });
+      }
     }
-  } else add("agents", SUBAGENT_ICON, agents, t("subagents.count", n(agents)));
-  add("sessions", "agent.session", sessions, t("turn.working.sessions", n(sessions)));
-  add("waiting", "status.needsinput", waits, t("summary.subagents.waiting", n(waits)), "waiting");
-  for (const kind of COMMAND_KINDS) {
-    const list = byKind.get(kind) ?? [];
-    add(kind, COMMAND_KIND_ICON[kind], list, t(COMMAND_KIND_COUNT[kind], n(list)));
   }
   if (tally) {
-    add("failed", "status.failure", failed, t("summary.subagents.failed", n(failed)), "failed");
+    if (failed !== undefined) {
+      parts.push({
+        key: "failed",
+        icon: "status.failure",
+        text: t("summary.subagents.failed", { n: failed.length }),
+        items: failed,
+        tone: "failed",
+      });
+    }
     return parts;
   }
-  add(
-    "done",
-    "status.complete",
-    done,
-    doneOthers ? t("summary.subagents.done", n(done)) : t("subagents.allDone", n(done)),
-  );
-  add("stopped", "task.status.canceled", stopped, t("summary.subagents.stopped", n(stopped)));
-  add("failed", "status.failure", failed, t("summary.subagents.failed", n(failed)), "failed");
+  if (done !== undefined) {
+    parts.push({
+      key: "done",
+      icon: "status.complete",
+      text: doneOthers ? t("summary.subagents.done", { n: done.length }) : t("subagents.allDone", { n: done.length }),
+      items: done,
+    });
+  }
+  if (stopped !== undefined) {
+    parts.push({
+      key: "stopped",
+      icon: "task.status.canceled",
+      text: t("summary.subagents.stopped", { n: stopped.length }),
+      items: stopped,
+    });
+  }
+  if (failed !== undefined) {
+    parts.push({
+      key: "failed",
+      icon: "status.failure",
+      text: t("summary.subagents.failed", { n: failed.length }),
+      items: failed,
+      tone: "failed",
+    });
+  }
   return parts;
 }
 
@@ -329,62 +447,81 @@ export function trayHeadGroups(
   },
   chatHarness?: string,
 ): readonly TrayHeadPart[] {
-  const agents: TrayItem[] = [];
-  const background: TrayItem[] = [];
-  const waits: TrayItem[] = [];
-  for (const item of items) {
-    if (item.kind === "command" || item.kind === "turn") background.push(item);
-    else if (
+  let agents: TrayItem[] | undefined;
+  let background: TrayItem[] | undefined;
+  let waits: TrayItem[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind === "command" || item.kind === "turn") {
+      if (background === undefined) background = [item];
+      else background.push(item);
+    } else if (
       item.kind === "agent" ? subagentStatus(item.agent, waiting) === "waiting" : item.session.state === "waiting"
-    )
-      waits.push(item);
-    else agents.push(item);
+    ) {
+      if (waits === undefined) waits = [item];
+      else waits.push(item);
+    } else {
+      if (agents === undefined) agents = [item];
+      else agents.push(item);
+    }
   }
-  const failed = finished.filter(
-    (item) =>
-      (item.kind === "agent"
-        ? subagentStatus(item.agent, waiting)
+  let failed: TrayItem[] | undefined;
+  for (let i = 0; i < finished.length; i += 1) {
+    const item = finished[i]!;
+    const isFailed =
+      item.kind === "agent"
+        ? subagentStatus(item.agent, waiting) === "failed"
         : item.kind === "session"
           ? item.session.state === "failed"
-            ? "failed"
-            : undefined
-          : item.kind === "command"
-            ? commandStatus(item.command)
-            : undefined) === "failed",
-  );
-  const parts: TrayHeadPart[] = [];
-  if (agents.length > 0) {
-    // The group draws the harness most of its subagents run on (the chat's own on a tie).
-    const byFamily = new Map<string, { harness: string; n: number }>();
-    for (const item of agents) {
-      const own =
-        (item.kind === "agent" ? item.agent.harness : item.kind === "session" ? item.session.harness : undefined) ??
-        chatHarness;
-      if (!own) continue;
-      const family = harnessFamily(own);
-      const entry = byFamily.get(family);
-      if (entry) entry.n += 1;
-      else byFamily.set(family, { harness: own, n: 1 });
+          : item.kind === "command" && commandStatus(item.command) === "failed";
+    if (isFailed) {
+      if (failed === undefined) failed = [item];
+      else failed.push(item);
     }
-    const chatFamily = chatHarness ? harnessFamily(chatHarness) : undefined;
+  }
+  const parts: TrayHeadPart[] = [];
+  if (agents !== undefined) {
+    // The group draws the harness most of its subagents run on (the chat's own on a tie).
     let harness: string | undefined;
-    let most = 0;
-    for (const [family, entry] of byFamily)
-      if (entry.n > most || (entry.n === most && family === chatFamily)) {
-        harness = entry.harness;
-        most = entry.n;
+    if (agents.length === 1) {
+      const only = agents[0]!;
+      harness =
+        (only.kind === "agent" ? only.agent.harness : only.kind === "session" ? only.session.harness : undefined) ??
+        chatHarness;
+    } else {
+      const byFamily = new Map<string, { harness: string; n: number }>();
+      for (let i = 0; i < agents.length; i += 1) {
+        const item = agents[i]!;
+        const own =
+          (item.kind === "agent" ? item.agent.harness : item.kind === "session" ? item.session.harness : undefined) ??
+          chatHarness;
+        if (!own) continue;
+        const family = harnessFamily(own);
+        const entry = byFamily.get(family);
+        if (entry) entry.n += 1;
+        else byFamily.set(family, { harness: own, n: 1 });
       }
-    parts.push({
+      const chatFamily = chatHarness ? harnessFamily(chatHarness) : undefined;
+      let most = 0;
+      for (const [family, entry] of byFamily)
+        if (entry.n > most || (entry.n === most && family === chatFamily)) {
+          harness = entry.harness;
+          most = entry.n;
+        }
+    }
+    const agentsText = t("subagents.count", { n: agents.length });
+    const part: TrayHeadPart = {
       key: "agents",
       icon: SUBAGENT_ICON,
-      text: t("subagents.count", { n: agents.length }),
+      text: agentsText,
       // Running needs no word: the group is what runs.
-      long: t("subagents.count", { n: agents.length }),
+      long: agentsText,
       items: agents,
-      ...(harness ? { harness } : {}),
-    });
+    };
+    if (harness) part.harness = harness;
+    parts.push(part);
   }
-  if (background.length > 0) {
+  if (background !== undefined) {
     const tasks = t(background.length === 1 ? "backgroundTasks.tasks.one" : "backgroundTasks.tasks.other", {
       n: background.length,
     });
@@ -396,7 +533,7 @@ export function trayHeadGroups(
       items: background,
     });
   }
-  if (waits.length > 0)
+  if (waits !== undefined)
     parts.push({
       key: "waiting",
       icon: "status.needsinput",
@@ -404,7 +541,7 @@ export function trayHeadGroups(
       items: waits,
       tone: "waiting",
     });
-  if (failed.length > 0)
+  if (failed !== undefined)
     parts.push({
       key: "failed",
       icon: "status.failure",
@@ -426,33 +563,40 @@ const BACKGROUND_ICON = "terminal";
 /// as its line lingers: the hat is where a background task's completion shows, not the transcript,
 /// and it leaves with the lines (trayLinger.ts).
 /// Empty when there is nothing to say. Computed when the tray's lists change, never per tick.
-export function trayHeadLine(t: Translate, input: TrayHeadLineInput): string {
-  return joinLine(
-    t,
-    trayHeadLineParts(t, input).map((part) => part.text),
-  );
-}
-
-type TrayHeadLineInput = {
+export type TrayHeadLineInput = {
   items: readonly TrayItem[];
   finished: readonly TrayItem[];
   waiting: ReadonlySet<string>;
 };
 
+export function trayHeadLine(t: Translate, input: TrayHeadLineInput): string {
+  const parts = trayHeadLineParts(t, input);
+  let line = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const text = parts[i]!.text;
+    line = line ? t("tray.line.join", { first: line, rest: text }) : text;
+  }
+  return line;
+}
+
 /// One phrase of the one line. `agents` lists the subagents and started chats a subagent phrase
 /// counts ("3 subagents working", "1 subagent finished"), so a click on those words reaches them
 /// (`subagentWordsClick`); other phrases list none.
-export type TrayHeadLinePart = { readonly text: string; readonly agents?: readonly TrayItem[] };
+export type TrayHeadLinePart = {
+  text: string;
+  agents?: readonly TrayItem[];
+};
 
 /// The one line's phrases in order, each left out at 0 (`trayHeadLine` joins them).
 export function trayHeadLineParts(
   t: Translate,
   { items, finished, waiting }: TrayHeadLineInput,
 ): readonly TrayHeadLinePart[] {
-  const agents: TrayItem[] = [];
+  let agents: TrayItem[] | undefined;
   let commands = 0;
   let waits = 0;
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     // A silent turn is only ever a finished line (runningTray.ts), and the line names none.
     if (item.kind === "turn") continue;
     if (item.kind === "command") commands += 1;
@@ -460,14 +604,18 @@ export function trayHeadLineParts(
       item.kind === "agent" ? subagentStatus(item.agent, waiting) === "waiting" : item.session.state === "waiting"
     )
       waits += 1;
-    else agents.push(item);
+    else {
+      if (agents === undefined) agents = [item];
+      else agents.push(item);
+    }
   }
   let failed = 0;
-  const agentsDone: TrayItem[] = [];
+  let agentsDone: TrayItem[] | undefined;
   let commandsDone = 0;
-  const agentsStopped: TrayItem[] = [];
+  let agentsStopped: TrayItem[] | undefined;
   let commandsStopped = 0;
-  for (const item of finished) {
+  for (let i = 0; i < finished.length; i += 1) {
+    const item = finished[i]!;
     if (item.kind === "turn") continue;
     const state =
       item.kind === "agent"
@@ -480,32 +628,28 @@ export function trayHeadLineParts(
     if (state === "failed") failed += 1;
     else if (state === "stopped") {
       if (item.kind === "command") commandsStopped += 1;
+      else if (agentsStopped === undefined) agentsStopped = [item];
       else agentsStopped.push(item);
     } else if (item.kind === "command") commandsDone += 1;
+    else if (agentsDone === undefined) agentsDone = [item];
     else agentsDone.push(item);
   }
-  const parts: (TrayHeadLinePart | false)[] = [
-    agents.length > 0 && { text: t("tray.line.subagents", { n: agents.length }), agents },
-    commands > 0 && { text: t("tray.line.commands", { n: commands }) },
-    // What ended counts while something still runs too: its line is still listed under the header,
-    // so the header's counts and the hat's lines agree (cmux#65782: "4 background commands running"
-    // over five lines, the fifth a finished subagent). Cancelled or disconnected items say stopped,
-    // never finished, matching the crown's stopped glyph (SubagentTray.tsx).
-    agentsDone.length > 0 && { text: t("tray.line.subagentsDone", { n: agentsDone.length }), agents: agentsDone },
-    commandsDone > 0 && { text: t("tray.line.commandsDone", { n: commandsDone }) },
-    agentsStopped.length > 0 && {
-      text: t("tray.line.subagentsStopped", { n: agentsStopped.length }),
-      agents: agentsStopped,
-    },
-    commandsStopped > 0 && { text: t("tray.line.commandsStopped", { n: commandsStopped }) },
-    waits > 0 && { text: t("summary.subagents.waiting", { n: waits }) },
-    failed > 0 && { text: t("summary.subagents.failed", { n: failed }) },
-  ];
-  return parts.filter((part): part is TrayHeadLinePart => Boolean(part));
-}
-
-function joinLine(t: Translate, texts: readonly string[]): string {
-  return texts.reduce((line, part) => (line ? t("tray.line.join", { first: line, rest: part }) : part), "");
+  const parts: TrayHeadLinePart[] = [];
+  if (agents !== undefined) parts.push({ text: t("tray.line.subagents", { n: agents.length }), agents });
+  if (commands > 0) parts.push({ text: t("tray.line.commands", { n: commands }) });
+  // What ended counts while something still runs too: its line is still listed under the header,
+  // so the header's counts and the hat's lines agree (cmux#65782: "4 background commands running"
+  // over five lines, the fifth a finished subagent). Cancelled or disconnected items say stopped,
+  // never finished, matching the crown's stopped glyph (SubagentTray.tsx).
+  if (agentsDone !== undefined)
+    parts.push({ text: t("tray.line.subagentsDone", { n: agentsDone.length }), agents: agentsDone });
+  if (commandsDone > 0) parts.push({ text: t("tray.line.commandsDone", { n: commandsDone }) });
+  if (agentsStopped !== undefined)
+    parts.push({ text: t("tray.line.subagentsStopped", { n: agentsStopped.length }), agents: agentsStopped });
+  if (commandsStopped > 0) parts.push({ text: t("tray.line.commandsStopped", { n: commandsStopped }) });
+  if (waits > 0) parts.push({ text: t("summary.subagents.waiting", { n: waits }) });
+  if (failed > 0) parts.push({ text: t("summary.subagents.failed", { n: failed }) });
+  return parts;
 }
 
 /// Marks a phrase's place in the joined line; no translation carries it.
@@ -521,27 +665,33 @@ export function trayHeadLineSplit(
   input: TrayHeadLineInput,
 ): { before: string; words: string; after: string; agents: readonly TrayItem[] } {
   const parts = trayHeadLineParts(t, input);
-  const at = parts.findIndex((part) => part.agents !== undefined && part.agents.length > 0);
-  const named = parts[at];
-  if (!named)
-    return {
-      before: joinLine(
-        t,
-        parts.map((part) => part.text),
-      ),
-      words: "",
-      after: "",
-      agents: [],
-    };
-  const marked = joinLine(
-    t,
-    parts.map((part, index) => (index === at ? PART_MARK : part.text)),
-  );
+  let at = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    const partAgents = parts[i]!.agents;
+    if (partAgents !== undefined && partAgents.length > 0) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) {
+    let before = "";
+    for (let i = 0; i < parts.length; i += 1) {
+      const text = parts[i]!.text;
+      before = before ? t("tray.line.join", { first: before, rest: text }) : text;
+    }
+    return { before, words: "", after: "", agents: EMPTY_ITEMS };
+  }
+  const named = parts[at]!;
+  let marked = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const piece = i === at ? PART_MARK : parts[i]!.text;
+    marked = marked ? t("tray.line.join", { first: marked, rest: piece }) : piece;
+  }
   const cut = marked.indexOf(PART_MARK);
   return {
     before: marked.slice(0, cut),
     words: named.text,
     after: marked.slice(cut + PART_MARK.length),
-    agents: named.agents ?? [],
+    agents: named.agents ?? EMPTY_ITEMS,
   };
 }

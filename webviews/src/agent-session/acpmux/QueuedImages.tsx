@@ -29,6 +29,7 @@ import { RemoveGlyph } from "./composer/RemoveGlyph";
 import { useVideoLengthFit } from "./composer/videoLengthFit";
 import { signed } from "../../ui/Typography";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { dataUrl } from "./conversation/imageViewerModel";
 import { postNative } from "./native";
 import { readLinkedImage } from "./chips/host";
@@ -82,9 +83,10 @@ export function QueuedImages({
         cancelled.current = false;
       }
     : undefined;
-  const tiles = queuedTiles(images, videos, inlineParts).filter((tile) =>
-    tile.kind === "video" ? !tile.ids.every((id) => dropped?.has(id)) : !dropped?.has(tile.image.id),
-  );
+  const allTiles = queuedTiles(images, videos, inlineParts);
+  const tiles = dropped?.size
+    ? allTiles.filter((t) => (t.kind === "video" ? !t.ids.every((id) => dropped.has(id)) : !dropped.has(t.image.id)))
+    : allTiles;
   const files = queuedFileAttachments(inlineParts, videos, images);
   if (tiles.length === 0 && files.length === 0) return null;
   // While edited, every tile shows, so each can be removed.
@@ -95,6 +97,7 @@ export function QueuedImages({
   const filesCapped = files.length > QUEUED_TILES_SHOWN;
   const shownFiles = filesCapped ? files.slice(0, QUEUED_TILES_SHOWN - 1) : files;
   const moreFiles = files.length - shownFiles.length;
+  const seenTileIds = shown.length > 1 ? new Map<string, number>() : undefined;
   return (
     <span
       className="acpmux-queued-images"
@@ -110,13 +113,15 @@ export function QueuedImages({
     >
       {shown.length > 0 && (
         <span className="acpmux-queued-tiles">
-          {shown.map((tile, index) => {
+          {shown.map((tile) => {
             const image = tile.kind === "video" ? tile.poster : tile.image;
+            const copy = seenTileIds ? (seenTileIds.get(image.id) ?? 0) : 0;
+            if (seenTileIds) seenTileIds.set(image.id, copy + 1);
             return (
               <QueuedImage
                 // The same picture attached twice has one id, so its copies count up to keep keys unique
                 // (removing it drops every copy: the edit keeps images by id).
-                key={`${image.id}-${shown.slice(0, index).filter((other) => idOf(other) === image.id).length}`}
+                key={`${image.id}-${copy}`}
                 image={image}
                 linkedPath={tile.kind === "image" ? tile.linkedPath : undefined}
                 video={tile.kind === "video" ? tile : undefined}
@@ -150,8 +155,10 @@ export function QueuedImages({
   );
 }
 
+const WIN_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+
 function isFilesystemPath(path: string): boolean {
-  return path.startsWith("/") || path.startsWith("~") || /^[a-zA-Z]:[\\/]/.test(path);
+  return path.startsWith("/") || path.startsWith("~") || WIN_DRIVE_RE.test(path);
 }
 
 function QueuedFileChip({ file }: { file: QueuedFileAttachment }) {
@@ -178,8 +185,6 @@ function QueuedFileChip({ file }: { file: QueuedFileAttachment }) {
     </span>
   );
 }
-
-const idOf = (tile: QueuedTile) => (tile.kind === "video" ? tile.poster.id : tile.image.id);
 
 function QueuedImage({
   image,
@@ -232,6 +237,8 @@ function QueuedImage({
     if (image.src || primed) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let retryAt: number | undefined;
+    let stopVisibility: (() => void) | undefined;
     if (linkedPath) {
       if (!canLoadLinked) return;
       readLinkedImage(linkedPath).then(
@@ -243,21 +250,43 @@ function QueuedImage({
       };
     }
     if (!read) return;
+    const armRetry = () => {
+      if (!live || retry !== undefined || retryAt === undefined || isPageHidden()) return;
+      const remaining = retryAt - Date.now();
+      if (remaining <= 0) {
+        retryAt = undefined;
+        setAttempt(attempt + 1);
+        return;
+      }
+      retry = setTimeout(() => ((retry = retryAt = undefined), live && setAttempt(attempt + 1)), remaining);
+    };
     const failed = () => {
       if (!live) return;
       setLoaded({ id: image.id });
-      if (attempt < READ_RETRIES) retry = setTimeout(() => setAttempt(attempt + 1), READ_RETRY_MS * 2 ** attempt);
+      if (attempt >= READ_RETRIES) return;
+      retryAt = Date.now() + READ_RETRY_MS * 2 ** attempt;
+      stopVisibility ??= onPageVisibilityChange((hidden) => {
+        if (!live || retryAt === undefined) return;
+        if (hidden) retry = (clearTimeout(retry), undefined);
+        else armRetry();
+      });
+      armRetry();
     };
     read(image.id).then((url) => (url ? live && setLoaded({ id: image.id, src: url }) : failed()), failed);
     return () => {
       live = false;
       clearTimeout(retry);
+      stopVisibility?.();
     };
   }, [image.id, image.src, primed, linkedPath, canLoadLinked, read, attempt]);
   const length = video?.durationMs ? formatDuration(video.durationMs / 1000) : undefined;
   const tile = useRef<HTMLButtonElement>(null);
   useVideoLengthFit(tile, length);
-  const label = video ? [video.name, length].filter(Boolean).join(", ") : imageLabel(t, { name: image.name });
+  const label = video
+    ? video.name && length
+      ? `${video.name}, ${length}`
+      : video.name || length || ""
+    : imageLabel(t, { name: image.name });
   // A linked image whose bytes aren't readable locally (remote/Cloud path, stand-in, or moved file)
   // falls back to a compact image chip instead of staying a blank gray square.
   if (linkedPath && !src && !reading) {

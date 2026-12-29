@@ -333,7 +333,7 @@ pub(crate) fn in_book(book: &AddressBook, target: &str) -> Check {
 fn moved_away_here(hub: &Hub, target: &str) -> Option<String> {
     let s = hub.resolve(target).ok()?;
     s.read_meta(|m| {
-        let host = m.moved_to.as_ref()?.get("host")?.as_str()?;
+        let host = m.moved_to.as_ref()?.get_str("host")?;
         (m.status == crate::store::SessionStatus::Closed && !host.is_empty()).then(|| s.id.clone())
     })
 }

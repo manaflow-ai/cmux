@@ -30,10 +30,10 @@ fn codex_owned_hook_entry<'a>(
     let groups = root.get("hooks")?.get(event)?.as_array()?;
     groups.iter().enumerate().find_map(|(group_index, group)| {
         let hooks = group.get("hooks").and_then(Value::as_array)?;
-        let handler_index = hooks.iter().position(|hook| {
+        let (handler_index, handler) = hooks.iter().enumerate().find(|(_, hook)| {
             hook.get("command").and_then(Value::as_str).is_some_and(is_owned_command)
         })?;
-        Some((group_index, handler_index, group, &hooks[handler_index]))
+        Some((group_index, handler_index, group, handler))
     })
 }
 

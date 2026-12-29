@@ -13,9 +13,19 @@ import Observation
 /// Ghostty's screen search has none, so a terminal without the daemon's search
 /// hides them.
 final class TerminalFindBarView: NSView {
+    private struct RenderKey: Equatable {
+        let presented: Bool
+        let query: String
+        let count: TerminalFindCount
+        let offersOptions: Bool
+        let options: TerminalFindOptions
+    }
+
     private let find: TerminalFindController
     let pill: FindPillView
     private var shownFocusRequest = 0
+    private var appliedRenderKey: RenderKey?
+    var renderApplyCount = 0
 
     init(find: TerminalFindController) {
         self.find = find
@@ -87,26 +97,40 @@ final class TerminalFindBarView: NSView {
         let query = find.query
         let count = find.count
         let focusRequest = find.focusRequest
+        let offersOptions = find.offersOptions
+        let options = find.options
 
-        pill.query = query
-        let text = Self.text(for: count)
-        if pill.countText != text { superview?.needsLayout = true } // the host frames the bar to its fitting width
-        switch count {
-        case .noMatches:
-            pill.showCount(text, noMatches: true)
-            pill.setCountDetail(nil)
-        case .invalidPattern(let reason):
-            pill.showCount(text, noMatches: true, canStep: false)
-            pill.setCountDetail(reason)
-        default:
-            pill.showCount(text, noMatches: false)
-            pill.setCountDetail(nil)
+        let key = RenderKey(
+            presented: presented,
+            query: query,
+            count: count,
+            offersOptions: offersOptions,
+            options: options
+        )
+        if appliedRenderKey != key {
+            appliedRenderKey = key
+            renderApplyCount += 1
+
+            if pill.query != query { pill.query = query }
+            let text = Self.text(for: count)
+            if pill.countText != text { superview?.needsLayout = true } // the host frames the bar to its fitting width
+            switch count {
+            case .noMatches:
+                pill.showCount(text, noMatches: true)
+                pill.setCountDetail(nil)
+            case .invalidPattern(let reason):
+                pill.showCount(text, noMatches: true, canStep: false)
+                pill.setCountDetail(reason)
+            default:
+                pill.showCount(text, noMatches: false)
+                pill.setCountDetail(nil)
+            }
+            pill.setTogglesVisible(offersOptions)
+            if pill.matchCase != options.caseSensitive { pill.matchCase = options.caseSensitive }
+            if pill.wholeWord != options.wholeWord { pill.wholeWord = options.wholeWord }
+            if pill.regex != options.regex { pill.regex = options.regex }
+            pill.setPresented(presented)
         }
-        pill.setTogglesVisible(find.offersOptions)
-        pill.matchCase = find.options.caseSensitive
-        pill.wholeWord = find.options.wholeWord
-        pill.regex = find.options.regex
-        pill.setPresented(presented)
         // Kept pending until the bar is in a window: making a field first
         // responder there is a no-op, and the request would be lost.
         if presented, focusRequest != shownFocusRequest, window != nil {

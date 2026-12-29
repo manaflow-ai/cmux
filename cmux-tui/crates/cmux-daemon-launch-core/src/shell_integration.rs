@@ -77,13 +77,15 @@ impl Integration {
         if non_empty(self.ghostty_binary.as_ref()).is_none() {
             features &= !(SSH_ENV | SSH_TERMINFO);
         }
-        let mut names = Vec::new();
+        let mut out = String::new();
+        let mut push = |name: &str| {
+            if !out.is_empty() {
+                out.push(',');
+            }
+            out.push_str(name);
+        };
         if features & CURSOR != 0 {
-            names.push(if self.cursor_blink.unwrap_or(true) {
-                "cursor:blink"
-            } else {
-                "cursor:steady"
-            });
+            push(if self.cursor_blink.unwrap_or(true) { "cursor:blink" } else { "cursor:steady" });
         }
         for (bit, name) in [
             (PATH, "path"),
@@ -93,10 +95,10 @@ impl Integration {
             (TITLE, "title"),
         ] {
             if features & bit != 0 {
-                names.push(name);
+                push(name);
             }
         }
-        (!names.is_empty()).then(|| names.join(","))
+        (!out.is_empty()).then_some(out)
     }
 
     /// The shell Ghostty would integrate for `shell` (a path or name): a
@@ -124,76 +126,102 @@ impl Integration {
     /// no `HOME`.
     pub fn apply(&self, env: &Env, shell: Option<&str>, home: &str, fs: &Fs) -> Env {
         let mut env = env.clone();
+        self.apply_in_place(&mut env, shell, home, fs);
+        env
+    }
+
+    pub(crate) fn apply_in_place(&self, env: &mut Env, shell: Option<&str>, home: &str, fs: &Fs) {
         if let Some(binary) = non_empty(self.ghostty_binary.as_ref()) {
             let bin_dir = parent_path(binary);
             env.insert("GHOSTTY_BIN".into(), binary.into());
             env.insert("GHOSTTY_BIN_DIR".into(), bin_dir.clone());
-            let path = env.get("PATH").cloned().unwrap_or_default();
-            if path.is_empty() {
-                env.insert("PATH".into(), bin_dir);
-            } else if !path.split(':').any(|p| p == bin_dir) {
-                env.insert("PATH".into(), format!("{path}:{bin_dir}"));
+            match env.get_mut("PATH") {
+                Some(path) if !path.is_empty() => {
+                    if !path.split(':').any(|p| p == bin_dir) {
+                        path.push(':');
+                        path.push_str(&bin_dir);
+                    }
+                }
+                _ => {
+                    env.insert("PATH".into(), bin_dir);
+                }
             }
         }
         let resources = non_empty(self.resources_directory.as_ref());
         if let Some(resources) = resources {
-            let current =
-                env.get("XDG_DATA_DIRS").cloned().unwrap_or_else(|| DEFAULT_XDG_DATA_DIRS.into());
-            let value = format!("{resources}/..");
-            env.insert(
-                "XDG_DATA_DIRS".into(),
-                if current.is_empty() { value } else { format!("{current}:{value}") },
-            );
+            match env.get_mut("XDG_DATA_DIRS") {
+                Some(current) if !current.is_empty() => {
+                    current.push(':');
+                    current.push_str(resources);
+                    current.push_str("/..");
+                }
+                Some(current) => {
+                    current.push_str(resources);
+                    current.push_str("/..");
+                }
+                None => {
+                    env.insert(
+                        "XDG_DATA_DIRS".into(),
+                        format!("{DEFAULT_XDG_DATA_DIRS}:{resources}/.."),
+                    );
+                }
+            }
             // Always a leading colon: an empty MANPATH element keeps the system man path.
-            let manpath = env.get("MANPATH").cloned().unwrap_or_default();
-            env.insert("MANPATH".into(), format!("{manpath}:{resources}/../man"));
+            match env.get_mut("MANPATH") {
+                Some(manpath) => {
+                    manpath.push(':');
+                    manpath.push_str(resources);
+                    manpath.push_str("/../man");
+                }
+                None => {
+                    env.insert("MANPATH".into(), format!(":{resources}/../man"));
+                }
+            }
         }
         if let Some(features) = self.features_value() {
             env.insert("GHOSTTY_SHELL_FEATURES".into(), features);
         }
-        let Some(resources) = resources else { return env };
-        let env_shell = env.get("SHELL").cloned();
-        let Some(integrated) = self.shell_for(shell.or(env_shell.as_deref())) else { return env };
+        let Some(resources) = resources else { return };
+        let integrated = self.shell_for(shell.or_else(|| env.get("SHELL").map(String::as_str)));
+        let Some(integrated) = integrated else { return };
         let integration = format!("{resources}/shell-integration");
         match integrated {
             Mode::Zsh => {
                 let zsh = format!("{integration}/zsh");
-                if fs.is_dir(&zsh) {
-                    if let Some(old) = env.get("ZDOTDIR").cloned() {
-                        env.insert("GHOSTTY_ZSH_ZDOTDIR".into(), old);
-                    }
-                    env.insert("ZDOTDIR".into(), zsh);
+                if fs.is_dir(&zsh)
+                    && let Some(old) = env.insert("ZDOTDIR".into(), zsh)
+                {
+                    env.insert("GHOSTTY_ZSH_ZDOTDIR".into(), old);
                 }
             }
             Mode::Fish | Mode::Elvish | Mode::Nushell => {
                 if fs.is_dir(&integration) {
-                    let current = env
-                        .get("XDG_DATA_DIRS")
-                        .cloned()
-                        .unwrap_or_else(|| DEFAULT_XDG_DATA_DIRS.into());
-                    env.insert("GHOSTTY_SHELL_INTEGRATION_XDG_DIR".into(), integration.clone());
-                    env.insert("XDG_DATA_DIRS".into(), format!("{integration}:{current}"));
+                    let current =
+                        env.get("XDG_DATA_DIRS").map_or(DEFAULT_XDG_DATA_DIRS, String::as_str);
+                    let next_xdg = format!("{integration}:{current}");
+                    env.insert("GHOSTTY_SHELL_INTEGRATION_XDG_DIR".into(), integration);
+                    env.insert("XDG_DATA_DIRS".into(), next_xdg);
                 }
             }
             Mode::Bash => {
                 // `setupBash`: POSIX mode reads the integration from `ENV`.
                 if fs.is_dir(&format!("{integration}/bash")) {
-                    if let Some(old) = env.get("ENV").cloned() {
+                    let script = format!("{integration}{GHOSTTY_BASH_SCRIPT}");
+                    if let Some(old) = env.insert("ENV".into(), script) {
                         env.insert("GHOSTTY_BASH_ENV".into(), old);
                     }
-                    env.insert("ENV".into(), format!("{integration}{GHOSTTY_BASH_SCRIPT}"));
                     env.insert("GHOSTTY_BASH_INJECT".into(), "1".into());
                     // POSIX mode defaults HISTFILE to ~/.sh_history.
                     if !env.contains_key("HISTFILE") {
-                        let home = non_empty(env.get("HOME")).unwrap_or(home).to_string();
-                        env.insert("HISTFILE".into(), format!("{home}/.bash_history"));
+                        let hist_home = non_empty(env.get("HOME")).unwrap_or(home);
+                        let histfile = format!("{hist_home}/.bash_history");
+                        env.insert("HISTFILE".into(), histfile);
                         env.insert("GHOSTTY_BASH_UNEXPORT_HISTFILE".into(), "1".into());
                     }
                 }
             }
             Mode::None | Mode::Detect => {}
         }
-        env
     }
 }
 
@@ -252,15 +280,30 @@ impl BundledCli {
     /// `env` with the bundled CLI applied; unchanged when the bundle has no
     /// executable `cmux`.
     pub fn apply(&self, env: &Env, fs: &Fs) -> Env {
-        let bin = self.bin_directory.as_str();
-        let cli = format!("{bin}/cmux");
-        if bin.is_empty() || !fs.is_executable(&cli) {
-            return env.clone();
-        }
         let mut env = env.clone();
-        let path = env.get("PATH").cloned().unwrap_or_default();
-        let rest = path.split(':').filter(|p| !p.is_empty() && *p != bin);
-        env.insert("PATH".into(), std::iter::once(bin).chain(rest).collect::<Vec<_>>().join(":"));
+        self.apply_in_place(&mut env, fs);
+        env
+    }
+
+    pub(crate) fn apply_in_place(&self, env: &mut Env, fs: &Fs) {
+        let bin = self.bin_directory.as_str();
+        if bin.is_empty() {
+            return;
+        }
+        let cli = format!("{bin}/cmux");
+        if !fs.is_executable(&cli) {
+            return;
+        }
+        let existing_path = env.get("PATH").map_or("", String::as_str);
+        let mut new_path = String::with_capacity(bin.len() + 1 + existing_path.len());
+        new_path.push_str(bin);
+        for part in existing_path.split(':') {
+            if !part.is_empty() && part != bin {
+                new_path.push(':');
+                new_path.push_str(part);
+            }
+        }
+        env.insert("PATH".into(), new_path);
         env.insert("CMUX_BUNDLED_CLI_PATH".into(), cli);
         // A `BROWSER` already set is the user's and wins. The bare name: gh
         // splits `BROWSER` on spaces, and an app path can hold one.
@@ -269,38 +312,36 @@ impl BundledCli {
         {
             env.insert("BROWSER".into(), URL_OPENER_NAME.into());
         }
-        let Some(layer) = non_empty(self.path_integration.as_ref()) else { return env };
-        let Some(shell) = env.get("SHELL").map(|s| last_component(s).to_string()) else {
-            return env;
-        };
-        match shell.as_str() {
-            "zsh" if fs.exists(&format!("{layer}/zsh/.zshenv")) => {
-                if let Some(next) = env.get("ZDOTDIR").cloned() {
+        let Some(layer) = non_empty(self.path_integration.as_ref()) else { return };
+        let shell_kind = env.get("SHELL").map(|s| last_component(s));
+        match shell_kind {
+            Some("zsh") if fs.exists(&format!("{layer}/zsh/.zshenv")) => {
+                if let Some(next) = env.insert("ZDOTDIR".into(), format!("{layer}/zsh")) {
                     env.insert(ZSH_NEXT_ZDOTDIR_KEY.into(), next);
                 }
-                env.insert("ZDOTDIR".into(), format!("{layer}/zsh"));
             }
             // Only over Ghostty's integration: bash reads `ENV` only in its POSIX mode.
-            "bash" => {
-                let next = env.get("ENV").filter(|e| e.ends_with(GHOSTTY_BASH_SCRIPT)).cloned();
-                if let Some(next) = next
-                    && env.contains_key("GHOSTTY_BASH_INJECT")
-                    && fs.exists(&format!("{layer}{CLI_BASH_SCRIPT}"))
+            Some("bash")
+                if env.get("ENV").is_some_and(|e| e.ends_with(GHOSTTY_BASH_SCRIPT))
+                    && env.contains_key("GHOSTTY_BASH_INJECT") =>
+            {
+                let script = format!("{layer}{CLI_BASH_SCRIPT}");
+                if fs.exists(&script)
+                    && let Some(next) = env.insert("ENV".into(), script)
                 {
                     env.insert(BASH_NEXT_ENV_KEY.into(), next);
-                    env.insert("ENV".into(), format!("{layer}{CLI_BASH_SCRIPT}"));
                 }
             }
-            "fish" if fs.exists(&format!("{layer}/fish/vendor_conf.d/cmux-cli-path.fish")) => {
-                let current = env
-                    .get("XDG_DATA_DIRS")
-                    .cloned()
-                    .unwrap_or_else(|| DEFAULT_XDG_DATA_DIRS.into());
+            Some("fish")
+                if fs.exists(&format!("{layer}/fish/vendor_conf.d/cmux-cli-path.fish")) =>
+            {
+                let current =
+                    env.get("XDG_DATA_DIRS").map_or(DEFAULT_XDG_DATA_DIRS, String::as_str);
+                let next_xdg = format!("{layer}:{current}");
                 env.insert(FISH_DATA_DIR_KEY.into(), layer.into());
-                env.insert("XDG_DATA_DIRS".into(), format!("{layer}:{current}"));
+                env.insert("XDG_DATA_DIRS".into(), next_xdg);
             }
             _ => {}
         }
-        env
     }
 }

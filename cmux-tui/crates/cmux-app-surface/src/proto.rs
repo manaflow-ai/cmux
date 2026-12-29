@@ -215,8 +215,13 @@ pub fn next_buffer(
     last: Option<usize>,
     in_use: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let start = last.map_or(0, |l| l + 1);
-    (0..count).map(|i| (start + i) % count).find(|&i| Some(i) != last && !in_use(i))
+    if count == 0 {
+        return None;
+    }
+    let start = last.map_or(0, |l| l.saturating_add(1));
+    (0..count)
+        .filter_map(|i| start.saturating_add(i).checked_rem(count))
+        .find(|&i| Some(i) != last && !in_use(i))
 }
 
 #[cfg(test)]

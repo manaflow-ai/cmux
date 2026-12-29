@@ -1,6 +1,5 @@
 import CmuxNextCompat
 import CmuxNextDaemon
-public import CmuxNextHomeEngine
 public import Foundation
 public import Observation
 import os
@@ -26,13 +25,13 @@ public final class HostedChiefMigration {
         /// The Chief tab follows a change of ``pending`` or of ``choice``.
         public var refreshTab: @MainActor () -> Void
         /// This build's Chief home's owner: its session (the ledger key), mux home (the memory store) and history.
-        public var owner: ChiefConversationOwner
+        public var owner: any HostedChiefConversationOwning
         /// The local Chief's participant id (`agent_mux`).
         public var localChief: String
 
         public init(apiBase: @escaping @MainActor () -> URL, token: @escaping @MainActor () async throws -> String,
                     ops: @escaping @MainActor (_ body: [String: Any]) async throws -> [String: Any], user: @escaping @MainActor () -> String?,
-                    debugBuild: Bool, owner: ChiefConversationOwner, localChief: String, headers: [String: String],
+                    debugBuild: Bool, owner: any HostedChiefConversationOwning, localChief: String, headers: [String: String],
                     refreshTab: @escaping @MainActor () -> Void) {
             self.apiBase = apiBase
             self.token = token
@@ -99,11 +98,11 @@ public final class HostedChiefMigration {
 
     /// The Cloud Chief brain route as the signed-in user, for a hosted Chief's settings card
     /// (``HomeChiefHostedEngine``): signed out (or no token) throws its `signedOut`.
-    public var brainRoute: HomeChiefHostedEngine.Send {
+    public var brainRoute: HostedChiefBrainSend {
         { [weak self] method, path, body in
-            guard let self, let wiring, wiring.user() != nil, let http else { throw HomeChiefHostedEngine.Failure.signedOut }
+            guard let self, let wiring, wiring.user() != nil, let http else { throw HostedChiefBrainFailure.signedOut }
             let token: String
-            do { token = try await wiring.token() } catch { throw HomeChiefHostedEngine.Failure.signedOut }
+            do { token = try await wiring.token() } catch { throw HostedChiefBrainFailure.signedOut }
             return try await HostedChiefCopy.HTTP(base: http.base, token: { token }, headers: http.headers).send(method, path, data: body)
         }
     }
@@ -134,7 +133,7 @@ public final class HostedChiefMigration {
     /// The ledger's steps for `chief` and the account this Chief home copied for (debug).
     public func ledger(chief: String) -> (steps: [String: Bool], account: String?) {
         guard let wiring else { return ([:], nil) }
-        let ledger = HostedChiefLedger(session: wiring.owner.home.session)
+        let ledger = HostedChiefLedger(session: wiring.owner.homeSession)
         let steps = [HostedChiefLedger.Step.history, .memory, .brain].map { ($0.rawValue, ledger.done($0, chief: chief)) }
         return (Dictionary(uniqueKeysWithValues: steps), ledger.account)
     }
@@ -154,8 +153,7 @@ public final class HostedChiefMigration {
             runUser = nil
             set(notice: nil, brainOn: nil)
         }
-        let home = wiring.owner.home
-        let ledger = HostedChiefLedger(session: home.session)
+        let ledger = HostedChiefLedger(session: wiring.owner.homeSession)
         guard let user, let hosted, let main = hosted.mainConversation else {
             pending = false
             set(notice: nil, brainOn: nil)
@@ -176,7 +174,7 @@ public final class HostedChiefMigration {
         }
         struct Plan: Decodable { let copies: Bool; let pending: Bool }
         let request = Start(user: user, mainConversation: main, hasHosted: true, wiringCopies: wiring.copies, ledgerAccount: ledger.account,
-                            toolBundled: BundledChiefMemoryTool.bundled() != nil, memoryExists: Self.memoryExists(home.muxHome),
+                            toolBundled: BundledChiefMemoryTool.bundled() != nil, memoryExists: Self.memoryExists(wiring.owner.homeMuxHome),
                             historyDone: ledger.done(.history, chief: hosted.id), memoryDone: ledger.done(.memory, chief: hosted.id))
         let plan: Plan? = try? ChiefHomeRules().call("hosted_start", request)
         let copies = plan?.copies ?? false
@@ -187,7 +185,7 @@ public final class HostedChiefMigration {
         runUser = user
         let copy = HostedChiefCopy(http: http, ops: wiring.ops, chief: hosted.id, conversation: main)
         task = Task { [weak self] in
-            await self?.run(copy, user: user, copies: copies, ledger: ledger, muxHome: home.muxHome, run: run)
+            await self?.run(copy, user: user, copies: copies, ledger: ledger, muxHome: wiring.owner.homeMuxHome, run: run)
             guard let self, self.runID == run else { return }
             self.task = nil
             self.runID = nil
@@ -322,14 +320,14 @@ public final class HostedChiefMigration {
     }
 
     /// The local Chief conversation's messages, read from the Chief home's owner.
-    private static func localHistory(_ owner: ChiefConversationOwner) async throws -> LocalHistory {
+    private static func localHistory(_ owner: any HostedChiefConversationOwning) async throws -> LocalHistory {
         var connection: DaemonConnection?
         for await next in ObservationStream({ owner.supports(DaemonCapability.localConversations.rawValue) ? owner.connection : nil }) {
             if let next { connection = next; break }
         }
         guard let connection else { return .none("no_owner") }
         let client = ConversationClient(connection)
-        guard let local = HomeChiefName.select(from: try await client.list()), local.lastSeq > 0 else { return .none("no_local_history") }
+        guard let local = HostedChiefSelection.select(from: try await client.list()), local.lastSeq > 0 else { return .none("no_local_history") }
         var messages: [ConversationMessage] = []
         var before = local.lastSeq + 1
         for _ in 0..<10_000 {

@@ -15,3 +15,4 @@ public typealias PageRangedResource = CmuxNextPageContract.PageRangedResource
 public typealias PageRangedResourceSource = CmuxNextPageContract.PageRangedResourceSource
 public typealias PageReadyResourceSource = CmuxNextPageContract.PageReadyResourceSource
 public typealias PageDetachedResourceSource = CmuxNextPageContract.PageDetachedResourceSource
+public typealias AppHealthControlling = CmuxNextPageContract.AppHealthControlling

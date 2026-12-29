@@ -220,3 +220,27 @@ fn a_join_runs_detached_and_is_read_back() {
         Progress::Ended(Outcome::OtherTailnet { .. })
     ));
 }
+
+#[test]
+fn streaming_parse_joined_handles_tolerant_json_types_and_trailing_dots() {
+    let weird = r#"cmux-tailnet-joined {"BackendState":"Running","Extra":{"deep":[1,2,3]},"Self":{"DNSName":"box.ts.net...","TailscaleIPs":["100.64.0.1",42,null,"fd7a::1"],"Tags":"not-an-array","Online":"not-a-bool"}}"#;
+    assert_eq!(
+        parse_joined(weird),
+        Outcome::Joined(Joined {
+            dns_name: "box.ts.net".to_owned(),
+            ips: vec!["100.64.0.1".to_owned(), "fd7a::1".to_owned()],
+            tags: Vec::new(),
+            online: false,
+        })
+    );
+    assert_eq!(
+        parse_joined("cmux-tailnet-joined [1,2,3]"),
+        Outcome::Failed("the node is in an unknown state after sign-in".to_owned())
+    );
+    assert_eq!(
+        parse_joined("cmux-tailnet-joined {not json"),
+        Outcome::Failed("tailscale status did not answer JSON".to_owned())
+    );
+    let prep = prepare_command("o'reilly");
+    assert!(prep.contains("u='o'\\''reilly'"));
+}

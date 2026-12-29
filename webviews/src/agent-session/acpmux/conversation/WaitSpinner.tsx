@@ -35,13 +35,5 @@ export function WaitSpinner({ size = 16, className, style, look, until, delayMs 
         aria-hidden
       />
     );
-  return (
-    <Spinner
-      size={size}
-      loading
-      {...(className ? { className } : {})}
-      {...(style ? { style } : {})}
-      {...(look ? { look } : {})}
-    />
-  );
+  return <Spinner size={size} loading className={className} style={style} look={look} />;
 }

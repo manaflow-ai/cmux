@@ -233,7 +233,9 @@ export class ChatSource {
     if (this.shown?.chat === chat && this.shown.view) return this.shown.view;
     const drawing = this.drawing;
     if (drawing?.chat !== chat) return undefined;
-    drawing.kept.view ??= drawing.kept.adapter.adapt(drawing.kept.snapshot);
+    if (drawing.kept.view === undefined) {
+      drawing.kept.view = drawing.kept.adapter.adapt(drawing.kept.snapshot);
+    }
     return drawing.kept.view;
   }
 

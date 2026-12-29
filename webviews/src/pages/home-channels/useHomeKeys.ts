@@ -3,9 +3,10 @@
 // palette, then the editor, then the sheet, then clears the current message, then (narrow page)
 // goes back to the list; Cmd-[ goes back to the list. Outside a text field
 // (the keys of an issue list): j/k move the current message, r replies to it, t opens its thread,
-// c copies its link, e resolves or reopens the thread. The listener is attached once; it calls
-// the latest actions through an Effect Event, so no ref is written during render.
+// c copies its link, e resolves or reopens the thread. The listener is attached once and hibernated
+// while the page is hidden; it calls the latest actions through an Effect Event, so no ref is written during render.
 import { useEffect, useEffectEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export interface HomeKeyActions {
   openPalette(): void;
@@ -60,7 +61,25 @@ export function useHomeKeys(actions: HomeKeyActions): void {
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("keydown", listener);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      window.removeEventListener("keydown", listener);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, []);
 }

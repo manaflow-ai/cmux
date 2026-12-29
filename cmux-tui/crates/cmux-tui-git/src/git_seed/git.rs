@@ -29,8 +29,8 @@ pub(super) fn count(name: &str, took: Duration) {
     RUNS.with(|runs| {
         let mut runs = runs.borrow_mut();
         let entry = runs.entry(name.to_owned()).or_default();
-        entry.0 += took;
-        entry.1 += 1;
+        entry.0 = entry.0.saturating_add(took);
+        entry.1 = entry.1.saturating_add(1);
     });
 }
 
@@ -148,7 +148,7 @@ pub fn read_progress(line: &str, progress: &mut Progress) {
     }
     if let Some((open, close)) = line.find('(').zip(line.find(')'))
         && let Some((done, total)) =
-            line.get(open + 1..close).and_then(|inner| inner.split_once('/'))
+            line.get(open.saturating_add(1)..close).and_then(|inner| inner.split_once('/'))
         && let (Ok(done), Ok(total)) = (done.trim().parse::<u64>(), total.trim().parse::<u64>())
     {
         progress.objects = done;
@@ -167,7 +167,7 @@ pub fn read_progress(line: &str, progress: &mut Progress) {
                 _ => return,
             };
             // Saturating float to int; the amount is a display estimate.
-            let bytes = (number * scale) as u64;
+            let bytes = f64_to_u64_saturating(number * scale);
             progress.received_bytes = bytes;
         }
     }
@@ -499,3 +499,24 @@ fn input_file(bytes: &[u8]) -> Result<std::fs::File, Failure> {
 }
 
 static INPUT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn f64_to_u64_saturating(x: f64) -> u64 {
+    if !x.is_finite() || x <= 0.0 {
+        return if x.is_infinite() && x.is_sign_positive() { u64::MAX } else { 0 };
+    }
+    let bits = x.to_bits();
+    let Some(exp) = ((bits >> 52) & 0x7FF).checked_sub(1023) else {
+        return 0;
+    };
+    if exp >= 64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000;
+    if exp <= 52 {
+        let shift = u32::try_from(52_u64.saturating_sub(exp)).unwrap_or(64);
+        mantissa.checked_shr(shift).unwrap_or(0)
+    } else {
+        let shift = u32::try_from(exp.saturating_sub(52)).unwrap_or(64);
+        mantissa.checked_shl(shift).unwrap_or(u64::MAX)
+    }
+}

@@ -212,6 +212,7 @@ struct RefusingStore {
     refused: &'static [&'static str],
 }
 
+impl crate::store::StoreOps for RefusingStore {}
 impl Store for RefusingStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()
@@ -352,6 +353,7 @@ struct KillableStore {
     kill: Kill,
 }
 
+impl crate::store::StoreOps for KillableStore {}
 impl Store for KillableStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

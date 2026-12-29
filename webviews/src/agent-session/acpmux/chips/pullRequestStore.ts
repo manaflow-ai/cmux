@@ -42,18 +42,40 @@ const answers = new Map<string, PullRequestAnswer>();
 const asking = new Set<string>();
 /// Links a card asked to read while a cache-only ask (a chip's) was running: read once it settles.
 const readAfter = new Set<string>();
+const NOOP = () => {};
 const listeners = new Set<() => void>();
-const linkListeners = new Map<string, Set<() => void>>();
+let listenersSnapshot: (() => void)[] | null = null;
+type LinkSubscribers = { set: Set<() => void>; snapshot: (() => void)[] | null };
+const linkListeners = new Map<string, LinkSubscribers>();
 /// Bumped by every answer the store takes, so a reader of many links can keep its snapshot until one changes.
 let version = 0;
 
+function notifyUrl(url: string) {
+  const entry = linkListeners.get(url);
+  if (!entry || entry.set.size === 0) return;
+  entry.snapshot ??= Array.from(entry.set);
+  const snapshot = entry.snapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+function notifyGlobal() {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+function changedPair(url: string, evicted: string | undefined) {
+  version += 1;
+  notifyGlobal();
+  notifyUrl(url);
+  if (evicted !== undefined) notifyUrl(evicted);
+}
+
 function changed(urls: readonly string[]) {
   version += 1;
-  for (const listener of listeners) listener();
-  for (const url of urls) {
-    const subscribers = linkListeners.get(url);
-    if (subscribers) for (const listener of subscribers) listener();
-  }
+  notifyGlobal();
+  for (let i = 0; i < urls.length; i += 1) notifyUrl(urls[i]!);
 }
 
 /**
@@ -95,14 +117,6 @@ export const pullRequestsVersion = (): number => version;
 /** What the store has for `url` now; undefined before the host answers. */
 export const pullRequestAnswer = (url: string): PullRequestAnswer | undefined => answers.get(url);
 
-function readFromOf(
-  value: { fetchedAt?: unknown; readFrom?: unknown },
-  previous: PullRequestAnswer | undefined,
-): { readFrom?: number } {
-  const readFrom = typeof value.fetchedAt === "number" ? value.readFrom : previous?.readFrom;
-  return typeof readFrom === "number" ? { readFrom } : {};
-}
-
 function ask(url: string, cached = false) {
   if (asking.has(url)) {
     if (!cached) readAfter.add(url);
@@ -121,20 +135,30 @@ function ask(url: string, cached = false) {
         readFrom?: unknown;
         reading?: unknown;
       };
+      const previous = answers.get(url);
       const pullRequest = value.pullRequest ?? null;
-      const answer: PullRequestAnswer = {
+      const fetchedAt = typeof value.fetchedAt === "number" ? value.fetchedAt : previous?.fetchedAt;
+      const readFrom = typeof value.fetchedAt === "number" ? value.readFrom : previous?.readFrom;
+      const next: {
+        pullRequest: LinkedPullRequest | null;
+        fetchedAt?: number;
+        readFrom?: number;
+        reading: boolean;
+        cacheOnly?: boolean;
+      } = {
         // The host never sends a worse answer than it had; keep ours when it sends none at all.
         pullRequest:
-          pullRequest && typeof pullRequest.number === "number" ? pullRequest : (answers.get(url)?.pullRequest ?? null),
-        fetchedAt: typeof value.fetchedAt === "number" ? value.fetchedAt : answers.get(url)?.fetchedAt,
-        // When that answer's read began goes with the answer: a reply with no new one keeps ours.
-        ...readFromOf(value, answers.get(url)),
+          pullRequest && typeof pullRequest.number === "number" ? pullRequest : (previous?.pullRequest ?? null),
+        fetchedAt,
         reading: value.reading === true,
-        // Cache-only until a full ask answers: a later cache poll never reopens a settled answer.
-        ...(cached && (answers.get(url)?.cacheOnly ?? !answers.has(url)) ? { cacheOnly: true } : {}),
       };
-      if (same(answers.get(url), answer)) return;
-      if (answers.has(url)) answers.delete(url);
+      // When that answer's read began goes with the answer: a reply with no new one keeps ours.
+      if (typeof readFrom === "number") next.readFrom = readFrom;
+      // Cache-only until a full ask answers: a later cache poll never reopens a settled answer.
+      if (cached && (previous?.cacheOnly ?? previous === undefined)) next.cacheOnly = true;
+      const answer: PullRequestAnswer = next;
+      if (same(previous, answer)) return;
+      if (previous !== undefined) answers.delete(url);
       else if (answers.size >= MAX_KEPT) {
         evicted = answers.keys().next().value!;
         answers.delete(evicted);
@@ -144,7 +168,7 @@ function ask(url: string, cached = false) {
     })
     .finally(() => {
       asking.delete(url);
-      if (settled) changed(evicted === undefined ? [url] : [url, evicted]);
+      if (settled) changedPair(url, evicted);
       if (readAfter.delete(url)) ask(url);
     });
 }
@@ -153,14 +177,21 @@ function ask(url: string, cached = false) {
 export function subscribePullRequests(listener: () => void, url?: string): () => void {
   if (url === undefined) {
     listeners.add(listener);
-    return () => void listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   }
-  const subscribers = linkListeners.get(url) ?? new Set<() => void>();
-  linkListeners.set(url, subscribers);
-  subscribers.add(listener);
+  let entry = linkListeners.get(url);
+  if (!entry) {
+    entry = { set: new Set<() => void>(), snapshot: null };
+    linkListeners.set(url, entry);
+  }
+  entry.set.add(listener);
+  entry.snapshot = null;
   return () => {
-    subscribers.delete(listener);
-    if (subscribers.size === 0 && linkListeners.get(url) === subscribers) linkListeners.delete(url);
+    if (entry.set.delete(listener)) entry.snapshot = null;
+    if (entry.set.size === 0 && linkListeners.get(url) === entry) linkListeners.delete(url);
   };
 }
 
@@ -176,10 +207,7 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
   // stayed empty in the gallery build). An unchanged link keeps the same object, so this
   // re-renders only when its own answer changes.
   const read = () => (url ? answers.get(url) : undefined);
-  const subscribe = useCallback(
-    (listener: () => void) => (url ? subscribePullRequests(listener, url) : () => {}),
-    [url],
-  );
+  const subscribe = useCallback((listener: () => void) => (url ? subscribePullRequests(listener, url) : NOOP), [url]);
   const answer = useSyncExternalStore(subscribe, read, read);
   // No answer yet, or the host is still reading: ask it again until it settles.
   const waiting = answer === undefined || answer.reading;

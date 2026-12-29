@@ -74,12 +74,12 @@ async function bodyOf(response: Response): Promise<JsonObject> {
   }
 }
 
+const CLIENT_MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 function messageOf(body: JsonObject, fallback: string): { message: string; code?: string } {
   const error = body as ApiErrorBody;
-  return {
-    message: typeof error.message === "string" && error.message ? error.message : fallback,
-    ...(typeof error.code === "string" && error.code ? { code: error.code } : {}),
-  };
+  const message = typeof error.message === "string" && error.message ? error.message : fallback;
+  return typeof error.code === "string" && error.code ? { message, code: error.code } : { message };
 }
 
 function requestSignal(signal: AbortSignal): AbortSignal {
@@ -93,17 +93,16 @@ async function request(
   signal: AbortSignal,
   body?: JsonObject,
 ): Promise<JsonObject> {
-  const response = await fetch(path, {
+  const init: RequestInit = {
     method,
     credentials: "include",
     signal: requestSignal(signal),
-    ...(body
-      ? {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {}),
-  });
+  };
+  if (body) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, init);
   const payload = await bodyOf(response);
   if (response.status === 401) throw new ExpiredSession();
   if (response.status === 403 || response.status === 404) {
@@ -139,7 +138,7 @@ export const chiefApi: ChiefApi = {
     return { ticket: raw.ticket, websocketUrl: raw.websocketUrl };
   },
   async send(text, clientId, signal) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) throw new InvalidClientMessageId();
+    if (!CLIENT_MESSAGE_ID_RE.test(clientId)) throw new InvalidClientMessageId();
     const raw = await request("/v1/chief/messages", "POST", signal, {
       text,
       clientMessageId: clientId,

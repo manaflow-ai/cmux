@@ -6,14 +6,33 @@ mod support;
 #[cfg(unix)]
 #[path = "../activity.rs"]
 mod activity;
+#[path = "../attach_mode_bench.rs"]
+mod attach_mode_bench;
 #[path = "../color_ownership.rs"]
 mod color_ownership;
+#[cfg(unix)]
+#[path = "../daemon_socket_rtt.rs"]
+mod daemon_socket_rtt;
 #[cfg(unix)]
 #[path = "../diff_comments.rs"]
 mod diff_comments;
 #[cfg(unix)]
 #[path = "../frontend_hello.rs"]
 mod frontend_hello;
+#[cfg(unix)]
+#[path = "../git_diff_context.rs"]
+mod git_diff_context;
+#[cfg(unix)]
+#[path = "../git_files_list.rs"]
+mod git_files_list;
+#[cfg(unix)]
+#[path = "../git_opens_own_work_tree.rs"]
+mod git_opens_own_work_tree;
+#[path = "../kitty_file_media.rs"]
+mod kitty_file_media;
+#[cfg(unix)]
+#[path = "../launch_credential.rs"]
+mod launch_credential;
 #[path = "../lock_scope_lints.rs"]
 mod lock_scope_lints;
 #[cfg(unix)]
@@ -22,6 +41,8 @@ mod native_hosted_browser_provider;
 #[cfg(unix)]
 #[path = "../phone_link.rs"]
 mod phone_link;
+#[path = "../pty.rs"]
+mod pty;
 #[path = "../render_scroll.rs"]
 mod render_scroll;
 #[path = "../reorganize_keeps_content.rs"]

@@ -20,6 +20,7 @@
 //!   next launch decodes.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 pub mod ffi;
 
@@ -166,18 +167,40 @@ impl LaunchDraft {
 
 /// The text of one send: its text parts joined, other parts left out.
 fn parts_text(parts: &[Part]) -> String {
-    parts.iter().filter_map(|part| part.text.as_deref()).collect()
+    let total: usize = parts
+        .iter()
+        .filter_map(|part| part.text.as_deref())
+        .fold(0usize, |acc, text| acc.saturating_add(text.len()));
+    if total == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(total);
+    for text in parts.iter().filter_map(|part| part.text.as_deref()) {
+        out.push_str(text);
+    }
+    out
 }
 
 /// The text of `sends` (each one's parts), one send per paragraph, sends with
 /// no text left out (what a cancel gives back to the draft).
 pub fn text_of<'a>(sends: impl IntoIterator<Item = &'a [Part]>) -> String {
-    join_lines(sends.into_iter().map(parts_text))
-}
-
-/// Non-empty pieces, a line apart.
-fn join_lines(pieces: impl IntoIterator<Item = String>) -> String {
-    pieces.into_iter().filter(|piece| !piece.is_empty()).collect::<Vec<_>>().join("\n")
+    let mut out = String::new();
+    for parts in sends {
+        let mut send_has_text = false;
+        for text in parts.iter().filter_map(|part| part.text.as_deref()) {
+            if text.is_empty() {
+                continue;
+            }
+            if !send_has_text {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                send_has_text = true;
+            }
+            out.push_str(text);
+        }
+    }
+    out
 }
 
 /// `typed` after the Chief's draft `own`, on a line of its own (`typed`
@@ -189,7 +212,11 @@ pub fn append_draft(own: &str, typed: &str) -> Option<String> {
     if own.is_empty() {
         return Some(typed.to_owned());
     }
-    Some(format!("{own}\n{typed}"))
+    let mut out = String::with_capacity(own.len().saturating_add(1).saturating_add(typed.len()));
+    out.push_str(own);
+    out.push('\n');
+    out.push_str(typed);
+    Some(out)
 }
 
 /// What a quit or a release before the Chief answered keeps for the next
@@ -221,7 +248,32 @@ impl Parked {
     /// The draft the next launch starts with: the held text, then the typed
     /// text, a line apart.
     pub fn text(&self) -> String {
-        join_lines(self.held.iter().cloned().chain([self.typed.clone()]))
+        let mut non_empty = 0usize;
+        let mut total = 0usize;
+        for piece in
+            self.held.iter().map(String::as_str).chain(std::iter::once(self.typed.as_str()))
+        {
+            if !piece.is_empty() {
+                non_empty = non_empty.saturating_add(1);
+                total = total.saturating_add(piece.len());
+            }
+        }
+        if non_empty == 0 {
+            return String::new();
+        }
+        let mut out = String::with_capacity(total.saturating_add(non_empty.saturating_sub(1)));
+        for piece in
+            self.held.iter().map(String::as_str).chain(std::iter::once(self.typed.as_str()))
+        {
+            if piece.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(piece);
+        }
+        out
     }
 
     /// One string for the next launch's [`decode`](Self::decode). Empty when
@@ -231,11 +283,17 @@ impl Parked {
         if self.is_empty() {
             return String::new();
         }
-        let mut out = String::from(PARKED_MAGIC);
+        // Each item adds `<tag><len>:<text>`; up to 22 bytes of framing per item.
+        let cap = self.held.iter().fold(
+            PARKED_MAGIC.len().saturating_add(22).saturating_add(self.typed.len()),
+            |acc, text| acc.saturating_add(22).saturating_add(text.len()),
+        );
+        let mut out = String::with_capacity(cap);
+        out.push_str(PARKED_MAGIC);
         for text in &self.held {
-            out.push_str(&format!("h{}:{text}", text.len()));
+            let _ = write!(out, "h{}:{text}", text.len());
         }
-        out.push_str(&format!("t{}:{}", self.typed.len(), self.typed));
+        let _ = write!(out, "t{}:{}", self.typed.len(), self.typed);
         out
     }
 
@@ -250,13 +308,13 @@ impl Parked {
         let mut held = Vec::new();
         loop {
             let tag = rest.chars().next()?;
-            let (len, after) = rest[tag.len_utf8()..].split_once(':')?;
+            let (len, after) = rest.get(tag.len_utf8()..)?.split_once(':')?;
             if len.is_empty() || !len.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             let len: usize = len.parse().ok()?;
-            let text = after.get(..len)?;
-            rest = &after[len..];
+            let (text, tail) = after.split_at_checked(len)?;
+            rest = tail;
             match tag {
                 'h' => held.push(text.to_owned()),
                 't' if rest.is_empty() => return Some(Self { held, typed: text.to_owned() }),
@@ -508,5 +566,22 @@ mod tests {
         for encoded in bad {
             assert_eq!(Parked::decode(&encoded), Parked::default(), "{encoded:?}");
         }
+    }
+
+    #[test]
+    fn text_of_and_parked_skip_empty_parts_and_preserve_multi_part_sends() {
+        let s1 = vec![text_part(""), other("att-1")];
+        let s2 = vec![text_part(""), text_part("hi"), text_part(" there")];
+        let s3 = vec![other("att-2")];
+        let s4 = vec![text_part("next")];
+        assert_eq!(
+            text_of([s1.as_slice(), s2.as_slice(), s3.as_slice(), s4.as_slice()]),
+            "hi there\nnext"
+        );
+        assert_eq!(text_of([s1.as_slice(), s3.as_slice()]), "");
+        let parked =
+            Parked { held: vec![String::new(), "a".into(), String::new()], typed: String::new() };
+        assert_eq!(parked.text(), "a");
+        assert_eq!(Parked::default().text(), "");
     }
 }

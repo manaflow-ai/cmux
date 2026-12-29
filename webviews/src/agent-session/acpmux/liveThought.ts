@@ -320,7 +320,7 @@ export function rowsWithLiveThoughts(rows: readonly AcpmuxRow[]): readonly Acpmu
     if (!entries.has(row.id)) continue;
     const live = withLiveThought(row);
     if (live === row) continue;
-    next ??= rows.slice();
+    if (next === undefined) next = rows.slice();
     next[index] = live;
   }
   return next ?? rows;

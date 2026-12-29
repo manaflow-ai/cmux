@@ -41,6 +41,7 @@ import { commandSummary } from "./commandActions";
 import { currentCommandRules } from "../session-info/commandLabelSettings";
 import { spanDuration } from "./turns";
 import { DisclosureChevron } from "./DisclosureChevron";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The longest a click waits for the registry before the note opens with what it has.
 export const OPEN_HOLD_MS = 1500;
@@ -79,18 +80,50 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
       fold.toggle();
       return;
     }
+    const startNow = Date.now();
+    const dueAt = startNow + OPEN_HOLD_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const clearTimer = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    let unsubscribe: () => void = () => {};
     const stop = () => {
-      clearTimeout(timer);
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      unsubscribe();
       if (holding.current === stop) holding.current = undefined;
     };
     const go = () => {
-      if (holding.current !== stop) return;
+      if (stopped || holding.current !== stop) return;
       stop();
       fold.setOpen(true);
     };
+    const arm = (now: number) => {
+      if (stopped || isPageHidden()) return;
+      clearTimer();
+      const remaining = Math.max(0, dueAt - now);
+      // timeout: hold background task note closed briefly while waiting for registry output
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (stopped) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        go();
+      }, remaining);
+    };
     holding.current = stop;
-    timer = setTimeout(go, OPEN_HOLD_MS);
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (stopped) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    arm(startNow);
     void reading.then(go);
   };
   const named = task.description?.trim() || commandSummary(t, task.command, currentCommandRules());

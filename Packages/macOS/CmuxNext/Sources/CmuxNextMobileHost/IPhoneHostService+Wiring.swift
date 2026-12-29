@@ -1,4 +1,3 @@
-public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
 public import CmuxNextDaemon
@@ -50,8 +49,8 @@ extension IPhoneHostService {
     ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
     ///     and hostd never hears `mobile.siteDataHandoff`).
     public func wire(auth: CloudAuth, daemon: IPhoneHostDaemonBridge,
-                     acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
-                     acpmuxEnvironment: AcpmuxEnvironment? = nil,
+                     acpmuxHost: @escaping @MainActor @Sendable () -> (any AcpmuxLocalConnectionProviding)?,
+                     acpmuxEnvironment: (any AcpmuxLineEnvironment)? = nil,
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
                      newChatPicks: @escaping @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() },
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
@@ -136,10 +135,8 @@ extension IPhoneHostService {
             },
             daemonColdStart: daemon.coldStart,
             acpmux: {
-                guard let host = await acpmuxHost(),
-                      let connection = try? await host.handshake(sessionId: nil).connection,
-                      connection.remote == nil else { return nil }
-                return (connection.url, connection.dashboardToken)
+                guard let host = await acpmuxHost() else { return nil }
+                return await host.localAcpmuxConnection()
             },
             fileRoots: {
                 guard let roots = settings()?.chatFileRoots else { return [] }

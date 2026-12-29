@@ -359,7 +359,7 @@ fn classic_settings_window_choices_come_over() {
         .map(|(key, value): (&str, Value)| (key.to_owned(), value))
         .collect(),
     );
-    let import = preference_edits(&BTreeSet::new(), &json!({}), &[own.clone()]);
+    let import = preference_edits(&BTreeSet::new(), &json!({}), std::slice::from_ref(&own));
     let mut root = json!({});
     for (path, value) in &import.edits {
         root = crate::value::with_value(&root, value.clone(), path);
@@ -465,7 +465,9 @@ fn a_custom_engine_needs_a_template_in_the_end() {
     });
     // The file's own empty template wins, so the engine would search with Google: it stays unset.
     let file = json!({ "browser": { "customSearchEngine": { "search": "" } } });
-    assert!(preference_edits(&BTreeSet::new(), &file, &[source.clone()]).edits.is_empty());
+    assert!(
+        preference_edits(&BTreeSet::new(), &file, std::slice::from_ref(&source)).edits.is_empty()
+    );
     // The file's own template serves the classic engine.
     let file =
         json!({ "browser": { "customSearchEngine": { "search": "https://mine.example/?q=%s" } } });

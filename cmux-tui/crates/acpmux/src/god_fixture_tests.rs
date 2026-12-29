@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
+use crate::store::{EventRecord, MemoryStore, SessionMeta, Store, StoreOps};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// A journaled store's refusal while its writer is behind (`AppendError::Backlog`).
@@ -17,6 +17,7 @@ struct Behind {
     waits: AtomicUsize,
 }
 
+impl StoreOps for Behind {}
 impl Store for Behind {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()
@@ -72,6 +73,7 @@ fn a_chat_is_written_whole_through_a_store_whose_writer_falls_behind() {
 #[test]
 fn a_writer_still_behind_after_the_wait_is_an_error() {
     struct Stuck(MemoryStore);
+    impl StoreOps for Stuck {}
     impl Store for Stuck {
         fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
             self.0.list()

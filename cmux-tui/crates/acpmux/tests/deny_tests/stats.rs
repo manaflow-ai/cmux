@@ -315,6 +315,7 @@ fn stats_a_prompt_after_a_dead_turn_ends_it_at_its_last_record() {
 #[test]
 fn stats_an_unreadable_log_is_skipped() {
     struct Torn(MemoryStore);
+    impl acpmux::store::StoreOps for Torn {}
     impl Store for Torn {
         fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
             self.0.list()

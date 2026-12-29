@@ -26,6 +26,14 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
         return InTreePageCensus(contentInWindow: now.contentInWindow, widgetDrawing: now.widgetDrawing)
     }
 
+    struct HoleKey: Equatable {
+        let hole: CEFPageHole
+        let bounds: CGRect
+    }
+
+    /// Last hole + bounds committed to `layer.mask`, skipping redundant mask path rebuilds on unchanged resize ticks.
+    private(set) var appliedHoleKey: HoleKey?
+
     /// Where the page shows none of its pixels (the New Tab page's hole, ``CEFPageHole``): the window backdrop shows
     /// there, and a press there goes to the host view (``hitTest(_:)``).
     var hole: CEFPageHole = .none {
@@ -71,6 +79,7 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     /// actions off, and every layer of the page takes no implicit action for these keys (``quietPageLayers(of:depth:)``).
     nonisolated static let quietActionKeys = ["hidden", "opacity", "contents", "sublayers", "onOrderIn", "onOrderOut",
                                              "bounds", "position", "backgroundColor"]
+    private static let defaultQuietActions: [String: any CAAction] = Dictionary(uniqueKeysWithValues: quietActionKeys.map { ($0, NSNull()) })
 
     override func addSubview(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo otherView: NSView?) {
         let was = CATransaction.disableActions()
@@ -157,13 +166,16 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     }
 
     private static func quiet(_ layer: CALayer, depth: Int) {
-        var actions = layer.actions ?? [:]
-        var added = false
-        for key in quietActionKeys where actions[key] == nil {
-            actions[key] = NSNull()
-            added = true
+        if let existing = layer.actions {
+            var actions: [String: any CAAction]?
+            for key in quietActionKeys where existing[key] == nil {
+                if actions == nil { actions = existing }
+                actions?[key] = NSNull()
+            }
+            if let actions { layer.actions = actions }
+        } else {
+            layer.actions = defaultQuietActions
         }
-        if added { layer.actions = actions }
         guard depth < 5, let sublayers = layer.sublayers else { return }
         for sublayer in sublayers { quiet(sublayer, depth: depth + 1) }
     }
@@ -186,6 +198,9 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
 
     private func applyHole() {
         guard let layer else { return }
+        let key = HoleKey(hole: hole, bounds: layer.bounds)
+        if appliedHoleKey == key, (hole == .none ? layer.mask == nil : layer.mask != nil) { return }
+        appliedHoleKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }

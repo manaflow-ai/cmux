@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Screen group changes as protocol-v2 state operations (`state-resources-v1`,

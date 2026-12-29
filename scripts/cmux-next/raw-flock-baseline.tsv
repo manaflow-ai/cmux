@@ -1,4 +1,5 @@
 # path	matching lines	why the raw file lock stays (check-no-raw-flock.py; the count only goes down; move a site to cmux_file_lock::FileLock and lower its row)
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/locking.rs	2	c-agenthost lock audit: unlocking Drop: Guard, Drop at line 18 does flock LOCK_UN; lines 138 and 181 are tests.
 cmux-tui/crates/acpmux/src/agent_host/host.rs	1	c-agenthost lock audit: held for the process life: Host liveness lock (lock_live_file) is held for the host process life; O_CLOEXEC std File.
 cmux-tui/crates/acpmux/src/agent_host/mod.rs	2	c-agenthost lock audit: explicit unlock: liveness_of probe unlocks at once with LOCK_UN at line 571.
 cmux-tui/crates/acpmux/src/agent_host/wait.rs	6	c-agenthost lock audit: explicit unlock: take_death_lock unlocks at 132, dead_now_in probe at 207, test at 237, all before close.
@@ -27,17 +28,17 @@ cmux-tui/crates/cmux-remote/src/owner_lock.rs	2	c-agenthost lock audit: unlockin
 cmux-tui/crates/cmux-remote/src/secrets/replay.rs	2	c-agenthost lock audit: unlocking Drop: Lock, Drop at line 60 calls unlock().
 cmux-tui/crates/cmux-tasks/src/store/mod.rs	1	c-agenthost lock audit: audit OK lifetime (owner) / no spawn (CLI fallback)
 cmux-tui/crates/cmux-tui-core/src/browser_host_activation.rs	1	c-agenthost lock audit: audit OK lifetime: socket locks held for the daemon's life by design
-cmux-tui/crates/cmux-tui-hosts/src/diagnostics/hook_queue.rs	1	c-agenthost lock audit: explicit unlock: shared_count unlocks at line 341 before close.
-cmux-tui/crates/cmux-tui-git/src/git_ops/worktree_setup.rs	1	c-agenthost lock audit: hold() run lock passed to the setup shell as fd 7: by design (recorded 2026-11-13)
 cmux-tui/crates/cmux-tui-core/src/server/listen.rs	1	c-agenthost lock audit: unlocking Drop: SocketStartLock, Drop at line 238 unlocks; replaced-file path unlocks at 285; line 360 is helper fn lock.
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/unix.rs	2	c-agenthost lock audit: explicit unlock: probe_lease unlocks at line 235 at once.
-cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/unix/lease.rs	7	c-agenthost lock audit: unlocking Drop: Drops at 47, 196, 203 unlock; gap: a ? after lock (try_clone, second validate) closes a locked File. 156 is a helper.
-cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/pty_lock.rs	2	c-agenthost lock audit: held for the process life: PtyOwnershipLock held for host process life by design; no Drop unlock; retry path closes a locked unlinked file; 49 helper.
 cmux-tui/crates/cmux-tui-core/src/workspace_registry.rs	1	c-agenthost lock audit: live-marker lease: reset CLI, no spawn
 cmux-tui/crates/cmux-tui-core/src/workspace_registry/premigrate.rs	1	c-agenthost lock audit: audit OK no spawn: premigrate runs before any child starts
 cmux-tui/crates/cmux-tui-core/src/workspace_registry/terminal_state_end.rs	1	c-agenthost lock audit: explicit unlock: Waits with lock then unlocks at once (line 140).
+cmux-tui/crates/cmux-tui-git/src/git_ops/worktree_setup.rs	1	c-agenthost lock audit: hold() run lock passed to the setup shell as fd 7: by design (recorded 2026-11-13)
+cmux-tui/crates/cmux-tui-hosts/src/diagnostics/hook_queue.rs	1	c-agenthost lock audit: explicit unlock: shared_count unlocks at line 341 before close.
 cmux-tui/crates/cmux-tui-image-paste/src/image_paste_file.rs	1	c-agenthost lock audit: unlocking Drop: ImagePasteFile Drop at 494 unlocks; gap: errors after try_lock before Self exists close it. 458 is helper try_lock.
 cmux-tui/crates/cmux-tui-platform/src/host_exe/macos.rs	3	c-agenthost lock audit: explicit unlock: remove_if_unused unlocks at line 460; line 409 is a process-life LOCK_SH (mem::forget, O_CLOEXEC).
+cmux-tui/crates/cmux-tui-runtime/src/terminal_host_sys/unix/lease.rs	7	c-agenthost lock audit: unlocking Drop: Drops at 47, 196, 203 unlock; gap: a ? after lock (try_clone, second validate) closes a locked File. 156 is a helper.
+cmux-tui/crates/cmux-tui-runtime/src/terminal_host_unix/pty_lock.rs	1	c-agenthost lock audit: held for the process life: PtyOwnershipLock held for host process life by design; no Drop unlock; retry path closes a locked unlinked file; 49 helper.
 cmux-tui/crates/cmux-tui/src/cli/chief/launch.rs	1	c-agenthost lock audit: audit OK no spawn: close-only probe in a CLI that starts no child at that point
 cmux-tui/crates/cmux-tui/src/cli/cloud_secret.rs	1	c-agenthost lock audit: audit OK no spawn while the index lock is held
 cmux-tui/crates/cmux-tui/src/cli/setup/cloud_machine/state.rs	1	c-agenthost lock audit: OK no spawn (lane check 2026-11-13; no audit row): held for one setup run, the module starts no child
@@ -49,4 +50,3 @@ cmux-tui/crates/cmux-tui/src/plugin_manager.rs	1	c-agenthost lock audit: unlocki
 cmux-tui/crates/cmux-tui/src/provider_notice_identity.rs	2	c-agenthost lock audit: unlocking Drop: IdentityLeaseLock, Drop at line 82 does flock LOCK_UN.
 cmux-tui/crates/cmux-tui/src/remote_cli/daemon_lifecycle.rs	1	c-agenthost lock audit: audit OK: start lock held across spawn() on the holding thread only; O_CLOEXEC, spawn returns after the child's exec
 cmux-tui/crates/cmux-tui/src/remote_runtime/client_socket.rs	3	c-agenthost lock audit: unlocking Drop: OwnerFileLock, Drop at line 15 does flock LOCK_UN.
-cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/locking.rs	2	c-agenthost lock audit: unlocking Drop: Guard, Drop at line 18 does flock LOCK_UN; lines 138 and 181 are tests.

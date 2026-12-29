@@ -34,17 +34,20 @@
 
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::panic::Location;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::task::{AbortHandle, JoinHandle};
 
+mod live;
 pub mod polling;
+
+use live::{Live, LiveList, TaskName};
+use polling::PollName;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -59,75 +62,9 @@ pub struct Scope {
     /// The ancestors' trackers and live tables: a child's task counts in each
     /// ancestor's join and report.
     ancestors: Vec<(TaskTracker, Arc<Live>)>,
+    /// Pre-built `[self.live, ancestors...]` list shared across spawns with zero Vec allocs.
+    all_live: LiveList,
     closed: AtomicBool,
-}
-
-/// The tasks still running, by id: what each is called and how to abort it.
-#[derive(Default)]
-struct Live(Mutex<LiveTable>);
-
-/// One live table, under one lock: a task's row and its abort handle, and whether the owner's
-/// close is past its wait (`aborting`). A spawn fills in its handle under the same lock, so a
-/// task a close could not abort yet (its handle was not in) is aborted by its own spawn.
-#[derive(Default)]
-struct LiveTable {
-    tasks: HashMap<u64, (TaskName, Option<AbortHandle>)>,
-    aborting: bool,
-}
-
-impl Live {
-    fn lock(&self) -> std::sync::MutexGuard<'_, LiveTable> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Fill in task `id`'s abort handle; abort it now when this table's close is past its wait.
-    /// A task that already ended removed its row: nothing to fill in.
-    fn fill_in(&self, id: u64, abort: &AbortHandle) {
-        let mut table = self.lock();
-        let aborting = table.aborting;
-        if let Some((_, slot)) = table.tasks.get_mut(&id) {
-            if aborting {
-                abort.abort();
-            } else {
-                *slot = Some(abort.clone());
-            }
-        }
-    }
-
-    /// The close's end: from now on every task of this table, and every one whose spawn has not
-    /// filled in its handle yet, is aborted. The names of the ones still running, sorted.
-    fn abort_all(&self) -> Vec<String> {
-        let mut table = self.lock();
-        table.aborting = true;
-        let mut names: Vec<String> = table
-            .tasks
-            .values()
-            .map(|(name, abort)| {
-                if let Some(abort) = abort {
-                    abort.abort();
-                }
-                name.to_string()
-            })
-            .collect();
-        names.sort();
-        names
-    }
-}
-
-/// What a task is called in a report: its name, or where it was spawned.
-#[derive(Clone, Copy, Debug)]
-enum TaskName {
-    Named(&'static str),
-    At(&'static Location<'static>),
-}
-
-impl fmt::Display for TaskName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Named(name) => f.write_str(name),
-            Self::At(at) => write!(f, "{}:{}", at.file(), at.line()),
-        }
-    }
 }
 
 static NEXT_TASK: AtomicU64 = AtomicU64::new(0);
@@ -141,15 +78,13 @@ tokio::task_local! {
 /// holds the ancestors' tracker tokens until then.
 struct Running {
     id: u64,
-    tables: Vec<Arc<Live>>,
+    tables: LiveList,
     _ancestors: Vec<TaskTrackerToken>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        for table in &self.tables {
-            table.lock().tasks.remove(&self.id);
-        }
+        self.tables.remove_all(self.id);
     }
 }
 
@@ -191,12 +126,15 @@ impl fmt::Display for CloseReport {
 impl Scope {
     /// A scope for `owner` (the name its reports and warnings use).
     pub fn new(owner: &'static str) -> Self {
+        let live = Arc::default();
+        let all_live = LiveList::One(Arc::clone(&live));
         Self {
             owner,
             tracker: TaskTracker::new(),
             cancel: CancellationToken::new(),
-            live: Arc::default(),
+            live,
             ancestors: Vec::new(),
+            all_live,
             closed: AtomicBool::new(false),
         }
     }
@@ -204,14 +142,20 @@ impl Scope {
     /// A scope inside this one: cancelled with it, and its tasks joined (and
     /// reported) by this one's close as well as its own.
     pub fn child(&self, owner: &'static str) -> Self {
-        let mut ancestors = vec![(self.tracker.clone(), self.live.clone())];
+        let live = Arc::default();
+        let mut ancestors = Vec::with_capacity(self.ancestors.len().saturating_add(1));
+        ancestors.push((self.tracker.clone(), Arc::clone(&self.live)));
         ancestors.extend(self.ancestors.iter().cloned());
+        let mut live_list = Vec::with_capacity(ancestors.len().saturating_add(1));
+        live_list.push(Arc::clone(&live));
+        live_list.extend(ancestors.iter().map(|(_, ancestor_live)| Arc::clone(ancestor_live)));
         Self {
             owner,
             tracker: TaskTracker::new(),
             cancel: self.cancel.child_token(),
-            live: Arc::default(),
+            live,
             ancestors,
+            all_live: LiveList::Many(Arc::from(live_list)),
             closed: AtomicBool::new(false),
         }
     }
@@ -267,27 +211,21 @@ impl Scope {
     }
 
     #[inline(never)]
-    fn prepare_spawn(&self, name: TaskName) -> (u64, Vec<Arc<Live>>, Running, Arc<str>) {
+    fn prepare_spawn(&self, name: TaskName) -> (u64, Running, PollName) {
         let id = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
-        let mut tables = vec![self.live.clone()];
-        tables.extend(self.ancestors.iter().map(|(_, live)| live.clone()));
-        for table in &tables {
-            table.lock().tasks.insert(id, (name, None));
-        }
-        let running = Running {
-            id,
-            tables: tables.clone(),
-            _ancestors: self.ancestors.iter().map(|(tracker, _)| tracker.token()).collect(),
+        self.all_live.insert_all(id, name);
+        let ancestor_tokens = if self.ancestors.is_empty() {
+            Vec::new()
+        } else {
+            self.ancestors.iter().map(|(tracker, _)| tracker.token()).collect()
         };
-        let label: Arc<str> = Arc::from(name.to_string());
-        (id, tables, running, label)
+        let running = Running { id, tables: self.all_live.clone(), _ancestors: ancestor_tokens };
+        (id, running, PollName::from_task_name(name))
     }
 
     #[inline(never)]
-    fn finish_spawn(tables: Vec<Arc<Live>>, id: u64, abort: &AbortHandle) {
-        for table in &tables {
-            table.fill_in(id, abort);
-        }
+    fn finish_spawn(&self, id: u64, abort: AbortHandle) {
+        self.all_live.fill_in_all(id, abort);
     }
 
     fn spawn_as<F>(&self, name: TaskName, future: F) -> JoinHandle<F::Output>
@@ -295,17 +233,17 @@ impl Scope {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        let (id, tables, running, label) = self.prepare_spawn(name);
+        let (id, running, label) = self.prepare_spawn(name);
         // The task knows its own id: a task that holds the last handle of its owner drops the
         // owner, and this scope, as it ends, and that drop leaves the task itself out.
         // Named while polled: a stall watch reads which task a stuck thread is inside
         // (`polling.rs`).
         let handle = self.tracker.spawn(CURRENT_TASK.scope(id, async move {
             let _running = running;
-            polling::named(label, future).await
+            polling::named_task(label, future).await
         }));
         let abort = handle.abort_handle();
-        Self::finish_spawn(tables, id, &abort);
+        self.finish_spawn(id, abort);
         handle
     }
 
@@ -376,14 +314,18 @@ impl Drop for Scope {
         }
         // A task of this scope that drops it (it held the owner's last handle) is ending.
         let current = CURRENT_TASK.try_with(|id| *id).ok();
-        let mut running: Vec<String> = self
-            .live
-            .lock()
-            .tasks
-            .iter()
-            .filter(|(id, _)| Some(**id) != current)
-            .map(|(_, (name, _))| name.to_string())
-            .collect();
+        let mut running: Vec<String> = {
+            let table = self.live.lock();
+            if table.tasks.is_empty() {
+                return;
+            }
+            table
+                .tasks
+                .iter()
+                .filter(|(id, _)| Some(**id) != current)
+                .map(|(_, (name, _))| name.to_string())
+                .collect()
+        };
         if running.is_empty() {
             return;
         }

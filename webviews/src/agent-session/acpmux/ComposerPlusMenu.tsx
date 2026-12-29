@@ -23,7 +23,7 @@ import { toolbarButtonsFrom, type ToolbarButton } from "./composer/toolbarButton
 import { composerPlusMenuSections, composerActionIcon, composerPlusReturnVerb } from "./composerPlusMenuModel";
 import { acpmuxPerf } from "./perf";
 import { useStableHandlers } from "./stableHandlers";
-import { memo, useEffect } from "react";
+import { memo, useEffect, type ReactNode } from "react";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
 import { registerPicker } from "./pickerOpeners";
 
@@ -126,25 +126,37 @@ const MemoPlusMenu = memo(function PlusMenu({
       {...(onOpen ? { onOpen } : {})}
     />
   );
-  const available = buttons.flatMap(({ action, label }) => {
-    const entry = entries.find((row) => row.action.kind === "command" && row.action.id === action);
-    if (!entry || (!onExtension && !isComposerCommand(action))) return [];
+  if (buttons.length === 0) return plus;
+  const available: ReactNode[] = [];
+  for (let i = 0; i < buttons.length; i += 1) {
+    const { action, label } = buttons[i]!;
+    if (!onExtension && !isComposerCommand(action)) continue;
+    let entry: ComposerPlusEntry | undefined;
+    for (let j = 0; j < entries.length; j += 1) {
+      const row = entries[j]!;
+      if (row.action.kind === "command" && row.action.id === action) {
+        entry = row;
+        break;
+      }
+    }
+    if (!entry) continue;
     const title = label ?? entry.name;
-    return [
+    const matched = entry;
+    available.push(
       <Tooltip key={action} label={title}>
         <Button
           size="sm"
           variant="ghost"
           icon
           aria-label={title}
-          onClick={() => runComposerPlusAction(entry.action, handlers)}
+          onClick={() => runComposerPlusAction(matched.action, handlers)}
         >
-          {composerActionIcon(entry, planning)}
+          {composerActionIcon(matched, planning)}
         </Button>
       </Tooltip>,
-    ];
-  });
-  if (!available.length) return plus;
+    );
+  }
+  if (available.length === 0) return plus;
   return (
     <span className="acpmux-composer-extension-tools">
       {plus}

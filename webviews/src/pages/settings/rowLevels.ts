@@ -82,21 +82,42 @@ export function arrangeGroups(
 
   // A link to a hidden row (a search result, Return in search) shows it in its place on its card,
   // so the link never lands on a page without its row.
-  const shown = (row: SchemaRow) => ROW_LEVELS.levels[row.key] !== "hidden" || row.key === focus;
-  const sorted: ArrangedGroup[] = groups.map((group) => ({ ...group, rows: group.rows.filter(shown) }));
-  const byKey = new Map(sorted.map((group) => [group.key, group]));
-  const gone = new Set<string>();
-  for (const merge of ROW_LEVELS.merges[categoryId] ?? []) {
-    const into = byKey.get(merge.into);
-    if (!into) continue;
-    for (const key of merge.from) {
-      const from = byKey.get(key);
-      if (!from || from === into) continue;
-      into.rows = [...into.rows, ...from.rows];
-      gone.add(key);
+  const sorted: ArrangedGroup[] = [];
+  const byKey = new Map<string, ArrangedGroup>();
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    const rows: SchemaRow[] = [];
+    for (let r = 0; r < group.rows.length; r += 1) {
+      const row = group.rows[r]!;
+      if (ROW_LEVELS.levels[row.key] !== "hidden" || row.key === focus) rows.push(row);
     }
-    if (merge.title === "") into.untitled = true;
-    else into.title = { text: merge.title, key: null };
+    const arranged: ArrangedGroup = { ...group, rows };
+    sorted.push(arranged);
+    byKey.set(arranged.key, arranged);
   }
-  return sorted.filter((group) => !gone.has(group.key) && group.rows.length > 0);
+  const gone = new Set<string>();
+  const merges = ROW_LEVELS.merges[categoryId];
+  if (merges) {
+    for (let m = 0; m < merges.length; m += 1) {
+      const merge = merges[m]!;
+      const into = byKey.get(merge.into);
+      if (!into) continue;
+      const targetRows = into.rows as SchemaRow[];
+      for (let f = 0; f < merge.from.length; f += 1) {
+        const key = merge.from[f]!;
+        const from = byKey.get(key);
+        if (!from || from === into) continue;
+        for (let r = 0; r < from.rows.length; r += 1) targetRows.push(from.rows[r]!);
+        gone.add(key);
+      }
+      if (merge.title === "") into.untitled = true;
+      else into.title = { text: merge.title, key: null };
+    }
+  }
+  const out: ArrangedGroup[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const group = sorted[i]!;
+    if (!gone.has(group.key) && group.rows.length > 0) out.push(group);
+  }
+  return out;
 }

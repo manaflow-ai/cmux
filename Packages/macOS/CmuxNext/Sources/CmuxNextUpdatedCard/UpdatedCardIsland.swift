@@ -2,7 +2,6 @@ public import AppKit
 public import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextDesignTokens
-import CmuxNextWakeups
 import Foundation
 
 /// The sidebar's "Updated to Nightly" card, drawn natively in AppKit so it wraps at the sidebar's

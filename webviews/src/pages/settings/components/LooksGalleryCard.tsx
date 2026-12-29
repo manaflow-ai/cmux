@@ -8,6 +8,7 @@
 // the host's bundled CLI (`cmux.settings.looks`), so the card and the CLI never differ. The list is
 // read with the section (sectionQueries) and again after each change; it does not poll. Opened at
 // this card by `#/settings/appearance?focus=card.looksGallery`.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -157,7 +158,18 @@ export function LooksGalleryView({
 }) {
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (reveal) card.current?.scrollIntoView?.({ block: "start" });
+    const element = card.current;
+    if (!reveal || !element) return;
+    if (!isPageHidden(element.ownerDocument)) {
+      element.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      element.scrollIntoView?.({ block: "start" });
+    }, element.ownerDocument);
+    return stop;
   }, [reveal]);
   const looks = gallery?.looks ?? [];
   const stack = gallery?.stack ?? [];
@@ -344,19 +356,47 @@ function LookPreviewImage({
   useEffect(() => {
     const element = frame.current;
     if (!element || near) return;
+    const doc = element.ownerDocument;
     if (!hasIntersectionObserver(element)) {
-      setNear(true);
-      return;
-    }
-    return observeElementIntersection(
-      element,
-      (entry, stop) => {
-        if (!entry.isIntersecting) return;
+      if (!isPageHidden(doc)) {
+        setNear(true);
+        return;
+      }
+      const stop = onPageVisibilityChange((hidden) => {
+        if (hidden) return;
         stop();
         setNear(true);
-      },
-      { rootMargin: "200px 0px" },
-    );
+      }, doc);
+      return stop;
+    }
+    let stopObserve: (() => void) | null = null;
+    const start = () => {
+      if (stopObserve || isPageHidden(doc)) return;
+      stopObserve = observeElementIntersection(
+        element,
+        (entry, stop) => {
+          if (!entry.isIntersecting || isPageHidden(doc)) return;
+          stop();
+          stopObserve = null;
+          setNear(true);
+        },
+        { rootMargin: "200px 0px" },
+      );
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        stopObserve?.();
+        stopObserve = null;
+      } else {
+        start();
+      }
+    }, doc);
+    start();
+    return () => {
+      stopVisibility();
+      stopObserve?.();
+      stopObserve = null;
+    };
   }, [near]);
   const preview = useQuery({ ...lookPreviewQuery(loadPreview, look.id, scheme), enabled: near });
   const image = preview.data?.dataUrl ?? null;
@@ -398,12 +438,26 @@ function ConsentSheet({
   // It draws under the gallery, maybe screens below the tile whose Install opened it: it scrolls into
   // view and takes focus on Cancel, the safe answer.
   useLayoutEffect(() => {
-    sheet.current?.scrollIntoView?.({ block: "nearest" });
-    focusRoute(
-      sheet.current?.querySelector<HTMLButtonElement>('[data-looks-action="cancel"]'),
-      "person",
-      "the person's Install opened the look's consent card: Cancel",
-    );
+    const element = sheet.current;
+    if (!element) return;
+    const revealSheet = () => {
+      element.scrollIntoView?.({ block: "nearest" });
+      focusRoute(
+        element.querySelector<HTMLButtonElement>('[data-looks-action="cancel"]'),
+        "person",
+        "the person's Install opened the look's consent card: Cancel",
+      );
+    };
+    if (!isPageHidden(element.ownerDocument)) {
+      revealSheet();
+      return;
+    }
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      revealSheet();
+    }, element.ownerDocument);
+    return stop;
   }, [card]);
   const lines = consentLines(card);
   return (
@@ -479,12 +533,26 @@ function RemoveSheet({
   const sheet = useRef<HTMLDivElement>(null);
   const title = t("settingsPage.looksGallery.removeTitle", layer.name);
   useLayoutEffect(() => {
-    sheet.current?.scrollIntoView?.({ block: "nearest" });
-    focusRoute(
-      sheet.current?.querySelector<HTMLButtonElement>('[data-looks-action="cancel"]'),
-      "person",
-      "the person's Uninstall opened the confirmation: Cancel",
-    );
+    const element = sheet.current;
+    if (!element) return;
+    const revealSheet = () => {
+      element.scrollIntoView?.({ block: "nearest" });
+      focusRoute(
+        element.querySelector<HTMLButtonElement>('[data-looks-action="cancel"]'),
+        "person",
+        "the person's Uninstall opened the confirmation: Cancel",
+      );
+    };
+    if (!isPageHidden(element.ownerDocument)) {
+      revealSheet();
+      return;
+    }
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      revealSheet();
+    }, element.ownerDocument);
+    return stop;
   }, [layer]);
   return (
     <div

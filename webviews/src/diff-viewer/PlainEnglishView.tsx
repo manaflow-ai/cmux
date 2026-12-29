@@ -14,6 +14,8 @@
 // below moves and the scroll position stays put. Reduce Motion fades it in without the slide.
 import { PatchDiff } from "@pierre/diffs/react";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../ui/virtualRange";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons";
 import type { DiffViewerLabelResolver } from "../labels";
@@ -154,10 +156,7 @@ export function PlainEnglishView({ files, store, label, codeOptions, onOpenInDif
     paddingEnd: PADDING_END,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (focusedItem >= 0 && !indexes.includes(focusedItem)) {
-        indexes.push(focusedItem);
-        indexes.sort((a, b) => a - b);
-      }
+      insertSortedUnique(indexes, focusedItem, model.items.length - 1);
       return indexes;
     },
     onChange: (instance) => {
@@ -295,11 +294,45 @@ function useNearWindow(
   const modelRef = useRef(model);
   modelRef.current = model;
   const frame = useRef(0);
+  const pendingPublish = useRef(false);
+  const stopVisibility = useRef<(() => void) | null>(null);
   const observer = useRef<IntersectionObserver | null>(null);
   const publish = useCallback(() => {
+    const flushWhenVisible = (doc: Document | undefined) => {
+      pendingPublish.current = true;
+      if (stopVisibility.current || !doc) return;
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (hidden) return;
+        const stop = stopVisibility.current;
+        stopVisibility.current = null;
+        stop?.();
+        if (!pendingPublish.current || !scroller.current) return;
+        pendingPublish.current = false;
+        publish();
+      }, doc);
+    };
+    const doc = scroller.current?.ownerDocument;
+    if (isPageHidden(doc)) {
+      if (frame.current) {
+        cancelAnimationFrame(frame.current);
+        frame.current = 0;
+      }
+      flushWhenVisible(doc);
+      return;
+    }
+    pendingPublish.current = false;
+    if (stopVisibility.current) {
+      stopVisibility.current();
+      stopVisibility.current = null;
+    }
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
+      const liveDoc = scroller.current?.ownerDocument;
+      if (isPageHidden(liveDoc)) {
+        flushWhenVisible(liveDoc);
+        return;
+      }
       // The near rows sorted by their place: as many as are mounted, never the whole diff.
       const { order, place } = modelRef.current;
       const places: number[] = [];
@@ -310,7 +343,7 @@ function useNearWindow(
       places.sort((a, b) => a - b);
       store.want(places.map((at) => order[at]!));
     });
-  }, [store]);
+  }, [scroller, store]);
   useEffect(() => {
     const root = scroller.current;
     if (!root || typeof IntersectionObserver === "undefined") return;
@@ -333,6 +366,9 @@ function useNearWindow(
       observer.current = null;
       if (frame.current) cancelAnimationFrame(frame.current);
       frame.current = 0;
+      stopVisibility.current?.();
+      stopVisibility.current = null;
+      pendingPublish.current = false;
     };
   }, [publish, scroller]);
   // A new diff keeps the rows still in it near; the queue follows the new order.

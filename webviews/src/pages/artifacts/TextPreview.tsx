@@ -4,6 +4,7 @@
 // in flow between spacer blocks (as in DiffLines.tsx), with selection pinning and coordinated copy
 // across unmounted lines (virtualCopy.ts).
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import {
   memo,
   useCallback,
@@ -170,16 +171,8 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
     overscan: Math.max(MIN_OVERSCAN, Math.ceil(viewportHeight / (lineHeight.current || LINE_ESTIMATE))),
     rangeExtractor: (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range);
-      if (pinned.length === 0) return indexes;
-      let added = false;
-      for (let i = 0; i < pinned.length; i += 1) {
-        const at = pinned[i]!;
-        if (at < lines.length && !indexes.includes(at)) {
-          indexes.push(at);
-          added = true;
-        }
-      }
-      if (added) indexes.sort((a, b) => a - b);
+      const max = lines.length - 1;
+      for (let i = 0; i < pinned.length; i += 1) insertSortedUnique(indexes, pinned[i]!, max);
       return indexes;
     },
   });

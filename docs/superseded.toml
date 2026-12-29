@@ -47,7 +47,7 @@ projection (`cmux link project`): no folder copy before the chat runs. acpmux's 
 new_paths = [
   "cloud-ts/apps/cmux-bridge/src/cli-moves.ts",
   "cloud-ts/apps/cmux-bridge/src/moves.ts",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/project.rs",
 ]
 why = """
 A Move to Cloud on 2026-12-03 spent most of its time in this path: listing the folder, making a new
@@ -65,7 +65,7 @@ The whole-folder listing before any machine is picked (`cmux link start-chat pre
 move or a start waits on listing the whole folder before the machine starts.
 """
 paths = [
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/estimate.rs",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/estimate.rs",
 ]
 symbols = [
   '\.startChatPreflight(Answer)?\(',
@@ -79,7 +79,7 @@ mounts a stat-only manifest and reads bytes on first use, so nothing waits on a 
 machine (`link start-chat warm-spare`, cmux-cloud-start-core spare_setup.rs) while the manifest is made.
 """
 new_paths = [
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/project.rs",
   "cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs",
 ]
 why = "The largest step of a slow Move to Cloud on 2026-12-03 was this listing, run before the machine started."

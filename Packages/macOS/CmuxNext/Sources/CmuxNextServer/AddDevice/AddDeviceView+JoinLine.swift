@@ -153,7 +153,29 @@ extension AddDeviceView: NSTextFieldDelegate {
 /// "Waiting · expires in 9:41", redrawn on each countdown tick, in the attention color under a minute.
 @MainActor
 final class JoinLineCountdownLabel: NSTextField {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let isUrgent: Bool
+        let color: ColorKey
+    }
+
     private let model: MachineJoinLineModel
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColor: (@MainActor () -> Void)?
 
     init(model: MachineJoinLineModel) {
         self.model = model
@@ -185,16 +207,23 @@ final class JoinLineCountdownLabel: NSTextField {
     private func draw() {
         drawTracking = CancellableTracking.track {
             let left = model.secondsLeft ?? 0
-            stringValue = AddDeviceStrings.waitingExpires(left)
+            let nextText = AddDeviceStrings.waitingExpires(left)
+            if stringValue != nextText { stringValue = nextText }
             applyColor(secondsLeft: left)
         } onChange: { [weak self] in
             Task { @MainActor in self?.draw() }
         }.registration.held
     }
 
-    private func applyColor(secondsLeft: Int) {
+    func applyColor(secondsLeft: Int) {
+        let urgent = secondsLeft < 60
         performWithTheme {
-            textColor = secondsLeft < 60 ? Palette.attention : Palette.sheetText(.secondary)
+            let color = urgent ? Palette.attention : Palette.sheetText(.secondary)
+            let key = AppliedColorKey(isUrgent: urgent, color: ColorKey(color))
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            textColor = color
+            onApplyColor?()
         }
     }
 

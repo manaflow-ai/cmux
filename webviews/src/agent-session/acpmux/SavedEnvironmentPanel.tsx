@@ -66,14 +66,12 @@ export function SavedEnvironmentPanel({
 }: SavedEnvironmentPanelProps) {
   const t = useT();
   const id = useId();
-  const [draft, setDraft] = useState<SavedEnvironmentDraft>(
-    () =>
-      environment ?? {
-        name: "",
-        kind: initial?.kind ?? "local",
-        ...(initial?.folder ? { folder: initial.folder } : {}),
-      },
-  );
+  const [draft, setDraft] = useState<SavedEnvironmentDraft>(() => {
+    if (environment) return environment;
+    const next: SavedEnvironmentDraft = { name: "", kind: initial?.kind ?? "local" };
+    if (initial?.folder) next.folder = initial.folder;
+    return next;
+  });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -215,11 +213,11 @@ export function SavedEnvironmentPanel({
                   setBrowsing(false);
                   setBrowseFailed(false);
                   setError(undefined);
-                  setDraft(({ id: kept, name: named }) => ({
-                    ...(kept ? { id: kept } : {}),
-                    name: named,
-                    kind,
-                  }));
+                  setDraft(({ id: kept, name: named }) => {
+                    const next: SavedEnvironmentDraft = { name: named, kind };
+                    if (kept) next.id = kept;
+                    return next;
+                  });
                 }
               }}
             >
@@ -279,13 +277,9 @@ export function SavedEnvironmentPanel({
               }
               folders={folderChoices}
               remote={ssh}
-              {...(draft.folder ? { current: draft.folder } : {})}
+              current={draft.folder || undefined}
               onPick={(folder) => update({ folder })}
-              {...(!ssh && onBrowse
-                ? {
-                    onBrowse: browse,
-                  }
-                : {})}
+              onBrowse={!ssh && onBrowse ? browse : undefined}
             />
           </div>
         )}

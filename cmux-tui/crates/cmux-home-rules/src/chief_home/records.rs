@@ -27,7 +27,7 @@ fn int_value(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_u64().map(|n| n as i64))
-        .or_else(|| value.as_f64().map(|n| n as i64))
+        .or_else(|| value.as_f64().map(crate::ops::f64_to_i64_saturating))
 }
 
 fn objects<'a>(value: &'a Value, key: &str) -> Vec<&'a serde_json::Map<String, Value>> {

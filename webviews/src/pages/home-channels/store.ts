@@ -123,8 +123,14 @@ export class PendingCarry {
   /** Sends kept from before (a relaunch) go first, not sent, with Retry; their kept idempotency keys
    * mean a retry never sends twice. */
   restore(kept: readonly PendingSend[]): void {
-    const known = new Set(this.list.map((entry) => entry.key));
-    const back = kept.filter((entry) => !known.has(entry.key)).map((entry) => ({ ...entry, failed: true }));
+    if (kept.length === 0) return;
+    const known = new Set<string>();
+    for (let i = 0; i < this.list.length; i += 1) known.add(this.list[i]!.key);
+    const back: PendingSend[] = [];
+    for (let i = 0; i < kept.length; i += 1) {
+      const entry = kept[i]!;
+      if (!known.has(entry.key)) back.push({ ...entry, failed: true });
+    }
     if (back.length === 0) return;
     this.replace([...back, ...this.list]);
   }
@@ -521,7 +527,11 @@ export class HomeChannelsStore {
       const inbox = await this.client.call<HomeInbox>(HomeOps.inbox, {});
       // Conversations the reply did not change keep their objects (rows keep).
       const listed = keepUnchanged(this.snapshot.conversations, inbox.conversations);
-      const conversations = new Map(listed.map((c) => [c.id, c]));
+      const conversations = new Map<string, HomeConversation>();
+      for (let i = 0; i < listed.length; i += 1) {
+        const c = listed[i]!;
+        conversations.set(c.id, c);
+      }
       const selected =
         this.snapshot.selected && conversations.has(this.snapshot.selected)
           ? this.snapshot.selected
@@ -642,7 +652,13 @@ export class HomeChannelsStore {
     for (let page = 0; page < LINK_PAGES; page += 1) {
       const { selected, messages, hasOlder } = this.snapshot;
       if (generation !== this.generation || life !== this.life || selected !== id || !hasOlder) return;
-      if (messages.filter((m) => !threadOf(m)).length >= FILL_TOP_LEVEL) return;
+      let topLevel = 0;
+      for (let i = 0; i < messages.length; i += 1) {
+        if (!threadOf(messages[i]!)) {
+          topLevel += 1;
+          if (topLevel >= FILL_TOP_LEVEL) return;
+        }
+      }
       const before = messages[0]?.seq;
       await this.loadOlder();
       if (this.snapshot.messages[0]?.seq === before) return;
@@ -767,8 +783,9 @@ export class HomeChannelsStore {
     try {
       for (const [index, pending] of sends.entries()) {
         if (await this.deliver(pending)) continue;
-        const held = new Set(sends.slice(index + 1).map((entry) => entry.key));
-        if (held.size > 0) {
+        if (index + 1 < sends.length) {
+          const held = new Set<string>();
+          for (let j = index + 1; j < sends.length; j += 1) held.add(sends[j]!.key);
           this.set({
             pending: this.snapshot.pending.map((entry) => (held.has(entry.key) ? { ...entry, failed: true } : entry)),
           });
@@ -827,11 +844,17 @@ export class HomeChannelsStore {
   /** Redelivers split send `chain`'s failed messages in order, unless already going. */
   private resumeChain(chain: string): void {
     if (this.chainsInFlight.has(chain)) return;
-    const sends = this.snapshot.pending
-      .filter((entry) => entry.chain === chain && entry.failed)
-      .map((entry) => ({ ...entry, failed: false }));
+    const sends: PendingSend[] = [];
+    const sendsByKey = new Map<string, PendingSend>();
+    for (let i = 0; i < this.snapshot.pending.length; i += 1) {
+      const entry = this.snapshot.pending[i]!;
+      if (entry.chain === chain && entry.failed) {
+        const next = { ...entry, failed: false };
+        sends.push(next);
+        sendsByKey.set(next.key, next);
+      }
+    }
     if (sends.length === 0) return;
-    const sendsByKey = new Map(sends.map((send) => [send.key, send]));
     this.set({
       pending: this.snapshot.pending.map((entry) => sendsByKey.get(entry.key) ?? entry),
     });
@@ -904,8 +927,17 @@ export class HomeChannelsStore {
   /** Drops the pending sends these owner messages show (same client message id). */
   private settled(messages: readonly HomeMessage[]): readonly PendingSend[] | undefined {
     if (this.snapshot.pending.length === 0 || messages.length === 0) return undefined;
-    const keys = new Set(messages.map((message) => message.clientMessageId).filter(Boolean));
-    const left = this.snapshot.pending.filter((entry) => !keys.has(entry.key));
+    const keys = new Set<string>();
+    for (let i = 0; i < messages.length; i += 1) {
+      const id = messages[i]!.clientMessageId;
+      if (id) keys.add(id);
+    }
+    if (keys.size === 0) return undefined;
+    const left: PendingSend[] = [];
+    for (let i = 0; i < this.snapshot.pending.length; i += 1) {
+      const entry = this.snapshot.pending[i]!;
+      if (!keys.has(entry.key)) left.push(entry);
+    }
     return left.length === this.snapshot.pending.length ? undefined : left;
   }
 
@@ -1115,17 +1147,37 @@ export class HomeChannelsStore {
     const messages = this.withRetracting(this.snapshot.messages);
     const thread = view && this.withRetracting(view.messages);
     const patch: Partial<HomeSnapshot> = {};
-    if (messages !== this.snapshot.messages) patch.messages = messages;
-    if (view && thread && thread !== view.messages) patch.threadView = { ...view, messages: thread };
-    if (Object.keys(patch).length) this.set(patch);
+    let hasPatch = false;
+    if (messages !== this.snapshot.messages) {
+      patch.messages = messages;
+      hasPatch = true;
+    }
+    if (view && thread && thread !== view.messages) {
+      patch.threadView = { ...view, messages: thread };
+      hasPatch = true;
+    }
+    if (hasPatch) this.set(patch);
   }
 
   /** A refused delete: puts `original` back over the retracted copy. */
   private restoreRetracted(original: HomeMessage): void {
-    const back = (messages: readonly HomeMessage[]) =>
-      messages.some((m) => m.id === original.id && m.retracted && m.parts.length === 0)
-        ? messages.map((m) => (m.id === original.id && m.retracted ? original : m))
-        : messages;
+    const back = (messages: readonly HomeMessage[]) => {
+      let hasTarget = false;
+      for (let i = 0; i < messages.length; i += 1) {
+        const m = messages[i]!;
+        if (m.id === original.id && m.retracted && m.parts.length === 0) {
+          hasTarget = true;
+          break;
+        }
+      }
+      if (!hasTarget) return messages;
+      const out: HomeMessage[] = [];
+      for (let i = 0; i < messages.length; i += 1) {
+        const m = messages[i]!;
+        out.push(m.id === original.id && m.retracted ? original : m);
+      }
+      return out;
+    };
     const view = this.snapshot.threadView;
     const patch: Partial<HomeSnapshot> = { messages: back(this.snapshot.messages) };
     if (view) patch.threadView = { ...view, messages: back(view.messages) };
@@ -1271,17 +1323,34 @@ export class HomeChannelsStore {
     if (activity) patch.activity = activity;
     // The open thread's view also takes its root and replies from events (reply, edit).
     const view = this.snapshot.threadView;
-    // Merged copies: a reply without a root gets its thread's root (model `withThreadRoots`).
-    const merged = new Map((patch.messages ?? []).map((m) => [m.id, m]));
-    const threadIncoming = view
-      ? incoming.map((m) => merged.get(m.id) ?? m).filter((m) => m.id === view.root || threadOf(m) === view.root)
-      : [];
+    const threadIncoming: HomeMessage[] = [];
+    if (view && incoming.length > 0) {
+      // Merged copies: a reply without a root gets its thread's root (model `withThreadRoots`).
+      let merged: Map<string, HomeMessage> | null = null;
+      if (patch.messages && patch.messages.length > 0) {
+        merged = new Map<string, HomeMessage>();
+        for (let i = 0; i < patch.messages.length; i += 1) {
+          const msg = patch.messages[i]!;
+          merged.set(msg.id, msg);
+        }
+      }
+      for (let i = 0; i < incoming.length; i += 1) {
+        const raw = incoming[i]!;
+        const msg = merged?.get(raw.id) ?? raw;
+        if (msg.id === view.root || threadOf(msg) === view.root) threadIncoming.push(msg);
+      }
+    }
     if (view && threadIncoming.length > 0) {
       // Only what follows the loaded pages: a reply between pages comes with the next page.
       let tail = threadIncoming;
       if (view.hasMore) {
-        const loadedSeqs = new Set(view.messages.map((k) => k.seq));
-        tail = threadIncoming.filter((m) => loadedSeqs.has(m.seq));
+        const loadedSeqs = new Set<number>();
+        for (let i = 0; i < view.messages.length; i += 1) loadedSeqs.add(view.messages[i]!.seq);
+        tail = [];
+        for (let i = 0; i < threadIncoming.length; i += 1) {
+          const msg = threadIncoming[i]!;
+          if (loadedSeqs.has(msg.seq)) tail.push(msg);
+        }
       }
       patch.threadView = {
         ...view,
@@ -1290,10 +1359,18 @@ export class HomeChannelsStore {
     }
     if (batch.presence)
       for (const entry of batch.presence) {
-        const people = new Set(entry.participants.filter((p) => p.viewing).map((p) => p.participant));
+        const people = new Set<string>();
+        for (let i = 0; i < entry.participants.length; i += 1) {
+          const p = entry.participants[i]!;
+          if (p.viewing) people.add(p.participant);
+        }
         if (people.size) this.viewingBy.set(entry.conversation, people);
         else this.viewingBy.delete(entry.conversation);
-        if (entry.conversation === selected) patch.viewing = [...people];
+        if (entry.conversation === selected) {
+          const viewing: string[] = [];
+          for (const id of people) viewing.push(id);
+          patch.viewing = viewing;
+        }
       }
     if (batch.typing && selected) {
       const typing = new Set(this.snapshot.typing);
@@ -1313,7 +1390,14 @@ export class HomeChannelsStore {
     if (conversations) this.syncViewing();
     const open = selected ? this.snapshot.conversations.get(selected) : undefined;
     if (open && incoming.length > 0 && !isPageHidden()) {
-      if (this.readsItself()) this.markRead(open, Math.max(...incoming.map((m) => m.seq)));
+      if (this.readsItself()) {
+        let maxSeq = incoming[0]!.seq;
+        for (let i = 1; i < incoming.length; i += 1) {
+          const seq = incoming[i]!.seq;
+          if (seq > maxSeq) maxSeq = seq;
+        }
+        this.markRead(open, maxSeq);
+      }
     }
     if (batch.inboxStale) void this.reloadInbox();
     else if (selected && batch.stale?.includes(selected)) void this.reloadPage(selected);
@@ -1327,7 +1411,11 @@ export class HomeChannelsStore {
     }
     for (const { run, steps } of batch.runs ?? []) {
       if (run.status !== "running") this.live.end(run.conversation, run.author, run.id);
-      const rows = steps.filter((step) => step.kind === "talk" || step.kind === "thought").map((step) => step.id);
+      const rows: string[] = [];
+      for (let i = 0; i < steps.length; i += 1) {
+        const step = steps[i]!;
+        if (step.kind === "talk" || step.kind === "thought") rows.push(step.id);
+      }
       if (rows.length) this.live.rowsWritten(run.conversation, run.author, run.id, rows);
     }
     for (const message of batch.messages ?? []) this.live.posted(message, (m) => this.runs.forReply(m)?.run.id);
@@ -1411,20 +1499,24 @@ export class HomeChannelsStore {
         .map((participant) => participant.id),
     );
     const active = () => generation === this.generation && life === this.life;
-    const replyKeys = new Set(
-      messages
-        .filter((message) => message.clientMessageId && agents.has(message.author))
-        .map((message) => `${message.author}\0${message.clientMessageId}`),
-    );
-    const turns = [
-      ...new Set(
-        messages
-          .filter((message) => agents.has(message.author))
-          .flatMap((message) => (message.clientMessageId ? [message.clientMessageId] : [])),
-      ),
-    ];
-    const messageIds = new Set(messages.map((message) => message.id));
-    const unresolvedReplies = new Set(replyKeys);
+    const replyKeys = new Set<string>();
+    const unresolvedReplies = new Set<string>();
+    const seenTurns = new Set<string>();
+    const turns: string[] = [];
+    const messageIds = new Set<string>();
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
+      messageIds.add(message.id);
+      if (message.clientMessageId && agents.has(message.author)) {
+        const key = `${message.author}\0${message.clientMessageId}`;
+        replyKeys.add(key);
+        unresolvedReplies.add(key);
+        if (!seenTurns.has(message.clientMessageId)) {
+          seenTurns.add(message.clientMessageId);
+          turns.push(message.clientMessageId);
+        }
+      }
+    }
     const published = new Map<string, HomeRun>();
     // With no messages there are no answer keys to resolve, but the newest-runs query still restores background activity on reopen.
     let answersComplete = true;

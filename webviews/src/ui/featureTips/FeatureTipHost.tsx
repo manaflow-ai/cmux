@@ -1,5 +1,5 @@
 // A page's feature tips: the scheduler (controller.ts) and the one callout it shows (ui/FeatureTip).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FeatureTip, type FeatureTipLook } from "../FeatureTip";
 import {
   createTipController,
@@ -40,11 +40,13 @@ export function FeatureTipHost({
   const [shown, setShown] = useState<ShownTip | null>(null);
   const controller = useRef<TipController | null>(null);
   const typingRef = useRef(typing);
-  typingRef.current = typing;
   // Fixed for a page (the gallery's still).
   const scheduleRef = useRef(schedule);
   const state = useRef({ enabled, streaming });
-  state.current = { enabled, streaming };
+  useLayoutEffect(() => {
+    typingRef.current = typing;
+    state.current = { enabled, streaming };
+  });
 
   useEffect(() => {
     const tipController = createTipController({

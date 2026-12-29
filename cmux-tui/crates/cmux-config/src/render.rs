@@ -68,10 +68,11 @@ fn render_object_entries<'a>(
         if index > 0 {
             out.push_str(",\n");
         }
-        push_indent(out, base, unit, level + 1);
+        let next_level = level.saturating_add(1);
+        push_indent(out, base, unit, next_level);
         push_quoted(key, out);
         out.push_str(": ");
-        render(val, indent, level + 1, base, out);
+        render(val, indent, next_level, base, out);
     }
     out.push('\n');
     push_indent(out, base, unit, level);
@@ -105,8 +106,9 @@ fn render(value: &Value, indent: Option<&str>, level: usize, base: &str, out: &m
                 if index > 0 {
                     out.push_str(",\n");
                 }
-                push_indent(out, base, unit, level + 1);
-                render(item, indent, level + 1, base, out);
+                let next_level = level.saturating_add(1);
+                push_indent(out, base, unit, next_level);
+                render(item, indent, next_level, base, out);
             }
             out.push('\n');
             push_indent(out, base, unit, level);
@@ -130,7 +132,7 @@ fn render(value: &Value, indent: Option<&str>, level: usize, base: &str, out: &m
 
 fn push_number(x: f64, out: &mut String) {
     if is_exact_integer(x) {
-        let _ = write!(out, "{}", x as i64);
+        let _ = write!(out, "{}", crate::value::f64_to_i64_saturating(x));
         return;
     }
     let magnitude = x.abs();
@@ -191,7 +193,7 @@ pub(crate) fn push_quoted(text: &str, out: &mut String) {
                     out.push(char::from(lo));
                 }
             }
-            start = i + 1;
+            start = i.saturating_add(1);
         }
     }
     if let Some(tail) = text.get(start..) {
@@ -202,7 +204,7 @@ pub(crate) fn push_quoted(text: &str, out: &mut String) {
 
 /// JSON string literal for `text` (Swift `JSONValue.quote`).
 pub fn quote(text: &str) -> String {
-    let mut result = String::with_capacity(text.len() + 2);
+    let mut result = String::with_capacity(text.len().saturating_add(2));
     push_quoted(text, &mut result);
     result
 }

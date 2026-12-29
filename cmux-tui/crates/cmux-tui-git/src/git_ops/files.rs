@@ -249,7 +249,7 @@ pub fn listed(
     let mut bytes = listed.stdout;
     if listed.truncated {
         // The last path may be cut mid-name.
-        let end = bytes.iter().rposition(|byte| *byte == 0).map_or(0, |end| end + 1);
+        let end = bytes.iter().rposition(|byte| *byte == 0).map_or(0, |end| end.saturating_add(1));
         bytes.truncate(end);
     }
     let mut files = parse::file_list(&bytes);

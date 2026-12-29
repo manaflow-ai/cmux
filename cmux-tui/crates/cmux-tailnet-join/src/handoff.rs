@@ -106,7 +106,11 @@ impl Released {
 /// What the caller writes, 0600, to [`STAGED_STATE_FILE`] for `state` (base64), from a release or
 /// from the vault.
 pub fn staged_contents(state: &Secret) -> String {
-    format!("{}\n", state.expose())
+    let raw = state.expose();
+    let mut out = String::with_capacity(raw.len().saturating_add(1));
+    out.push_str(raw);
+    out.push('\n');
+    out
 }
 
 /// One exec on the current holder, which keeps running: print its state as one base64 word, for
@@ -123,18 +127,21 @@ echo cmux-tailnet-snapshot"
 
 /// Reads [`release_command`]'s stdout. `Err` is why there is no state to move, in words.
 pub fn parse_released(stdout: &str) -> Result<Released, String> {
-    if !stdout.lines().any(|l| l.trim() == "cmux-tailnet-released") {
-        return Err("the old machine did not hand over its node state".to_owned());
-    }
-    parse_state(stdout)
+    parse_state_with_marker(
+        stdout,
+        "cmux-tailnet-released",
+        "the old machine did not hand over its node state",
+    )
 }
 
 /// Reads [`snapshot_command`]'s stdout: the node state, base64.
 pub fn parse_snapshot(stdout: &str) -> Result<Secret, String> {
-    if !stdout.lines().any(|l| l.trim() == "cmux-tailnet-snapshot") {
-        return Err("the machine did not print its node state".to_owned());
-    }
-    parse_state(stdout).map(|released| released.state)
+    parse_state_with_marker(
+        stdout,
+        "cmux-tailnet-snapshot",
+        "the machine did not print its node state",
+    )
+    .map(|released| released.state)
 }
 
 /// Checks `state` is one base64 word of a node's size. `Err` says why not, in words.
@@ -154,7 +161,12 @@ pub fn check_state(state: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_state(stdout: &str) -> Result<Released, String> {
+fn parse_state_with_marker(
+    stdout: &str,
+    marker: &str,
+    missing_marker_err: &str,
+) -> Result<Released, String> {
+    let mut saw_marker = false;
     let mut state = None;
     let mut stopped_at_ms = None;
     for line in stdout.lines() {
@@ -162,7 +174,12 @@ fn parse_state(stdout: &str) -> Result<Released, String> {
             state = Some(word.trim());
         } else if let Some(ms) = line.strip_prefix("cmux-tailnet-stopped-at ") {
             stopped_at_ms = ms.trim().parse().ok();
+        } else if line.trim() == marker {
+            saw_marker = true;
         }
+    }
+    if !saw_marker {
+        return Err(missing_marker_err.to_owned());
     }
     let state = state.unwrap_or_default();
     check_state(state).map_err(|why| why.replacen("the node", "the old machine's node", 1))?;
@@ -174,20 +191,23 @@ fn parse_state(stdout: &str) -> Result<Released, String> {
 /// on it and wait until the node is `Running`. No auth key: the state is already signed in. Ends
 /// with the join's `cmux-tailnet-joined` line (`parse_joined`) after `cmux-tailnet-online-at`.
 pub fn vm_adopt_script() -> String {
-    let mut s = String::new();
+    use std::fmt::Write as _;
+
+    let mut s = String::with_capacity(2560);
     s.push_str("#!/bin/sh\n# cmux: take over the user's tailnet node from the machine that held it (cmux-tailnet-join handoff).\nset -eu\n");
     s.push_str(ROOT);
-    s.push('\n');
-    s.push_str(&format!(
-        "k={STAGED_STATE_FILE}\nf={STATE_FILE}\ntrap 'rm -f \"$k\" \"$f.cmux-new\" 2>/dev/null || true' EXIT INT TERM\n"
-    ));
+    s.push_str("\nk=");
+    s.push_str(STAGED_STATE_FILE);
+    s.push_str("\nf=");
+    s.push_str(STATE_FILE);
+    s.push_str("\ntrap 'rm -f \"$k\" \"$f.cmux-new\" 2>/dev/null || true' EXIT INT TERM\n");
     s.push_str("if [ -L \"$k\" ] || [ ! -s \"$k\" ]; then echo 'cmux-tailnet: the node state file is missing or a symlink' >&2; exit 3; fi\n");
     s.push_str(
         "if ! command -v tailscale >/dev/null 2>&1 || ! command -v tailscaled >/dev/null 2>&1; then\n  curl -fsSL https://tailscale.com/install.sh | sh >&2\nfi\n",
     );
     // A fresh install starts tailscaled with a new, logged-out state: stop it before the swap.
-    s.push_str(&format!("{STOP}\n"));
-    s.push_str("mkdir -p \"$(dirname \"$f\")\"\nchmod 700 \"$(dirname \"$f\")\"\n");
+    s.push_str(STOP);
+    s.push_str("\nmkdir -p \"$(dirname \"$f\")\"\nchmod 700 \"$(dirname \"$f\")\"\n");
     s.push_str(
         "if [ -L \"$f\" ]; then echo 'cmux-tailnet: the state path is a symlink' >&2; exit 3; fi\n",
     );
@@ -196,13 +216,15 @@ pub fn vm_adopt_script() -> String {
         "[ -s \"$f.cmux-new\" ] || { echo 'cmux-tailnet: the node state is empty' >&2; exit 3; }\n",
     );
     s.push_str("chmod 600 \"$f.cmux-new\"\nmv -f \"$f.cmux-new\" \"$f\"\n");
-    s.push_str(&format!("{START}\n"));
+    s.push_str(START);
+    s.push('\n');
     // Running is the node signed in and connected to its control server: from here the user's
     // devices reach it at its old name and addresses.
-    s.push_str(&format!(
-        "i=0; until tailscale status --json --peers=false 2>/dev/null | tr -d '\\n' | grep -q '\"BackendState\": *\"Running\"'; do i=$((i+1)); [ $i -gt {} ] && {{ echo 'cmux-tailnet: the node did not come online on this machine' >&2; tailscale status >&2 || true; exit 3; }}; sleep 0.1; done\n",
-        JOIN_TIMEOUT_SECS * 10
-    ));
+    let _ = writeln!(
+        s,
+        "i=0; until tailscale status --json --peers=false 2>/dev/null | tr -d '\\n' | grep -q '\"BackendState\": *\"Running\"'; do i=$((i+1)); [ $i -gt {} ] && {{ echo 'cmux-tailnet: the node did not come online on this machine' >&2; tailscale status >&2 || true; exit 3; }}; sleep 0.1; done",
+        JOIN_TIMEOUT_SECS.saturating_mul(10)
+    );
     s.push_str("printf 'cmux-tailnet-online-at %s\\n' \"$(date +%s%3N)\"\n");
     s.push_str(PEER_KICK);
     s.push('\n');

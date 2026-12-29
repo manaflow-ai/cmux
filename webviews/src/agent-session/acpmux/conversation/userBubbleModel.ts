@@ -124,9 +124,8 @@ export function withoutFileNotes<Row extends { text?: string; inlineParts?: Prom
     }
   }
   if (!changed) return row;
-  return {
-    ...row,
-    ...(text !== undefined ? { text } : {}),
-    ...(inlineParts ? { inlineParts: parts ?? inlineParts } : {}),
-  };
+  const next: Row = { ...row };
+  if (text !== undefined) next.text = text;
+  if (inlineParts) next.inlineParts = parts ?? inlineParts;
+  return next;
 }

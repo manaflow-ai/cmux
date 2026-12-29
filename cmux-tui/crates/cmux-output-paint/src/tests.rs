@@ -87,3 +87,108 @@ fn empty_events_and_base64_lengths() {
     assert_eq!(base64_decoded_len(8, 2), 4);
     assert_eq!(base64_decoded_len(0, 0), 0);
 }
+
+#[test]
+fn f64_trunc_to_u64_matches_as_u64_across_boundaries() {
+    let vals = [
+        -100.0,
+        -0.0,
+        0.0,
+        0.5,
+        0.9999999999999999,
+        1.0,
+        1.9,
+        12.5 * 1000.0,
+        (1u64 << 52) as f64,
+        ((1u64 << 52) - 1) as f64,
+        (1u64 << 63) as f64,
+        1e18,
+        1e20,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    for v in vals {
+        let expected = v as u64;
+        assert_eq!(f64_trunc_to_u64(v), expected, "mismatch for {v:?}");
+    }
+}
+
+#[test]
+fn window_matches_full_sort_reference_for_large_sorted_and_unsorted_paints() {
+    let mut s = SendStamps::new(RING);
+    for i in 0..2000u64 {
+        s.sent(64, i * 250);
+    }
+    let mut paints: Vec<Paint> = (0..200u64)
+        .map(|i| Paint {
+            through: 50_000 + i * 380,
+            at_us: 200_000 + i * 16_667 + ((i * 73) % 900),
+        })
+        .collect();
+
+    let ref_window = |paints: &[Paint], half: Option<f64>| -> Option<Window> {
+        let mut ps = paints.to_vec();
+        ps.sort_by_key(|p| p.at_us);
+        let first = ps.first()?;
+        let sent = s.offset();
+        let mut ahead = 0usize;
+        let mut clamp = |through: u64| {
+            if through > sent {
+                ahead += 1;
+                sent
+            } else {
+                through
+            }
+        };
+        let base = clamp(first.through);
+        let partial = s.first_kept() > base;
+        let mut through = base;
+        let mut iter = s.stamps().skip_while(|st| st.end <= base).peekable();
+        let mut latencies = Vec::new();
+        for paint in ps.iter().skip(1) {
+            through = through.max(clamp(paint.through));
+            while let Some(st) = iter.next_if(|st| st.end <= through) {
+                latencies.push(paint.at_us.saturating_sub(st.at_us) as f64 / 1000.0);
+            }
+        }
+        if latencies.is_empty() {
+            return None;
+        }
+        let col = |vals: &[f64]| {
+            let mut sorted = vals.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            let round = |v: f64| (v * 100.0).round() / 100.0;
+            Column {
+                events: sorted.len(),
+                p50_ms: round(percentile(&sorted, 0.5)),
+                p95_ms: round(percentile(&sorted, 0.95)),
+                max_ms: round(*sorted.last().unwrap_or(&0.0)),
+            }
+        };
+        let raw = col(&latencies);
+        let less_half_rtt = half.filter(|h| h.is_finite() && *h >= 0.0).map(|h| {
+            let less: Vec<f64> = latencies.iter().map(|ms| (ms - h).max(0.0)).collect();
+            col(&less)
+        });
+        Some(Window { raw, less_half_rtt, partial, ahead })
+    };
+
+    // Sorted paints fast path
+    assert_eq!(window(&s, &paints, Some(12.34)), ref_window(&paints, Some(12.34)));
+    assert_eq!(window(&s, &paints, Some(1000.0)), ref_window(&paints, Some(1000.0)));
+    assert_eq!(window(&s, &paints, None), ref_window(&paints, None));
+
+    // Unsorted paints fallback path
+    paints.reverse();
+    assert_eq!(window(&s, &paints, Some(12.34)), ref_window(&paints, Some(12.34)));
+}
+
+#[test]
+fn reported_and_percentile_handle_extreme_floats_identically() {
+    assert_eq!(Paint::reported(5, f64::MAX, 100_000).at_us, 0);
+    assert_eq!(Paint::reported(5, f64::INFINITY, 100_000).at_us, 100_000);
+    assert_eq!(Paint::reported(5, -5.0, 100_000).at_us, 100_000);
+    assert_eq!(percentile(&[1.0, 2.0, 3.0], f64::INFINITY), 3.0);
+    assert_eq!(percentile(&[1.0, 2.0, 3.0], f64::NAN), 1.0);
+}

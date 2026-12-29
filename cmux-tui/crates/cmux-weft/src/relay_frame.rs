@@ -8,7 +8,7 @@
 pub const MAX_DATAGRAM: usize = 2048;
 
 pub fn encode(key: &[u8; 32], datagram: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(32 + datagram.len());
+    let mut frame = Vec::with_capacity(32usize.saturating_add(datagram.len()));
     frame.extend_from_slice(key);
     frame.extend_from_slice(datagram);
     frame
@@ -16,9 +16,9 @@ pub fn encode(key: &[u8; 32], datagram: &[u8]) -> Vec<u8> {
 
 /// The key and datagram of a frame, or `None` when its size is out of range.
 pub fn decode(frame: &[u8]) -> Option<([u8; 32], &[u8])> {
-    if frame.len() <= 32 || frame.len() > 32 + MAX_DATAGRAM {
+    if frame.len() <= 32 || frame.len() > 32usize.saturating_add(MAX_DATAGRAM) {
         return None;
     }
-    let (key, datagram) = frame.split_at(32);
+    let (key, datagram) = frame.split_at_checked(32)?;
     Some((key.try_into().ok()?, datagram))
 }

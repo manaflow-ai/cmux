@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
@@ -54,22 +55,49 @@ function useNarrowPane(shell: HTMLElement | null | undefined, live: boolean, bes
   const [narrow, setNarrow] = useState<boolean>();
   useLayoutEffect(() => {
     if (!shell || !live) return;
+    const doc = shell.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastNarrow: boolean | undefined;
-    const initialWidth = paneRoom(shell).width;
-    if (initialWidth > 0) {
-      lastNarrow = !sessionInfoFits(initialWidth);
-      setNarrow(lastNarrow);
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initialWidth = paneRoom(shell).width;
+      if (initialWidth > 0) {
+        lastNarrow = !sessionInfoFits(initialWidth);
+        setNarrow(lastNarrow);
+      }
     }
-    return observeElementResize(shell, () => {
+    const prepareNarrow = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const width = paneRoom(shell).width;
       if (width <= 0) return;
       const next = !sessionInfoFits(width);
       if (next === lastNarrow) return;
-      lastNarrow = next;
       return () => {
-        flushSync(() => setNarrow(next));
+        if (!active) return;
+        flushSync(() => {
+          lastNarrow = next;
+          setNarrow(next);
+        });
       };
-    });
+    };
+    const stopResize = observeElementResize(shell, prepareNarrow);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareNarrow()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [shell, live, beside]);
   return narrow;
 }
@@ -679,16 +707,21 @@ function sameButRows(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   if (previous === next) return true;
   const before = previous as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every(
-      (key) =>
-        key === "rows" ||
-        (key in before &&
-          (Object.is(before[key], after[key]) || (key === "connection" && sameLink(before[key], after[key])))),
-    )
-  );
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (key === "rows") continue;
+    if (!Object.hasOwn(before, key)) return false;
+    if (!Object.is(before[key], after[key]) && !(key === "connection" && sameLink(before[key], after[key]))) {
+      return false;
+    }
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// Closes Session Info from Esc and focuses its header toggle, so focus isn't dropped on the page.

@@ -1,15 +1,69 @@
-/** One cancellable backoff, owned by the selected direct client. No idle scheduling. */
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
+type PendingWait = {
+  timer: ReturnType<typeof setTimeout> | undefined;
+  dueAt: number;
+  stopVisibility: () => void;
+  resolve: (ready: boolean) => void;
+};
+
+/** One cancellable backoff, owned by the selected direct client. Hibernates while hidden. */
 export class OlderPageDelay {
-  private pending?: { timer: ReturnType<typeof setTimeout>; resolve: (ready: boolean) => void };
+  private pending?: PendingWait;
 
   wait(ms: number): Promise<boolean> {
     this.cancel();
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const nowAt = Date.now();
+      const entry: PendingWait = {
+        timer: undefined,
+        dueAt: nowAt + ms,
+        stopVisibility: () => {},
+        resolve,
+      };
+      this.pending = entry;
+
+      const finish = () => {
+        if (this.pending !== entry) return;
         this.pending = undefined;
-        resolve(true);
-      }, ms);
-      this.pending = { timer, resolve };
+        entry.stopVisibility();
+        if (entry.timer !== undefined) {
+          clearTimeout(entry.timer);
+          entry.timer = undefined;
+        }
+        entry.resolve(true);
+      };
+
+      const arm = (delay: number) => {
+        if (this.pending !== entry || entry.timer !== undefined) return;
+        // timeout: bounded older-history page fetch backoff while page is visible
+        entry.timer = setTimeout(() => {
+          entry.timer = undefined;
+          if (this.pending !== entry || isPageHidden()) return;
+          const remaining = entry.dueAt - Date.now();
+          if (remaining > 0) {
+            arm(remaining);
+            return;
+          }
+          finish();
+        }, delay);
+      };
+
+      entry.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (this.pending !== entry) return;
+        if (hidden) {
+          if (entry.timer !== undefined) {
+            clearTimeout(entry.timer);
+            entry.timer = undefined;
+          }
+          return;
+        }
+        const remaining = entry.dueAt - Date.now();
+        if (remaining > 0) arm(remaining);
+        else finish();
+      });
+
+      if (!isPageHidden()) arm(ms);
     });
   }
 
@@ -19,7 +73,8 @@ export class OlderPageDelay {
     const pending = this.pending;
     this.pending = undefined;
     if (!pending) return;
-    clearTimeout(pending.timer);
+    pending.stopVisibility();
+    if (pending.timer !== undefined) clearTimeout(pending.timer);
     pending.resolve(false);
   }
 }

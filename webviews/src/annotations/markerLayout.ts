@@ -10,14 +10,25 @@ const MARKER_STEP = MARKER + 2;
  *  reading order, each next one a marker's width and a 2 px gap right of the one it would cover. Moves
  *  `markers` in place; none passes the page's right edge (`width`). */
 export function spreadMarkers(markers: { x: number; y: number }[], width: number): void {
-  const placed = [...markers].sort((a, b) => a.y - b.y || a.x - b.x);
-  placed.forEach((marker, index) => {
-    for (const before of placed.slice(0, index)) {
-      if (Math.abs(before.y - marker.y) < MARKER && Math.abs(before.x - marker.x) < MARKER_STEP)
+  const len = markers.length;
+  if (len === 0) return;
+  const maxX = width - HALF;
+  if (len === 1) {
+    const only = markers[0]!;
+    if (only.x > maxX) only.x = maxX;
+    return;
+  }
+  const placed = markers.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+  for (let index = 0; index < len; index += 1) {
+    const marker = placed[index]!;
+    for (let j = 0; j < index; j += 1) {
+      const before = placed[j]!;
+      if (Math.abs(before.y - marker.y) < MARKER && Math.abs(before.x - marker.x) < MARKER_STEP) {
         marker.x = before.x + MARKER_STEP;
+      }
     }
-    marker.x = Math.min(width - HALF, marker.x);
-  });
+    if (marker.x > maxX) marker.x = maxX;
+  }
 }
 
 /** The comment preview's height, and its gap above its marker. */

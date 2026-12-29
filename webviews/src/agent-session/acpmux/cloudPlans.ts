@@ -24,9 +24,28 @@ export const CLOUD_PLAN_IDS: readonly CloudPlanId[] = ["next_plus", "next_pro", 
 /// The plan the pricing dialog picks first and marks Recommended.
 export const CLOUD_RECOMMENDED_PLAN: CloudPlanId = "next_pro";
 
+const SIZE_RANK: Record<CloudSize, number> = {
+  sm: 0,
+  md: 1,
+  lg: 2,
+  xl: 3,
+  "2xl": 4,
+};
+
+const PLAN_BIT: Record<CloudPlanId, number> = {
+  next_plus: 1,
+  next_pro: 2,
+  next_max: 4,
+  pro: 8,
+  max: 16,
+};
+
 /// The pricing dialog's first pick: the recommended plan when offered, else the first.
 export function primaryCloudPlan(plans: readonly CloudPlanId[]): CloudPlanId | undefined {
-  return plans.includes(CLOUD_RECOMMENDED_PLAN) ? CLOUD_RECOMMENDED_PLAN : plans[0];
+  for (let i = 0; i < plans.length; i += 1) {
+    if (plans[i] === CLOUD_RECOMMENDED_PLAN) return CLOUD_RECOMMENDED_PLAN;
+  }
+  return plans[0];
 }
 
 const UNKNOWN: CloudPlanView = { state: "unknown", id: null, maxSize: null };
@@ -68,11 +87,11 @@ export function cloudPlanMachineWords(plan: CloudPlanId, t: Translate = translat
 }
 
 export function isCloudSize(value: unknown): value is CloudSize {
-  return typeof value === "string" && (CLOUD_SIZES as readonly string[]).includes(value);
+  return value === "sm" || value === "md" || value === "lg" || value === "xl" || value === "2xl";
 }
 
 export function isCloudPlanId(value: unknown): value is CloudPlanId {
-  return typeof value === "string" && (CLOUD_PLAN_NAMES as readonly string[]).includes(value);
+  return value === "next_plus" || value === "next_pro" || value === "next_max" || value === "pro" || value === "max";
 }
 
 /// The plans a `cloud_plan_required` refusal's `details.plans` names, in its order (the app's own offer, or classic
@@ -81,8 +100,18 @@ export function cloudPlansNamed(details: unknown): CloudPlanId[] | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
   const listed = (details as { plans?: unknown }).plans;
   if (!Array.isArray(listed)) return undefined;
-  const plans = [...new Set(listed.filter(isCloudPlanId))];
-  return plans.length > 0 ? plans : undefined;
+  let seen = 0;
+  let plans: CloudPlanId[] | undefined;
+  for (let i = 0; i < listed.length; i += 1) {
+    const item = listed[i];
+    if (!isCloudPlanId(item)) continue;
+    const bit = PLAN_BIT[item];
+    if ((seen & bit) !== 0) continue;
+    seen |= bit;
+    if (!plans) plans = [item];
+    else plans.push(item);
+  }
+  return plans;
 }
 
 /// The `plan` of a `cloudMachine.list` reply; `unknown` for a reply without one (an older app) or a malformed one.
@@ -105,7 +134,7 @@ export function cloudPlanHoldsSend(plan: CloudPlanView): boolean {
 
 /// Whether a size fits under a plan's largest: a plan that names none is taken to fit (the server decides).
 export function sizeFits(size: CloudSize, maxSize: CloudSize | null): boolean {
-  return maxSize === null || CLOUD_SIZES.indexOf(size) <= CLOUD_SIZES.indexOf(maxSize);
+  return maxSize === null || SIZE_RANK[size] <= SIZE_RANK[maxSize];
 }
 
 /// A size in plain words ("8 vCPU and 16 GB memory"), in the person's language.

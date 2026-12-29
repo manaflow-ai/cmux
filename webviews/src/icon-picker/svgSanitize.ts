@@ -127,17 +127,22 @@ function safeReference(value: string): boolean {
   return !URL_OPEN_RE.test(value.replace(SAFE_URL_CALL_RE, ""));
 }
 
-function clean(element: Element, removed: { count: number }) {
-  // Array.from: removing nodes while iterating the live collections would skip some.
-  for (const child of Array.from(element.children)) {
+function clean(element: Element) {
+  // Walk sibling links so removing a disallowed child never skips the next sibling or allocates.
+  let child = element.firstElementChild;
+  while (child) {
+    const next = child.nextElementSibling;
     if (!ELEMENTS.has(child.localName.toLowerCase()) || child.namespaceURI !== "http://www.w3.org/2000/svg") {
       child.remove();
-      removed.count++;
-      continue;
+    } else {
+      clean(child);
     }
-    clean(child, removed);
+    child = next;
   }
-  for (const attribute of Array.from(element.attributes)) {
+  // Iterate live NamedNodeMap backwards so removing an attribute only shifts indices > i.
+  const attrs = element.attributes;
+  for (let i = attrs.length - 1; i >= 0; i -= 1) {
+    const attribute = attrs[i]!;
     const name = attribute.name.toLowerCase();
     const isHref = name === "href" || name === "xlink:href";
     const isNamespace = name === "xmlns" || name === "xmlns:xlink";
@@ -146,7 +151,6 @@ function clean(element: Element, removed: { count: number }) {
       (isNamespace || (isHref ? ID_REFERENCE.test(attribute.value) : safeReference(attribute.value)));
     if (!keep) {
       element.removeAttribute(attribute.name);
-      removed.count++;
     }
   }
 }
@@ -164,6 +168,6 @@ export function sanitizeSVG(text: string, parser: DOMParser = sharedDOMParser() 
   ) {
     return { ok: false, reason: "notSVG" };
   }
-  clean(root, { count: 0 });
+  clean(root);
   return { ok: true, svg: sharedXMLSerializer().serializeToString(root) };
 }

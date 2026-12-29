@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::config::{Config, StoreMode};
-use crate::store::{SessionMeta, Store};
+use crate::store::{SessionMeta, Store, StoreOps};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Root(PathBuf);
@@ -23,6 +23,7 @@ struct Counting {
     visited: Arc<AtomicU64>,
 }
 
+impl StoreOps for Counting {}
 impl Store for Counting {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

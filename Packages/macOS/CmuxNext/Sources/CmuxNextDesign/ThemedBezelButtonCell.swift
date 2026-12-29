@@ -10,11 +10,28 @@ import AppKit
 final class ThemedBezelButtonCell: OwnInkButtonCell {
     /// The fill at rest and while pressed; nil draws AppKit's own bezel (a checkbox's box).
     var fills: (rest: NSColor, pressed: NSColor)?
+    private var cachedBezelPath: (rect: NSRect, radius: CGFloat, path: CGPath)?
 
     override func drawBezel(withFrame frame: NSRect, in controlView: NSView) {
         guard let fills, isBordered else { return super.drawBezel(withFrame: frame, in: controlView) }
-        (isHighlighted ? fills.pressed : fills.rest).setFill()
-        themedBezelPath(frame, in: controlView).fill()
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let insets = controlView.alignmentRectInsets
+        let rect = NSRect(x: frame.minX + insets.left, y: frame.minY + (controlView.isFlipped ? insets.top : insets.bottom),
+                          width: max(0, frame.width - insets.left - insets.right),
+                          height: max(0, frame.height - insets.top - insets.bottom))
+        guard rect.width > 0, rect.height > 0 else { return }
+        let radius = max(0, min(Metrics.buttonCornerRadius, min(rect.width, rect.height) / 2))
+        let path: CGPath
+        if let cached = cachedBezelPath, cached.rect == rect, cached.radius == radius {
+            path = cached.path
+        } else {
+            let built = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            cachedBezelPath = (rect, radius, built)
+            path = built
+        }
+        ctx.setFillColor((isHighlighted ? fills.pressed : fills.rest).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
     }
 }
 

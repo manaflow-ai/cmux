@@ -1,4 +1,5 @@
 import { holdWebSwap } from "../../../pages/shared/webSwap";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { callNative } from "../callNative";
 import { hasNativeHost } from "../native";
 import { type ScrollAnchor } from "../VirtualTranscript";
@@ -121,12 +122,61 @@ const SCROLL_ANCHOR_READ_MS = 250;
 
 /// Where chat `sessionId` rested when it was last shown; undefined when nothing is kept.
 const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { sessionId: string }) | undefined> => {
-  const anchor = await Promise.race([
-    callNative<{ rowId?: unknown; offset?: unknown; seq?: unknown } | null>("chat.scrollAnchor.get", {
-      sessionId,
-    }).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), SCROLL_ANCHOR_READ_MS)),
-  ]);
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const late = new Promise<null>((resolve) => {
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      resolve(null);
+    };
+    const arm = (now = Date.now(), initial = false) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, SCROLL_ANCHOR_READ_MS - Math.max(0, now - start));
+      if (remaining === 0 && !initial) {
+        finish();
+        return;
+      }
+      // timeout: bound chat.scrollAnchor.get wait while visible (hibernates while hidden).
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!done && !isPageHidden()) finish();
+      }, remaining);
+    };
+    arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
+  });
+  let anchor: { rowId?: unknown; offset?: unknown; seq?: unknown } | null;
+  try {
+    anchor = await Promise.race([
+      callNative<{ rowId?: unknown; offset?: unknown; seq?: unknown } | null>("chat.scrollAnchor.get", {
+        sessionId,
+      }).catch(() => null),
+      late,
+    ]);
+  } finally {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
   return typeof anchor?.rowId === "string" && typeof anchor.offset === "number"
     ? { sessionId, rowId: anchor.rowId, offset: anchor.offset, ...anchorSeq(anchor.seq) }
     : undefined;

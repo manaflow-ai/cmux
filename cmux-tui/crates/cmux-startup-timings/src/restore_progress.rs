@@ -16,7 +16,7 @@
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 /// The restore step that runs now, in restore order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +58,7 @@ impl RestorePhase {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Step {
     phase: RestorePhase,
     done: Option<u64>,
@@ -116,15 +117,18 @@ impl RestoreProgress {
     /// since the restore started, and when (in that time) it last advanced.
     /// A restore that hangs keeps `last_advance_ms` while `elapsed_ms` grows.
     pub fn to_json(&self) -> Value {
-        let step = self.step();
+        let step = *self.step();
         let ms = |took: Duration| u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
-        json!({
-            "phase": step.phase.name(),
-            "done": step.done,
-            "total": step.total,
-            "elapsed_ms": ms(self.started.elapsed()),
-            "last_advance_ms": ms(step.last_advance.saturating_duration_since(self.started)),
-        })
+        let mut out = Map::with_capacity(5);
+        out.insert("phase".to_owned(), Value::String(step.phase.name().to_owned()));
+        out.insert("done".to_owned(), step.done.map_or(Value::Null, Value::from));
+        out.insert("total".to_owned(), step.total.map_or(Value::Null, Value::from));
+        out.insert("elapsed_ms".to_owned(), Value::from(ms(self.started.elapsed())));
+        out.insert(
+            "last_advance_ms".to_owned(),
+            Value::from(ms(step.last_advance.saturating_duration_since(self.started))),
+        );
+        Value::Object(out)
     }
 }
 

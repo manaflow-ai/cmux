@@ -99,8 +99,13 @@ const moved = (a: number, b: number) => Math.abs(a - b) > MOVE_TOLERANCE_PX;
 
 /// The row lowest in view: the one the eye holds at the transcript's end.
 export function bottomRow(rows: FrameRow[]): FrameRow | undefined {
-  let bottom: FrameRow | undefined;
-  for (const row of rows) if (!bottom || row.top >= bottom.top) bottom = row;
+  const len = rows.length;
+  if (len === 0) return undefined;
+  let bottom = rows[0]!;
+  for (let i = 1; i < len; i += 1) {
+    const row = rows[i]!;
+    if (row.top >= bottom.top) bottom = row;
+  }
   return bottom;
 }
 
@@ -109,10 +114,177 @@ export function bottomRow(rows: FrameRow[]): FrameRow | undefined {
 /// a row under the same id whose `key` differs is another row (the live page drew other words there),
 /// while within one layer a row's words grow under its id as a reply streams. Undefined when none shows it.
 export function sameRowIn(rows: readonly FrameRow[], held: FrameRow, swap = false): FrameRow | undefined {
-  const byId = rows.find((row) => row.id === held.id);
-  if (byId && (!swap || byId.key === undefined || held.key === undefined || byId.key === held.key)) return byId;
-  if (held.key === undefined) return undefined;
-  return rows.find((row) => row.key === held.key);
+  const id = held.id;
+  const key = held.key;
+  let byKey: FrameRow | undefined;
+  let idFailed = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!idFailed && row.id === id) {
+      if (!swap || row.key === undefined || key === undefined || row.key === key) return row;
+      if (byKey !== undefined) return byKey;
+      idFailed = true;
+    }
+    if (byKey === undefined && key !== undefined && row.key === key) {
+      if (idFailed) return row;
+      byKey = row;
+    }
+  }
+  return byKey;
+}
+
+const INDEX_THRESHOLD = 6;
+
+type RowScratch = {
+  byId: Map<string, FrameRow>;
+  byKey: Map<string, FrameRow>;
+  /// Frame rows whose ids were already verified pairwise unique, enabling O(M) aligned fast checks.
+  uniqueRows: readonly FrameRow[] | undefined;
+};
+
+function populateByKey(nextRows: readonly FrameRow[], target: Map<string, FrameRow>): Map<string, FrameRow> {
+  target.clear();
+  for (let i = nextRows.length - 1; i >= 0; i -= 1) {
+    const row = nextRows[i]!;
+    if (row.key !== undefined) target.set(row.key, row);
+  }
+  return target;
+}
+
+function shiftBetweenWithScratch(
+  previous: FrameRecord,
+  next: FrameRecord,
+  shown: FrameRecord,
+  scratch?: RowScratch,
+): string | undefined {
+  const before = previous.composer;
+  const after = next.composer;
+  if (before && after) {
+    if (moved(before.top, after.top)) return `composer top ${before.top.toFixed(1)} -> ${after.top.toFixed(1)}`;
+    if (moved(before.height, after.height))
+      return `composer height ${before.height.toFixed(1)} -> ${after.height.toFixed(1)}`;
+  } else if (!!before !== !!after && previous.rows.length > 0 && next.rows.length > 0)
+    // The composer came or went while the transcript showed: the pane's bottom changed under it.
+    return after ? "composer appeared" : "composer went";
+  const shownRows = shown.rows;
+  const nextRows = next.rows;
+  const shownLen = shownRows.length;
+  const nextLen = nextRows.length;
+  if (shownLen === 0 || nextLen === 0) return undefined;
+  const swap = shown.copyShown !== next.copyShown;
+
+  // Fused single-pass aligned fast path: when `shownRows` has verified pairwise-unique ids and
+  // `nextRows` holds the exact same id sequence (bijection), find `held`, `lowest`, and the first
+  // moved row in one pass with zero Map operations or allocations.
+  if (scratch !== undefined && scratch.uniqueRows === shownRows && shownLen === nextLen) {
+    let aligned = true;
+    let heldIdx = 0;
+    let heldTop = shownRows[0]!.top;
+    let lowestIdx = 0;
+    let lowestTop = nextRows[0]!.top;
+    let firstMovedIdx = -1;
+    for (let i = 0; i < shownLen; i += 1) {
+      const sRow = shownRows[i]!;
+      const nRow = nextRows[i]!;
+      if (sRow.id !== nRow.id) {
+        aligned = false;
+        break;
+      }
+      if (swap && nRow.key !== undefined && sRow.key !== undefined && nRow.key !== sRow.key) {
+        aligned = false;
+        break;
+      }
+      const sTop = sRow.top;
+      const nTop = nRow.top;
+      if (sTop >= heldTop) {
+        heldTop = sTop;
+        heldIdx = i;
+      }
+      if (nTop >= lowestTop) {
+        lowestTop = nTop;
+        lowestIdx = i;
+      }
+      if (firstMovedIdx < 0 && moved(sTop, nTop)) firstMovedIdx = i;
+    }
+    if (aligned) {
+      scratch.uniqueRows = nextRows;
+      const held = shownRows[heldIdx]!;
+      const same = nextRows[heldIdx]!;
+      if (moved(held.top, same.top))
+        return `bottom row ${held.id} top ${held.top.toFixed(1)} -> ${same.top.toFixed(1)}`;
+      if (firstMovedIdx >= 0) {
+        const sRow = shownRows[firstMovedIdx]!;
+        const nRow = nextRows[firstMovedIdx]!;
+        return `row ${sRow.id} top ${sRow.top.toFixed(1)} -> ${nRow.top.toFixed(1)}`;
+      }
+      if (lowestIdx !== heldIdx) return `bottom row ${held.id} replaced by ${nextRows[lowestIdx]!.id}`;
+      return undefined;
+    }
+  }
+
+  let held = shownRows[0]!;
+  for (let i = 1; i < shownLen; i += 1) {
+    const row = shownRows[i]!;
+    if (row.top >= held.top) held = row;
+  }
+
+  if (nextLen <= INDEX_THRESHOLD) {
+    const same = sameRowIn(nextRows, held, swap);
+    if (!same) return `bottom row ${held.id} replaced by ${bottomRow(nextRows)!.id}`;
+    if (moved(held.top, same.top)) return `bottom row ${held.id} top ${held.top.toFixed(1)} -> ${same.top.toFixed(1)}`;
+    // Any other row in view in both that moved: rows settling above a bottom row that held still are
+    // a shift the eye sees too (a code block or table drawn at another height than the copy's).
+    for (let i = 0; i < shownLen; i += 1) {
+      const row = shownRows[i]!;
+      const now = sameRowIn(nextRows, row, swap);
+      if (now && moved(row.top, now.top)) return `row ${row.id} top ${row.top.toFixed(1)} -> ${now.top.toFixed(1)}`;
+    }
+    // A new row under the one held (the transcript grew at its end) replaces it as the bottom.
+    const lowest = bottomRow(nextRows)!;
+    if (lowest !== same) return `bottom row ${held.id} replaced by ${lowest.id}`;
+    return undefined;
+  }
+
+  const byId = scratch ? scratch.byId : new Map<string, FrameRow>();
+  if (scratch) byId.clear();
+  // Backward insertion lets the earliest index win on duplicate ids without a prior `has()` probe,
+  // while strict `>` keeps the rightmost maximum `top` (identical to forward `>=`).
+  let lowest = nextRows[nextLen - 1]!;
+  byId.set(lowest.id, lowest);
+  for (let i = nextLen - 2; i >= 0; i -= 1) {
+    const row = nextRows[i]!;
+    if (row.top > lowest.top) lowest = row;
+    byId.set(row.id, row);
+  }
+  if (scratch !== undefined) {
+    scratch.uniqueRows = byId.size === nextLen ? nextRows : undefined;
+  }
+
+  let byKey: Map<string, FrameRow> | undefined;
+  const heldHit = byId.get(held.id);
+  let same: FrameRow | undefined;
+  if (heldHit && (!swap || heldHit.key === undefined || held.key === undefined || heldHit.key === held.key)) {
+    same = heldHit;
+  } else if (held.key !== undefined) {
+    byKey = populateByKey(nextRows, scratch ? scratch.byKey : new Map<string, FrameRow>());
+    same = byKey.get(held.key);
+  }
+  if (!same) return `bottom row ${held.id} replaced by ${lowest.id}`;
+  if (moved(held.top, same.top)) return `bottom row ${held.id} top ${held.top.toFixed(1)} -> ${same.top.toFixed(1)}`;
+  for (let i = 0; i < shownLen; i += 1) {
+    const row = shownRows[i]!;
+    const hit = byId.get(row.id);
+    let now: FrameRow | undefined;
+    if (hit && (!swap || hit.key === undefined || row.key === undefined || hit.key === row.key)) {
+      now = hit;
+    } else if (row.key !== undefined) {
+      if (byKey === undefined) byKey = populateByKey(nextRows, scratch ? scratch.byKey : new Map<string, FrameRow>());
+      now = byKey.get(row.key);
+    }
+    if (now && moved(row.top, now.top)) return `row ${row.id} top ${row.top.toFixed(1)} -> ${now.top.toFixed(1)}`;
+  }
+  if (lowest !== same) return `bottom row ${held.id} replaced by ${lowest.id}`;
+  return undefined;
 }
 
 /// Why `next` shifted from `previous`, or undefined when nothing moved. A frame that swaps the copy
@@ -124,41 +296,19 @@ export function shiftBetween(
   next: FrameRecord,
   shown: FrameRecord = previous,
 ): string | undefined {
-  const before = previous.composer;
-  const after = next.composer;
-  if (before && after) {
-    if (moved(before.top, after.top)) return `composer top ${before.top.toFixed(1)} -> ${after.top.toFixed(1)}`;
-    if (moved(before.height, after.height))
-      return `composer height ${before.height.toFixed(1)} -> ${after.height.toFixed(1)}`;
-  } else if (!!before !== !!after && previous.rows.length > 0 && next.rows.length > 0)
-    // The composer came or went while the transcript showed: the pane's bottom changed under it.
-    return after ? "composer appeared" : "composer went";
-  const held = bottomRow(shown.rows);
-  if (held && next.rows.length > 0) {
-    const swap = shown.copyShown !== next.copyShown;
-    const same = sameRowIn(next.rows, held, swap);
-    if (!same) return `bottom row ${held.id} replaced by ${bottomRow(next.rows)!.id}`;
-    if (moved(held.top, same.top)) return `bottom row ${held.id} top ${held.top.toFixed(1)} -> ${same.top.toFixed(1)}`;
-    // Any other row in view in both that moved: rows settling above a bottom row that held still are
-    // a shift the eye sees too (a code block or table drawn at another height than the copy's).
-    for (const row of shown.rows) {
-      const now = sameRowIn(next.rows, row, swap);
-      if (now && moved(row.top, now.top)) return `row ${row.id} top ${row.top.toFixed(1)} -> ${now.top.toFixed(1)}`;
-    }
-    // A new row under the one held (the transcript grew at its end) replaces it as the bottom.
-    const lowest = bottomRow(next.rows)!;
-    if (lowest !== same) return `bottom row ${held.id} replaced by ${lowest.id}`;
-  }
-  return undefined;
+  return shiftBetweenWithScratch(previous, next, shown);
 }
 
 /// Whether two frames show the same state: the same rows in view in the same order, each at the same
 /// top, and the composer at the same box (within ``MOVE_TOLERANCE_PX``).
 export function sameState(a: FrameRecord, b: FrameRecord): boolean {
-  if (a.rows.length !== b.rows.length) return false;
-  for (let at = 0; at < a.rows.length; at += 1) {
-    const one = a.rows[at]!;
-    const other = b.rows[at]!;
+  const aRows = a.rows;
+  const bRows = b.rows;
+  const len = aRows.length;
+  if (len !== bRows.length) return false;
+  for (let at = 0; at < len; at += 1) {
+    const one = aRows[at]!;
+    const other = bRows[at]!;
     const same = one.id === other.id || (one.key !== undefined && one.key === other.key);
     if (!same || moved(one.top, other.top)) return false;
   }
@@ -168,23 +318,46 @@ export function sameState(a: FrameRecord, b: FrameRecord): boolean {
 
 /// The numbers of one load from its painted frames, oldest first.
 export function classifyFrames(frames: FrameRecord[]): FrameMetrics {
+  const len = frames.length;
   const blankAt: number[] = [];
   const shiftAt: { index: number; why: string }[] = [];
-  const first = frames.findIndex((frame) => frame.rows.length > 0);
-  if (first >= 0)
-    for (let at = first + 1; at < frames.length; at += 1) if (frames[at]!.rows.length === 0) blankAt.push(at);
+  const railAt: { index: number; why: string }[] = [];
+  let first = -1;
   let shown: FrameRecord | undefined;
-  for (let at = 1; at < frames.length; at += 1) {
-    const previous = frames[at - 1]!;
-    if (previous.rows.length > 0) shown = previous;
-    const why = shiftBetween(previous, frames[at]!, shown ?? previous);
-    if (why) shiftAt.push({ index: at, why });
+  let shownRail: FrameRail | null | undefined;
+  let scratch: RowScratch | undefined;
+
+  for (let at = 0; at < len; at += 1) {
+    const frame = frames[at]!;
+    if (first < 0) {
+      if (frame.rows.length > 0) first = at;
+    } else if (frame.rows.length === 0) {
+      blankAt.push(at);
+    }
+    if (at > 0) {
+      const previous = frames[at - 1]!;
+      if (previous.rows.length > 0) shown = previous;
+      if (frame.rows.length > INDEX_THRESHOLD && scratch === undefined) {
+        scratch = { byId: new Map<string, FrameRow>(), byKey: new Map<string, FrameRow>(), uniqueRows: undefined };
+      }
+      const why = shiftBetweenWithScratch(previous, frame, shown ?? previous, scratch);
+      if (why) shiftAt.push({ index: at, why });
+    }
+    const rail = frame.rail;
+    if (rail !== undefined) {
+      const why = railChange(shownRail, rail);
+      if (why) railAt.push({ index: at, why });
+      if (rail) shownRail = rail;
+    }
   }
-  const railAt = railChanges(frames);
-  let settled = frames.length - 1;
-  while (settled > 0 && sameState(frames[settled - 1]!, frames[frames.length - 1]!)) settled -= 1;
+
+  let settled = len - 1;
+  if (settled > 0) {
+    const last = frames[settled]!;
+    while (settled > 0 && sameState(frames[settled - 1]!, last)) settled -= 1;
+  }
   return {
-    frames: frames.length,
+    frames: len,
     firstContentMs: first >= 0 ? frames[first]!.t : null,
     blankAfterContent: blankAt.length,
     shiftFrames: shiftAt.length,

@@ -79,6 +79,8 @@ VALID_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 MAX_DELETES = 2000
 # Keep only this many network reads in flight, including the pre-delete recheck.
 POINTER_READ_WORKERS = 8
+DELETE_WORKERS = 8
+_OPENER = urllib.request.build_opener(census._RejectRedirects())
 
 
 def retention_days(name: str) -> int:
@@ -117,7 +119,7 @@ def signed(method: str, endpoint_url: str, bucket: str, key: str, *, timeout: in
                        f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
                        "SignedHeaders=host;x-amz-content-sha256;x-amz-date, "
                        f"Signature={signature}")
-    with urllib.request.build_opener(census._RejectRedirects()).open(request, timeout=timeout) as response:
+    with _OPENER.open(request, timeout=timeout) as response:
         return response.read()
 
 
@@ -197,11 +199,15 @@ def prune(bucket, now: dt.datetime, delete: bool) -> dict:
         # (a prefix's first pointer is written regardless of generation).
         # Read every pointer again right before deleting.
         keep = protected(bucket, objects)
-        for item in candidates[:MAX_DELETES]:
-            if item["key"] in keep:
-                continue
-            bucket.delete(item["key"])
-            deleted += 1
+        to_delete = [item["key"] for item in candidates[:MAX_DELETES] if item["key"] not in keep]
+        if isinstance(bucket, Bucket) and len(to_delete) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(to_delete), DELETE_WORKERS)) as deleters:
+                for _ in deleters.map(bucket.delete, to_delete):
+                    deleted += 1
+        else:
+            for key in to_delete:
+                bucket.delete(key)
+                deleted += 1
     return {
         "complete": True,
         "dry_run": not delete,

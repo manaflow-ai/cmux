@@ -26,12 +26,17 @@ export function menuChoices(
   }
   const unset = value === null || value === undefined;
   const hideUnset = row.key === "appearance.backgroundBlur";
+  const options: { value: string; label: string }[] = [];
+  if (row.default === null && !hideUnset) options.push({ value: "", label: text(row.default_label) });
+  if (row.choices) {
+    for (let i = 0; i < row.choices.length; i += 1) {
+      const choice = row.choices[i]!;
+      options.push({ value: choice.value, label: text(choice.title) });
+    }
+  }
   return {
     selected: unset ? (hideUnset ? "none" : "") : String(value),
-    options: [
-      ...(row.default === null && !hideUnset ? [{ value: "", label: text(row.default_label) }] : []),
-      ...(row.choices ?? []).map((choice) => ({ value: choice.value, label: text(choice.title) })),
-    ],
+    options,
   };
 }
 

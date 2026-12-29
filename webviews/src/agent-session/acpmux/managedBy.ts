@@ -64,7 +64,9 @@ export function managedBy(sessionId: string | undefined, sessions: readonly Entr
   if (pName) signs.push(pName);
   const pShort = parent?.shortName?.trim();
   if (pShort) signs.push(pShort);
-  return { kind: "agent", name, sessionId: parentId, ...(signs.length ? { signs } : {}) };
+  const result: ManagedBy = { kind: "agent", name, sessionId: parentId };
+  if (signs.length) result.signs = signs;
+  return result;
 }
 
 /** How long the line stays after the manager's last message: ten minutes, about as long as a

@@ -6,6 +6,7 @@ import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
@@ -414,18 +415,43 @@ export function startOnboardingReplay(
     );
     let userScrolled = false;
     let stopScrollerResize: (() => void) | null = null;
+    let stopFocusVisibility: (() => void) | null = null;
+    let focusFrame = 0;
+    let pendingFocus = false;
+    let scrollLockExpired = false;
     let detachUserListeners: (() => void) | null = null;
 
-    const detachScrollLock = () => {
+    const clearScrollLock = () => {
       stopScrollerResize?.();
       stopScrollerResize = null;
+      stopFocusVisibility?.();
+      stopFocusVisibility = null;
+      if (focusFrame) {
+        cancelAnimationFrame(focusFrame);
+        focusFrame = 0;
+      }
+      pendingFocus = false;
       detachUserListeners?.();
       detachUserListeners = null;
     };
 
+    const detachScrollLock = () => {
+      stopScrollerResize?.();
+      stopScrollerResize = null;
+      if (focusFrame) {
+        cancelAnimationFrame(focusFrame);
+        focusFrame = 0;
+      }
+      if (pendingFocus && !cancelled && !userScrolled) {
+        scrollLockExpired = true;
+        return;
+      }
+      clearScrollLock();
+    };
+
     const prevCancel = activeCancels.get(group);
     activeCancels.set(group, () => {
-      detachScrollLock();
+      clearScrollLock();
       prevCancel?.();
     });
 
@@ -452,10 +478,10 @@ export function startOnboardingReplay(
           // Place the "1 new message" divider cleanly near the top of the viewport (with ~28px
           // breathing room so the ribbon and the full finished reply below it stay clearly visible).
           scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 28);
-          if (!stopScrollerResize && !userScrolled) {
+          if (!stopScrollerResize && !scrollLockExpired && !userScrolled) {
             const onUserInput = () => {
               userScrolled = true;
-              detachScrollLock();
+              clearScrollLock();
             };
             scroller.addEventListener("wheel", onUserInput, { passive: true });
             scroller.addEventListener("pointerdown", onUserInput, { passive: true });
@@ -463,11 +489,37 @@ export function startOnboardingReplay(
               scroller.removeEventListener("wheel", onUserInput);
               scroller.removeEventListener("pointerdown", onUserInput);
             };
+            const doc = scroller.ownerDocument;
             stopScrollerResize = observeElementResize(scroller, () => {
-              if (!cancelled && !userScrolled) {
-                requestAnimationFrame(() => focusNewMessage(false));
+              if (cancelled || userScrolled) return;
+              if (isPageHidden(doc)) {
+                pendingFocus = true;
+                return;
+              }
+              if (!focusFrame) {
+                focusFrame = requestAnimationFrame(() => {
+                  focusFrame = 0;
+                  if (!cancelled && !userScrolled && !isPageHidden(doc)) focusNewMessage(false);
+                });
               }
             });
+            stopFocusVisibility = onPageVisibilityChange((hidden) => {
+              if (cancelled || userScrolled) return;
+              if (hidden) {
+                if (focusFrame) {
+                  cancelAnimationFrame(focusFrame);
+                  focusFrame = 0;
+                  pendingFocus = true;
+                }
+                return;
+              }
+              if (!pendingFocus) return;
+              pendingFocus = false;
+              if (scrollLockExpired) {
+                clearScrollLock();
+              }
+              focusNewMessage(false);
+            }, doc);
             timers.push(setTimeout(detachScrollLock, 2500));
           }
           return true;
@@ -478,6 +530,7 @@ export function startOnboardingReplay(
     if (win) {
       win.__cmuxOnbFocusNewMessage = () => {
         userScrolled = false;
+        scrollLockExpired = false;
         const ok = focusNewMessage(true);
         timers.push(setTimeout(() => focusNewMessage(false), 90));
         timers.push(setTimeout(() => focusNewMessage(false), 260));

@@ -218,6 +218,13 @@ function UsageRow({ label, used, limit, text }: { label: string; used: number; l
   );
 }
 
+function hasOwnKeys(obj: object): boolean {
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
+}
+
 export function AccountPanel({ store, state, strings }: { store: CloudStore; state: CloudState; strings: Strings }) {
   const { t, language } = strings;
   const { auth, plan, teams, unavailable } = state;
@@ -417,7 +424,7 @@ function CleanupSettings({
             <button
               type="button"
               className="cloud-link-button cloud-cleanup-reset"
-              disabled={saving || Object.keys(retention.team).length === 0}
+              disabled={saving || !hasOwnKeys(retention.team)}
               onClick={() => void store.setTeamRetention(null)}
             >
               {t(L.cleanupReset)}
@@ -425,7 +432,7 @@ function CleanupSettings({
             <button
               type="button"
               className="cloud-button cloud-cleanup-save"
-              disabled={saving || Object.keys(draft).length === 0}
+              disabled={saving || !hasOwnKeys(draft)}
               onClick={save}
             >
               {t(L.save)}

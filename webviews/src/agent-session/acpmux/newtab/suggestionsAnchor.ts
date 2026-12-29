@@ -1,5 +1,6 @@
 import { UI_ANCHOR_GAP } from "../../../ui/anchor";
 import type { UiVirtualAnchor } from "../../../ui/Popover";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 /// The suggestions open 8 px under the card (the quiet row draws inside it, screen.css), at the composer's zoom
 /// (`--cmux-composer-zoom`, density and the person's text size), so the gap reads the same at every size. The top edge
@@ -17,9 +18,24 @@ export function suggestionsAnchor(
   box: HTMLElement,
   lift?: SuggestionsAnchorLift,
 ): UiVirtualAnchor {
+  let lastRect: DOMRect | undefined;
   return {
     contextElement: composer,
     getBoundingClientRect() {
+      if (isPageHidden(composer.ownerDocument)) {
+        if (lastRect) return lastRect;
+        return {
+          x: 0,
+          y: 0,
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          toJSON: () => ({ x: 0, y: 0, left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+        };
+      }
       // Ensure any composer lift for a newly grown draft lands in layout before Floating UI decides
       // which side has room, subtract the transient FLIP transform, and include any remaining
       // fieldGrowth height so the popover anchors at the destination rect (never flipping mid-glide).
@@ -32,7 +48,7 @@ export function suggestionsAnchor(
       // Cancel the shared popover gap, which the overlay adds under the anchor.
       const bottom =
         box.getBoundingClientRect().bottom - offsetY + remainingGrowth + SUGGESTIONS_GAP * zoom - UI_ANCHOR_GAP;
-      return {
+      const rect: DOMRect = {
         x: bounds.x,
         y: top,
         left: bounds.left,
@@ -43,6 +59,8 @@ export function suggestionsAnchor(
         height: bottom - top,
         toJSON: () => ({ ...bounds.toJSON(), y: top, top, bottom, height: bottom - top }),
       };
+      lastRect = rect;
+      return rect;
     },
   };
 }

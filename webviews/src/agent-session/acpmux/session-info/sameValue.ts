@@ -30,13 +30,20 @@ export function sameValue(a: unknown, b: unknown): boolean {
   }
   const proto = Object.getPrototypeOf(a) as unknown;
   if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
-    if (!sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key)) return false;
+    if (!sameValue(left[key], right[key])) return false;
   }
-  return true;
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.hasOwn(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 function createSameValueCache<T>(initial: T) {

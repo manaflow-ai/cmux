@@ -279,7 +279,7 @@ fn remove_below(
     })?;
     for entry in names {
         let entry = String::from_utf8(entry).map_err(|_| FsError::NotEmpty)?;
-        match remove_below(child.as_fd(), &entry, depth + 1, device) {
+        match remove_below(child.as_fd(), &entry, depth.saturating_add(1), device) {
             Err(FsError::NotFound) | Ok(()) => {}
             Err(error) => return Err(error),
         }

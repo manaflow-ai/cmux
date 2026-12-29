@@ -355,11 +355,11 @@ impl Translator {
                             std::time::Instant::now()
                                 .checked_add(std::time::Duration::from_millis(ms))
                         });
-                        self.pending
-                            .lock()
-                            .await
-                            .insert(id.to_string(), Pending::Background(asked, deadline));
-                        self.has_background_asks.store(true, Ordering::Release);
+                        {
+                            let mut pending = self.pending.lock().await;
+                            pending.insert(id.to_string(), Pending::Background(asked, deadline));
+                            self.has_background_asks.store(true, Ordering::Release);
+                        }
                         let mut request = json!({"subtype": "background_tasks"});
                         if let Some(tool) = tool {
                             request.set("tool_use_id", json!(tool));

@@ -67,15 +67,35 @@ export function HomeInbox({
 }) {
   const t = useT();
   // Asks answered here, hidden until acpmux's change takes them off the list.
-  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
-  const shown = items.filter((item) => !sent.has(item.id));
+  const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
+  let shown: readonly NeedsYouItem[];
+  if (sent.size === 0) {
+    shown = items;
+  } else {
+    const filtered: NeedsYouItem[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (!sent.has(item.id)) filtered.push(item);
+    }
+    shown = filtered;
+  }
   // The list's shared id map (sessionIndex.ts), not one of its own per draw.
   const byId = sessionIndex(sessions);
   // The first row an answer can be given on takes the keys.
   // A question's choices take no permission shortcut: only an allow or a deny does.
-  const keyed = shortcuts
-    ? shown.find((item) => inlineAnswers(item).some((answer) => answer.tone !== "choice"))?.id
-    : undefined;
+  let keyed: string | undefined;
+  if (shortcuts) {
+    for (let i = 0; i < shown.length && keyed === undefined; i += 1) {
+      const item = shown[i]!;
+      const candidateAnswers = inlineAnswers(item);
+      for (let j = 0; j < candidateAnswers.length; j += 1) {
+        if (candidateAnswers[j]!.tone !== "choice") {
+          keyed = item.id;
+          break;
+        }
+      }
+    }
+  }
   // One answer and open for every row, calling what `actions` holds now: a parent's new `actions`
   // draws no row.
   const answer = useStableCallback((item: NeedsYouItem, choice: NeedsYouAnswer) => actions.answer(item, choice));
@@ -138,9 +158,15 @@ function groups(
   t: ReturnType<typeof useT>,
 ): [string, NeedsYouItem[]][] {
   const folders = new Map<string, NeedsYouItem[]>();
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const folder = projectLabel(byId.get(item.sessionId)?.cwd, t);
-    folders.set(folder, [...(folders.get(folder) ?? []), item]);
+    let list = folders.get(folder);
+    if (!list) {
+      list = [];
+      folders.set(folder, list);
+    }
+    list.push(item);
   }
   return [...folders];
 }
@@ -177,10 +203,20 @@ const InboxRow = memo(function InboxRow({
   // Set before the answer goes out, so a second click or key in the same tick sends nothing.
   const inFlight = useRef(false);
   const answers = inlineAnswers(item);
-  const allow = answers.find((a) => a.tone === "allow");
-  const deny = answers.find((a) => a.tone === "deny");
+  let allow: NeedsYouAnswer | undefined;
+  let deny: NeedsYouAnswer | undefined;
   // A one-pick question's choices, answered here as its card would (homeInboxModel.ts `replyElsewhere`).
-  const choices = answers.filter((a) => a.tone === "choice");
+  const choices: NeedsYouAnswer[] = [];
+  for (let i = 0; i < answers.length; i += 1) {
+    const candidate = answers[i]!;
+    if (candidate.tone === "allow") {
+      if (!allow) allow = candidate;
+    } else if (candidate.tone === "deny") {
+      if (!deny) deny = candidate;
+    } else if (candidate.tone === "choice") {
+      choices.push(candidate);
+    }
+  }
   const answer = (choice: NeedsYouAnswer) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -227,7 +263,9 @@ const InboxRow = memo(function InboxRow({
   const project = cwd ? projectLabel(cwd, t) : undefined;
   const ask = askText(item, t);
   const chat = item.who.chief ? t("needsYou.chief") : item.who.name;
-  const where = [chat, look === "grouped" ? undefined : project, machine].filter(Boolean).join(" · ");
+  let where = chat || "";
+  if (look !== "grouped" && project) where = where ? `${where} · ${project}` : project;
+  if (machine) where = where ? `${where} · ${machine}` : machine;
   return (
     <li
       className="acpmux-home-inbox-row"

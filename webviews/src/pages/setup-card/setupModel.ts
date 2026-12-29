@@ -87,10 +87,34 @@ export interface SetupStep {
   optional?: boolean;
 }
 
+const AGENT_RANK: Record<SetupAgent["state"], number> = {
+  signedIn: 0,
+  unverified: 1,
+  signedOut: 2,
+  installing: 3,
+  failed: 4,
+  missing: 5,
+};
+
+const CLASSIC_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
+
 /** The agent a person is closest to talking to: signed in, else signed out, else the first. */
 function leadAgent(agents: readonly SetupAgent[]): SetupAgent | undefined {
-  const rank = { signedIn: 0, unverified: 1, signedOut: 2, installing: 3, failed: 4, missing: 5 } as const;
-  return [...agents].sort((a, b) => rank[a.state] - rank[b.state])[0];
+  let best: SetupAgent | undefined;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    const rank = AGENT_RANK[agent.state];
+    if (rank < bestRank) {
+      best = agent;
+      bestRank = rank;
+      if (rank === 0) break;
+    }
+  }
+  return best;
 }
 
 /** An agent's button: sign in once installed, else install. */
@@ -107,92 +131,109 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
   const steps: SetupStep[] = [];
   if (state.classic) {
     const { workspaces, app, savedAt, running, resumes, answered } = state.classic;
-    const saved = intl.DateTimeFormat(strings.language, { dateStyle: "medium", timeStyle: "short" }).format(savedAt);
-    steps.push({
+    let classicDetail: string;
+    if (answered === "importing") classicDetail = t("home.setup.classic.importing");
+    else if (answered === "imported") classicDetail = t("home.setup.classic.imported");
+    else if (answered === "failed") classicDetail = t("home.setup.classic.failed");
+    else if (answered === "declined") classicDetail = t("home.setup.classic.declined");
+    else {
+      const saved = intl.DateTimeFormat(strings.language, CLASSIC_DATE_OPTIONS).format(savedAt);
+      classicDetail = running
+        ? format("home.setup.classic.open", app, saved)
+        : format("home.setup.classic.detail", intl.NumberFormat(strings.language).format(workspaces), app, saved);
+    }
+    const classicStep: SetupStep = {
       id: "classic",
       // Imported only once the import brought them: it reads Importing while it runs.
       done: answered !== undefined && answered !== "importing",
       title: t("home.setup.classic"),
       busy: answered === "importing",
-      detail:
-        answered === "importing"
-          ? t("home.setup.classic.importing")
-          : answered === "imported"
-            ? t("home.setup.classic.imported")
-            : answered === "failed"
-              ? t("home.setup.classic.failed")
-              : answered === "declined"
-                ? t("home.setup.classic.declined")
-                : running
-                  ? format("home.setup.classic.open", app, saved)
-                  : format(
-                      "home.setup.classic.detail",
-                      intl.NumberFormat(strings.language).format(workspaces),
-                      app,
-                      saved,
-                    ),
-      // Skip is a No the migration keeps (later launches don't ask; Settings › Import still brings them), so
-      // the row says what Import also does before the person presses it, as the classic import dialog did.
-      ...(answered === undefined && {
-        ...(resumes && { note: t("home.setup.classic.resumes") }),
-        action: { label: t("home.setup.import"), run: { kind: "importClassic" } as const },
-        secondary: { label: t("home.setup.skip"), run: { kind: "declineClassic" } as const },
-      }),
-    });
+      detail: classicDetail,
+    };
+    // Skip is a No the migration keeps (later launches don't ask; Settings › Import still brings them), so
+    // the row says what Import also does before the person presses it, as the classic import dialog did.
+    if (answered === undefined) {
+      if (resumes) classicStep.note = t("home.setup.classic.resumes");
+      classicStep.action = { label: t("home.setup.import"), run: { kind: "importClassic" } };
+      classicStep.secondary = { label: t("home.setup.skip"), run: { kind: "declineClassic" } };
+    }
+    steps.push(classicStep);
   }
-  const names = state.agents.map((agent) => agent.name).join(", ");
-  const lead = leadAgent(state.agents);
-  const ready = state.agents.find((agent) => agent.state === "signedIn");
+  const agents = state.agents;
+  const lead = leadAgent(agents);
+  let ready: SetupAgent | undefined;
+  let installing: SetupAgent | undefined;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (ready === undefined && agent.state === "signedIn") ready = agent;
+    if (installing === undefined && agent.state === "installing") installing = agent;
+  }
   // Every agent stays one click away: the lead gets the row's button, the next one a quieter one,
   // so a failed or slow install of one never hides the other. Installs run one at a time, so while
   // one runs the next agent's Install waits, greyed, with the row saying so.
-  const other =
-    ready === undefined ? state.agents.find((agent) => agent !== lead && agent.state !== "installing") : undefined;
-  const installing = state.agents.find((agent) => agent.state === "installing");
+  let other: SetupAgent | undefined;
+  if (ready === undefined) {
+    for (let i = 0; i < agents.length; i += 1) {
+      const agent = agents[i]!;
+      if (agent !== lead && agent.state !== "installing") {
+        other = agent;
+        break;
+      }
+    }
+  }
   const waits = installing !== undefined && other !== undefined && other.state !== "signedOut";
   // A login opened here whose sign-in cannot be read (Claude Code's Keychain login reads as unknown until a
   // session proves it): the person says when it is done, or signs in again. Opening the login is no proof.
   const unverified = ready === undefined && lead?.state === "unverified" ? lead : undefined;
-  steps.push({
+  let agentDetail: string;
+  if (ready) agentDetail = format("home.setup.agents.ready", ready.name);
+  else if (unverified) agentDetail = format("home.setup.agents.unverified", unverified.name);
+  else if (waits && other && installing) agentDetail = format("home.setup.agents.after", other.name, installing.name);
+  else if (lead?.state === "failed") agentDetail = format("home.setup.agents.failed", lead.name);
+  else {
+    agentDetail = "";
+    for (let i = 0; i < agents.length; i += 1) {
+      if (i > 0) agentDetail += ", ";
+      agentDetail += agents[i]!.name;
+    }
+  }
+  const agentsStep: SetupStep = {
     id: "agents",
     done: ready !== undefined,
     title: t("home.setup.agents"),
-    detail: ready
-      ? format("home.setup.agents.ready", ready.name)
-      : unverified
-        ? format("home.setup.agents.unverified", unverified.name)
-        : waits
-          ? format("home.setup.agents.after", other.name, installing.name)
-          : lead?.state === "failed"
-            ? format("home.setup.agents.failed", lead.name)
-            : names,
+    detail: agentDetail,
     busy: lead?.state === "installing",
-    ...(ready === undefined &&
-      lead !== undefined &&
-      lead.state !== "installing" &&
-      !unverified && { action: agentAction(lead, strings) }),
-    ...(unverified
-      ? {
-          action: { label: t("home.setup.confirmSignedIn"), run: { kind: "confirmAgent", id: unverified.id } as const },
-          secondary: { label: t("home.setup.signInAgain"), run: { kind: "signInAgent", id: unverified.id } as const },
-          // The other agent stays one click away while this one waits (every agent keeps a button).
-          ...(other !== undefined && { tertiary: agentAction(other, strings) }),
-        }
-      : other !== undefined && { secondary: { ...agentAction(other, strings), ...(waits && { disabled: true }) } }),
-  });
+  };
+  if (unverified) {
+    agentsStep.action = { label: t("home.setup.confirmSignedIn"), run: { kind: "confirmAgent", id: unverified.id } };
+    agentsStep.secondary = { label: t("home.setup.signInAgain"), run: { kind: "signInAgent", id: unverified.id } };
+    // The other agent stays one click away while this one waits (every agent keeps a button).
+    if (other !== undefined) agentsStep.tertiary = agentAction(other, strings);
+  } else {
+    if (ready === undefined && lead !== undefined && lead.state !== "installing") {
+      agentsStep.action = agentAction(lead, strings);
+    }
+    if (other !== undefined) {
+      const secondary: NonNullable<SetupStep["secondary"]> = agentAction(other, strings);
+      if (waits) secondary.disabled = true;
+      agentsStep.secondary = secondary;
+    }
+  }
+  steps.push(agentsStep);
   // Chief's form: the agents row is the whole card.
   if (state.forChief) return steps;
-  steps.push({
+  const accountStep: SetupStep = {
     id: "account",
     done: state.account.signedIn,
     title: t("home.setup.account"),
     detail: state.account.signedIn ? (state.account.email ?? t("home.setup.signedIn")) : t("home.setup.account.detail"),
-    ...(!state.account.signedIn && {
-      action: { label: t("home.setup.signIn"), run: { kind: "signInAccount" } as const },
-      ...(state.account.signInBackend ? { note: state.account.signInBackend } : {}),
-    }),
-  });
-  steps.push({
+  };
+  if (!state.account.signedIn) {
+    accountStep.action = { label: t("home.setup.signIn"), run: { kind: "signInAccount" } };
+    if (state.account.signInBackend) accountStep.note = state.account.signInBackend;
+  }
+  steps.push(accountStep);
+  const cliStep: SetupStep = {
     id: "cli",
     done: state.cli === "installed",
     title: t("home.setup.cli"),
@@ -205,13 +246,14 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
             ? t("home.setup.cli.fromImage")
             : t("home.setup.cli.detail"),
     busy: state.cli === "installing",
-    ...((state.cli === "missing" || state.cli === "other") && {
-      action: {
-        label: t(state.cli === "other" ? "home.setup.replace" : "home.setup.install"),
-        run: { kind: "installCLI" } as const,
-      },
-    }),
-  });
+  };
+  if (state.cli === "missing" || state.cli === "other") {
+    cliStep.action = {
+      label: t(state.cli === "other" ? "home.setup.replace" : "home.setup.install"),
+      run: { kind: "installCLI" },
+    };
+  }
+  steps.push(cliStep);
   // Text Size and Density: a choice offered at the first run, never a to-do (its controls are the row's own).
   if (state.look)
     steps.push({
@@ -226,11 +268,22 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
 
 /** The first row not done; undefined when every row is. */
 export function nextStep(steps: readonly SetupStep[]): SetupStep | undefined {
-  return steps.find((step) => !step.done && !step.optional);
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (!step.done && !step.optional) return step;
+  }
+  return undefined;
 }
 
 /** Rows done of rows shown. */
 export function setupProgress(steps: readonly SetupStep[]): { done: number; total: number } {
-  const todos = steps.filter((step) => !step.optional);
-  return { done: todos.filter((step) => step.done).length, total: todos.length };
+  let done = 0;
+  let total = 0;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (step.optional) continue;
+    total += 1;
+    if (step.done) done += 1;
+  }
+  return { done, total };
 }

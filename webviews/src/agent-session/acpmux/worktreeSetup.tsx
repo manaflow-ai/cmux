@@ -107,8 +107,10 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
   const pinned = useRef(true);
   const cancelScrollFrame = useRef<(() => void) | null>(null);
   const pendingPinnedRead = useRef(false);
+  const pendingScroll = useRef(false);
   const hasOutput = Boolean(view.output);
   useEffect(() => {
+    if (!hasOutput) pendingScroll.current = false;
     const doc = log.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) {
@@ -119,10 +121,15 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
         }
         return;
       }
-      if (!pendingPinnedRead.current) return;
-      pendingPinnedRead.current = false;
       const element = log.current;
-      if (element?.isConnected) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+      if (pendingPinnedRead.current) {
+        pendingPinnedRead.current = false;
+        if (element?.isConnected) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+      }
+      if (pendingScroll.current) {
+        pendingScroll.current = false;
+        if (element?.isConnected && pinned.current) element.scrollTop = element.scrollHeight;
+      }
     }, doc);
     return () => {
       stopVisibility();
@@ -133,13 +140,19 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
   }, [hasOutput]);
   useLayoutEffect(() => {
     const element = log.current;
+    if (!element) return;
+    if (isPageHidden(element.ownerDocument)) {
+      pendingScroll.current = true;
+      return;
+    }
+    pendingScroll.current = false;
     if (cancelScrollFrame.current || pendingPinnedRead.current) {
       cancelScrollFrame.current?.();
       cancelScrollFrame.current = null;
       pendingPinnedRead.current = false;
-      if (element) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+      pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
     }
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+    if (pinned.current) element.scrollTop = element.scrollHeight;
   }, [view.output]);
   return (
     <div className="acpmux-worktree-setup__details acpmux-cloud-start">

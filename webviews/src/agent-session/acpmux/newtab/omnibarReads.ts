@@ -3,6 +3,7 @@
 // on every key (launchRows.ts); this adds a typed path's subfolders once the field stays still,
 // and a read for older text is dropped when it lands.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { FolderListing } from "./launchRows";
 
 /// How long before a typed path's folder is listed: a path is typed a part at a time.
@@ -29,7 +30,16 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
   useEffect(() => {
     if (!parent || !can) return undefined;
     let live = true;
-    const timer = setTimeout(() => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const start = Date.now();
+    const dueAt = start + FOLDER_LIST_SETTLE_MS;
+    const trigger = () => {
+      if (done || !live) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
       const read = latest.current;
       if (!read) return;
       Promise.resolve(read(parent))
@@ -47,10 +57,35 @@ export function useFolderListing(parent: string | undefined, complete: CompleteF
           });
         })
         .catch(() => undefined);
-    }, FOLDER_LIST_SETTLE_MS);
+    };
+    const arm = (now = Date.now()) => {
+      if (done || !live || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - now);
+      if (remaining === 0) {
+        trigger();
+        return;
+      }
+      // timeout: debounce omnibar folder completion until typing settles (hibernates while hidden)
+      timer = setTimeout(trigger, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
     return () => {
       live = false;
-      clearTimeout(timer);
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [parent, can]);
   return useMemo(

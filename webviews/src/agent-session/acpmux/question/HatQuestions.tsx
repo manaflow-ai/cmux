@@ -29,6 +29,7 @@
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { flushSync } from "react-dom";
 import { experimentArm } from "../../../experiments/experiment";
@@ -150,22 +151,45 @@ function HatQuestionsView({
     const element = promptRef.current;
     if (!element || whole) return;
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
+    const doc = question.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastOverflows: boolean | null = null;
-    if (question.clientWidth > 0) {
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else if (question.clientWidth > 0) {
       lastOverflows = hasCutText(question);
       setOverflows(lastOverflows);
     }
-    return observeElementResize(question, () => {
+    const prepareOverflows = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (question.clientWidth <= 0) return;
       const next = hasCutText(question);
       if (next === lastOverflows) return;
       return () => {
+        if (!active) return;
         flushSync(() => {
           lastOverflows = next;
           setOverflows(next);
         });
       };
-    });
+    };
+    const stopResize = observeElementResize(question, prepareOverflows);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareOverflows()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -195,22 +219,47 @@ function HatQuestionsView({
   useLayoutEffect(() => {
     const element = inner.current;
     if (!present || !element) return;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastHeight = 0;
-    const initial = element.offsetHeight;
-    if (initial > 0) {
-      lastHeight = initial;
-      setHeight(initial);
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = element.offsetHeight;
+      if (initial > 0) {
+        lastHeight = initial;
+        setHeight(initial);
+      }
     }
-    return observeElementResize(element, () => {
+    const prepareHeight = (): (() => void) | undefined => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = element.offsetHeight;
       if (next <= 0 || next === lastHeight) return;
       return () => {
+        if (!active) return;
         flushSync(() => {
           lastHeight = next;
           setHeight(next);
         });
       };
-    });
+    };
+    const stopResize = observeElementResize(element, prepareHeight);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      prepareHeight()?.();
+    }, doc);
+    return () => {
+      active = false;
+      stopVisibility();
+      stopResize();
+    };
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {

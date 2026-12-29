@@ -209,19 +209,21 @@ fn serve_read(
     let mut sent = 0u64;
     let mut short = false;
     while sent < length {
-        let want = usize::try_from((length - sent).min(STREAM_CHUNK_BYTES as u64)).unwrap_or(0);
-        let read = if short { 0 } else { file.read_at(&mut buffer[..want], offset + sent)? };
+        let want = usize::try_from(length.saturating_sub(sent).min(STREAM_CHUNK_BYTES as u64))
+            .unwrap_or(0);
+        let Some(chunk) = buffer.get_mut(..want) else { break };
+        let read = if short { 0 } else { file.read_at(chunk, offset.saturating_add(sent))? };
         if read == 0 {
             // The file shrank: keep the promised length (zeros), and the end
             // line says the bytes are not one version.
             short = true;
-            buffer[..want].fill(0);
-            writer.write_all(&buffer[..want])?;
-            sent += want as u64;
+            chunk.fill(0);
+            writer.write_all(chunk)?;
+            sent = sent.saturating_add(want as u64);
             continue;
         }
-        writer.write_all(&buffer[..read])?;
-        sent += read as u64;
+        writer.write_all(buffer.get(..read).unwrap_or_default())?;
+        sent = sent.saturating_add(read as u64);
     }
     let now = Meta::of(&sys::stat_fd(file.as_fd())?);
     let end = if short || now.revision() != meta.revision() {
@@ -277,18 +279,20 @@ fn serve_write(
     let mut buffer = vec![0u8; STREAM_CHUNK_BYTES];
     let mut received = 0u64;
     while received < size {
-        let want = usize::try_from((size - received).min(STREAM_CHUNK_BYTES as u64)).unwrap_or(0);
-        let read = match reader.read(&mut buffer[..want]) {
+        let want = usize::try_from(size.saturating_sub(received).min(STREAM_CHUNK_BYTES as u64))
+            .unwrap_or(0);
+        let Some(dst) = buffer.get_mut(..want) else { break };
+        let read = match reader.read(dst) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             // `pending` drops here and unlinks the temporary file.
             Err(error) => return Err(error),
         };
-        if let Err(error) = pending.write(&buffer[..read]) {
+        if let Err(error) = pending.write(buffer.get(..read).unwrap_or_default()) {
             return send(writer, &answer(id, Err(error)));
         }
-        received += read as u64;
+        received = received.saturating_add(read as u64);
     }
     let result = pending.commit().map(|entry| json!({ "entry": entry }));
     send(writer, &answer(id, result))

@@ -247,23 +247,14 @@ fn read_legacy(path: &Path, id: String) -> Option<ChatEntry> {
 
 /// `20261008_120000` (local time, read as UTC) to milliseconds.
 fn id_time_ms(id: &str) -> Option<i64> {
-    let bytes = id.as_bytes();
-    if bytes.len() != 15 || bytes[8] != b'_' {
+    let &[y0, y1, y2, y3, mo0, mo1, d0, d1, b'_', h0, h1, mi0, mi1, s0, s1] = id.as_bytes() else {
         return None;
-    }
-    if !bytes.iter().enumerate().all(|(at, byte)| at == 8 || byte.is_ascii_digit()) {
-        return None;
-    }
-    let iso = format!(
-        "{}-{}-{}T{}:{}:{}Z",
-        id.get(0..4)?,
-        id.get(4..6)?,
-        id.get(6..8)?,
-        id.get(9..11)?,
-        id.get(11..13)?,
-        id.get(13..15)?
-    );
-    parse_rfc3339_ms(&iso)
+    };
+    let iso = [
+        y0, y1, y2, y3, b'-', mo0, mo1, b'-', d0, d1, b'T', h0, h1, b':', mi0, mi1, b':', s0, s1,
+        b'Z',
+    ];
+    crate::time::parse_rfc3339_bytes(&iso)
 }
 
 pub(super) fn classify(parts: &[&str]) -> PathRole {

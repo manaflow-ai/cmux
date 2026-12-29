@@ -15,6 +15,7 @@ pub struct IndexLog {
     oldest_seq: u64,
     generation: u64,
     closed_bytes: u64,
+    scratch: Vec<u8>,
 }
 
 impl IndexLog {
@@ -113,8 +114,9 @@ impl IndexLog {
         let mut previous_seq = 0;
         let mut oldest_seq = seq.saturating_add(1);
         let mut first = true;
+        let mut scratch = Vec::with_capacity(512);
         loop {
-            match codec::read_any(&mut reader) {
+            match codec::read_any_into(&mut reader, &mut scratch) {
                 // A mark carries the sequence of the row before it, so it may
                 // equal the previous record's; every other record climbs.
                 Ok(Some((codec::LogRecord::Mark(mark), len))) if mark.seq >= previous_seq => {
@@ -157,7 +159,7 @@ impl IndexLog {
             file.sync_data()?;
         }
         file.seek(SeekFrom::Start(offset))?;
-        Ok(Self { file, path, next_seq, offset, oldest_seq, generation, closed_bytes: 0 })
+        Ok(Self { file, path, next_seq, offset, oldest_seq, generation, closed_bytes: 0, scratch })
     }
 
     pub fn append(&mut self, summary: Summary) -> io::Result<IndexRecord> {
@@ -194,12 +196,19 @@ impl IndexLog {
         if record.seq <= self.next_seq {
             return Err(codec::invalid("nonmonotonic log append"));
         }
-        let bytes = codec::encode(record)?;
+        self.scratch.clear();
+        codec::encode_row_into(
+            record.seq,
+            &record.origin,
+            &record.chat_id,
+            (!record.gone).then_some(&record.summary),
+            &mut self.scratch,
+        )?;
         // A failed partial write is cut before another record may be appended.
         self.file.set_len(self.offset)?;
         self.file.seek(SeekFrom::Start(self.offset))?;
-        self.file.write_all(&bytes)?;
-        self.offset += bytes.len() as u64;
+        self.file.write_all(&self.scratch)?;
+        self.offset = self.offset.saturating_add(self.scratch.len() as u64);
         self.next_seq = record.seq;
         Ok(())
     }
@@ -209,11 +218,12 @@ impl IndexLog {
         if seq <= self.next_seq {
             return Err(codec::invalid("nonmonotonic origin append"));
         }
-        let bytes = codec::encode_origin(seq, record)?;
+        self.scratch.clear();
+        codec::encode_origin_into(seq, record, &mut self.scratch)?;
         self.file.set_len(self.offset)?;
         self.file.seek(SeekFrom::Start(self.offset))?;
-        self.file.write_all(&bytes)?;
-        self.offset += bytes.len() as u64;
+        self.file.write_all(&self.scratch)?;
+        self.offset = self.offset.saturating_add(self.scratch.len() as u64);
         self.next_seq = seq;
         Ok(seq)
     }
@@ -226,7 +236,8 @@ impl IndexLog {
     /// Returns the bytes appended.
     pub fn append_unit(&mut self, records: &[IndexRecord], mark: &MarkRecord) -> io::Result<u64> {
         let mut previous = self.next_seq;
-        let mut bytes = Vec::new();
+        self.scratch.clear();
+        self.scratch.reserve(records.len().saturating_mul(256).saturating_add(64));
         for record in records {
             if record.seq <= previous {
                 return Err(codec::invalid("nonmonotonic log append"));
@@ -235,18 +246,25 @@ impl IndexLog {
                 return Err(codec::invalid("unit row of another origin"));
             }
             previous = record.seq;
-            bytes.extend(codec::encode(record)?);
+            codec::encode_row_into(
+                record.seq,
+                &record.origin,
+                &record.chat_id,
+                (!record.gone).then_some(&record.summary),
+                &mut self.scratch,
+            )?;
         }
         if mark.seq != previous {
             return Err(codec::invalid("mark sequence is not the unit's last"));
         }
-        bytes.extend(codec::encode_mark(mark)?);
+        codec::encode_mark_into(mark, &mut self.scratch)?;
         self.file.set_len(self.offset)?;
         self.file.seek(SeekFrom::Start(self.offset))?;
-        self.file.write_all(&bytes)?;
-        self.offset += bytes.len() as u64;
+        self.file.write_all(&self.scratch)?;
+        let written = self.scratch.len() as u64;
+        self.offset = self.offset.saturating_add(written);
         self.next_seq = previous;
-        Ok(bytes.len() as u64)
+        Ok(written)
     }
 
     /// Writes a mark alone (a takeover writes the mark off this way). It takes
@@ -401,7 +419,8 @@ pub fn replay_log_from(
     };
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::Start(offset))?;
-    while let Some((record, _)) = codec::read_any(&mut reader)? {
+    let mut scratch = Vec::with_capacity(512);
+    while let Some((record, _)) = codec::read_any_into(&mut reader, &mut scratch)? {
         let seq = record_seq(&record);
         // Every generation replayed here was written after its snapshot's
         // capture, so a mark applies in log order whatever its sequence: it

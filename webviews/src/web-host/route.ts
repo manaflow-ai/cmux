@@ -31,6 +31,7 @@ const MAX_ADDRESS = 2048;
 
 /// Percent-decoding that refuses a bad escape or bytes that are not UTF-8, as route.rs's.
 function decode(value: string): string | undefined {
+  if (value.indexOf("%") === -1) return value;
   try {
     return decodeURIComponent(value);
   } catch {
@@ -39,23 +40,50 @@ function decode(value: string): string | undefined {
 }
 
 /// `key=value` pairs of a query, each decoded; `&amp;` read as `&` (a link copied from HTML).
-function pairs(query: string): Array<[string, string | undefined]> {
-  return query
-    .replace(/&amp;/g, "&")
-    .split("&")
-    .filter((pair) => pair !== "")
-    .map((pair) => {
-      const at = pair.indexOf("=");
-      const [key, value] = at < 0 ? [pair, ""] : [pair.slice(0, at), pair.slice(at + 1)];
-      return [decode(key) ?? "", decode(value)];
-    });
+function decodeSlice(source: string, start: number, end: number): string | undefined {
+  const slice = source.slice(start, end);
+  return decode(slice);
+}
+
+function keyMatches(query: string, start: number, end: number, target: string): boolean {
+  const pct = query.indexOf("%", start);
+  if (pct === -1 || pct >= end) {
+    return end - start === target.length && query.startsWith(target, start);
+  }
+  return decodeSlice(query, start, end) === target;
+}
+
+function nextQueryPos(query: string, amp: number): number {
+  return query.startsWith("amp;", amp + 1) ? amp + 5 : amp + 1;
 }
 
 /// The one value of `key`, when the query carries it once and `pattern` takes it.
 function single(query: string, key: string, pattern: RegExp): string | undefined {
-  const values = pairs(query).filter(([k]) => k === key);
-  if (values.length !== 1) return undefined;
-  const value = values[0]![1];
+  const len = query.length;
+  if (len === 0) return undefined;
+  let count = 0;
+  let valStart = 0;
+  let valEnd = 0;
+  let pos = 0;
+  while (pos < len) {
+    const amp = query.indexOf("&", pos);
+    const end = amp < 0 ? len : amp;
+    if (end > pos) {
+      const eq = query.indexOf("=", pos);
+      const hasEq = eq >= 0 && eq < end;
+      const keyEnd = hasEq ? eq : end;
+      if (keyMatches(query, pos, keyEnd, key)) {
+        count += 1;
+        if (count > 1) return undefined;
+        valStart = hasEq ? eq + 1 : end;
+        valEnd = end;
+      }
+    }
+    if (amp < 0) break;
+    pos = nextQueryPos(query, amp);
+  }
+  if (count !== 1) return undefined;
+  const value = valStart === valEnd ? "" : decodeSlice(query, valStart, valEnd);
   return value !== undefined && pattern.test(value) ? value : undefined;
 }
 
@@ -69,50 +97,136 @@ function machineSegment(raw: string): WebMachine | undefined {
 /// The agent link page's query (schemas/deeplinks/agent-link.json): harness and session once
 /// each, the machine id over the host, and the message.
 function agentLink(query: string): WebRouteResult {
-  const all = pairs(query);
-  const required: Record<"harness" | "session", string> = { harness: "", session: "" };
-  for (const key of ["harness", "session"] as const) {
-    const values = all.filter(([k]) => k === key);
-    if (values.length !== 1) return { ok: false, error: "link" };
-    const value = values[0]![1];
-    if (!value || !(key === "harness" ? HARNESS : SESSION).test(value)) return { ok: false, error: "link" };
-    required[key] = value;
+  const len = query.length;
+  let harnessCount = 0;
+  let harnessStart = 0;
+  let harnessEnd = 0;
+  let sessionCount = 0;
+  let sessionStart = 0;
+  let sessionEnd = 0;
+  let machineCount = 0;
+  let machineStart = 0;
+  let machineEnd = 0;
+  let hostCount = 0;
+  let hostStart = 0;
+  let hostEnd = 0;
+  let messageCount = 0;
+  let messageStart = 0;
+  let messageEnd = 0;
+  let pos = 0;
+  while (pos < len) {
+    const amp = query.indexOf("&", pos);
+    const end = amp < 0 ? len : amp;
+    if (end > pos) {
+      const eq = query.indexOf("=", pos);
+      const hasEq = eq >= 0 && eq < end;
+      const keyEnd = hasEq ? eq : end;
+      const valStart = hasEq ? eq + 1 : end;
+      const pct = query.indexOf("%", pos);
+      let key: string | undefined;
+      if (pct === -1 || pct >= keyEnd) {
+        const kLen = keyEnd - pos;
+        if (kLen === 7) {
+          if (query.startsWith("harness", pos)) key = "harness";
+          else if (query.startsWith("session", pos)) key = "session";
+          else if (query.startsWith("machine", pos)) key = "machine";
+          else if (query.startsWith("message", pos)) key = "message";
+        } else if (kLen === 4 && query.startsWith("host", pos)) {
+          key = "host";
+        }
+      } else {
+        key = decodeSlice(query, pos, keyEnd);
+      }
+      if (key === "harness") {
+        harnessCount += 1;
+        harnessStart = valStart;
+        harnessEnd = end;
+      } else if (key === "session") {
+        sessionCount += 1;
+        sessionStart = valStart;
+        sessionEnd = end;
+      } else if (key === "machine") {
+        machineCount += 1;
+        machineStart = valStart;
+        machineEnd = end;
+      } else if (key === "host") {
+        hostCount += 1;
+        hostStart = valStart;
+        hostEnd = end;
+      } else if (key === "message") {
+        messageCount += 1;
+        messageStart = valStart;
+        messageEnd = end;
+      }
+    }
+    if (amp < 0) break;
+    pos = nextQueryPos(query, amp);
   }
-  const id = single(query, "machine", MACHINE_ID);
-  const host = single(query, "host", NAME);
-  const message = single(query, "message", MESSAGE);
-  const machine = id ? { id } : host ? { name: host } : undefined;
-  return {
-    ok: true,
-    route: { kind: "agent", ...(machine && { machine }), ...required, ...(message && { message }) },
-  };
+  if (harnessCount !== 1 || sessionCount !== 1) return { ok: false, error: "link" };
+  const harness = harnessStart === harnessEnd ? "" : decodeSlice(query, harnessStart, harnessEnd);
+  if (!harness || !HARNESS.test(harness)) return { ok: false, error: "link" };
+  const session = sessionStart === sessionEnd ? "" : decodeSlice(query, sessionStart, sessionEnd);
+  if (!session || !SESSION.test(session)) return { ok: false, error: "link" };
+  let id: string | undefined;
+  if (machineCount === 1) {
+    const rawId = machineStart === machineEnd ? "" : decodeSlice(query, machineStart, machineEnd);
+    if (rawId !== undefined && MACHINE_ID.test(rawId)) id = rawId;
+  }
+  let host: string | undefined;
+  if (!id && hostCount === 1) {
+    const rawHost = hostStart === hostEnd ? "" : decodeSlice(query, hostStart, hostEnd);
+    if (rawHost !== undefined && NAME.test(rawHost)) host = rawHost;
+  }
+  let message: string | undefined;
+  if (messageCount === 1) {
+    const rawMessage = messageStart === messageEnd ? "" : decodeSlice(query, messageStart, messageEnd);
+    if (rawMessage !== undefined && MESSAGE.test(rawMessage)) message = rawMessage;
+  }
+  const route: WebRoute = { kind: "agent", harness, session };
+  if (id) route.machine = { id };
+  else if (host) route.machine = { name: host };
+  if (message) route.message = message;
+  return { ok: true, route };
 }
 
 /// The route a web client path names (`location.pathname + location.search`, any fragment ignored).
 export function parseWebRoute(address: string): WebRouteResult {
   const text = address.trim();
-  if (!text.startsWith("/") || text.length > MAX_ADDRESS || /\s/.test(text)) return { ok: false, error: "not-a-route" };
-  const beforeFragment = text.split("#", 1)[0]!;
+  if (text.charCodeAt(0) !== 47 || text.length > MAX_ADDRESS || /\s/.test(text)) {
+    return { ok: false, error: "not-a-route" };
+  }
+  const hash = text.indexOf("#");
+  const beforeFragment = hash < 0 ? text : text.slice(0, hash);
   const at = beforeFragment.indexOf("?");
   let path = at < 0 ? beforeFragment : beforeFragment.slice(0, at);
   const query = at < 0 ? "" : beforeFragment.slice(at + 1);
-  if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
+  if (path.length > 1 && path.charCodeAt(path.length - 1) === 47) path = path.slice(0, -1);
   if (path === "/deeplink/agent") return agentLink(query);
-  const segments = path.split("/").slice(1);
-  if (segments[0] !== "m" || segments.length < 2) return { ok: false, error: "not-a-route" };
-  const machine = machineSegment(segments[1]!);
+  if (path.length < 3 || path.charCodeAt(1) !== 109 || path.charCodeAt(2) !== 47) {
+    return { ok: false, error: "not-a-route" };
+  }
+  const s2 = path.indexOf("/", 3);
+  const machine = machineSegment(s2 < 0 ? path.slice(3) : path.slice(3, s2));
   if (!machine) return { ok: false, error: "machine" };
-  const rest = segments.slice(2);
-  if (rest[0] === "agent" && rest.length === 3) {
-    const harness = decode(rest[1]!);
+  if (s2 < 0) return { ok: false, error: "not-a-route" };
+  const s3 = path.indexOf("/", s2 + 1);
+  if (s3 < 0) return { ok: false, error: "not-a-route" };
+  const kindLen = s3 - s2 - 1;
+  if (kindLen === 5 && path.startsWith("agent", s2 + 1)) {
+    const s4 = path.indexOf("/", s3 + 1);
+    if (s4 < 0 || path.indexOf("/", s4 + 1) !== -1) return { ok: false, error: "not-a-route" };
+    const harness = decodeSlice(path, s3 + 1, s4);
     if (harness === undefined || !HARNESS.test(harness)) return { ok: false, error: "harness" };
-    const session = decode(rest[2]!);
+    const session = decodeSlice(path, s4 + 1, path.length);
     if (session === undefined || !SESSION.test(session)) return { ok: false, error: "session" };
     const message = single(query, "message", MESSAGE);
-    return { ok: true, route: { kind: "agent", machine, harness, session, ...(message && { message }) } };
+    const route: WebRoute = { kind: "agent", machine, harness, session };
+    if (message) route.message = message;
+    return { ok: true, route };
   }
-  if (rest[0] === "ws" && rest.length === 2) {
-    const workspace = decode(rest[1]!);
+  if (kindLen === 2 && path.charCodeAt(s2 + 1) === 119 && path.charCodeAt(s2 + 2) === 115) {
+    if (path.indexOf("/", s3 + 1) !== -1) return { ok: false, error: "not-a-route" };
+    const workspace = decodeSlice(path, s3 + 1, path.length);
     if (workspace === undefined || !WORKSPACE.test(workspace)) return { ok: false, error: "workspace" };
     return { ok: true, route: { kind: "workspace", machine, workspace } };
   }

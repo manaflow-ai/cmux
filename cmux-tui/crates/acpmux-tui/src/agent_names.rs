@@ -29,8 +29,8 @@ fn words(id: &str) -> impl Iterator<Item = &str> {
 
 /// The name this app knows a harness id as ("claude-sr" is Claude Code), or None.
 pub(crate) fn known(id: &str) -> Option<&'static str> {
-    let key = words(id).next()?.to_ascii_lowercase();
-    KNOWN.iter().find(|(k, _)| *k == key).map(|(_, name)| *name)
+    let key = words(id).next()?;
+    KNOWN.iter().find(|(k, _)| key.eq_ignore_ascii_case(k)).map(|(_, name)| *name)
 }
 
 /// The agent's name for a harness id; an unknown id is title-cased ("my-agent" is "My Agent").
@@ -38,13 +38,18 @@ pub(crate) fn display_name(id: &str) -> String {
     if let Some(name) = known(id) {
         return name.to_owned();
     }
-    let titled: Vec<String> = words(id)
-        .map(|w| {
-            let mut c = w.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-        })
-        .collect();
-    if titled.is_empty() { id.to_owned() } else { titled.join(" ") }
+    let mut out = String::with_capacity(id.len());
+    for w in words(id) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let mut c = w.chars();
+        if let Some(first) = c.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(c.as_str());
+        }
+    }
+    if out.is_empty() { id.to_owned() } else { out }
 }
 
 #[cfg(test)]

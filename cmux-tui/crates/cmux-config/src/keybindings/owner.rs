@@ -205,7 +205,7 @@ impl KeybindingsStore {
         }
         publish(&self.path, &next).map_err(|error| KeybindingsRefusal::Io(error.to_string()))?;
         self.text = FileRead::Text(next);
-        self.revision += 1;
+        self.revision = self.revision.saturating_add(1);
         Ok(Some(KeybindingsChange { revision: self.revision, origin }))
     }
 
@@ -233,7 +233,7 @@ impl KeybindingsStore {
             return None;
         }
         self.text = next;
-        self.revision += 1;
+        self.revision = self.revision.saturating_add(1);
         Some(KeybindingsChange { revision: self.revision, origin: Origin::File })
     }
 

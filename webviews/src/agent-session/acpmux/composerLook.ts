@@ -19,13 +19,25 @@ const defaultLook: ComposerLook = "claude";
 /// A gallery fixture's or browser harness's staged look, over Settings'.
 let previewLook: ComposerLook | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  listenersSnapshot = null;
   // Settings' look (agentPane.composerLook) arrives on the host's `composer` event.
   const offSettings = subscribeComposerSettings(listener);
   return () => {
     listeners.delete(listener);
+    listenersSnapshot = null;
     offSettings();
   };
 }
@@ -45,7 +57,7 @@ function current(): ComposerLook {
 export function setPreviewComposerLook(look?: ComposerLook) {
   if (look === previewLook) return;
   previewLook = look;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function useComposerLook(): ComposerLook {

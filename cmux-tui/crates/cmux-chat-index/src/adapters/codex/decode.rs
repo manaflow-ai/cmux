@@ -17,7 +17,7 @@ pub(super) const REQUEST_MARKER: &str = "## My request for Codex:";
 pub(super) fn request_from_str(text: &str) -> Option<String> {
     let request = text
         .find(REQUEST_MARKER)
-        .and_then(|at| text.get(at + REQUEST_MARKER.len()..))
+        .and_then(|at| text.get(at.saturating_add(REQUEST_MARKER.len())..))
         .unwrap_or(text);
     prompt_str(request)
 }
@@ -715,7 +715,7 @@ fn parse_typed_prompt_fast(line: &[u8], need_title: bool) -> Option<Option<Optio
     if !need_title {
         let req = text
             .find(REQUEST_MARKER)
-            .and_then(|at| text.get(at + REQUEST_MARKER.len()..))
+            .and_then(|at| text.get(at.saturating_add(REQUEST_MARKER.len())..))
             .unwrap_or(text);
         let trimmed = req.trim();
         if trimmed.is_empty() || trimmed.starts_with('<') {

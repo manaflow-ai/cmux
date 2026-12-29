@@ -164,9 +164,14 @@ pub fn find_cli(words: &[&str]) -> Option<(&'static Entry, usize)> {
     all()
         .iter()
         .filter_map(|e| {
-            let path: Vec<&str> = e.cli.split(' ').collect();
-            (words.len() >= path.len() && words[..path.len()] == path[..])
-                .then_some((e, path.len()))
+            let mut count = 0usize;
+            for part in e.cli.split(' ') {
+                if words.get(count) != Some(&part) {
+                    return None;
+                }
+                count = count.saturating_add(1);
+            }
+            Some((e, count))
         })
         .max_by_key(|(_, n)| *n)
 }
@@ -235,8 +240,15 @@ pub fn export_typescript() -> String {
 }
 
 fn upper_camel(path: &str) -> String {
-    path.split(['_', '.'])
-        .filter(|s| !s.is_empty())
-        .map(|s| s[..1].to_uppercase() + &s[1..])
-        .collect()
+    let mut out = String::with_capacity(path.len());
+    for part in path.split(['_', '.']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            for up in first.to_uppercase() {
+                out.push(up);
+            }
+            out.push_str(chars.as_str());
+        }
+    }
+    out
 }

@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `git.files.list` over a real session socket: the children of one folder
 //! of a repository, the way a file explorer tree shows them. Folders come
 //! first, ignored files never show, a nested folder is a directory, and a

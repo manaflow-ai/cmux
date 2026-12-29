@@ -4,7 +4,7 @@
 //! order, so the change is then never in the chat's metadata without its line in the log.
 
 use super::*;
-use crate::store::{MemoryStore, Store};
+use crate::store::{MemoryStore, Store, StoreOps};
 
 /// The store calls in order: `line:<kind>` or `save:<what the image holds>`.
 type Calls = Arc<StdMutex<Vec<String>>>;
@@ -16,6 +16,7 @@ struct Recording {
     show: fn(&SessionMeta) -> String,
 }
 
+impl StoreOps for Recording {}
 impl Store for Recording {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.inner.list()

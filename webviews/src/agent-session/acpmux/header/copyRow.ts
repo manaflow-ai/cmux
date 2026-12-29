@@ -16,7 +16,7 @@ export function copyRow(
 ): Exclude<ChatMenuItem, "separator"> | undefined {
   const { link, rows } = chat;
   // The menu's rows are read on every render: only check here, build the text on selection.
-  const answered = rows.some((row) => row.kind === "assistant" && text(row));
+  const answered = hasAnswered(rows);
   const children: ChatMenuChild[] = [];
   if (link)
     children.push({
@@ -25,7 +25,7 @@ export function copyRow(
       shortcutAction: SHORTCUT_ACTIONS.copyTabLink,
       onSelect: () => copy(link),
     });
-  if (answered && lastResponse(rows))
+  if (answered && hasLastResponse(rows))
     children.push({ key: "copyResponse", label: t("chatMenu.copyResponse"), onSelect: () => copy(lastResponse(rows)) });
   if (answered)
     children.push({
@@ -47,31 +47,54 @@ export function copyRow(
   return { key: "copy", label: t("chatMenu.copy"), icon: "action.copy", children };
 }
 
+const LINE_START_RE = /^/gm;
+const WS_RUN_RE = /\s+/gu;
+
 const text = (row: AcpmuxRow) => row.text?.trim() ?? "";
 /// A prompt the agent got: not one still sending, failed, or queued behind a harness switch.
 const sent = (row: AcpmuxRow) =>
   row.kind === "user" && !row.pending && !row.failed && !row.queued && row.incoming?.kind !== "hidden";
 
+function hasAnswered(rows: readonly AcpmuxRow[]): boolean {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row.kind === "assistant" && text(row)) return true;
+  }
+  return false;
+}
+
+function hasLastResponse(rows: readonly AcpmuxRow[]): boolean {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (sent(row)) return false;
+    if (row.kind === "assistant" && text(row)) return true;
+  }
+  return false;
+}
+
 /// The answer after the last sent prompt: its text rows, in order.
 function lastResponse(rows: readonly AcpmuxRow[]): string {
   let start = rows.length;
-  while (start > 0 && !sent(rows[start - 1])) start--;
-  return rows
-    .slice(start)
-    .filter((row) => row.kind === "assistant")
-    .map(text)
-    .filter(Boolean)
-    .join("\n\n");
+  while (start > 0 && !sent(rows[start - 1]!)) start -= 1;
+  const parts: string[] = [];
+  for (let i = start; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== "assistant") continue;
+    const body = text(row);
+    if (body) parts.push(body);
+  }
+  return parts.join("\n\n");
 }
 
 function chatMarkdown(rows: readonly AcpmuxRow[]): string {
   const blocks: string[] = [];
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const body = text(row);
     if (sent(row)) {
       if (blocks.length) blocks.push("---");
       // A prompt of attachments alone still starts its turn.
-      if (body) blocks.push(body.replace(/^/gm, "> "));
+      if (body) blocks.push(body.replace(LINE_START_RE, "> "));
     } else if (row.kind === "assistant" && body) {
       blocks.push(body);
     }
@@ -85,22 +108,23 @@ function chatMarkdown(rows: readonly AcpmuxRow[]): string {
 /// including older turns that the live transcript has not loaded.
 export function conversationMarkdown(rows: readonly AcpmuxRow[]): string {
   const blocks: string[] = [];
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const body = text(row);
     if (sent(row)) {
       if (body || row.images?.length) blocks.push(`**User:**\n${body || "(attachment)"}`);
     } else if (row.kind === "assistant" && body) {
       blocks.push(`**Assistant:**\n${body}`);
     }
-    const tools = (row.items ?? [])
-      .map((item) => item.tool?.title.trim())
-      .filter((title): title is string => !!title)
-      .map((title) => {
-        const compact = title.replace(/\s+/gu, " ");
-        const short = compact.length > 160 ? `${sliceWhole(compact, 157)}…` : compact;
-        return `- Tool: ${short}`;
-      });
-    if (tools.length) blocks.push(...tools);
+    const items = row.items;
+    if (!items) continue;
+    for (let j = 0; j < items.length; j += 1) {
+      const title = items[j]!.tool?.title.trim();
+      if (!title) continue;
+      const compact = title.replace(WS_RUN_RE, " ");
+      const short = compact.length > 160 ? `${sliceWhole(compact, 157)}…` : compact;
+      blocks.push(`- Tool: ${short}`);
+    }
   }
   return blocks.join("\n\n");
 }

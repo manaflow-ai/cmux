@@ -103,6 +103,8 @@
 #   gh workflow run screen-share-ultra-presented.yml --ref feat-cmux-next -f host_worker=HOST -f viewer_worker=VIEWER
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(git rev-parse --show-toplevel)"
 mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd="" app_mode="" app_build=""
 for arg in "$@"; do
@@ -269,7 +271,7 @@ side_up() {
     && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/app.dmg" >/dev/null \
     && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/nightly-app/cmux NIGHTLY.app"
   local got=$?
-  hdiutil detach "$mnt" >/dev/null 2>&1
+  measure_detach_dmg "$mnt"
   [[ "$got" == 0 ]] || { echo "SSVP app FAIL rig: could not copy the NIGHTLY out of $dmg"; return 1; }
   side_name="ssvp-$who"
   "$side_sh" make "$side_name" --from "$work/nightly-app/cmux NIGHTLY.app" --label "cmux ssvp $who" --neutral-shell \
@@ -609,10 +611,10 @@ if [[ "$host" == nightly ]]; then
       | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
     [[ "$dmg" == https://* ]] || { echo "SSVP no NIGHTLY installed and no DMG in the feed" | tee -a "$work/probe.txt"; pack; exit 3; }
     mnt="$work/mnt" app="$work/app/cmux NIGHTLY.app"; mkdir -p "$mnt" "$work/app"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" \
+    measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "SSVP" \
       && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null \
       && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app"
-    hdiutil detach "$mnt" >/dev/null 2>&1
+    measure_detach_dmg "$mnt"
     helper_app="$app/Contents/Library/cmux NIGHTLY Helper.app"
     helper="$(helper_exe "$helper_app")" \
       || { echo "SSVP no Screen Sharing helper in $app ($dmg)" | tee -a "$work/probe.txt"; pack; exit 3; }

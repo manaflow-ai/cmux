@@ -33,6 +33,8 @@ public final class ChromeHover {
         }
     }
 
+    private static let noGeometryActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull()]
+
     private weak var view: NSView?
     private let fill: CALayer
     private let outset: NSSize
@@ -63,7 +65,7 @@ public final class ChromeHover {
         fill.cornerRadius = cornerRadius
         fill.cornerCurve = .continuous
         guard !behindContent else { return }
-        fill.actions = ["bounds": NSNull(), "position": NSNull()]
+        fill.actions = Self.noGeometryActions
         view.layer?.insertSublayer(fill, at: 0)
     }
 
@@ -139,7 +141,11 @@ public final class ChromeHover {
         // rest color is black at alpha 0), starting from what is on screen so
         // a reversal mid-fade never jumps.
         let onScreen = layer.presentation()?.backgroundColor ?? layer.backgroundColor
-        let hue = [target, onScreen, layer.backgroundColor].compactMap { $0 }.first { $0.alpha > 0 }
+        let hue: CGColor?
+        if let target, target.alpha > 0 { hue = target }
+        else if let onScreen, onScreen.alpha > 0 { hue = onScreen }
+        else if let current = layer.backgroundColor, current.alpha > 0 { hue = current }
+        else { hue = nil }
         let clear = hue?.copy(alpha: 0) ?? NSColor.clear.cgColor
         let end = target.flatMap { $0.alpha > 0 ? $0 : nil } ?? clear
         let start = onScreen.flatMap { $0.alpha > 0 ? $0 : nil } ?? clear
@@ -149,7 +155,8 @@ public final class ChromeHover {
     /// Call from the view's `layout()`.
     public func layout() {
         guard let view, !drawsBehindContent else { return }
-        fill.frame = view.bounds.insetBy(dx: -outset.width, dy: -outset.height)
+        let targetFrame = view.bounds.insetBy(dx: -outset.width, dy: -outset.height)
+        if fill.frame != targetFrame { fill.frame = targetFrame }
     }
 
     /// `state.hovering` follows the pointer through the shared hover owner
@@ -187,9 +194,13 @@ public final class ChromeHover {
         view.performWithTheme {
             // `paint` eases from the color at alpha 0, so the first hover fades in too.
             Self.paint(fill, paintsFill ? Self.fillColor(state) : nil, animated: animated, pressed: state.pressed)
-            Motion.feedback.transaction(nil) {
-                fill.borderColor = Palette.focusRing.cgColor
-                fill.borderWidth = state.focused ? Metrics.lineWidth(1.5) : 0
+            let targetBorderWidth = state.focused ? Metrics.lineWidth(1.5) : 0
+            let targetBorderColor: CGColor? = targetBorderWidth > 0 ? Palette.focusRing.cgColor : nil
+            if fill.borderWidth != targetBorderWidth || (targetBorderWidth > 0 && fill.borderColor != targetBorderColor) {
+                Motion.feedback.transaction(nil) {
+                    if let targetBorderColor { fill.borderColor = targetBorderColor }
+                    fill.borderWidth = targetBorderWidth
+                }
             }
         }
     }

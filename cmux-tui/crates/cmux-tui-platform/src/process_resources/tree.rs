@@ -137,11 +137,11 @@ pub(crate) fn parse_u32_ascii(bytes: &[u8]) -> Option<u32> {
 pub fn parse_proc_stat(stat: &str) -> Option<ProcStat> {
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
-    let name = stat.get(open + 1..close)?.to_string();
+    let name = stat.get(open.checked_add(1)?..close)?.to_string();
     // After the name: state(3) ppid(4) ... utime(14) stime(15) ...
     // starttime(22), so ppid is index 1, utime/stime are 11 and 12 and
     // starttime is 19 of the remaining fields.
-    let mut fields = stat.get(close + 1..)?.split_whitespace();
+    let mut fields = stat.get(close.checked_add(1)?..)?.split_whitespace();
     let ppid = fields.nth(1)?.parse().ok()?;
     let utime: u64 = fields.nth(9)?.parse().ok()?;
     let stime: u64 = fields.next()?.parse().ok()?;
@@ -200,7 +200,7 @@ pub fn stat_line(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
                 let bytes = buf.get(..len).unwrap_or(&[]);
                 return Ok(String::from_utf8_lossy(bytes).into_owned());
             }
-            Ok(n) => len += n,
+            Ok(n) => len = len.saturating_add(n),
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(err) => return Err(err),
         }

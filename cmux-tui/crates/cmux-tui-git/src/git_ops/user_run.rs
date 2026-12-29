@@ -38,7 +38,7 @@ pub const DEADLINE: Duration = Duration::from_secs(120);
 
 /// The deadline of an operation that starts now.
 pub fn deadline() -> Instant {
-    Instant::now() + DEADLINE
+    Instant::now().checked_add(DEADLINE).unwrap_or_else(Instant::now)
 }
 /// How long git has to remove its lock files after SIGTERM.
 const TERMINATE_GRACE: Duration = Duration::from_secs(5);
@@ -85,7 +85,10 @@ impl UserGit<'_> {
     /// The same repository with a fresh, short budget for classifying a
     /// refusal.
     pub fn for_classification(&self) -> UserGit<'_> {
-        UserGit { root: self.root, deadline: Instant::now() + CLASSIFY_BUDGET }
+        UserGit {
+            root: self.root,
+            deadline: Instant::now().checked_add(CLASSIFY_BUDGET).unwrap_or_else(Instant::now),
+        }
     }
 
     /// Runs `git <arguments>`.
@@ -163,7 +166,7 @@ impl UserGit<'_> {
                 return Err(GitFailure::Unavailable(error.to_string()));
             }
         };
-        let grace = Instant::now() + PIPE_GRACE;
+        let grace = Instant::now().checked_add(PIPE_GRACE).unwrap_or_else(Instant::now);
         let stdout = stdout.collect(grace);
         let stderr = stderr.collect(grace);
         Ok(UserRun {
@@ -247,7 +250,7 @@ fn signal(child: &Child, signal: i32) {
         // SAFETY: `kill` takes plain integers; the group is the session git
         // leads.
         unsafe {
-            libc::kill(-group, signal);
+            libc::kill(group.saturating_neg(), signal);
         }
     }
 }
@@ -286,7 +289,8 @@ impl Pipe {
                     Ok(read) => {
                         let mut kept = buffer.lock().unwrap_or_else(PoisonError::into_inner);
                         let room = half.saturating_sub(kept.head.len());
-                        let (head, rest) = chunk[..read].split_at(read.min(room));
+                        let (head, rest) =
+                            chunk.get(..read).unwrap_or_default().split_at(read.min(room));
                         kept.head.extend_from_slice(head);
                         kept.tail.extend(rest.iter().copied());
                         while kept.tail.len() > half {

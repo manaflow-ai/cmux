@@ -15,6 +15,7 @@
 // - the first state, and the state after a chat switch, draws at once.
 import { useEffect, useState } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How long a turn runs before Stop shows (the motion scale's micro step).
 export const DWELL_MS = MOTION_MS.micro;
@@ -115,11 +116,42 @@ export function useStopPresence(running: boolean, scope: string | undefined, sen
   const wake = model.nextWake();
   useEffect(() => {
     if (wake === undefined) return undefined;
-    const timer = setTimeout(
-      () => setState((current) => ({ ...current, tick: current.tick + 1 })),
-      Math.max(0, wake - clock()),
-    );
-    return () => clearTimeout(timer);
+    const now = clock();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      setState((current) => ({ ...current, tick: current.tick + 1 }));
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = wake - at;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: composer Stop dwell/linger wake timer; hibernates while hidden.
+      timer = setTimeout(fire, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(clock());
+    });
+    if (!isPageHidden()) arm(now);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
     // `tick`: a timer that fired a hair early schedules again.
   }, [wake, model, state.tick]);
   return { shown: model.shown, lingering: model.lingering, pulses: model.pulses };

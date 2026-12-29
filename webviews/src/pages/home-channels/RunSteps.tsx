@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 // Shared by the run sheet and the full inline transcript; every stored step stays in order.
 import { memo, useMemo } from "react";
 import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
@@ -23,26 +24,44 @@ export const RunSteps = memo(function RunSteps({
 }) {
   const parts = detail ? detailParts(detail) : undefined;
   const blocks = useMemo(() => runBlocks(run, steps), [run, steps]);
-  const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
-  const stepLinks = (step: HomeRunStep) =>
-    step.links.some((link) => safeLink(link.url)) && (
-      <p className="lg-run-links">
-        {step.links
-          .filter((link) => safeLink(link.url))
-          .map((link, index) => (
-            <UrlChip key={`${index}-${link.url}`} href={link.url} target="_blank">
-              {link.label}
-            </UrlChip>
-          ))}
-      </p>
-    );
+  const byId = useMemo(() => {
+    const map = new Map<string, HomeRunStep>();
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      map.set(step.id, step);
+    }
+    return map;
+  }, [steps]);
+  const stepLinks = (step: HomeRunStep) => {
+    if (step.links.length === 0) return false;
+    let chips: ReactNode[] | null = null;
+    for (let index = 0; index < step.links.length; index += 1) {
+      const link = step.links[index]!;
+      if (!safeLink(link.url)) continue;
+      if (chips === null) chips = [];
+      chips.push(
+        <UrlChip key={`${index}-${link.url}`} href={link.url} target="_blank">
+          {link.label}
+        </UrlChip>,
+      );
+    }
+    return chips !== null && <p className="lg-run-links">{chips}</p>;
+  };
   // Links and pictures of tool steps go after their block (the agent pane's rows draw the call).
+  const toolStepsFor = (items: readonly { tool?: { id: string } }[] | undefined, onlyExtras: boolean) => {
+    const out: HomeRunStep[] = [];
+    if (!items) return out;
+    for (let i = 0; i < items.length; i += 1) {
+      const tool = items[i]!.tool;
+      if (!tool) continue;
+      const step = byId.get(tool.id);
+      if (step && (!onlyExtras || step.links.length > 0 || step.attachments.length > 0)) out.push(step);
+    }
+    return out;
+  };
   const extras = (block: (typeof blocks)[number]) => {
     if (block.kind !== "tools") return null;
-    const owned = (block.row.items ?? []).flatMap((item) => {
-      const step = item.tool ? byId.get(item.tool.id) : undefined;
-      return step && (step.links.length > 0 || step.attachments.length > 0) ? [step] : [];
-    });
+    const owned = toolStepsFor(block.row.items, true);
     return owned.map((step) => (
       <div key={`extras-${step.id}`} className="lg-run-extras">
         {stepLinks(step)}
@@ -65,10 +84,7 @@ export const RunSteps = memo(function RunSteps({
           <div key={block.key} className="lg-run-block">
             <HomeToolGroup
               row={block.row}
-              steps={(block.row.items ?? []).flatMap((item) => {
-                const step = item.tool ? byId.get(item.tool.id) : undefined;
-                return step ? [step] : [];
-              })}
+              steps={toolStepsFor(block.row.items, false)}
               agentNames={agentNames}
               collapsed={parts ? !parts.toolsOpen : false}
             />

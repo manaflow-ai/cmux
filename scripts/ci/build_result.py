@@ -102,10 +102,40 @@ def _safe(rel: str) -> PurePosixPath:
     return path
 
 
+_DEFAULT_COPYFILE = shutil.copyfile
+_CHUNK_BYTES = 1 << 20
+
+
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
+    file_digest = getattr(hashlib, "file_digest", None)
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
+        if file_digest is not None:
+            return file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(_CHUNK_BYTES)
+        mv = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(mv[:n])
+    return digest.hexdigest()
+
+
+def _copy_and_sha256(source: Path, dest: Path) -> str:
+    if shutil.copyfile is not _DEFAULT_COPYFILE:
+        shutil.copyfile(source, dest)
+        return _sha256(dest)
+    digest = hashlib.sha256()
+    buf = bytearray(_CHUNK_BYTES)
+    mv = memoryview(buf)
+    with source.open("rb") as src, dest.open("wb") as dst:
+        while True:
+            n = src.readinto(buf)
+            if not n:
+                break
+            chunk = mv[:n]
+            dst.write(chunk)
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -121,7 +151,8 @@ def _inside(path: Path, root: Path) -> bool:
 def _walk(root: Path, given: list[str]) -> list[str]:
     out: list[str] = []
     for rel in given:
-        path = root / _safe(rel)
+        safe_rel = _safe(rel)
+        path = root / safe_rel
         # A named path that is a symlink into the root is stored as what it points at, under its own name:
         # cargo makes release/<bin>.dSYM a link to deps/<bin>-<hash>.dSYM, and refusing it failed every macOS pack
         # (cmux run 49098429344: "acpmux-standalone.dSYM is a symlink"), so no Mac leg ever stored a result.
@@ -131,11 +162,19 @@ def _walk(root: Path, given: list[str]) -> list[str]:
         if path.is_file():
             out.append(rel)
         elif path.is_dir():
-            for child in sorted(path.rglob("*")):
-                if child.is_symlink():
-                    raise ValueError(f"{child.relative_to(root)} is a symlink")
-                if child.is_file():
-                    out.append(child.relative_to(root).as_posix())
+            base_prefix = "" if safe_rel == PurePosixPath(".") else safe_rel.as_posix()
+            stack: list[tuple[str, str]] = [(str(path), base_prefix)]
+            while stack:
+                cur_dir, prefix = stack.pop()
+                with os.scandir(cur_dir) as entries:
+                    for entry in entries:
+                        child_rel = f"{prefix}/{entry.name}" if prefix else entry.name
+                        if entry.is_symlink():
+                            raise ValueError(f"{child_rel} is a symlink")
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, child_rel))
+                        elif entry.is_file(follow_symlinks=False):
+                            out.append(child_rel)
         else:
             raise ValueError(f"{rel} does not exist")
     return sorted(set(out))
@@ -148,10 +187,10 @@ def pack(directory: Path, result_key: str, paths: list[str], root: Path, env: di
     for rel in _walk(root, paths):
         source, dest = root / rel, directory / FILES / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        digest = _copy_and_sha256(source, dest)
         executable = bool(source.stat().st_mode & stat.S_IXUSR)
         dest.chmod(0o755 if executable else 0o644)
-        files[rel] = {"sha256": _sha256(dest), "executable": executable}
+        files[rel] = {"sha256": digest, "executable": executable}
     if not files:
         raise ValueError("nothing to store")
     manifest = {

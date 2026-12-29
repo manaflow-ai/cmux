@@ -5,7 +5,7 @@
 //! end it: a NIGHTLY daemon sat with its lock held and its socket already removed (2026-11-02).
 
 use super::*;
-use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
+use crate::store::{EventRecord, MemoryStore, SessionMeta, Store, StoreOps};
 use anyhow::Result;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ struct SlowScan(MemoryStore);
 const LINES: usize = 80;
 const LINE: Duration = Duration::from_millis(50);
 
+impl StoreOps for SlowScan {}
 impl Store for SlowScan {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.0.list()

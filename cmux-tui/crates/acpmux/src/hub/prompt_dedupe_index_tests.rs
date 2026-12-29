@@ -171,11 +171,14 @@ fn load_uses_keyed_heads_without_retaining_historical_records_and_preserves_pari
     assert_eq!(failed["_meta"]["acpmux"]["turnId"], "t-fail");
 
     // Failed `last_turn` outcome must still recover full error payload via keyed fallback.
-    session.meta.lock().unwrap().last_turn = Some(json!({
-        "promptId": "p-fail",
-        "turnId": "t-fail",
-        "status": "failed",
-    }));
+    session.meta.lock().unwrap().last_turn = Some(
+        json!({
+            "promptId": "p-fail",
+            "turnId": "t-fail",
+            "status": "failed",
+        })
+        .into(),
+    );
     let stored = hub.prompt_dedupe_stored_turn_result(&session, "t-fail");
     assert!(stored.is_none(), "historical turn_id triggers exact fallback");
 

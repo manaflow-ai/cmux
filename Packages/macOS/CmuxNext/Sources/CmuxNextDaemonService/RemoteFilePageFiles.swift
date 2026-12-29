@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import CmuxNextFiles
+public import CmuxNextCompat
 public import Foundation
 
 /// A machine's `fs-v1` ops, on its daemon's read link; tests pass a fake.

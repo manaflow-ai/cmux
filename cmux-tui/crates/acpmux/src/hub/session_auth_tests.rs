@@ -121,14 +121,15 @@ fn credential_change_survives_metadata_reload_without_changing_turn_history() {
     }))
     .unwrap();
     assert!(meta.auth_change.is_none(), "older metadata remains readable");
-    let history = turn("failed", Some("auth.expired"), "expired", 7);
+    let history =
+        crate::store::CompactJson::from(turn("failed", Some("auth.expired"), "expired", 7));
     meta.last_turn = Some(history.clone());
     mark_credentials_changed(&mut meta, 9);
     let encoded = serde_json::to_value(&meta).unwrap();
     let mut restored: SessionMeta = serde_json::from_value(encoded).unwrap();
     assert_eq!(restored.last_turn, Some(history));
     assert_eq!(session_evidence(&restored).unwrap().state, State::Unknown);
-    restored.last_turn = Some(turn("failed", Some("auth.expired"), "still expired", 10));
+    restored.last_turn = Some(turn("failed", Some("auth.expired"), "still expired", 10).into());
     assert_eq!(session_evidence(&restored).unwrap().state, State::Expired);
 }
 

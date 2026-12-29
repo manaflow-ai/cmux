@@ -85,6 +85,8 @@ mod mapping_source;
 mod op_cost;
 #[path = "../op_table.rs"]
 mod op_table;
+#[path = "../wave92_parity.rs"]
+mod wave92_parity;
 #[path = "../welcome_home.rs"]
 mod welcome_home;
 #[path = "../welcome_intro.rs"]

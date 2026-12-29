@@ -80,7 +80,7 @@ final class AppResourceSource: ResourceSampleSource {
         let agents = await AcpmuxSessionResources.samples(of: resolved.agents, socketPath: resolved.agents.isEmpty ? nil
             : QuitAgents.environment(services)?.socketPath, localInstallID: try? services.cloud.localDeviceID())
         for (tabID, found) in agents { guard let index = tabIndex[tabID] else { continue }
-            for sample in found { samples[sample.key] = sample; tabs[index].processes.append(sample.key) }; tabs[index].available = true }
+            for row in found { let key = ProcessKey(host: row.host, pid: row.pid); samples[key] = ProcessSample(key: key, name: row.name, cpuNanos: row.cpuNanos, memoryBytes: row.memoryBytes, sampledAtNanos: row.sampledAtNanos); tabs[index].processes.append(key) }; tabs[index].available = true }
 
         // Terminals: one request per daemon.
         for query in resolved.daemons {

@@ -28,6 +28,7 @@ final class AppSceneChoreographyGlyph: MotionAnimating {
     private weak var clock: MotionClock?
     /// What each dot layer shows now, so a still frame sets nothing.
     private var shown: [AppSceneChoreography.Dot?] = []
+    private var lastFlipped: Bool?
 
     /// The layer actions that would animate a dot between frames: none of them run.
     private static let noActions: [String: any CAAction] = [
@@ -55,33 +56,43 @@ final class AppSceneChoreographyGlyph: MotionAnimating {
     /// Puts the glyph's centre at `center` (the superlayer's coordinates) with dots `size` points
     /// square, building the dot layers on first use.
     func layout(center: CGPoint, size: CGFloat) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        host.position = center
-        if dots.count != choreography.max {
-            for dot in dots { dot.removeFromSuperlayer() }
-            dots = (0..<choreography.max).map { _ in
-                let dot = CALayer()
-                dot.actions = Self.noActions
-                dot.isHidden = true
-                host.addSublayer(dot)
-                return dot
+        let needsPosition = host.position != center
+        let needsRebuild = dots.count != choreography.max
+        let needsResize = size != dotSize || needsRebuild
+        if needsPosition || needsRebuild || needsResize {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if needsPosition { host.position = center }
+            if needsRebuild {
+                for dot in dots { dot.removeFromSuperlayer() }
+                dots = (0..<choreography.max).map { _ in
+                    let dot = CALayer()
+                    dot.actions = Self.noActions
+                    dot.isHidden = true
+                    host.addSublayer(dot)
+                    return dot
+                }
+                shown = Array(repeating: nil, count: dots.count)
+                dotSize = 0
             }
-            shown = Array(repeating: nil, count: dots.count)
-            dotSize = 0
-        }
-        if size != dotSize {
-            dotSize = size
-            for dot in dots {
-                dot.bounds = CGRect(x: 0, y: 0, width: size, height: size)
-                dot.position = .zero
-                dot.cornerRadius = choreography.shape == .circle ? size / 2 : 0
-                dot.backgroundColor = color
+            if size != dotSize {
+                dotSize = size
+                let radius = choreography.shape == .circle ? size / 2 : 0
+                let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+                for dot in dots {
+                    dot.bounds = bounds
+                    dot.position = .zero
+                    dot.cornerRadius = radius
+                    dot.backgroundColor = color
+                }
             }
+            CATransaction.commit()
         }
-        // The superlayer's flip may have changed with the move: place the dots again.
-        shown = Array(repeating: nil, count: dots.count)
+        let flipped = host.contentsAreFlipped()
+        if needsRebuild || lastFlipped != flipped {
+            lastFlipped = flipped
+            for index in shown.indices { shown[index] = nil }
+        }
         place(isRunning ? player.sample(playerTime) : currentStill())
     }
 
@@ -144,21 +155,29 @@ final class AppSceneChoreographyGlyph: MotionAnimating {
         guard !self.dots.isEmpty else { return }
         // +y is down in the document; flip into the host's space when its geometry is not flipped.
         let down: CGFloat = host.contentsAreFlipped() ? 1 : -1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        var openedTransaction = false
         for (index, layer) in self.dots.enumerated() {
             let dot = index < dots.count && dots[index].s > 0 ? dots[index] : nil
             guard index >= shown.count || shown[index] != dot else { continue }
+            if !openedTransaction {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                openedTransaction = true
+            }
             if index < shown.count { shown[index] = dot }
             guard let dot else {
-                layer.isHidden = true
+                if !layer.isHidden { layer.isHidden = true }
                 continue
             }
             let scale = CGFloat(dot.s)
-            let moved = CATransform3DMakeTranslation(CGFloat(dot.x), CGFloat(dot.y) * down, 0)
-            layer.transform = CATransform3DScale(moved, scale, scale, 1)
-            layer.isHidden = false
+            layer.transform = CATransform3D(
+                m11: scale, m12: 0, m13: 0, m14: 0,
+                m21: 0, m22: scale, m23: 0, m24: 0,
+                m31: 0, m32: 0, m33: 1, m34: 0,
+                m41: CGFloat(dot.x), m42: CGFloat(dot.y) * down, m43: 0, m44: 1
+            )
+            if layer.isHidden { layer.isHidden = false }
         }
-        CATransaction.commit()
+        if openedTransaction { CATransaction.commit() }
     }
 }

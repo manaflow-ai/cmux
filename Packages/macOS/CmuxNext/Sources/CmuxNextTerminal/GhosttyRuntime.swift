@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextProcessEnvironment
 public import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit

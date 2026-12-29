@@ -105,7 +105,7 @@ impl Status {
         let took = now.duration_since(self.phase_began);
         let name = self.phase.name();
         match self.phase_times.iter_mut().find(|(phase, _)| *phase == name) {
-            Some((_, sum)) => *sum += took,
+            Some((_, sum)) => *sum = sum.saturating_add(took),
             None => self.phase_times.push((name, took)),
         }
         self.phase_began = now;
@@ -750,8 +750,11 @@ fn new_id() -> String {
             *slot = byte;
         }
     }
-    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("seed_{hex}")
+    let mut out =
+        String::with_capacity("seed_".len().saturating_add(random.len().saturating_mul(2)));
+    out.push_str("seed_");
+    crate::push_hex_lower(&mut out, &random);
+    out
 }
 
 #[cfg(test)]

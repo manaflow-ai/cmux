@@ -75,3 +75,19 @@ fn reveals_only_an_offscreen_match() {
     assert_eq!(f.reveal_offset(0, 20, 100), Some(64), "a third down from the top");
     assert_eq!(f.reveal_offset(0, 60, 100), Some(40), "clamped to the last page");
 }
+
+#[test]
+fn swar_ascii_search_matches_across_alignments_and_control_chars() {
+    let mut r = Vec::new();
+    for pad in 0..16 {
+        r.push(format!("{}FoO{}bar", "x".repeat(pad), "y".repeat(pad)));
+    }
+    r.push("\tprefix\tFOO\tsuffix".into());
+    let hits = search(&r, "foo");
+    assert_eq!(hits.len(), 17);
+    for (pad, m) in hits.iter().take(16).enumerate() {
+        assert_eq!(*m, Match { row: pad, start: pad, end: pad + 3 });
+    }
+    // Control chars have display width 0, so `\tprefix\t` occupies columns 0..6.
+    assert_eq!(hits[16], Match { row: 16, start: 6, end: 9 });
+}

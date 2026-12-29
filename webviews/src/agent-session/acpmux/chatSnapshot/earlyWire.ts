@@ -26,7 +26,9 @@ export class EarlyFrames {
     /// Gives a frame to the bundle (the socket's `onmessage`).
     private readonly deliver: (frame: string) => void,
   ) {
-    this.asks = wire.asks.map((ask) => ({ ...ask, state: "out" }));
+    const asks: Ask[] = [];
+    for (let i = 0; i < wire.asks.length; i += 1) asks.push({ ...wire.asks[i]!, state: "out" });
+    this.asks = asks;
   }
 
   /// Nothing waits any more: every held frame was given or dropped, and every request answered (a taken
@@ -34,7 +36,11 @@ export class EarlyFrames {
   get done(): boolean {
     if (this.held.length) return false;
     const now = this.wire.now();
-    return this.asks.every((ask) => ask.replied || (ask.state !== "claimed" && now - ask.at > EARLY_OPEN_FRESH_MS));
+    for (let i = 0; i < this.asks.length; i += 1) {
+      const ask = this.asks[i]!;
+      if (!(ask.replied || (ask.state !== "claimed" && now - ask.at > EARLY_OPEN_FRESH_MS))) return false;
+    }
+    return true;
   }
 
   /// The pushes that came before the bundle's socket opened, in order, once.
@@ -45,7 +51,14 @@ export class EarlyFrames {
   /// True when `text` is answered by the boot's request: the socket sends nothing.
   outgoing(text: string): boolean {
     this.expire();
-    if (!this.asks.some((ask) => ask.state === "out")) return false;
+    let hasOut = false;
+    for (let i = 0; i < this.asks.length; i += 1) {
+      if (this.asks[i]!.state === "out") {
+        hasOut = true;
+        break;
+      }
+    }
+    if (!hasOut) return false;
     let message: { id?: unknown; method?: unknown; params?: unknown } | null;
     try {
       message = JSON.parse(text);
@@ -110,7 +123,13 @@ export class EarlyFrames {
     }
     const id = message?.id;
     if (message && message.method === undefined && typeof id === "number") {
-      const ask = this.asks.find((one) => one.id === id);
+      let ask: Ask | undefined;
+      for (let i = 0; i < this.asks.length; i += 1) {
+        if (this.asks[i]!.id === id) {
+          ask = this.asks[i]!;
+          break;
+        }
+      }
       if (ask) {
         ask.replied = true;
         this.held.push({ frame, ask, reply: message as Record<string, unknown> });
@@ -118,10 +137,27 @@ export class EarlyFrames {
       }
     }
     if (message?.method === "_acpmux/event" && this.wire.session && message.params?.sessionId === this.wire.session) {
-      const attach = this.asks.find((one) => one.method === "_acpmux/attach");
-      if (attach && (attach.state === "out" || this.held.some((held) => held.ask === attach))) {
-        this.held.push({ frame, ask: attach });
-        return this.pump();
+      let attach: Ask | undefined;
+      for (let i = 0; i < this.asks.length; i += 1) {
+        if (this.asks[i]!.method === "_acpmux/attach") {
+          attach = this.asks[i]!;
+          break;
+        }
+      }
+      if (attach) {
+        let shouldHold = attach.state === "out";
+        if (!shouldHold) {
+          for (let i = 0; i < this.held.length; i += 1) {
+            if (this.held[i]!.ask === attach) {
+              shouldHold = true;
+              break;
+            }
+          }
+        }
+        if (shouldHold) {
+          this.held.push({ frame, ask: attach });
+          return this.pump();
+        }
       }
     }
     this.deliver(frame);

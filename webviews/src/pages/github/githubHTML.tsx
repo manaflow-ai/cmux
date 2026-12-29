@@ -113,11 +113,31 @@ const MAX_DEPTH = 48;
 /** An inline image the page's `img-src data:` already allows; it fetches and runs nothing. */
 const DATA_IMAGE = /^data:image\/(png|gif|jpeg|webp|svg\+xml)[;,]/i;
 
+const FAST_HTTPS_IMAGE_RE =
+  /^https:\/\/([a-z0-9.-]+)(\/[A-Za-z0-9._~:/!$&()*+,;=-]*)?(?:\?[A-Za-z0-9._~:/!$&()*+,;=-]+)?$/;
+
+function fastHttpsImageSource(url: string): string | null | undefined {
+  const match = FAST_HTTPS_IMAGE_RE.exec(url);
+  if (!match) return null;
+  const host = match[1]!;
+  const path = match[2];
+  if (path && path.includes("/.")) return null;
+  if (!IMAGE_HOSTS.has(host)) return undefined;
+  if (path) return url;
+  const queryStart = url.indexOf("?", 8);
+  return queryStart < 0 ? `${url}/` : `${url.slice(0, queryStart)}/${url.slice(queryStart)}`;
+}
+
 /** `url` when the page may load it as an image: https on one of GitHub's image hosts, or an
  * inline image. */
 export function imageSource(url: string | null | undefined): string | undefined {
   if (!url) return undefined;
-  if (DATA_IMAGE.test(url)) return url;
+  if (url.startsWith("https://")) {
+    const fast = fastHttpsImageSource(url);
+    if (fast !== null) return fast;
+  } else if (DATA_IMAGE.test(url)) {
+    return url;
+  }
   try {
     const parsed = new URL(url);
     return parsed.protocol === "https:" && IMAGE_HOSTS.has(parsed.hostname) && !parsed.username && !parsed.password
@@ -132,23 +152,32 @@ const SRCSET_SEP_RE = /,\s+/;
 const WS_SPLIT_RE = /\s+/;
 const SRCSET_DESC_RE = /^\d+(\.\d+)?[wx]$/;
 const PIXEL_SIZE_RE = /^\d{1,4}$/;
+const COLOR_SCHEME_MEDIA_RE = /^\(prefers-color-scheme:\s*(dark|light)\)$/;
+const ALIGN_STYLES = {
+  left: { textAlign: "left" },
+  center: { textAlign: "center" },
+  right: { textAlign: "right" },
+} as const;
 
 /** A `srcset`'s candidates kept only when every URL in it may load. */
-function imageSourceSet(value: string | null): string | undefined {
+function parseImageSourceSet(value: string | null): { srcSet: string; firstSrc: string } | undefined {
   if (!value) return undefined;
-  const candidates = value
-    // Candidates part at a comma and a space; a data URL's own comma has none after it.
-    .split(SRCSET_SEP_RE)
-    .map((candidate) => candidate.trim())
-    .filter(Boolean);
+  // Candidates part at a comma and a space; a data URL's own comma has none after it.
+  const rawCandidates = value.split(SRCSET_SEP_RE);
   const kept: string[] = [];
-  for (const candidate of candidates) {
-    const [url, descriptor, ...rest] = candidate.split(WS_SPLIT_RE);
-    const source = imageSource(url);
-    if (!source || rest.length || (descriptor && !SRCSET_DESC_RE.test(descriptor))) return undefined;
+  let firstSrc = "";
+  for (let i = 0; i < rawCandidates.length; i += 1) {
+    const candidate = rawCandidates[i]!.trim();
+    if (!candidate) continue;
+    const parts = candidate.split(WS_SPLIT_RE);
+    if (parts.length > 2) return undefined;
+    const source = imageSource(parts[0]);
+    const descriptor = parts[1];
+    if (!source || (descriptor && !SRCSET_DESC_RE.test(descriptor))) return undefined;
+    if (!firstSrc) firstSrc = source;
     kept.push(descriptor ? `${source} ${descriptor}` : source);
   }
-  return kept.length ? kept.join(", ") : undefined;
+  return kept.length ? { srcSet: kept.join(", "), firstSrc } : undefined;
 }
 
 /** A width or height attribute as a number of pixels, nothing else. */
@@ -165,8 +194,9 @@ function headingTag(name: string): "h3" | "h4" | "h5" | "h6" {
 function image(element: Element, key: number): ReactNode {
   // GitHub's responsive images: a srcset whose every candidate may load is kept, and an image with
   // only a srcset loads its first candidate (review of #38075, F2).
-  const srcSet = imageSourceSet(element.getAttribute("srcset"));
-  const src = imageSource(element.getAttribute("src")) ?? srcSet?.split(SRCSET_SEP_RE)[0]?.split(WS_SPLIT_RE)[0];
+  const parsedSet = parseImageSourceSet(element.getAttribute("srcset"));
+  const srcSet = parsedSet?.srcSet;
+  const src = imageSource(element.getAttribute("src")) ?? parsedSet?.firstSrc;
   const alt = element.getAttribute("alt") ?? "";
   // An image off GitHub's proxy is its alt text, or nothing (a tracking pixel has none).
   if (!src) return alt ? <span key={key}>{alt}</span> : null;
@@ -195,8 +225,8 @@ function picture(element: Element, key: number): ReactNode {
     const name = child.localName;
     if (name === "source") {
       const media = child.getAttribute("media")?.trim() ?? "";
-      const srcSet = imageSourceSet(child.getAttribute("srcset"));
-      if (srcSet && /^\(prefers-color-scheme:\s*(dark|light)\)$/.test(media)) {
+      const srcSet = parseImageSourceSet(child.getAttribute("srcset"))?.srcSet;
+      if (srcSet && COLOR_SCHEME_MEDIA_RE.test(media)) {
         sources.push(<source key={sources.length} media={media} srcSet={srcSet} />);
       }
     } else if (name === "img") {
@@ -216,10 +246,11 @@ function picture(element: Element, key: number): ReactNode {
 function children(element: Element, open: Open, depth: number): ReactNode[] {
   const out: ReactNode[] = [];
   const quiet = NO_TEXT.has(element.localName);
-  element.childNodes.forEach((child, index) => {
-    const drawn = node(child, index, open, quiet, depth + 1);
+  const list = element.childNodes;
+  for (let index = 0; index < list.length; index += 1) {
+    const drawn = node(list[index]!, index, open, quiet, depth + 1);
     if (drawn != null && drawn !== false) out.push(drawn);
-  });
+  }
   return out;
 }
 
@@ -304,7 +335,7 @@ function element(el: Element, key: number, open: Open, depth: number): ReactNode
           key={key}
           colSpan={span("colspan")}
           rowSpan={span("rowspan")}
-          style={align === "left" || align === "center" || align === "right" ? { textAlign: align } : undefined}
+          style={align === "left" || align === "center" || align === "right" ? ALIGN_STYLES[align] : undefined}
         >
           {children(el, open, depth)}
         </Tag>

@@ -87,23 +87,23 @@ impl<R: Read> WireReader<R> {
             self.exact(
                 scratch.get_mut(..take).ok_or_else(|| VncError::protocol("skip buffer bounds"))?,
             )?;
-            len -= take;
+            len = len.saturating_sub(take);
         }
         Ok(())
     }
 
     /// A `u32` length followed by that many Latin-1 bytes (RFB's string).
     pub fn text(&mut self, what: &str) -> Result<String> {
-        let len = self.u32()? as usize;
+        let len = usize::try_from(self.u32()?).unwrap_or(usize::MAX);
         if len > MAX_TEXT_BYTES {
             return Err(VncError::protocol(format!("{what} of {len} bytes")));
         }
-        Ok(latin1(&self.bytes(len)?))
+        Ok(latin1_owned(self.bytes(len)?))
     }
 
     /// A `u32` length and a compressed payload, bounded, into `buf`.
     pub(crate) fn compressed_into(&mut self, what: &str, buf: &mut Vec<u8>) -> Result<()> {
-        let len = self.u32()? as usize;
+        let len = usize::try_from(self.u32()?).unwrap_or(usize::MAX);
         if len > MAX_COMPRESSED_BYTES {
             return Err(VncError::protocol(format!("{what} payload of {len} bytes")));
         }
@@ -114,9 +114,9 @@ impl<R: Read> WireReader<R> {
 /// RFB text is Latin-1 (ISO 8859-1): each byte is the code point.
 pub fn latin1(bytes: &[u8]) -> String {
     if bytes.is_ascii()
-        && let Ok(s) = String::from_utf8(bytes.to_vec())
+        && let Ok(s) = std::str::from_utf8(bytes)
     {
-        return s;
+        return s.to_owned();
     }
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
@@ -125,10 +125,32 @@ pub fn latin1(bytes: &[u8]) -> String {
     out
 }
 
-/// Encodes text as Latin-1 for ClientCutText; characters outside it become `?`.
-pub fn to_latin1(text: &str) -> Vec<u8> {
-    if text.is_ascii() {
-        return text.as_bytes().to_vec();
+/// Owned variant of [`latin1`] that reuses the `Vec<u8>` buffer in-place for ASCII input.
+pub(crate) fn latin1_owned(bytes: Vec<u8>) -> String {
+    if bytes.is_ascii() {
+        match String::from_utf8(bytes) {
+            Ok(s) => return s,
+            Err(err) => return latin1(err.as_bytes()),
+        }
     }
-    text.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
+    latin1(&bytes)
+}
+
+/// Appends `text` encoded as Latin-1 to `out`; characters outside Latin-1 become `?`.
+pub(crate) fn push_latin1(text: &str, out: &mut Vec<u8>) {
+    if text.is_ascii() {
+        out.extend_from_slice(text.as_bytes());
+        return;
+    }
+    for c in text.chars() {
+        out.push(u8::try_from(u32::from(c)).unwrap_or(b'?'));
+    }
+}
+
+/// Encodes text as Latin-1 for ClientCutText; characters outside it become `?`.
+#[cfg(test)]
+pub fn to_latin1(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    push_latin1(text, &mut out);
+    out
 }

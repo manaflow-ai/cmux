@@ -35,8 +35,8 @@ pub(crate) fn validate_text(text: &str, what: &str) -> Result<(), Reject> {
 fn validate_due(due: &str) -> Result<(), Reject> {
     let bytes = due.as_bytes();
     let shape = bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
+        && bytes.get(4) == Some(&b'-')
+        && bytes.get(7) == Some(&b'-')
         && bytes.iter().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
     let month = due.get(5..7).and_then(|m| m.parse::<u8>().ok()).unwrap_or(0);
     let day = due.get(8..10).and_then(|d| d.parse::<u8>().ok()).unwrap_or(0);
@@ -76,8 +76,8 @@ impl Tx<'_> {
             if id == child {
                 return Err(invalid("parent would create a cycle"));
             }
-            steps += 1;
-            if steps > self.state.tasks.len() + 1 {
+            steps = steps.saturating_add(1);
+            if steps > self.state.tasks.len().saturating_add(1) {
                 return Err(invalid("parent chain is corrupt"));
             }
             cursor = self.state.tasks.get(id).and_then(|t| t.parent.as_deref());
@@ -153,9 +153,10 @@ impl Tx<'_> {
             archived: false,
             deleted: false,
         };
-        let category = self.state.statuses[&status].category;
+        let category =
+            self.state.statuses.get(&status).ok_or_else(|| not_found("status", &status))?.category;
         stamp_category(&mut task, category, self.now);
-        self.state.settings.next_number += 1;
+        self.state.settings.next_number = self.state.settings.next_number.saturating_add(1);
         self.state.tasks.insert(task.id.clone(), task.clone());
         let key = self.state.task_key(&task);
         self.events.push(EventKind::upsert(
@@ -168,7 +169,7 @@ impl Tx<'_> {
 
     pub(super) fn task_update(&mut self, p: &TaskUpdate) -> Result<OpResult, Reject> {
         let id = self.task_id(&p.task)?;
-        let current = self.state.tasks[&id].clone();
+        let current = self.state.tasks.get(&id).ok_or_else(|| not_found("task", &id))?.clone();
         if current.archived {
             return Err(invalid("archived tasks are read-only; unarchive first"));
         }
@@ -246,7 +247,8 @@ impl Tx<'_> {
                     current.description.version
                 )));
             }
-            next.description = Description { text: text.clone(), version: version + 1 };
+            next.description =
+                Description { text: text.clone(), version: version.saturating_add(1) };
             fields.push("description");
         }
         let new_status = match &p.status {
@@ -289,12 +291,19 @@ impl Tx<'_> {
     /// move that changes the status records `manual_status_at`, which stops
     /// the agent flow from overriding it.
     pub(crate) fn set_status(&mut self, id: &str, status: &str, mode: StatusMove) {
-        let from_status = self.state.tasks[id].status.clone();
-        if from_status == status {
+        let Some(current_status) = self.state.tasks.get(id).map(|t| t.status.as_str()) else {
+            return;
+        };
+        if current_status == status {
             return;
         }
-        let from = self.state.statuses[&from_status].category;
-        let to = self.state.statuses[status].category;
+        let Some(from) = self.state.statuses.get(current_status).map(|s| s.category) else {
+            return;
+        };
+        let Some(to) = self.state.statuses.get(status).map(|s| s.category) else {
+            return;
+        };
+        let from_status = current_status.to_owned();
         let now = self.now;
         // Callers validated the task.
         let Some(task) = self.state.tasks.get_mut(id) else { return };
@@ -334,10 +343,9 @@ impl Tx<'_> {
         after: Option<&str>,
         before: Option<&str>,
     ) -> Result<String, Reject> {
-        let key_of = |tx: &Self, t: Option<&str>| t.map(|t| tx.state.tasks[t].sort_key.clone());
-        let lower = key_of(self, after);
-        let upper = key_of(self, before);
-        if let Some(key) = sort_key::between(lower.as_deref(), upper.as_deref())
+        let lower = after.and_then(|t| self.state.tasks.get(t)).map(|t| t.sort_key.as_str());
+        let upper = before.and_then(|t| self.state.tasks.get(t)).map(|t| t.sort_key.as_str());
+        if let Some(key) = sort_key::between(lower, upper)
             && !self.sort_key_taken(&key, id)
         {
             return Ok(key);
@@ -346,11 +354,14 @@ impl Tx<'_> {
         // refusal leaves the state unchanged.
         let order = self.ordered_ids(id);
         // Even keys with room between them: every second key of a sequence.
-        let keys = sort_key::sequence(order.len() * 2);
+        let needed = order.len().saturating_mul(2);
+        let keys = sort_key::sequence(needed);
         let planned = |tx: &Self, t: Option<&str>| match t {
             None => Some(None),
             Some(t) => match order.iter().position(|o| o == t) {
-                Some(index) => keys.get(index * 2 + 1).cloned().map(Some),
+                Some(index) => {
+                    keys.get(index.saturating_mul(2).saturating_add(1)).cloned().map(Some)
+                }
                 None => tx.state.tasks.get(t).map(|task| Some(task.sort_key.clone())),
             },
         };
@@ -359,7 +370,7 @@ impl Tx<'_> {
         let (Some(lower), Some(upper)) = (planned(self, after), planned(self, before)) else {
             return Err(refused());
         };
-        if keys.len() < order.len() * 2 {
+        if keys.len() < needed {
             return Err(refused());
         }
         let key = sort_key::between(lower.as_deref(), upper.as_deref()).ok_or_else(refused)?;
@@ -369,7 +380,9 @@ impl Tx<'_> {
 
     fn rebalance(&mut self, order: &[String], keys: &[String]) {
         for (index, task_id) in order.iter().enumerate() {
-            let Some(key) = keys.get(index * 2 + 1).cloned() else { break };
+            let Some(key) = keys.get(index.saturating_mul(2).saturating_add(1)).cloned() else {
+                break;
+            };
             let Some(task) = self.state.tasks.get_mut(task_id) else { continue };
             if task.sort_key != key {
                 task.sort_key = key;
@@ -411,7 +424,7 @@ impl Tx<'_> {
                 (Some(a), Some(b))
             }
             (Some(a), None) => {
-                let next = position(&a).and_then(|i| order.get(i + 1)).cloned();
+                let next = position(&a).and_then(|i| order.get(i.saturating_add(1))).cloned();
                 (Some(a), next)
             }
             (None, Some(b)) => {

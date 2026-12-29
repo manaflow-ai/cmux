@@ -56,7 +56,7 @@ final class WindowKeyFamily {
     }
 
     /// Someone besides the one watcher reads the state: a material view, a follower, or the page key look.
-    private var hasReaders: Bool { !views.allObjects.isEmpty || !followers.allObjects.isEmpty || keepsPageKeyLook }
+    private var hasReaders: Bool { views.anyObject != nil || followers.anyObject != nil || keepsPageKeyLook }
 
     func follow(_ follower: any KeyFamilyFollowing) {
         followers.add(follower)
@@ -102,9 +102,15 @@ final class WindowKeyFamily {
         if observers.isEmpty { startObserving() }
     }
 
+    private static let observationNames: [Notification.Name] = [
+        NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+        NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+        NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+    ]
+
     func remove(_ view: WindowMaterialView) {
         views.remove(view)
-        guard views.allObjects.isEmpty else { return }
+        guard views.anyObject == nil else { return }
         DesignSettings.shared.dimFollowers.remove(self)
         // The last view left: no one reads the state, so no notice should cost a check.
         if onInactiveChange == nil, !hasReaders { observers.removeAll() }
@@ -114,10 +120,7 @@ final class WindowKeyFamily {
         // Any window's key change and the app's activation: the keyboard moving into this
         // window's own Chromium page window resigns this window's key, and leaving from that page
         // window to another app posts nothing on this window.
-        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
-                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
-        observers = names.map { name in MainActorObservation(name, center: environment.center) { [weak self] in self?.keyDidMove() } }
+        observers = Self.observationNames.map { name in MainActorObservation(name, center: environment.center) { [weak self] in self?.keyDidMove() } }
         // Key changes while it did not observe: read where the keyboard is now.
         keyDidMove()
     }
@@ -152,7 +155,7 @@ final class WindowKeyFamily {
             let holds = WindowMaterialView.family(of: window, holds: key, owner: { $0.parent ?? $0.sheetParent })
                 || (parentlessPage && window.isMainWindow)
             let active = self.environment.isAppActive()
-            self.updatePageKeyLook(of: window, key: key)
+            self.updatePageKeyLook(of: window, key: key, active: active)
             let inactive = WindowMaterialView.looksInactive(appActive: active, familyHoldsKey: holds,
                                                             familyHeldKey: self.familyHeldKey)
             if active, holds { self.familyHeldKey = true }
@@ -174,7 +177,9 @@ final class WindowKeyFamily {
             // eases then, so a reversal one pass later does not flash.
             self.forEachView { $0.updateInactiveTint(fades: !settled) }
             self.onInactiveChange?(inactive)
-            for follower in self.followers.allObjects { (follower as? any KeyFamilyFollowing)?.keyFamilyChanged(inactive: inactive) }
+            if self.followers.anyObject != nil {
+                for follower in self.followers.allObjects { (follower as? any KeyFamilyFollowing)?.keyFamilyChanged(inactive: inactive) }
+            }
         }
     }
 
@@ -182,9 +187,9 @@ final class WindowKeyFamily {
     /// takes or gives up the keys while it is not key (the page taking them from the window at a tab switch, the app
     /// coming back with a page key, a panel or another app taking them from a page): the window's views are told
     /// then, once per change.
-    private func updatePageKeyLook(of window: NSWindow, key: NSWindow?) {
+    private func updatePageKeyLook(of window: NSWindow, key: NSWindow?, active: Bool) {
         guard keepsPageKeyLook else { return }
-        let held = keepsKeyLookNow()
+        let held = active && key.map { PageWindowKeyLook.holds($0, for: window) } == true
         guard held != pageHeldKey else { return }
         pageHeldKey = held
         if key !== window { environment.refresh(window) }

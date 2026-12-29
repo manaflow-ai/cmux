@@ -1,78 +1,40 @@
 import { describe, expect, test } from "bun:test";
-import type { DiffItem } from "../src/diff-stream";
-import { filteredFileTreeSource } from "../src/diff-viewer/FilesSidebar";
-import { mergeItemLanguages, mergeLanguages, relanguagedItems } from "../src/diff-viewer/item-languages";
-import type { FileTreeSource } from "../src/diff-stream";
-import { defaultDiffFileFilter } from "../src/file-filter";
+import {
+  SessionPager,
+  resetSharedShapesCacheForTest,
+  withSharedShapes,
+} from "../src/agent-session/acpmux/sessionPages";
 
-function makeItem(id: string, name: string, lang: string): DiffItem {
-  return {
-    id,
-    fileDiff: {
-      name,
-      prevName: undefined,
-      lang: lang as never,
-      type: "change",
-      hunks: [],
-      splitLineCount: 0,
-      unifiedLineCount: 0,
-      cacheKey: `k:${id}`,
-    } as never,
-  } as unknown as DiffItem;
-}
+type Row = { sessionId: string; modes?: unknown; configOptions?: unknown };
 
-describe("Wave 83 — item-languages zero-churn fast paths", () => {
-  test("mergeLanguages preserves array reference when no new non-empty languages are added", () => {
-    const current = ["text", "typescript"];
-    expect(mergeLanguages(current, [])).toBe(current);
-    expect(mergeLanguages(current, ["", "   ", "typescript", "text"])).toBe(current);
-    const grown = mergeLanguages(current, ["typescript", "rust", "rust", "  "]);
-    expect(grown).toEqual(["text", "typescript", "rust"]);
-    expect(grown).not.toBe(current);
-  });
-
-  test("mergeItemLanguages preserves reference when all item preload languages are already present", () => {
-    const current = ["text", "typescript"];
-    const tsItem = makeItem("1", "src/app.ts", "typescript");
-    expect(mergeItemLanguages(current, [tsItem])).toBe(current);
-    const pyItem = makeItem("2", "scripts/build.py", "python");
-    const next = mergeItemLanguages(current, [tsItem, pyItem]);
-    expect(next).toContain("python");
-    expect(next).not.toBe(current);
-  });
-
-  test("relanguagedItems preserves array and item references when languages are unchanged", () => {
-    const items = [makeItem("1", "src/a.ts", "typescript"), makeItem("2", "src/b.py", "python")];
-    const unchanged = relanguagedItems(items);
-    expect(unchanged).toBe(items);
-    expect(unchanged[0]).toBe(items[0]);
-    expect(unchanged[1]).toBe(items[1]);
-  });
-});
-
-describe("Wave 83 — FilesSidebar filteredFileTreeSource single-pass filtering", () => {
-  test("filters paths and gitStatus in sync with visibleItems", () => {
-    const source: FileTreeSource = {
-      paths: ["a.ts", "b.ts", "c.ts"],
-      pathCount: 3,
-      pathToItemId: new Map([
-        ["a.ts", "id-a"],
-        ["b.ts", "id-b"],
-        ["c.ts", "id-c"],
-      ]),
-      gitStatus: [
-        { path: "a.ts", status: "modified" },
-        { path: "b.ts", status: "added" },
-        { path: "c.ts", status: "deleted" },
+describe("Wave 83 — sessionPages single-pass pageOf filtering & shared shape interning", () => {
+  test("SessionPager filters invalid sessions and interns shared modes/configOptions in one pass", async () => {
+    resetSharedShapesCacheForTest();
+    const request = async (_method: string, _params: Record<string, unknown>) => ({
+      sessions: [
+        { sessionId: "", modes: { currentModeId: "a" } },
+        {
+          sessionId: "s-1",
+          modes: { currentModeId: "code", availableModes: [{ id: "code", name: "Code" }] },
+          configOptions: [{ id: "model", value: "claude" }],
+        },
+        null,
+        {
+          sessionId: "s-2",
+          modes: { currentModeId: "code", availableModes: [{ id: "code", name: "Code" }] },
+          configOptions: [{ id: "model", value: "claude" }],
+        },
       ],
-      revision: 1,
-    } as unknown as FileTreeSource;
-    const filtered = filteredFileTreeSource(source, { ...defaultDiffFileFilter(), query: "a" }, [
-      makeItem("id-a", "a.ts", "typescript"),
-      makeItem("id-c", "c.ts", "typescript"),
-    ]);
-    expect(filtered?.paths).toEqual(["a.ts", "c.ts"]);
-    expect(filtered?.pathCount).toBe(2);
-    expect(filtered?.gitStatus.map((e) => e.path)).toEqual(["a.ts", "c.ts"]);
+    });
+    const pager = new SessionPager<Row>(request);
+    const rows = await pager.whole();
+    expect(rows.map((s) => s.sessionId)).toEqual(["s-1", "s-2"]);
+    expect(rows[0]!.modes).toBe(rows[1]!.modes);
+    expect(rows[0]!.configOptions).toBe(rows[1]!.configOptions);
+    const single: Row = withSharedShapes({
+      sessionId: "s-3",
+      modes: { currentModeId: "code", availableModes: [{ id: "code", name: "Code" }] },
+    });
+    expect(single.modes).toBe(rows[0]!.modes);
   });
 });

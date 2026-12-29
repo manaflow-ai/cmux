@@ -149,7 +149,7 @@ function AutoLeftoverNotice({
     );
   };
   const run = (action: "apply" | "discard") => {
-    setState({ step: "running", ...(shown ? { shown } : {}) });
+    setState(shown ? { step: "running", shown } : { step: "running" });
     onLeftover(action).then(
       // The row drops its leftover and the notice goes with it; until then it stays as it was.
       () => setState(shown ? { step: "shown", shown } : { step: "rest" }),
@@ -197,7 +197,7 @@ function AutoLeftoverNotice({
           className="acpmux-folder-choice-button"
           disabled={busy || asking}
           aria-expanded={asking}
-          onClick={() => setState({ step: "confirm", ...(shown ? { shown } : {}) })}
+          onClick={() => setState(shown ? { step: "confirm", shown } : { step: "confirm" })}
         >
           {t("auto.leftover.discard")}
         </button>

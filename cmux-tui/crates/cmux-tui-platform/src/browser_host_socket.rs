@@ -36,7 +36,7 @@ pub const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
 /// (`/tmp/cmux-tui-<uid>/`) when that path is too long for a Unix socket.
 const fn hex_nibble(n: u8) -> u8 {
     let n = n & 0x0f;
-    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+    if n < 10 { b'0'.saturating_add(n) } else { b'a'.saturating_add(n.saturating_sub(10)) }
 }
 
 pub fn for_daemon(daemon_socket: &Path) -> PathBuf {

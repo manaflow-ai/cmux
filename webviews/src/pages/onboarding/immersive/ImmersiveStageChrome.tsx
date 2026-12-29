@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Tooltip } from "../../../ui/Tooltip";
 import type { Strings } from "../../shared/i18n";
 import type { ImmersivePayload } from "./ImmersiveOnboarding";
@@ -454,32 +455,59 @@ export function TourBottomHUD({
 }) {
   const [shaking, setShaking] = useState(false);
   const lastTokenRef = useRef(state.nudgeToken);
+  const shakeRafRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
+  const shakeStopVisRef = useRef<(() => void) | null>(null);
+
+  const cancelShake = useCallback(() => {
+    if (shakeRafRef.current !== null) {
+      window.cancelAnimationFrame(shakeRafRef.current);
+      shakeRafRef.current = null;
+    }
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = null;
+    }
+    shakeStopVisRef.current?.();
+    shakeStopVisRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (state.nudgeToken > lastTokenRef.current) {
       lastTokenRef.current = state.nudgeToken;
-      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      cancelShake();
       setShaking(false);
-      const raf = window.requestAnimationFrame(() => {
+      const doc = typeof document === "undefined" ? undefined : document;
+      if (isPageHidden(doc)) return;
+      if (doc && typeof doc.addEventListener === "function") {
+        shakeStopVisRef.current = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            cancelShake();
+            setShaking(false);
+          }
+        }, doc);
+      }
+      shakeRafRef.current = window.requestAnimationFrame(() => {
+        shakeRafRef.current = null;
+        if (isPageHidden(doc)) {
+          cancelShake();
+          setShaking(false);
+          return;
+        }
         setShaking(true);
         shakeTimerRef.current = window.setTimeout(() => {
-          setShaking(false);
           shakeTimerRef.current = null;
+          shakeStopVisRef.current?.();
+          shakeStopVisRef.current = null;
+          setShaking(false);
         }, 400);
       });
-      return () => {
-        window.cancelAnimationFrame(raf);
-      };
+      return cancelShake;
     }
     lastTokenRef.current = state.nudgeToken;
-  }, [state.nudgeToken]);
+  }, [state.nudgeToken, cancelShake]);
 
-  useEffect(() => {
-    return () => {
-      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
-    };
-  }, []);
+  useEffect(() => cancelShake, [cancelShake]);
 
   const isGated = state.isCurrentBeatGated;
   const isFinalBeat = state.beat === 4;

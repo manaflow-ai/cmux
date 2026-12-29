@@ -19,25 +19,33 @@ const expectMove = (reason: string, rows: string[]) =>
 /// The pinned list as drawn: the asks still waiting, and each one that just left (answered, dismissed,
 /// settled by a prompt) kept where it stood until its fold ends (`leaving`). Each `next` ask is drawn;
 /// a `prev` one not in it stays after the drawn ask it followed.
+const EMPTY_LEAVING: ReadonlySet<string> = new Set();
+
 export function withLeaving(
   prev: readonly AcpmuxRow[],
   next: readonly AcpmuxRow[],
 ): { asks: AcpmuxRow[]; leaving: Set<string> } {
-  const staying = new Set(next.map(askKey));
+  const staying = new Set<string>();
+  for (let i = 0; i < next.length; i += 1) staying.add(askKey(next[i]!));
   const asks: AcpmuxRow[] = [];
+  const emitted = new Set<string>();
   const leaving = new Set<string>();
   let at = 0;
-  for (const row of prev) {
+  for (let i = 0; i < prev.length; i += 1) {
+    const row = prev[i]!;
     const key = askKey(row);
     if (staying.has(key)) {
       // Every waiting ask up to this one, in the order the store gives.
       while (at < next.length) {
         const shown = next[at++]!;
+        const shownKey = askKey(shown);
         asks.push(shown);
-        if (askKey(shown) === key) break;
+        emitted.add(shownKey);
+        if (shownKey === key) break;
       }
-    } else if (!asks.some((drawn) => askKey(drawn) === key)) {
+    } else if (!emitted.has(key)) {
       asks.push(row);
+      emitted.add(key);
       leaving.add(key);
     }
   }
@@ -48,19 +56,32 @@ export function withLeaving(
 /// The pinned asks App draws (`asks`), with the ones folding out (`leaving`) and `folded`, which a
 /// leaving ask's fold calls when it ends. `scope` is the chat: another chat's asks never fold here.
 export function useLeavingAsks(next: readonly AcpmuxRow[], scope: string | undefined) {
-  const [state, setState] = useState(() => ({
+  const [state, setState] = useState<{
+    next: readonly AcpmuxRow[];
+    scope: string | undefined;
+    asks: readonly AcpmuxRow[];
+    leaving: ReadonlySet<string>;
+  }>(() => ({
     next,
     scope,
-    asks: next as readonly AcpmuxRow[],
-    leaving: new Set<string>(),
+    asks: next,
+    leaving: EMPTY_LEAVING,
   }));
   let current = state;
   // The same asks in a new array (a caller that does not memo its list) change nothing.
-  const same = state.next.length === next.length && state.next.every((row, index) => row === next[index]);
+  let same = state.next.length === next.length;
+  if (same) {
+    for (let i = 0; i < next.length; i += 1) {
+      if (state.next[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+  }
   if (!same || state.scope !== scope) {
     current =
       state.scope !== scope
-        ? { next, scope, asks: next, leaving: new Set<string>() }
+        ? { next, scope, asks: next, leaving: EMPTY_LEAVING }
         : { next, scope, ...withLeaving(state.asks, next) };
     setState(current);
   }
@@ -154,9 +175,16 @@ export const PendingAsks = memo(function PendingAsks({
   // drops out of the stack (at once, or once its fold out ends).
   const before = useRef<readonly AcpmuxRow[]>(shown);
   useLayoutEffect(() => {
-    const now = new Set(shown.map((row) => row.id));
-    const left = before.current.filter((row) => !now.has(row.id) && answered.has(askKey(row))).map((row) => row.id);
+    const previous = before.current;
     before.current = shown;
+    if (previous.length === 0 || answered.size === 0) return;
+    const now = new Set<string>();
+    for (let i = 0; i < shown.length; i += 1) now.add(shown[i]!.id);
+    const left: string[] = [];
+    for (let i = 0; i < previous.length; i += 1) {
+      const row = previous[i]!;
+      if (!now.has(row.id) && answered.has(askKey(row))) left.push(row.id);
+    }
     if (left.length) expectMove("pinned ask answered", left);
   }, [shown, answered]);
   return (

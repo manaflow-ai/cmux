@@ -44,7 +44,7 @@ use crate::terminal_host_protocol::{
 #[cfg(unix)]
 use crate::terminal_host_protocol::{PTY_CUSTODY_PROTOCOL_VERSION, pty_custody_versions};
 
-mod grant_failure;
+use cmux_tui_runtime::terminal_host_shared::grant_failure;
 // Neutral code compiles on every platform; until the Windows host uses it,
 // only Unix calls it.
 /// The Colors frame payload codec.
@@ -80,7 +80,6 @@ pub(crate) const CONTROL_RESPONSE_TIMEOUT: std::time::Duration = std::time::Dura
 const HOST_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const HOST_CONNECT_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 const HOST_CONNECT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
-const TERMINAL_HOST_PUBLICATION_LOCK_FILE: &str = ".publication.lock";
 // Keep live PTY backpressure independent from the extra headroom needed by
 // one maximum Resized + Colors + targeted acknowledgement transition.
 const MAX_HOST_CLIENT_OUTPUT_QUEUED_BYTES: usize = 8 * 1024 * 1024;
@@ -344,13 +343,15 @@ impl std::error::Error for CellPixelRequestDeadlineElapsed {}
 mod unix {
     #[cfg(test)]
     use std::collections::HashMap;
-    use std::fs::{self, File, OpenOptions};
+    use std::fs;
+    #[cfg(test)]
+    use std::fs::{File, OpenOptions};
     use std::io as std_io;
     #[cfg(test)]
     use std::io::Read;
     use std::io::Write;
     use std::os::fd::{AsRawFd, RawFd};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::MetadataExt;
     #[cfg(test)]
     use std::os::unix::net::UnixListener;
     use std::os::unix::net::UnixStream;
@@ -485,12 +486,12 @@ mod unix {
 
     pub(crate) mod adopt_launch;
     mod adopted_child;
-    mod host_scope;
+    use cmux_tui_runtime::terminal_host_unix::host_scope;
     mod host_session;
     pub(crate) mod host_signals;
     mod host_start;
     mod pty_custody;
-    mod pty_lock;
+    use cmux_tui_runtime::terminal_host_unix::pty_lock;
     pub(crate) mod session_cleanup;
     mod standby;
     use super::shared::attachment::*;

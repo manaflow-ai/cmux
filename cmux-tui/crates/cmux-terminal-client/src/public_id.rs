@@ -46,6 +46,13 @@ macro_rules! client_public_id {
 client_public_id!(TerminalPublicId, "term");
 client_public_id!(WorkspacePublicId, "ws");
 
+impl TerminalPublicId {
+    /// Placeholder for a client that has not attached a terminal yet.
+    pub(crate) fn unattached() -> Self {
+        Self("term_00000000000000000000000000000000".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,15 +27,24 @@ export const PairingCode = {
 
   isComplete(input: string): boolean {
     const code = PairingCode.normalize(input);
-    return code.length === 8 && Array.from(code).every((symbol) => ALPHABET.has(symbol));
+    if (code.length !== 8) return false;
+    for (let i = 0; i < 8; i += 1) {
+      if (!ALPHABET.has(code[i]!)) return false;
+    }
+    return true;
   },
 
   /** What the code field shows while typing: normalized, at most 8 symbols, a dash after the fourth. */
   editing(input: string): string {
-    const code = Array.from(PairingCode.normalize(input))
-      .filter((symbol) => ALPHABET.has(symbol))
-      .slice(0, 8)
-      .join("");
+    let code = "";
+    const upper = input.toUpperCase();
+    for (const ch of upper) {
+      if (SEPARATORS.has(ch)) continue;
+      const mapped = ch === "O" ? "0" : ch === "I" || ch === "L" ? "1" : ch;
+      if (!ALPHABET.has(mapped)) continue;
+      code += mapped;
+      if (code.length === 8) break;
+    }
     return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
   },
 };
@@ -140,16 +149,33 @@ export function usage(database: { sizeBytes: number; quotaBytes: number }): numb
 
 /** Values the panel layouts share. */
 export function panelFacts(snapshot: ServerSnapshot) {
-  const hosted = snapshot.appServers.filter((app) => app.holdsLease);
-  const running = hosted.filter((app) => app.state === "running").length;
-  const issues = HealthOrdering.open(snapshot.alerts).filter((alert) => alert.severity !== "info");
+  let hostedCount = 0;
+  let running = 0;
+  let appsTroubled = false;
+  for (let i = 0; i < snapshot.appServers.length; i += 1) {
+    const app = snapshot.appServers[i]!;
+    if (!app.holdsLease) continue;
+    hostedCount += 1;
+    if (app.state === "running") running += 1;
+    else if (app.state === "crashloop") appsTroubled = true;
+  }
+  let databaseBytes = 0;
+  for (let i = 0; i < snapshot.databases.length; i += 1) {
+    databaseBytes += snapshot.databases[i]!.sizeBytes;
+  }
+  const issues: HealthAlert[] = [];
+  for (let i = 0; i < snapshot.alerts.length; i += 1) {
+    const alert = snapshot.alerts[i]!;
+    if (isOpen(alert) && alert.severity !== "info") issues.push(alert);
+  }
+  issues.sort(urgency);
   return {
-    appsValue: hosted.length === 0 ? "–" : `${running}/${hosted.length}`,
-    appsTroubled: hosted.some((app) => app.state === "crashloop"),
-    databaseBytes: snapshot.databases.reduce((sum, database) => sum + database.sizeBytes, 0),
+    appsValue: hostedCount === 0 ? "–" : `${running}/${hostedCount}`,
+    appsTroubled,
+    databaseBytes,
     hasDatabases: snapshot.databases.length > 0,
     /** Open warnings and criticals (info alerts do not count against health). */
     issues,
-    worstIssue: HealthOrdering.worst(issues),
+    worstIssue: issues.length > 0 ? issues[0]!.severity : undefined,
   };
 }

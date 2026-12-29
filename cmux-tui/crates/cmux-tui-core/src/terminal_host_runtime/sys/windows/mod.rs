@@ -9,11 +9,11 @@
 //! no inherited handle, no window). It sits under `sys` (the seams module):
 //! its items replace the `windows_stubs` in `sys.rs` one by one.
 
-pub mod endpoint;
+pub use cmux_tui_runtime::terminal_host_sys::windows::endpoint;
 pub mod host_runtime;
-pub mod jobs;
+pub use cmux_tui_runtime::terminal_host_sys::windows::jobs;
 pub mod lease;
 pub mod listener;
-pub mod liveness;
+pub use cmux_tui_runtime::terminal_host_sys::windows::liveness;
 pub mod seams;
-pub mod standby;
+pub use cmux_tui_runtime::terminal_host_sys::windows::standby;

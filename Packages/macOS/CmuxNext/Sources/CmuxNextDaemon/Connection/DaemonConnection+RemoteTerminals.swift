@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Remote-terminal tabs (`remote-terminal-tabs-v1`, plans/cmux-next/
