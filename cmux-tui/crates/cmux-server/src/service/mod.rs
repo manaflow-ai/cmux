@@ -109,7 +109,7 @@ impl Drop for ServiceLock {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    crate::host::hex(&Sha256::digest(bytes))
 }
 
 /// Refuses a unit or plist directory another account could write to:

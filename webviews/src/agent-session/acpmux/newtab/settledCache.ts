@@ -31,10 +31,18 @@ const chatsCache = new WeakMap<object, { raw: string; value: SettledChats | unde
 
 function cloneJsonValue(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(cloneJsonValue);
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i += 1) out.push(cloneJsonValue(value[i]));
+    return out;
+  }
+  const source = value as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>))
+  for (const k in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, k) || k === "__proto__") continue;
+    const v = source[k];
     if (v !== undefined) copy[k] = cloneJsonValue(v);
+  }
   return copy;
 }
 
@@ -71,7 +79,10 @@ export function rememberChats(value: SettledChats, atPush: number): void {
     const store = storage();
     if (!store) return;
     const raw = JSON.stringify(value);
-    if (store.getItem(CHATS_KEY) !== raw) store.setItem(CHATS_KEY, raw);
+    const prevRaw = store.getItem(CHATS_KEY);
+    if (prevRaw !== raw) store.setItem(CHATS_KEY, raw);
+    const cached = chatsCache.get(store);
+    if (prevRaw === raw && cached && cached.raw === raw) return;
     const valid = validSettledChats(value);
     chatsCache.set(store, { raw, value: valid ? cloneSettledChats(valid) : undefined });
   } catch {

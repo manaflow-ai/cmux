@@ -174,7 +174,10 @@ WHOLE_WORKSPACE = frozenset({
 })
 # The workspace manifest and the lockfile are read, not taken as "every member" (narrowed()).
 MANIFEST, LOCKFILE = f"{ROOT}/Cargo.toml", f"{ROOT}/Cargo.lock"
+BASELINE_PATH = "scripts/cmux-next/rust-panic-baseline.json"
 EVERY_MEMBER = WHOLE_WORKSPACE - {MANIFEST, LOCKFILE}
+# Non-baseline workspace-wide ratchet inputs that cannot be narrowed by crate row.
+ALWAYS_WHOLE_RATCHET = EVERY_MEMBER - {BASELINE_PATH}
 # The root package's own tables in the workspace manifest (the root is a package too): a change there is the root
 # package's own change.
 PACKAGE_TABLES = frozenset({"package", "lib", "bin", "test", "bench", "example", "dependencies", "dev-dependencies",
@@ -343,7 +346,205 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
                 dependents[target].add(package["name"])
     libs = {package["name"] for package in packages
             if any(LIB_KINDS & set(target.get("kind", [])) for target in package.get("targets", []))}
+    _WORKSPACE_FEATURE_META[top] = ({package["name"]: package for package in packages}, by_dir)
     return names, dependents, libs, uses, requires, borrowed_sources(packages, top)
+
+
+_WORKSPACE_FEATURE_META: dict[Path, tuple[dict[str, dict], dict[Path, str]]] = {}
+
+
+def _compute_ws_features(selected_names: list[str], by_name: dict[str, dict], by_dir: dict[Path, str],
+                         *, include_dev_when_example: bool, include_all_dev: bool) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Fixed-point propagation of workspace-member features for SELECTED_NAMES from cargo metadata --no-deps."""
+    active: dict[str, set[str]] = {}
+    enabled_opt: dict[str, set[str]] = defaultdict(set)
+    has_example = {
+        name: any("example" in target.get("kind", []) for target in pkg.get("targets", []))
+        for name, pkg in by_name.items()
+    }
+    ws_deps: dict[str, list[dict]] = {}
+    ws_dep_by_alias: dict[str, dict[str, dict]] = {}
+    for name, pkg in by_name.items():
+        deps = []
+        aliases = {}
+        for dep in pkg.get("dependencies", []):
+            dep_path = dep.get("path")
+            if not dep_path or dep.get("target"):
+                continue
+            target = by_dir.get(Path(dep_path).resolve())
+            if not target or target not in by_name:
+                continue
+            alias = dep.get("rename") or dep["name"]
+            entry = {
+                "target": target,
+                "alias": alias,
+                "features": list(dep.get("features", [])),
+                "default_features": bool(dep.get("uses_default_features", True)),
+                "kind": dep.get("kind"),
+                "optional": bool(dep.get("optional", False)),
+            }
+            deps.append(entry)
+            aliases[alias] = entry
+        ws_deps[name] = deps
+        ws_dep_by_alias[name] = aliases
+
+    def activate_pkg(name: str, with_default: bool) -> bool:
+        changed_any = False
+        if name not in active:
+            active[name] = set()
+            changed_any = True
+        if with_default and "default" in by_name[name].get("features", {}) and "default" not in active[name]:
+            active[name].add("default")
+            changed_any = True
+        return changed_any
+
+    def activate_feat(name: str, feat: str) -> bool:
+        if name not in by_name:
+            return False
+        changed_any = False
+        if name not in active:
+            active[name] = set()
+            changed_any = True
+        if feat in by_name[name].get("features", {}) and feat not in active[name]:
+            active[name].add(feat)
+            changed_any = True
+        return changed_any
+
+    selected_set = set(selected_names)
+    for name in selected_names:
+        if name in by_name:
+            activate_pkg(name, True)
+
+    progress = True
+    while progress:
+        progress = False
+        for name in list(active.keys()):
+            feats_map = by_name[name].get("features", {})
+            dev_on = (name in selected_set) and (include_all_dev or (include_dev_when_example and has_example[name]))
+            for dep in ws_deps[name]:
+                if dep["optional"]:
+                    continue
+                if dep["kind"] == "dev" and not dev_on:
+                    continue
+                if activate_pkg(dep["target"], dep["default_features"]):
+                    progress = True
+                for feat in dep["features"]:
+                    if activate_feat(dep["target"], feat):
+                        progress = True
+            for feat in list(active[name]):
+                for rhs in feats_map.get(feat, []):
+                    if rhs.startswith("dep:"):
+                        alias = rhs[4:]
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep:
+                            if dep["optional"] and alias not in enabled_opt[name]:
+                                enabled_opt[name].add(alias)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+                    elif "?/" in rhs:
+                        alias, _, sub = rhs.partition("?/")
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep and dep["target"] in active:
+                            if activate_feat(dep["target"], sub):
+                                progress = True
+                    elif "/" in rhs:
+                        alias, _, sub = rhs.partition("/")
+                        dep = ws_dep_by_alias[name].get(alias)
+                        if dep:
+                            if dep["optional"] and alias not in enabled_opt[name]:
+                                enabled_opt[name].add(alias)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+                            if activate_feat(dep["target"], sub):
+                                progress = True
+                    else:
+                        if rhs in feats_map:
+                            if activate_feat(name, rhs):
+                                progress = True
+                        elif rhs in ws_dep_by_alias[name]:
+                            dep = ws_dep_by_alias[name][rhs]
+                            if dep["optional"] and rhs not in enabled_opt[name]:
+                                enabled_opt[name].add(rhs)
+                                progress = True
+                            if activate_pkg(dep["target"], dep["default_features"]):
+                                progress = True
+                            for df in dep["features"]:
+                                if activate_feat(dep["target"], df):
+                                    progress = True
+    return active, enabled_opt
+
+
+def part1_extra_features(own_names: list[str], all_names: list[str], repo: Path | None) -> list[str]:
+    """Workspace-member `--features` flags that Part 0 (all selected packages, --lib --bins --examples) enabled on
+    OWN_NAMES or their direct workspace deps that Part 1 (OWN_NAMES only, --tests --benches) would otherwise drop,
+    preventing Cargo from recompiling shared workspace crates (e.g. acpmux + 30 deps) under a second feature hash."""
+    if repo is None or os.environ.get("CMUX_CLIPPY_UNIFY_SPLIT_FEATURES", "1") == "0":
+        return []
+    cached = _WORKSPACE_FEATURE_META.get(repo.resolve())
+    if cached is None:
+        return []
+    by_name, by_dir = cached
+    f0, opt0 = _compute_ws_features(all_names, by_name, by_dir, include_dev_when_example=True, include_all_dev=False)
+    f1, _ = _compute_ws_features(own_names, by_name, by_dir, include_dev_when_example=False, include_all_dev=True)
+    extra: set[str] = set()
+    for pkg_name in own_names:
+        pkg = by_name.get(pkg_name)
+        if not pkg:
+            continue
+        p_feats = pkg.get("features", {})
+        for feat in sorted(f0.get(pkg_name, set()) - f1.get(pkg_name, set())):
+            if feat in p_feats:
+                extra.add(f"{pkg_name}/{feat}")
+        for dep in pkg.get("dependencies", []):
+            dep_path = dep.get("path")
+            if not dep_path or dep.get("target"):
+                continue
+            target = by_dir.get(Path(dep_path).resolve())
+            if not target or target not in f0:
+                continue
+            alias = dep.get("rename") or dep["name"]
+            if dep.get("optional") and alias not in opt0[pkg_name]:
+                continue
+            t_feats = by_name[target].get("features", {})
+            for feat in sorted(f0.get(target, set()) - f1.get(target, set())):
+                if feat in t_feats:
+                    extra.add(f"{alias}/{feat}")
+    return sorted(extra)
+
+
+def baseline_change(before: str, after: str, members: set[str]) -> set[str] | None:
+    """The workspace members whose rust-panic-baseline.json rows changed between BEFORE and AFTER, or None when the
+    baseline file cannot be narrowed safely (invalid JSON, schema change, lints/deny_lints changed, or non-member
+    diff) so the caller fails closed to --workspace."""
+    try:
+        old = json.loads(before)
+        new = json.loads(after)
+    except ValueError:
+        return None
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    old_crates = old.get("crates")
+    new_crates = new.get("crates")
+    if not isinstance(old_crates, dict) or not isinstance(new_crates, dict):
+        return None
+    ignore_top = {"crates", "_doc"}
+    if {k: v for k, v in old.items() if k not in ignore_top} != {k: v for k, v in new.items() if k not in ignore_top}:
+        return None
+    diff_keys = {k for k in old_crates.keys() | new_crates.keys() if old_crates.get(k) != new_crates.get(k)}
+    if not diff_keys:
+        return set()
+    hit = {k for k in diff_keys if k in members}
+    if not hit:
+        return None
+    return hit
 
 
 def at(repo: Path, rev: str, path: str) -> str:
@@ -664,18 +865,17 @@ def try_reuse_ratchet_handoff(repo: Path, target_dir: Path | None, packages: lis
         clear_ratchet_handoff(target_dir)
 
 
-def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
+def split_targets(command: list[str], changed: set[str], *, repo: Path | None = None,
+                  fuse_ratchet: bool = False) -> list[list[str]]:
     """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack
-    and untouched dependents, two:
+    (when untouched dependents exist, or when fuse_ratchet is enabled for non-hack leaf crates), two:
       1. ALL selected members (and the hack) with DEPENDENT_TARGETS (`--lib --bins --examples`), unifying
          changed + dependents' features once and producing the exact production JSON the panic ratchet needs.
-      2. The members in CHANGED (and the hack) with OWN_TEST_TARGETS (`--tests --benches`), skipped if none of
-         the remaining members are in CHANGED.
-    Before, splitting into `[changed + hack --all-targets, users + hack --lib --bins --examples]` resolved two
-    different feature sets from the panic ratchet's `[all + hack --lib --bins --examples]`, forcing a 3rd cargo
-    clippy re-check of the whole acpmux->cmux-tui chain (~182 s on every clippy-changed run, e.g. job caa70804).
-    A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or one
-    with no untouched dependent stays one command."""
+      2. The members in CHANGED (and the hack) with OWN_TEST_TARGETS (`--tests --benches`) plus any workspace
+         `--features` that Part 0 enabled via untouched dependents (preventing Cargo from recompiling changed
+         crates and their deps under a second feature hash), skipped if none of the remaining members are in CHANGED.
+    A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or a
+    hack-only run stays one command."""
     if "--workspace" in command or "--all-targets" not in command or "-p" not in command:
         return [command]
     first = command.index("-p")
@@ -687,28 +887,33 @@ def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
     if HACK not in names:
         return [command]
     users = [name for name in names if name not in changed and name != HACK]
-    if not users:
-        return [command]
     own = [name for name in names if name in changed]
+    own_non_hack = [name for name in own if name != HACK]
+    if not users and not (fuse_ratchet and own_non_hack):
+        return [command]
     prod = [*head, *[arg for name in names for arg in ("-p", name)],
             *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
     if not own:
         return [prod]
-    own_args = [arg for name in [*own, *([] if HACK in own else [HACK])] for arg in ("-p", name)]
-    own_tests = [*head, *own_args,
+    own_pkgs = [*own, *([] if HACK in own else [HACK])]
+    own_args = [arg for name in own_pkgs for arg in ("-p", name)]
+    extra = part1_extra_features(own_pkgs, names, repo) if users else []
+    feat_args = ["--features", ",".join(extra)] if extra else []
+    own_tests = [*head, *own_args, *feat_args,
                  *[arg for part in tail for arg in (OWN_TEST_TARGETS if part == "--all-targets" else [part])]]
     return [prod, own_tests]
 
 
 def run_split(command: list[str], changed: set[str], cwd: Path, repo: Path, text: list[str] | None = None,
               hidden: frozenset[str] = frozenset(), soft: bool = True,
-              handoff_dir: Path | None = None, handoff_flags: list[str] = ()) -> ClippyRun:
+              handoff_dir: Path | None = None, handoff_flags: list[str] = (),
+              fuse_ratchet: bool = False) -> ClippyRun:
     """run_clippy over split_targets(COMMAND): one result, the first failing exit code and every command's
     diagnostics. After a command with compile errors (or a killed compiler) the next is not run: cargo caches no
     failed unit and test targets would rebuild the failing production code only to fail again. When Part 0 is a
     production-only pass and HANDOFF_DIR is set, stream its raw JSONL/stderr into a one-shot handoff so a following
     --panic-ratchet reuses it with 0 cargo invocations."""
-    parts = split_targets(command, changed)
+    parts = split_targets(command, changed, repo=repo, fuse_ratchet=fuse_ratchet)
     runs: list[ClippyRun] = []
     for index, part in enumerate(parts):
         if len(parts) > 1:
@@ -1004,13 +1209,22 @@ def main(argv: list[str] | None = None) -> int:
     paths = fmt_changed.changed(repo, base)
     compare = base if args.compare_base and paths is not None else ""
     ratchet_inputs_changed = False
+    baseline_reached: set[str] | None = set()
     if args.panic_ratchet and base and set(base) != {"0"}:
         try:
             all_changed = [path for path in fmt_changed.git(repo, "diff", "--name-only", "-z", base, "HEAD").split("\0") if path]
-            ratchet_inputs_changed = any(path in EVERY_MEMBER for path in all_changed)
+            if any(path in ALWAYS_WHOLE_RATCHET for path in all_changed):
+                ratchet_inputs_changed = True
+            elif BASELINE_PATH in all_changed:
+                baseline_reached = baseline_change(at(repo, base, BASELINE_PATH), at(repo, "HEAD", BASELINE_PATH),
+                                                   set(workspace.values()))
+                if baseline_reached is None:
+                    ratchet_inputs_changed = True
         except subprocess.CalledProcessError:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
+    if reached is not None and baseline_reached:
+        reached = reached | baseline_reached
     skipped: list[str] = []
     excluded: list[str] = []
     # The members the change touches: they keep every target; the dependents they pull in do not (split_targets).
@@ -1077,17 +1291,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.selected_out:
             args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
+    handoff_dir = ratchet_handoff_dir()
+    fuse_ratchet = bool(handoff_dir is not None and not args.lints_on_changed_lines and flags)
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
-    if len(split_targets(command, touched_members)) == 1:
+    if len(split_targets(command, touched_members, repo=repo, fuse_ratchet=fuse_ratchet)) == 1:
         print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
-    handoff_dir = ratchet_handoff_dir()
     if raw_target := os.environ.get("CARGO_TARGET_DIR", ""):
         clear_ratchet_handoff(Path(raw_target))
     text: list[str] = []
     lint_started = time.monotonic()
     result = run_split(command, touched_members, repo / ROOT, repo, text, hidden,
-                       handoff_dir=handoff_dir, handoff_flags=flags)
+                       handoff_dir=handoff_dir, handoff_flags=flags, fuse_ratchet=fuse_ratchet)
     if (result.rc and not result.lock and not result.compile_errors
             and os.environ.get("CARGO_BUILD_JOBS") == "1"
             and not os.environ.get("ACPMUX_TEST_SHARD")
@@ -1153,7 +1368,7 @@ def main(argv: list[str] | None = None) -> int:
         own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
-              f"run `{' && '.join(' '.join(part) for part in split_targets(command, touched_members))}` in "
+              f"run `{' && '.join(' '.join(part) for part in split_targets(command, touched_members, repo=repo, fuse_ratchet=fuse_ratchet))}` in "
               f"cmux-tui and fix each error"
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)

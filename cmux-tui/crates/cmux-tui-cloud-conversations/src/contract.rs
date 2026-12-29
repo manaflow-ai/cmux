@@ -10,7 +10,18 @@ use cmux_json::JsonSet as _;
 
 /// Op kinds `cloud-conversation-op` forwards. Every other kind is refused
 /// before any network call (default deny).
-pub const CLOUD_OP_KINDS: &[&str] = &[
+macro_rules! define_cloud_op_kinds {
+    ($($kind:literal),+ $(,)?) => {
+        pub const CLOUD_OP_KINDS: &[&str] = &[$($kind),+];
+
+        #[inline]
+        fn is_cloud_op_kind(kind: &str) -> bool {
+            matches!(kind, $($kind)|+)
+        }
+    };
+}
+
+define_cloud_op_kinds!(
     "dm.open",
     "conversation.create",
     "participants.add",
@@ -36,7 +47,7 @@ pub const CLOUD_OP_KINDS: &[&str] = &[
     // with `block`, blocks the sender).
     "invite.accept_verified",
     "request.dismiss",
-];
+);
 
 /// Kinds that create or open a conversation and therefore name none.
 const UNSCOPED_KINDS: &[&str] = &["dm.open", "conversation.create"];
@@ -191,31 +202,7 @@ pub(crate) fn op_body(request: &OpRequest) -> Result<Value, CloudError> {
     let Some(kind) = fields.get("kind").and_then(Value::as_str) else {
         return Err(CloudError::BadRequest("op.kind must be a string".into()));
     };
-    let known_kind = matches!(
-        kind,
-        "dm.open"
-            | "conversation.create"
-            | "participants.add"
-            | "participants.remove"
-            | "participants.set_role"
-            | "participants.unban"
-            | "ownership.transfer"
-            | "grant.create"
-            | "grant.revoke"
-            | "message.send"
-            | "message.edit"
-            | "message.retract"
-            | "reaction.add"
-            | "reaction.remove"
-            | "read_cursor.set"
-            | "title.set"
-            | "conversation.settings.set"
-            | "thread.update"
-            | "invite.create"
-            | "invite.accept_verified"
-            | "request.dismiss"
-    );
-    if !known_kind {
+    if !is_cloud_op_kind(kind) {
         return Err(CloudError::daemon_reject(
             "unsupported_op",
             format!("{kind} is not a cloud conversation op"),

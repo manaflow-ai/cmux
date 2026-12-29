@@ -53,29 +53,41 @@ export type ShelfEntry = { status: "trying"; snapshot: WalkValues } | { status: 
 /** The page's shelf: setups absent from it are neither on trial nor kept. */
 export type Shelf = Partial<Record<SetupId, ShelfEntry>>;
 
+const SETUPS_BY_ID = new Map<SetupId, ShelfSetup>(SHELF_SETUPS.map((s) => [s.id, s]));
+
 const byId = (id: SetupId): ShelfSetup => {
-  const found = SHELF_SETUPS.find((s) => s.id === id);
+  const found = SETUPS_BY_ID.get(id);
   if (!found) throw new Error(`no setup ${id}`);
   return found;
 };
 
-const value = (values: WalkValues, path: string): WalkValue => values[path] ?? null;
+const hasOwn = (obj: object, key: string): boolean => Object.prototype.hasOwnProperty.call(obj, key);
+const value = (values: WalkValues, path: string): WalkValue => (hasOwn(values, path) ? (values[path] ?? null) : null);
 
 /** The settings the shelf reads now: the host's `walk` values (the shelf's paths come with it while
  * the experiment is on) and the step's density, which the host sends as its own field. */
 export function shelfValues(choices: MakeItYoursState): WalkValues {
-  return { ...(choices.walk ?? {}), "appearance.density": choices.density };
+  return { ...choices.walk, "appearance.density": choices.density };
 }
 
 /** Two setups are rivals when they write a key in common. */
 export function rivals(a: ShelfSetup, b: ShelfSetup): boolean {
-  return a.id !== b.id && Object.keys(a.settings).some((path) => path in b.settings);
+  if (a.id === b.id) return false;
+  for (const path in a.settings) {
+    if (hasOwn(a.settings, path) && hasOwn(b.settings, path)) return true;
+  }
+  return false;
 }
 
-const writesOf = (targets: WalkValues, current: WalkValues): WalkWrite[] =>
-  Object.entries(targets)
-    .filter(([path, target]) => value(current, path) !== (target ?? null))
-    .map(([path, target]) => ({ path, value: target ?? null }));
+function writesOf(targets: WalkValues, current: WalkValues): WalkWrite[] {
+  const out: WalkWrite[] = [];
+  for (const path in targets) {
+    if (!hasOwn(targets, path)) continue;
+    const nextVal = targets[path] ?? null;
+    if (value(current, path) !== nextVal) out.push({ path, value: nextVal });
+  }
+  return out;
+}
 
 /** Try `id`: its keys written in one op, a rival replaced, the keys' values before kept for Revert. */
 export function trySetup(shelf: Shelf, id: SetupId, current: WalkValues): { shelf: Shelf; writes: WalkWrite[] } {
@@ -83,20 +95,24 @@ export function trySetup(shelf: Shelf, id: SetupId, current: WalkValues): { shel
   const next: Shelf = { ...shelf };
   const targets: WalkValues = {};
   const snapshot: WalkValues = {};
-  for (const other of SHELF_SETUPS) {
+  for (let i = 0; i < SHELF_SETUPS.length; i += 1) {
+    const other = SHELF_SETUPS[i]!;
     const entry = shelf[other.id];
     if (!entry || !rivals(chosen, other)) continue;
     delete next[other.id];
     // A kept rival's values are the person's now: the chosen setup snapshots them as they stand.
     if (entry.status !== "trying") continue;
-    for (const [path, was] of Object.entries(entry.snapshot)) {
-      if (path in chosen.settings) snapshot[path] = was;
+    for (const path in entry.snapshot) {
+      if (!hasOwn(entry.snapshot, path) || path === "__proto__") continue;
+      const was = entry.snapshot[path]!;
+      if (hasOwn(chosen.settings, path)) snapshot[path] = was;
       else if (value(current, path) === value(other.settings, path)) targets[path] = was;
     }
   }
-  for (const [path, target] of Object.entries(chosen.settings)) {
-    if (!(path in snapshot)) snapshot[path] = value(current, path);
-    targets[path] = target;
+  for (const path in chosen.settings) {
+    if (!hasOwn(chosen.settings, path) || path === "__proto__") continue;
+    if (!hasOwn(snapshot, path)) snapshot[path] = value(current, path);
+    targets[path] = chosen.settings[path]!;
   }
   next[id] = { status: "trying", snapshot };
   return { shelf: next, writes: writesOf(targets, current) };
@@ -113,8 +129,9 @@ export function revertSetup(shelf: Shelf, id: SetupId, current: WalkValues): { s
   if (entry?.status !== "trying") return { shelf, writes: [] };
   const chosen = byId(id);
   const targets: WalkValues = {};
-  for (const [path, was] of Object.entries(entry.snapshot)) {
-    if (value(current, path) === value(chosen.settings, path)) targets[path] = was;
+  for (const path in entry.snapshot) {
+    if (!hasOwn(entry.snapshot, path) || path === "__proto__") continue;
+    if (value(current, path) === value(chosen.settings, path)) targets[path] = entry.snapshot[path]!;
   }
   const next: Shelf = { ...shelf };
   delete next[id];

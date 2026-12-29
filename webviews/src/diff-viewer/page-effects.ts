@@ -17,7 +17,19 @@ export function usePageDataAttributes(state: AppState) {
   // which slides the panel on the compositor at once and flips
   // `data-files-hidden` two frames after the toggle.
   const filesPanelMotion = useRef<FilesPanelMotion | null>(null);
+  const pendingMotionFrames = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    return () => {
+      const frames = pendingMotionFrames.current;
+      if (!frames) return;
+      for (const id of frames) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+      }
+      frames.clear();
+    };
+  }, []);
   useLayoutEffect(() => {
+    const frames = (pendingMotionFrames.current ??= new Set());
     filesPanelMotion.current ??= createFilesPanelMotion({
       panel: () => document.getElementById("files-sidebar"),
       curtain: () => document.getElementById("files-motion-curtain"),
@@ -27,7 +39,15 @@ export function usePageDataAttributes(state: AppState) {
       },
       body: document.body,
       currentOffset: (panel) => computedTranslateX(panel as HTMLElement),
-      requestFrame: (callback) => requestAnimationFrame(() => callback()),
+      requestFrame: (callback) => {
+        let id = 0;
+        id = requestAnimationFrame(() => {
+          frames.delete(id);
+          callback();
+        });
+        frames.add(id);
+        return id;
+      },
       reducedMotion: () => prefersReducedMotion(window),
     });
     filesPanelMotion.current.set(state.filesVisible);

@@ -47,7 +47,14 @@ const CHECKPOINT_KEYS = {
 
 export type CheckpointStrings = Record<keyof typeof CHECKPOINT_KEYS, string>;
 
+const CHECKPOINT_ENTRIES = Object.entries(CHECKPOINT_KEYS) as readonly [keyof typeof CHECKPOINT_KEYS, StringKey][];
+
 /** The labels in the pane's language (`t` from `useT()` in render; the current language otherwise). */
 export function checkpointStrings(t: Translate = translate): CheckpointStrings {
-  return Object.fromEntries(Object.entries(CHECKPOINT_KEYS).map(([name, key]) => [name, t(key)])) as CheckpointStrings;
+  const out = {} as CheckpointStrings;
+  for (let i = 0; i < CHECKPOINT_ENTRIES.length; i += 1) {
+    const [name, key] = CHECKPOINT_ENTRIES[i]!;
+    out[name] = t(key);
+  }
+  return out;
 }

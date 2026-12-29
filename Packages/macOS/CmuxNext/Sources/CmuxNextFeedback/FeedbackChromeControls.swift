@@ -69,15 +69,44 @@ final class FeedbackSendButtonSlot: NSView {
 
 /// Clickable "founders@cmux.com" text in the header that copies the email on click.
 final class FeedbackFoundersButton: ClickableButton {
+    struct TitleRenderKey: Equatable {
+        let text: String
+        let font: NSFont
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(text: String, font: NSFont, color: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            self.text = text
+            self.font = font
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     var email: String {
         didSet {
+            guard email != oldValue else { return }
             setAccessibilityLabel(email)
             applyColors()
         }
     }
-    var showsCopied = false { didSet { applyColors() } }
-    private var isHovering = false { didSet { applyColors() } }
+    var showsCopied = false { didSet { if showsCopied != oldValue { applyColors() } } }
+    private var isHovering = false { didSet { if isHovering != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
+    private var renderedTitleKey: FeedbackFoundersButton.TitleRenderKey?
+    private var sizedTitle: (text: String, font: NSFont)?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, color in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+    }
 
     init(email: String) {
         self.email = email
@@ -100,26 +129,29 @@ final class FeedbackFoundersButton: ClickableButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
-    private var cachedTitleKey: (text: String, font: NSFont, color: NSColor)?
-
     func applyColors() {
-        var sizeChanged = false
+        var needsLayout = false
         performWithTheme {
             let text = showsCopied ? FeedbackStrings.copied : email
             let color = showsCopied || isHovering ? Palette.textSecondary : Palette.textTertiary
             let font = Typography.system(.default, size: 11.5 * Typography.userScale, weight: .regular)
-            if cachedTitleKey?.text == text, cachedTitleKey?.font == font, cachedTitleKey?.color == color { return }
-            sizeChanged = cachedTitleKey?.text != text || cachedTitleKey?.font != font
-            cachedTitleKey = (text, font, color)
-            attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+            let key = FeedbackFoundersButton.TitleRenderKey(text: text, font: font, color: color, appearance: effectiveAppearance)
+            if key == nil || renderedTitleKey != key || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, color)
+                renderedTitleKey = key
+            }
+            if sizedTitle?.text != text || sizedTitle?.font != font {
+                sizedTitle = (text, font)
+                needsLayout = true
+            }
         }
-        if sizeChanged { invalidateIntrinsicContentSize() }
+        if needsLayout { invalidateIntrinsicContentSize() }
     }
 }
 
 /// Borderless 28×28 close × button in the modal header.
 final class FeedbackHeaderCloseButton: ClickableButton {
-    private var isHovering = false { didSet { applyColors() } }
+    private var isHovering = false { didSet { if isHovering != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
 
     init() {
@@ -145,7 +177,7 @@ final class FeedbackHeaderCloseButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isHighlighted: Bool { didSet { applyColors() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyColors() } } }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -168,9 +200,14 @@ final class FeedbackHeaderCloseButton: ClickableButton {
 /// Bottom-left "Attach files" button matching the dialog buttons' height, radius, and proper icon tinting.
 final class FeedbackAttachButton: ClickableButton {
     private let labelText: String
-    private var isHovering = false { didSet { applyColors() } }
+    private var isHovering = false { didSet { if isHovering != oldValue { applyColors() } } }
     private var hasFocus = false { didSet { if hasFocus != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
+    private var renderedTitleKey: FeedbackFoundersButton.TitleRenderKey?
+    private var sizedFont: NSFont?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, color in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+    }
 
     init(title: String) {
         self.labelText = title
@@ -190,8 +227,8 @@ final class FeedbackAttachButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isEnabled: Bool { didSet { applyColors() } }
-    override var isHighlighted: Bool { didSet { applyColors() } }
+    override var isEnabled: Bool { didSet { if isEnabled != oldValue { applyColors() } } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyColors() } } }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
 
@@ -220,10 +257,7 @@ final class FeedbackAttachButton: ClickableButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
-    private var cachedTitleKey: (text: String, font: NSFont, color: NSColor)?
-
     func applyColors() {
-        var sizeChanged = false
         performWithTheme {
             layer?.cornerRadius = Metrics.buttonCornerRadius
             layer?.cornerCurve = .continuous
@@ -241,18 +275,19 @@ final class FeedbackAttachButton: ClickableButton {
             layer?.borderWidth = hasFocus ? (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5) : 0
             let ink = isEnabled ? (isHovering ? Palette.textPrimary : Palette.textSecondary) : Palette.textTertiary
             contentTintColor = ink
-            let titleFont = Typography.cardMessage
+            let text = " " + labelText
+            let font = Typography.cardMessage
             let titleColor = isEnabled ? Palette.textPrimary : Palette.textTertiary
-            if cachedTitleKey?.text != labelText || cachedTitleKey?.font != titleFont || cachedTitleKey?.color != titleColor {
-                sizeChanged = cachedTitleKey?.text != labelText || cachedTitleKey?.font != titleFont
-                cachedTitleKey = (labelText, titleFont, titleColor)
-                attributedTitle = NSAttributedString(string: " " + labelText, attributes: [
-                    .font: titleFont,
-                    .foregroundColor: titleColor,
-                ])
+            let key = FeedbackFoundersButton.TitleRenderKey(text: text, font: font, color: titleColor, appearance: effectiveAppearance)
+            if key == nil || renderedTitleKey != key || attributedTitle.string != text {
+                attributedTitle = makeAttributedTitle(text, font, titleColor)
+                renderedTitleKey = key
+            }
+            if sizedFont != font {
+                sizedFont = font
+                invalidateIntrinsicContentSize()
             }
         }
-        if sizeChanged { invalidateIntrinsicContentSize() }
     }
 }
 
