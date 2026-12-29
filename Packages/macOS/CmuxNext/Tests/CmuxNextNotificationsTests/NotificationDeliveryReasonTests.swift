@@ -1,3 +1,4 @@
+import CmuxNextNotifications
 import CmuxNextSettings
 import Testing
 

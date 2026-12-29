@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 import Foundation
 
 /// A workspace's shape without its processes: screens, columns, the split

@@ -1,3 +1,5 @@
+public import CmuxNextSettings
+
 /// Why an arrival's banner was or was not shown: the reasons the daemon's
 /// `record-notification-delivery` takes (raw values are its wire strings), so
 /// `list-notifications` can tell the agent and the banner probe "suppressed"

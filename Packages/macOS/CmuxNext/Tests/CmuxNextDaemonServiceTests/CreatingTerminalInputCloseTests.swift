@@ -2,6 +2,7 @@ import Foundation
 import os
 import Testing
 @testable import CmuxNextDaemon
+@testable import CmuxNextDaemonService
 
 /// The closed state of a starting terminal's input (`CreatingTerminalInput.close()`): what leaves the app
 /// after the person closed the view, over a fixture bridge that records each `send` and each
