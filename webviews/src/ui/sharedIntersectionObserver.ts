@@ -51,7 +51,14 @@ export function hasIntersectionObserver(element?: Element | null): boolean {
 
 function normalizeThresholdKey(threshold: number | number[] | undefined): string {
   if (threshold === undefined) return "0";
-  if (Array.isArray(threshold)) return threshold.length === 0 ? "0" : [...threshold].sort((a, b) => a - b).join(",");
+  if (Array.isArray(threshold)) {
+    if (threshold.length === 0) return "0";
+    if (threshold.length === 1) return String(threshold[0]);
+    return threshold
+      .slice()
+      .sort((a, b) => a - b)
+      .join(",");
+  }
   return String(threshold);
 }
 
@@ -137,22 +144,29 @@ function getHub(
     let firstError: unknown;
     let hasError = false;
 
+    const callRecord = (rec: ListenerRecord, entry: IntersectionObserverEntry) => {
+      if (!rec.active) return;
+      rec.delivered = true;
+      try {
+        rec.fn(entry, rec.stop);
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
+      }
+    };
+
     const deliver = (slot: TargetSlot | undefined, entry: IntersectionObserverEntry) => {
       if (!slot) return;
       slot.lastEntry = entry;
-      if (slot.listeners.size === 0) return;
-      for (const rec of Array.from(slot.listeners)) {
-        if (!rec.active) continue;
-        rec.delivered = true;
-        try {
-          rec.fn(entry, rec.stop);
-        } catch (error) {
-          if (!hasError) {
-            firstError = error;
-            hasError = true;
-          }
-        }
+      const size = slot.listeners.size;
+      if (size === 0) return;
+      if (size === 1) {
+        callRecord(slot.listeners.values().next().value!, entry);
+        return;
       }
+      for (const rec of Array.from(slot.listeners)) callRecord(rec, entry);
     };
 
     for (let i = 0; i < entries.length; i += 1) {
@@ -162,7 +176,9 @@ function getHub(
         deliver(byTarget.get(entry.target), entry);
       } else if (hub.observingTarget !== null) {
         deliver(byTarget.get(hub.observingTarget), entry);
-      } else {
+      } else if (byTarget.size === 1) {
+        deliver(byTarget.values().next().value, entry);
+      } else if (byTarget.size > 1) {
         for (const slot of Array.from(byTarget.values())) deliver(slot, entry);
       }
     }

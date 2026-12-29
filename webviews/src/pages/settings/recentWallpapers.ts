@@ -95,12 +95,18 @@ export function readRecentWallpapers(): string[] {
 export function writeRecentWallpapers(recents: readonly string[]): void {
   try {
     const serialized = JSON.stringify(recents);
-    const list = recents.filter((id) => isPickedPicture(id)).slice(0, MAX_REMEMBERED);
-    if (window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY) === serialized) {
-      cachedRecentWallpapers = { raw: serialized, list };
+    const existing = window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY);
+    if (existing === serialized && cachedRecentWallpapers && cachedRecentWallpapers.raw === serialized) {
       return;
     }
-    window.localStorage.setItem(RECENT_WALLPAPERS_STORAGE_KEY, serialized);
+    const list: string[] = [];
+    for (let i = 0; i < recents.length && list.length < MAX_REMEMBERED; i += 1) {
+      const id = recents[i]!;
+      if (isPickedPicture(id)) list.push(id);
+    }
+    if (existing !== serialized) {
+      window.localStorage.setItem(RECENT_WALLPAPERS_STORAGE_KEY, serialized);
+    }
     cachedRecentWallpapers = { raw: serialized, list };
   } catch {
     // Ignore storage failures in restricted contexts.
