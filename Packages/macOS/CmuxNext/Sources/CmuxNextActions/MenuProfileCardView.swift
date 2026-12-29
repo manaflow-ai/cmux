@@ -76,13 +76,16 @@ public final class MenuProfileCardView: NSView {
     private func layoutParts() {
         let plate = plateRect
         var y = plate.minY + Self.padding
-        avatar.frame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        let aFrame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        if avatar.frame != aFrame { avatar.frame = aFrame }
         y += Self.avatarSide + Self.gap
         let width = plate.width - Self.padding * 2
-        titleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        let tFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        if titleLabel.frame != tFrame { titleLabel.frame = tFrame }
         y += titleHeight + 2
         if let subtitleLabel {
-            subtitleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            let sFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            if subtitleLabel.frame != sFrame { subtitleLabel.frame = sFrame }
         }
     }
 
