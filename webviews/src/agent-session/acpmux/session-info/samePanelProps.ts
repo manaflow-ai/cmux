@@ -9,14 +9,30 @@ import { isValidElement } from "react";
 function shallowSame(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(b, key) &&
-      Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
-  );
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const listA = a as readonly unknown[];
+    const listB = b as readonly unknown[];
+    if (listA.length !== listB.length) return false;
+    for (let i = 0; i < listA.length; i += 1) {
+      if (!Object.is(listA[i], listB[i])) return false;
+    }
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  let countA = 0;
+  for (const key in recA) {
+    if (!Object.prototype.hasOwnProperty.call(recA, key)) continue;
+    countA += 1;
+    if (!Object.prototype.hasOwnProperty.call(recB, key) || !Object.is(recA[key], recB[key])) return false;
+  }
+  let countB = 0;
+  for (const key in recB) {
+    if (Object.prototype.hasOwnProperty.call(recB, key)) countB += 1;
+  }
+  return countA === countB;
 }
 
 /// A prop the frame draws the same: the same value, an element of the same type and key with the
@@ -28,22 +44,34 @@ function samePart(a: unknown, b: unknown): boolean {
     return a.type === b.type && a.key === b.key && shallowSame(a.props, b.props);
   }
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(b, key) &&
-      shallowSame((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
-  );
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  let countA = 0;
+  for (const key in recA) {
+    if (!Object.prototype.hasOwnProperty.call(recA, key)) continue;
+    countA += 1;
+    if (!Object.prototype.hasOwnProperty.call(recB, key) || !shallowSame(recA[key], recB[key])) return false;
+  }
+  let countB = 0;
+  for (const key in recB) {
+    if (Object.prototype.hasOwnProperty.call(recB, key)) countB += 1;
+  }
+  return countA === countB;
 }
 
 /// `memo`'s comparison for the panel frame: every prop drawn the same (samePart).
 export function samePanelProps(previous: object, next: object): boolean {
-  const keys = Object.keys(next);
-  if (keys.length !== Object.keys(previous).length) return false;
-  return keys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(previous, key) &&
-      samePart((previous as Record<string, unknown>)[key], (next as Record<string, unknown>)[key]),
-  );
+  const prevRec = previous as Record<string, unknown>;
+  const nextRec = next as Record<string, unknown>;
+  let nextCount = 0;
+  for (const key in nextRec) {
+    if (!Object.prototype.hasOwnProperty.call(nextRec, key)) continue;
+    nextCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(prevRec, key) || !samePart(prevRec[key], nextRec[key])) return false;
+  }
+  let prevCount = 0;
+  for (const key in prevRec) {
+    if (Object.prototype.hasOwnProperty.call(prevRec, key)) prevCount += 1;
+  }
+  return prevCount === nextCount;
 }

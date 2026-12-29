@@ -257,13 +257,15 @@ export function applyDiffViewerAppearance(appearance?: DiffViewerAppearance) {
   rootStyle.setProperty("--cmux-diff-line-height", `${metric(appearance.lineHeight, 18)}px`);
   // Code colors (syntax-theme.ts): each token rule reads its role's variable, so this recolors
   // code in place.
-  for (const [type, theme] of [
-    ["light", lightTheme],
-    ["dark", darkTheme],
-  ] as const) {
-    const colors = syntaxColorsFor(theme, type);
-    for (const role of Object.keys(colors) as SyntaxRoleName[]) {
-      rootStyle.setProperty(pageSyntaxVariable(type, role), colors[role]);
+  applySyntaxVariables(rootStyle, "light", lightTheme);
+  applySyntaxVariables(rootStyle, "dark", darkTheme);
+}
+
+function applySyntaxVariables(rootStyle: CSSStyleDeclaration, type: "light" | "dark", theme: DiffViewerTheme): void {
+  const colors = syntaxColorsFor(theme, type);
+  for (const role in colors) {
+    if (Object.hasOwn(colors, role)) {
+      rootStyle.setProperty(pageSyntaxVariable(type, role as SyntaxRoleName), colors[role as SyntaxRoleName]);
     }
   }
 }
@@ -282,14 +284,24 @@ export function syntaxContrastBackground(theme: DiffViewerTheme, type: "light" |
  * colors measured on the opaque theme color alone read 1.2:1 there (fleet capture of b9491fe7, the
  * default dark theme over a picture: keywords, comments and function names).
  */
+function hexByte(value: number): string {
+  const hex = value.toString(16);
+  return hex.length === 1 ? `0${hex}` : hex;
+}
+
 export function syntaxBackdrops(theme: DiffViewerTheme, type: "light" | "dark"): string[] {
   const opaque = syntaxContrastBackground(theme, type);
   const tint = seeThroughTint(type);
   if (!tint) return [opaque];
-  return DESKTOP_LEVELS.map((level) => {
-    const channel = (value: number) => Math.round(value * tint.a + level * 255 * (1 - tint.a));
-    return `#${[tint.r, tint.g, tint.b].map((value) => channel(value).toString(16).padStart(2, "0")).join("")}`;
-  });
+  const out: string[] = [];
+  for (let i = 0; i < DESKTOP_LEVELS.length; i += 1) {
+    const bg = DESKTOP_LEVELS[i]! * 255 * (1 - tint.a);
+    const r = Math.round(tint.r * tint.a + bg);
+    const g = Math.round(tint.g * tint.a + bg);
+    const b = Math.round(tint.b * tint.a + bg);
+    out.push(`#${hexByte(r)}${hexByte(g)}${hexByte(b)}`);
+  }
+  return out;
 }
 
 /** The tint of the host's window while it is see-through in `type`'s scheme, else null. */
@@ -353,10 +365,17 @@ function changeColor(theme: DiffViewerTheme, type: "light" | "dark", paletteKeys
 }
 
 function semanticPaletteColor(theme: DiffViewerTheme, paletteKeys: string[], fallback: string): string {
-  const palette = theme.palette ?? {};
-  const candidate = paletteKeys
-    .map((key) => palette[key])
-    .find((value) => typeof value === "string" && value.trim() !== "");
+  const palette = theme.palette;
+  let candidate: string | undefined;
+  if (palette) {
+    for (let i = 0; i < paletteKeys.length; i += 1) {
+      const value = palette[paletteKeys[i]!];
+      if (typeof value === "string" && value.trim() !== "") {
+        candidate = value;
+        break;
+      }
+    }
+  }
   if (meetsContrast(candidate, theme.background, 4.5)) {
     return colorString(candidate, fallback);
   }
@@ -376,12 +395,27 @@ export const TERMINAL_FONT_FALLBACK_STACK =
 
 export function codeFontFamily(fontFamily: unknown, fallbackFamilies: unknown[] = []) {
   const family = typeof fontFamily === "string" && fontFamily.trim() !== "" ? fontFamily.trim() : "Menlo";
-  const configured = fallbackFamilies
-    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
-    .map((value) => value.trim())
-    .filter((value, index, values) => values.indexOf(value) === index && value !== family)
-    .map((value) => JSON.stringify(value));
-  return [JSON.stringify(family), ...configured, TERMINAL_FONT_FALLBACK_STACK].join(", ");
+  if (fallbackFamilies.length === 0) return `${JSON.stringify(family)}, ${TERMINAL_FONT_FALLBACK_STACK}`;
+  let result = JSON.stringify(family);
+  let firstExtra: string | undefined;
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < fallbackFamilies.length; i += 1) {
+    const raw = fallbackFamilies[i];
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (trimmed === "" || trimmed === family) continue;
+    if (seen) {
+      if (seen.has(trimmed)) continue;
+      seen.add(trimmed);
+    } else if (firstExtra !== undefined) {
+      if (firstExtra === trimmed) continue;
+      seen = new Set([firstExtra, trimmed]);
+    } else {
+      firstExtra = trimmed;
+    }
+    result += `, ${JSON.stringify(trimmed)}`;
+  }
+  return `${result}, ${TERMINAL_FONT_FALLBACK_STACK}`;
 }
 
 function metric(value: unknown, fallback: number) {
@@ -407,9 +441,12 @@ type RGBColor = {
   red: number;
 };
 
+const SHORT_HEX_COLOR_RE = /^#([0-9a-f]{3})$/i;
+const LONG_HEX_COLOR_RE = /^#([0-9a-f]{6})$/i;
+
 function parseHexColor(value: string): RGBColor | null {
   const trimmed = value.trim();
-  const short = trimmed.match(/^#([0-9a-f]{3})$/i);
+  const short = trimmed.match(SHORT_HEX_COLOR_RE);
   if (short) {
     const [, hex] = short;
     return {
@@ -418,7 +455,7 @@ function parseHexColor(value: string): RGBColor | null {
       blue: Number.parseInt(hex[2] + hex[2], 16),
     };
   }
-  const long = trimmed.match(/^#([0-9a-f]{6})$/i);
+  const long = trimmed.match(LONG_HEX_COLOR_RE);
   if (!long) {
     return null;
   }

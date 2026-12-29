@@ -594,7 +594,7 @@ pub enum Command {
     /// List pending permission requests across sessions, and how to answer them, and the other
     /// sessions' messages a chat's Claude Code holds (`heldMessages` in --json). acpmux keeps the
     /// held messages in memory only: after a daemon restart they no longer show.
-    Pending,
+    Pending(crate::cli::run::PendingArgs),
     /// Send a prompt and stream the reply until the turn ends.
     #[command(
         aliases = aliases::SEND,
@@ -745,7 +745,7 @@ pub enum Command {
     /// Archive chats: off the chat lists until unarchived; `ls --archived` lists them. One
     /// archived already keeps its archive.
     Archive {
-        /// Session names or ids (`host/name` for a peer's).
+        /// Session names or ids (`host/name` for a peer's; pass `-` to read from stdin).
         #[arg(required = true)]
         sessions: Vec<String>,
     },
@@ -754,7 +754,7 @@ pub enum Command {
     AuditExport(crate::cli::audit_export::ExportArgs),
     /// Bring archived chats back to the lists. One that is not archived is left as it is.
     Unarchive {
-        /// Session names or ids (`host/name` for a peer's).
+        /// Session names or ids (`host/name` for a peer's; pass `-` to read from stdin).
         #[arg(required = true)]
         sessions: Vec<String>,
     },

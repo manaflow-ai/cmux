@@ -28,6 +28,7 @@
 // listeners while at least one popup is open, and two animation frames after each size change.
 import { useCallback, useRef } from "react";
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** How long after the person's input in an open popup its box may change (ms). */
 export const POPUP_INPUT_MS = 600;
@@ -65,13 +66,21 @@ function onResize(): void {
 }
 
 function listen(view: Window, on: boolean): void {
-  const change = on ? view.addEventListener.bind(view) : view.removeEventListener.bind(view);
-  change("keydown", onInput, true);
-  change("input", onInput, true);
-  change("pointerdown", onInput, true);
-  change("pointerup", onPressEnd, true);
-  change("pointercancel", onPressEnd, true);
-  change("resize", onResize);
+  if (on) {
+    view.addEventListener("keydown", onInput, true);
+    view.addEventListener("input", onInput, true);
+    view.addEventListener("pointerdown", onInput, true);
+    view.addEventListener("pointerup", onPressEnd, true);
+    view.addEventListener("pointercancel", onPressEnd, true);
+    view.addEventListener("resize", onResize, { passive: true });
+  } else {
+    view.removeEventListener("keydown", onInput, true);
+    view.removeEventListener("input", onInput, true);
+    view.removeEventListener("pointerdown", onInput, true);
+    view.removeEventListener("pointerup", onPressEnd, true);
+    view.removeEventListener("pointercancel", onPressEnd, true);
+    view.removeEventListener("resize", onResize);
+  }
 }
 
 /** Whether the popup holds rows it does not show (a scroller inside, or its own scrolling overflow). */
@@ -88,7 +97,8 @@ const PROPERTIES = ["--popup-settled-width", "--popup-settled-floor", "--popup-s
 
 /** Settles `element` for as long as it is mounted; the answer stops it and gives its box back. */
 export function settlePopup(element: HTMLElement): () => void {
-  const view = element.ownerDocument.defaultView;
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
   // A window with no layout (a test DOM without frames or a ResizeObserver) has no box to hold.
   if (!view || typeof view.ResizeObserver !== "function" || typeof view.requestAnimationFrame !== "function")
     return () => {};
@@ -99,6 +109,7 @@ export function settlePopup(element: HTMLElement): () => void {
   let floor = 0;
   let settled = false;
   let closed = false;
+  let pendingArm = false;
 
   const cancel = () => {
     if (frame) view.cancelAnimationFrame(frame);
@@ -120,6 +131,10 @@ export function settlePopup(element: HTMLElement): () => void {
   };
   const settle = () => {
     if (closed || settled || held) return;
+    if (isPageHidden(doc)) {
+      pendingArm = true;
+      return;
+    }
     const wait = freeUntil - view.performance.now();
     if (wait > 0) {
       timer = setTimeout(arm, wait);
@@ -145,9 +160,18 @@ export function settlePopup(element: HTMLElement): () => void {
   // The box counts as drawn once it stayed the same for STABLE_FRAMES frames.
   function arm(): void {
     cancel();
+    if (isPageHidden(doc)) {
+      pendingArm = true;
+      return;
+    }
+    pendingArm = false;
     let left = STABLE_FRAMES;
     const step = () => {
       frame = 0;
+      if (isPageHidden(doc)) {
+        pendingArm = true;
+        return;
+      }
       left -= 1;
       if (left > 0) frame = view!.requestAnimationFrame(step);
       else settle();
@@ -177,6 +201,10 @@ export function settlePopup(element: HTMLElement): () => void {
   if (open.size === 0) listen(view, true);
   open.set(element, entry);
   const stopResize = observeElementResize(element, () => {
+    if (isPageHidden(doc)) {
+      if (!settled) pendingArm = true;
+      return;
+    }
     const box = element.getBoundingClientRect();
     // Hidden in place (a popup kept mounted while closed): the next open starts over.
     if (box.width === 0 && box.height === 0) {
@@ -189,12 +217,27 @@ export function settlePopup(element: HTMLElement): () => void {
     }
     if (!settled) return () => arm();
   });
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (frame || timer !== undefined) {
+              cancel();
+              pendingArm = true;
+            }
+          } else if (pendingArm && !closed && !settled) {
+            pendingArm = false;
+            arm();
+          }
+        }, doc)
+      : () => {};
   arm();
   return () => {
     if (closed) return;
     closed = true;
     cancel();
     stopResize();
+    stopVisibility();
     element.removeAttribute("data-popup-settled");
     element.removeAttribute("data-popup-floor");
     for (const property of PROPERTIES) element.style.removeProperty(property);

@@ -209,10 +209,17 @@ function readFact(value: unknown): FooterFact | undefined {
 export function readComposerStatus(value: unknown): ComposerStatus | undefined {
   const raw = record(value);
   if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.facts)) return undefined;
-  return {
-    items: raw.items.flatMap((item) => readStatusItem(item) ?? []),
-    facts: raw.facts.flatMap((fact) => readFact(fact) ?? []),
-  };
+  const items: StatusItem[] = [];
+  for (const entry of raw.items) {
+    const parsed = readStatusItem(entry);
+    if (parsed) items.push(parsed);
+  }
+  const facts: FooterFact[] = [];
+  for (const entry of raw.facts) {
+    const parsed = readFact(entry);
+    if (parsed) facts.push(parsed);
+  }
+  return { items, facts };
 }
 
 /// A paused queue's item names why: the error its failed turn ended with (queuePause.ts), the pane's
@@ -237,13 +244,16 @@ export function byWorst(a: StatusItem, b: StatusItem): number {
 /// One item per kind, the worst (then the oldest) of each, in `byWorst` order. Items whose words this
 /// build does not know are dropped first, so they neither draw nor tint the dot.
 export function dedupe(items: readonly StatusItem[]): StatusItem[] {
+  if (items.length === 0) return [];
   const best = new Map<StatusKind, StatusItem>();
   for (const item of items) {
     if (!statusWordsKey(item)) continue;
     const held = best.get(item.kind);
     if (!held || byWorst(item, held) < 0) best.set(item.kind, item);
   }
-  return [...best.values()].sort(byWorst);
+  const out: StatusItem[] = [];
+  for (const item of best.values()) out.push(item);
+  return out.sort(byWorst);
 }
 
 /// The items due by `now` (`statusDueAt`) whose words this build knows.
@@ -308,9 +318,22 @@ export function sendsHeldItem(held: boolean): StatusItem | undefined {
 
 /// The last two segments of a folder path, for the card's row (the whole path is its tooltip).
 export function folderTail(path: string): string {
-  const parts = path.split(/[\\/]+/).filter(Boolean);
-  if (parts.length <= 2) return path;
-  return parts.slice(-2).join("/");
+  let end = path.length;
+  while (end > 0 && (path.charCodeAt(end - 1) === 47 || path.charCodeAt(end - 1) === 92)) end -= 1;
+  if (end === 0) return path;
+  let lastStart = end;
+  while (lastStart > 0 && path.charCodeAt(lastStart - 1) !== 47 && path.charCodeAt(lastStart - 1) !== 92)
+    lastStart -= 1;
+  let prevEnd = lastStart;
+  while (prevEnd > 0 && (path.charCodeAt(prevEnd - 1) === 47 || path.charCodeAt(prevEnd - 1) === 92)) prevEnd -= 1;
+  if (prevEnd === 0) return path;
+  let prevStart = prevEnd;
+  while (prevStart > 0 && path.charCodeAt(prevStart - 1) !== 47 && path.charCodeAt(prevStart - 1) !== 92)
+    prevStart -= 1;
+  let before = prevStart;
+  while (before > 0 && (path.charCodeAt(before - 1) === 47 || path.charCodeAt(before - 1) === 92)) before -= 1;
+  if (before === 0) return path;
+  return `${path.slice(prevStart, prevEnd)}/${path.slice(lastStart, end)}`;
 }
 
 /// A live counter's number: up to 9, then "9+".

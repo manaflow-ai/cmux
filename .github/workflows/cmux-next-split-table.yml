@@ -15,7 +15,8 @@ name: cmux-next split table
 on:
   pull_request:
     branches: [feat-cmux-next]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # closed: cancel the PR's still-queued detached fleet steps; a merged or closed head measures nothing.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - .github/workflows/cmux-next-split-table.yml
       - scripts/measure/split-spring.sh
@@ -52,7 +53,7 @@ jobs:
     if: >-
       ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
       && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository
-      && !github.event.pull_request.draft)) }}
+      && (!github.event.pull_request.draft || github.event.action == 'closed'))) }}
     runs-on: cmux-ctl-linux-x64 # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     timeout-minutes: 120
@@ -88,6 +89,9 @@ jobs:
         id: measure
         env:
           SHA: ${{ inputs.ref || github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          EVENT_BEFORE: ${{ github.event.before || '' }}
+          PR_ACTION: ${{ github.event.action || '' }}
           # Detached (the default): the job submits the step and ends; the controller posts the step's verdict, with
           # the log tail that ends in the table (split-spring.sh prints it), as the check run REPORT_CHECK on the
           # head (cmux-ci run --report-check --detach, report_check.go), so no runner waits for the one bench Mac.
@@ -145,6 +149,39 @@ jobs:
           fi
           if [[ "$DETACH" != 0 && "$usage" == *--detach* ]]; then
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$REPORT_CHECK" --detach)
+          fi
+          # Supersede: a detached step outlives its Actions run (concurrency cancels the run, not the fleet step).
+          # Before submitting (and on PR close, instead), cancel this PR's older queued split-table steps so
+          # superseded commits and merged/closed PRs stop holding the exclusive bench Mac queue.
+          PR_NUMBER="${PR_NUMBER:-}" EVENT_BEFORE="${EVENT_BEFORE:-}" PR_ACTION="${PR_ACTION:-}"
+          if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            "$client" history --kind ci-step --state queued --label bench --fields id,step_key --format json --limit 1000 \
+              > "$out/queued.json" 2>/dev/null || true
+            python3 -I - "$out/queued.json" "$PR_NUMBER" "$EVENT_BEFORE" "$([[ "$PR_ACTION" == closed ]] || echo "$SHA")" > "$out/stale" <<'PY' || true
+          import json, sys
+          path, pr, before, head = sys.argv[1:5]
+          try:
+              rows = json.load(open(path))
+          except Exception:
+              rows = []
+          mine = (f"split-table-pr{pr}-",) + ((f"split-table-{before}-",) if len(before) == 40 and set(before) != {"0"} else ())
+          for r in rows if isinstance(rows, list) else []:
+              k = str(r.get("step_key") or "")
+              if k.startswith(mine) and not (head and f"-{head}-" in k):
+                  print(r.get("id"))
+          PY
+            n=0
+            while read -r stale; do
+              [[ "$stale" =~ ^[0-9a-f]{24}$ ]] || continue
+              "$client" cancel "$stale" --reason "split table: PR #$PR_NUMBER moved past this head (or closed)" >/dev/null 2>&1 && n=$((n+1))
+            done < "$out/stale"
+            if [[ "$PR_ACTION" == closed ]]; then
+              echo "split table: PR #$PR_NUMBER closed (cancelled $n queued step(s))" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [[ "$n" == 0 ]] || echo "split table: cancelled $n queued step(s) of older heads on PR #$PR_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PR_ACTION" == closed ]]; then
+            exit 0
           fi
           # The before column: the newest NEXT nightly's own split-scale measurement (split_scale_nightly.py's step,
           # key split-scale-nightly-<sha12>) of the same quick cells, read from the controller and passed to the bench
@@ -228,7 +265,7 @@ jobs:
           status=0
           "$client" run --class exclusive --measurement --label bench --display \
             --script scripts/measure/split-spring.sh --ref "$SHA" --timeout 5400 --queue-timeout "$QUEUE_WAIT_S" \
-            --key "split-table-$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${build_first[@]+"${build_first[@]}"} \
+            --key "split-table-${PR_NUMBER:+pr${PR_NUMBER}-}$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${build_first[@]+"${build_first[@]}"} \
             --artifact artifacts/split-spring/report.json ${detach[@]+"${detach[@]}"} \
             --arg=--suite=split-scale --arg=--config=$MEASURE_CONFIG --arg=--quick --arg=--vdisplay=120 \
             ${baseline[@]+"${baseline[@]}"} 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
@@ -278,7 +315,7 @@ jobs:
 
   report:
     needs: measure-fleet
-    if: ${{ !cancelled() && needs.measure-fleet.result != 'skipped' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.measure-fleet.result != 'skipped' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:

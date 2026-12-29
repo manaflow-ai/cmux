@@ -253,22 +253,25 @@ if [[ "$SIGN_MODE" == "all" ]]; then
     done
   fi
 
-  cmux_codesign_parallel_wait
-
   # 4b. Languages download on first use (CMUX-570). The resource bundles carry no signature of
   # their own (no _CodeSignature; language-packs.py refuses one that does), and .strings are not
-  # code, so their .lproj leave after the inner code is signed and step 5 seals what is left.
+  # code; steps 0-4a never write Contents/Info.plist, ChromiumLocales, or these resource bundles,
+  # so language-packs.py runs concurrently with inner signing before step 5 seals what is left.
   # A re-sign of an app already split (it has the pin) keeps its pin and packs.
   if [[ "${CMUX_NEXT_LANGUAGE_PACKS:-}" == 1 ]]; then
     if [[ -f "$APP_PATH/Contents/Resources/language-packs.json" ]]; then
       echo "==> language packs: already split (Contents/Resources/language-packs.json)"
     else
+      lang_packs_out="${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_LANGUAGE_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}"
+      lang_packs_base_url="${CMUX_NEXT_LANGUAGE_PACKS_BASE_URL:-https://files-next.cmux.com/language-packs}"
       echo "==> moving non-English strings into language packs"
-      python3 -I "$SCRIPT_DIR/cmux-next/language-packs.py" split "$APP_PATH" \
-        "${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_LANGUAGE_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}" \
-        --base-url "${CMUX_NEXT_LANGUAGE_PACKS_BASE_URL:-https://files-next.cmux.com/language-packs}"
+      cmux_codesign_parallel_run "language-packs" \
+        python3 -I "$SCRIPT_DIR/cmux-next/language-packs.py" split "$APP_PATH" \
+        "$lang_packs_out" --base-url "$lang_packs_base_url"
     fi
   fi
+
+  cmux_codesign_parallel_wait
 
   # 4c. Tools few people use download on first use (bundle size). Step 1 signed each one; its
   # signature travels inside the pack, bin/<name> becomes a link to cmux (which answers to the

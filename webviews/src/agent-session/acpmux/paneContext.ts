@@ -14,14 +14,11 @@ function devServer(url: URL): URL | undefined {
   return url;
 }
 
-const isPullRequest = (url: URL) =>
-  /^(www\.)?github\.com$/i.test(url.hostname) && /^\/[^/]+\/[^/]+\/pull\/\d+/.test(url.pathname);
+const GITHUB_HOST_RE = /^(?:www\.)?github\.com$/i;
+const GITHUB_PR_PATH_RE = /^\/[^/]+\/[^/]+\/pull\/\d+/;
+const TRAILING_PUNCT_RE = /[.,;:!?]+$/;
 
-function rowTexts(row: AcpmuxRow): string[] {
-  const texts = row.text ? [row.text] : [];
-  for (const item of row.items ?? []) texts.push(item.text, item.tool?.inputSummary ?? "", item.tool?.output ?? "");
-  return texts;
-}
+const isPullRequest = (url: URL) => GITHUB_HOST_RE.test(url.hostname) && GITHUB_PR_PATH_RE.test(url.pathname);
 
 /**
  * The transcript's dev servers, then its pull request links, each newest first, at most
@@ -29,32 +26,54 @@ function rowTexts(row: AcpmuxRow): string[] {
  * or nothing. Trailing sentence punctuation is not part of a URL.
  */
 export function workingURLs(rows: AcpmuxRow[], limit = 20): string[] {
-  const found: { url: string; rank: number }[] = [];
+  if (limit <= 0) return [];
+  const devServers: string[] = [];
+  const pullRequests: string[] = [];
   const seen = new Set<string>();
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const texts = rowTexts(rows[index]!);
-    for (let t = texts.length - 1; t >= 0; t -= 1) {
-      const matches = [...(texts[t]!.match(URL_PATTERN) ?? [])].reverse();
-      for (const raw of matches) {
-        let url: URL;
-        try {
-          url = new URL(raw.replace(/[.,;:!?]+$/, ""));
-        } catch {
-          continue;
-        }
-        const rank = devServer(url) ? 0 : isPullRequest(url) ? 1 : undefined;
-        const text = url.toString();
-        if (rank === undefined || seen.has(text)) continue;
-        seen.add(text);
-        found.push({ url: text, rank });
+
+  const scan = (text: string | undefined): boolean => {
+    if (!text || (!text.includes("http://") && !text.includes("https://"))) return false;
+    const matches = text.match(URL_PATTERN);
+    if (!matches) return false;
+    for (let m = matches.length - 1; m >= 0; m -= 1) {
+      let url: URL;
+      try {
+        url = new URL(matches[m]!.replace(TRAILING_PUNCT_RE, ""));
+      } catch {
+        continue;
+      }
+      const isDev = Boolean(devServer(url));
+      if (!isDev && !isPullRequest(url)) continue;
+      const href = url.toString();
+      if (seen.has(href)) continue;
+      seen.add(href);
+      if (isDev) {
+        devServers.push(href);
+        if (devServers.length >= limit) return true;
+      } else if (pullRequests.length < limit) {
+        pullRequests.push(href);
       }
     }
+    return false;
+  };
+
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    const items = row.items;
+    if (items) {
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        const item = items[i]!;
+        if (scan(item.tool?.output)) return devServers;
+        if (scan(item.tool?.inputSummary)) return devServers;
+        if (scan(item.text)) return devServers;
+      }
+    }
+    if (scan(row.text)) return devServers;
   }
   // Ranked over the whole transcript, so 20 newer doc links never hide the dev server.
-  return found
-    .sort((a, b) => a.rank - b.rank)
-    .map((entry) => entry.url)
-    .slice(0, limit);
+  const remaining = limit - devServers.length;
+  for (let i = 0; i < pullRequests.length && i < remaining; i += 1) devServers.push(pullRequests[i]!);
+  return devServers;
 }
 
 /** The selected session's cwd and the transcript's working URLs. */

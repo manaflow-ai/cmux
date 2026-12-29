@@ -182,7 +182,7 @@ pub(crate) fn op_body(request: &OpRequest) -> Result<Value, CloudError> {
         )));
     }
     let origin = request.origin.as_deref().unwrap_or("cli");
-    if !ORIGINS.contains(&origin) {
+    if !matches!(origin, "user" | "cli" | "mcp" | "script" | "remote") {
         return Err(CloudError::BadRequest(format!("origin must be one of {ORIGINS:?}")));
     }
     let Value::Object(fields) = &request.op else {
@@ -191,17 +191,42 @@ pub(crate) fn op_body(request: &OpRequest) -> Result<Value, CloudError> {
     let Some(kind) = fields.get("kind").and_then(Value::as_str) else {
         return Err(CloudError::BadRequest("op.kind must be a string".into()));
     };
-    if !CLOUD_OP_KINDS.contains(&kind) {
+    let known_kind = matches!(
+        kind,
+        "dm.open"
+            | "conversation.create"
+            | "participants.add"
+            | "participants.remove"
+            | "participants.set_role"
+            | "participants.unban"
+            | "ownership.transfer"
+            | "grant.create"
+            | "grant.revoke"
+            | "message.send"
+            | "message.edit"
+            | "message.retract"
+            | "reaction.add"
+            | "reaction.remove"
+            | "read_cursor.set"
+            | "title.set"
+            | "conversation.settings.set"
+            | "thread.update"
+            | "invite.create"
+            | "invite.accept_verified"
+            | "request.dismiss"
+    );
+    if !known_kind {
         return Err(CloudError::daemon_reject(
             "unsupported_op",
             format!("{kind} is not a cloud conversation op"),
         ));
     }
-    let mut params: Map<String, Value> = fields
-        .iter()
-        .filter(|(name, _)| name.as_str() != "kind")
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let mut params = Map::with_capacity(fields.len());
+    for (k, v) in fields {
+        if k.as_str() != "kind" {
+            params.insert(k.clone(), v.clone());
+        }
+    }
     if params.contains_key("conversation") {
         return Err(CloudError::BadRequest(
             "name the conversation at the top level, not inside op".into(),
@@ -330,73 +355,91 @@ pub(crate) fn mutation_data(reply: HttpReply) -> Result<Value, CloudError> {
         }
         None => return Err(CloudError::Unavailable("malformed op reply".into())),
     }
-    let value = body.get("value").cloned().unwrap_or(Value::Null);
-    let mut data = Map::new();
+    let Value::Object(mut body_map) = body else {
+        return Err(CloudError::Unavailable("malformed op reply".into()));
+    };
+    let value = body_map.remove("value").unwrap_or(Value::Null);
+    let mut data = Map::with_capacity(8);
     for lifted in ["rev", "seq", "change"] {
         if let Some(field) = value.get(lifted) {
             data.insert(lifted.into(), field.clone());
         }
     }
     data.insert("value".into(), value);
-    data.insert("replayed".into(), body.get("replayed").cloned().unwrap_or(Value::Bool(false)));
+    data.insert("replayed".into(), body_map.remove("replayed").unwrap_or(Value::Bool(false)));
     for envelope in ["transaction", "stream"] {
         data.insert(
             envelope.into(),
-            body.get(envelope).cloned().unwrap_or_else(|| Value::String(String::new())),
+            body_map.remove(envelope).unwrap_or_else(|| Value::String(String::new())),
         );
     }
-    data.insert("sequence".into(), body.get("sequence").cloned().unwrap_or(json!(0)));
+    data.insert("sequence".into(), body_map.remove("sequence").unwrap_or(json!(0)));
     Ok(Value::Object(data))
 }
 
 /// A `POST /v1/read` reply: `(value, revision)`.
 pub(crate) fn read_value(reply: HttpReply) -> Result<(Value, Value), CloudError> {
     classify(&reply)?;
-    let Some(value) = reply.body.get("value") else {
+    let Value::Object(mut map) = reply.body else {
         return Err(CloudError::Unavailable("malformed read reply".into()));
     };
-    let revision = reply.body.get("revision").cloned().unwrap_or(Value::String(String::new()));
-    Ok((value.clone(), revision))
+    let Some(value) = map.remove("value") else {
+        return Err(CloudError::Unavailable("malformed read reply".into()));
+    };
+    let revision = map.remove("revision").unwrap_or_else(|| Value::String(String::new()));
+    Ok((value, revision))
 }
 
 pub(crate) fn inbox_list_data(value: Value, revision: Value) -> Result<Value, CloudError> {
-    let entries = value
-        .get("entries")
-        .filter(|entries| entries.is_array())
-        .cloned()
+    let Value::Object(mut map) = value else {
+        return Err(CloudError::Unavailable("inbox.list without entries".into()));
+    };
+    let entries = map
+        .remove("entries")
+        .filter(Value::is_array)
         .ok_or_else(|| CloudError::Unavailable("inbox.list without entries".into()))?;
     // The owner's keyset cursor of the next page; null on the last page (and from an older owner).
-    let next_cursor = value
-        .get("next_cursor")
-        .filter(|cursor| cursor.is_string())
-        .cloned()
-        .unwrap_or(Value::Null);
-    Ok(json!({"entries": entries, "revision": revision, "next_cursor": next_cursor}))
+    let next_cursor = map.remove("next_cursor").filter(Value::is_string).unwrap_or(Value::Null);
+    let mut out = Map::with_capacity(3);
+    out.insert("entries".into(), entries);
+    out.insert("revision".into(), revision);
+    out.insert("next_cursor".into(), next_cursor);
+    Ok(Value::Object(out))
 }
 
 /// `home.requests.list` data: `{requests}` with only rows whose
 /// `conversation` is a conversation id (nothing else names an id).
 pub(crate) fn requests_list_data(value: Value) -> Result<Value, CloudError> {
-    let Some(rows) = value.get("requests").and_then(Value::as_array) else {
+    let Value::Object(mut map) = value else {
         return Err(CloudError::Unavailable("home.requests.list without requests".into()));
     };
-    let requests: Vec<Value> = rows
-        .iter()
-        .filter(|row| {
-            row.get("conversation").and_then(Value::as_str).is_some_and(valid_conversation_id)
-        })
-        .cloned()
-        .collect();
-    Ok(json!({"requests": requests}))
+    let Some(Value::Array(mut rows)) = map.remove("requests") else {
+        return Err(CloudError::Unavailable("home.requests.list without requests".into()));
+    };
+    rows.retain(|row| {
+        row.get("conversation").and_then(Value::as_str).is_some_and(valid_conversation_id)
+    });
+    let mut out = Map::with_capacity(1);
+    out.insert("requests".into(), Value::Array(rows));
+    Ok(Value::Object(out))
 }
 
 pub(crate) fn history_data(value: Value) -> Result<Value, CloudError> {
-    let messages =
-        value.get("messages").filter(|messages| messages.is_array()).cloned().ok_or_else(|| {
-            CloudError::Unavailable("conversation.history without messages".into())
-        })?;
-    let has_more = value.get("has_more").and_then(Value::as_bool).unwrap_or(false);
-    Ok(with_threads(json!({"messages": messages, "has_more": has_more}), &value))
+    let Value::Object(mut map) = value else {
+        return Err(CloudError::Unavailable("conversation.history without messages".into()));
+    };
+    let messages = map
+        .remove("messages")
+        .filter(Value::is_array)
+        .ok_or_else(|| CloudError::Unavailable("conversation.history without messages".into()))?;
+    let has_more = map.get("has_more").and_then(Value::as_bool).unwrap_or(false);
+    let mut out = Map::with_capacity(3);
+    out.insert("messages".into(), messages);
+    out.insert("has_more".into(), Value::Bool(has_more));
+    if let Some(threads) = map.remove("threads").filter(Value::is_array) {
+        out.insert("threads".into(), threads);
+    }
+    Ok(Value::Object(out))
 }
 
 /// An invite as subscribers see it: never its token hash.
