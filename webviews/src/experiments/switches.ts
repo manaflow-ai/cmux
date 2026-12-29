@@ -13,6 +13,29 @@ export type ExperimentSwitches = Readonly<Record<string, boolean>>;
 
 let current: ExperimentSwitches = {};
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+function sameSwitches(a: ExperimentSwitches, b: ExperimentSwitches): boolean {
+  let count = 0;
+  for (const name in a) {
+    if (!Object.hasOwn(a, name)) continue;
+    count += 1;
+    if (!Object.hasOwn(b, name) || a[name] !== b[name]) return false;
+  }
+  for (const name in b) {
+    if (Object.hasOwn(b, name)) count -= 1;
+  }
+  return count === 0;
+}
 
 /// The host's `experiments` object: each `true` value is on, anything else (or a missing key) is off.
 /// A `false` the host sent is kept apart from a missing key (`experimentSwitchOff`), so a switch that is
@@ -20,12 +43,16 @@ const listeners = new Set<() => void>();
 export function setExperimentSwitches(value: unknown): void {
   const next: Record<string, boolean> = {};
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    for (const [name, on] of Object.entries(value)) if (typeof on === "boolean") next[name] = on;
+    const raw = value as Record<string, unknown>;
+    for (const name in raw) {
+      if (!Object.hasOwn(raw, name)) continue;
+      const on = raw[name];
+      if (typeof on === "boolean") next[name] = on;
+    }
   }
-  const names = new Set([...Object.keys(current), ...Object.keys(next)]);
-  if ([...names].every((name) => current[name] === next[name])) return;
+  if (sameSwitches(current, next)) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The switches object as it is now. A change swaps in a new object (never mutates this one), so a
@@ -48,7 +75,11 @@ export function experimentSwitchOff(name: string): boolean {
 /// is not a component (ui/hoverLook.ts sets a root attribute from its switch).
 export function subscribeExperimentSwitches(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 const subscribe = subscribeExperimentSwitches;

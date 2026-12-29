@@ -15,32 +15,52 @@ import { useUnsettledHeight } from "./unsettledHeights";
 
 let katex: KaTeX | null = null;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let loading: Promise<void> | null = null;
-function load() {
-  loading ??= Promise.all([import("katex"), import("./katexStyle")])
-    .then(([module]) => {
-      katex = module.default;
-      installMathCopy();
-      for (const listener of listeners) listener();
-    })
-    .catch(() => {
-      // A chunk that failed to load is fetched again by the next equation drawn.
-      loading = null;
-    });
+const NOOP_UNSUBSCRIBE = () => {};
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
+
+function load() {
+  if (!loading) {
+    loading = Promise.all([import("katex"), import("./katexStyle")])
+      .then(([module]) => {
+        katex = module.default;
+        installMathCopy();
+        notifyListeners();
+      })
+      .catch(() => {
+        // A chunk that failed to load is fetched again by the next equation drawn.
+        loading = null;
+      });
+  }
+}
+
+function subscribeKaTeX(listener: () => void): () => void {
+  if (katex !== null) return NOOP_UNSUBSCRIBE;
+  load();
+  listeners.add(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
+}
+
+const readKaTeX = (): KaTeX | null => katex;
 
 /** KaTeX once its chunk has run; components drawing math draw again then. Until then the math is
  *  its source, at another height than the typeset equation: an opening chat waits for it
  *  (unsettledHeights.ts). */
 function useKaTeX(): KaTeX | null {
-  const loaded = useSyncExternalStore(
-    (listener) => {
-      load();
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => katex,
-  );
+  const loaded = useSyncExternalStore(subscribeKaTeX, readKaTeX);
   useUnsettledHeight(loaded === null);
   return loaded;
 }
