@@ -5,15 +5,60 @@ import CmuxNextDesign
 /// an up-down chevron 7 points from its end. A click opens its menu (section headers, Default, the models); a pick
 /// reports the item's value (nil: Default).
 final class HomeChiefOnboardingPopup: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedInkKey: Equatable {
+        let raised: ColorKey
+        let separatorStrong: ColorKey
+        let text: ColorKey
+        let secondary: ColorKey
+        let borderWidth: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let scale: CGFloat
+        let labelHeight: CGFloat
+    }
+
     let label = ChromeLabel(labelWithString: "")
     let chevron = NSImageView()
     private var items: [HomeChiefOnboardingEngine.Item] = []
     private var selected: String?
     private var scale: CGFloat = 1
     private var appliedScale: CGFloat?
+    private var hasShown = false
+    private var appliedInkKey: AppliedInkKey?
     private(set) var cachedTitleWidth: (text: String, font: NSFont?, width: CGFloat)?
+    private var cachedLabelHeight: (text: String, font: NSFont?, height: CGFloat)?
+    private var appliedLayoutKey: LayoutKey?
+    var measureTitleWidth: @MainActor (ChromeLabel) -> CGFloat = { ceil($0.attributedStringValue.size().width) }
+    var measureLabelHeight: @MainActor (ChromeLabel) -> CGFloat = { ceil($0.intrinsicContentSize.height) }
+    var onShowWrite: (@MainActor () -> Void)?
+    var onApplyScale: (@MainActor () -> Void)?
+    var onApplyInk: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
     var onPick: (String?) -> Void = { _ in }
-    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.5; setAccessibilityEnabled(isEnabled) } }
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            alphaValue = isEnabled ? 1 : 0.5
+            setAccessibilityEnabled(isEnabled)
+        }
+    }
 
     static let height: CGFloat = 25
     static let minWidth: CGFloat = 162
@@ -43,10 +88,18 @@ final class HomeChiefOnboardingPopup: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func show(items: [HomeChiefOnboardingEngine.Item], selected: String?, title: String) {
+        if hasShown, self.items == items, self.selected == selected, label.stringValue == title { return }
+        hasShown = true
         self.items = items
         self.selected = selected
-        label.stringValue = title
+        if label.stringValue != title {
+            label.stringValue = title
+            cachedTitleWidth = nil
+            cachedLabelHeight = nil
+            appliedLayoutKey = nil
+        }
         setAccessibilityValue(title)
+        onShowWrite?()
         needsLayout = true
     }
 
@@ -56,40 +109,74 @@ final class HomeChiefOnboardingPopup: NSView {
         self.scale = scale
         label.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
         chevron.symbolConfiguration = .init(pointSize: Self.chevronSide * scale * 0.8, weight: .semibold)
-        layer?.cornerRadius = 6 * scale
+        let radius = 6 * scale
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        cachedTitleWidth = nil
+        cachedLabelHeight = nil
+        appliedLayoutKey = nil
+        onApplyScale?()
         needsLayout = true
     }
 
     func applyInk(_ ink: HomeChiefOnboardingInk) { // theme-scoped
+        let borderWidth = 1 / max(1, window?.backingScaleFactor ?? 2)
+        let key: AppliedInkKey?
+        if let raisedKey = ColorKey(ink.raised),
+           let separatorKey = ColorKey(ink.separatorStrong),
+           let textKey = ColorKey(ink.text),
+           let secondaryKey = ColorKey(ink.secondary) {
+            key = AppliedInkKey(raised: raisedKey, separatorStrong: separatorKey, text: textKey,
+                                secondary: secondaryKey, borderWidth: borderWidth)
+        } else {
+            key = nil
+        }
+        if let key, appliedInkKey == key { return }
         layer?.backgroundColor = ink.raised.cgColor
         layer?.borderColor = ink.separatorStrong.cgColor
-        layer?.borderWidth = 1 / max(1, window?.backingScaleFactor ?? 2)
+        if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
         label.textColor = ink.text
         chevron.contentTintColor = ink.secondary
+        appliedInkKey = key
+        onApplyInk?()
+    }
+
+    private func resolvedTitleWidth() -> CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cachedTitleWidth, cached.text == text, cached.font == font { return cached.width }
+        let width = measureTitleWidth(label)
+        cachedTitleWidth = (text, font, width)
+        return width
+    }
+
+    private func resolvedLabelHeight() -> CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cachedLabelHeight, cached.text == text, cached.font == font { return cached.height }
+        let height = measureLabelHeight(label)
+        cachedLabelHeight = (text, font, height)
+        return height
     }
 
     /// Its width for its title, at least the lab's 162 points.
     var fittingWidth: CGFloat {
-        let text = label.stringValue
-        let font = label.font
-        let width: CGFloat
-        if let cached = cachedTitleWidth, cached.text == text, cached.font == font {
-            width = cached.width
-        } else {
-            width = ceil(label.attributedStringValue.size().width)
-            cachedTitleWidth = (text, font, width)
-        }
-        return max(Self.minWidth * scale, width + (Self.leading + Self.trailing) * scale)
+        max(Self.minWidth * scale, resolvedTitleWidth() + (Self.leading + Self.trailing) * scale)
     }
 
     override func layout() {
         super.layout()
-        let h = ceil(label.intrinsicContentSize.height), side = Self.chevronSide * scale
+        let h = resolvedLabelHeight()
+        let key = LayoutKey(size: bounds.size, scale: scale, labelHeight: h)
+        if appliedLayoutKey == key { return }
+        let side = Self.chevronSide * scale
         let labelFrame = CGRect(x: Self.leading * scale - 2, y: (bounds.height - h) / 2,
                                 width: max(0, bounds.width - (Self.leading + Self.trailing) * scale + 4), height: h)
         if label.frame != labelFrame { label.frame = labelFrame }
-        let chevronFrame = CGRect(x: bounds.width - Self.chevronInset * scale - side, y: (bounds.height - side) / 2, width: side, height: side)
+        let chevronFrame = CGRect(x: bounds.width - Self.chevronInset * scale - side, y: (bounds.height - side) / 2,
+                                  width: side, height: side)
         if chevron.frame != chevronFrame { chevron.frame = chevronFrame }
+        appliedLayoutKey = key
+        onLayoutPass?()
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -144,7 +144,7 @@ final class OnboardingService {
     /// Follows `browser.import.enabled` from `settings` (`AppServices.settings`).
     func followImportSetting(_ settings: SettingsController) {
         importSettingFollow?.cancel()
-        importSettingFollow = BrowserImportGate(host: services).follow(settings)
+        importSettingFollow = BrowserImportGate(host: services).follow(BrowserImportSettingsAdapter(settings))
         cookieBannerFollow?.cancel()
         cookieBannerFollow = browserImportOffer.followBannerSetting(settings)
     }

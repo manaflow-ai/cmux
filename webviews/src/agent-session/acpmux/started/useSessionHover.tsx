@@ -20,6 +20,7 @@ import {
   trackPointerRest,
   type PointerPlace,
 } from "../../../ui/scrollHover";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { SESSION_HOVER_DELAY, SessionHoverContext, hoverCardSide } from "./sessionHoverCardModel";
 import { SessionHoverBody } from "./SessionHoverBody";
 
@@ -58,7 +59,7 @@ export function useSessionHover(
   const [placed, setPlaced] = useState<{ anchor: HTMLElement; side: "top" | "bottom" } | null>(null);
   // A card that took another's place is there at once, with no fade in, until it goes.
   const [swapped, setSwapped] = useState<HTMLElement | null>(null);
-  const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const leaveCleanup = useRef<(() => void) | undefined>(undefined);
   const inside = useRef<HTMLButtonElement | null>(null);
   // Escape in the card hands focus back to the reference: that focus must not show the card again.
   const returning = useRef(false);
@@ -69,6 +70,10 @@ export function useSessionHover(
   /// pointer on it: the card waits for the pointer to move from this place (ui/scrollHover.ts).
   const parked = useRef<PointerPlace | null>(null);
   const shown = useRef(false);
+  const clearLeave = () => {
+    leaveCleanup.current?.();
+    leaveCleanup.current = undefined;
+  };
   // A wheel or touchpad scroll puts the card (or its wait) away at once; one inside the card keeps it.
   useEffect(() => {
     trackPointerRest();
@@ -77,8 +82,8 @@ export function useSessionHover(
       const cardElement = inside.current?.closest(".acpmux-session-hover-card");
       if (target instanceof Node && cardElement?.contains(target)) return;
       if (onReference.current && !parked.current) parked.current = pointerPlace() ?? { x: NaN, y: NaN };
-      clearTimeout(leave.current);
-      leave.current = undefined;
+      leaveCleanup.current?.();
+      leaveCleanup.current = undefined;
       dismiss();
     });
   }, [dismiss]);
@@ -87,14 +92,20 @@ export function useSessionHover(
     if (intent.shown) setPlaced({ anchor: intent.shown, side: hoverCardSide(intent.shown) });
     else setSwapped(null);
   }, [intent.shown]);
-  useEffect(() => () => clearTimeout(leave.current), []);
+  useEffect(
+    () => () => {
+      leaveCleanup.current?.();
+      leaveCleanup.current = undefined;
+    },
+    [],
+  );
   // A chat that leaves the list takes its card and the reference's handlers with it, so no leave
   // or blur would put the card away: drop the hover now, or the chat coming back reopens it with
   // nothing on the reference (review of #36360, F1).
   useEffect(() => {
     if (listed) return;
-    clearTimeout(leave.current);
-    leave.current = undefined;
+    leaveCleanup.current?.();
+    leaveCleanup.current = undefined;
     point(null);
   }, [listed, point]);
   if (!hover || !listed) return { trigger: {}, card: null, takeOver: () => undefined };
@@ -108,26 +119,71 @@ export function useSessionHover(
   };
 
   const stay = () => {
-    clearTimeout(leave.current);
-    leave.current = undefined;
+    clearLeave();
   };
+  const ownsFocus = (target: EventTarget | null) =>
+    target instanceof Node && (inside.current?.contains(target) || placed?.anchor.contains(target));
   // The pointer or focus left the reference or its card: the card goes after the grace, unless
   // it comes back to either, or focus is still on one of them (the pointer drifting off a card
-  // the keyboard opened).
+  // the keyboard opened). Hibernates while the page is hidden.
   const go = () => {
-    stay();
-    leave.current = setTimeout(() => {
-      leave.current = undefined;
+    clearLeave();
+    const start = Date.now();
+    const dueAt = start + HOVER_INTENT.cardGrace;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimer();
+      unsubscribe();
+      if (leaveCleanup.current === cleanup) leaveCleanup.current = undefined;
       if (ownsFocus(document.activeElement)) return;
       point(null);
-    }, HOVER_INTENT.cardGrace);
+    };
+    const arm = (at: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: session hover card close grace; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        finish();
+      }, left);
+    };
+    const cleanup = () => {
+      done = true;
+      clearTimer();
+      unsubscribe();
+    };
+    leaveCleanup.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
   };
   const now = () => {
     stay();
     dismiss();
   };
-  const ownsFocus = (target: EventTarget | null) =>
-    target instanceof Node && (inside.current?.contains(target) || placed?.anchor.contains(target));
   const trigger: SessionHoverTrigger = {
     onPointerEnter: (event) => {
       stay();

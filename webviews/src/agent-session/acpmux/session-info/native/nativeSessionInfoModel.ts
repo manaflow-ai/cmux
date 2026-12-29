@@ -9,19 +9,25 @@ export function orderSections(
   t: Translate,
   hidden: readonly string[] = [],
 ): NativeInfoSection[] {
-  const byId = new Map(
-    sections.flatMap((section) => (section && !hidden.includes(section.id) ? [[section.id, section] as const] : [])),
-  );
-  return sectionOrder().flatMap((id) => {
-    const section = byId.get(id);
-    return section
-      ? [
-          {
-            ...section,
-            reorderable: true,
-            reorderLabel: t("sessionInfo.reorderSection", { section: section.title }),
-          },
-        ]
-      : [];
-  });
+  const hiddenSet = hidden.length > 0 ? new Set(hidden) : undefined;
+  const byId = new Map<string, NativeInfoSection>();
+  for (let i = 0; i < sections.length; i += 1) {
+    const section = sections[i];
+    if (section && (!hiddenSet || !hiddenSet.has(section.id))) {
+      byId.set(section.id, section);
+    }
+  }
+  const order = sectionOrder();
+  const ordered: NativeInfoSection[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const section = byId.get(order[i]!);
+    if (section) {
+      ordered.push({
+        ...section,
+        reorderable: true,
+        reorderLabel: t("sessionInfo.reorderSection", { section: section.title }),
+      });
+    }
+  }
+  return ordered;
 }
