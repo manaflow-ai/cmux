@@ -97,8 +97,20 @@ public final class ScrollEdgeFadeView: NSView {
     private weak var observedDocument: NSView?
     /// The layer size and band fractions the mask geometry was last set for; a scroll that finds
     /// either changed (a tunable edit, a resize with no layout yet) sets the geometry again.
+    private struct MaskGeometryKey: Equatable {
+        let bounds: CGRect
+        let rendersTopDown: Bool
+        let fractions: Fractions
+        let topClip: CGFloat
+        let holdsTopEdge: Bool
+        let topCurve: [CGPoint]?
+    }
+
     private var maskedSize: CGSize = .zero
     private var maskedFractions = Fractions(top: -1, bottom: -1)
+    private var appliedMaskGeometry: MaskGeometryKey?
+    private var appliedTopCurve: [CGPoint]?
+    var onApplyMaskGeometry: (@MainActor () -> Void)?
 
     /// Each band's share of the list height.
     struct Fractions: Equatable {
@@ -209,23 +221,31 @@ public final class ScrollEdgeFadeView: NSView {
         observeDocument(scrollView.documentView)
         let next = fades ? Self.hiddenEdges(of: scrollView) : []
         let fade = Self.fadeFractions(height: layer.bounds.height, topLength: topCurve?.last?.x)
-        maskedSize = layer.bounds.size
-        maskedFractions = fade
-        Motion.feedback.transaction(nil) {
-            if layer.mask !== fadeMask { layer.mask = fadeMask }
-            fadeMask.frame = layer.bounds
-            // Gradient location 0 is the list's top on screen.
-            let top: CGFloat = Self.rendersTopDown(layer) ? 0 : 1
-            fadeMask.startPoint = CGPoint(x: 0.5, y: top)
-            fadeMask.endPoint = CGPoint(x: 0.5, y: 1 - top)
-        }
-        let stops = Self.locations(height: layer.bounds.height, fractions: fade, topClip: topClip, holdsTop: holdsTopEdge, topCurve: topCurve)
-        Motion.feedback.transaction(movesStops && animated ? .hover : nil) {
-            fadeMask.locations = stops.map { NSNumber(value: Double($0)) }
-        }
-        // A new curve can change the number of stops: the colors follow at once, one per stop.
-        if fadeMask.colors?.count != stops.count {
-            Motion.feedback.transaction(nil) { fadeMask.colors = Self.colors(for: edges, topCurve: topCurve) }
+        let rendersTopDown = Self.rendersTopDown(layer)
+        let geometryKey = MaskGeometryKey(bounds: layer.bounds, rendersTopDown: rendersTopDown, fractions: fade,
+                                          topClip: topClip, holdsTopEdge: holdsTopEdge, topCurve: topCurve)
+        if layer.mask !== fadeMask || appliedMaskGeometry != geometryKey {
+            maskedSize = layer.bounds.size
+            maskedFractions = fade
+            appliedMaskGeometry = geometryKey
+            Motion.feedback.transaction(nil) {
+                if layer.mask !== fadeMask { layer.mask = fadeMask }
+                fadeMask.frame = layer.bounds
+                // Gradient location 0 is the list's top on screen.
+                let top: CGFloat = rendersTopDown ? 0 : 1
+                fadeMask.startPoint = CGPoint(x: 0.5, y: top)
+                fadeMask.endPoint = CGPoint(x: 0.5, y: 1 - top)
+            }
+            let stops = Self.locations(height: layer.bounds.height, fractions: fade, topClip: topClip, holdsTop: holdsTopEdge, topCurve: topCurve)
+            Motion.feedback.transaction(movesStops && animated ? .hover : nil) {
+                fadeMask.locations = stops.map { NSNumber(value: Double($0)) }
+            }
+            // A new curve can change the number of stops or per-stop alphas: the colors follow at once.
+            if fadeMask.colors?.count != stops.count || appliedTopCurve != topCurve {
+                Motion.feedback.transaction(nil) { fadeMask.colors = Self.colors(for: edges, topCurve: topCurve) }
+                appliedTopCurve = topCurve
+            }
+            onApplyMaskGeometry?()
         }
         setEdges(next, animated: animated)
     }

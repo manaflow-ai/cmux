@@ -40,7 +40,7 @@
 //! the Cloud never pauses a machine whose workload it does not know.
 
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// How often the agent probes.
 pub const PROBE_INTERVAL_MS: u64 = 30_000;
@@ -233,23 +233,42 @@ pub struct ProcStat {
 pub fn parse_stat(pid: u32, text: &str) -> Option<ProcStat> {
     let open = text.find('(')?;
     let close = text.rfind(')')?;
-    let comm = text.get(open + 1..close)?.to_owned();
-    let rest: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
-    // rest[0] is field 3 (state): field k is rest[k - 3].
-    let field = |k: usize| rest.get(k - 3).and_then(|v| v.parse::<u64>().ok());
+    let comm_start = open.checked_add(1)?;
+    let rest_start = close.checked_add(1)?;
+    let comm = text.get(comm_start..close)?;
+    let mut it = text.get(rest_start..)?.split_ascii_whitespace();
+    // Field 3 (state) is index 0; read fields 4, 9, 14..=17, and 22 in one streaming pass.
+    let _state = it.next()?;
+    let ppid = it.next()?.parse::<u32>().ok()?;
+    let flags = it.nth(4)?.parse::<u64>().ok()?;
+    let utime = it.nth(4)?.parse::<u64>().ok()?;
+    let stime = it.next()?.parse::<u64>().ok()?;
+    let cutime = it.next()?.parse::<u64>().ok()?;
+    let cstime = it.next()?.parse::<u64>().ok()?;
+    let start = it.nth(4)?.parse::<u64>().ok()?;
     const PF_KTHREAD: u64 = 0x0020_0000;
-    let flags = field(9)?;
-    let ticks =
-        [14, 15, 16, 17].iter().try_fold(0u64, |sum, k| Some(sum.saturating_add(field(*k)?)))?;
-    let ppid = u32::try_from(field(4)?).ok()?;
-    Some(ProcStat { pid, ppid, comm, start: field(22)?, ticks, kthread: flags & PF_KTHREAD != 0 })
+    let ticks = utime.saturating_add(stime).saturating_add(cutime).saturating_add(cstime);
+    Some(ProcStat {
+        pid,
+        ppid,
+        comm: comm.to_owned(),
+        start,
+        ticks,
+        kthread: flags & PF_KTHREAD != 0,
+    })
 }
 
 /// The pids of the agents chats run: a process named in [`AGENT_PROCESSES`] whose parents reach
 /// [`CHAT_LAUNCHER`] within [`CHAT_DEPTH_MAX`] steps through no shell, no terminal host and no other
 /// agent. Anything else (an agent in a terminal, one a script started) is not a chat's.
 pub fn chat_agents(procs: &[ProcStat]) -> BTreeSet<u32> {
-    let by_pid: BTreeMap<u32, &ProcStat> = procs.iter().map(|p| (p.pid, p)).collect();
+    if !procs.iter().any(|p| !p.kthread && AGENT_PROCESSES.contains(&p.comm.as_str())) {
+        return BTreeSet::new();
+    }
+    let mut by_pid: HashMap<u32, &ProcStat> = HashMap::with_capacity(procs.len());
+    for p in procs {
+        by_pid.insert(p.pid, p);
+    }
     procs
         .iter()
         .filter(|p| !p.kthread && AGENT_PROCESSES.contains(&p.comm.as_str()))
@@ -281,13 +300,13 @@ pub fn chat_agents(procs: &[ProcStat]) -> BTreeSet<u32> {
 pub fn parse_listeners(text: &str) -> Option<Vec<(u16, u64)>> {
     let mut listeners = Vec::new();
     for line in text.lines().skip(1) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.is_empty() {
+        let mut it = line.split_ascii_whitespace();
+        if it.next().is_none() {
             continue;
         }
-        let port = u16::from_str_radix(f.get(1)?.rsplit_once(':')?.1, 16).ok()?;
-        let state = u8::from_str_radix(f.get(3)?, 16).ok()?;
-        let inode = f.get(9)?.parse::<u64>().ok()?;
+        let port = u16::from_str_radix(it.next()?.rsplit_once(':')?.1, 16).ok()?;
+        let state = u8::from_str_radix(it.nth(1)?, 16).ok()?;
+        let inode = it.nth(5)?.parse::<u64>().ok()?;
         if state == 0x0A && inode > 0 {
             listeners.push((port, inode));
         }
@@ -395,12 +414,13 @@ impl Workload {
 }
 
 /// CPU ticks by process identity (pid, start time).
-type Ticks = BTreeMap<(u32, u64), u64>;
+type Ticks = HashMap<(u32, u64), u64>;
 
 /// The probes' memory: the last sample's CPU ticks and when the machine was last busy.
 #[derive(Debug, Default)]
 pub struct Tracker {
     prev: Option<(u64, Ticks)>,
+    scratch: Ticks,
     prev_net: Option<u64>,
     prev_bridge: Option<u64>,
     last_busy_at: Option<u64>,
@@ -415,10 +435,10 @@ pub fn parse_net_dev(text: &str) -> Option<u64> {
         if name.trim() == "lo" {
             continue;
         }
-        let fields: Vec<u64> = rest.split_whitespace().filter_map(|f| f.parse().ok()).collect();
         // Receive: bytes packets errs drop fifo frame compressed multicast; transmit: bytes ...
-        if let (Some(rx), Some(tx)) = (fields.first(), fields.get(8)) {
-            total = Some(total.unwrap_or(0).saturating_add(*rx).saturating_add(*tx));
+        let mut nums = rest.split_ascii_whitespace().filter_map(|f| f.parse::<u64>().ok());
+        if let (Some(rx), Some(tx)) = (nums.next(), nums.nth(7)) {
+            total = Some(total.unwrap_or(0).saturating_add(rx).saturating_add(tx));
         }
     }
     total
@@ -434,9 +454,9 @@ pub fn parse_bridge_bytes(text: &str) -> Option<u64> {
         if !BRIDGE_PREFIXES.iter().any(|p| name.starts_with(p)) {
             continue;
         }
-        let fields: Vec<u64> = rest.split_whitespace().filter_map(|f| f.parse().ok()).collect();
-        if let (Some(rx), Some(tx)) = (fields.first(), fields.get(8)) {
-            total = Some(total.unwrap_or(0).saturating_add(*rx).saturating_add(*tx));
+        let mut nums = rest.split_ascii_whitespace().filter_map(|f| f.parse::<u64>().ok());
+        if let (Some(rx), Some(tx)) = (nums.next(), nums.nth(7)) {
+            total = Some(total.unwrap_or(0).saturating_add(rx).saturating_add(tx));
         }
     }
     total
@@ -447,12 +467,12 @@ pub fn parse_bridge_bytes(text: &str) -> Option<u64> {
 pub fn parse_connected(text: &str) -> Option<Vec<u64>> {
     let mut inodes = Vec::new();
     for line in text.lines().skip(1) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.is_empty() {
+        let mut it = line.split_ascii_whitespace();
+        if it.next().is_none() {
             continue;
         }
-        let state = u8::from_str_radix(f.get(3)?, 16).ok()?;
-        let inode = f.get(9)?.parse::<u64>().ok()?;
+        let state = u8::from_str_radix(it.nth(2)?, 16).ok()?;
+        let inode = it.nth(5)?.parse::<u64>().ok()?;
         if state == 0x01 && inode > 0 {
             inodes.push(inode);
         }
@@ -464,13 +484,27 @@ impl Tracker {
     /// The workload from this probe (`wall_ms`: its Unix time), or None while CPU use is not
     /// known yet (the first probe) or the clock did not move.
     pub fn observe(&mut self, snap: &Snapshot, wall_ms: u64) -> Option<Workload> {
-        let ticks: Ticks = snap.procs.iter().map(|p| ((p.pid, p.start), p.ticks)).collect();
+        let mut ticks = std::mem::take(&mut self.scratch);
+        ticks.clear();
+        if ticks.capacity() < snap.procs.len() {
+            ticks.reserve(snap.procs.len().saturating_sub(ticks.len()));
+        }
+        for p in &snap.procs {
+            ticks.insert((p.pid, p.start), p.ticks);
+        }
         let prev = self.prev.replace((snap.mono_ms, ticks));
         let prev_net = std::mem::replace(&mut self.prev_net, snap.net_bytes);
         let prev_bridge = std::mem::replace(&mut self.prev_bridge, snap.bridge_bytes);
         let (prev_ms, prev_ticks) = prev?;
-        let window_ms = snap.mono_ms.checked_sub(prev_ms).filter(|ms| *ms > 0)?;
+        let window_ms = match snap.mono_ms.checked_sub(prev_ms).filter(|ms| *ms > 0) {
+            Some(ms) => ms,
+            None => {
+                self.scratch = prev_ticks;
+                return None;
+            }
+        };
         let clk_tck = snap.clk_tck.max(1);
+        let busy_threshold = CPU_BUSY_PERCENT.saturating_mul(clk_tck).saturating_mul(window_ms);
         let mut busy = BTreeSet::new();
         let chats = chat_agents(&snap.procs);
         for p in &snap.procs {
@@ -481,14 +515,16 @@ impl Tracker {
             let used =
                 p.ticks.saturating_sub(prev_ticks.get(&(p.pid, p.start)).copied().unwrap_or(0));
             // used / clk_tck seconds over window_ms / 1000 seconds, above CPU_BUSY_PERCENT.
-            if used.saturating_mul(1000 * 100) > CPU_BUSY_PERCENT * clk_tck * window_ms {
+            if used.saturating_mul(1000 * 100) > busy_threshold {
                 busy.insert(p.comm.clone());
             }
         }
+        self.scratch = prev_ticks;
         // A counter that went down (an interface gone, a wrap) is no transfer.
+        let net_threshold = NET_BUSY_BYTES_PER_S.saturating_mul(window_ms);
         let moved = |now: Option<u64>, before: Option<u64>| match (now, before) {
             (Some(now), Some(before)) => {
-                now.saturating_sub(before).saturating_mul(1000) > NET_BUSY_BYTES_PER_S * window_ms
+                now.saturating_sub(before).saturating_mul(1000) > net_threshold
             }
             _ => false,
         };
@@ -500,17 +536,19 @@ impl Tracker {
         {
             busy.insert(NETWORK_BUSY.to_owned());
         }
-        let ports: BTreeSet<u16> = snap
-            .listeners
-            .iter()
-            .filter(|(_, owner)| !owner.as_deref().is_some_and(is_system_process))
-            .map(|(port, _)| *port)
-            .collect();
+        let mut listening_ports: Vec<u16> = Vec::with_capacity(snap.listeners.len());
+        for (port, owner) in &snap.listeners {
+            if !owner.as_deref().is_some_and(is_system_process) {
+                listening_ports.push(*port);
+            }
+        }
+        listening_ports.sort_unstable();
+        listening_ports.dedup();
         let timers: BTreeSet<String> =
             snap.timers.iter().filter(|t| !is_system_timer(t)).cloned().collect();
         let mut w = Workload {
             busy_processes: busy.into_iter().collect(),
-            listening_ports: ports.into_iter().collect(),
+            listening_ports,
             timers: timers.into_iter().collect(),
             last_busy_at: None,
         };

@@ -18,6 +18,7 @@ const PILL_HEIGHT = 32;
 const PILL_INSET = 16;
 const SETTLE = "transform var(--cmux-motion-standard) var(--cmux-ease-out)";
 const ARROW: Record<SwipeDirection, string> = { back: "M14 7l-5 5 5 5", forward: "M10 7l5 5-5 5" };
+const MATRIX_RE = /^matrix\(([^)]+)\)$/;
 
 export interface SwipeLook {
   direction: SwipeDirection;
@@ -35,6 +36,8 @@ export function pillOpacity(look: SwipeLook, moving: boolean): number {
 
 export class SwipeVisuals {
   private pill: HTMLElement | null = null;
+  private pillPath: Element | null = null;
+  private pillDirection: SwipeDirection | undefined;
   private moved = false;
 
   constructor(private readonly doc: Document) {}
@@ -69,17 +72,25 @@ export class SwipeVisuals {
       '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path/></svg>';
     // On <html>, outside the content that moves.
     this.doc.documentElement.append(pill);
+    this.pillPath = pill.querySelector("path");
     return pill;
   }
 
   /** Shows the swipe at `look`. */
   track(look: SwipeLook): void {
     const moving = motionMode(this.doc) === "full";
-    const pill = (this.pill ??= this.makePill());
+    let pill = this.pill;
+    if (!pill) {
+      pill = this.makePill();
+      this.pill = pill;
+    }
     const back = look.direction === "back";
-    pill.style.left = back ? `${PILL_INSET}px` : "";
-    pill.style.right = back ? "" : `${PILL_INSET}px`;
-    pill.querySelector("path")?.setAttribute("d", ARROW[look.direction]);
+    if (this.pillDirection !== look.direction) {
+      this.pillDirection = look.direction;
+      pill.style.left = back ? `${PILL_INSET}px` : "";
+      pill.style.right = back ? "" : `${PILL_INSET}px`;
+      this.pillPath?.setAttribute("d", ARROW[look.direction]);
+    }
     const shown = moving ? Math.min(look.progress / SWIPE.commit, 1) : 1;
     const hiddenBy = (1 - shown) * (PILL_WIDTH + PILL_INSET) * (back ? -1 : 1);
     pill.style.transform = `translate(${hiddenBy}px, -50%) scale(${look.armed ? 1.08 : 1})`;
@@ -120,7 +131,7 @@ export class SwipeVisuals {
     const view = this.doc.defaultView;
     if (!content || !view || content.style.transition !== SETTLE) return 0;
     const matrix = view.getComputedStyle(content).transform;
-    const x = /^matrix\(([^)]+)\)$/.exec(matrix)?.[1]?.split(",")[4];
+    const x = MATRIX_RE.exec(matrix)?.[1]?.split(",")[4];
     const offset = x === undefined ? 0 : Number.parseFloat(x);
     content.style.transition = "";
     content.style.transform = offset ? `translate3d(${offset}px, 0, 0)` : "";

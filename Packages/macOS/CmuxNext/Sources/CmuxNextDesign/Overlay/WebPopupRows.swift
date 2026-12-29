@@ -6,9 +6,16 @@ import CmuxVisibleRows
 /// Only the rows in and around the viewport (one viewport above and below) have views; an
 /// unchanged row keeps its view across updates.
 final class WebPopupRows: NSView {
+    private struct BandRangeKey: Equatable {
+        let itemsRevision: Int
+        let start: Int
+        let end: Int
+    }
+
     private let onPick: (String) -> Void
     private let onHover: (String) -> Void
     private var items: [WebPopupHost.Item] = []
+    private var itemsRevision = 0
     /// Each item's top; the last entry is the list's bottom.
     private var tops: [CGFloat] = []
     /// Row views alive, by item index.
@@ -18,6 +25,8 @@ final class WebPopupRows: NSView {
     private var highlighted: String?
     private let style = PopupStyle.standard
     private static let separatorHeight: CGFloat = 9
+    private var appliedBandRange: BandRangeKey?
+    var realizeApplyCount = 0
     /// The rows' work, for the visible-rows contract (NativePopupVisibleRowsTests).
     let listWork = ListWorkMeter()
 
@@ -38,20 +47,28 @@ final class WebPopupRows: NSView {
     func update(_ items: [WebPopupHost.Item], highlighted: String?) {
         // The page sends every item each time: comparing them reads each one (no views).
         listWork.walked(items.count)
-        if self.items.isEmpty != items.isEmpty || items != self.items {
+        let itemsChanged = self.items.isEmpty != items.isEmpty || items != self.items
+        if itemsChanged {
             rebuild(items)
         }
+        let highlightChanged = self.highlighted != highlighted
         self.highlighted = highlighted
-        paintHighlight()
-        setFrameSize(NSSize(width: superview?.bounds.width ?? frame.width, height: contentHeight))
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        scrollToHighlight()
+        if highlightChanged || itemsChanged { paintHighlight() }
+        let targetSize = NSSize(width: superview?.bounds.width ?? frame.width, height: contentHeight)
+        let sizeChanged = frame.size != targetSize
+        if sizeChanged { setFrameSize(targetSize) }
+        if itemsChanged || sizeChanged {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+        if highlightChanged || itemsChanged { scrollToHighlight() }
     }
 
     /// Takes the new items; a mounted row whose item did not change keeps its view.
     private func rebuild(_ items: [WebPopupHost.Item]) {
         self.items = items
+        itemsRevision &+= 1
+        appliedBandRange = nil
         listWork.walked(items.count)
         itemCount = items.filter { !$0.separator }.count
         indexByID = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -135,8 +152,11 @@ final class WebPopupRows: NSView {
     /// Mounts the rows in the band and drops the rows that left it.
     private func realizeVisibleRows() {
         guard !items.isEmpty else {
-            mounted.values.forEach { $0.view.removeFromSuperview() }
-            mounted = [:]
+            if !mounted.isEmpty {
+                mounted.values.forEach { $0.view.removeFromSuperview() }
+                mounted = [:]
+            }
+            appliedBandRange = nil
             return
         }
         let band = band.offsetBy(dx: 0, dy: -style.padding)
@@ -145,15 +165,20 @@ final class WebPopupRows: NSView {
             let mid = (low + high) / 2
             if tops[mid + 1] <= band.minY { low = mid + 1 } else { high = mid }
         }
-        var wanted: [Int] = []
-        while low < items.count, tops[low] < band.maxY { wanted.append(low); low += 1 }
-        let keep = Set(wanted)
-        for (index, entry) in mounted where !keep.contains(index) {
+        let start = low
+        var end = start
+        while end < items.count, tops[end] < band.maxY { end += 1 }
+        let rangeKey = BandRangeKey(itemsRevision: itemsRevision, start: start, end: end)
+        guard appliedBandRange != rangeKey else { return }
+        appliedBandRange = rangeKey
+        realizeApplyCount += 1
+
+        for (index, entry) in mounted where index < start || index >= end {
             entry.view.removeFromSuperview()
             mounted[index] = nil
         }
         var added = false
-        for index in wanted where mounted[index] == nil {
+        for index in start..<end where mounted[index] == nil {
             let view = makeRow(items[index])
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)

@@ -24,7 +24,9 @@ final class AppWidgetGalleryView: NSView {
     private let document = FlippedView()
     private let title = ChromeLabel(labelWithString: AppWidgetStrings.galleryTitle)
     private var laidOutHeight: CGFloat = 0
+    private var cachedTitleHeight: (font: NSFont?, height: CGFloat)?
     private let grid = AppWidgetGrid(gap: Metrics.space2, inset: Metrics.space4)
+    var measureTitleHeight: @MainActor (ChromeLabel) -> CGFloat = { $0.naturalSize.height }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -45,20 +47,32 @@ final class AppWidgetGalleryView: NSView {
     /// The height the popup gives the gallery.
     var preferredHeight: CGFloat { min(Self.maxHeight, laidOutHeight) }
 
+    private func resolvedTitleHeight() -> CGFloat {
+        let font = title.font
+        if let cached = cachedTitleHeight, cached.font == font { return cached.height }
+        let height = measureTitleHeight(title)
+        cachedTitleHeight = (font, height)
+        return height
+    }
+
     /// Shows `rows` (none: the empty state).
     func show(_ rows: [Row]) {
         document.subviews.forEach { $0.removeFromSuperview() }
         let width = Self.width
         let inset = Metrics.space4
+        let (primaryInk, secondaryInk) = performWithTheme { (Palette.textPrimary, Palette.textSecondary) }
         var y = inset
-        title.frame = CGRect(x: inset, y: y, width: width - 2 * inset, height: title.naturalSize.height)
+        title.frame = CGRect(x: inset, y: y, width: width - 2 * inset, height: resolvedTitleHeight())
         document.addSubview(title)
         y = title.frame.maxY + Metrics.space3
         if rows.isEmpty {
-            for (text, font) in [(AppWidgetStrings.galleryEmpty, Typography.body), (AppWidgetStrings.galleryEmptyHint, Typography.caption)] {
+            for (text, font, color) in [
+                (AppWidgetStrings.galleryEmpty, Typography.body, primaryInk),
+                (AppWidgetStrings.galleryEmptyHint, Typography.caption, secondaryInk),
+            ] {
                 let label = ChromeLabel(wrappingLabelWithString: text)
                 label.font = font
-                label.textColor = performWithTheme { font == Typography.body ? Palette.textPrimary : Palette.textSecondary }
+                label.textColor = color
                 let height = ceil(label.size(forWidth: width - 2 * inset).height)
                 label.frame = CGRect(x: inset, y: y, width: width - 2 * inset, height: height)
                 document.addSubview(label)
@@ -74,7 +88,7 @@ final class AppWidgetGalleryView: NSView {
             if let about = row.spec.description, !about.isEmpty {
                 let label = ChromeLabel(wrappingLabelWithString: about)
                 label.font = Typography.caption
-                label.textColor = performWithTheme { Palette.textSecondary }
+                label.textColor = secondaryInk
                 label.maximumNumberOfLines = 2
                 let height = ceil(label.size(forWidth: width - 2 * inset).height)
                 label.frame = CGRect(x: inset, y: y, width: width - 2 * inset, height: height)
@@ -93,13 +107,14 @@ final class AppWidgetGalleryView: NSView {
             y += Metrics.space2
         }
         laidOutHeight = ceil(y + inset - Metrics.space2)
-        document.frame = CGRect(x: 0, y: 0, width: width, height: laidOutHeight)
+        let documentFrame = CGRect(x: 0, y: 0, width: width, height: laidOutHeight)
+        if document.frame != documentFrame { document.frame = documentFrame }
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds
+        if scroll.frame != bounds { scroll.frame = bounds }
     }
 }
 
@@ -111,12 +126,36 @@ private final class FlippedView: NSView {
 /// One gallery preview: the widget's live preview tile, which adds it at its size on a click. Held,
 /// it changes only its card's fill (the tile's scene takes no input here).
 final class AppWidgetPreviewButton: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let cornerRadius: CGFloat
+    }
+
     var onPress: (() -> Void)?
     private let tile: AppWidgetTileView
     private var isPressed = false {
         didSet { if isPressed != oldValue { needsDisplay = true } }
     }
     private let press = CALayer()
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedPressColor: ColorKey?
+    var layoutApplyCount = 0
+    var pressPaintCount = 0
 
     init(preview: AppWidgetGalleryView.Preview, title: String) {
         tile = AppWidgetTileView(instance: "preview-\(preview.size.rawValue)", mount: preview.mount)
@@ -124,6 +163,7 @@ final class AppWidgetPreviewButton: NSView {
         wantsLayer = true
         addSubview(tile)
         press.cornerCurve = .continuous
+        press.zPosition = 1
         press.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(press)
         let label = AppWidgetStrings.addSized(title, AppWidgetStrings.size(preview.size))
@@ -141,17 +181,36 @@ final class AppWidgetPreviewButton: NSView {
 
     override func layout() {
         super.layout()
-        tile.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        press.frame = bounds
-        press.cornerRadius = AppWidgetTileView.cornerRadius
-        press.zPosition = 1
-        CATransaction.commit()
+        let cornerRadius = AppWidgetTileView.cornerRadius
+        let key = LayoutKey(bounds: bounds, cornerRadius: cornerRadius)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        if tile.frame != bounds { tile.frame = bounds }
+        if press.frame != bounds || press.cornerRadius != cornerRadius {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if press.frame != bounds { press.frame = bounds }
+            if press.cornerRadius != cornerRadius { press.cornerRadius = cornerRadius }
+            CATransaction.commit()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     override func updateLayer() {
-        performWithTheme { press.backgroundColor = isPressed ? Palette.pressedFill.cgColor : NSColor.clear.cgColor }
+        performWithTheme {
+            let fill = isPressed ? Palette.pressedFill : NSColor.clear
+            let key = ColorKey(fill)
+            guard appliedPressColor != key else { return }
+            appliedPressColor = key
+            pressPaintCount += 1
+            press.backgroundColor = fill.cgColor
+        }
     }
 
     /// The preview takes the click, never its scene.

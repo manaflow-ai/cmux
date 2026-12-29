@@ -140,22 +140,26 @@ function computeChartSpec(source: string): string | undefined {
         : "nominal";
   const title = text(chart.title);
   const stacked = chart.stacked === true;
-  const field = (name: string, kind: string, extra: Row = {}) => ({ field: name, type: kind, ...extra });
-  const encoding: Row =
-    type === "pie"
-      ? { theta: field(value, "quantitative", { stack: true }), color: field(x, "nominal", { sort: null }) }
-      : {
-          x: field(x, type === "scatter" ? (xType === "nominal" ? "nominal" : xType) : xType, {
-            ...(xType === "nominal" || xType === "ordinal" ? { sort: null } : {}),
-            ...(text(chart.xTitle) ? { title: text(chart.xTitle) } : {}),
-          }),
-          y: field(value, "quantitative", {
-            ...(text(chart.yTitle) ? { title: text(chart.yTitle) } : folded ? { title: null } : {}),
-            ...((type === "bar" || type === "area") && color && !stacked ? { stack: null } : {}),
-          }),
-          ...(color ? { color: field(color, "nominal", { sort: null, title: null }) } : {}),
-          ...(type === "bar" && color && !stacked ? { xOffset: field(color, "nominal", { sort: null }) } : {}),
-        };
+  let encoding: Row;
+  if (type === "pie") {
+    encoding = {
+      theta: { field: value, type: "quantitative", stack: true },
+      color: { field: x, type: "nominal", sort: null },
+    };
+  } else {
+    const xField: Row = { field: x, type: xType };
+    if (xType === "nominal" || xType === "ordinal") xField.sort = null;
+    const xTitle = text(chart.xTitle);
+    if (xTitle) xField.title = xTitle;
+    const yField: Row = { field: value, type: "quantitative" };
+    const yTitle = text(chart.yTitle);
+    if (yTitle) yField.title = yTitle;
+    else if (folded) yField.title = null;
+    if ((type === "bar" || type === "area") && color && !stacked) yField.stack = null;
+    encoding = { x: xField, y: yField };
+    if (color) encoding.color = { field: color, type: "nominal", sort: null, title: null };
+    if (type === "bar" && color && !stacked) encoding.xOffset = { field: color, type: "nominal", sort: null };
+  }
   const mark =
     type === "pie"
       ? { type: "arc", innerRadius: 0 }
@@ -166,16 +170,15 @@ function computeChartSpec(source: string): string | undefined {
           : type === "area"
             ? { type: "area", opacity: color && !stacked ? 0.5 : 0.85, line: true }
             : { type: "bar", cornerRadiusEnd: 2 };
-  const spec: Row = {
-    ...(title ? { title } : {}),
-    // Fixed sizes: Vega draws into a detached element, so "container" would measure nothing; the chat's
-    // `.cv-diagram__chart svg { max-width: 100% }` scales a wide chart down in a narrow pane.
-    width: type === "pie" ? 220 : 480,
-    height: type === "pie" ? 220 : 240,
-    data: { values: rows },
-    ...(folded ? { transform: [{ fold: y, as: ["series", "value"] }] } : {}),
-    mark,
-    encoding,
-  };
+  const spec: Row = {};
+  if (title) spec.title = title;
+  // Fixed sizes: Vega draws into a detached element, so "container" would measure nothing; the chat's
+  // `.cv-diagram__chart svg { max-width: 100% }` scales a wide chart down in a narrow pane.
+  spec.width = type === "pie" ? 220 : 480;
+  spec.height = type === "pie" ? 220 : 240;
+  spec.data = { values: rows };
+  if (folded) spec.transform = [{ fold: y, as: ["series", "value"] }];
+  spec.mark = mark;
+  spec.encoding = encoding;
   return JSON.stringify(spec);
 }

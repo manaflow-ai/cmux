@@ -5,6 +5,13 @@ import CmuxNextDesign
 /// takes the mouse; one is reused for the whole pick.
 @MainActor
 public final class UIPointerHighlightView: NSView {
+    private struct ShowKey: Equatable {
+        let look: Look
+        let chip: String
+        let box: NSRect
+        let size: NSSize
+    }
+
     /// How the outline draws: `outline` (tint and 2pt ring, the default), `filled` (a stronger tint), `brackets`
     /// (corner marks only, the content stays clear).
     public enum Look: String, CaseIterable { case outline, filled, brackets }
@@ -15,6 +22,8 @@ public final class UIPointerHighlightView: NSView {
     private(set) var cachedChipText: (chip: String, font: NSFont, text: NSAttributedString, width: CGFloat)?
     private var cachedFramePath: (look: Look, box: NSRect, path: NSBezierPath)?
     private var cachedPillPath: (rect: NSRect, path: NSBezierPath)?
+    private var appliedShowKey: ShowKey?
+    var showApplyCount = 0
 
     public static let chipHeight: CGFloat = 18
 
@@ -38,10 +47,16 @@ public final class UIPointerHighlightView: NSView {
     }
 
     public func show(_ element: UIPointerNativeElement, look: Look, outlineIn rect: NSRect, around frame: NSRect) {
+        let nextChip = "\(element.kind.displayName) · \(element.title)"
+        let nextBox = frame.insetBy(dx: -2, dy: -2).offsetBy(dx: -rect.minX, dy: -rect.minY)
+        let key = ShowKey(look: look, chip: nextChip, box: nextBox, size: rect.size)
+        guard appliedShowKey != key || self.frame.size != rect.size else { return }
+        appliedShowKey = key
+        showApplyCount += 1
         self.look = look
-        chip = "\(element.kind.displayName) · \(element.title)"
-        box = frame.insetBy(dx: -2, dy: -2).offsetBy(dx: -rect.minX, dy: -rect.minY)
-        setFrameSize(rect.size)
+        chip = nextChip
+        box = nextBox
+        if self.frame.size != rect.size { setFrameSize(rect.size) }
         needsDisplay = true
     }
 

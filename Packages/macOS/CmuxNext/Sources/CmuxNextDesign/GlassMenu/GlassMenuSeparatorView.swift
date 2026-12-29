@@ -10,8 +10,25 @@ public final class GlassMenuSeparatorView: NSView {
     private let rowInset: CGFloat
     private let inkShare: CGFloat
     private let fullBleed: Bool
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private let bandHeight: CGFloat
     private let explicitLineWidth: CGFloat?
+    private var cachedFillColor: (key: ColorKey, color: NSColor)?
+    var onResolveFillColor: (@MainActor () -> Void)?
 
     public init(inset: CGFloat = MenuMetrics.highlightInset, inkShare: CGFloat = 1,
                 fullBleed: Bool = false, height: CGFloat = MenuMetrics.separatorHeight,
@@ -38,9 +55,21 @@ public final class GlassMenuSeparatorView: NSView {
         guard line > 0, inkShare > 0 else { return }
         performWithTheme {
             let ink = Palette.separator
-            ink.withAlphaComponent(ink.alphaComponent * inkShare).setFill()
+            resolvedFillColor(for: ink).setFill()
             NSRect(x: inset, y: (bounds.midY - line / 2), width: max(0, bounds.width - inset * 2), height: line).fill()
         }
+    }
+
+    private func resolvedFillColor(for ink: NSColor) -> NSColor {
+        if let key = ColorKey(ink) {
+            if let cached = cachedFillColor, cached.key == key { return cached.color }
+            let resolved = ink.withAlphaComponent(ink.alphaComponent * inkShare)
+            cachedFillColor = (key, resolved)
+            onResolveFillColor?()
+            return resolved
+        }
+        onResolveFillColor?()
+        return ink.withAlphaComponent(ink.alphaComponent * inkShare)
     }
 
     public override func viewDidChangeEffectiveAppearance() {

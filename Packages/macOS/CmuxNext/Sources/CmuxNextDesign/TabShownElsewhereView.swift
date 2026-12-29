@@ -4,9 +4,31 @@ public import AppKit
 /// plans/cmux-next/spaces-overhaul-DESIGN.md rule 6): a page, a chat or a browser draws in one
 /// place, so this window says where it is and offers to take it.
 public final class TabShownElsewhereView: NSView, PaneCommitMotionPicture {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let secondary: ColorKey
+        let scale: CGFloat
+    }
+
     private let label: ChromeLabel
     private let button: NSButton
     private let onShowHere: @MainActor () -> Void
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     /// `message` says where the tab is; `action` names the button that takes it (the app's strings).
     public init(message: String, action: String, onShowHere: @escaping @MainActor () -> Void) {
@@ -53,7 +75,15 @@ public final class TabShownElsewhereView: NSView, PaneCommitMotionPicture {
     /// Takes the tab's view into this window (the button; tests).
     @objc public func showHere() { onShowHere() }
 
-    private func applyColors() {
-        performWithTheme { label.textColor = Palette.textSecondary }
+    func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary).map { AppliedColorKey(secondary: $0, scale: scale) }
+            if let key, appliedColorKey == key { return }
+            label.textColor = secondary
+            appliedColorKey = key
+            onApplyColors?()
+        }
     }
 }

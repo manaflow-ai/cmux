@@ -15,6 +15,7 @@
 
 /** The zoom's range, in pixels. */
 import { writeStorageIfChanged } from "../ui/runtimeCache";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 
 export const DIFF_CODE_SIZE = { min: 8, max: 32 } as const;
 /** The chat's code block size and line at a text scale of 1 (chatDisplay.ts `chatMetrics`: 12 on 20). */
@@ -140,12 +141,50 @@ export class DiffFontZoom {
 }
 
 let pageZoom: DiffFontZoom | null = null;
+let pageZoomDoc: Document | null = null;
+let stopPageZoom: (() => void) | undefined;
 
 /** The diff page's one zoom, on the document's root; it follows the host's Text Size changes. */
 export function diffPageFontZoom(): DiffFontZoom {
-  if (pageZoom) return pageZoom;
-  const zoom = new DiffFontZoom(document.documentElement);
-  window.addEventListener("cmux-ui-scale-change", () => zoom.refresh());
+  if (pageZoom && pageZoomDoc === document) return pageZoom;
+  stopPageZoom?.();
+  const doc = document;
+  const win = doc.defaultView ?? window;
+  const zoom = new DiffFontZoom(doc.documentElement);
+  let attached = false;
+  let hiddenScale: number | undefined;
+  const onScaleChange = () => zoom.refresh();
+  const attach = () => {
+    if (attached) return;
+    win.addEventListener("cmux-ui-scale-change", onScaleChange);
+    attached = true;
+  };
+  const detach = () => {
+    if (!attached) return;
+    win.removeEventListener("cmux-ui-scale-change", onScaleChange);
+    attached = false;
+  };
+  if (isPageHidden(doc)) {
+    hiddenScale = hostChatScale();
+  } else {
+    attach();
+  }
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+      hiddenScale = hostChatScale();
+    } else {
+      attach();
+      const nextScale = hostChatScale();
+      if (hiddenScale !== undefined && nextScale !== hiddenScale) zoom.refresh();
+      hiddenScale = undefined;
+    }
+  }, doc);
+  stopPageZoom = () => {
+    stopVisibility();
+    detach();
+  };
   pageZoom = zoom;
+  pageZoomDoc = doc;
   return zoom;
 }

@@ -78,3 +78,20 @@ fn ops_run_through_call() {
     assert_eq!(reply["error"], "appcast has no <channel>");
     assert!(matches!(call("appcast.nope", &json!({})), Err(OpError::Unknown)));
 }
+
+#[test]
+fn streaming_compare_and_parse_system_handle_edge_cases() {
+    assert_eq!(compare("1.0", "1.0.0"), Ordering::Equal);
+    assert_eq!(compare("1.0.0", "1.0.00"), Ordering::Equal);
+    assert_eq!(compare("1.0beta1", "1.0"), Ordering::Less);
+    assert_eq!(compare("1.0", "1.0.1"), Ordering::Less);
+    assert_eq!(compare("1.0-alpha", "1.0-beta"), Ordering::Less);
+    assert_eq!(compare("2026.12.29", "2026.12.30"), Ordering::Less);
+    assert_eq!(compare("1.0🚀", "1.0"), Ordering::Less);
+    assert_eq!(parse_system("26"), Some((26, 0, 0)));
+    assert_eq!(parse_system("26.1"), Some((26, 1, 0)));
+    assert_eq!(parse_system("15.6.1"), Some((15, 6, 1)));
+    assert_eq!(parse_system("15.6.1.0"), None);
+    assert_eq!(parse_system(""), None);
+    assert_eq!(parse_system("15.a"), None);
+}

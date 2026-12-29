@@ -40,7 +40,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use cmux_scope::Scope;
@@ -131,7 +131,8 @@ impl LinkProfile {
     /// or this link unchanged.
     pub fn after_change(&self) -> LinkProfile {
         self.then()
-            .and_then(|then| ProfileFile::builtin().get(then).cloned())
+            .and_then(|then| ProfileFile::builtin_ref().get(then))
+            .cloned()
             .unwrap_or_else(|| self.clone())
     }
 
@@ -177,10 +178,17 @@ impl ProfileFile {
         Self::parse(&text)
     }
 
+    fn builtin_ref() -> &'static Self {
+        static BUILTIN: OnceLock<ProfileFile> = OnceLock::new();
+        BUILTIN.get_or_init(|| {
+            Self::parse(PROFILES_JSON).unwrap_or(Self { version: 0, profiles: Vec::new() })
+        })
+    }
+
     /// The profiles that ship in the crate. A file that does not parse gives no profiles, so every
     /// lookup names the missing row; `every_profile_parses_and_names_its_source` keeps the shipped file parsing.
     pub fn builtin() -> Self {
-        Self::parse(PROFILES_JSON).unwrap_or(Self { version: 0, profiles: Vec::new() })
+        Self::builtin_ref().clone()
     }
 
     pub fn get(&self, name: &str) -> Option<&LinkProfile> {
