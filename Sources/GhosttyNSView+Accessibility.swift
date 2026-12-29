@@ -150,40 +150,32 @@ extension GhosttyNSView {
         cmuxDebugLog("ime.ax.insert len=\(content.count)")
 #endif
 
-        terminalAccessibilityText.insert(
-            content,
-            on: TerminalClipboardRequestSurfaceIdentity(terminalSurface: terminalSurface),
-            for: self,
-            send: { sendAccessibilityInput(content, insertion: $0) },
-            onComplete: { [weak self] in self?.releaseAccessibilityValueChangedFrameDemand() }
-        )
-        retainAccessibilityValueChangedFrameDemand()
-    }
-
-    private func sendAccessibilityInput(_ content: String, insertion: TerminalAccessibilityText.Insertion?) {
         let (body, lineBreaks) = TerminalAccessibilityText.splitTrailingLineBreaks(content)
         // A cold surface queues the paste but can send the Return at once, so
         // multi-line text takes the paste path only on a live runtime.
-        if TerminalAccessibilityText.containsLineBreak(body),
-           let terminalSurface,
-           terminalSurface.hasLiveSurface {
-            unmarkText()
-            let payload = TerminalAccessibilityText.pastePayload(
-                Self.sanitizeExternalCommittedText(body)
-            )
-            if !payload.isEmpty {
-                pasteAccessibilityPayload(payload, insertion: insertion)
-            }
-            if !lineBreaks.isEmpty {
-                withExternalCommittedText {
-                    insertText(lineBreaks, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let multiline = TerminalAccessibilityText.containsLineBreak(body) && terminalSurface?.hasLiveSurface == true
+        let paste = multiline ? TerminalAccessibilityText.pastePayload(Self.sanitizeExternalCommittedText(body)) : nil
+        let typed = multiline ? lineBreaks : content
+        // The clipboard still holds the original words, including any bytes
+        // removed before the terminal receives the paste and trailing Return.
+        terminalAccessibilityText.insert(
+            content, normalized: (paste ?? "") + Self.sanitizeExternalCommittedText(typed),
+            on: TerminalClipboardRequestSurfaceIdentity(terminalSurface: terminalSurface),
+            for: self,
+            send: { insertion in
+                if let paste {
+                    unmarkText()
+                    if !paste.isEmpty { pasteAccessibilityPayload(paste, insertion: insertion) }
                 }
-            }
-        } else {
-            withExternalCommittedText {
-                insertText(content, replacementRange: NSRange(location: NSNotFound, length: 0))
-            }
-        }
+                if !typed.isEmpty {
+                    withExternalCommittedText {
+                        insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
+                }
+            },
+            onComplete: { [weak self] in self?.releaseAccessibilityValueChangedFrameDemand() }
+        )
+        retainAccessibilityValueChangedFrameDemand()
     }
 
     private func pasteAccessibilityPayload(_ payload: String, insertion: TerminalAccessibilityText.Insertion?) {

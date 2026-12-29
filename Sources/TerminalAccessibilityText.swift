@@ -48,6 +48,12 @@ final class TerminalAccessibilityText {
         fileprivate let byteCount: Int
         fileprivate let digest: SHA256.Digest
 
+        fileprivate init(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity) {
+            self.surface = surface
+            byteCount = text.utf8.count
+            digest = SHA256.hash(data: Data(text.utf8))
+        }
+
         func matches(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity) -> Bool {
             self.surface == surface && byteCount == text.utf8.count && digest == SHA256.hash(data: Data(text.utf8))
         }
@@ -58,18 +64,21 @@ final class TerminalAccessibilityText {
     @MainActor
     final class Insertion {
         private let requested: Delivery
+        private let expected: Delivery
         private let startedAt: TimeInterval
         private var deliveredBytes = 0
         private var contents = SHA256()
         private(set) var delivery: Delivery?
 
-        fileprivate init(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity, now: TimeInterval) {
+        fileprivate init(
+            _ text: String,
+            normalized: String,
+            on surface: TerminalClipboardRequestSurfaceIdentity,
+            now: TimeInterval
+        ) {
             startedAt = now
-            requested = Delivery(
-                surface: surface,
-                byteCount: text.utf8.count,
-                digest: SHA256.hash(data: Data(text.utf8))
-            )
+            requested = Delivery(text, on: surface)
+            expected = text.utf8.elementsEqual(normalized.utf8) ? requested : Delivery(normalized, on: surface)
         }
 
         // Bound stale evidence from the original write. A late first read or
@@ -81,8 +90,8 @@ final class TerminalAccessibilityText {
         func accept(_ text: String) {
             deliveredBytes += text.utf8.count
             contents.update(data: Data(text.utf8))
-            guard deliveredBytes >= requested.byteCount else { return }
-            let complete = deliveredBytes == requested.byteCount && contents.finalize() == requested.digest
+            guard deliveredBytes >= expected.byteCount else { return }
+            let complete = deliveredBytes == expected.byteCount && contents.finalize() == expected.digest
             delivery = complete ? requested : nil
             contents = SHA256()
         }
@@ -137,6 +146,7 @@ final class TerminalAccessibilityText {
 
     func insert(
         _ text: String,
+        normalized: String? = nil,
         on surface: TerminalClipboardRequestSurfaceIdentity?,
         for element: NSView,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime,
@@ -144,7 +154,9 @@ final class TerminalAccessibilityText {
         onComplete: (() -> Void)? = nil
     ) {
         let baseline = snapshot
-        let write = baseline == nil ? nil : surface.map { Insertion(text, on: $0, now: now) }
+        let write = baseline == nil ? nil : surface.map {
+            Insertion(text, normalized: normalized ?? text, on: $0, now: now)
+        }
         pending = write.map(Pending.writing)
         send(write)
         if case let .writing(current) = pending, current === write, let baseline {
