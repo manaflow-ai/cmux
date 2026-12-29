@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -10,6 +11,7 @@ import {
 import { Button } from "../../../ui/Button";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../ui/Tabs";
@@ -572,13 +574,25 @@ function LayoutEditor({
     dropRef.current = next;
     setDropState(next);
   };
+  const stopDragVisibility = useRef<(() => void) | null>(null);
+  const stopDragWatch = () => {
+    stopDragVisibility.current?.();
+    stopDragVisibility.current = null;
+  };
+  useEffect(
+    () => () => {
+      stopDragVisibility.current?.();
+      stopDragVisibility.current = null;
+    },
+    [],
+  );
   /** A chip to focus once the layout an edit wrote draws (`after`: the layout before the edit). */
   const focus = useRef<{ at: Place; after: Layout } | null>(null);
   useLayoutEffect(() => {
     const pending = focus.current;
     if (!pending || pending.after === layout) return;
     focus.current = null;
-    focusChip(root.current, pending.at);
+    if (root.current && !isPageHidden(root.current.ownerDocument)) focusChip(root.current, pending.at);
   });
   const hintId = useId();
   const options = addable(layout);
@@ -594,7 +608,7 @@ function LayoutEditor({
 
   const measure = (from: Place): Drag["lines"] => {
     const box = root.current;
-    if (!box) return [];
+    if (!box || isPageHidden(box.ownerDocument)) return [];
     return [...box.querySelectorAll<HTMLElement>("[data-layout-line]")].map((line, index) => {
       const rect = line.getBoundingClientRect();
       const chips = [...line.querySelectorAll<HTMLElement>("[data-chip]")]
@@ -612,8 +626,9 @@ function LayoutEditor({
   };
 
   const target = (state: Drag, x: number, y: number): Drop | null => {
-    const origin = root.current?.getBoundingClientRect();
-    if (!origin) return null;
+    const box = root.current;
+    if (!box || isPageHidden(box.ownerDocument)) return null;
+    const origin = box.getBoundingClientRect();
     if (state.newLine && y >= state.newLine.top) {
       const line = layout.lines.length;
       // A later line's only chip has nowhere new to go; line one keeps the name, so its last chip can start line two.
@@ -650,8 +665,14 @@ function LayoutEditor({
     return { line: best, index, caret: { left: left - origin.left, top: top - origin.top, height } };
   };
 
+  const cancelDrag = () => {
+    stopDragWatch();
+    drag.current = null;
+    setDragging(null);
+    setDrop(null);
+  };
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>, from: Place) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     drag.current = {
       pointerId: event.pointerId,
       from,
@@ -661,11 +682,19 @@ function LayoutEditor({
       lines: [],
       newLine: null,
     };
+    stopDragWatch();
+    stopDragVisibility.current = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelDrag();
+    }, event.currentTarget.ownerDocument);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const state = drag.current;
     if (!state || state.pointerId !== event.pointerId) return;
+    if (isPageHidden(event.currentTarget.ownerDocument)) {
+      cancelDrag();
+      return;
+    }
     const dx = event.clientX - state.x;
     const dy = event.clientY - state.y;
     if (!state.started) {
@@ -681,9 +710,7 @@ function LayoutEditor({
   const endDrag = (commit: boolean) => {
     const state = drag.current;
     const current = dropRef.current;
-    drag.current = null;
-    setDragging(null);
-    setDrop(null);
+    cancelDrag();
     if (commit && state?.started && current) change(moveToken(layout, state.from, current));
   };
 

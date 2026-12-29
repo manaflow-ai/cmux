@@ -175,12 +175,12 @@ pub(super) fn animated_line(t: &Transcript, row: &Row, c: &Chrome) -> Option<Lin
         && matches!(t.items.get(row.item), Some(Item::Thought { .. }))
     {
         let mut line = row.line.clone();
-        for (old, new) in line.spans.iter_mut().skip(1).zip(super::super::shimmer::spans(
-            "Thinking",
-            c.shimmer_base,
-            c.shimmer_bright,
-        )) {
-            *old = new;
+        let thinking_len = "Thinking".len();
+        if let Some(slice) = line.spans.get_mut(1..) {
+            let n = slice.len().min(thinking_len);
+            if let Some(target) = slice.get_mut(..n) {
+                super::super::shimmer::restyle_spans(target, c.shimmer_base, c.shimmer_bright);
+            }
         }
         return Some(line);
     }

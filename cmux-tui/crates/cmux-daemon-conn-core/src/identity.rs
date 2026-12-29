@@ -45,7 +45,10 @@ impl Identity {
     /// The session's stable identity: `registry_id` lowercased; `None` when
     /// absent or empty.
     pub fn session_id(&self) -> Option<String> {
-        self.registry_id.as_deref().filter(|id| !id.is_empty()).map(str::to_lowercase)
+        self.registry_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| if id.is_ascii() { id.to_ascii_lowercase() } else { id.to_lowercase() })
     }
 
     /// The identity in one reply line (`{"ok": true, "data": {...}}`). As the

@@ -10,10 +10,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 type Waker = Box<dyn Fn() + Send + Sync>;
+
+#[inline]
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A one-shot stop signal for one blocking loop.
 #[derive(Default)]
@@ -35,7 +40,7 @@ impl StreamInterrupt {
         if self.fired.swap(true, Ordering::AcqRel) {
             return;
         }
-        let wakers = std::mem::take(&mut *self.wakers.lock().unwrap());
+        let wakers = std::mem::take(&mut *lock_unpoisoned(&self.wakers));
         for waker in wakers {
             waker();
         }
@@ -46,7 +51,11 @@ impl StreamInterrupt {
     /// so a receiver that checked `is_fired` and is about to wait cannot miss
     /// the notification.
     pub fn on_fire(&self, waker: impl Fn() + Send + Sync + 'static) {
-        let mut wakers = self.wakers.lock().unwrap();
+        if self.is_fired() {
+            waker();
+            return;
+        }
+        let mut wakers = lock_unpoisoned(&self.wakers);
         if self.is_fired() {
             drop(wakers);
             waker();
@@ -60,7 +69,13 @@ impl StreamInterrupt {
 /// set; it latches, so a registration after the close fires at once.
 #[derive(Clone, Default)]
 pub struct InterruptSet {
-    inner: Arc<Mutex<InterruptSetState>>,
+    inner: Arc<InterruptSetInner>,
+}
+
+#[derive(Default)]
+struct InterruptSetInner {
+    fired: AtomicBool,
+    state: Mutex<InterruptSetState>,
 }
 
 #[derive(Default)]
@@ -71,7 +86,11 @@ struct InterruptSetState {
 
 impl InterruptSet {
     pub fn register(&self, interrupt: &Arc<StreamInterrupt>) {
-        let mut state = self.inner.lock().unwrap();
+        if self.inner.fired.load(Ordering::Acquire) {
+            interrupt.fire();
+            return;
+        }
+        let mut state = lock_unpoisoned(&self.inner.state);
         if state.fired {
             drop(state);
             interrupt.fire();
@@ -82,8 +101,11 @@ impl InterruptSet {
     }
 
     pub fn fire(&self) {
+        if self.inner.fired.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let members = {
-            let mut state = self.inner.lock().unwrap();
+            let mut state = lock_unpoisoned(&self.inner.state);
             state.fired = true;
             std::mem::take(&mut state.members)
         };
@@ -129,7 +151,7 @@ pub struct SignalSender {
 
 impl SignalSender {
     pub fn try_send(&self, (): ()) -> Result<(), TrySendError<()>> {
-        let mut state = self.state.0.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state.0);
         if !state.receiver_alive {
             return Err(TrySendError::Disconnected(()));
         }
@@ -145,7 +167,7 @@ impl SignalSender {
 
 impl Drop for SignalSender {
     fn drop(&mut self) {
-        self.state.0.lock().unwrap().sender_alive = false;
+        lock_unpoisoned(&self.state.0).sender_alive = false;
         self.state.1.notify_all();
     }
 }
@@ -157,7 +179,7 @@ pub struct SignalReceiver {
 impl SignalReceiver {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn try_recv(&self) -> Result<(), TryRecvError> {
-        let mut state = self.state.0.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state.0);
         if std::mem::take(&mut state.pending) {
             Ok(())
         } else if state.sender_alive {
@@ -169,8 +191,8 @@ impl SignalReceiver {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn recv_timeout(&self, timeout: Duration) -> Result<(), RecvTimeoutError> {
-        let deadline = Instant::now() + timeout;
-        let mut state = self.state.0.lock().unwrap();
+        let deadline = Instant::now().checked_add(timeout);
+        let mut state = lock_unpoisoned(&self.state.0);
         loop {
             if std::mem::take(&mut state.pending) {
                 return Ok(());
@@ -178,10 +200,19 @@ impl SignalReceiver {
             if !state.sender_alive {
                 return Err(RecvTimeoutError::Disconnected);
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(RecvTimeoutError::Timeout);
+            state = match deadline {
+                Some(deadline) => {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        return Err(RecvTimeoutError::Timeout);
+                    };
+                    self.state
+                        .1
+                        .wait_timeout(state, remaining)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+                None => self.state.1.wait(state).unwrap_or_else(PoisonError::into_inner),
             };
-            state = self.state.1.wait_timeout(state, remaining).unwrap().0;
         }
     }
 
@@ -196,7 +227,7 @@ impl SignalReceiver {
         &self,
         interrupt: &StreamInterrupt,
     ) -> Result<(), RecvTimeoutError> {
-        let mut state = self.state.0.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state.0);
         loop {
             if std::mem::take(&mut state.pending) {
                 return Ok(());
@@ -207,14 +238,14 @@ impl SignalReceiver {
             if interrupt.is_fired() {
                 return Err(RecvTimeoutError::Timeout);
             }
-            state = self.state.1.wait(state).unwrap();
+            state = self.state.1.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
 
 impl Drop for SignalReceiver {
     fn drop(&mut self) {
-        self.state.0.lock().unwrap().receiver_alive = false;
+        lock_unpoisoned(&self.state.0).receiver_alive = false;
     }
 }
 

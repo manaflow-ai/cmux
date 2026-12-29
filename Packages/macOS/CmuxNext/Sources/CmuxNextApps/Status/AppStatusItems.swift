@@ -22,13 +22,19 @@ public final class AppStatusItems {
     @ObservationIgnored private let client: AppsClient
     @ObservationIgnored private var listing: Task<Void, Never>?
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var entriesByPlace: [AppStatusItem.Place: [Entry]] = [:]
+    @ObservationIgnored private(set) var applyCount = 0
 
     public init(client: AppsClient) {
         self.client = client
     }
 
     /// The items drawn at `place`.
-    public func entries(at place: AppStatusItem.Place) -> [Entry] { entries.filter { $0.item.place == place } }
+    public func entries(at place: AppStatusItem.Place) -> [Entry] {
+        // Touch `entries` so Observation subscribers still track changes while returning the cached slice.
+        _ = entries.count
+        return entriesByPlace[place] ?? []
+    }
 
     /// Starts following the daemon's list (idempotent).
     public func start() {
@@ -57,6 +63,10 @@ public final class AppStatusItems {
     }
 
     func apply(_ items: [AppStatusItem]) {
+        if items.count == entries.count, zip(items, entries).allSatisfy({ $0 == $1.item }) {
+            return
+        }
+        applyCount += 1
         var kept: [String: AppMount] = [:]
         for entry in entries { kept[entry.item.app] = entry.mount }
         var next: [Entry] = []
@@ -72,7 +82,11 @@ public final class AppStatusItems {
             }
         }
         for mount in kept.values { client.unmount(mount) }
-        let changed = next.map(\.item) != entries.map(\.item) || next.map(\.mount.id) != entries.map(\.mount.id)
+        var byPlace: [AppStatusItem.Place: [Entry]] = [:]
+        for entry in next { byPlace[entry.item.place, default: []].append(entry) }
+        let changed = next.count != entries.count
+            || zip(next, entries).contains { $0.item != $1.item || $0.mount.id != $1.mount.id }
+        entriesByPlace = byPlace
         entries = next
         guard changed else { return }
         listeners.removeAll { $0.owner == nil }

@@ -156,14 +156,15 @@ export const MODEL_CALL = "model";
 /// A model call as a span: from its request to its last token, the model's whole time on it,
 /// "from anthropic and back" (Leo, 2026-11-27, on a Timeline that read "Thinking 3ms").
 function modelCallItem(call: AcpmuxModelCall): AcpmuxActivity {
-  return {
+  const item: AcpmuxActivity = {
     kind: MODEL_CALL,
     text: "",
     startedAt: call.requestAt ?? call.firstTokenAt,
     endedAt: call.lastTokenAt,
     firstTokenAt: call.firstTokenAt,
-    ...(call.thought && { thought: true }),
   };
+  if (call.thought) item.thought = true;
+  return item;
 }
 
 /// The timed work of a turn's rows, in order: its tool calls (not the drafts the transcript hides,
@@ -301,7 +302,9 @@ export function waterfall(
     const gap = gaps[i]!;
     gapTotal += gap.to - gap.from;
   }
-  return { start, total, spans, ...(slowest !== undefined && { slowest }), gaps, gapTotal };
+  return slowest !== undefined
+    ? { start, total, spans, slowest, gaps, gapTotal }
+    : { start, total, spans, gaps, gapTotal };
 }
 
 /// A bar under this share of the axis is a tick, not a bar: it shows a call happened, not how long.

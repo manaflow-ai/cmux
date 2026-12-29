@@ -94,10 +94,10 @@ fn vnode_fds(pid: libc::c_int) -> Option<Vec<i32>> {
         return None;
     }
     let size = size_of::<libc::proc_fdinfo>();
-    let mut count = usize::try_from(bytes).ok()? / size + 16;
+    let mut count = usize::try_from(bytes).ok()?.checked_div(size)?.saturating_add(16);
     for _ in 0..4 {
         let mut fds = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; count];
-        let room = libc::c_int::try_from(fds.len() * size).ok()?;
+        let room = libc::c_int::try_from(fds.len().checked_mul(size)?).ok()?;
         // SAFETY: the buffer is writable for `room` bytes, which is passed.
         let filled = unsafe {
             libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), room)
@@ -106,7 +106,7 @@ fn vnode_fds(pid: libc::c_int) -> Option<Vec<i32>> {
             return None;
         }
         if filled < room {
-            fds.truncate(usize::try_from(filled).ok()? / size);
+            fds.truncate(usize::try_from(filled).ok()?.checked_div(size)?);
             return Some(
                 fds.into_iter()
                     .filter(|fd| fd.proc_fdtype == PROX_FDTYPE_VNODE)
@@ -114,7 +114,7 @@ fn vnode_fds(pid: libc::c_int) -> Option<Vec<i32>> {
                     .collect(),
             );
         }
-        count *= 2;
+        count = count.saturating_mul(2);
     }
     None
 }

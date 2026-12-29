@@ -225,7 +225,7 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
                 app.sessions.iter().position(|s| session_route_id(s).as_ref() == Some(&id))
             {
                 app.drafts.retain(|d| !d.creating);
-                app.select(i + app.drafts.len());
+                app.select(i.saturating_add(app.drafts.len()));
                 app.focus = Focus::Input;
                 frames.request();
             } else {
@@ -240,7 +240,8 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
     };
     // The composer's last keystrokes reach acpmux before the TUI goes (an error exit too).
     app.flush_draft();
-    let settle = tokio::time::Instant::now() + composer_draft::SETTLE;
+    let now = tokio::time::Instant::now();
+    let settle = now.checked_add(composer_draft::SETTLE).unwrap_or(now);
     while app.draft_sync.unsettled() && !app.draft_sync.failing() {
         tokio::select! {
             m = rx.recv() => match m {
