@@ -56,6 +56,7 @@ one) decides. Green: done. Red on a file of a shared module: the page and the 15
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -154,6 +155,24 @@ def pending_at_merge(statuses: Iterable[Mapping[str, Any]], merged_at: str) -> d
             if st.get("state") == "pending"}
 
 
+def _can_parallel(client: Any) -> bool:
+    """Avoid concurrent calls when a test injects a non-thread-safe fake clock into GitHub."""
+    return not (isinstance(client, GitHub) and (client.sleep is not None or client.now is not None))
+
+
+def _head_checks_and_statuses(client: Any, sha: str) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    statuses_fn = getattr(client, "statuses", None)
+    if statuses_fn is None:
+        return list(client.check_runs(sha)), []
+    if not _can_parallel(client):
+        st = list(statuses_fn(sha))
+        return list(client.check_runs(sha)), st
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_st = pool.submit(statuses_fn, sha)
+        f_runs = pool.submit(client.check_runs, sha)
+        return list(f_runs.result()), list(f_st.result())
+
+
 def read_statuses(client: Any, sha: str) -> list[Mapping[str, Any]]:
     statuses = getattr(client, "statuses", None)
     return list(statuses(sha)) if statuses else []
@@ -161,9 +180,8 @@ def read_statuses(client: Any, sha: str) -> list[Mapping[str, Any]]:
 
 def compile_runs(client: Any, sha: str) -> list[Mapping[str, Any]]:
     """The head's compile gates: its check runs, plus its compile statuses when the client reads statuses."""
-    runs = list(client.check_runs(sha))
-    statuses = getattr(client, "statuses", None)
-    return runs + status_runs(statuses(sha)) if statuses else runs
+    runs, statuses = _head_checks_and_statuses(client, sha)
+    return runs + status_runs(statuses) if statuses else runs
 
 
 def late_compiles(runs: Iterable[Mapping[str, Any]], merged_at: str) -> dict[str, str]:
@@ -313,21 +331,30 @@ def golden_verdict(client: Any, merge_sha: str, units: Iterable[str], files: Ite
     chain = [merge_sha] + [str(c.get("sha") or "") for c in client.compare(merge_sha, "feat-cmux-next").get("commits")
                            or []]
     other: dict[str, str] = {}
-    for sha in chain[:GOLDEN_SCAN]:
-        posts = [s for s in client.statuses(sha) if s.get("context") == GOLDEN_STATUS]
-        if not posts:
-            continue
-        newest = max(posts, key=lambda s: (str(s.get("created_at") or ""), int(s.get("id") or 0)))
-        state, desc = str(newest.get("state") or ""), str(newest.get("description") or "")
-        row = {"sha": sha, "url": str(newest.get("target_url") or ""), "error": desc}
-        if state == "success":
-            return {"state": "success", **row}
-        if state in STATUS_RED:
-            m = _DIAG_PATH.match(desc)
-            path = m.group("path") if m else ""
-            if path and (path in files or compile_unit(path) in shared):
-                return {"state": "failure", **row}
-            other = other or {"state": "other", **row}
+    targets = chain[:GOLDEN_SCAN]
+    wave_size = 4 if len(targets) > 1 and _can_parallel(client) else 1
+    for start in range(0, len(targets), wave_size):
+        batch = targets[start:start + wave_size]
+        if len(batch) > 1:
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                batch_statuses = list(pool.map(client.statuses, batch))
+        else:
+            batch_statuses = [client.statuses(batch[0])]
+        for sha, statuses in zip(batch, batch_statuses):
+            posts = [s for s in statuses if s.get("context") == GOLDEN_STATUS]
+            if not posts:
+                continue
+            newest = max(posts, key=lambda s: (str(s.get("created_at") or ""), int(s.get("id") or 0)))
+            state, desc = str(newest.get("state") or ""), str(newest.get("description") or "")
+            row = {"sha": sha, "url": str(newest.get("target_url") or ""), "error": desc}
+            if state == "success":
+                return {"state": "success", **row}
+            if state in STATUS_RED:
+                m = _DIAG_PATH.match(desc)
+                path = m.group("path") if m else ""
+                if path and (path in files or compile_unit(path) in shared):
+                    return {"state": "failure", **row}
+                other = other or {"state": "other", **row}
     return other or {"state": "", "sha": "", "url": "", "error": ""}
 
 
@@ -507,7 +534,7 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
 def _act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int, ack_wait_s: int,
          now: Callable[[], float], sleep: Callable[[float], None], log: Callable[[str], None]) -> str:
     number, sha, merged_at = int(pr["number"]), pr["head"]["sha"], str(pr["merged_at"])
-    statuses = read_statuses(client, sha)
+    check_runs, statuses = _head_checks_and_statuses(client, sha)
     pending = pending_at_merge(statuses, merged_at)
     if pending:
         if any(WARN_MARKER in str(c.get("body") or "") for c in client.comments(number)):
@@ -517,7 +544,7 @@ def _act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int, ack_wa
                                              (pr.get("merged_by") or {}).get("login", ""), pending,
                                              str(pr.get("merge_commit_sha") or "")))
             log(f"#{number}: merged with {sorted(pending)} pending; warned on the pull request")
-    runs = list(client.check_runs(sha)) + status_runs(statuses)
+    runs = check_runs + status_runs(statuses)
     late = late_compiles(runs, merged_at)
     if not late:
         stale = stale_base(client, pr, runs, statuses)
@@ -558,9 +585,18 @@ def _act_stale(pr: Mapping[str, Any], client: Any, stale: Mapping[str, Any], *, 
     merge_sha = str(pr.get("merge_commit_sha") or "")
     author, merger = pr["user"]["login"], (pr.get("merged_by") or {}).get("login", "")
     log(f"#{number}: compiled on a stale base: {dict(stale)}")
-    if not any(STALE_MARKER in str(c.get("body") or "") for c in client.comments(number)):
+    if _can_parallel(client):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_comments = pool.submit(client.comments, number)
+            f_commit = pool.submit(client.commit, merge_sha)
+            existing_comments = f_comments.result()
+            commit_obj = f_commit.result()
+    else:
+        existing_comments = client.comments(number)
+        commit_obj = client.commit(merge_sha)
+    if not any(STALE_MARKER in str(c.get("body") or "") for c in existing_comments):
         client.comment(number, stale_body(number, merged_at, author, merger, stale))
-    files = [str(f.get("filename") or "") for f in (client.commit(merge_sha).get("files") or [])]
+    files = [str(f.get("filename") or "") for f in (commit_obj.get("files") or [])]
     deadline = now() + wait_s
     while True:
         verdict = golden_verdict(client, merge_sha, stale["units"], files)
@@ -589,7 +625,14 @@ def _page_then_revert(pr: Mapping[str, Any], client: Any, late: Mapping[str, str
     log(f"#{number}: paged lane {lane or '(none)'} at {paged_at}")
     deadline = now() + ack_wait_s
     while True:
-        why = acked(client.comments(number), client.open_prs(), number, paged_at, client.bot)
+        if _can_parallel(client):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_comments = pool.submit(client.comments, number)
+                f_open = pool.submit(client.open_prs)
+                comments_now, open_now = f_comments.result(), f_open.result()
+        else:
+            comments_now, open_now = client.comments(number), client.open_prs()
+        why = acked(comments_now, open_now, number, paged_at, client.bot)
         if why:
             log(f"#{number}: answered ({why}); no revert")
             return "acked"
@@ -621,8 +664,8 @@ def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
     else:
         try:
             sha, merged_at = pr["head"]["sha"], str(pr["merged_at"])
-            statuses = read_statuses(client, sha)
-            runs = list(client.check_runs(sha)) + status_runs(statuses)
+            check_runs, statuses = _head_checks_and_statuses(client, sha)
+            runs = check_runs + status_runs(statuses)
             late = late_compiles(runs, merged_at)
             pending = pending_at_merge(statuses, merged_at)
             stale = {} if late else stale_base(client, pr, runs, statuses)

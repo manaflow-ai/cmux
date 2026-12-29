@@ -617,6 +617,130 @@ class MigratedHttpPoolTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(sorted(posted), [101, 102])
 
+    def test_merged_before_compile_and_ios_kit_base_red_parallel(self) -> None:
+        mbc = _load_script("merged_before_compile_w139", "merged_before_compile.py")
+        kit = _load_script("ios_kit_base_red_w139", "ios_kit_base_red.py")
+
+        # 1. merged_before_compile overlaps statuses + check_runs in gate() and compile_runs(),
+        #    wave-fetches golden_verdict() statuses in parallel while keeping oldest-first order,
+        #    and overlaps comments + open_prs in _page_then_revert().
+        head_barrier = threading.Barrier(2, timeout=5.0)
+        golden_barrier = threading.Barrier(3, timeout=5.0)
+        ack_barrier = threading.Barrier(2, timeout=5.0)
+
+        class ParallelClient:
+            bot = "cmux-bot[bot]"
+
+            def check_runs(self, sha):
+                head_barrier.wait()
+                return [{"name": "compile (changed cmux-tui crates)", "status": "completed",
+                         "conclusion": "success", "started_at": "2026-11-30T05:30:00Z",
+                         "completed_at": "2026-11-30T05:45:00Z", "id": 1}]
+
+            def statuses(self, sha):
+                if sha == "headsha":
+                    head_barrier.wait()
+                    return []
+                golden_barrier.wait()
+                if sha == "c2":
+                    return [{"context": mbc.GOLDEN_STATUS, "state": "success",
+                             "created_at": "2026-11-30T06:00:00Z", "id": 2, "target_url": "u2"}]
+                if sha == "c3":
+                    return [{"context": mbc.GOLDEN_STATUS, "state": "failure",
+                             "created_at": "2026-11-30T06:01:00Z", "id": 3,
+                             "description": "Packages/X/Sources/M/A.swift:1:1: error: boom", "target_url": "u3"}]
+                return []
+
+            def compare(self, base, head):
+                return {"commits": [{"sha": "c2"}, {"sha": "c3"}]}
+
+            def comments(self, number):
+                if number == 99:
+                    ack_barrier.wait()
+                    return [{"user": {"login": "dev"}, "body": "ack", "created_at": "2026-11-30T06:20:00Z"}]
+                return []
+
+            def open_prs(self):
+                ack_barrier.wait()
+                return []
+
+            def comment(self, number, body):
+                return "2026-11-30T06:10:00Z"
+
+        pr = {"number": 99, "merged": True, "merged_at": "2026-11-30T05:50:14Z",
+              "merge_commit_sha": "c1", "head": {"sha": "headsha", "ref": "lane/x"},
+              "user": {"login": "dev"}, "merged_by": {"login": "dev"}}
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "out"
+            with mock.patch("sys.stdout", io.StringIO()):
+                rc = mbc.gate(pr, ParallelClient(), output=str(out_file))
+            self.assertEqual(rc, 0)
+            self.assertEqual(out_file.read_text(), "need=false\n")
+
+        self.assertEqual(len(mbc.compile_runs(ParallelClient(), "headsha")), 1)
+        verdict = mbc.golden_verdict(ParallelClient(), "c1", ["Packages/X/Sources/M/"])
+        # c2 is older than c3 and succeeded, so oldest-first order picks c2.
+        self.assertEqual((verdict["state"], verdict["sha"]), ("success", "c2"))
+
+        ack_client = ParallelClient()
+        # First comments() call is lane_of (before loop); pass number=100 for lane_of then switch via wrapper.
+        calls = {"comments": 0}
+        orig_comments = ack_client.comments
+
+        def paged_comments(num):
+            calls["comments"] += 1
+            if calls["comments"] == 1:
+                return []
+            return orig_comments(num)
+
+        ack_client.comments = paged_comments
+        outcome = mbc._page_then_revert(
+            pr, ack_client, {"compile (x)": "red"}, {"compile (x)": "u"},
+            poll_s=1, ack_wait_s=60, now=lambda: 0.0, sleep=lambda _: None, log=lambda _: None,
+        )
+        self.assertEqual(outcome, "acked")
+
+        # 2. ios_kit_base_red overlaps run + kit_job_log and prefetches existing PR comments in parallel.
+        run_log_barrier = threading.Barrier(2, timeout=5.0)
+        comments_barrier = threading.Barrier(2, timeout=5.0)
+        fail_log = (
+            '2026-12-29T00:00:00Z ✘ Test "FooTests/testBar()" recorded an issue at Foo.swift:10\n'
+            '2026-12-29T00:00:01Z ✘ Test "FooTests/testBar()" failed after 0.1 seconds.\n'
+        )
+
+        def fake_get(path: str) -> str:
+            if path == "repos/o/r/actions/runs/50":
+                run_log_barrier.wait()
+                return json.dumps({"id": 50, "created_at": "2026-12-29T01:00:00Z",
+                                   "head_sha": "b" * 40, "html_url": "https://run/50"})
+            if path == "repos/o/r/actions/runs/50/jobs?per_page=50":
+                run_log_barrier.wait()
+                return json.dumps({"jobs": [{"id": 500, "name": kit.JOB, "conclusion": "failure"}]})
+            if path == "repos/o/r/actions/jobs/500/logs":
+                return fail_log
+            if "workflows/" in path:
+                return json.dumps({"workflow_runs": [
+                    {"id": 49, "created_at": "2026-12-29T00:00:00Z", "head_sha": "a" * 40, "conclusion": "success"},
+                ]})
+            if "/issues/" in path and "/comments?" in path:
+                comments_barrier.wait()
+                return "[]"
+            raise AssertionError(f"unexpected get: {path}")
+
+        def fake_git(*args: str) -> str:
+            if args[0] == "log":
+                return "1" * 40 + "\tfix: a (#101)\n" + "2" * 40 + "\tfix: b (#102)\n"
+            if args[0] == "diff-tree":
+                return "Packages/iOS/Foo.swift\n" if args[-1] == "1" * 40 else "Packages/iOS/Bar.swift\n"
+            raise AssertionError(args)
+
+        posted_kit: list[int] = []
+        with mock.patch("sys.stdout", io.StringIO()):
+            rc = kit.main(["--repo", "o/r", "--run", "50"], get=fake_get, run_git=fake_git,
+                          post=lambda num, _body: posted_kit.append(num))
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted_kit, [101, 102])
+
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False

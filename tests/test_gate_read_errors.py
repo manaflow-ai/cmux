@@ -42,14 +42,16 @@ RATE_LIMITED = "gh: API rate limit exceeded for installation."
 # A fake gh: answers `gh api ROUTE` from a JSON map of route substrings, logs every call, and fails the first
 # $FAKE_GH_FAILS calls (counted in a file) with a rate-limit error. FAKE_GH_FAILS=always fails every read.
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, sys
+import fcntl, json, os, sys
 d = os.environ["FAKE_GH_DIR"]
 args = sys.argv[1:]
-with open(os.path.join(d, "calls.log"), "a") as fh:
-    fh.write(" ".join(args) + "\n")
-count_file = os.path.join(d, "count")
-n = int(open(count_file).read()) if os.path.exists(count_file) else 0
-open(count_file, "w").write(str(n + 1))
+with open(os.path.join(d, "lock"), "a") as lk:
+    fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+    with open(os.path.join(d, "calls.log"), "a") as fh:
+        fh.write(" ".join(args) + "\n")
+    count_file = os.path.join(d, "count")
+    n = int(open(count_file).read()) if os.path.exists(count_file) else 0
+    open(count_file, "w").write(str(n + 1))
 fails = os.environ.get("FAKE_GH_FAILS", "0")
 if "-X" not in args and (fails == "always" or n < int(fails)):
     sys.stderr.write("%s\n" % os.environ.get("FAKE_GH_ERROR", "gh: API rate limit exceeded"))

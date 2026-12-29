@@ -514,6 +514,103 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             self.assertEqual((ext / "Packages" / "A" / "f1.swift").read_text(encoding="utf-8"), "let a = 1\n")
             self.assertTrue(os.access(ext / "scripts" / "run.sh", os.X_OK))
 
+    def test_web_test_failure_census_and_ghostty_helper_reuse_parallel_and_redirect(self):
+        import datetime as dt
+        import web_test_failure_census as census_mod
+        import nightly_ghostty_helper_reuse as ghostty_mod
+
+        # 1. web_test_failure_census.fetch_bytes follows 302 redirects without forwarding Authorization.
+        blob_auths: list[str | None] = []
+
+        def blob_handler(method, path, headers, body):
+            lowered = {k.lower(): v for k, v in headers.items()}
+            blob_auths.append(lowered.get("authorization"))
+            return 200, {}, b"PK-zip-bytes"
+
+        blob_srv = _KeepAliveServer(blob_handler)
+        self.addCleanup(blob_srv.stop)
+
+        def api_handler(method, path, headers, body):
+            if path == "/repos/o/r/actions/artifacts/1/zip":
+                return 302, {"Location": f"{blob_srv.url}/signed-blob"}, b""
+            return 404, {}, b""
+
+        api_srv = _KeepAliveServer(api_handler)
+        self.addCleanup(api_srv.stop)
+
+        gh = census_mod.GitHub("o/r", "secret-tok", api=api_srv.url)
+        self.assertEqual(census_mod.fetch_bytes(gh, "repos/o/r/actions/artifacts/1/zip"), b"PK-zip-bytes")
+        self.assertEqual(blob_auths, [None])
+
+        # 2. from_junit parallelizes shard artifact listing + junit downloads; from_logs parallelizes jobs + logs.
+        shard_barrier = threading.Barrier(census_mod.SHARDS, timeout=5.0)
+        junit_barrier = threading.Barrier(2, timeout=5.0)
+        jobs_barrier = threading.Barrier(2, timeout=5.0)
+        log_barrier = threading.Barrier(2, timeout=5.0)
+        xml = '<testsuites><testsuite name="a.test.ts"><testcase name="t1"><failure>boom</failure></testcase></testsuite></testsuites>'
+
+        class FakeSrc:
+            def __init__(self):
+                self.gh = gh
+
+            def artifacts(self, name, since):
+                if name.endswith("attempt1"):
+                    shard_barrier.wait()
+                    if name.startswith("web-test-junit-shard1-") or name.startswith("web-test-junit-shard2-"):
+                        return [{"id": 10 if "shard1" in name else 20, "expired": False,
+                                 "created_at": "2026-12-20T00:00:00Z",
+                                 "workflow_run": {"id": 100, "head_sha": "a" * 40, "head_branch": "main"}}]
+                return []
+
+            def junit(self, artifact):
+                junit_barrier.wait()
+                return xml
+
+            def runs(self, since, max_runs, branch=None):
+                if branch == "main":
+                    return [
+                        {"id": 201, "head_sha": "a" * 40, "head_branch": "main"},
+                        {"id": 202, "head_sha": "b" * 40, "head_branch": "main"},
+                    ]
+                return []
+
+            def jobs(self, run):
+                jobs_barrier.wait()
+                return [{"id": run["id"] * 10, "name": "web / Web tests (1/4)", "conclusion": "failure",
+                         "run_attempt": 1, "started_at": "2026-12-20T00:00:00Z", "html_url": "https://ex"}]
+
+            def log(self, job_id):
+                log_barrier.wait()
+                return "2026-12-20T00:00:00Z (fail) suite > case [1ms]\n"
+
+        since = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+        failures, count = census_mod.from_junit(FakeSrc(), since, None, None)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(failures), 2)
+        log_failures, cov, jobs_map = census_mod.from_logs(FakeSrc(), since, 10, 0, None, None)
+        self.assertEqual(cov["runs_inspected"], 2)
+        self.assertEqual(len(jobs_map), 2)
+        self.assertIsInstance(log_failures, list)
+
+        # 3. nightly_ghostty_helper_reuse overlaps input_key + candidates and run + jobs page 1.
+        find_barrier = threading.Barrier(2, timeout=5.0)
+        load_barrier = threading.Barrier(2, timeout=5.0)
+        with mock.patch.object(ghostty_mod, "input_key", side_effect=lambda *a: (find_barrier.wait(), "k1")[1]), \
+                mock.patch.object(ghostty_mod, "candidates", side_effect=lambda *a: (find_barrier.wait(), [])[1]):
+            key, art, sha = ghostty_mod.find("o/r", "a" * 40, "tok", lambda _: True)
+        self.assertEqual((key, art, sha), ("k1", None, ""))
+
+        def fake_api_json(path, token):
+            load_barrier.wait()
+            if "/jobs?" in path:
+                return {"total_count": 1, "jobs": [{"id": 1, "name": "j"}]}
+            return {"path": ghostty_mod.TRUSTED_WORKFLOW_PATH, "event": "push", "head_branch": "main",
+                    "repository": {"full_name": "o/r"}, "head_repository": {"full_name": "o/r"}}
+
+        with mock.patch.object(ghostty_mod.download, "api_json", side_effect=fake_api_json):
+            got_jobs = ghostty_mod._load_trusted_run_jobs("o/r", 500, "tok")
+        self.assertEqual(got_jobs, [{"id": 1, "name": "j"}])
+
 
 
 def _run_pool_case(item):

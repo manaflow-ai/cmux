@@ -21,6 +21,7 @@ red says so and writes nothing.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -94,6 +95,20 @@ def git(*args: str) -> str:
 def landings(base: str, head: str, run_git: Callable[..., str] = git) -> list[Landing]:
     """The squash landings base..head on the first-parent line that changed the kit's inputs."""
     out: list[Landing] = []
+    if run_git is git:
+        raw = run_git(
+            "log", "--first-parent", "--no-renames", "--format=%x1e%H%x09%s", "--name-only", f"{base}..{head}",
+        )
+        for chunk in raw.split("\x1e")[1:]:
+            header, _, body = chunk.partition("\n")
+            sha, _, subject = header.partition("\t")
+            match = LANDING.search(subject)
+            if not match:
+                continue
+            files = [f for f in body.splitlines() if f]
+            if any(f.startswith(KIT_PATHS) for f in files):
+                out.append(Landing(int(match.group(1)), sha, subject, files))
+        return out
     for line in run_git("log", "--first-parent", "--format=%H%x09%s", f"{base}..{head}").splitlines():
         sha, _, subject = line.partition("\t")
         match = LANDING.search(subject)
@@ -131,8 +146,11 @@ def main(argv: list[str] | None = None, get: Get = gh_get, run_git: Callable[...
     ap.add_argument("--run", type=int, required=True)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
-    run = json.loads(get(f"repos/{args.repo}/actions/runs/{args.run}"))
-    now, where = failures(kit_job_log(get, args.repo, args.run))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_run = pool.submit(get, f"repos/{args.repo}/actions/runs/{args.run}")
+        f_log = pool.submit(kit_job_log, get, args.repo, args.run)
+        run = json.loads(f_run.result())
+        now, where = failures(f_log.result())
     if not now:
         print("no failing test named in this run's kit job; nothing to tell")
         return 0
@@ -150,13 +168,23 @@ def main(argv: list[str] | None = None, get: Get = gh_get, run_git: Callable[...
     found = landings(prev["head_sha"], run["head_sha"], run_git)
     found.sort(key=lambda l: not likely(l, sites))
     print(f"new reds since {prev['head_sha'][:10]}: {', '.join(new)}")
+    existing_by_number: dict[int, str] = {}
+    if not args.dry_run and len(found) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(found))) as pool:
+            futs = {
+                landing.number: pool.submit(get, f"repos/{args.repo}/issues/{landing.number}/comments?per_page=100")
+                for landing in found
+            }
+            existing_by_number = {num: fut.result() for num, fut in futs.items()}
     for landing in found:
         body = comment(run["html_url"], args.run, new, prev["head_sha"], run["head_sha"], landing, found, sites)
         tag = "likely" if likely(landing, sites) else "in range"
         print(f"#{landing.number} ({tag}): {landing.subject}")
         if args.dry_run:
             continue
-        existing = get(f"repos/{args.repo}/issues/{landing.number}/comments?per_page=100")
+        existing = existing_by_number.get(landing.number)
+        if existing is None:
+            existing = get(f"repos/{args.repo}/issues/{landing.number}/comments?per_page=100")
         if any(MARKER.format(run=args.run) in (c.get("body") or "") for c in json.loads(existing or "[]")):
             continue
         (post or gh_comment(args.repo))(landing.number, body)

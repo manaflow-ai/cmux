@@ -31,6 +31,7 @@ succeeded.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import http.client
 import io
 import json
@@ -38,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -235,7 +237,7 @@ class Source:
             return
         path = self.cache / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = path.with_suffix(f"{path.suffix}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(text)
         tmp.replace(path)
 
@@ -351,7 +353,7 @@ def fetch_bytes(gh: GitHub, path: str) -> bytes:
     req.add_header("Accept", "application/vnd.github+json")
     gh.calls += 1
     try:
-        _, raw, _ = _HTTP_POOL.request(req, 120, raise_errors=True)
+        _, raw, _ = _HTTP_POOL.request(req, 120, follow_redirects=True, raise_errors=True)
         return raw
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"GET {path}: HTTP {error.code}") from error
@@ -403,29 +405,50 @@ def from_junit(src: Source, since: datetime, test: str | None, file: str | None,
     failures: list[dict] = []
     reports = 0
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        any_found = False
-        for shard in range(1, SHARDS + 1):
-            for artifact in src.artifacts(ARTIFACT.format(shard=shard, attempt=attempt), since):
-                any_found = True
+        shards = list(range(1, SHARDS + 1))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(shards)) as pool:
+            shard_lists = [
+                fut.result()
+                for fut in [pool.submit(src.artifacts, ARTIFACT.format(shard=shard, attempt=attempt), since)
+                            for shard in shards]
+            ]
+        any_found = any(shard_lists)
+        if not any_found:
+            break  # no shard reached this attempt in the window, so none reached a later one
+        batch: list[tuple[int, dict]] = []
+        for shard, arts in zip(shards, shard_lists):
+            for artifact in arts:
                 if artifact.get("expired") or reports >= max_reports:
                     continue
                 reports += 1
-                run = artifact.get("workflow_run") or {}
-                try:
-                    items = parse_junit(src.junit(artifact))
-                except (ValueError, ET.ParseError, RuntimeError, zipfile.BadZipFile) as error:
-                    stop_if_rate_limited(error)
-                    print(f"warning: artifact {artifact['id']}: {error}", file=sys.stderr)
-                    continue
-                for item in items:
-                    if matches(item, test, file):
-                        failures.append({**item, "source": "junit", "run_id": run.get("id"), "attempt": attempt,
-                                         "shard": shard, "sha": run.get("head_sha"),
-                                         "branch": run.get("head_branch"), "fork": is_fork(run),
-                                         "head_repository_id": run.get("head_repository_id"),
-                                         "at": artifact.get("created_at")})
-        if not any_found:
-            break  # no shard reached this attempt in the window, so none reached a later one
+                batch.append((shard, artifact))
+        if not batch:
+            continue
+
+        def _fetch_junit(artifact: dict) -> tuple[list[dict] | None, BaseException | None]:
+            try:
+                return parse_junit(src.junit(artifact)), None
+            except (ValueError, ET.ParseError, RuntimeError, zipfile.BadZipFile) as error:
+                return None, error
+
+        if len(batch) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(batch))) as pool:
+                parsed_list = [fut.result() for fut in [pool.submit(_fetch_junit, art) for _, art in batch]]
+        else:
+            parsed_list = [_fetch_junit(batch[0][1])]
+        for (shard, artifact), (items, error) in zip(batch, parsed_list):
+            if error is not None:
+                stop_if_rate_limited(error)
+                print(f"warning: artifact {artifact['id']}: {error}", file=sys.stderr)
+                continue
+            run = artifact.get("workflow_run") or {}
+            for item in items or []:
+                if matches(item, test, file):
+                    failures.append({**item, "source": "junit", "run_id": run.get("id"), "attempt": attempt,
+                                     "shard": shard, "sha": run.get("head_sha"),
+                                     "branch": run.get("head_branch"), "fork": is_fork(run),
+                                     "head_repository_id": run.get("head_repository_id"),
+                                     "at": artifact.get("created_at")})
     return failures, reports
 
 
@@ -440,11 +463,19 @@ def from_logs(src: Source, since: datetime, max_main_runs: int, max_runs: int, t
     max_runs other failed runs, and reports how many it read."""
     failures: list[dict] = []
     picked: dict[int, dict] = {}
+    branch_list = list(branches)
+    run_queries: list[tuple[int, str | None]] = []
     if max_main_runs:
-        for run in src.runs(since, max_main_runs, "main"):
-            picked.setdefault(int(run["id"]), run)
-    for branch in branches:
-        for run in src.runs(since, max_branch_runs, branch):
+        run_queries.append((max_main_runs, "main"))
+    for branch in branch_list:
+        run_queries.append((max_branch_runs, branch))
+    if len(run_queries) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(run_queries))) as pool:
+            query_results = [fut.result() for fut in [pool.submit(src.runs, since, limit, br) for limit, br in run_queries]]
+    else:
+        query_results = [src.runs(since, limit, br) for limit, br in run_queries]
+    for group in query_results:
+        for run in group:
             picked.setdefault(int(run["id"]), run)
     others = 0
     if max_runs:
@@ -454,34 +485,62 @@ def from_logs(src: Source, since: datetime, max_main_runs: int, max_runs: int, t
             if int(run["id"]) not in picked:
                 picked[int(run["id"])] = run
                 others += 1
+    picked_items = list(picked.items())
+
+    def _fetch_jobs(run: dict) -> tuple[list[dict] | None, RuntimeError | None]:
+        try:
+            return src.jobs(run), None
+        except RuntimeError as error:  # one run's 502 should not lose the rest of the census
+            return None, error
+
+    if len(picked_items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(picked_items))) as pool:
+            job_results = [fut.result() for fut in [pool.submit(_fetch_jobs, run) for _, run in picked_items]]
+    else:
+        job_results = [_fetch_jobs(run) for _, run in picked_items]
+
     jobs_by_run: dict[int, list[dict]] = {}
     unreadable = 0
-    for run_id, run in picked.items():
-        try:
-            jobs = src.jobs(run)
-        except RuntimeError as error:  # one run's 502 should not lose the rest of the census
+    failed_shard_jobs: list[tuple[int, dict, dict, int]] = []
+    for (run_id, run), (jobs, error) in zip(picked_items, job_results):
+        if error is not None:
             stop_if_rate_limited(error)
             print(f"warning: run {run_id}: {error}", file=sys.stderr)
             unreadable += 1
             continue
+        assert jobs is not None
         jobs_by_run[run_id] = jobs
         for job in jobs:
             shard = shard_of(str(job.get("name")))
             if shard is None or job.get("conclusion") not in RED:
                 continue
-            try:
-                text = src.log(int(job["id"]))
-            except RuntimeError as error:  # logs expire after 90 days
-                stop_if_rate_limited(error)
-                print(f"warning: job {job['id']}: {error}", file=sys.stderr)
-                continue
-            for item in parse_log(text):
-                if matches(item, test, file):
-                    failures.append({**item, "source": "log", "run_id": run_id,
-                                     "attempt": job.get("run_attempt"), "shard": shard,
-                                     "sha": run.get("head_sha"), "branch": run.get("head_branch"),
-                                     "fork": is_fork(run), "head_repository_id": run.get("head_repository_id"),
-                                     "at": job.get("started_at"), "job_url": job.get("html_url")})
+            failed_shard_jobs.append((run_id, run, job, shard))
+
+    def _fetch_log(job_id: int) -> tuple[str | None, RuntimeError | None]:
+        try:
+            return src.log(job_id), None
+        except RuntimeError as error:  # logs expire after 90 days
+            return None, error
+
+    if len(failed_shard_jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(failed_shard_jobs))) as pool:
+            log_results = [fut.result() for fut in [pool.submit(_fetch_log, int(job["id"])) for _, _, job, _ in failed_shard_jobs]]
+    else:
+        log_results = [_fetch_log(int(job["id"])) for _, _, job, _ in failed_shard_jobs]
+
+    for (run_id, run, job, shard), (text, error) in zip(failed_shard_jobs, log_results):
+        if error is not None:
+            stop_if_rate_limited(error)
+            print(f"warning: job {job['id']}: {error}", file=sys.stderr)
+            continue
+        assert text is not None
+        for item in parse_log(text):
+            if matches(item, test, file):
+                failures.append({**item, "source": "log", "run_id": run_id,
+                                 "attempt": job.get("run_attempt"), "shard": shard,
+                                 "sha": run.get("head_sha"), "branch": run.get("head_branch"),
+                                 "fork": is_fork(run), "head_repository_id": run.get("head_repository_id"),
+                                 "at": job.get("started_at"), "job_url": job.get("html_url")})
     coverage = {"runs_inspected": len(picked) - unreadable, "runs_unreadable": unreadable,
                 "main_runs_inspected": sum(1 for r in picked.values() if r.get("head_branch") == "main")}
     return failures, coverage, jobs_by_run
@@ -510,13 +569,47 @@ def rerun_outcome(failure: Mapping, sha_runs: Iterable[Mapping], later_jobs: Ite
 
 def enrich(src: Source, failures: list[dict], jobs_by_run: Mapping[int, list[dict]], lookup_prs: bool) -> None:
     """Add job links, re-run outcomes, main/PR labels and PR numbers."""
+    unique_shas = list(dict.fromkeys(str(item["sha"]) for item in failures if item.get("sha")))
+    sha_runs_map: dict[str, tuple[list[dict], RuntimeError | None]] = {}
+
+    def _get_sha_runs(sha: str) -> tuple[list[dict], RuntimeError | None]:
+        try:
+            return src.sha_runs(sha), None
+        except RuntimeError as error:
+            return [], error
+
+    if len(unique_shas) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unique_shas))) as pool:
+            futs = {sha: pool.submit(_get_sha_runs, sha) for sha in unique_shas}
+            for sha in unique_shas:
+                sha_runs_map[sha] = futs[sha].result()
+    else:
+        for sha in unique_shas:
+            sha_runs_map[sha] = _get_sha_runs(sha)
+
+    pr_branches = list(dict.fromkeys(
+        str(item.get("branch") or "")
+        for item in failures
+        if lookup_prs and not (item.get("branch") == "main" and not item.get("fork")) and not item.get("fork")
+    ))
+    pr_map: dict[str, int | None] = {}
+    if len(pr_branches) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pr_branches))) as pool:
+            pfuts = {br: pool.submit(src.pr_for_branch, br) for br in pr_branches}
+            for br in pr_branches:
+                pr_map[br] = pfuts[br].result()
+    else:
+        for br in pr_branches:
+            pr_map[br] = src.pr_for_branch(br)
+
     for item in failures:
         run_id = int(item["run_id"])
-        try:
-            sha_runs = src.sha_runs(str(item["sha"])) if item.get("sha") else []
-        except RuntimeError as error:  # the failure stays listed; only its re-run evidence is lost
-            stop_if_rate_limited(error)
-            print(f"warning: runs of {item.get('sha')}: {error}", file=sys.stderr)
+        if item.get("sha"):
+            sha_runs, sha_err = sha_runs_map[str(item["sha"])]
+            if sha_err is not None:
+                stop_if_rate_limited(sha_err)
+                print(f"warning: runs of {item.get('sha')}: {sha_err}", file=sys.stderr)
+        else:
             sha_runs = []
         run = next((r for r in sha_runs if r.get("id") == run_id), {"id": run_id, "status": "completed"})
         jobs = jobs_by_run.get(run_id)
@@ -536,7 +629,7 @@ def enrich(src: Source, failures: list[dict], jobs_by_run: Mapping[int, list[dic
         item["where"] = "main" if item.get("branch") == "main" and not item.get("fork") else "pr"
         # A fork's branch name says nothing about this repository's pull requests.
         if lookup_prs and item["where"] == "pr" and not item.get("fork"):
-            item["pr"] = src.pr_for_branch(str(item.get("branch") or ""))
+            item["pr"] = pr_map.get(str(item.get("branch") or ""))
 
 
 def estimate_calls(source: str, max_main_runs: int, max_runs: int, max_reports: int) -> int:
