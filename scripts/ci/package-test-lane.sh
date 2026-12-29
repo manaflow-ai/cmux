@@ -215,7 +215,16 @@ sanitize_link_flags=(-Xlinker -no_compact_unwind)
 # builds and the test runs below share it (scripts/ci/swift-test-debug-info.sh).
 # shellcheck source=scripts/ci/swift-test-debug-info.sh
 source "$(dirname "${BASH_SOURCE[0]}")/swift-test-debug-info.sh" || exit 2
-git config --global --add safe.directory "$(pwd -P)"
+# Mark this checkout safe for git via env rather than mutating shared ~/.gitconfig
+# (concurrent lanes or parallel tests racing on ~/.gitconfig.lock exit 255).
+_lane_safe_dir="$(pwd -P)"
+_git_cfg_n="${GIT_CONFIG_COUNT:-0}"
+case "$_git_cfg_n" in
+  ''|*[!0-9]*) _git_cfg_n=0 ;;
+esac
+export "GIT_CONFIG_KEY_${_git_cfg_n}=safe.directory"
+export "GIT_CONFIG_VALUE_${_git_cfg_n}=${_lane_safe_dir}"
+export "GIT_CONFIG_COUNT=$((_git_cfg_n + 1))"
 # A reused .build drops its build outputs when a binary target's headers
 # change (CCmuxAppFFI or GhosttyNextKit pin): scripts/ci/swiftpm-binary-module-guard.sh.
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
