@@ -25,7 +25,13 @@ final class PaneTypeMenuButton: NSView {
         let chevronHalfWidth: CGFloat
         let chevronRise: CGFloat
     }
+    struct AppliedColors: Equatable {
+        let stroke: CGColor
+        let fill: CGColor?
+        let lineWidth: CGFloat
+    }
     private var lastLayoutKey: LayoutKey?
+    private(set) var appliedColors: AppliedColors?
     private lazy var pointer = PointerHover(self) { [weak self] hovering in
         self?.updateColors()
         self?.onHoverChange?(hovering)
@@ -41,6 +47,7 @@ final class PaneTypeMenuButton: NSView {
     var onAccessibilityFocus: ((Bool) -> Void)?
     var isHighlighted = false {
         didSet {
+            guard isHighlighted != oldValue else { return }
             glyph?.isHighlighted = isHighlighted
             glyph?.hover.state.pressed = isHighlighted
             updateColors()
@@ -112,8 +119,11 @@ final class PaneTypeMenuButton: NSView {
             addSubview(made)
             glyph = made
         }
-        glyph?.isHidden = !plates || inline
-        glyph?.frame = bounds
+        if let glyph {
+            let hideGlyph = !plates || inline
+            if glyph.isHidden != hideGlyph { glyph.isHidden = hideGlyph }
+            if glyph.frame != bounds { glyph.frame = bounds }
+        }
         let scale = window?.backingScaleFactor ?? 2
         // The split look's ⌄ leans half a step toward its + (NewTabButtonView leans the + back).
         let lean = style == .split && !inline ? Metrics.space1 / 2 : 0
@@ -168,19 +178,24 @@ final class PaneTypeMenuButton: NSView {
 
     private func updateColors() {
         let hovering = isHovered, pressed = isHighlighted
+        let next: AppliedColors = performWithTheme {
+            let stroke = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed).cgColor
+            let fill: CGColor? = switch style {
+            case .circles: ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor
+            case .split:
+                PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
+                                    hoverStyle: .plate, segment: .leading)?.cgColor
+            case .plates, .glyphs, .merged: nil
+            }
+            return AppliedColors(stroke: stroke, fill: fill, lineWidth: Metrics.addGlyphLineWidth)
+        }
+        guard appliedColors != next else { return }
+        appliedColors = next
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        performWithTheme {
-            chevronLayer.strokeColor = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed).cgColor
-            chevronLayer.lineWidth = Metrics.addGlyphLineWidth
-            switch style {
-            case .circles: fillLayer.backgroundColor = ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor
-            case .split:
-                fillLayer.backgroundColor = PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
-                                                                hoverStyle: .plate, segment: .leading)?.cgColor
-            case .plates, .glyphs, .merged: fillLayer.backgroundColor = nil
-            }
-        }
+        chevronLayer.strokeColor = next.stroke
+        chevronLayer.lineWidth = next.lineWidth
+        fillLayer.backgroundColor = next.fill
         CATransaction.commit()
     }
 
