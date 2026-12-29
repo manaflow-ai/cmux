@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { openOverlay, isRendered } from "../src/ui/openOverlay";
@@ -301,7 +301,7 @@ describe("Wave 69 hidden-tab guards", () => {
     expect(restedCount).toBe(1);
   });
 
-  test("ReadingSettings cancels pending print rAF when page hides", async () => {
+  test("ReadingSettings prints after popover unmounts when visible and cancels pending print rAF when page hides", async () => {
     const doc = installDom();
     const view = doc.defaultView!;
     const queuedFrames = new Map<number, FrameRequestCallback>();
@@ -322,50 +322,74 @@ describe("Wave 69 hidden-tab guards", () => {
     root = createRoot(host);
 
     let prints = 0;
-    let openState = true;
+    let reopen!: () => void;
     const strings = createStrings(enStrings, ["en"]);
 
-    await act(async () => {
-      root!.render(
+    function StatefulHost() {
+      const [open, setOpen] = useState(true);
+      reopen = () => setOpen(true);
+      return (
         <UiProvider container={doc.body}>
-          <ReadingSettings
-            open={openState}
-            onOpenChange={(next) => {
-              openState = next;
-            }}
-            anchor={anchor}
-            settings={{}}
-            strings={strings}
-            actions={{ set() {}, reset() {} }}
-            onPrint={() => {
-              prints += 1;
-            }}
-          />
-        </UiProvider>,
+          {open ? (
+            <ReadingSettings
+              open
+              onOpenChange={setOpen}
+              anchor={anchor}
+              settings={{}}
+              strings={strings}
+              actions={{ set() {}, reset() {} }}
+              onPrint={() => {
+                prints += 1;
+              }}
+            />
+          ) : null}
+        </UiProvider>
       );
+    }
+
+    await act(async () => {
+      root!.render(<StatefulHost />);
     });
 
-    const printButton = doc.querySelector<HTMLButtonElement>(".md-print-button")!;
-    expect(printButton).not.toBeNull();
-
+    // Clicking Print unmounts ReadingSettings via React state, yet the visible rAF still calls onPrint().
+    const firstPrintBtn = doc.querySelector<HTMLButtonElement>(".md-print-button")!;
+    expect(firstPrintBtn).not.toBeNull();
     await act(async () => {
-      printButton.click();
+      firstPrintBtn.click();
+    });
+    expect(doc.querySelector(".md-print-button")).toBeNull();
+    expect(queuedFrames.size).toBe(1);
+    const firstCb = [...queuedFrames.values()][0]!;
+    queuedFrames.clear();
+    firstCb(performance.now());
+    expect(prints).toBe(1);
+
+    // Reopen, click Print, then hide before the frame fires: pending print rAF is cancelled.
+    await act(async () => {
+      reopen();
+    });
+    const secondPrintBtn = doc.querySelector<HTMLButtonElement>(".md-print-button")!;
+    expect(secondPrintBtn).not.toBeNull();
+    await act(async () => {
+      secondPrintBtn.click();
     });
     expect(queuedFrames.size).toBe(1);
-    expect(prints).toBe(0);
 
-    // Hiding before rAF fires cancels the pending print frame.
     await act(async () => {
       dispatchVisibility(doc, true);
     });
     expect(queuedFrames.size).toBe(0);
-    expect(prints).toBe(0);
+    expect(prints).toBe(1);
 
     // Clicking Print while already hidden never schedules rAF or calls onPrint.
     await act(async () => {
-      printButton.click();
+      reopen();
+    });
+    const hiddenPrintBtn = doc.querySelector<HTMLButtonElement>(".md-print-button")!;
+    await act(async () => {
+      hiddenPrintBtn.click();
     });
     expect(queuedFrames.size).toBe(0);
-    expect(prints).toBe(0);
+    expect(prints).toBe(1);
   });
 });

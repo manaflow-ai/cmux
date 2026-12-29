@@ -64,6 +64,38 @@ const isModified = (values: MarkdownReadingValues) => {
 
 /** Pixels of pointer travel per point while scrubbing the font size readout. */
 const FONT_SIZE_SCRUB_PX = 6;
+const pendingPrints = new WeakMap<Document, () => void>();
+
+function scheduleVisiblePrint(doc: Document, onPrint: () => void): void {
+  if (isPageHidden(doc)) return;
+  pendingPrints.get(doc)?.();
+  const view = doc.defaultView ?? window;
+  let cancelled = false;
+  let frameId = 0;
+  let stopVisibility: (() => void) | undefined;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (frameId) view.cancelAnimationFrame?.(frameId);
+    stopVisibility?.();
+    stopVisibility = undefined;
+    if (pendingPrints.get(doc) === cancel) pendingPrints.delete(doc);
+  };
+  pendingPrints.set(doc, cancel);
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) cancel();
+  }, doc);
+  if (isPageHidden(doc)) {
+    cancel();
+    return;
+  }
+  frameId = view.requestAnimationFrame(() => {
+    if (cancelled) return;
+    frameId = 0;
+    cancel();
+    if (!isPageHidden(doc)) onPrint();
+  });
+}
 
 export function ReadingSettings({
   open,
@@ -83,17 +115,6 @@ export function ReadingSettings({
     null,
   );
   const stopSizeScrub = useRef<() => void>(undefined);
-  const printFrame = useRef<{ view: Window; id: number } | null>(null);
-  const stopPrintVisibility = useRef<(() => void) | undefined>(undefined);
-
-  const cancelPendingPrint = () => {
-    if (printFrame.current) {
-      printFrame.current.view.cancelAnimationFrame?.(printFrame.current.id);
-      printFrame.current = null;
-    }
-    stopPrintVisibility.current?.();
-    stopPrintVisibility.current = undefined;
-  };
 
   const endSizeScrub = () => {
     stopSizeScrub.current?.();
@@ -104,13 +125,7 @@ export function ReadingSettings({
     if (active.target.hasPointerCapture?.(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
   };
 
-  useEffect(
-    () => () => {
-      endSizeScrub();
-      cancelPendingPrint();
-    },
-    [],
-  );
+  useEffect(() => endSizeScrub, []);
 
   const stepFontSize = (delta: number) => {
     const next = Math.min(r.fontSize.max, Math.max(r.fontSize.min, values.fontSize + delta));
@@ -309,21 +324,9 @@ export function ReadingSettings({
                 bare
                 className="md-reading-foot-btn md-print-button"
                 onClick={(event) => {
-                  onOpenChange(false);
                   const doc = event.currentTarget.ownerDocument;
-                  if (isPageHidden(doc)) return;
-                  cancelPendingPrint();
-                  const view = doc.defaultView ?? window;
-                  stopPrintVisibility.current = onPageVisibilityChange((hidden) => {
-                    if (hidden) cancelPendingPrint();
-                  }, doc);
-                  const id = view.requestAnimationFrame(() => {
-                    printFrame.current = null;
-                    stopPrintVisibility.current?.();
-                    stopPrintVisibility.current = undefined;
-                    if (!isPageHidden(doc)) onPrint();
-                  });
-                  printFrame.current = { view, id };
+                  onOpenChange(false);
+                  scheduleVisiblePrint(doc, onPrint);
                 }}
               >
                 <PrintIcon />
