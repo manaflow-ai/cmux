@@ -119,7 +119,7 @@ pub fn validate_catalog_params(
     operation: ResourceOperation,
     params: &mut Value,
 ) -> Result<(ResourceSelectors, Map<String, Value>), ResourceError> {
-    compiled::validate_params_compiled(operation, params)
+    compiled_eval::validate_params_compiled(operation, params)
 }
 
 /// Logs an ignored parameter once per (operation, name) per process: its name only, never
@@ -154,14 +154,14 @@ pub fn validate_operation_result(
     operation: ResourceOperation,
     result: &Value,
 ) -> Result<(), ResourceError> {
-    compiled::validate_result_compiled(operation, result)
+    compiled_eval::validate_result_compiled(operation, result)
 }
 
 pub fn validate_operation_error(
     operation: ResourceOperation,
     error: ResourceError,
 ) -> ResourceError {
-    compiled::validate_error_compiled(operation, error)
+    compiled_eval::validate_error_compiled(operation, error)
 }
 
 pub fn validate_operation_outcome(
@@ -570,7 +570,7 @@ fn check_primitive(value: &Value, descriptor: &Value, path: ValuePath<'_>) -> Re
         "base64" => {
             let raw =
                 value.as_str().ok_or_else(|| path.invalid("value must be a base64 string"))?;
-            if compiled::is_valid_standard_base64(raw) {
+            if compiled_eval::is_valid_standard_base64(raw) {
                 Ok(())
             } else {
                 Err(path.invalid("value must use canonical base64"))
@@ -717,6 +717,7 @@ fn check_number(number: f64, descriptor: &Value, path: ValuePath<'_>) -> Result<
 }
 
 mod compiled;
+mod compiled_eval;
 mod constraints;
 pub use constraints::{require_any, validate_operation_constraints, validate_param_alternatives};
 

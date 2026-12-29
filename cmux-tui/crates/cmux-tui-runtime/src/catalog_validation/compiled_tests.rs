@@ -1,7 +1,9 @@
 use base64::Engine as _;
 use serde_json::json;
 
-use super::is_valid_standard_base64;
+use super::super::ValuePath;
+use super::super::compiled_eval::{check_compiled, is_valid_standard_base64};
+use super::compile_catalog;
 use crate::catalog_validation::{
     validate_catalog_params, validate_operation_error, validate_operation_outcome,
     validate_operation_result,
@@ -180,4 +182,44 @@ fn stream_progress_lock_free_and_waiter_wakeup() {
         handle.join().expect("notifier thread");
         assert_eq!(next, Some(expected));
     }
+}
+
+#[test]
+fn named_type_aliases_preserve_shared_target() {
+    let synthetic = json!({
+        "types": {
+            "SharedTarget": {
+                "kind": "object",
+                "fields": {
+                    "id": {"required": true, "type": {"kind": "primitive", "name": "string"}}
+                },
+                "extra": false
+            },
+            "AliasA": {"kind": "ref", "name": "SharedTarget"},
+            "AliasB": {"kind": "ref", "name": "AliasA"}
+        },
+        "generics": {},
+        "errors": {},
+        "operations": {
+            "workspace.get": {
+                "params": {"selectors": {}, "fields": {}, "extra": false},
+                "result": {"kind": "ref", "name": "SharedTarget"},
+                "errors": []
+            },
+            "session.get": {
+                "params": {"selectors": {}, "fields": {}, "extra": false},
+                "result": {"kind": "ref", "name": "AliasB"},
+                "errors": []
+            }
+        }
+    });
+    let catalog = compile_catalog(&synthetic);
+    let valid = json!({"id": "ok"});
+    let invalid = json!({"id": 123});
+    let op_target = catalog.operation(ResourceOperation::WorkspaceGet).expect("workspace.get");
+    let op_alias = catalog.operation(ResourceOperation::SessionGet).expect("session.get");
+    assert!(check_compiled(&catalog, &valid, op_target.result, ValuePath::root("t")).is_ok());
+    assert!(check_compiled(&catalog, &valid, op_alias.result, ValuePath::root("a")).is_ok());
+    assert!(check_compiled(&catalog, &invalid, op_target.result, ValuePath::root("t")).is_err());
+    assert!(check_compiled(&catalog, &invalid, op_alias.result, ValuePath::root("a")).is_err());
 }
