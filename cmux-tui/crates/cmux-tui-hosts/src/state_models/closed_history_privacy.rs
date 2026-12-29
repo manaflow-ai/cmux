@@ -605,7 +605,7 @@ fn kept_pairs(part: &str, bare_keys: bool, nested: bool) -> Option<Cow<'_, str>>
                 }
                 out = Some(buf);
             }
-            (Some(buf), Some(new)) if !new.is_empty() => {
+            (Some(buf), Some(new)) if new == pair || !new.is_empty() => {
                 if kept_count > 0 {
                     buf.push_str(sep);
                 }
@@ -905,5 +905,12 @@ mod fast_path_tests {
             strip_url("https://example.com/p?access_token=secret&b=2"),
             "https://example.com/p?b=2"
         );
+    }
+
+    #[test]
+    fn strip_url_preserves_consecutive_and_trailing_empty_separators() {
+        assert_eq!(strip_url("https://h/p?a=1&token=x&&b=2"), "https://h/p?a=1&&b=2");
+        assert_eq!(strip_url("https://h/p?token=x&a=1&"), "https://h/p?a=1&");
+        assert_eq!(strip_url("https://h/p?a=1&?token=x&b=2"), "https://h/p?a=1&b=2");
     }
 }

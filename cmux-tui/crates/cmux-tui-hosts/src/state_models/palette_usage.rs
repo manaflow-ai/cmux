@@ -120,24 +120,13 @@ pub fn normalized_query(query: &str) -> String {
         }
         return String::from_utf8(buf).unwrap_or_default();
     }
-    let mut out = String::with_capacity(trimmed.len());
-    let mut pending_space = false;
-    for ch in trimmed.chars() {
-        if ch.is_whitespace() {
-            pending_space = true;
-            continue;
-        }
-        if pending_space {
+    let lowered = trimmed.to_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    for (idx, part) in lowered.split_whitespace().enumerate() {
+        if idx > 0 {
             out.push(' ');
-            pending_space = false;
         }
-        if ch.is_ascii() {
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-        }
+        out.push_str(part);
     }
     out
 }
@@ -373,5 +362,15 @@ mod fast_path_tests {
             assert_eq!(normalized_query(q), expected_norm, "norm mismatch for {q:?}");
             assert_eq!(pick_prefixes(q), reference_pick_prefixes(q), "prefixes mismatch for {q:?}");
         }
+    }
+}
+#[cfg(test)]
+mod final_sigma_tests {
+    use super::*;
+
+    #[test]
+    fn normalized_query_preserves_greek_final_sigma() {
+        assert_eq!(normalized_query("  ΟΣ  "), "ος");
+        assert_eq!(pick_prefixes("ΟΣ"), vec!["ο".to_owned(), "ος".to_owned()]);
     }
 }

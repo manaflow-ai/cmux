@@ -653,3 +653,18 @@ fn a_plugin_restart_is_one_line_of_numbers() {
     let expected = ["at", "at_ms", "delay_ms", "failures", "kind", "restarts", "side"];
     assert_eq!(keys, expected, "the line holds no text of the plugin: {text}");
 }
+
+#[test]
+fn recycled_data_is_reused_across_reader_and_writer_threads() {
+    let (_dir, log, _now) = test_log();
+    let scope = log.begin(Label::token("unix"), Label::token("cli"), br#"{"op":"ping"}"#);
+    // Simulate reply completion on a separate writer thread (like mux-line-out).
+    std::thread::spawn(move || {
+        scope.written();
+    })
+    .join()
+    .expect("writer thread");
+    // Reader thread should be able to pop the recycled allocation without panicking or leaking.
+    let scope2 = log.begin(Label::token("unix"), Label::token("cli"), br#"{"op":"ping"}"#);
+    scope2.written();
+}

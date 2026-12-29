@@ -182,29 +182,29 @@ impl Drop for Scope {
     }
 }
 
+const MAX_RECYCLED_DATA: usize = 8;
+
+/// Process-wide pool so writer threads (`mux-line-out`, `mux-ws-out`) that finish a
+/// request return its `Box<Data>` for the reader thread's next `begin`.
+static RECYCLED_DATA: parking_lot::Mutex<Vec<Box<Data>>> = parking_lot::Mutex::new(Vec::new());
+
 thread_local! {
     static CURRENT: RefCell<Option<Scope>> = const { RefCell::new(None) };
-    static RECYCLED_DATA: RefCell<Option<Box<Data>>> = const { RefCell::new(None) };
 }
 
 #[inline]
 fn recycle_data(mut data: Box<Data>) {
     data.connection = None;
-    let _ = RECYCLED_DATA.try_with(|slot| {
-        if let Ok(mut slot) = slot.try_borrow_mut()
-            && slot.is_none()
-        {
-            *slot = Some(data);
-        }
-    });
+    if let Some(mut pool) = RECYCLED_DATA.try_lock()
+        && pool.len() < MAX_RECYCLED_DATA
+    {
+        pool.push(data);
+    }
 }
 
 #[inline]
 fn alloc_data(data: Data) -> Box<Data> {
-    let reused = RECYCLED_DATA
-        .try_with(|slot| slot.try_borrow_mut().ok().and_then(|mut s| s.take()))
-        .ok()
-        .flatten();
+    let reused = RECYCLED_DATA.try_lock().and_then(|mut pool| pool.pop());
     match reused {
         Some(mut boxed) => {
             *boxed = data;
