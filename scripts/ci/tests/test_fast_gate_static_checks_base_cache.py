@@ -224,6 +224,17 @@ class StaticChecksBaseCacheTests(unittest.TestCase):
                 srv.close()
                 th.join(timeout=2)
 
+    def test_disk_cache_falls_back_to_ci_shared_cache_dir_and_honors_empty_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            shared = Path(td) / "shared"
+            shared.mkdir()
+            clean = {k: v for k, v in os.environ.items()
+                     if k not in ("CMUX_STATIC_CHECKS_BASE_CACHE_DIR", "CMUX_CI_SHARED_CACHE_DIR", "CI_SHARED_CACHE_DIR")}
+            with mock.patch.dict(os.environ, {**clean, "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
+                self.assertEqual(mod._resolve_disk_cache_dir(), shared / "static-checks-base-cache")
+            with mock.patch.dict(os.environ, {**clean, "CMUX_CI_SHARED_CACHE_DIR": "", "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
+                self.assertIsNone(mod._resolve_disk_cache_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

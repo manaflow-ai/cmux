@@ -126,4 +126,81 @@ fi
   || fail "write mode failed"
 grep -qx 'fmt --all' "$tmp/calls" || fail "write mode did not run cargo fmt --all: $(cat "$tmp/calls")"
 
-echo "cmux-tui-fmt (all 4 cases): ok"
+# 5. Per-module parallel splitting with skip_children=true: expands static mod graphs, honors
+# #[rustfmt::skip] and #[path = "..."], bails per-node on include!, and leaves ignore configs unsplit.
+mkdir -p "$tmp/tui/crates/big/src/sub" "$tmp/tui/crates/ignored/src"
+cat > "$tmp/tui/crates/big/src/lib.rs" <<'RS'
+mod alpha;
+#[path = "custom_beta.rs"]
+mod beta;
+#[rustfmt::skip]
+mod skipped_mod;
+mod has_inc;
+RS
+cat > "$tmp/tui/crates/big/src/alpha.rs" <<'RS'
+pub fn a() {}
+RS
+cat > "$tmp/tui/crates/big/src/custom_beta.rs" <<'RS'
+pub fn b() {}
+RS
+cat > "$tmp/tui/crates/big/src/skipped_mod.rs" <<'RS'
+pub fn s() {}
+RS
+cat > "$tmp/tui/crates/big/src/has_inc.rs" <<'RS'
+include!("gen.rs");
+RS
+cat > "$tmp/tui/crates/ignored/rustfmt.toml" <<'TOML'
+ignore = ["src/gen.rs"]
+TOML
+cat > "$tmp/tui/crates/ignored/src/lib.rs" <<'RS'
+mod one;
+mod two;
+mod three;
+RS
+: > "$tmp/tui/crates/ignored/src/one.rs"
+: > "$tmp/tui/crates/ignored/src/two.rs"
+: > "$tmp/tui/crates/ignored/src/three.rs"
+
+cat > "$tmp/bin/cargo" <<C
+#!/usr/bin/env bash
+if [[ "\$1" == metadata ]]; then
+  cat <<JSON
+{"workspace_root": "$tmp/tui", "packages": [
+  {"name": "big", "edition": "2024", "targets": [{"src_path": "$tmp/tui/crates/big/src/lib.rs", "edition": "2024"}]},
+  {"name": "ignored", "edition": "2024", "targets": [{"src_path": "$tmp/tui/crates/ignored/src/lib.rs", "edition": "2024"}]}
+]}
+JSON
+  exit 0
+fi
+echo "\$*" >> "\$CALLS"
+C
+chmod +x "$tmp/bin/cargo"
+
+cat > "$tmp/bin/rustfmt" <<'R'
+#!/usr/bin/env bash
+if [[ " $* " == *" --version "* ]]; then
+  echo "rustfmt 1.9.0-stable"
+  exit 0
+fi
+echo "BS=${RUSTC_BOOTSTRAP:-0} $*" >> "$RUSTFMT_CALLS"
+if [[ "${RUSTFMT_FAIL:-0}" == 1 ]]; then
+  echo "Diff in $*" >&2
+  exit 1
+fi
+R
+chmod +x "$tmp/bin/rustfmt"
+
+: > "$tmp/calls"
+: > "$tmp/rustfmt-calls"
+(cd "$tmp/tui" && CALLS="$tmp/calls" RUSTFMT_CALLS="$tmp/rustfmt-calls" CMUX_TUI_FMT_SPLIT_MIN_FILES=3 PATH="$tmp/bin:$PATH" bash "$script" --check) \
+  || fail "module-split parallel check path failed"
+grep -qE "^BS=1 --config unstable_features=true,skip_children=true --edition 2024 --check .*alpha\.rs.*custom_beta\.rs.*lib\.rs" "$tmp/rustfmt-calls" \
+  || fail "clean modules were not split with skip_children=true: $(cat "$tmp/rustfmt-calls")"
+grep -q "skipped_mod.rs" "$tmp/rustfmt-calls" \
+  && fail "#[rustfmt::skip] module must not be passed to skip_children rustfmt: $(cat "$tmp/rustfmt-calls")"
+grep -qE "^BS=0 --edition 2024 --check .*has_inc\.rs" "$tmp/rustfmt-calls" \
+  || fail "include! node did not bail per-node to recursive rustfmt: $(cat "$tmp/rustfmt-calls")"
+grep -qE "^BS=0 --edition 2024 --check .*crates/ignored/src/lib\.rs" "$tmp/rustfmt-calls" \
+  || fail "crate with rustfmt.toml ignore= was not kept unsplit: $(cat "$tmp/rustfmt-calls")"
+
+echo "cmux-tui-fmt (all 5 cases): ok"

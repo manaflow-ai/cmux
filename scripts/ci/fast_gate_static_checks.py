@@ -447,15 +447,21 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
                                 *OVERLAY_ROOTS], capture_output=True, text=True)
     if listed.returncode != 0 or untracked.returncode != 0:
         return 0
-    laid = 0
-    for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0")))):
-        src = repo / rel
-        if not src.is_file() or src.is_symlink():
-            continue
-        dst = into / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        laid += 1
+    rels = [
+        rel
+        for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+        if (repo / rel).is_file() and not (repo / rel).is_symlink()
+    ]
+    for parent in sorted({(into / rel).parent for rel in rels}):
+        parent.mkdir(parents=True, exist_ok=True)
+    if len(rels) >= 16:
+        workers = min(8, os.cpu_count() or 4)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda rel: shutil.copy2(repo / rel, into / rel), rels))
+    else:
+        for rel in rels:
+            shutil.copy2(repo / rel, into / rel)
+    laid = len(rels)
     if laid:
         print(f"static checks: laid the merge checkout's overlay ({laid} file(s) under scripts/ci and tests) on the base")
     return laid
@@ -641,7 +647,10 @@ def _resolve_disk_cache_dir() -> Path | None:
     if override:
         base = Path(override)
     else:
-        shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+        if "CMUX_CI_SHARED_CACHE_DIR" in os.environ:
+            shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+        else:
+            shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
         if not shared:
             return None
         base = Path(shared) / "static-checks-base-cache"
@@ -755,15 +764,26 @@ def _overlay_digest(repo: Path) -> str:
                                 *OVERLAY_ROOTS], capture_output=True, text=True)
     if listed.returncode != 0 or untracked.returncode != 0:
         return ""
-    for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0")))):
-        src = repo / rel
-        if not src.is_file() or src.is_symlink():
-            continue
+    rels = [
+        rel
+        for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+        if (repo / rel).is_file() and not (repo / rel).is_symlink()
+    ]
+    def _hash_rel(rel: str) -> str | None:
         try:
-            data = src.read_bytes()
+            return hashlib.sha256((repo / rel).read_bytes()).hexdigest()
         except OSError:
+            return None
+    if len(rels) >= 32:
+        workers = min(8, os.cpu_count() or 4)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            digests = list(pool.map(_hash_rel, rels))
+    else:
+        digests = [_hash_rel(rel) for rel in rels]
+    for rel, dig in zip(rels, digests):
+        if dig is None:
             return ""
-        h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(data).hexdigest().encode("ascii") + b"\n")
+        h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
     return h.hexdigest()
 
 

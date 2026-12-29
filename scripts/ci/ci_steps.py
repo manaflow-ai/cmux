@@ -431,7 +431,10 @@ def _built_inputs_prismd_socket() -> str | None:
 def _built_inputs_shared_file(tree: str) -> Path | None:
     if not _built_inputs_shared_enabled():
         return None
-    shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+    if "CMUX_CI_SHARED_CACHE_DIR" in os.environ:
+        shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+    else:
+        shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
     if not shared:
         return None
     return Path(shared) / "built-inputs" / f"{tree}.txt"

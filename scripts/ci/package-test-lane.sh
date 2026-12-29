@@ -175,8 +175,13 @@ esac
 # the physical core count unless the caller set one. The variable is
 # experimental in swift-testing and is ignored by a toolchain without it.
 if [ -z "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-}" ]; then
-  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$(sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+  _swt_cpus="$(sysctl -n hw.physicalcpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]] && [ "$CMUX_CI_CPU_BUDGET" -lt "$_swt_cpus" ]; then
+    _swt_cpus="$CMUX_CI_CPU_BUDGET"
+  fi
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$_swt_cpus"
   export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+  unset _swt_cpus
 fi
 if [ "$phase" = suite ]; then
   echo "Swift Testing configured width: SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
@@ -838,6 +843,12 @@ expand_each_filters() {
         --out "$targeted_all_tests" --xctest-out "$targeted_xctest_tests" \
       < /dev/null > /dev/null 2> "$discovery_log" || discovery_status=$?
     [ ! -f "$targeted_all_tests" ] || cp "$targeted_all_tests" "$list"
+  elif [ "${linux_direct_xctest:-0}" = 1 ]; then
+    SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
+      -- python3 scripts/ci/run_swift_test_bundle.py --list --linux-binary "$linux_xctest_bin" \
+        --out "$targeted_all_tests" --xctest-out "$targeted_xctest_tests" \
+      < /dev/null > /dev/null 2> "$discovery_log" || discovery_status=$?
+    [ ! -f "$targeted_all_tests" ] || cp "$targeted_all_tests" "$list"
   else
     SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
       -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
@@ -1385,6 +1396,32 @@ run_suite() {
   echo "::endgroup::"
   fi
   fi
+  # On Linux, SwiftPM builds one ELF *PackageTests.xctest binary under .build/<triple>/<config>.
+  # Discover and run filters directly against it via run_swift_test_bundle.py --linux-binary to skip
+  # SwiftPM `[0/1] Planning build` on `swift test list` and every `swift test --skip-build --filter`.
+  local linux_direct_xctest=0 linux_xctest_bin=""
+  if [ "$lane_os" = Linux ] && [ "$targeted_build" != 1 ] && [ "${CMUX_SWIFT_LINUX_DIRECT_XCTEST:-1}" != 0 ]; then
+    local linux_cfg="${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" linux_bins=() cand_bin=""
+    for cand_bin in "$scratch"/x86_64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest \
+                    "$scratch"/aarch64-unknown-linux-gnu/"$linux_cfg"/*PackageTests.xctest; do
+      [ -f "$cand_bin" ] && [ -x "$cand_bin" ] && linux_bins+=("$cand_bin")
+    done
+    if [ "${#linux_bins[@]}" -eq 0 ] && declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+      local linux_bp=""
+      linux_bp="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="${suite_swift_ver_b64:-}" swiftpm_cached_bin_path "$suite_package" "${configuration[@]}" 2>/dev/null || true)"
+      if [ -n "$linux_bp" ] && [ -d "$linux_bp" ]; then
+        for cand_bin in "$linux_bp"/*PackageTests.xctest; do
+          [ -f "$cand_bin" ] && [ -x "$cand_bin" ] && linux_bins+=("$cand_bin")
+        done
+      fi
+    fi
+    if [ "${#linux_bins[@]}" -eq 1 ]; then
+      linux_xctest_bin="${linux_bins[0]}"
+      targeted_all_tests="$(mktemp -t swift-suite-all-tests.XXXXXX)"
+      targeted_xctest_tests="$(mktemp -t swift-suite-xctest-tests.XXXXXX)"
+      linux_direct_xctest=1
+    fi
+  fi
   # swift build copies String Catalogs into the resource bundles uncompiled; without the
   # compiled <lang>.lproj tables, localization suites fail (cmux-next.yml runs the same step).
   # (xcstringstool is Xcode's: on Linux the listed packages have no catalogs, and their CI job proves it.)
@@ -1432,7 +1469,7 @@ run_suite() {
   local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites=0 not_run_why="" rows=()
   local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
   local suite_package_abs=""
-  [ "$targeted_build" != 1 ] || suite_package_abs="$(cd "$suite_package" && pwd -P)"
+  [ "$targeted_build" != 1 ] && [ "$linux_direct_xctest" != 1 ] || suite_package_abs="$(cd "$suite_package" && pwd -P)"
   for filter in "${suite_filters[@]}"; do
     echo "::group::swift test --filter $filter"
     log="$(mktemp -t swift-suite-test.XXXXXX)"
@@ -1447,6 +1484,15 @@ run_suite() {
         -- python3 scripts/ci/run_swift_test_bundle.py "${targeted_bundle_args[@]}" \
           --xctest "$targeted_xctest_tool" --helper "$targeted_testing_helper" \
           --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+          --cwd "$suite_package_abs" \
+          --tests "$targeted_all_tests" --xctest-tests "$targeted_xctest_tests" \
+          --filter "$(swift_filter "$filter")" < /dev/null || status=$?
+    elif [ "$linux_direct_xctest" = 1 ]; then
+      python3 scripts/ci/hung_test_watchdog.py \
+        --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
+        --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \
+        --sample-seconds 5 --label "$filter" --log "$log" \
+        -- python3 scripts/ci/run_swift_test_bundle.py --linux-binary "$linux_xctest_bin" \
           --cwd "$suite_package_abs" \
           --tests "$targeted_all_tests" --xctest-tests "$targeted_xctest_tests" \
           --filter "$(swift_filter "$filter")" < /dev/null || status=$?

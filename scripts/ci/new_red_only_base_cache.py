@@ -640,7 +640,10 @@ def resolve_disk_cache_dir(env: Mapping[str, str] | None = None, *, create: bool
     if explicit:
         cache_dir = Path(explicit)
     else:
-        shared = (source.get("CMUX_CI_SHARED_CACHE_DIR") or "").strip()
+        if "CMUX_CI_SHARED_CACHE_DIR" in source:
+            shared = (source.get("CMUX_CI_SHARED_CACHE_DIR") or "").strip()
+        else:
+            shared = (source.get("CI_SHARED_CACHE_DIR") or "").strip()
         if not shared:
             return None
         shared_path = Path(shared)

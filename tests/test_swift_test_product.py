@@ -524,6 +524,126 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             self.assertEqual(out_file.read_text(encoding="utf-8").splitlines(),
                              ["SingleTargetTests.XCSuite/testXC", "SingleTargetTests.STSuite/testST"])
 
+    def test_linux_binary_list_and_run_bypass_swiftpm_and_handle_xctest_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = root / "bin_calls.log"
+            bin_path = root / "DemoPackageTests.xctest"
+            bin_path.write_text(
+                "#!/bin/bash\n"
+                f"echo \"$*\" >> '{calls}'\n"
+                "if [ \"$1\" = --dump-tests-json ]; then\n"
+                "  printf '{\"name\":\"All tests\",\"tests\":[{\"name\":\"debug.xctest\",\"tests\":[{\"name\":\"DemoTests.XCSuite\",\"tests\":[{\"name\":\"testOne\"},{\"name\":\"testTwo\"}]}]}]}\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = --testing-library ] && [ \"$3\" = --list-tests ]; then\n"
+                "  if [ \"${XCTEST_ONLY:-0}\" = 1 ]; then exit 69; fi\n"
+                "  printf 'DemoTests.STSuite/ok()\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = --testing-library ] && [ \"$3\" = --filter ]; then\n"
+                "  printf '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "printf \"Test Suite 'Selected tests' passed at 2026-12-29 00:00:00.000\\n\"\n"
+                "printf '\\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds\\n'\n",
+                encoding="utf-8",
+            )
+            bin_path.chmod(0o755)
+            out_all = root / "all.txt"
+            out_xc = root / "xc.txt"
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                 "--linux-binary", str(bin_path), "--out", str(out_all), "--xctest-out", str(out_xc)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(out_xc.read_text(encoding="utf-8").splitlines(),
+                             ["DemoTests.XCSuite/testOne", "DemoTests.XCSuite/testTwo"])
+            self.assertEqual(out_all.read_text(encoding="utf-8").splitlines(),
+                             ["DemoTests.XCSuite/testOne", "DemoTests.XCSuite/testTwo", "DemoTests.STSuite/ok()"])
+
+            calls.write_text("", encoding="utf-8")
+            run_res = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"),
+                 "--linux-binary", str(bin_path), "--cwd", str(root),
+                 "--tests", str(out_all), "--xctest-tests", str(out_xc),
+                 "--filter", "^DemoTests($|[./(])"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(run_res.returncode, 0, run_res.stdout + run_res.stderr)
+            recorded = calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(recorded[0], "DemoTests.XCSuite/testOne,DemoTests.XCSuite/testTwo")
+            self.assertEqual(recorded[1], "--testing-library swift-testing --filter ^DemoTests($|[./(])")
+
+            res_xc_only = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                 "--linux-binary", str(bin_path), "--out", str(out_all), "--xctest-out", str(out_xc)],
+                env={**os.environ, "XCTEST_ONLY": "1"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res_xc_only.returncode, 0, res_xc_only.stdout + res_xc_only.stderr)
+            self.assertEqual(out_all.read_text(encoding="utf-8").splitlines(),
+                             ["DemoTests.XCSuite/testOne", "DemoTests.XCSuite/testTwo"])
+
+    def test_linux_suite_uses_direct_xctest_and_caps_swt_width_to_cpu_budget(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci")
+            pkg = repo / "Packages/Shared/Demo"
+            pkg.mkdir(parents=True)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n", encoding="utf-8")
+            (repo / "scripts/ci/swift-linux-packages.txt").write_text(
+                "Packages/Shared/Demo DemoTests -\n", encoding="utf-8"
+            )
+            swift_calls = root / "swift_calls.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_swift = bin_dir / "swift"
+            fake_swift.write_text(
+                "#!/bin/bash\n"
+                f"echo \"$*\" >> '{swift_calls}'\n"
+                "if [ \"$1\" = --version ]; then echo 'Swift version 6.3.3'; exit 0; fi\n"
+                "if [ \"$1\" = package ] && [ \"$2\" = resolve ]; then exit 0; fi\n"
+                "if [ \"$1\" = build ] && [ \"$2\" = --build-tests ]; then\n"
+                f"  mkdir -p '{pkg}/.build/x86_64-unknown-linux-gnu/debug'\n"
+                f"  cat > '{pkg}/.build/x86_64-unknown-linux-gnu/debug/DemoPackageTests.xctest' <<'BIN'\n"
+                "#!/bin/bash\n"
+                "if [ \"$1\" = --dump-tests-json ]; then echo '{\"name\":\"All\",\"tests\":[]}'; exit 0; fi\n"
+                "if [ \"$1\" = --testing-library ] && [ \"$3\" = --list-tests ]; then echo 'DemoTests.S/ok()'; exit 0; fi\n"
+                "echo '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.'\n"
+                "BIN\n"
+                f"  chmod +x '{pkg}/.build/x86_64-unknown-linux-gnu/debug/DemoPackageTests.xctest'\n"
+                "  echo 'Build complete! (0.10s)'\n"
+                "  exit 0\n"
+                "fi\n"
+                "echo 'unexpected swift invocation' >&2\n"
+                "exit 99\n",
+                encoding="utf-8",
+            )
+            fake_swift.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k != "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"}
+            env.update({
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "CMUX_PACKAGE_LANE_TEST_OS": "Linux",
+                "CMUX_CI_CPU_BUDGET": "2",
+                "RUNNER_TEMP": str(root / "tmp"),
+            })
+            (root / "tmp").mkdir()
+            res = subprocess.run(
+                ["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/Shared/Demo", "DemoTests"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=2", res.stdout)
+            calls_text = swift_calls.read_text(encoding="utf-8")
+            self.assertNotIn("test list", calls_text)
+            self.assertNotIn("test --skip-build", calls_text)
+            self.assertNotIn("--filter", calls_text)
+
 
 if __name__ == "__main__":
     unittest.main()
+

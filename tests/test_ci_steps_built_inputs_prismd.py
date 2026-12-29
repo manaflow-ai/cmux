@@ -165,6 +165,15 @@ class BuiltInputsPrismdCacheTest(unittest.TestCase):
                 self.assertEqual(second, first)
                 self.assertEqual(len((repo / "builder-calls.log").read_text().splitlines()), 1)
 
+    def test_shared_disk_cache_falls_back_to_ci_shared_cache_dir_respecting_yield_if_set(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            shared = Path(td) / "shared"
+            env = {k: v for k, v in os.environ.items() if k not in ("CMUX_CI_SHARED_CACHE_DIR", "CI_SHARED_CACHE_DIR")}
+            with mock.patch.dict(os.environ, {**env, "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
+                self.assertEqual(ci_steps._built_inputs_shared_file("deadbeef"), shared / "built-inputs" / "deadbeef.txt")
+            with mock.patch.dict(os.environ, {**env, "CMUX_CI_SHARED_CACHE_DIR": "", "CI_SHARED_CACHE_DIR": str(shared)}, clear=True):
+                self.assertIsNone(ci_steps._built_inputs_shared_file("deadbeef"))
+
 
 if __name__ == "__main__":
     unittest.main()

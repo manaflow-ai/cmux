@@ -340,6 +340,107 @@ def list_bundles(args: argparse.Namespace) -> int:
     return 0
 
 
+def _list_linux_xctest(binary: Path, env: dict[str, str]) -> tuple[list[str], int, str]:
+    xc = subprocess.run(
+        [str(binary), "--dump-tests-json"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if xc.returncode != 0:
+        return [], xc.returncode, (xc.stdout or "") + (xc.stderr or "")
+    raw = (xc.stdout or "").strip()
+    if not raw:
+        return [], 0, ""
+    try:
+        data = json.loads(raw)
+    except ValueError as err:
+        return [], 1, f"error: invalid --dump-tests-json output from {binary}: {err}\n"
+    xc_cases: list[str] = []
+    _collect_xctest_cases(data, xc_cases)
+    return xc_cases, 0, ""
+
+
+def _list_linux_swift_testing(binary: Path, env: dict[str, str]) -> tuple[list[str], int, str]:
+    st = subprocess.run(
+        [str(binary), "--testing-library", "swift-testing", "--list-tests"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if st.returncode == 0:
+        return [line.strip() for line in st.stdout.splitlines() if line.strip()], 0, ""
+    if st.returncode == 69:
+        return [], 0, ""
+    return [], st.returncode, (st.stdout or "") + (st.stderr or "")
+
+
+def list_linux_binary(args: argparse.Namespace) -> int:
+    """Discover XCTest and Swift Testing cases directly from a built Linux *PackageTests.xctest binary."""
+    binary = Path(args.linux_binary).resolve()
+    if not binary.is_file():
+        print(f"error: Linux test binary not found: {binary}", file=sys.stderr, flush=True)
+        return 1
+    env = os.environ.copy()
+    env.pop("SWIFT_TESTING_ENABLED", None)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_xc = pool.submit(_list_linux_xctest, binary, env)
+        f_st = pool.submit(_list_linux_swift_testing, binary, env)
+        xc_cases, xc_rc, xc_err = f_xc.result()
+        st_cases, st_rc, st_err = f_st.result()
+    for rc, err_text in ((xc_rc, xc_err), (st_rc, st_err)):
+        if rc != 0:
+            if err_text:
+                sys.stderr.write(err_text)
+                sys.stderr.flush()
+            return rc
+    all_cases = xc_cases + st_cases
+    if args.xctest_out:
+        args.xctest_out.write_text(("\n".join(xc_cases) + "\n") if xc_cases else "", encoding="utf-8")
+    if args.out:
+        args.out.write_text(("\n".join(all_cases) + "\n") if all_cases else "", encoding="utf-8")
+    else:
+        for line in all_cases:
+            print(line)
+    return 0
+
+
+def run_linux_binary(args: argparse.Namespace) -> int:
+    """Run one test filter directly against a built Linux *PackageTests.xctest binary without SwiftPM planning."""
+    binary = Path(args.linux_binary).resolve()
+    if not binary.is_file():
+        print(f"error: Linux test binary not found: {binary}", file=sys.stderr, flush=True)
+        return 1
+    pattern = re.compile(args.filter)
+    xctest_names = read_tests(args.xctest_tests)
+    xctest_set = set(xctest_names)
+    xctest_selected = [name for name in xctest_names if pattern.search(name)]
+    swift_selected = [
+        name for name in read_tests(args.tests) if name not in xctest_set and pattern.search(name)
+    ]
+    if not xctest_selected and not swift_selected:
+        print(f"error: no test matches --filter {args.filter}", flush=True)
+        return 1
+    status = 0
+    if xctest_selected:
+        xc_env = os.environ.copy()
+        xc_env["SWIFT_TESTING_ENABLED"] = "0"
+        status |= run_phase([str(binary), ",".join(xctest_selected)], xc_env, args.cwd)
+    if swift_selected:
+        st_env = os.environ.copy()
+        st_env.pop("SWIFT_TESTING_ENABLED", None)
+        status |= run_phase(
+            [str(binary), "--testing-library", "swift-testing", "--filter", args.filter],
+            st_env,
+            args.cwd,
+        )
+    return status
+
+
 def run_phase(command: list[str], env: dict[str, str], cwd: str) -> int:
     sys.stdout.flush()
     status = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, check=False).returncode
@@ -353,17 +454,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument(
         "--bundle",
-        required=True,
+        default=[],
         action="append",
         help="a built .xctest bundle (repeat for one bundle per test target)",
+    )
+    parser.add_argument(
+        "--linux-binary",
+        default="",
+        help="built Linux *PackageTests.xctest ELF binary (bypasses SwiftPM planning on Linux)",
     )
     parser.add_argument("--list", action="store_true", help="discover tests in --bundle(s) instead of running them")
     parser.add_argument("--xctest-helper", default="", help="path of swiftpm-xctest-helper (with --list)")
     parser.add_argument("--out", type=Path, default=None, help="write all discovered tests here (with --list)")
     parser.add_argument("--xctest-out", type=Path, default=None, help="write discovered XCTest tests here (with --list)")
     parser.add_argument("--xctest", default="", help="path of xctest (xcrun --find xctest)")
-    parser.add_argument("--helper", required=True, help="path of swiftpm-testing-helper")
-    parser.add_argument("--platform", required=True, help="xcrun --sdk macosx --show-sdk-platform-path")
+    parser.add_argument("--helper", default="", help="path of swiftpm-testing-helper")
+    parser.add_argument("--platform", default="", help="xcrun --sdk macosx --show-sdk-platform-path")
     parser.add_argument("--sdk", default="", help="xcrun --sdk macosx --show-sdk-path (SDKROOT default)")
     parser.add_argument("--tests", type=Path, default=None, help="`swift test list` output")
     parser.add_argument(
@@ -372,6 +478,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cwd", default="", help="the package directory")
     parser.add_argument("--filter", default="")
     args = parser.parse_args(argv)
+    if args.linux_binary:
+        if args.list:
+            return list_linux_binary(args)
+        for flag, val in (("--tests", args.tests), ("--xctest-tests", args.xctest_tests),
+                          ("--cwd", args.cwd), ("--filter", args.filter)):
+            if not val:
+                parser.error(f"{flag} is required with --linux-binary unless --list is set")
+        return run_linux_binary(args)
+    for flag, val in (("--bundle", args.bundle), ("--helper", args.helper), ("--platform", args.platform)):
+        if not val:
+            parser.error(f"{flag} is required unless --linux-binary is set")
     if args.list:
         return list_bundles(args)
     for flag, val in (("--xctest", args.xctest), ("--tests", args.tests), ("--xctest-tests", args.xctest_tests),

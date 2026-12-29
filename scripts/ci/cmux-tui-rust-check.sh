@@ -245,9 +245,9 @@ fi
 # A synced copy without the gitlink (rbx lanes have their own snapshot repository)
 # already holds ghostty-next's files: use them.
 ghostty_next_status=""
-[[ "$mode" == api-compat* ]] || ghostty_next_status="$(git -C "$root" submodule status ghostty-next 2>/dev/null || true)"
-if [[ "$mode" == api-compat* ]]; then
-  echo "ghostty-next: not needed by $mode (cmux-api-compat builds only serde)"
+[[ "$mode" == api-compat* || "$mode" == fmt ]] || ghostty_next_status="$(git -C "$root" submodule status ghostty-next 2>/dev/null || true)"
+if [[ "$mode" == api-compat* || "$mode" == fmt ]]; then
+  echo "ghostty-next: not needed by $mode"
 elif [[ -z "$ghostty_next_status" && -f "$root/ghostty-next/build.zig" ]]; then
   echo "ghostty-next: no gitlink in this tree (a synced copy); using the files present"
 elif ! git -C "$root" submodule update --init --depth 1 ghostty-next; then
@@ -372,7 +372,7 @@ warm_target_guard() {
   fi
   mkdir -p "$dir" && printf '%s\n' "$want" >"$stamp"
 }
-warm_target_guard
+[[ "$mode" == fmt ]] || warm_target_guard
 # Go's caches for cmux-tailnet's build script (crates/cmux-tailnet/build.rs runs
 # `go build` for libtailscale), in this checkout's .build, which a warm slot keeps,
 # so the Go toolchain libtailscale's go.mod selects and its modules are fetched
@@ -529,9 +529,10 @@ load_base_red() {
 # every other caller -- the fast-checks Rust setup, acpmux-lib-under-load.sh, affected_tests_measure.sh
 # -- shares it, so no two of them can run a different cargo-nextest.
 nextest_installer="$script_dir/install-nextest.sh"
-nextest_version="$(bash "$nextest_installer" --print-version)"
+nextest_version=""
 ensure_nextest() {
   local have dir
+  [[ -n "$nextest_version" ]] || nextest_version="$(bash "$nextest_installer" --print-version)"
   have="$(cargo nextest --version 2>/dev/null | head -n 1 || true)"
   if [[ "$have" != "cargo-nextest $nextest_version "* ]]; then
     dir="$(CMUX_NEXTEST_TOOLS_ROOT="$root/.build/tools" bash "$nextest_installer")" || return 3
