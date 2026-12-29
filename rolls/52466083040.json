@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52466083040",
+  "recorded_at": "2026-12-29T06:59:38Z",
+  "reason": "cmux-tui 874e6f3787d4 changes the image's cmux-tui (pinned 94f43e0a4fd4)",
+  "dry_run": false,
+  "cmux_tui": "874e6f3787d4accd6a79e67e261cc12a9cac4e0e",
+  "fixes": [
+    {
+      "sha": "874e6f3787d4accd6a79e67e261cc12a9cac4e0e",
+      "mergedAt": "2026-12-28T22:07:03-08:00",
+      "subject": "perf(cmux-proxy): single-alloc http_url & LUT percent-encoding, stack SOCKS5/CONNECT framing, CFEqual proxy-type dispatch, and cached TLS provider (Wave 86) (#90868)"
+    },
+    {
+      "sha": "81e21854b88a9bccb688df449ffd07bd5509a4ec",
+      "mergedAt": "2026-12-29T05:47:07Z",
+      "subject": "perf(acpmux-rpc,acpmux-claude-stdio): zero-clone stdio translation, atomic fast paths, stat-cached pathRules, single-buffer dedupe stamps, and O(1) over-cap RPC framing (Wave 87) (#90864)"
+    },
+    {
+      "sha": "0d19d67c1ed2fe9e7478b0213ecfe140a05f27f5",
+      "mergedAt": "2026-12-29T05:46:32Z",
+      "subject": "perf(rust): optimize hot paths in cmux-wallpaper-manifest, cmux-browser-grants, and cmux-vault-e2e (Wave 40A) (#90870)"
+    },
+    {
+      "sha": "1f71da250dfb7b4fa713d5bb209ed12b0b5b6e82",
+      "mergedAt": "2026-12-29T05:44:20Z",
+      "subject": "perf(cmux-tailnet-local): incremental O(N) chunked ResponseReader, LUT query encoding, single-alloc request, and zero-clone peer status parsing (Wave 87) (#90873)"
+    },
+    {
+      "sha": "81beaced6e34c21bb2327f6005c100bc190dc201",
+      "mergedAt": "2026-12-29T05:40:05Z",
+      "subject": "perf(cmux-tasks): streaming ClientLine/ServerLine/Record serde, Arc fan-out, reusable buffers, O(log N) events_after, and zero-deny panic ratchet (Wave 96) (#90862)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T06:59:38Z",
+    "snapshot_id": "sh-20a38982b8404044bdd90c08b5bc577a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52466083040): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b82dd10f517353bea1bb95dac14d52ffe95ed6cc",
+    "image": "cloud-native-auto-874e6f37-52466083040-1",
+    "revision": "ci-52466083040-1",
+    "at": "2026-12-29T06:59:38Z"
+  },
+  "rolled_back": false
+}
