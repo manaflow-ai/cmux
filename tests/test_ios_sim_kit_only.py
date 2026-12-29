@@ -89,14 +89,18 @@ printf '%s' "$kit_only_run"
 
     def test_script_guards_udid_demo_build_launch_and_packaging(self) -> None:
         src = script_text()
-        self.assertIn('if [[ $kit_only_run -eq 0 ]]; then\n    udid="$(sim_create "$sim_name"', src)
+        self.assertIn('launch_sim_create_once() {\n    udid="$(sim_create "$sim_name"', src)
+        self.assertIn('if [[ $kit_only_run -eq 0 ]]; then\n    if [[ -n "${CMUX_CI_SIM_CREATE:-}"', src)
         self.assertIn(
             'if [[ $kit_only_run -eq 1 ]]; then\n  note "- kit-only: skipped xcodegen, Demo app build and launch simulator (CmuxMobileKit tests only)"',
             src,
         )
         self.assertIn('[[ ${kit_only_run:-0} -eq 0 ]] || ios_sim_built', src)
         self.assertIn('else\n  # The app log goes through the pairing redactor', src)
-        self.assertIn('if [[ $kit_only_run -eq 0 ]]; then\n    simctl spawn "$udid" log show', src)
+        self.assertIn(
+            'if [[ $kit_only_run -eq 0 ]]; then\n    if [[ "${app_log_captured:-0}" -eq 0 ]]; then\n      simctl spawn "$udid" log show',
+            src,
+        )
 
 
 if __name__ == "__main__":

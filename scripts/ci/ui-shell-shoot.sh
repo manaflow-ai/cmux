@@ -160,7 +160,7 @@ else
   while IFS= read -r product; do
     if [ -n "$product" ]; then HOST_PRODUCTS+=("$product"); fi
   done < <(printf '%s\n' "$product_names")
-  products=("${HOST_PRODUCTS[@]}")
+  products=(${HOST_PRODUCTS[@]+"${HOST_PRODUCTS[@]}"})
 fi
 
 # Skip DWARF/dSYM generation and index-while-building (and respect CMUX_CI_CPU_BUDGET)
@@ -238,8 +238,8 @@ build_all_products() {
 }
 
 build_args=()
-for product in "${products[@]}"; do build_args+=(--product "$product"); done
-echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
+for product in ${products[@]+"${products[@]}"}; do build_args+=(--product "$product"); done
+echo "ui-shell-shoot: building ${products[*]-} (swift build --package-path Prototypes/UiLayerHost)" >&2
 # A binary target's framework (WebRTC.xcframework, which cmux-ui-screen and the gallery link through CmuxScreenKit)
 # is not copied next to the executables by swift build's build system, and the host aborts at launch (dyld: Library
 # not loaded: @rpath/WebRTC.framework). Link each xcframework's macOS slice into the bin dir's PackageFrameworks,
@@ -268,7 +268,7 @@ if [ "$mode" = build ] && [ "$gallery" = 0 ] && [ -f "$script_dir/reuse_package_
   # Prototypes/UiLayerHost. Probe local prismd L1 AC before binary artifact prefetch and swift build.
   # Strip slot-dependent scheduling/cache flags (`--jobs N`, `--skip-update`) from the key so warm
   # and cold slots with different CPU budgets share the same compile-verdict cache entry.
-  ui_prism_filter="$(python3 -I - "${products[*]}" ${swift_build_args[@]+"${swift_build_args[@]}"} <<'PY' 2>/dev/null || true
+  ui_prism_filter="$(python3 -I - "${products[*]-}" ${swift_build_args[@]+"${swift_build_args[@]}"} <<'PY' 2>/dev/null || true
 import hashlib, sys
 prods = sys.argv[1]
 raw_args = sys.argv[2:]
@@ -302,7 +302,7 @@ PY
       --suite-check >/dev/null 2>&1 || true
     if [ -s "$ui_prism_hits" ] && grep -qxF "$ui_prism_filter" "$ui_prism_hits"; then
       echo "ui-shell-shoot: prismd L1 AC hit (Prototypes/UiLayerHost, $ui_prism_filter)" >&2
-      echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": 0.0, \"prismd_hit\": true}"
+      echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]-}\", \"build_s\": 0.0, \"prismd_hit\": true}"
       rm -f "$ui_prism_state" "$ui_prism_hits"
       exit 0
     fi
@@ -329,14 +329,14 @@ if [ "$mode" = build ] && [ "${CMUX_UI_SHOOT_SINGLE_BUILD:-1}" != 0 ]; then
   # Verify every discovered host product exists in bin_dir afterward and fall back only for any missing one.
   build_all_products || { echo "ui-shell-shoot: build-all did not build" >&2; exit 1; }
   bin_dir="$(resolve_bin_dir)"
-  for product in "${products[@]}"; do
+  for product in ${products[@]+"${products[@]}"}; do
     if [ ! -x "$bin_dir/$product" ]; then
       build_product "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
     fi
   done
 elif [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
-  for product in "${products[@]}"; do
+  for product in ${products[@]+"${products[@]}"}; do
     build_product "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
   done
 else
@@ -352,7 +352,7 @@ if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
       --repo "$repo" --state "$ui_prism_state" --suite-record "$ui_prism_filter" >/dev/null 2>&1 || true
   fi
   [ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"
-  echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": $build_s}"
+  echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]-}\", \"build_s\": $build_s}"
   exit 0
 fi
 [ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"
@@ -558,7 +558,7 @@ PY
 fi
 
 if [ "$mode" = list ]; then
-  for product in "${products[@]}"; do "$bin_dir/$product" --list; done
+  for product in ${products[@]+"${products[@]}"}; do "$bin_dir/$product" --list; done
   exit 0
 fi
 
@@ -567,7 +567,7 @@ mkdir -p "$out"
 status=0
 t=$(now)
 # Shoot scenes in parallel across isolated ephemeral HOME/TMPDIR worlds (zero WindowServer focus, zero TCC, ~61 MB/proc).
-python3 - "$bin_dir" "$out" "$build_s" "$scene_plan" "$variant" "$appearance" "$jobs" "${products[@]}" <<'PY' || status=$?
+python3 - "$bin_dir" "$out" "$build_s" "$scene_plan" "$variant" "$appearance" "$jobs" ${products[@]+"${products[@]}"} <<'PY' || status=$?
 import concurrent.futures
 import json
 import os

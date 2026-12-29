@@ -136,7 +136,7 @@ class UiShellShootPrismCacheTests(unittest.TestCase):
             '    .package(path: "../../Packages/Shared/DepA"),\n'
             '  ],\n'
             '  targets: [\n'
-            '    .executableTarget(name: "Layer", path: "Sources/Layer"),\n'
+            '    .executableTarget(name: "Layer", dependencies: ["UiShellShootKit"], path: "Sources/Layer"),\n'
             '  ]\n'
             ')\n',
             encoding="utf-8",
