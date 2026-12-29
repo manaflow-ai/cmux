@@ -28,27 +28,41 @@ class AppSceneStackNSView: AppSceneNodeNSView {
         if isHorizontal {
             let childWidths = widths(for: width)
             if let placed = baselinePlacement(childWidths) { return placed.height }
-            return zip(childViews, childWidths).map { $0.height(width: $1) }.max() ?? 0
+            var maxHeight: CGFloat = 0
+            for index in 0..<childViews.count {
+                let h = childViews[index].height(width: childWidths[index])
+                if h > maxHeight { maxHeight = h }
+            }
+            return maxHeight
         }
-        return childViews.reduce(0) { $0 + $1.height(width: width) } + spacing * CGFloat(childViews.count - 1)
+        var total: CGFloat = 0
+        for child in childViews { total += child.height(width: width) }
+        return total + spacing * CGFloat(childViews.count - 1)
     }
 
     override func layoutContent(in rect: CGRect) {
+        let count = childViews.count
+        guard count > 0 else { return }
+        let spacing = self.spacing
+        let alignment = node.string("alignment")
         if isHorizontal {
             var x = rect.minX
             let childWidths = widths(for: rect.width)
             let placed = baselinePlacement(childWidths)
-            for (index, (child, width)) in zip(childViews, childWidths).enumerated() {
-                let height = child.height(width: width)
+            for index in 0..<count {
+                let child = childViews[index]
+                let width = childWidths[index]
+                let height = placed?.heights[index] ?? child.height(width: width)
                 // `alignment` top, center (the default), bottom or a text baseline, as SwiftUI's HStack (the view is flipped).
                 let y: CGFloat = if let placed { rect.minY + placed.tops[index] } else {
-                    switch node.string("alignment") {
+                    switch alignment {
                     case "top": rect.minY
                     case "bottom": rect.maxY - height
                     default: rect.minY + (rect.height - height) / 2
                     }
                 }
-                child.frame = CGRect(x: x, y: y, width: width, height: height).integral
+                let frame = CGRect(x: x, y: y, width: width, height: height).integral
+                if child.frame != frame { child.frame = frame }
                 x += width + spacing
             }
             return
@@ -57,57 +71,103 @@ class AppSceneStackNSView: AppSceneNodeNSView {
         // In a widget tile a stack taller than its content (its frame filling the tile) gives the room
         // left to its spacers, as SwiftUI does: a widget's Spacer pushes its big number to the bottom.
         // Elsewhere a vertical stack lays its children from the top, as before widgets.
-        let spacers = childViews.filter(\.isSpacer).count
-        let slack = spacers > 0 && drawsInWidgetTile ? max(0, rect.height - contentHeight(width: rect.width)) / CGFloat(spacers) : 0
-        for child in childViews {
-            if child.isSpacer, slack > 0 {
-                let height = child.height(width: rect.width) + slack
-                child.frame = CGRect(x: rect.minX, y: y, width: rect.width, height: height)
-                y += height + spacing
-                continue
+        var spacers = 0
+        for child in childViews where child.isSpacer { spacers += 1 }
+        if spacers > 0 && drawsInWidgetTile {
+            var measuredWidths = [CGFloat](repeating: rect.width, count: count)
+            var measuredHeights = [CGFloat](repeating: 0, count: count)
+            var totalHeight = spacing * CGFloat(count - 1)
+            for index in 0..<count {
+                let child = childViews[index]
+                let width = child.isSpacer ? rect.width : min(child.naturalWidth ?? rect.width, rect.width)
+                let height = child.height(width: width)
+                measuredWidths[index] = width
+                measuredHeights[index] = height
+                totalHeight += width == rect.width ? height : child.height(width: rect.width)
             }
+            let slack = max(0, rect.height - totalHeight) / CGFloat(spacers)
+            for index in 0..<count {
+                let child = childViews[index]
+                if child.isSpacer, slack > 0 {
+                    let height = measuredHeights[index] + slack
+                    let frame = CGRect(x: rect.minX, y: y, width: rect.width, height: height)
+                    if child.frame != frame { child.frame = frame }
+                    y += height + spacing
+                    continue
+                }
+                let width = measuredWidths[index]
+                let x: CGFloat = switch alignment {
+                case "center": rect.minX + (rect.width - width) / 2
+                case "trailing": rect.maxX - width
+                default: rect.minX
+                }
+                let height = measuredHeights[index]
+                let frame = CGRect(x: x, y: y, width: width, height: height)
+                if child.frame != frame { child.frame = frame }
+                y += height + spacing
+            }
+            return
+        }
+        for child in childViews {
             let width = min(child.naturalWidth ?? rect.width, rect.width)
-            let x: CGFloat = switch node.string("alignment") {
+            let x: CGFloat = switch alignment {
             case "center": rect.minX + (rect.width - width) / 2
             case "trailing": rect.maxX - width
             default: rect.minX
             }
             let height = child.height(width: width)
-            child.frame = CGRect(x: x, y: y, width: width, height: height)
+            let frame = CGRect(x: x, y: y, width: width, height: height)
+            if child.frame != frame { child.frame = frame }
             y += height + spacing
         }
     }
 
     /// With `firstTextBaseline` or `lastTextBaseline`: each child's top below the row's top, so every
     /// child's baseline (its bottom when it has no text) is on one line, and the row's height.
-    private func baselinePlacement(_ widths: [CGFloat]) -> (tops: [CGFloat], height: CGFloat)? {
+    private func baselinePlacement(_ widths: [CGFloat]) -> (tops: [CGFloat], heights: [CGFloat], height: CGFloat)? {
         let last: Bool
         switch node.string("alignment") {
         case "firstTextBaseline": last = false
         case "lastTextBaseline": last = true
         default: return nil
         }
-        let measured = zip(childViews, widths).map { child, width -> (height: CGFloat, baseline: CGFloat) in
+        let count = childViews.count
+        var heights = [CGFloat](repeating: 0, count: count)
+        var baselines = [CGFloat](repeating: 0, count: count)
+        var line: CGFloat = 0
+        for index in 0..<count {
+            let child = childViews[index]
+            let width = widths[index]
             let height = child.height(width: width)
             let baseline = last
                 ? height - (child.lastBaselineFromBottom(width: width) ?? 0)
                 : child.firstBaseline(width: width) ?? height
-            return (height, baseline)
+            heights[index] = height
+            baselines[index] = baseline
+            if baseline > line { line = baseline }
         }
-        let line = measured.map(\.baseline).max() ?? 0
-        let tops = measured.map { line - $0.baseline }
-        let height = zip(tops, measured).map { $0 + $1.height }.max() ?? 0
-        return (tops, height)
+        var tops = [CGFloat](repeating: 0, count: count)
+        var maxHeight: CGFloat = 0
+        for index in 0..<count {
+            let top = line - baselines[index]
+            tops[index] = top
+            let bottom = top + heights[index]
+            if bottom > maxHeight { maxHeight = bottom }
+        }
+        return (tops, heights, maxHeight)
     }
 
     override func firstBaseline(width: CGFloat) -> CGFloat? {
         let p = padding
         let inner = max(0, width - p.left - p.right)
         if isHorizontal {
-            guard let placed = baselinePlacement(widths(for: inner)), node.string("alignment") == "firstTextBaseline" else { return nil }
+            guard node.string("alignment") == "firstTextBaseline" else { return nil }
             let childWidths = widths(for: inner)
-            for (index, child) in childViews.enumerated() {
-                if let baseline = child.firstBaseline(width: childWidths[index]) { return p.top + placed.tops[index] + baseline }
+            guard let placed = baselinePlacement(childWidths) else { return nil }
+            for index in 0..<childViews.count {
+                if let baseline = childViews[index].firstBaseline(width: childWidths[index]) {
+                    return p.top + placed.tops[index] + baseline
+                }
             }
             return nil
         }
@@ -124,27 +184,45 @@ class AppSceneStackNSView: AppSceneNodeNSView {
 
     /// The horizontal stack's child widths in `width`.
     private func widths(for width: CGFloat) -> [CGFloat] {
-        let natural = childViews.map { $0.isSpacer ? nil : $0.naturalWidth }
-        let fixed = natural.compactMap { $0 }.reduce(0, +)
-        var left = width - fixed - spacing * CGFloat(max(0, childViews.count - 1))
-        var out = natural.map { $0 ?? 0 }
-        let fillers = childViews.indices.filter { natural[$0] == nil && !childViews[$0].isSpacer }
-        let spacers = childViews.indices.filter { childViews[$0].isSpacer }
+        let count = childViews.count
+        guard count > 0 else { return [] }
+        var out = [CGFloat](repeating: 0, count: count)
+        var fixed: CGFloat = 0
+        var fillers: [Int] = []
+        var spacers: [Int] = []
+        for index in 0..<count {
+            let child = childViews[index]
+            if child.isSpacer {
+                spacers.append(index)
+            } else if let natural = child.naturalWidth {
+                out[index] = natural
+                fixed += natural
+            } else {
+                fillers.append(index)
+            }
+        }
+        var left = width - fixed - spacing * CGFloat(max(0, count - 1))
         if left >= 0 {
             let takers = fillers.isEmpty ? spacers : fillers
-            for index in takers { out[index] = left / CGFloat(takers.count) }
+            if !takers.isEmpty {
+                let share = left / CGFloat(takers.count)
+                for index in takers { out[index] = share }
+            }
             return out
         }
         // Too narrow: text gives up width, never below zero: the lowest `layoutPriority` first, then from the last one
         // back; a text with `fixedSize` "horizontal" (or "both") keeps its width.
-        let givers = childViews.indices.reversed().filter { childViews[$0] is AppSceneTextNSView && !Self.keepsWidth(childViews[$0].node) }
-        let ordered = givers.enumerated().sorted { a, b in
-            let (pa, pb) = (childViews[a.element].node.number("layoutPriority") ?? 0, childViews[b.element].node.number("layoutPriority") ?? 0)
-            return pa != pb ? pa < pb : a.offset < b.offset
-        }.map(\.element)
-        for index in ordered where left < 0 {
-            let give = min(out[index], -left)
-            out[index] -= give
+        var givers: [(offset: Int, index: Int, priority: Double)] = []
+        for (offset, index) in (0..<count).reversed().enumerated() {
+            let child = childViews[index]
+            if child is AppSceneTextNSView && !Self.keepsWidth(child.node) {
+                givers.append((offset, index, child.node.number("layoutPriority") ?? 0))
+            }
+        }
+        givers.sort { a, b in a.priority != b.priority ? a.priority < b.priority : a.offset < b.offset }
+        for giver in givers where left < 0 {
+            let give = min(out[giver.index], -left)
+            out[giver.index] -= give
             left += give
         }
         return out

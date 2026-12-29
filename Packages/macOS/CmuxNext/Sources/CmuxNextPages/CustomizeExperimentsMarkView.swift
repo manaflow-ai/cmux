@@ -14,6 +14,18 @@ import CmuxNextDesign
 /// (SidebarFooterBand.placeExperimentsMark). No motion.
 @MainActor
 public final class CustomizeExperimentsMarkView: NSView {
+    struct LayoutKey: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let line: String?
+        let buttonTitle: String
+        let buttonHeight: CGFloat
+        let font: NSFont?
+        let space1: CGFloat
+        let space2: CGFloat
+        let scale: CGFloat
+    }
+
     /// The press on the line.
     var onOpen: (() -> Void)?
     /// The press on Turn Off.
@@ -24,15 +36,17 @@ public final class CustomizeExperimentsMarkView: NSView {
     private let glass = CardSurfaceView() // concentric-allow: a chip, not a card: it rounds as app health's chip it stacks with (`layout()`)
     private let glyph = NSImageView()
     private let label = ChromeLabel(labelWithString: "")
-    private let button = QuietTextButton()
+    let button = QuietTextButton()
     static let glyphSide: CGFloat = 10
+    private static let flaskImage: NSImage? = NSImage(systemSymbolName: "flask", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: glyphSide, weight: TypeScale.regular))
+    private(set) var cachedLayoutKey: LayoutKey?
 
     override public init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         addSubview(glass)
-        glyph.image = NSImage(systemSymbolName: "flask", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Self.glyphSide, weight: TypeScale.regular))
+        glyph.image = Self.flaskImage
         glyph.setAccessibilityElement(false)
         addSubview(glyph)
         label.font = Typography.caption
@@ -57,6 +71,7 @@ public final class CustomizeExperimentsMarkView: NSView {
     func show(line: String?, help: String, turnOff: String) {
         guard line != self.line else { return }
         self.line = line
+        cachedLayoutKey = nil
         label.stringValue = line ?? ""
         themedToolTip = line == nil ? nil : help
         setAccessibilityLabel(line.map { "\($0). \(help)" })
@@ -76,15 +91,32 @@ public final class CustomizeExperimentsMarkView: NSView {
 
     override public func layout() {
         super.layout()
-        glass.frame = bounds
-        glass.cornerRadius = Metrics.chipCornerRadius(height: bounds.height) // radius-allow: the chip's glass, app health's chip shape; Turn Off rounds as a tab // concentric-allow: matches app health's chip beside it
+        let key = LayoutKey(
+            width: bounds.width,
+            height: bounds.height,
+            line: line,
+            buttonTitle: button.title,
+            buttonHeight: QuietTextButton.height,
+            font: label.font,
+            space1: Metrics.space1,
+            space2: Metrics.space2,
+            scale: window?.backingScaleFactor ?? 2
+        )
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if glass.frame != bounds { glass.frame = bounds }
+        let radius = Metrics.chipCornerRadius(height: bounds.height)
+        if glass.cornerRadius != radius { glass.cornerRadius = radius } // radius-allow: the chip's glass, app health's chip shape; Turn Off rounds as a tab // concentric-allow: matches app health's chip beside it
         let side = Self.glyphSide
-        glyph.frame = NSRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
+        let glyphFrame = NSRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
+        if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
         let width = button.fittingWidth, height = QuietTextButton.height
-        button.frame = NSRect(x: bounds.width - Metrics.space1 - width, y: (bounds.height - height) / 2, width: width, height: height)
-        let x = glyph.frame.maxX + Metrics.space1
+        let buttonFrame = NSRect(x: bounds.width - Metrics.space1 - width, y: (bounds.height - height) / 2, width: width, height: height)
+        if button.frame != buttonFrame { button.frame = buttonFrame }
+        let x = glyphFrame.maxX + Metrics.space1
         let text = label.fittingSize.height
-        label.frame = NSRect(x: x, y: (bounds.height - text) / 2, width: max(0, button.frame.minX - Metrics.space1 - x), height: text)
+        let labelFrame = NSRect(x: x, y: (bounds.height - text) / 2, width: max(0, buttonFrame.minX - Metrics.space1 - x), height: text)
+        if label.frame != labelFrame { label.frame = labelFrame }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -94,8 +126,9 @@ public final class CustomizeExperimentsMarkView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            label.textColor = Palette.textSecondary
-            glyph.contentTintColor = Palette.textSecondary
+            let color = Palette.textSecondary
+            if label.textColor != color { label.textColor = color }
+            if glyph.contentTintColor != color { glyph.contentTintColor = color }
         }
     }
 
@@ -124,11 +157,22 @@ public final class CustomizeExperimentsMarkView: NSView {
 /// Keyboard Access. A mouse click never takes the keyboard focus: the mark hides after it.
 @MainActor
 final class QuietTextButton: NSView {
+    struct FittingWidthKey: Equatable {
+        let title: String
+        let font: NSFont
+        let space1: CGFloat
+        let scale: CGFloat
+    }
+
     var onPress: (() -> Void)?
     private let label = ChromeLabel(labelWithString: "")
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedFittingWidth: (key: FittingWidthKey, width: CGFloat)?
+    private var cachedLayout: (width: CGFloat, height: CGFloat, title: String, font: NSFont, radius: CGFloat, space1: CGFloat, scale: CGFloat)?
+
+    var title: String { label.stringValue }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -153,29 +197,52 @@ final class QuietTextButton: NSView {
     static var height: CGFloat { ceil(font.boundingRectForFont.height) + Metrics.space1 }
 
     func configure(title: String) {
+        guard title != label.stringValue else { return }
         label.stringValue = title
+        cachedFittingWidth = nil
+        cachedLayout = nil
         setAccessibilityLabel(title)
         needsLayout = true
         needsDisplay = true
     }
 
     var fittingWidth: CGFloat {
-        label.font = Self.font
-        return ceil(label.naturalSize.width) + 2 * Metrics.space1
+        let font = Self.font
+        let key = FittingWidthKey(title: label.stringValue, font: font, space1: Metrics.space1, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedFittingWidth, cached.key == key { return cached.width }
+        if label.font != font { label.font = font }
+        let width = ceil(label.naturalSize.width) + 2 * Metrics.space1
+        cachedFittingWidth = (key, width)
+        return width
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius
-        label.font = Self.font
+        let font = Self.font
+        let radius = Metrics.buttonCornerRadius
+        let space1 = Metrics.space1
+        let title = label.stringValue
+        let scale = window?.backingScaleFactor ?? 2
+        if let cached = cachedLayout,
+           cached.width == bounds.width, cached.height == bounds.height,
+           cached.title == title, cached.font == font,
+           cached.radius == radius, cached.space1 == space1, cached.scale == scale {
+            return
+        }
+        cachedLayout = (bounds.width, bounds.height, title, font, radius, space1, scale)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        if label.font != font { label.font = font }
         let height = ceil(label.intrinsicContentSize.height)
-        label.frame = NSRect(x: Metrics.space1, y: (bounds.height - height) / 2, width: max(0, bounds.width - 2 * Metrics.space1), height: height)
+        let frame = NSRect(x: space1, y: (bounds.height - height) / 2, width: max(0, bounds.width - 2 * space1), height: height)
+        if label.frame != frame { label.frame = frame }
     }
 
     override func updateLayer() {
         performWithTheme {
-            layer?.backgroundColor = (isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear).cgColor
-            label.textColor = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
+            let bg = (isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear).cgColor
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            let fg = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
+            if label.textColor != fg { label.textColor = fg }
         }
     }
 
