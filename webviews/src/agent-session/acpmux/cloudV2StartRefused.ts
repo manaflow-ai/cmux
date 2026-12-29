@@ -49,13 +49,10 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
   const cleanRepo = repository.replace(TRAILING_SLASH_RE, "").replace(GIT_SUFFIX_RE, "");
   const sep = Math.max(cleanRepo.lastIndexOf("/"), cleanRepo.lastIndexOf(":"));
   const name = sep < 0 ? cleanRepo : cleanRepo.slice(sep + 1);
-  return {
-    ...rest,
-    step: "folder",
-    hasRepository: true,
-    ...(repository ? { repository } : {}),
-    ...(name ? { folder: name } : {}),
-  };
+  const out: typeof start = { ...rest, step: "folder", hasRepository: true };
+  if (repository) out.repository = repository;
+  if (name) out.folder = name;
+  return out;
 }
 
 /// Whether the failed card `start` draws in place of the chat shown: the chat is the Cloud v2 chat its start
@@ -91,13 +88,14 @@ export function cloudV2TurnRefusal(
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
   if (!sessionId || !refusal || prompts < 2 || working) return undefined;
   const limit = cloudLimit(refusal.code, refusal.details);
-  return {
+  const card: CloudV2TurnRefusal = {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
     setUp: refusal.code === "cloud_setup_required",
-    ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
-    ...(limit ? { limit } : {}),
   };
+  if (refusal.code === "cloud_inference_consent_needed") card.consent = true;
+  if (limit) card.limit = limit;
+  return card;
 }
 
 /// The key of a card made for a refusal that came after the start's own card went (App.tsx gives it to `begin`).
