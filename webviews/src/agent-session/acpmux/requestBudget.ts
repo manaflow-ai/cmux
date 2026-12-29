@@ -8,6 +8,8 @@
 // to a read that still comes (a count that drifted) sends it again later, never at once. Writes and
 // controls go out at once as before, and count.
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /// Methods the daemon does not count (`request_uses_work_budget`); they go out at once.
 const UNCOUNTED = new Set([
   "session/new",
@@ -152,8 +154,8 @@ export class RequestBudget {
   /// draining a long queue cost its square.
   private order: Waiting[] = [];
   private head = 0;
-  /// Busy retries waiting for their time; cleared by `reset` (a closed connection).
-  private readonly retries = new Map<number | string, ReturnType<typeof setTimeout>>();
+  /// Busy retries waiting for their time (cancel callbacks); cleared by `reset` (a closed connection).
+  private readonly retries = new Map<number | string, () => void>();
   /// The most this connection had unanswered at once (perf harness, wire log).
   peak = 0;
 
@@ -186,10 +188,10 @@ export class RequestBudget {
 
   /// The daemon answered `id` (or the request never went): its slot frees.
   settled(id: number | string): void {
-    const timer = this.retries.get(id);
-    if (timer !== undefined) {
-      this.timers.clear(timer);
+    const cancel = this.retries.get(id);
+    if (cancel !== undefined) {
       this.retries.delete(id);
+      cancel();
     }
     this.waiting.delete(id);
     if (this.unanswered.delete(id)) this.pump();
@@ -199,18 +201,70 @@ export class RequestBudget {
   /// whatever waits then.
   retryLater(id: number | string, send: () => void, delayMs: number): void {
     this.settled(id);
-    const timer = this.timers.set(() => {
+    const run = () => {
       this.retries.delete(id);
       this.enqueue(id, send);
       this.pump();
-    }, delayMs);
-    this.retries.set(id, timer);
+    };
+    if (this.timers !== realTimers) {
+      const handle = this.timers.set(run, delayMs);
+      this.retries.set(id, () => this.timers.clear(handle));
+      return;
+    }
+    const start = Date.now();
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      run();
+    };
+    const cancel = () => {
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, delayMs - Math.max(0, now - start));
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: retry busy RPC read after backoff delay (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!done && !isPageHidden()) finish();
+      }, remaining);
+    };
+    this.retries.set(id, cancel);
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
   }
 
   /// The connection closed: the daemon's count went with it. Returns the ids that never went.
   reset(): (number | string)[] {
-    for (const timer of this.retries.values()) this.timers.clear(timer);
-    const never = [...this.waiting.keys(), ...this.retries.keys()];
+    for (const cancel of this.retries.values()) cancel();
+    const never: (number | string)[] = [];
+    for (const id of this.waiting.keys()) never.push(id);
+    for (const id of this.retries.keys()) never.push(id);
     this.retries.clear();
     this.waiting.clear();
     this.order = [];

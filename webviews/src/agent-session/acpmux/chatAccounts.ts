@@ -88,10 +88,44 @@ export const ChatAccountsContext = createContext<ChatAccounts | undefined>(undef
 
 export const useChatAccounts = () => useContext(ChatAccountsContext);
 
+function trimNonEmpty(value: string): string | undefined {
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+function startsWithNoSignIn(text: string): boolean {
+  if (text.length < 10) return false;
+  return (
+    (text.charCodeAt(0) | 32) === 110 && // n
+    (text.charCodeAt(1) | 32) === 111 && // o
+    text.charCodeAt(2) === 32 && // space
+    (text.charCodeAt(3) | 32) === 115 && // s
+    (text.charCodeAt(4) | 32) === 105 && // i
+    (text.charCodeAt(5) | 32) === 103 && // g
+    (text.charCodeAt(6) | 32) === 110 && // n
+    text.charCodeAt(7) === 45 && // -
+    (text.charCodeAt(8) | 32) === 105 && // i
+    (text.charCodeAt(9) | 32) === 110 // n
+  );
+}
+
 /// A sign-in a launcher harness brings with it (`launcher` in `session_status.rs`: `sr2 claude`, the
 /// `claude-sr2` wrappers, `sr claude proxy`). The harness is the account there: it has no login of
 /// its own to name, and its pool is the same for every chat on it, whoever started the chat.
-const LAUNCHER_SIGN_IN = /\((?:sr2 claude|sr claude proxy)\)\s*$/;
+function isLauncherSignIn(trimmed: string): boolean {
+  return trimmed.endsWith("(sr2 claude)") || trimmed.endsWith("(sr claude proxy)");
+}
+
+const UNICODE_WS_RE = /\s/;
 
 /// A chat's reported sign-in (`authSource`, `session_status.rs`) as an account's name: its kind,
 /// without where it came from ("Claude subscription (keychain)" → "Claude subscription"). Undefined
@@ -100,11 +134,32 @@ const LAUNCHER_SIGN_IN = /\((?:sr2 claude|sr claude proxy)\)\s*$/;
 /// internal)"), so a chat an agent or the CLI started read as another, Cloud-only account
 /// (cmux#66547). The default account of a launcher harness is named as the composer names it.
 export function signInName(source: string | undefined): string | undefined {
-  const text = source?.trim();
+  if (source === undefined) return undefined;
+  const text = trimNonEmpty(source);
   // acpmux found none it could read (a keychain on Linux, a launcher it does not know): no name, not
   // "No sign-in found" on a chat that works.
-  if (!text || /^no sign-in/i.test(text) || LAUNCHER_SIGN_IN.test(text)) return undefined;
-  return text.replace(/\s*\(.*\)\s*$/, "") || text;
+  if (!text || startsWithNoSignIn(text) || isLauncherSignIn(text)) return undefined;
+  const len = text.length;
+  if (text.charCodeAt(len - 1) !== 41) return text; // ")"
+  let open = -1;
+  for (let i = len - 2; i >= 0; i -= 1) {
+    const code = text.charCodeAt(i);
+    if (code === 40) open = i; // "("
+    else if (code === 10 || code === 13 || code === 8232 || code === 8233) break;
+  }
+  if (open < 0) return text;
+  let cut = open;
+  while (cut > 0) {
+    const code = text.charCodeAt(cut - 1);
+    if (isAsciiWhitespace(code)) {
+      cut -= 1;
+    } else if (code >= 127 && UNICODE_WS_RE.test(text[cut - 1]!)) {
+      cut -= 1;
+    } else {
+      break;
+    }
+  }
+  return cut === 0 ? text : text.slice(0, cut);
 }
 
 type RawRouteRow = {
@@ -144,8 +199,11 @@ function builtinFamilyOf(route: RawRouteRow, fallbackFamily?: string): string | 
   if (route.id === "claude-login" || route.kind === "claude-login") return "claude";
   if (route.id === "antigravity-login" || route.kind === "antigravity-login") return "antigravity";
   if (Array.isArray(route.families)) {
-    const first = route.families.find((entry): entry is string => typeof entry === "string" && entry.length > 0);
-    if (first) return first;
+    const families = route.families;
+    for (let i = 0, len = families.length; i < len; i += 1) {
+      const entry = families[i];
+      if (typeof entry === "string" && entry.length > 0) return entry;
+    }
   }
   return fallbackFamily;
 }
@@ -153,13 +211,18 @@ function builtinFamilyOf(route: RawRouteRow, fallbackFamily?: string): string | 
 function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const row = raw as Record<string, unknown>;
-  const info: BuiltinAccountInfo = {
-    ...(typeof row.email === "string" && row.email.trim() ? { email: row.email.trim() } : {}),
-    ...(typeof row.signedIn === "boolean" ? { signedIn: row.signedIn } : {}),
-    ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
-    ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
-  };
-  return Object.keys(info).length > 0 ? info : undefined;
+  let info: BuiltinAccountInfo | undefined;
+  if (typeof row.email === "string") {
+    const email = trimNonEmpty(row.email);
+    if (email !== undefined) (info ??= {}).email = email;
+  }
+  if (typeof row.signedIn === "boolean") (info ??= {}).signedIn = row.signedIn;
+  if (typeof row.enabled === "boolean") (info ??= {}).enabled = row.enabled;
+  if (typeof row.plan === "string") {
+    const plan = trimNonEmpty(row.plan);
+    if (plan !== undefined) (info ??= {}).plan = plan;
+  }
+  return info;
 }
 
 function routeServesFamily(route: RawRouteRow, family: string): boolean {
@@ -170,7 +233,12 @@ function routeServesFamily(route: RawRouteRow, family: string): boolean {
   if (kind === "copilot-plan") return family === "copilot" || family === "github-copilot";
   if (kind === "kimi-plan") return family === "kimi";
   if (Array.isArray(route.families) && route.families.length > 0) {
-    return route.families.some((entry) => entry === family || entry === "*");
+    const families = route.families;
+    for (let i = 0, len = families.length; i < len; i += 1) {
+      const entry = families[i];
+      if (entry === family || entry === "*") return true;
+    }
+    return false;
   }
   if (kind === "direct-subscription" || kind === "direct-api-key") return true;
   if (route.anthropicBaseUrl !== undefined || route.openaiBaseUrl !== undefined) {
@@ -184,107 +252,136 @@ function routeServesFamily(route: RawRouteRow, family: string): boolean {
 /// Materialized built-in routes (`codex-login`, `claude-login`) are omitted from `accounts` (with
 /// their metadata captured in `builtins`) and disabled routes are omitted unless currently active.
 export function readChatAccounts(reply: unknown, requestedFamily?: string): ChatAccountList {
-  const raw = (reply && typeof reply === "object" ? reply : {}) as {
+  if (!reply || typeof reply !== "object") {
+    const trimmedFamily = requestedFamily !== undefined ? trimNonEmpty(requestedFamily) : undefined;
+    return trimmedFamily ? { accounts: [], family: trimmedFamily, unread: true } : { accounts: [], unread: true };
+  }
+  const raw = reply as {
     routes?: unknown;
     family?: unknown;
     active?: { routeId?: unknown; scope?: unknown } | null;
     bindings?: { families?: Record<string, unknown>; global?: unknown } | null;
     builtins?: Record<string, unknown> | null;
   };
-  const replyFamily = typeof raw.family === "string" && raw.family ? raw.family : undefined;
-  const family = replyFamily ?? (requestedFamily?.trim() || undefined);
-  const builtins: Record<string, BuiltinAccountInfo> = {};
-  if (raw.builtins && typeof raw.builtins === "object") {
-    for (const [key, value] of Object.entries(raw.builtins)) {
-      const info = readBuiltinInfo(value);
-      if (info) builtins[key] = info;
+  const replyFamily = typeof raw.family === "string" && raw.family.length > 0 ? raw.family : undefined;
+  const family = replyFamily ?? (requestedFamily !== undefined ? trimNonEmpty(requestedFamily) : undefined);
+  let builtins: Record<string, BuiltinAccountInfo> | undefined;
+  const rawBuiltins = raw.builtins;
+  if (rawBuiltins && typeof rawBuiltins === "object") {
+    for (const key in rawBuiltins) {
+      if (!Object.hasOwn(rawBuiltins, key)) continue;
+      const info = readBuiltinInfo(rawBuiltins[key]);
+      if (info) (builtins ??= {})[key] = info;
     }
   }
 
-  const rawRows = Array.isArray(raw.routes) ? raw.routes : [];
+  const hasRoutes = Array.isArray(raw.routes);
+  const rawRows = hasRoutes ? (raw.routes as unknown[]) : undefined;
+  const rawLen = rawRows ? rawRows.length : 0;
   const ids: string[] = [];
-  const byId = new Map<string, RawRouteRow>();
-  const builtinIds = new Set<string>();
-  for (const row of rawRows) {
-    const route = (row && typeof row === "object" ? row : null) as RawRouteRow | null;
-    if (typeof route?.id !== "string") continue;
-    ids.push(route.id);
-    byId.set(route.id, route);
+  let builtinIds: Set<string> | undefined;
+  const rawBindings =
+    !replyFamily && requestedFamily && raw.bindings && typeof raw.bindings === "object" ? raw.bindings : undefined;
+  const globalBindingId =
+    rawBindings && typeof rawBindings.global === "string" && rawBindings.global.length > 0
+      ? rawBindings.global
+      : undefined;
+  let globalRoute: RawRouteRow | undefined;
+  const candidates: RawRouteRow[] = [];
+
+  for (let i = 0; i < rawLen; i += 1) {
+    const row = rawRows![i];
+    if (!row || typeof row !== "object") continue;
+    const route = row as RawRouteRow;
+    const id = route.id;
+    if (typeof id !== "string") continue;
+    ids.push(id);
+    if (globalBindingId !== undefined && id === globalBindingId) globalRoute = route;
     if (isMaterializedBuiltin(route)) {
-      builtinIds.add(route.id);
+      (builtinIds ??= new Set()).add(id);
       const builtinFamily = builtinFamilyOf(route, family);
       const info = readBuiltinInfo(route);
       if (builtinFamily && info) {
-        builtins[builtinFamily] = { ...builtins[builtinFamily], ...info };
+        const map = (builtins ??= {});
+        const existing = map[builtinFamily];
+        map[builtinFamily] = existing ? { ...existing, ...info } : info;
       }
+      continue;
     }
+    if (route.serves === false) continue;
+    candidates.push(route);
   }
 
   let active: string | undefined;
   let scope: string | undefined;
-  if (typeof raw.active?.routeId === "string" && raw.active.routeId) {
-    if (!isBuiltinRouteId(raw.active.routeId) && !builtinIds.has(raw.active.routeId)) {
-      active = raw.active.routeId;
+  const activeRouteId = raw.active?.routeId;
+  if (typeof activeRouteId === "string" && activeRouteId.length > 0) {
+    if (!isBuiltinRouteId(activeRouteId) && !builtinIds?.has(activeRouteId)) {
+      active = activeRouteId;
       scope = typeof raw.active?.scope === "string" ? raw.active.scope : undefined;
     }
-  } else if (!replyFamily && requestedFamily && raw.bindings && typeof raw.bindings === "object") {
-    const famBound = raw.bindings.families?.[requestedFamily];
-    if (typeof famBound === "string" && famBound && !isBuiltinRouteId(famBound) && !builtinIds.has(famBound)) {
+  } else if (rawBindings && requestedFamily) {
+    const famBound = rawBindings.families?.[requestedFamily];
+    if (
+      typeof famBound === "string" &&
+      famBound.length > 0 &&
+      !isBuiltinRouteId(famBound) &&
+      !builtinIds?.has(famBound)
+    ) {
       active = famBound;
       scope = "family";
     } else if (
-      typeof raw.bindings.global === "string" &&
-      raw.bindings.global &&
-      !isBuiltinRouteId(raw.bindings.global) &&
-      !builtinIds.has(raw.bindings.global)
+      globalBindingId !== undefined &&
+      !isBuiltinRouteId(globalBindingId) &&
+      !builtinIds?.has(globalBindingId) &&
+      (!globalRoute || routeServesFamily(globalRoute, requestedFamily))
     ) {
-      const globalRoute = byId.get(raw.bindings.global);
-      if (!globalRoute || routeServesFamily(globalRoute, requestedFamily)) {
-        active = raw.bindings.global;
-        scope = "global";
-      }
+      active = globalBindingId;
+      scope = "global";
     }
   }
 
   const accounts: ChatAccount[] = [];
-  for (const row of rawRows) {
-    const route = (row && typeof row === "object" ? row : null) as RawRouteRow | null;
-    if (typeof route?.id !== "string") continue;
-    if (isMaterializedBuiltin(route)) continue;
-    if (route.serves === false) continue;
+  const filterByRequestedFamily = !replyFamily && Boolean(requestedFamily);
+  for (let i = 0, len = candidates.length; i < len; i += 1) {
+    const route = candidates[i]!;
+    const id = route.id as string;
     if (
       route.serves === undefined &&
-      !replyFamily &&
-      requestedFamily &&
-      route.id !== active &&
-      !routeServesFamily(route, requestedFamily)
+      filterByRequestedFamily &&
+      id !== active &&
+      !routeServesFamily(route, requestedFamily!)
     ) {
       continue;
     }
-    if (route.enabled === false && route.id !== active) continue;
-    const email = typeof route.email === "string" && route.email.trim() ? route.email.trim() : undefined;
-    const plan = typeof route.plan === "string" && route.plan.trim() ? route.plan.trim() : undefined;
-    accounts.push({
-      id: route.id,
-      name: typeof route.name === "string" && route.name ? route.name : route.id,
-      ...(typeof route.kind === "string" ? { kind: route.kind } : {}),
-      ...(typeof route.enabled === "boolean" ? { enabled: route.enabled } : {}),
-      ...(typeof route.signedIn === "boolean" ? { signedIn: route.signedIn } : {}),
-      ...(email ? { email } : {}),
-      ...(plan ? { plan } : {}),
-      ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
-    });
+    if (route.enabled === false && id !== active) continue;
+    const account: ChatAccount = {
+      id,
+      name: typeof route.name === "string" && route.name.length > 0 ? route.name : id,
+    };
+    if (typeof route.kind === "string") account.kind = route.kind;
+    if (typeof route.enabled === "boolean") account.enabled = route.enabled;
+    if (typeof route.signedIn === "boolean") account.signedIn = route.signedIn;
+    if (typeof route.email === "string") {
+      const email = trimNonEmpty(route.email);
+      if (email !== undefined) account.email = email;
+    }
+    if (typeof route.plan === "string") {
+      const plan = trimNonEmpty(route.plan);
+      if (plan !== undefined) account.plan = plan;
+    }
+    if (typeof route.builtin === "boolean") account.builtin = route.builtin;
+    accounts.push(account);
   }
 
-  return {
-    accounts,
-    ...(family ? { family } : {}),
-    ...(active ? { active } : {}),
-    ...(scope ? { scope } : {}),
-    ...(ids.length ? { ids } : {}),
-    ...(Object.keys(builtins).length ? { builtins } : {}),
-    ...(Array.isArray(raw.routes) ? {} : { unread: true as const }),
-  };
+  const out: ChatAccountList = { accounts };
+  if (family) out.family = family;
+  if (active) out.active = active;
+  if (scope) out.scope = scope;
+  if (ids.length > 0) out.ids = ids;
+  if (builtins) out.builtins = builtins;
+  if (!hasRoutes) out.unread = true;
+  return out;
 }
 
 /// One candidate backing a visible account row in the model picker: either the harness's built-in
@@ -312,18 +409,28 @@ export type MergedPickerAccountGroup = MergedAccountGroup<PickerAccountCandidate
 
 /// Eligible route choices shown as accounts in the model picker.
 export function eligibleChatAccounts(list: ChatAccountList | undefined): ChatAccount[] {
-  return (list?.accounts ?? []).filter(
-    (choice) =>
-      choice.kind === "direct-subscription" ||
-      choice.kind === "direct-api-key" ||
-      choice.kind === "claude-token" ||
-      choice.kind === "chatgpt-plan" ||
-      choice.kind === "grok-plan" ||
-      choice.kind === "copilot-plan" ||
-      choice.kind === "kimi-plan" ||
-      isModelRouterKind(choice.kind) ||
-      choice.id === list?.active,
-  );
+  const accounts = list?.accounts;
+  if (!accounts || accounts.length === 0) return [];
+  const active = list.active;
+  const out: ChatAccount[] = [];
+  for (let i = 0, len = accounts.length; i < len; i += 1) {
+    const choice = accounts[i]!;
+    const kind = choice.kind;
+    if (
+      kind === "direct-subscription" ||
+      kind === "direct-api-key" ||
+      kind === "claude-token" ||
+      kind === "chatgpt-plan" ||
+      kind === "grok-plan" ||
+      kind === "copilot-plan" ||
+      kind === "kimi-plan" ||
+      choice.id === active ||
+      isModelRouterKind(kind)
+    ) {
+      out.push(choice);
+    }
+  }
+  return out;
 }
 
 /// Merges a family's built-in CLI login and its eligible acpmux routes by normalized email address so
@@ -348,20 +455,23 @@ export function mergePickerAccounts({
 }): MergedPickerAccountGroup[] {
   const family = list?.family ?? scope;
   const builtinMeta = family ? list?.builtins?.[family] : undefined;
-  const resolvedBuiltinEmail = builtinMeta?.email?.trim() || builtinEmail?.trim() || undefined;
+  const resolvedBuiltinEmail =
+    (builtinMeta?.email !== undefined ? trimNonEmpty(builtinMeta.email) : undefined) ??
+    (builtinEmail !== undefined ? trimNonEmpty(builtinEmail) : undefined);
   const resolvedBuiltinSignedIn = builtinMeta?.signedIn ?? builtinSignedIn;
   const resolvedBuiltinEnabled = builtinMeta?.enabled !== false;
+  const activeId = list?.active;
   const entries: AccountDedupeInput<PickerAccountCandidate>[] = [];
 
   if (includeBuiltin) {
     const candidate: PickerAccountCandidate = {
       kind: "builtin",
       routeId: null,
-      ...(resolvedBuiltinEmail ? { email: resolvedBuiltinEmail } : {}),
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
-      ...(builtinMeta?.plan ? { plan: builtinMeta.plan } : {}),
     };
+    if (resolvedBuiltinEmail) candidate.email = resolvedBuiltinEmail;
+    if (builtinMeta?.plan) candidate.plan = builtinMeta.plan;
     entries.push({
       item: candidate,
       scope,
@@ -369,27 +479,33 @@ export function mergePickerAccounts({
       mergeable: true,
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
-      active: !list?.active,
+      active: !activeId,
       builtin: true,
       plan: builtinMeta?.plan,
     });
   }
 
-  for (const choice of choices) {
-    const email = choice.email?.trim() || accountEmails[choice.id]?.trim() || undefined;
-    const mergeable =
-      choice.kind !== "direct-api-key" && choice.kind !== "claude-token" && !isModelRouterKind(choice.kind);
+  for (let i = 0, len = choices.length; i < len; i += 1) {
+    const choice = choices[i]!;
+    const rawEmail = choice.email;
+    let email = rawEmail !== undefined ? trimNonEmpty(rawEmail) : undefined;
+    if (email === undefined) {
+      const mapped = accountEmails[choice.id];
+      if (mapped !== undefined) email = trimNonEmpty(mapped);
+    }
+    const kind = choice.kind;
+    const mergeable = kind !== "direct-api-key" && kind !== "claude-token" && !isModelRouterKind(kind);
     const signedIn = choice.signedIn !== false;
     const enabled = choice.enabled !== false;
     const candidate: PickerAccountCandidate = {
       kind: "route",
       routeId: choice.id,
       account: choice,
-      ...(email ? { email } : {}),
       signedIn,
       enabled,
-      ...(choice.plan ? { plan: choice.plan } : {}),
     };
+    if (email) candidate.email = email;
+    if (choice.plan) candidate.plan = choice.plan;
     entries.push({
       item: candidate,
       scope,
@@ -397,7 +513,7 @@ export function mergePickerAccounts({
       mergeable,
       signedIn,
       enabled,
-      active: choice.id === list?.active,
+      active: choice.id === activeId,
       builtin: false,
       plan: choice.plan,
     });
