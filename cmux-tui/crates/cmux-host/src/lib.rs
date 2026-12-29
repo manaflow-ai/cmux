@@ -119,6 +119,65 @@ pub mod turn_scope;
 #[cfg(feature = "daemon")]
 pub mod updater;
 
+#[inline]
+fn hex_digit_lower(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+}
+
+/// Encodes a 32-byte digest into 64 lowercase ASCII hex bytes on the stack.
+pub(crate) fn hex_lower_32(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(digest.iter()) {
+        if let [hi, lo] = pair {
+            *hi = hex_digit_lower(byte >> 4);
+            *lo = hex_digit_lower(byte & 0x0f);
+        }
+    }
+    out
+}
+
+/// Encodes `bytes` as lowercase ASCII hex in a single allocation.
+#[cfg(feature = "daemon")]
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    let mut stack = [0u8; 128];
+    for chunk in bytes.chunks(64) {
+        for (pair, &byte) in stack.chunks_exact_mut(2).zip(chunk) {
+            if let [hi, lo] = pair {
+                *hi = hex_digit_lower(byte >> 4);
+                *lo = hex_digit_lower(byte & 0x0f);
+            }
+        }
+        if let Some(hex_bytes) = stack.get(..chunk.len() * 2)
+            && let Ok(text) = std::str::from_utf8(hex_bytes)
+        {
+            out.push_str(text);
+        }
+    }
+    out
+}
+
+/// Returns true if `haystack` contains `needle_lower` (an all-lowercase ASCII slice),
+/// matching ASCII letters case-insensitively with zero heap allocations.
+pub(crate) fn contains_ascii_ignore_case(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    if haystack.len() < needle_lower.len() {
+        return false;
+    }
+    let last_start = haystack.len() - needle_lower.len();
+    for (idx, &b) in haystack.iter().take(last_start + 1).enumerate() {
+        if b.to_ascii_lowercase() == first
+            && let Some(tail) = haystack.get(idx + 1..idx + needle_lower.len())
+            && tail.iter().zip(rest).all(|(&h, &n)| h.to_ascii_lowercase() == n)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod feature_gate_tests {
     #[test]
@@ -150,3 +209,15 @@ mod feature_gate_tests {
         }
     }
 }
+
+/// Whether `arg` mentions a `.ghe.com` or `ghe.com:` tenancy host (case-insensitive, zero-alloc).
+#[cfg(unix)]
+pub(crate) fn mentions_ghe_host(arg: &str) -> bool {
+    let b = arg.as_bytes();
+    contains_ascii_ignore_case(b, ".ghe.com".as_bytes())
+        || contains_ascii_ignore_case(b, "ghe.com:".as_bytes())
+}
+
+#[cfg(test)]
+#[path = "hex_tests.rs"]
+mod hex_tests;

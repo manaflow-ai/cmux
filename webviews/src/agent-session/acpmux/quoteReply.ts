@@ -12,22 +12,45 @@ type ParsedNode = {
   position?: { start?: { offset?: number } };
 };
 
+function collectDefinitionOffsets(current: ParsedNode, markdown: string, offsets: number[]): void {
+  if (current.type === "definition") {
+    const offset = current.position?.start?.offset;
+    if (typeof offset === "number" && markdown[offset] === "[") offsets.push(offset);
+  }
+  const children = current.children;
+  if (children !== undefined) {
+    for (let i = 0; i < children.length; i += 1) collectDefinitionOffsets(children[i]!, markdown, offsets);
+  }
+}
+
 // A selected code/escaped line can look like a reference definition. Milkdown's inline-links
 // plugin removes definitions, so escape only each definition opener before the normal parser runs.
 // The source positions keep every surrounding heading, list, code block and paragraph intact.
 export function escapeDefinitions(markdown: string, node: ParsedNode): string {
   const offsets: number[] = [];
-  const visit = (current: ParsedNode) => {
-    if (current.type === "definition") {
-      const offset = current.position?.start?.offset;
-      if (typeof offset === "number" && markdown[offset] === "[") offsets.push(offset);
+  collectDefinitionOffsets(node, markdown, offsets);
+  const len = offsets.length;
+  if (len === 0) return markdown;
+  if (len === 1) {
+    const offset = offsets[0]!;
+    return `${markdown.slice(0, offset)}\\${markdown.slice(offset)}`;
+  }
+  let sorted = true;
+  for (let i = 1; i < len; i += 1) {
+    if (offsets[i]! < offsets[i - 1]!) {
+      sorted = false;
+      break;
     }
-    current.children?.forEach(visit);
-  };
-  visit(node);
-  return offsets
-    .sort((left, right) => right - left)
-    .reduce((source, offset) => source.slice(0, offset) + "\\" + source.slice(offset), markdown);
+  }
+  if (!sorted) offsets.sort((left, right) => left - right);
+  let out = "";
+  let prev = 0;
+  for (let i = 0; i < len; i += 1) {
+    const offset = offsets[i]!;
+    out += `${markdown.slice(prev, offset)}\\`;
+    prev = offset;
+  }
+  return out + markdown.slice(prev);
 }
 
 export function insertReplyQuote(made: Editor, current: EditorView, markdown: string) {

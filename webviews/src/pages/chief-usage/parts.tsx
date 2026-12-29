@@ -107,22 +107,26 @@ export function unitName(unit: UsageTopUnit, strings: Strings): string {
 
 export function TopList({ summary, strings }: { summary: UsageSummary; strings: Strings }) {
   const language = strings.language;
-  const chiefs = new Map(summary.chiefs.map((chief) => [chief.id, chief.label]));
+  let chiefs: Map<string, string> | null = null;
+  if (summary.chiefs.length > 1) {
+    chiefs = new Map<string, string>();
+    for (let i = 0; i < summary.chiefs.length; i += 1) {
+      const chief = summary.chiefs[i]!;
+      chiefs.set(chief.id, chief.label);
+    }
+  }
   return (
     <ol className="cu-top">
       {summary.top.map((unit) => {
+        const chiefLabel = chiefs ? (chiefs.get(unit.chief) ?? unit.chief) : "";
+        const when = formatWhen(unit.ts, language);
+        let meta = chiefLabel;
+        if (unit.model) meta = meta ? `${meta} · ${unit.model}` : unit.model;
+        if (when) meta = meta ? `${meta} · ${when}` : when;
         const body = (
           <>
             <span className="cu-top-name">{unitName(unit, strings)}</span>
-            <span className="cu-top-meta">
-              {[
-                summary.chiefs.length > 1 ? (chiefs.get(unit.chief) ?? unit.chief) : null,
-                unit.model,
-                formatWhen(unit.ts, language),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
+            <span className="cu-top-meta">{meta}</span>
             <span className="cu-num cu-top-tokens">{formatTokens(tokenTotal(unit), language)}</span>
             <span className="cu-num cu-top-cost">{formatUSD(unit.usd, language)}</span>
           </>

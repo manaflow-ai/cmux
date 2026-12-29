@@ -273,15 +273,31 @@ function replyFindings(text: string): Finding[] {
 
 type Kept = { text?: string; items?: unknown; findings: Finding[] };
 const perRow = new WeakMap<AcpmuxRow, Kept>();
+const EMPTY_FINDINGS: Finding[] = [];
 
 function rowFindings(row: AcpmuxRow): Finding[] {
-  if (row.kind === "assistant" ? row.streaming || !row.text : row.kind !== "activity") return [];
+  if (row.kind === "assistant" ? row.streaming || !row.text : row.kind !== "activity") return EMPTY_FINDINGS;
   const kept = perRow.get(row);
   if (kept && kept.text === row.text && kept.items === row.items) return kept.findings;
-  const findings =
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item) => (item.tool ? toolFindings(item.tool) : []))
-      : replyFindings(row.text ?? "");
+  let findings: Finding[];
+  if (row.kind === "activity") {
+    const items = row.items;
+    if (!items?.length) {
+      findings = EMPTY_FINDINGS;
+    } else {
+      findings = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const tool = items[i]!.tool;
+        if (!tool) continue;
+        const found = toolFindings(tool);
+        for (let j = 0; j < found.length; j += 1) findings.push(found[j]!);
+      }
+      if (findings.length === 0) findings = EMPTY_FINDINGS;
+    }
+  } else {
+    findings = replyFindings(row.text ?? "");
+    if (findings.length === 0) findings = EMPTY_FINDINGS;
+  }
   perRow.set(row, { text: row.text, items: row.items, findings });
   return findings;
 }
@@ -342,15 +358,18 @@ function linksOf(findings: readonly Finding[], repository?: string | null): Prod
     const prior = found.get(key);
     const pr = finding.kind === "pullRequest" || finding.kind === "pullRequestIn" || prior?.kind === "pullRequest";
     const merged = !!(finding.merged || prior?.merged);
+    const nextKind = pr ? "pullRequest" : "issue";
+    if (prior && prior.kind === nextKind && Boolean(prior.merged) === merged) continue;
+    const resolvedRepo = prior?.repo ?? repo;
     // A Map keeps a key where it was first set: a later merge of an opened pull request moves nothing.
     found.set(key, {
       key,
       // An unknown kind ("opened #12") reads as an issue's `#N`: GitHub sends an /issues/N that is a
       // pull request on to it.
-      kind: pr ? "pullRequest" : "issue",
-      repo: prior?.repo ?? repo,
+      kind: nextKind,
+      repo: resolvedRepo,
       number: finding.number,
-      url: `https://github.com/${prior?.repo ?? repo}/${pr ? "pull" : "issues"}/${finding.number}`,
+      url: `https://github.com/${resolvedRepo}/${pr ? "pull" : "issues"}/${finding.number}`,
       ...(merged ? { merged: true as const } : {}),
     });
   }

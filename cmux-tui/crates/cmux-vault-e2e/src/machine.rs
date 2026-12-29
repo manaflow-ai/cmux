@@ -6,7 +6,7 @@
 //! `vault-delivered.json` (kept by the caller, root-only) holds per name the highest revision opened and whether the
 //! vault owns it now. Names only; never a value.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,9 +32,10 @@ impl std::fmt::Debug for Delivered {
 /// The route's answer: `{machine, items: [{vault, name, revision, enc, ct}]}`. Malformed items are counted, not kept.
 pub fn parse_answer(body: &Value) -> Option<(String, Vec<Delivered>, usize)> {
     let machine = body.get("machine")?.as_str()?.to_owned();
-    let mut items = Vec::new();
-    let mut refused = 0;
-    for raw in body.get("items")?.as_array()? {
+    let raw_items = body.get("items")?.as_array()?;
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut refused = 0usize;
+    for raw in raw_items {
         let item = (|| {
             Some(Delivered {
                 vault: raw.get("vault")?.as_str()?.to_owned(),
@@ -48,7 +49,7 @@ pub fn parse_answer(body: &Value) -> Option<(String, Vec<Delivered>, usize)> {
         })();
         match item {
             Some(item) => items.push(item),
-            None => refused += 1,
+            None => refused = refused.saturating_add(1),
         }
     }
     Some((machine, items, refused))
@@ -84,7 +85,8 @@ pub fn open_all(
     state: &State,
 ) -> (BTreeMap<String, Zeroizing<String>>, State, Applied) {
     let mut applied = Applied::default();
-    let mut values: BTreeMap<String, (bool, Zeroizing<String>)> = BTreeMap::new();
+    let mut values: BTreeMap<String, Zeroizing<String>> = BTreeMap::new();
+    let mut personal_names: HashSet<&str> = HashSet::new();
     let mut next = State { revisions: state.revisions.clone(), owned: BTreeSet::new() };
     if answered_machine != machine_id {
         applied.refused.extend(items.iter().map(|i| (i.name.clone(), "vault.other_machine")));
@@ -97,7 +99,7 @@ pub fn open_all(
             applied.refused.push((item.name.clone(), "vault.rollback"));
             continue;
         }
-        let opened = match crypto::open_delivery(
+        let mut opened = match crypto::open_delivery(
             daemon_private,
             machine_id,
             &item.name,
@@ -110,23 +112,24 @@ pub fn open_all(
                 continue;
             }
         };
-        let Ok(text) = String::from_utf8(opened.to_vec()) else {
+        let Ok(text) = String::from_utf8(std::mem::take(&mut *opened)) else {
             applied.refused.push((item.name.clone(), "vault.not_text"));
             continue;
         };
         let text = Zeroizing::new(text);
         let personal = item.vault == "personal";
-        match values.get(&item.name) {
-            Some((true, _)) if !personal => {}
-            _ => {
-                values.insert(item.name.clone(), (personal, text));
-            }
+        if personal {
+            personal_names.insert(item.name.as_str());
+            values.insert(item.name.clone(), text);
+        } else if !personal_names.contains(item.name.as_str()) {
+            values.insert(item.name.clone(), text);
         }
-        let revision = next.revisions.entry(item.name.clone()).or_insert(0);
-        *revision = (*revision).max(item.revision);
+        if let Some(revision) = next.revisions.get_mut(&item.name) {
+            *revision = (*revision).max(item.revision);
+        } else {
+            next.revisions.insert(item.name.clone(), item.revision);
+        }
     }
-    let values: BTreeMap<String, Zeroizing<String>> =
-        values.into_iter().map(|(k, (_, v))| (k, v)).collect();
     next.owned = values.keys().cloned().collect();
     applied.written = next.owned.iter().cloned().collect();
     applied.removed = state.owned.difference(&next.owned).cloned().collect();
@@ -134,8 +137,22 @@ pub fn open_all(
 }
 
 /// `'value'` for a POSIX shell, with `'` written as `'\''`.
-fn quoted(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+fn push_quoted(out: &mut String, value: &str) {
+    out.push('\'');
+    if !value.as_bytes().contains(&b'\'') {
+        out.push_str(value);
+    } else {
+        let mut chunk_start = 0usize;
+        for (i, &b) in value.as_bytes().iter().enumerate() {
+            if b == b'\'' {
+                out.push_str(value.get(chunk_start..i).unwrap_or_default());
+                out.push_str("'\\''");
+                chunk_start = i.saturating_add(1);
+            }
+        }
+        out.push_str(value.get(chunk_start..).unwrap_or_default());
+    }
+    out.push('\'');
 }
 
 fn export_name(line: &str) -> Option<&str> {
@@ -152,7 +169,15 @@ pub fn render_env(
     previously_owned: &BTreeSet<String>,
     values: &BTreeMap<String, Zeroizing<String>>,
 ) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::new());
+    let header = "# cmux vault (end to end encrypted, delivered by cmux host): names below\n";
+    let mut est = existing.len();
+    if !values.is_empty() {
+        est = est.saturating_add(header.len());
+        for (name, value) in values {
+            est = est.saturating_add(name.len()).saturating_add(value.len()).saturating_add(12);
+        }
+    }
+    let mut out = Zeroizing::new(String::with_capacity(est));
     for line in existing.lines() {
         if let Some(name) = export_name(line)
             && (values.contains_key(name) || previously_owned.contains(name))
@@ -166,16 +191,16 @@ pub fn render_env(
         out.push('\n');
     }
     if !values.is_empty() {
-        out.push_str("# cmux vault (end to end encrypted, delivered by cmux host): names below\n");
+        out.push_str(header);
     }
     for (name, value) in values {
-        if value.contains('\0') {
+        if value.as_bytes().contains(&0) {
             continue;
         }
         out.push_str("export ");
         out.push_str(name);
         out.push('=');
-        out.push_str(&quoted(value));
+        push_quoted(&mut out, value);
         out.push('\n');
     }
     out

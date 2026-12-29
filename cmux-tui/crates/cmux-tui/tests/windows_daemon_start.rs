@@ -337,7 +337,7 @@ const LAUNCH_SESSION_ENV: &str = "CWDS_LAUNCH_SESSION";
 const LAUNCH_SOCKET_ENV: &str = "CWDS_LAUNCH_SOCKET";
 const LAUNCH_FLAGS_ENV: &str = "CWDS_LAUNCH_FLAGS";
 const LAUNCH_PID_FILE_ENV: &str = "CWDS_LAUNCH_PID_FILE";
-const LAUNCHER_HELPER: &str = "launcher_helper_starts_daemon_start_and_exits";
+const LAUNCHER_HELPER: &str = "windows_daemon_start::launcher_helper_starts_daemon_start_and_exits";
 
 /// Not a test of its own: the launcher process of
 /// `daemon_start_outlives_its_launchers_job_only_when_launched_with_breakaway`.

@@ -22,21 +22,33 @@ export function readMachineHarnesses(reply: unknown): MachineHarnesses | undefin
   if (!reply || typeof reply !== "object") return undefined;
   const { harnesses, defaultHarness } = reply as { harnesses?: unknown; defaultHarness?: unknown };
   if (!harnesses || typeof harnesses !== "object") return undefined;
-  const rows: [string, unknown][] = Array.isArray(harnesses)
-    ? harnesses.map((row: unknown) => [String((row as { id?: unknown; name?: unknown })?.id ?? ""), row])
-    : Object.entries(harnesses);
   const ids = new Set<string>();
-  for (const [id, row] of rows) {
-    if (!id || !row || typeof row !== "object") continue;
-    const harness = row as { kind?: unknown; pickerHidden?: unknown; unavailable?: unknown };
-    if (!isPickerHarness(harness, id)) continue;
-    if (typeof harness.unavailable === "string" && harness.unavailable) continue;
-    ids.add(id);
+  if (Array.isArray(harnesses)) {
+    for (let i = 0; i < harnesses.length; i += 1) {
+      const row: unknown = harnesses[i];
+      if (!row || typeof row !== "object") continue;
+      const harness = row as { id?: unknown; kind?: unknown; pickerHidden?: unknown; unavailable?: unknown };
+      const id = String(harness.id ?? "");
+      if (!id || !isPickerHarness(harness, id)) continue;
+      if (typeof harness.unavailable === "string" && harness.unavailable) continue;
+      ids.add(id);
+    }
+  } else {
+    const map = harnesses as Record<string, unknown>;
+    for (const id in map) {
+      if (!id || !Object.hasOwn(map, id)) continue;
+      const row = map[id];
+      if (!row || typeof row !== "object") continue;
+      const harness = row as { kind?: unknown; pickerHidden?: unknown; unavailable?: unknown };
+      if (!isPickerHarness(harness, id)) continue;
+      if (typeof harness.unavailable === "string" && harness.unavailable) continue;
+      ids.add(id);
+    }
   }
-  return {
-    ids,
-    ...(typeof defaultHarness === "string" && ids.has(defaultHarness) ? { defaultHarness } : {}),
-  };
+  if (typeof defaultHarness === "string" && ids.has(defaultHarness)) {
+    return { ids, defaultHarness };
+  }
+  return { ids };
 }
 
 /// What the composer does about the picked agent before Send: nothing (`ok`: it is set up there, or
@@ -51,8 +63,7 @@ export function machineHarnessVerdict(
 ): MachineHarnessVerdict {
   if (!machine || !selected || machine.ids.has(selected)) return { kind: "ok" };
   // The one sensible default: the agent the machine starts by default, else its only agent.
-  const only = machine.ids.size === 1 ? [...machine.ids][0] : undefined;
-  const to = machine.defaultHarness ?? only;
+  const to = machine.defaultHarness ?? (machine.ids.size === 1 ? machine.ids.values().next().value : undefined);
   return to ? { kind: "switch", to } : { kind: "missing" };
 }
 
@@ -65,20 +76,29 @@ export function withMachineHarnesses(
   note: string,
 ): AcpmuxSnapshot["catalog"] {
   if (!machine) return catalog;
-  const missing = (entry: AcpmuxSnapshot["catalog"][number]) =>
-    !entry.folder && entry.pickable !== false && !machine.ids.has(entry.id);
-  if (!catalog.some(missing)) return catalog;
-  return catalog.map((entry) =>
-    missing(entry)
-      ? {
-          ...entry,
-          unavailable: note,
-          // Listed, as a failed probe is, rather than dropped: the picker shows why it is greyed.
-          probeFailed: true,
-          models: entry.models.map((model) => ({ ...model, unavailable: note })),
-        }
-      : entry,
-  );
+  const ids = machine.ids;
+  let out: AcpmuxSnapshot["catalog"][number][] | undefined;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    if (!entry.folder && entry.pickable !== false && !ids.has(entry.id)) {
+      if (!out) out = catalog.slice(0, i);
+      const srcModels = entry.models;
+      const models: AcpmuxSnapshot["catalog"][number]["models"] = [];
+      for (let j = 0; j < srcModels.length; j += 1) {
+        models.push({ ...srcModels[j]!, unavailable: note });
+      }
+      out.push({
+        ...entry,
+        unavailable: note,
+        // Listed, as a failed probe is, rather than dropped: the picker shows why it is greyed.
+        probeFailed: true,
+        models,
+      });
+    } else if (out) {
+      out.push(entry);
+    }
+  }
+  return out ?? catalog;
 }
 
 /// What the composer shows for the picked agent on the machine a new chat will start on.

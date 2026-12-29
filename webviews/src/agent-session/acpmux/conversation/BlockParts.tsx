@@ -43,8 +43,18 @@ const OUTPUT_LINE_CHUNK = 64;
 
 type FrozenLineChunk = { offset: number; lines: readonly string[] };
 
-const sameLines = (left: readonly string[], right: readonly string[]) =>
-  left.length === right.length && left.every((line, index) => line === right[index]);
+function sameLineSlice(
+  chunkLines: readonly string[],
+  allLines: readonly string[],
+  sliceStart: number,
+  length: number,
+): boolean {
+  if (chunkLines.length !== length) return false;
+  for (let index = 0; index < length; index += 1) {
+    if (chunkLines[index] !== allLines[sliceStart + index]) return false;
+  }
+  return true;
+}
 
 /// `first` and `setsize` are a windowed box's (lineWindow.ts): each line's place in the whole block,
 /// for a screen reader that meets only the lines mounted.
@@ -96,10 +106,17 @@ function createLineChunkBuilder() {
     to: number,
   ): FrozenLineChunk[] => {
     const next: FrozenLineChunk[] = [];
+    const nextPrior = new Map<number, FrozenLineChunk>();
     const reuse = (absolute: number, end: number) => {
-      const chunkLines = allLines.slice(absolute - startLine, end - startLine);
+      const sliceStart = Math.max(0, Math.min(allLines.length, absolute - startLine));
+      const sliceEnd = Math.max(sliceStart, Math.min(allLines.length, end - startLine));
       const old = prior.get(absolute);
-      next.push(old && sameLines(old.lines, chunkLines) ? old : { offset: absolute, lines: chunkLines });
+      const chunk =
+        old && sameLineSlice(old.lines, allLines, sliceStart, sliceEnd - sliceStart)
+          ? old
+          : { offset: absolute, lines: allLines.slice(sliceStart, sliceEnd) };
+      next.push(chunk);
+      nextPrior.set(absolute, chunk);
     };
     if (boxed) {
       // In its box: the window's whole chunks, each kept by identity while it stays mounted.
@@ -120,7 +137,7 @@ function createLineChunkBuilder() {
         absolute = end;
       }
     }
-    prior = new Map(next.map((chunk) => [chunk.offset, chunk]));
+    prior = nextPrior;
     return next;
   };
 }

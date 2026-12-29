@@ -9,26 +9,80 @@ import { agentKey } from "../shared/agentKey";
 export type CliOnlyUse = "access" | "model" | "terminal";
 
 /// Any form of these needs the terminal.
-const ALWAYS: Record<string, CliOnlyUse> = {
-  permissions: "access",
-  "allowed-tools": "access",
-  logout: "terminal",
-  doctor: "terminal",
-  "terminal-setup": "terminal",
-  vim: "terminal",
-  theme: "terminal",
-  ide: "terminal",
-  statusline: "terminal",
-  "privacy-settings": "terminal",
-  color: "terminal",
-  focus: "terminal",
-  exit: "terminal",
-  quit: "terminal",
-};
+const ALWAYS = new Map<string, CliOnlyUse>([
+  ["permissions", "access"],
+  ["allowed-tools", "access"],
+  ["logout", "terminal"],
+  ["doctor", "terminal"],
+  ["terminal-setup", "terminal"],
+  ["vim", "terminal"],
+  ["theme", "terminal"],
+  ["ide", "terminal"],
+  ["statusline", "terminal"],
+  ["privacy-settings", "terminal"],
+  ["color", "terminal"],
+  ["focus", "terminal"],
+  ["exit", "terminal"],
+  ["quit", "terminal"],
+]);
 
 /// `/config key=value` still needs the terminal. `/model`, `/resume` and `/login` are cmux GUI
 /// commands (cmuxCommands.ts); the composer handles them instead.
-const BARE: Record<string, CliOnlyUse> = { config: "terminal" };
+const BARE = new Map<string, CliOnlyUse>([["config", "terminal"]]);
+
+const ESCAPED_MD_PUNCT = /\\([!-/:-@[-`{-~])/g;
+const UNICODE_WS = /\s/;
+
+function isAsciiSpace(c: number): boolean {
+  return c === 32 || (c >= 9 && c <= 13);
+}
+
+function isSpaceAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c < 128) return isAsciiSpace(c);
+  return UNICODE_WS.test(text[index]!);
+}
+
+function isClaudeHarness(harness: string | undefined): boolean {
+  if (!harness) return false;
+  if (harness === "claude") return true;
+  const len = harness.length;
+  let i = 0;
+  while (i < len) {
+    const c = harness.charCodeAt(i);
+    if (c === 45 || c === 95 || isAsciiSpace(c)) {
+      i += 1;
+      continue;
+    }
+    if (c >= 128) return agentKey(harness) === "claude";
+    break;
+  }
+  if (len - i < 6) return false;
+  const TARGET = "claude";
+  for (let k = 0; k < 6; k++) {
+    let c = harness.charCodeAt(i + k);
+    if (c >= 65 && c <= 90) c |= 32;
+    if (c !== TARGET.charCodeAt(k)) return false;
+  }
+  const end = i + 6;
+  if (end === len) return true;
+  const next = harness.charCodeAt(end);
+  if (next === 45 || next === 95 || isAsciiSpace(next)) return true;
+  if (next >= 128) return agentKey(harness) === "claude";
+  return false;
+}
+
+function equalsAsciiLower(value: string, lowerTarget: string): boolean {
+  const len = lowerTarget.length;
+  if (value.length !== len) return false;
+  for (let i = 0; i < len; i++) {
+    let c = value.charCodeAt(i);
+    if (c >= 128) return value.toLowerCase() === lowerTarget;
+    if (c >= 65 && c <= 90) c |= 32;
+    if (c !== lowerTarget.charCodeAt(i)) return false;
+  }
+  return true;
+}
 
 /// The terminal-only command `prompt` is, for a Claude chat; undefined otherwise.
 export function cliOnlyCommand(
@@ -36,15 +90,40 @@ export function cliOnlyCommand(
   harness: string | undefined,
 ): { name: string; use: CliOnlyUse } | undefined {
   // Variants ("claude-sr") run the same Claude Code.
-  if (agentKey(harness) !== "claude") return undefined;
-  const match = /^\/([a-z][\w-]*)(\s+[\s\S]*)?$/i.exec(prompt.trim());
-  if (!match) return undefined;
-  const name = match[1].toLowerCase();
-  const use = Object.hasOwn(ALWAYS, name)
-    ? ALWAYS[name]
-    : !match[2]?.trim() && Object.hasOwn(BARE, name)
-      ? BARE[name]
-      : undefined;
+  if (!isClaudeHarness(harness)) return undefined;
+  const len = prompt.length;
+  let start = 0;
+  while (start < len && isSpaceAt(prompt, start)) start += 1;
+  if (start >= len || prompt.charCodeAt(start) !== 47) return undefined;
+  const nameStart = start + 1;
+  if (nameStart >= len) return undefined;
+  const first = prompt.charCodeAt(nameStart);
+  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) return undefined;
+  let hasUpper = first >= 65 && first <= 90;
+  let i = nameStart + 1;
+  while (i < len) {
+    const c = prompt.charCodeAt(i);
+    if (c >= 97 && c <= 122) {
+      i += 1;
+    } else if (c >= 65 && c <= 90) {
+      hasUpper = true;
+      i += 1;
+    } else if ((c >= 48 && c <= 57) || c === 95 || c === 45) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  let hasArgs = false;
+  if (i < len) {
+    if (!isSpaceAt(prompt, i)) return undefined;
+    let j = i + 1;
+    while (j < len && isSpaceAt(prompt, j)) j += 1;
+    hasArgs = j < len;
+  }
+  const raw = prompt.slice(nameStart, i);
+  const name = hasUpper ? raw.toLowerCase() : raw;
+  const use = ALWAYS.get(name) ?? (!hasArgs ? BARE.get(name) : undefined);
   return use ? { name, use } : undefined;
 }
 
@@ -61,14 +140,40 @@ export function commandWaitsForTurn(
   harness: string | undefined,
   commands: readonly { name: string; source?: string; action?: string }[] | undefined,
 ): boolean {
-  if (agentKey(harness) !== "claude" || !commands?.length) return false;
+  if (!commands?.length || !isClaudeHarness(harness)) return false;
+  const len = prompt.length;
+  let start = 0;
+  while (start < len && isSpaceAt(prompt, start)) start += 1;
+  if (start >= len || prompt.charCodeAt(start) !== 47) return false;
   // The composer's text is Markdown with typed characters escaped (`/mcp\_\_github\_\_list`).
-  const match = /^\/(\S+)(?:\s+(\S[\s\S]*))?$/.exec(prompt.trim());
-  const name = match?.[1]?.replace(/\\([!-/:-@[-`{-~])/g, "$1").toLowerCase();
+  const tokenStart = start + 1;
+  let i = tokenStart;
+  let hasBackslash = false;
+  let hasUpperOrNonAscii = false;
+  while (i < len && !isSpaceAt(prompt, i)) {
+    const c = prompt.charCodeAt(i);
+    if (c === 92) hasBackslash = true;
+    else if ((c >= 65 && c <= 90) || c >= 128) hasUpperOrNonAscii = true;
+    i += 1;
+  }
+  if (i === tokenStart) return false;
+  let hasArgs = false;
+  if (i < len) {
+    let j = i + 1;
+    while (j < len && isSpaceAt(prompt, j)) j += 1;
+    hasArgs = j < len;
+  }
+  let name = prompt.slice(tokenStart, i);
+  if (hasBackslash) name = name.replace(ESCAPED_MD_PUNCT, "$1");
+  if (hasUpperOrNonAscii) name = name.toLowerCase();
   // cmux's own commands (cmuxCommands.ts) share the menu's list; their passthrough forms
   // (`/model opus`, `/plan explain`) keep the send they had. `/mcp <args>` is Claude Code's own
   // /mcp, which cmux's bare /mcp took the menu's place of: it still waits for the turn.
-  const agentsOwn = (command: { name: string; source?: string; action?: string }) =>
-    command.source !== "cmux" || (command.action === "mcp" && match?.[2] !== undefined);
-  return name !== undefined && commands.some((command) => agentsOwn(command) && command.name.toLowerCase() === name);
+  for (let k = 0; k < commands.length; k++) {
+    const command = commands[k]!;
+    if ((command.source !== "cmux" || (command.action === "mcp" && hasArgs)) && equalsAsciiLower(command.name, name)) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -14,6 +14,8 @@ declare global {
   var __cmuxStrings: Catalog | undefined;
 }
 
+const POS_ARG_RE = /%(\d+)\$@/g;
+
 function catalogNow(): Catalog {
   return globalThis.__cmuxStrings ?? {};
 }
@@ -76,9 +78,10 @@ export function stringsTable(): object {
 /** A page string by key; `%@` placeholders take `args` in order. */
 export function t(key: string, ...args: Array<string | number>): string {
   let text = current[key] ?? catalogNow().en?.[key] ?? key;
+  if (args.length === 0) return text;
   // Positional `%1$@` first (a translation may reorder them), then plain `%@` in order.
-  text = text.replace(/%(\d+)\$@/g, (whole, n) => (Number(n) <= args.length ? String(args[Number(n) - 1]) : whole));
-  for (const arg of args) text = text.replace("%@", String(arg));
+  text = text.replace(POS_ARG_RE, (whole, n) => (Number(n) <= args.length ? String(args[Number(n) - 1]) : whole));
+  for (let i = 0; i < args.length; i += 1) text = text.replace("%@", String(args[i]));
   return text;
 }
 

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Per-profile site settings for the process: one `SitePermissionStore` per

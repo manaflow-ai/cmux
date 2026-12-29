@@ -22,7 +22,16 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         }
     }
 
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let cornerRadius: CGFloat
+    }
+    private static let pickColor = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) // colour-allow: Annotate Page's pick blue
     private let density = DensityBinding()
+    private(set) var cachedGlyph: (side: CGFloat, image: NSImage)?
+    private(set) var cachedLayoutKey: LayoutKey?
+    private(set) var appliedTintColor: CGColor?
+    private(set) var appliedFillColor: CGColor??
 
     /// The pointer's ink over its drawing side, measured in the app at 2x (2026-12-05): 16 pt of ink beside a star
     /// of 15 pt, at 0.83 of the star's side.
@@ -36,8 +45,16 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
     static func side(star: CGFloat) -> CGFloat { (star * sideShare * 2).rounded() / 2 }
 
     private func applyImage(star: CGFloat = OmnibarStyle.starIconSize) {
-        // chrome-icons: allow cmux Annotate Page pointer (Chrome has no such control)
-        image.glyph = NSImage.icon(.computeruseClick, size: OmnibarStyle.annotateIconSize ?? Self.side(star: star))
+        let side = OmnibarStyle.annotateIconSize ?? Self.side(star: star)
+        let glyph: NSImage
+        if let cached = cachedGlyph, cached.side == side {
+            glyph = cached.image
+        } else {
+            // chrome-icons: allow cmux Annotate Page pointer (Chrome has no such control)
+            glyph = NSImage.icon(.computeruseClick, size: side)
+            cachedGlyph = (side, glyph)
+        }
+        if image.glyph !== glyph { image.glyph = glyph }
     }
 
     /// From the pointer's plate to the star's in the bar's stack: Chrome's 2 pt between two location bar buttons,
@@ -85,8 +102,12 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
-        image.frame = bounds
+        let radius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
+        let key = LayoutKey(boundsSize: bounds.size, cornerRadius: radius)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        if image.frame != bounds { image.frame = bounds }
     }
 
     /// The whole plate takes the press, and the first click in a window that is not key acts (as the star).
@@ -137,8 +158,11 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
         performWithTheme {
             // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.
-            let pick = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) // colour-allow: Annotate Page's pick blue
-            image.contentTintColor = isOn ? pick : OmnibarStyle.inBarIconInk(for: self)
+            let nextTint = isOn ? Self.pickColor : OmnibarStyle.inBarIconInk(for: self)
+            let tintCG = nextTint.cgColor
+            guard appliedTintColor != tintCG else { return }
+            appliedTintColor = tintCG
+            image.contentTintColor = nextTint
         }
     }
 
@@ -147,6 +171,9 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         guard let layer else { return }
         performWithTheme {
             let fill = isHovered || isOn ? OmnibarStyle.starHoverFill(isDark: themeScope.tokens.isDark) : nil
+            let fillCG = fill?.cgColor
+            if appliedFillColor == .some(fillCG), layer.backgroundColor == fillCG { return }
+            appliedFillColor = .some(fillCG)
             ChromeHover.paint(layer, fill, animated: animated && window != nil)
         }
     }

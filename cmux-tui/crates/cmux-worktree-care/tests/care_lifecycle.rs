@@ -118,6 +118,7 @@ fn facts_of<'a>(repo: &'a Repo, path: &Path) -> (&'a inventory::Worktree, &'a Fa
 
 #[test]
 fn care_unpushed_and_uncommitted_work_survives_reclaim_and_restore() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("archive");
     let wt = base.join("wt-a");
@@ -176,6 +177,7 @@ fn care_unpushed_and_uncommitted_work_survives_reclaim_and_restore() {
 
 #[test]
 fn care_a_restore_takes_the_archive_from_its_bundle_when_the_ref_is_gone() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("bundle");
     let wt = base.join("wt-b");
@@ -206,6 +208,7 @@ fn care_a_restore_takes_the_archive_from_its_bundle_when_the_ref_is_gone() {
 
 #[test]
 fn care_a_pushed_clean_worktree_goes_without_an_archive() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("pushed");
     let wt = base.join("wt-c");
@@ -236,6 +239,7 @@ fn care_a_pushed_clean_worktree_goes_without_an_archive() {
 
 #[test]
 fn care_a_worktree_a_program_has_open_stays() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("held");
     let wt = base.join("wt-h");
@@ -281,6 +285,7 @@ fn care_a_worktree_a_program_has_open_stays() {
 
 #[test]
 fn care_a_squash_merged_branch_is_finished() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("squash");
     let wt = base.join("wt-d");
@@ -318,6 +323,7 @@ fn loose_objects(main: &Path) -> String {
 
 #[test]
 fn care_a_scan_writes_no_object_into_the_repository() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("no-objects");
     let wt = base.join("wt-e");
@@ -343,6 +349,7 @@ fn care_a_scan_writes_no_object_into_the_repository() {
 
 #[test]
 fn care_a_nested_repository_is_never_archived() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("nested");
     let wt = base.join("wt-e");
@@ -359,6 +366,7 @@ fn care_a_nested_repository_is_never_archived() {
 
 #[test]
 fn care_a_sparse_worktree_comes_back_sparse() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("sparse");
     let wt = base.join("wt-f");
@@ -387,6 +395,7 @@ fn care_a_sparse_worktree_comes_back_sparse() {
 
 #[test]
 fn care_a_pass_reclaims_idle_work_and_keeps_an_open_session_s() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("pass");
     let idle = base.join("wt-idle");
@@ -433,6 +442,7 @@ fn care_a_pass_reclaims_idle_work_and_keeps_an_open_session_s() {
 
 #[test]
 fn care_a_restore_over_a_branch_that_moved_on_detaches_at_the_archive() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("moved");
     let wt = base.join("wt-g");
@@ -472,6 +482,7 @@ fn care_a_restore_over_a_branch_that_moved_on_detaches_at_the_archive() {
 
 #[test]
 fn care_a_restore_that_cannot_find_its_archive_adds_nothing() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("lost");
     let wt = base.join("wt-h");
@@ -504,6 +515,7 @@ fn care_a_restore_that_cannot_find_its_archive_adds_nothing() {
 
 #[test]
 fn care_a_file_marked_assume_unchanged_keeps_its_worktree() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("assume");
     let wt = base.join("wt-i");
@@ -563,6 +575,7 @@ fn whole_pass(base: &Path, store: &Store, guarded: Arc<Guarded>) -> pass::Report
 
 #[test]
 fn care_an_old_archive_with_the_only_copy_of_something_stays() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("only-copy");
     let store = Store::open(base.join("store")).unwrap();
@@ -628,6 +641,7 @@ fn care_an_old_archive_with_the_only_copy_of_something_stays() {
 
 #[test]
 fn care_an_old_archive_stays_while_its_repository_cannot_be_asked() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("unasked");
     let store = Store::open(base.join("store")).unwrap();
@@ -652,6 +666,7 @@ fn care_an_old_archive_stays_while_its_repository_cannot_be_asked() {
 
 #[test]
 fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("expire");
     let store = Store::open(base.join("store")).unwrap();
@@ -671,6 +686,7 @@ fn care_an_archive_git_has_everything_of_goes_after_its_keep_time() {
 
 #[test]
 fn care_a_worktree_whose_folder_is_missing_keeps_its_git_state() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     // An unmounted volume, or a folder moved with mv: its HEAD, index and
     // reflog stay until git gc's own 3 months.
@@ -702,6 +718,7 @@ fn care_a_worktree_whose_folder_is_missing_keeps_its_git_state() {
 
 #[test]
 fn care_a_claude_session_registered_in_a_worktree_keeps_it() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("claude");
     let wt = base.join("wt-l");
@@ -757,6 +774,7 @@ fn care_a_claude_session_registered_in_a_worktree_keeps_it() {
 
 #[test]
 fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("pr-archive");
     let wt = base.join("pr");
@@ -905,6 +923,7 @@ fn verdict_of(report: &pass::Report, path: &Path) -> cmux_worktree_care::Verdict
 #[cfg(unix)]
 #[test]
 fn care_a_checkout_its_owner_uses_only_through_git_c_stays_after_25_h_idle() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, mirror, checkout) = mirror_checkout("git-c");
     let store = Store::open(base.join("store")).unwrap();
@@ -937,6 +956,7 @@ fn care_a_checkout_its_owner_uses_only_through_git_c_stays_after_25_h_idle() {
 #[cfg(unix)]
 #[test]
 fn care_a_checkout_whose_wt_owner_runs_stays_after_25_h_idle() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, mirror, checkout) = mirror_checkout("wt-owner");
     let store = Store::open(base.join("store")).unwrap();
@@ -986,6 +1006,7 @@ fn care_a_checkout_whose_wt_owner_runs_stays_after_25_h_idle() {
 /// nobody asking. A guarded session folder is never handed to git.
 #[test]
 fn care_a_session_folder_in_a_guarded_location_is_never_read() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let base = scratch("guarded-session");
     let desk = base.join("Desktop");
     let session = desk.join("videos");
@@ -1005,6 +1026,7 @@ fn care_a_session_folder_in_a_guarded_location_is_never_read() {
 /// read the guarded git folder first).
 #[test]
 fn care_a_worktree_of_a_repository_in_a_guarded_location_is_skipped() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let (base, main) = repository("guarded-repo");
     let desk = base;
     let roots = scratch("guarded-repo-roots");
@@ -1018,6 +1040,7 @@ fn care_a_worktree_of_a_repository_in_a_guarded_location_is_skipped() {
 /// acted on, even by a pass that removes every idle worktree.
 #[test]
 fn care_a_linked_worktree_in_a_guarded_location_is_left_alone() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("guarded-wt");
     let desk = base.join("Desktop");
@@ -1075,6 +1098,7 @@ fn record_made(main: &Path, path: &Path, branch: &str) {
 #[cfg(unix)]
 #[test]
 fn care_an_automatic_pass_keeps_a_worktree_made_again_by_hand() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("made-again");
     let in_repo = main.join(".claude/worktrees");
@@ -1125,6 +1149,7 @@ fn care_an_automatic_pass_keeps_a_worktree_made_again_by_hand() {
 #[cfg(unix)]
 #[test]
 fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("made");
     let add = |path: PathBuf, branch: &str, recorded: bool| {
@@ -1196,6 +1221,7 @@ fn care_an_automatic_pass_removes_only_worktrees_cmux_made() {
 #[cfg(unix)]
 #[test]
 fn care_an_automatic_pass_neither_trims_nor_archives_a_worktree_made_by_hand() {
+    let _env = crate::ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let _slot = merge_tree_slot();
     let (base, main) = repository("made-trim");
     let wt = base.join("wt-hand");

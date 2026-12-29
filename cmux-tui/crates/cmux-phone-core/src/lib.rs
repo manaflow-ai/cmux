@@ -17,6 +17,8 @@ pub mod input;
 pub mod log_tail;
 mod natural;
 pub mod ops;
+mod ops_recording;
+mod ops_wire;
 pub mod recording;
 pub mod replica;
 pub mod service;

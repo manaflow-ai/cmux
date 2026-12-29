@@ -5,6 +5,8 @@
 
 #[path = "../dialog.rs"]
 mod dialog;
+#[path = "../ffi.rs"]
+mod ffi;
 #[path = "../hover.rs"]
 mod hover;
 #[path = "../launch.rs"]
@@ -31,6 +33,8 @@ mod theme_scope;
 mod theme_web;
 #[path = "../toast.rs"]
 mod toast;
+#[path = "../tokens.rs"]
+mod tokens;
 #[path = "../wallpaper.rs"]
 mod wallpaper;
 #[path = "../wallpaper_catalog.rs"]

@@ -1,14 +1,14 @@
 public import AppKit
 public import CmuxNextCloud
+public import CmuxNextDaemon
 public import CmuxNextDesign
 import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 public import Observation
 
-/// One agent pane's host-side state: which acpmux session it shows. The
-/// session, its transcript and every chat action live in acpmux and the
-/// page; this only answers the page's host requests.
+/// One agent pane's host-side state: which acpmux session it shows. The session, its transcript
+/// and every chat action live in acpmux and the page; this only answers the page's host requests.
 @Observable
 public final class AgentPaneModel {
     /// The session the page last reported, nil for a new chat that has not sent its first prompt.
@@ -404,7 +404,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var display = AgentPaneDisplaySetting.fallback
     /// The app's feature tip records (`tips.state`); a test gives its own defaults.
     @ObservationIgnored public var featureTipRecords = AgentPaneFeatureTipRecords()
-    @ObservationIgnored public var onDisplaySetting: (@MainActor ([String], JSONValue?) async throws -> Void)?
+    @ObservationIgnored public var onDisplaySetting: (@MainActor ([String], CmuxNextSettings.JSONValue?) async throws -> Void)?
     /// The chat's tool cards (``AgentPaneToolCard``), and the App's answer to a click on one: the card's id, the button's
     /// and what the person typed in the card's field, if the button sends it.
     @ObservationIgnored public internal(set) var toolCards: [AgentPaneToolCard] = []

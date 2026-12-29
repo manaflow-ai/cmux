@@ -31,9 +31,5 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "owned"
-path = "tests/owned.rs"
-
-[[test]]
 name = "windows_tree"
 path = "tests/windows_tree.rs"

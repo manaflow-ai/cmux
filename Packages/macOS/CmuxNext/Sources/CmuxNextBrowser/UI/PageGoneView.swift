@@ -7,6 +7,29 @@ import CmuxNextIcons
 /// what the pane shows) and offers Reload, which starts a new process on the
 /// same URL and history.
 final class PageGoneView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let background: ColorKey
+        let primary: ColorKey
+        let secondary: ColorKey
+        let tertiary: ColorKey
+        let scale: CGFloat
+    }
+
     var onReload: (() -> Void)?
     private let symbol = NSImageView()
     private let titleLabel = ChromeLabel(labelWithString: "")
@@ -16,6 +39,11 @@ final class PageGoneView: NSView {
     // reload by itself could crash again in a loop or undo that choice. A memory end reloads once by itself (exitRecovery).
     private let reloadButton = ChromeTextButton(title: Strings.pageGoneReload, prominent: true, action: #selector(reload), target: nil)
     private let density = DensityBinding()
+    private var appliedExit: BrowserProcessExit?
+    private var renderedSymbolSide: CGFloat?
+    private var appliedThemeKey: ThemeKey?
+    var onShowWrite: (@MainActor () -> Void)?
+    var onUpdateColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -37,14 +65,20 @@ final class PageGoneView: NSView {
             density.bind(stack.widthAnchor.constraint(lessThanOrEqualToConstant: 0)) { BrowserMetrics.promptMaxWidth },
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
         ])
-        density.update { [titleLabel, messageLabel, codeLabel, symbol] in
-            titleLabel.font = BrowserMetrics.errorTitleFont
-            messageLabel.font = BrowserMetrics.bodyFont
-            codeLabel.font = BrowserMetrics.captionFont
-            messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
-            // chrome-icons: allow a page body, not toolbar chrome
-            symbol.image = NSImage.icon(.statusWarning, size: .iconRowSize(forLabelPointSize: BrowserMetrics.errorTitleFont.pointSize * 1.6))
-            stack.spacing = BrowserMetrics.overlayPadding
+        density.update { [weak self, titleLabel, messageLabel, codeLabel, symbol] in
+            if titleLabel.font != BrowserMetrics.errorTitleFont { titleLabel.font = BrowserMetrics.errorTitleFont }
+            if messageLabel.font != BrowserMetrics.bodyFont { messageLabel.font = BrowserMetrics.bodyFont }
+            if codeLabel.font != BrowserMetrics.captionFont { codeLabel.font = BrowserMetrics.captionFont }
+            if messageLabel.preferredMaxLayoutWidth != BrowserMetrics.promptMaxWidth {
+                messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth
+            }
+            let iconSide = CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.errorTitleFont.pointSize * 1.6)
+            if self?.renderedSymbolSide != iconSide || symbol.image == nil {
+                // chrome-icons: allow a page body, not toolbar chrome
+                symbol.image = NSImage.icon(.statusWarning, size: iconSide)
+                self?.renderedSymbolSide = iconSide
+            }
+            if stack.spacing != BrowserMetrics.overlayPadding { stack.spacing = BrowserMetrics.overlayPadding }
         }
         density.start()
     }
@@ -53,17 +87,31 @@ final class PageGoneView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show(_ exit: BrowserProcessExit) {
+        if appliedExit == exit, !isHidden {
+            updateColors()
+            return
+        }
+        appliedExit = exit
         // A Chromium tab says what Chrome's sad tab says.
         let chromium = exit.engine == .cef
-        titleLabel.stringValue = chromium ? Strings.pageGoneChromiumTitle : Strings.pageGoneTitle(exit.reason)
-        messageLabel.stringValue = chromium ? Strings.pageGoneChromiumMessage : Strings.pageGoneMessage(exit.reason)
+        let nextTitle = chromium ? Strings.pageGoneChromiumTitle : Strings.pageGoneTitle(exit.reason)
+        if titleLabel.stringValue != nextTitle { titleLabel.stringValue = nextTitle }
+        let nextMessage = chromium ? Strings.pageGoneChromiumMessage : Strings.pageGoneMessage(exit.reason)
+        if messageLabel.stringValue != nextMessage { messageLabel.stringValue = nextMessage }
         if let code = exit.codeDescription {
-            codeLabel.stringValue = Strings.pageGoneErrorCode(code)
-            codeLabel.isHidden = false
-        } else {
+            let nextCode = Strings.pageGoneErrorCode(code)
+            if codeLabel.stringValue != nextCode { codeLabel.stringValue = nextCode }
+            if codeLabel.isHidden { codeLabel.isHidden = false }
+        } else if !codeLabel.isHidden {
             codeLabel.isHidden = true
         }
-        isHidden = false
+        if isHidden { isHidden = false }
+        onShowWrite?()
+        updateColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
         updateColors()
     }
 
@@ -73,12 +121,30 @@ final class PageGoneView: NSView {
     }
 
     private func updateColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = Palette.pageBackground.cgColor
-            symbol.contentTintColor = Palette.textSecondary
-            titleLabel.textColor = Palette.textPrimary
-            messageLabel.textColor = Palette.textSecondary
-            codeLabel.textColor = Palette.textTertiary
+            let background = Palette.pageBackground
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
+            let key: ThemeKey?
+            if let bgKey = ColorKey(background),
+               let primaryKey = ColorKey(primary),
+               let secondaryKey = ColorKey(secondary),
+               let tertiaryKey = ColorKey(tertiary) {
+                key = ThemeKey(background: bgKey, primary: primaryKey, secondary: secondaryKey,
+                               tertiary: tertiaryKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            symbol.contentTintColor = secondary
+            titleLabel.textColor = primary
+            messageLabel.textColor = secondary
+            codeLabel.textColor = tertiary
+            appliedThemeKey = key
+            onUpdateColors?()
         }
     }
 

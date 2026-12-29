@@ -78,27 +78,35 @@ pub(super) fn classify(parts: &[&str]) -> PathRole {
 fn file_uri_path(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let hex = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok());
-        match (byte, hex.and_then(|hex| u8::from_str_radix(hex, 16).ok())) {
-            (b'%', Some(decoded)) => {
-                out.push(decoded);
-                at += 3;
-            }
-            _ => {
-                out.push(byte);
-                at += 1;
+    let path = if memchr::memchr(b'%', bytes).is_none() {
+        let stripped =
+            if bytes.get(2) == Some(&b':') { rest.strip_prefix('/').unwrap_or(rest) } else { rest };
+        stripped.to_owned()
+    } else {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut at = 0usize;
+        while let Some(&byte) = bytes.get(at) {
+            let hex = bytes
+                .get(at.saturating_add(1)..at.saturating_add(3))
+                .and_then(|pair| std::str::from_utf8(pair).ok());
+            match (byte, hex.and_then(|hex| u8::from_str_radix(hex, 16).ok())) {
+                (b'%', Some(decoded)) => {
+                    out.push(decoded);
+                    at = at.saturating_add(3);
+                }
+                _ => {
+                    out.push(byte);
+                    at = at.saturating_add(1);
+                }
             }
         }
-    }
-    let path = String::from_utf8(out).ok()?;
-    // `/C:/x` is a Windows drive path.
-    let path = if path.as_bytes().get(2) == Some(&b':') {
-        path.strip_prefix('/').map(str::to_owned).unwrap_or(path)
-    } else {
-        path
+        let path = String::from_utf8(out).ok()?;
+        // `/C:/x` is a Windows drive path.
+        if path.as_bytes().get(2) == Some(&b':') {
+            path.strip_prefix('/').map(str::to_owned).unwrap_or(path)
+        } else {
+            path
+        }
     };
     (!path.is_empty()).then_some(path)
 }

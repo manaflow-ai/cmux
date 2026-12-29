@@ -5,11 +5,29 @@ import QuartzCore
 /// Screen Studio / Keycastr-style transient white keystroke HUD (pure AppKit).
 @MainActor
 final class KeystrokeHUDNSView: NSView {
+    private struct PillLayoutKey: Equatable {
+        let boundsSize: NSSize
+        let keysSize: NSSize
+        let descSize: NSSize
+        let hasLabel: Bool
+    }
+
+    private struct StateKey: Equatable {
+        let visible: Bool
+        let popped: Bool
+        let pillBounds: NSRect
+    }
+
     let pill = NSView()
     private var pillShadowCache = ShadowPathCache()
     private let keysLabel = NSTextField(labelWithString: "")
     private let divider = NSView()
     private let descLabel = NSTextField(labelWithString: "")
+    private(set) var cachedContent: (keys: String, label: String)?
+    private var appliedPillLayoutKey: PillLayoutKey?
+    private var appliedStateKey: StateKey?
+    var pillLayoutCount = 0
+    var stateApplyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -53,45 +71,61 @@ final class KeystrokeHUDNSView: NSView {
     }
 
     func setContent(keys: String, label: String) {
+        if cachedContent?.keys == keys, cachedContent?.label == label { return }
+        cachedContent = (keys, label)
         let attr = NSAttributedString(
             string: keys,
             attributes: [.font: keysLabel.font as Any, .foregroundColor: NSColor.white, .kern: 1.2]
         )
         keysLabel.attributedStringValue = attr
+        keysLabel.sizeToFit()
         descLabel.stringValue = label
         let hasLabel = !label.isEmpty
-        divider.isHidden = !hasLabel
-        descLabel.isHidden = !hasLabel
+        if hasLabel { descLabel.sizeToFit() }
+        if divider.isHidden != !hasLabel { divider.isHidden = !hasLabel }
+        if descLabel.isHidden != !hasLabel { descLabel.isHidden = !hasLabel }
         layoutPill()
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     private func layoutPill() {
-        keysLabel.sizeToFit()
-        descLabel.sizeToFit()
         let hasLabel = !descLabel.isHidden
-        let padX: CGFloat = 20
-        let padY: CGFloat = 12
-        let spacing: CGFloat = 13
+        let key = PillLayoutKey(
+            boundsSize: bounds.size,
+            keysSize: keysLabel.frame.size,
+            descSize: hasLabel ? descLabel.frame.size : .zero,
+            hasLabel: hasLabel
+        )
+        guard appliedPillLayoutKey != key else { return }
+        appliedPillLayoutKey = key
+        pillLayoutCount += 1
+
+        let padX: CGFloat = 20, padY: CGFloat = 12, spacing: CGFloat = 13
         let contentW = keysLabel.frame.width + (hasLabel ? spacing + 1 + spacing + descLabel.frame.width : 0)
         let contentH = max(keysLabel.frame.height, hasLabel ? descLabel.frame.height : 0)
-        let pillW = contentW + padX * 2
-        let pillH = contentH + padY * 2
-        pill.frame = NSRect(x: (bounds.width - pillW) * 0.5, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
+        let pillW = contentW + padX * 2, pillH = contentH + padY * 2
+        place(pill, NSRect(x: (bounds.width - pillW) * 0.5, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH))
         if let pillLayer = pill.layer { pillShadowCache.update(layer: pillLayer, active: true, rect: pill.bounds, cornerRadius: 15) }
 
         var x = padX
-        keysLabel.frame = NSRect(x: x, y: (pillH - keysLabel.frame.height) * 0.5, width: keysLabel.frame.width, height: keysLabel.frame.height)
+        place(keysLabel, NSRect(x: x, y: (pillH - keysLabel.frame.height) * 0.5, width: keysLabel.frame.width, height: keysLabel.frame.height))
         x += keysLabel.frame.width
         if hasLabel {
             x += spacing
-            divider.frame = NSRect(x: x, y: (pillH - 18) * 0.5, width: 1, height: 18)
+            place(divider, NSRect(x: x, y: (pillH - 18) * 0.5, width: 1, height: 18))
             x += 1 + spacing
-            descLabel.frame = NSRect(x: x, y: (pillH - descLabel.frame.height) * 0.5, width: descLabel.frame.width, height: descLabel.frame.height)
+            place(descLabel, NSRect(x: x, y: (pillH - descLabel.frame.height) * 0.5, width: descLabel.frame.width, height: descLabel.frame.height))
         }
     }
 
     func setState(visible: Bool, popped: Bool, duration: CFTimeInterval) {
         guard let layer = pill.layer else { return }
+        let key = StateKey(visible: visible, popped: popped, pillBounds: pill.bounds)
+        guard appliedStateKey != key else { return }
+        appliedStateKey = key
+        stateApplyCount += 1
+
         let scale: CGFloat = visible ? (popped ? 1.055 : 1.0) : 0.93
         let yOff: CGFloat = visible ? 0 : -7
         let targetOp: Float = visible ? 1 : 0
@@ -128,6 +162,17 @@ final class KeystrokeHUDNSView: NSView {
 /// Pure AppKit Beat 4 sidebar row highlight + bouncing monochrome pointer pill.
 @MainActor
 final class SidebarClickPointerNSView: NSView {
+    private struct LayoutKey: Equatable {
+        let boundsSize: NSSize
+        let sidebarWidth: CGFloat
+        let rowHeight: CGFloat
+    }
+
+    private struct AppearanceKey: Equatable {
+        let isNudged: Bool
+        let shakeHighlight: Bool
+    }
+
     private let ringView = NSView()
     let pillView = NSView()
     private var pillShadowCache = ShadowPathCache()
@@ -142,6 +187,10 @@ final class SidebarClickPointerNSView: NSView {
     private var isNudged = false
     private var shakeHighlight = false
     private var shakeTask: Task<Void, Never>?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedAppearanceKey: AppearanceKey?
+    var layoutApplyCount = 0
+    var appearanceApplyCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -197,31 +246,35 @@ final class SidebarClickPointerNSView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        let ringW = max(80, sidebarWidth - 16)
-        ringView.frame = NSRect(x: 8, y: (bounds.height - rowHeight) * 0.5, width: ringW, height: rowHeight)
+        let key = LayoutKey(boundsSize: bounds.size, sidebarWidth: sidebarWidth, rowHeight: rowHeight)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
 
-        let capW = keycapLabel.frame.width + 14
-        let capH = keycapLabel.frame.height + 6
-        let arrowSide: CGFloat = 14
-        let padX: CGFloat = 13
-        let padY: CGFloat = 7
-        let gap: CGFloat = 8
+        let ringW = max(80, sidebarWidth - 16)
+        place(ringView, NSRect(x: 8, y: (bounds.height - rowHeight) * 0.5, width: ringW, height: rowHeight))
+
+        let capW = keycapLabel.frame.width + 14, capH = keycapLabel.frame.height + 6
+        let arrowSide: CGFloat = 14, padX: CGFloat = 13, padY: CGFloat = 7, gap: CGFloat = 8
         let pillW = padX + arrowSide + gap + textLabel.frame.width + gap + capW + padX
         let pillH = max(textLabel.frame.height, capH) + padY * 2
         let pillX = 8 + ringW + 12
-        pillView.frame = NSRect(x: pillX, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
-        pillView.layer?.cornerRadius = pillH * 0.5
-        if let pillLayer = pillView.layer { pillShadowCache.update(layer: pillLayer, active: true, rect: pillView.bounds, cornerRadius: pillH * 0.5) }
+        place(pillView, NSRect(x: pillX, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH))
+        let pillRadius = pillH * 0.5
+        if pillView.layer?.cornerRadius != pillRadius { pillView.layer?.cornerRadius = pillRadius }
+        if let pillLayer = pillView.layer { pillShadowCache.update(layer: pillLayer, active: true, rect: pillView.bounds, cornerRadius: pillRadius) }
 
         var x = padX
-        arrowView.frame = NSRect(x: x, y: (pillH - arrowSide) * 0.5, width: arrowSide, height: arrowSide)
+        place(arrowView, NSRect(x: x, y: (pillH - arrowSide) * 0.5, width: arrowSide, height: arrowSide))
         x += arrowSide + gap
-        textLabel.frame = NSRect(x: x, y: (pillH - textLabel.frame.height) * 0.5, width: textLabel.frame.width, height: textLabel.frame.height)
+        place(textLabel, NSRect(x: x, y: (pillH - textLabel.frame.height) * 0.5, width: textLabel.frame.width, height: textLabel.frame.height))
         x += textLabel.frame.width + gap
-        keycapView.frame = NSRect(x: x, y: (pillH - capH) * 0.5, width: capW, height: capH)
-        keycapLabel.frame = NSRect(x: 7, y: 3, width: keycapLabel.frame.width, height: keycapLabel.frame.height)
+        place(keycapView, NSRect(x: x, y: (pillH - capH) * 0.5, width: capW, height: capH))
+        place(keycapLabel, NSRect(x: 7, y: 3, width: keycapLabel.frame.width, height: keycapLabel.frame.height))
     }
 
     func setMetrics(sidebarWidth: CGFloat, rowHeight: CGFloat) {
@@ -232,6 +285,7 @@ final class SidebarClickPointerNSView: NSView {
     }
 
     func setStyle(isActive: Bool, isNudged: Bool) {
+        guard self.isActive != isActive || self.isNudged != isNudged else { return }
         let activeChanged = (self.isActive != isActive)
         self.isActive = isActive
         self.isNudged = isNudged
@@ -264,6 +318,11 @@ final class SidebarClickPointerNSView: NSView {
     }
 
     private func applyAppearance() {
+        let key = AppearanceKey(isNudged: isNudged, shakeHighlight: shakeHighlight)
+        guard appliedAppearanceKey != key else { return }
+        appliedAppearanceKey = key
+        appearanceApplyCount += 1
+
         let emphasized = isNudged || shakeHighlight
         ringView.layer?.borderColor = NSColor.white.withAlphaComponent(shakeHighlight ? 0.85 : (emphasized ? 0.68 : 0.28)).cgColor
         ringView.layer?.borderWidth = shakeHighlight ? 1.6 : (emphasized ? 1.5 : 1.0)

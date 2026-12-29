@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! The daemon's git operations open a folder as a part of its own work tree only, over a real
 //! session socket and with the real git.
 //!

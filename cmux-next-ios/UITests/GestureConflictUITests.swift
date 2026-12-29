@@ -187,7 +187,7 @@ final class GestureConflictUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (k, v) in env { app.launchEnvironment[k] = v }
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-stills", "-cmux-mobile-demo", demo]
         app.launch()
         addTeardownBlock { app.terminate() }
         return app

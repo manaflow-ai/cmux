@@ -65,11 +65,9 @@ export function diffSessionRequest(
   if (!validDiffSource(source)) {
     return null;
   }
-  return {
-    source,
-    capabilityToken: payload.capabilityToken,
-    ...(hideWhitespace && hideWhitespaceAvailable(payload, source) ? { ignoreWhitespace: true } : {}),
-  };
+  return hideWhitespace && hideWhitespaceAvailable(payload, source)
+    ? { source, capabilityToken: payload.capabilityToken, ignoreWhitespace: true }
+    : { source, capabilityToken: payload.capabilityToken };
 }
 
 /** The handshake capability of a sidecar that answers `fileContents` (protocol.rs). */
@@ -108,15 +106,22 @@ export async function loadFileContents(
   session: ActiveDiffSession,
   file: { path: string; previousPath?: string; encoding?: "text" | "base64" },
 ): Promise<FileContents> {
+  const params: {
+    capabilityToken: string;
+    sessionId: string;
+    path: string;
+    previousPath?: string;
+    encoding?: "text" | "base64";
+  } = {
+    capabilityToken: session.capabilityToken,
+    sessionId: session.sessionId,
+    path: file.path,
+  };
+  if (file.previousPath) params.previousPath = file.previousPath;
+  if (file.encoding) params.encoding = file.encoding;
   const result = await transport.request({
     method: "fileContents",
-    params: {
-      capabilityToken: session.capabilityToken,
-      sessionId: session.sessionId,
-      path: file.path,
-      ...(file.previousPath ? { previousPath: file.previousPath } : {}),
-      ...(file.encoding ? { encoding: file.encoding } : {}),
-    },
+    params,
   });
   if (result.type !== "fileContents") throw new Error("The host did not answer fileContents");
   return result.value;

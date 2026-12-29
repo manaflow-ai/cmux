@@ -48,6 +48,10 @@
 # A non-zero exit ends with one TTI-FAIL line: the exit code and the reason (a CONSOLE-SESSION-FAIL, sudo refusal,
 # traceback or the log's last line), so a bare "exit 1" never comes back.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/launch-tti"
 rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
@@ -149,6 +153,7 @@ elif [[ "$dmg" == build ]]; then
     fi
     ./scripts/download-prebuilt-ghosttykit.sh || exit 3
   fi
+  if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches launch-tti; fi
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag ttilaunch --no-global-cli-links ${configuration[@]+"${configuration[@]}"} >"$out/reload.log" 2>&1
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

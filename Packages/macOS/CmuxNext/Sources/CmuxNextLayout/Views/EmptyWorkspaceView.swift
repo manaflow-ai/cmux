@@ -8,6 +8,26 @@ public import CmuxNextDesign
 /// press there moves the window (Leo, 2026-11-03: "i also can't drag from
 /// this top area at all").
 public final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let secondary: ColorKey
+        let scale: CGFloat
+    }
+
     public var onNew: (() -> Void)?
     /// Why the workspace's first terminal did not start; nil hides the line.
     public var failure: String? {
@@ -19,6 +39,8 @@ public final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
     }
 
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private var appliedThemeKey: ThemeKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override public init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -79,10 +101,23 @@ public final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
         applyColors()
     }
 
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
+    }
+
     /// Colors resolve in this view's theme scope (its workspace's theme), and
     /// again when the theme or the window changes.
     private func applyColors() {
-        performWithTheme { detailLabel.textColor = Palette.textSecondary }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary).map { ThemeKey(secondary: $0, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            detailLabel.textColor = secondary
+            appliedThemeKey = key
+            onApplyColors?()
+        }
     }
 
     override public func keyDown(with event: NSEvent) {

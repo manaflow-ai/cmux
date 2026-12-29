@@ -41,7 +41,7 @@ pub struct Token {
 
 impl Token {
     pub fn encode(self) -> String {
-        format!("{:016x}{:016x}", self.text, self.line)
+        crate::encode::hex_u64_pair(self.text, self.line)
     }
 
     pub fn decode(token: &str) -> Option<Self> {
@@ -65,10 +65,10 @@ pub fn head(source: &mut dyn RawSource, entry: &QueueEntry) -> io::Result<QueueI
             decode_into(bytes, at, usize::MAX, &mut out).ended.then_some(out)
         })
         .and_then(|id| String::from_utf8(id).ok())
-        .unwrap_or_else(|| format!("#{:016x}", entry.id_hash));
+        .unwrap_or_else(|| format!("#{}", crate::encode::hex_u64(entry.id_hash)));
     let text = text_at(bytes)
         .map(|at| {
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(HEAD_TEXT.min(bytes.len().saturating_sub(at)));
             decode_into(bytes, at, HEAD_TEXT, &mut out);
             String::from_utf8(out).unwrap_or_default()
         })
@@ -93,7 +93,8 @@ pub fn read_text(source: &mut dyn RawSource, place: u64) -> io::Result<Option<Ve
     let head = source.read_at(place, 0, HEAD_READ)?;
     let Some(start) = text_at(&head.bytes) else { return Ok(None) };
     let truncated = || io::Error::new(io::ErrorKind::InvalidData, "a line ended inside its text");
-    let mut out = vec![b'"'];
+    let mut out = Vec::with_capacity(head.bytes.len().saturating_sub(start).saturating_add(2));
+    out.push(b'"');
     let (mut bytes, mut ends, mut at) = (head.bytes, head.ends, start);
     let mut offset = 0u64;
     // A backslash at the end of one piece escapes the first byte of the next.
@@ -153,6 +154,11 @@ pub enum PromptError {
     Truncated,
 }
 
+#[inline]
+fn is_plain_ascii(byte: u8) -> bool {
+    (0x20..0x80).contains(&byte) && byte != b'"' && byte != b'\\'
+}
+
 pub fn read_prompt(
     source: &mut dyn RawSource,
     entry: &QueueEntry,
@@ -180,10 +186,17 @@ pub fn read_prompt(
     }
     let want = len.min(MAX_PAGE_BYTES as u64);
     let end = start.saturating_add(want).min(total);
-    let mut read = PromptRead { start: start.min(total), total, ..PromptRead::default() };
+    let cap = usize::try_from(end.saturating_sub(start)).unwrap_or(0).min(MAX_PAGE_BYTES);
+    let mut read = PromptRead {
+        start: start.min(total),
+        bytes: Vec::with_capacity(cap),
+        total,
+        ..PromptRead::default()
+    };
     let mut ended = false;
     while read.scanned < SCAN_LIMIT && at.text < end {
-        let max = SCAN_CHUNK.min(usize::try_from(SCAN_LIMIT - read.scanned).unwrap_or(SCAN_CHUNK));
+        let rem_scan = SCAN_LIMIT.saturating_sub(read.scanned);
+        let max = SCAN_CHUNK.min(usize::try_from(rem_scan).unwrap_or(SCAN_CHUNK));
         let piece = source.read_at(entry.place, at.line, max)?;
         if piece.bytes.is_empty() {
             return Ok(Err(PromptError::Truncated));
@@ -192,6 +205,28 @@ pub fn read_prompt(
         loop {
             if at.text >= end {
                 break;
+            }
+            if let Some(tail) = piece.bytes.get(offset..)
+                && let Some(&first) = tail.first()
+                && is_plain_ascii(first)
+            {
+                let rem_text = usize::try_from(end.saturating_sub(at.text)).unwrap_or(usize::MAX);
+                let limit = tail.len().min(rem_text);
+                let scan = tail.get(..limit).unwrap_or_default();
+                let run = scan.iter().position(|&b| !is_plain_ascii(b)).unwrap_or(scan.len());
+                if run != 0 {
+                    let skip =
+                        usize::try_from(start.saturating_sub(at.text)).unwrap_or(run).min(run);
+                    if skip < run
+                        && let Some(emit) = scan.get(skip..run)
+                    {
+                        read.bytes.extend_from_slice(emit);
+                    }
+                    at.text = at.text.saturating_add(run as u64);
+                    at.line = at.line.saturating_add(run as u64);
+                    offset = offset.saturating_add(run);
+                    continue;
+                }
             }
             match next_char(&piece.bytes, offset) {
                 Step::Char { bytes, len, next } => {
@@ -205,7 +240,7 @@ pub fn read_prompt(
                         }
                     }
                     at.text = first.saturating_add(len as u64);
-                    at.line = at.line.saturating_add((next - offset) as u64);
+                    at.line = at.line.saturating_add(next.saturating_sub(offset) as u64);
                     offset = next;
                 }
                 Step::End => {
@@ -252,13 +287,13 @@ impl Walk<'_> {
 
     fn space(&mut self) {
         while self.peek().is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.at += 1;
+            self.at = self.at.saturating_add(1);
         }
     }
 
     fn eat(&mut self, byte: u8) -> Option<()> {
         self.space();
-        (self.peek()? == byte).then(|| self.at += 1)
+        (self.peek()? == byte).then(|| self.at = self.at.saturating_add(1))
     }
 
     /// The index of the closing quote of the string whose content starts at `self.at`.
@@ -267,8 +302,8 @@ impl Walk<'_> {
         loop {
             match *self.bytes.get(at)? {
                 b'"' => return Some(at),
-                b'\\' => at += 2,
-                _ => at += 1,
+                b'\\' => at = at.checked_add(2)?,
+                _ => at = at.saturating_add(1),
             }
         }
     }
@@ -277,33 +312,33 @@ impl Walk<'_> {
         self.space();
         match self.peek()? {
             b'"' => {
-                self.at += 1;
-                self.at = self.string_end()? + 1;
+                self.at = self.at.saturating_add(1);
+                self.at = self.string_end()?.checked_add(1)?;
             }
             b'{' | b'[' => {
                 let mut depth = 0usize;
                 loop {
                     match self.peek()? {
                         b'"' => {
-                            self.at += 1;
+                            self.at = self.at.saturating_add(1);
                             self.at = self.string_end()?;
                         }
-                        b'{' | b'[' => depth += 1,
+                        b'{' | b'[' => depth = depth.checked_add(1)?,
                         b'}' | b']' => {
-                            depth -= 1;
+                            depth = depth.checked_sub(1)?;
                             if depth == 0 {
-                                self.at += 1;
+                                self.at = self.at.saturating_add(1);
                                 return Some(());
                             }
                         }
                         _ => {}
                     }
-                    self.at += 1;
+                    self.at = self.at.saturating_add(1);
                 }
             }
             _ => {
                 while self.peek().is_some_and(|byte| !matches!(byte, b',' | b'}' | b']')) {
-                    self.at += 1;
+                    self.at = self.at.saturating_add(1);
                 }
                 self.peek()?;
             }
@@ -322,7 +357,7 @@ impl Walk<'_> {
             self.eat(b'"')?;
             let key_end = self.string_end()?;
             let key = self.bytes.get(self.at..key_end)?;
-            self.at = key_end + 1;
+            self.at = key_end.checked_add(1)?;
             self.eat(b':')?;
             if key == *want {
                 if rest.is_empty() {
@@ -334,7 +369,7 @@ impl Walk<'_> {
             self.skip_value()?;
             self.space();
             match self.peek()? {
-                b',' => self.at += 1,
+                b',' => self.at = self.at.saturating_add(1),
                 _ => return None,
             }
         }
@@ -357,7 +392,7 @@ fn next_char(bytes: &[u8], at: usize) -> Step {
     match first {
         b'"' => Step::End,
         b'\\' => {
-            let Some(&kind) = bytes.get(at + 1) else { return Step::Incomplete };
+            let Some(&kind) = bytes.get(at.saturating_add(1)) else { return Step::Incomplete };
             let simple = match kind {
                 b'"' => Some(b'"'),
                 b'\\' => Some(b'\\'),
@@ -370,25 +405,36 @@ fn next_char(bytes: &[u8], at: usize) -> Step {
                 _ => None,
             };
             if let Some(byte) = simple {
-                return Step::Char { bytes: [byte, 0, 0, 0], len: 1, next: at + 2 };
+                return Step::Char { bytes: [byte, 0, 0, 0], len: 1, next: at.saturating_add(2) };
             }
-            let Some(high) = hex4(bytes, at + 2) else { return Step::Incomplete };
+            let Some(high) = crate::encode::hex4(bytes, at.saturating_add(2)) else {
+                return Step::Incomplete;
+            };
+            let after_high = at.saturating_add(6);
+            let after_pair = at.saturating_add(12);
             let (code, next) = if (0xd800..0xdc00).contains(&high) {
                 // A high surrogate pairs with a `\u` escape of a low one right after it; else
                 // it is U+FFFD. The piece may end before the pair does.
-                match (bytes.get(at + 6), bytes.get(at + 7)) {
+                match (bytes.get(after_high), bytes.get(at.saturating_add(7))) {
                     (None, _) | (Some(b'\\'), None) => return Step::Incomplete,
-                    (Some(b'\\'), Some(b'u')) => match hex4(bytes, at + 8) {
-                        Some(low) if (0xdc00..0xe000).contains(&low) => {
-                            (0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00), at + 12)
+                    (Some(b'\\'), Some(b'u')) => {
+                        match crate::encode::hex4(bytes, at.saturating_add(8)) {
+                            Some(low) if (0xdc00..0xe000).contains(&low) => {
+                                let hi_bits = high.saturating_sub(0xd800) << 10;
+                                let lo_bits = low.saturating_sub(0xdc00);
+                                (
+                                    0x10000u32.saturating_add(hi_bits).saturating_add(lo_bits),
+                                    after_pair,
+                                )
+                            }
+                            None if bytes.len() < after_pair => return Step::Incomplete,
+                            _ => (0xfffd, after_high),
                         }
-                        None if bytes.len() < at + 12 => return Step::Incomplete,
-                        _ => (0xfffd, at + 6),
-                    },
-                    _ => (0xfffd, at + 6),
+                    }
+                    _ => (0xfffd, after_high),
                 }
             } else {
-                (high, at + 6)
+                (high, after_high)
             };
             let character = char::from_u32(code).unwrap_or('\u{fffd}');
             let mut out = [0u8; 4];
@@ -402,19 +448,15 @@ fn next_char(bytes: &[u8], at: usize) -> Step {
                 0xe0..=0xef => 3,
                 _ => 4,
             };
-            let Some(piece) = bytes.get(at..at + len) else { return Step::Incomplete };
+            let end = at.saturating_add(len);
+            let Some(piece) = bytes.get(at..end) else { return Step::Incomplete };
             let mut out = [0u8; 4];
             for (slot, byte) in out.iter_mut().zip(piece) {
                 *slot = *byte;
             }
-            Step::Char { bytes: out, len, next: at + len }
+            Step::Char { bytes: out, len, next: end }
         }
     }
-}
-
-fn hex4(bytes: &[u8], at: usize) -> Option<u32> {
-    let digits = std::str::from_utf8(bytes.get(at..at + 4)?).ok()?;
-    u32::from_str_radix(digits, 16).ok()
 }
 
 struct Decoded {
@@ -426,13 +468,32 @@ struct Decoded {
 fn decode_into(bytes: &[u8], mut at: usize, max_escaped: usize, out: &mut Vec<u8>) -> Decoded {
     let mut escaped = 0usize;
     loop {
+        if let Some(tail) = bytes.get(at..)
+            && let Some(&first) = tail.first()
+            && is_plain_ascii(first)
+        {
+            let budget = max_escaped.saturating_sub(escaped);
+            if budget == 0 {
+                return Decoded { ended: false };
+            }
+            let scan = tail.get(..tail.len().min(budget)).unwrap_or_default();
+            let run = scan.iter().position(|&b| !is_plain_ascii(b)).unwrap_or(scan.len());
+            if run != 0 {
+                if let Some(emit) = scan.get(..run) {
+                    out.extend_from_slice(emit);
+                }
+                escaped = escaped.saturating_add(run);
+                at = at.saturating_add(run);
+                continue;
+            }
+        }
         match next_char(bytes, at) {
             Step::Char { bytes: character, len, next } => {
                 let cost = escaped_len(character.first().copied().unwrap_or_default(), len);
                 if escaped.saturating_add(cost) > max_escaped {
                     return Decoded { ended: false };
                 }
-                escaped += cost;
+                escaped = escaped.saturating_add(cost);
                 out.extend(character.iter().take(len));
                 at = next;
             }

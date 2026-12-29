@@ -8,9 +8,20 @@ import type { ComposerAttachment } from "./attachments";
 /// `openUploaded`): nothing here, and nothing in the page's own storage, carries it.
 export type CloudStartDraft = { text: string; attachments: ComposerAttachment[] };
 
+function hasNonWhitespace(text: string): boolean {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13)) continue;
+    if (c >= 128) return text.trim().length > 0;
+    return true;
+  }
+  return false;
+}
+
 /// Whether a draft holds anything the person would miss.
 export function holdsDraft(draft: CloudStartDraft | undefined): draft is CloudStartDraft {
-  return Boolean(draft && (draft.text.trim() || draft.attachments.length));
+  return Boolean(draft && (draft.attachments.length > 0 || hasNonWhitespace(draft.text)));
 }
 
 /// A failed start's prompt went back in front of what was typed meanwhile (ComposerHandle.restore,
@@ -21,16 +32,70 @@ export function promptBeforeTyped(
   composer: CloudStartDraft,
   typed: CloudStartDraft,
 ): { prompt: CloudStartDraft; typed: CloudStartDraft } | undefined {
-  if (!holdsDraft(typed)) return undefined;
-  const tail = typed.text.trim() ? `\n\n${typed.text}` : "";
-  if (tail && !composer.text.endsWith(tail)) return undefined;
-  const ids = new Set(typed.attachments.map((chip) => chip.id));
-  if (typed.attachments.some((chip) => !composer.attachments.some((held) => held.id === chip.id))) return undefined;
+  const typedAtts = typed.attachments;
+  const typedHasText = hasNonWhitespace(typed.text);
+  if (!typedHasText && typedAtts.length === 0) return undefined;
+  let promptText = composer.text;
+  if (typedHasText) {
+    const typedText = typed.text;
+    const tailLen = typedText.length + 2;
+    if (
+      promptText.length < tailLen ||
+      promptText.charCodeAt(promptText.length - tailLen) !== 10 ||
+      promptText.charCodeAt(promptText.length - tailLen + 1) !== 10 ||
+      !promptText.endsWith(typedText)
+    ) {
+      return undefined;
+    }
+    promptText = promptText.slice(0, -tailLen);
+  }
+  const composerAtts = composer.attachments;
+  if (typedAtts.length === 0) {
+    return {
+      prompt: {
+        text: promptText,
+        attachments: composerAtts.slice(),
+      },
+      typed,
+    };
+  }
+  if (composerAtts.length === 0) return undefined;
+  if (typedAtts.length === 1) {
+    const targetId = typedAtts[0]!.id;
+    let found = false;
+    const kept: ComposerAttachment[] = [];
+    for (let i = 0; i < composerAtts.length; i += 1) {
+      const chip = composerAtts[i]!;
+      if (chip.id === targetId) found = true;
+      else kept.push(chip);
+    }
+    if (!found) return undefined;
+    return {
+      prompt: { text: promptText, attachments: kept },
+      typed,
+    };
+  }
+  const ids = new Set<string>();
+  for (let i = 0; i < typedAtts.length; i += 1) ids.add(typedAtts[i]!.id);
+  if (composerAtts.length < ids.size) return undefined;
+  let matched = 0;
+  let seen: Set<string> | undefined;
+  const kept: ComposerAttachment[] = [];
+  for (let i = 0; i < composerAtts.length; i += 1) {
+    const chip = composerAtts[i]!;
+    if (ids.has(chip.id)) {
+      if (!seen) seen = new Set<string>();
+      if (!seen.has(chip.id)) {
+        seen.add(chip.id);
+        matched += 1;
+      }
+    } else {
+      kept.push(chip);
+    }
+  }
+  if (matched !== ids.size) return undefined;
   return {
-    prompt: {
-      text: tail ? composer.text.slice(0, -tail.length) : composer.text,
-      attachments: composer.attachments.filter((chip) => !ids.has(chip.id)),
-    },
+    prompt: { text: promptText, attachments: kept },
     typed,
   };
 }

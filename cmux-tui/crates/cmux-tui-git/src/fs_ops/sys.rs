@@ -3,21 +3,43 @@
 //! path with `/`), so the kernel never resolves a path the resolver did not
 //! check. Nothing here follows a symlink unless the caller asks for it.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Most names one directory read collects before it stops.
 pub(super) const MAX_DIRECTORY_NAMES: usize = 100_000;
+const STACK_C_NAME_BUF: usize = 256;
+const USER_NAME_CACHE_CAP: usize = 64;
+const USER_NAME_TTL: Duration = Duration::from_secs(60);
 
-fn c_name(name: &str) -> io::Result<CString> {
-    if name.is_empty() || name.contains('/') {
+/// Invokes `f` with a NUL-terminated single path component, using a 256-byte
+/// stack buffer for normal `<= 255`-byte names and spilling to `CString` only
+/// when longer.
+#[inline]
+fn with_c_name<T>(
+    name: &str,
+    f: impl FnOnce(*const libc::c_char) -> io::Result<T>,
+) -> io::Result<T> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.contains(&b'/') || bytes.contains(&0) {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    CString::new(name).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+    if bytes.len() < STACK_C_NAME_BUF {
+        let mut buf = [0u8; STACK_C_NAME_BUF];
+        if let Some(dst) = buf.get_mut(..bytes.len()) {
+            dst.copy_from_slice(bytes);
+            return f(buf.as_ptr().cast());
+        }
+    }
+    let owned = CString::new(bytes).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    f(owned.as_ptr())
 }
 
 fn check(rc: libc::c_int) -> io::Result<libc::c_int> {
@@ -47,11 +69,11 @@ pub(super) fn open_at(
     flags: libc::c_int,
     mode: u32,
 ) -> io::Result<OwnedFd> {
-    let name = c_name(name)?;
     let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated name.
-    check(unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, mode as libc::c_uint) })
-        .map(owned)
+    with_c_name(name, |ptr| {
+        // SAFETY: `dir` is an open descriptor and `ptr` a NUL-terminated name.
+        check(unsafe { libc::openat(dir.as_raw_fd(), ptr, flags, mode as libc::c_uint) }).map(owned)
+    })
 }
 
 /// Opens the subdirectory `name` of `dir` without following a symlink.
@@ -61,14 +83,15 @@ pub(super) fn open_dir_at(dir: BorrowedFd<'_>, name: &str) -> io::Result<OwnedFd
 
 /// `fstatat(dir, name, AT_SYMLINK_NOFOLLOW)`.
 pub(super) fn lstat_at(dir: BorrowedFd<'_>, name: &str) -> io::Result<libc::stat> {
-    let name = c_name(name)?;
-    let mut stat = MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: valid descriptor, NUL-terminated name, writable stat buffer.
-    check(unsafe {
-        libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
-    })?;
-    // SAFETY: fstatat succeeded, so it filled the buffer.
-    Ok(unsafe { stat.assume_init() })
+    with_c_name(name, |ptr| {
+        let mut stat = MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: valid descriptor, NUL-terminated name, writable stat buffer.
+        check(unsafe {
+            libc::fstatat(dir.as_raw_fd(), ptr, stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+        })?;
+        // SAFETY: fstatat succeeded, so it filled the buffer.
+        Ok(unsafe { stat.assume_init() })
+    })
 }
 
 /// `fstat(fd)`.
@@ -82,106 +105,112 @@ pub(super) fn stat_fd(fd: BorrowedFd<'_>) -> io::Result<libc::stat> {
 
 /// The target of the symlink `name` in `dir`.
 pub(super) fn read_link_at(dir: BorrowedFd<'_>, name: &str) -> io::Result<Vec<u8>> {
-    let name = c_name(name)?;
-    let mut buffer = vec![0u8; 4096];
-    // SAFETY: valid descriptor, NUL-terminated name, writable buffer of the
-    // given length.
-    let read = unsafe {
-        libc::readlinkat(dir.as_raw_fd(), name.as_ptr(), buffer.as_mut_ptr().cast(), buffer.len())
-    };
-    let read = usize::try_from(read).map_err(|_| io::Error::last_os_error())?;
-    if read >= buffer.len() {
-        return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
-    }
-    buffer.truncate(read);
-    Ok(buffer)
+    with_c_name(name, |ptr| {
+        let mut buffer = vec![0u8; 4096];
+        // SAFETY: valid descriptor, NUL-terminated name, writable buffer of the
+        // given length.
+        let read = unsafe {
+            libc::readlinkat(dir.as_raw_fd(), ptr, buffer.as_mut_ptr().cast(), buffer.len())
+        };
+        let read = usize::try_from(read).map_err(|_| io::Error::last_os_error())?;
+        if read >= buffer.len() {
+            return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+        }
+        buffer.truncate(read);
+        Ok(buffer)
+    })
 }
 
 /// `symlinkat(target, dir, name)`: a new symlink `name` in `dir` whose text
 /// is `target`; `EEXIST` when anything is there.
 pub(super) fn symlink_at(dir: BorrowedFd<'_>, name: &str, target: &str) -> io::Result<()> {
-    let name = c_name(name)?;
     let target = CString::new(target).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    // SAFETY: valid descriptor and NUL-terminated strings.
-    check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), name.as_ptr()) }).map(drop)
+    with_c_name(name, |ptr| {
+        // SAFETY: valid descriptor and NUL-terminated strings.
+        check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), ptr) }).map(drop)
+    })
 }
 
 pub(super) fn mkdir_at(dir: BorrowedFd<'_>, name: &str, mode: u32) -> io::Result<()> {
-    let name = c_name(name)?;
-    // SAFETY: valid descriptor and NUL-terminated name.
-    check(unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), mode as libc::mode_t) }).map(drop)
+    with_c_name(name, |ptr| {
+        #[allow(clippy::useless_conversion)]
+        let raw_mode = libc::mode_t::try_from(mode & 0o7777).unwrap_or(0);
+        // SAFETY: valid descriptor and NUL-terminated name.
+        check(unsafe { libc::mkdirat(dir.as_raw_fd(), ptr, raw_mode) }).map(drop)
+    })
 }
 
 /// `unlinkat(dir, name)`; `directory` removes an empty directory.
 pub(super) fn unlink_at(dir: BorrowedFd<'_>, name: &str, directory: bool) -> io::Result<()> {
-    let name = c_name(name)?;
     let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
-    // SAFETY: valid descriptor and NUL-terminated name.
-    check(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) }).map(drop)
+    with_c_name(name, |ptr| {
+        // SAFETY: valid descriptor and NUL-terminated name.
+        check(unsafe { libc::unlinkat(dir.as_raw_fd(), ptr, flags) }).map(drop)
+    })
 }
 
 /// Renames `from` to `to` inside `dir`, replacing `to`.
 pub(super) fn rename_at(dir: BorrowedFd<'_>, from: &str, to: &str) -> io::Result<()> {
-    let (from, to) = (c_name(from)?, c_name(to)?);
     let fd = dir.as_raw_fd();
-    // SAFETY: valid descriptor and NUL-terminated names.
-    check(unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) }).map(drop)
+    with_c_name(from, |from_ptr| {
+        with_c_name(to, |to_ptr| {
+            // SAFETY: valid descriptor and NUL-terminated names.
+            check(unsafe { libc::renameat(fd, from_ptr, fd, to_ptr) }).map(drop)
+        })
+    })
 }
 
 /// Renames `from` to `to` inside `dir`; fails with `EEXIST` when `to`
 /// exists, atomically where the kernel offers it.
 pub(super) fn rename_no_replace(dir: BorrowedFd<'_>, from: &str, to: &str) -> io::Result<()> {
-    let (from_c, to_c) = (c_name(from)?, c_name(to)?);
     let fd = dir.as_raw_fd();
-    #[cfg(target_os = "linux")]
-    {
-        // The raw syscall, so musl builds (the release binaries) get the
-        // atomic no-replace rename too. 1 = RENAME_NOREPLACE.
-        // SAFETY: valid descriptor and NUL-terminated names; renameat2
-        // takes (int, const char *, int, const char *, unsigned int).
-        let rc = unsafe {
-            libc::syscall(
-                libc::SYS_renameat2,
-                libc::c_long::from(fd),
-                from_c.as_ptr(),
-                libc::c_long::from(fd),
-                to_c.as_ptr(),
-                1 as libc::c_long,
-            )
-        };
-        let rc = libc::c_int::try_from(rc).unwrap_or(-1);
-        match check(rc) {
-            Ok(_) => return Ok(()),
-            Err(error) if !matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) => {
-                return Err(error);
+    with_c_name(from, |from_ptr| {
+        with_c_name(to, |to_ptr| {
+            #[cfg(target_os = "linux")]
+            {
+                // The raw syscall, so musl builds (the release binaries) get the
+                // atomic no-replace rename too. 1 = RENAME_NOREPLACE.
+                // SAFETY: valid descriptor and NUL-terminated names; renameat2
+                // takes (int, const char *, int, const char *, unsigned int).
+                let rc = unsafe {
+                    libc::syscall(
+                        libc::SYS_renameat2,
+                        libc::c_long::from(fd),
+                        from_ptr,
+                        libc::c_long::from(fd),
+                        to_ptr,
+                        1 as libc::c_uint,
+                    )
+                };
+                if rc == 0 {
+                    return Ok(());
+                }
+                let error = io::Error::last_os_error();
+                if !matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL)) {
+                    return Err(error);
+                }
             }
-            Err(_) => {}
-        }
-    }
-    #[cfg(target_vendor = "apple")]
-    {
-        // SAFETY: valid descriptor and NUL-terminated names.
-        let rc = unsafe {
-            libc::renameatx_np(fd, from_c.as_ptr(), fd, to_c.as_ptr(), libc::RENAME_EXCL)
-        };
-        match check(rc) {
-            Ok(_) => return Ok(()),
-            Err(error) if !matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP)) => {
-                return Err(error);
+            #[cfg(target_os = "macos")]
+            {
+                // SAFETY: valid descriptor and NUL-terminated names.
+                let rc = unsafe { libc::renameatx_np(fd, from_ptr, fd, to_ptr, libc::RENAME_EXCL) };
+                if rc == 0 {
+                    return Ok(());
+                }
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ENOTSUP) {
+                    return Err(error);
+                }
             }
-            Err(_) => {}
-        }
-    }
-    // The file system has no atomic no-replace rename: check, then rename.
-    // A file created between the two is replaced (documented window).
-    match lstat_at(dir, to) {
-        Ok(_) => Err(io::Error::from_raw_os_error(libc::EEXIST)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            // SAFETY: valid descriptor and NUL-terminated names.
-            check(unsafe { libc::renameat(fd, from_c.as_ptr(), fd, to_c.as_ptr()) }).map(drop)
-        }
-        Err(error) => Err(error),
-    }
+            // Fallback on file systems without atomic no-replace: check then rename.
+            match lstat_at(dir, to) {
+                Ok(_) => return Err(io::Error::from_raw_os_error(libc::EEXIST)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            rename_at(dir, from, to)
+        })
+    })
 }
 
 pub(super) fn fsync(fd: BorrowedFd<'_>) -> io::Result<()> {
@@ -190,8 +219,10 @@ pub(super) fn fsync(fd: BorrowedFd<'_>) -> io::Result<()> {
 }
 
 pub(super) fn fchmod(fd: BorrowedFd<'_>, mode: u32) -> io::Result<()> {
+    #[allow(clippy::useless_conversion)]
+    let raw_mode = libc::mode_t::try_from(mode & 0o7777).unwrap_or(0);
     // SAFETY: valid descriptor.
-    check(unsafe { libc::fchmod(fd.as_raw_fd(), mode as libc::mode_t) }).map(drop)
+    check(unsafe { libc::fchmod(fd.as_raw_fd(), raw_mode) }).map(drop)
 }
 
 /// Bytes an unprivileged writer may still use on the file system of `fd`.
@@ -259,13 +290,56 @@ impl Drop for CloseDir {
     }
 }
 
-/// The login name of `uid`, if the user database knows it.
+/// The login name of `uid`, cached with a short TTL so repeated `fs.stat` calls
+/// avoid re-reading `/etc/passwd` via `getpwuid_r`; lookup failures are not cached.
 pub(super) fn user_name(uid: u32) -> Option<String> {
-    let mut buffer = vec![0 as libc::c_char; 4096];
+    static CACHE: OnceLock<Mutex<HashMap<u32, (String, Instant)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    if let Some((name, cached_at)) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(&uid)
+        && now.saturating_duration_since(*cached_at) < USER_NAME_TTL
+    {
+        return Some(name.clone());
+    }
+    let resolved = lookup_user_name(uid)?;
+    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.len() >= USER_NAME_CACHE_CAP {
+        guard.retain(|_, (_, cached_at)| now.saturating_duration_since(*cached_at) < USER_NAME_TTL);
+        if guard.len() >= USER_NAME_CACHE_CAP {
+            guard.clear();
+        }
+    }
+    guard.insert(uid, (resolved.clone(), now));
+    Some(resolved)
+}
+
+fn lookup_user_name(uid: u32) -> Option<String> {
+    let mut stack = [0 as libc::c_char; 1024];
     let mut record = MaybeUninit::<libc::passwd>::uninit();
     let mut found: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: every pointer is valid for the call and the buffer length is
-    // the buffer's length.
+    // SAFETY: valid pointers and buffer length for getpwuid_r.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid as libc::uid_t,
+            record.as_mut_ptr(),
+            stack.as_mut_ptr(),
+            stack.len(),
+            &mut found,
+        )
+    };
+    if rc == 0 {
+        if found.is_null() {
+            return None;
+        }
+        // SAFETY: getpwuid_r succeeded, so pw_name points into `stack`.
+        let name = unsafe { CStr::from_ptr((*found).pw_name) };
+        return name.to_str().ok().map(str::to_owned);
+    }
+    if rc != libc::ERANGE {
+        return None;
+    }
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    // SAFETY: every pointer is valid for the call and buffer length matches.
     let rc = unsafe {
         libc::getpwuid_r(
             uid as libc::uid_t,
@@ -285,13 +359,30 @@ pub(super) fn user_name(uid: u32) -> Option<String> {
 
 /// Random lowercase hex of `bytes` bytes (temporary names, listing ids).
 pub(super) fn random_hex(bytes: usize) -> String {
-    let mut random = vec![0u8; bytes];
-    if getrandom::fill(&mut random).is_err() {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut stack = [0u8; 32];
+    let mut heap = Vec::new();
+    let buf: &mut [u8] = if let Some(slice) = stack.get_mut(..bytes) {
+        slice
+    } else {
+        heap.resize(bytes, 0);
+        &mut heap
+    };
+    if getrandom::fill(buf).is_err() {
         // A unique fallback: O_EXCL still refuses a collision.
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         return format!("{nanos:x}{:x}", std::process::id());
     }
-    random.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.saturating_mul(2));
+    for &byte in buf.iter() {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    out
 }

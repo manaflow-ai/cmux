@@ -82,6 +82,8 @@ export function editedPaths(tool: Tool): string[] {
 ///
 /// A `$name` or `${name}` a title shows as written.
 const UNEXPANDED = /\$\{?[A-Za-z_]/;
+const EMPTY_MCP_NAMES: ReadonlyMap<string, string> = new Map();
+const WHITESPACE_RUN_RE = /\s+/g;
 
 export function toolLabel(
   tool: Tool,
@@ -116,13 +118,16 @@ export function toolLabel(
   const call = mcpCall(tool);
   // The cmux server's own calls say what they do ("Listing workspaces", cmuxExec.ts).
   if (call) {
+    const desc = mcpDescription(call);
+    if (desc) return desc;
     const t = translatorFor(currentLanguage());
     const running = tool.status === "pending" || tool.status === "in_progress";
+    const calls = [call];
+    const tools = [tool];
     return (
-      mcpDescription(call) ??
-      computerUseTitle(t, [call], [tool], new Map(), running) ??
-      cmuxTitle(t, [call], [tool]) ??
-      mcpPlainLine(t, [call], new Map(), running) ??
+      computerUseTitle(t, calls, tools, EMPTY_MCP_NAMES, running) ??
+      cmuxTitle(t, calls, tools) ??
+      mcpPlainLine(t, calls, EMPTY_MCP_NAMES, running) ??
       mcpUsing(t, call, running)
     );
   }
@@ -203,15 +208,28 @@ export function isBareShellName(tool: Tool, label: string): boolean {
   return !tool.command?.trim() && (BARE_SHELL_NAMES.test(label.trim()) || toolForName(label) === "shell");
 }
 
+function isSpaceCode(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11 || code === 160;
+}
+
 function fromFolder(path: string, cwd: string | undefined): string {
-  const folder = cwd?.replace(/\/+$/, "");
-  return folder && path.startsWith(`${folder}/`) && path.length > folder.length + 1
-    ? path.slice(folder.length + 1)
-    : path;
+  if (!cwd) return path;
+  let end = cwd.length;
+  while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0 || path.length <= end + 1 || path.charCodeAt(end) !== 47) return path;
+  for (let i = 0; i < end; i += 1) {
+    if (path.charCodeAt(i) !== cwd.charCodeAt(i)) return path;
+  }
+  return path.slice(end + 1);
 }
 
 function firstWord(value: string): string {
-  return value.trim().split(/\s+/, 1)[0] ?? value.trim();
+  const len = value.length;
+  let start = 0;
+  while (start < len && isSpaceCode(value.charCodeAt(start))) start += 1;
+  let end = start;
+  while (end < len && !isSpaceCode(value.charCodeAt(end))) end += 1;
+  return start === 0 && end === len ? value : value.slice(start, end);
 }
 
 function readableName(value: string | undefined, kind?: string): string {
@@ -238,9 +256,12 @@ function fromInput(input: Record<string, unknown>, add: (value: unknown) => void
 }
 
 function patchPaths(text: unknown, add: (value: unknown) => void) {
-  if (typeof text !== "string" || !text.includes("*** ")) return;
-  for (const match of text.matchAll(PATCH_FILE)) add(match[1]);
-  for (const match of text.matchAll(PATCH_MOVE)) add(match[1]);
+  if (typeof text !== "string" || text.indexOf("*** ") < 0) return;
+  PATCH_FILE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = PATCH_FILE.exec(text)) !== null) add(match[1]);
+  PATCH_MOVE.lastIndex = 0;
+  while ((match = PATCH_MOVE.exec(text)) !== null) add(match[1]);
 }
 
 /// A path field in an input that is not whole JSON (a long input cut off on the way).
@@ -266,9 +287,22 @@ function fromCutInput(text: string, add: (value: unknown) => void) {
 function titlePath(title: string): string | undefined {
   const trimmed = title.trim();
   if (!trimmed) return undefined;
-  const parts = trimmed.split(/\s+/);
-  if (parts.length <= 1) return undefined;
-  let rest = parts.length === 2 ? parts[1]! : parts.slice(1).join(" ");
+  let i = 0;
+  while (i < trimmed.length && !isSpaceCode(trimmed.charCodeAt(i))) i += 1;
+  if (i >= trimmed.length) return undefined;
+  while (i < trimmed.length && isSpaceCode(trimmed.charCodeAt(i))) i += 1;
+  if (i >= trimmed.length) return undefined;
+  let rest = trimmed.slice(i);
+  // Collapse non-single-space runs only when present (most titles have single spaces).
+  let needsCollapse = false;
+  for (let j = 0; j < rest.length; j += 1) {
+    const code = rest.charCodeAt(j);
+    if (isSpaceCode(code) && (code !== 32 || (j + 1 < rest.length && isSpaceCode(rest.charCodeAt(j + 1))))) {
+      needsCollapse = true;
+      break;
+    }
+  }
+  if (needsCollapse) rest = rest.replace(WHITESPACE_RUN_RE, " ");
   if (rest.charCodeAt(0) === 96) rest = rest.slice(1);
   if (rest.length > 0 && rest.charCodeAt(rest.length - 1) === 96) rest = rest.slice(0, -1);
   return looksLikePath(rest);

@@ -68,7 +68,7 @@ export function viewChangesTurn(
   const pair = turnCheckpointPair(rows, rowId);
   if (!pair) return undefined;
   const file = path === undefined ? undefined : repositoryFile(path, root, cwd);
-  return { ...pair, ...(file ? { file } : {}), show: true };
+  return file ? { ...pair, file, show: true } : { ...pair, show: true };
 }
 
 /// `path` as a path in the repository at `root`: an absolute path under it, or a path from the
@@ -135,11 +135,18 @@ export function viewChangesPatch(
   for (const changed of files) {
     const name = patchName(changed.path, cwd);
     if (path !== undefined && (changed.path === path || changed.canonical === path)) file = name;
-    const shown = changed.edits.filter((edit) => edit.hunks.length > 0);
-    for (const edit of shown) text += editPatch({ ...changed, displayPath: name }, edit);
+    let hasHunks = false;
+    let display: (typeof changed & { displayPath: string }) | undefined;
+    for (let i = 0; i < changed.edits.length; i += 1) {
+      const edit = changed.edits[i]!;
+      if (edit.hunks.length === 0) continue;
+      if (!display) display = { ...changed, displayPath: name };
+      hasHunks = true;
+      text += editPatch(display, edit);
+    }
     // A file with no text hunks (binary, or an empty file made or removed) still lists, by its git
     // header alone, as the page's own view lists it.
-    if (shown.length === 0) text += headerPatch(changed, name);
+    if (!hasHunks) text += headerPatch(changed, name);
   }
   if (!text || utf8ExceedsBytes(text, MAX_PATCH_BYTES)) return undefined;
   return file === undefined ? { text } : { text, file };

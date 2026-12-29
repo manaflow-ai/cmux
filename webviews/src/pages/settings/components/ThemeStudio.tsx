@@ -572,8 +572,9 @@ function StudioRow({
         reveal
           ? (node: HTMLDivElement | null) => {
               if (!node) return;
-              revealRow(node);
+              const stop = revealRow(node);
               onRevealed?.();
+              return stop;
             }
           : undefined
       }

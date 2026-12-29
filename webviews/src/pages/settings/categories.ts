@@ -117,17 +117,18 @@ function build(): { categories: Category[]; homes: Map<string, { category: strin
 const built = build();
 
 export const categories: readonly Category[] = built.categories;
-const CATEGORY_BY_ID: ReadonlyMap<string, Category> = new Map(categories.map((category) => [category.id, category]));
-const ROWS_BY_CATEGORY: ReadonlyMap<string, readonly SchemaRow[]> = new Map(
-  categories.map((category) => {
-    const rows: SchemaRow[] = [];
-    for (let i = 0; i < category.groups.length; i += 1) {
-      const groupRows = category.groups[i]!.rows;
-      for (let j = 0; j < groupRows.length; j += 1) rows.push(groupRows[j]!);
-    }
-    return [category.id, rows];
-  }),
-);
+const CATEGORY_BY_ID = new Map<string, Category>();
+const ROWS_BY_CATEGORY = new Map<string, readonly SchemaRow[]>();
+for (let c = 0; c < categories.length; c += 1) {
+  const category = categories[c]!;
+  CATEGORY_BY_ID.set(category.id, category);
+  const rows: SchemaRow[] = [];
+  for (let i = 0; i < category.groups.length; i += 1) {
+    const groupRows = category.groups[i]!.rows;
+    for (let j = 0; j < groupRows.length; j += 1) rows.push(groupRows[j]!);
+  }
+  ROWS_BY_CATEGORY.set(category.id, rows);
+}
 
 /** A titled run of categories in the sidebar; the lead run (General, Updates) is untitled. A
  * `collapsed` run (More, the last) is drawn closed until opened or until one of its categories shows. */
@@ -201,9 +202,21 @@ export function categoryHidden(id: string, anyRelease = false): boolean {
   return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
 }
 
+const shownCategoriesCache = new Map<number, readonly Category[]>();
+
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
 export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
-  return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
+  const cloudVisible = anyRelease || releaseFlagOn("cloudRelease");
+  const key = (devBuild ? 1 : 0) | (cloudVisible ? 2 : 0);
+  const cached = shownCategoriesCache.get(key);
+  if (cached) return cached;
+  const out: Category[] = [];
+  for (let i = 0; i < categories.length; i += 1) {
+    const category = categories[i]!;
+    if (!categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly)) out.push(category);
+  }
+  shownCategoriesCache.set(key, out);
+  return out;
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings

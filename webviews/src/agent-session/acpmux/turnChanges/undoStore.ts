@@ -26,6 +26,26 @@ export const MAX_UNDO_STATES = 128;
 const IDLE: UndoState = { phase: "idle" };
 const states = new Map<string, UndoState>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
+const subscribeUndo = (listener: () => void) => {
+  listeners.add(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
+};
+
 const isActiveUndoPhase = (phase: UndoState["phase"]) =>
   phase === "checking" || phase === "confirm" || phase === "undoing";
 function pruneStates() {
@@ -44,7 +64,7 @@ function set(key: string, state: UndoState) {
     states.set(key, state);
     pruneStates();
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Current occupancy of the undo state map, for tests.
@@ -55,17 +75,11 @@ export function undoStoreStats(): { entries: number } {
 /// Clears all undo states (tests).
 export function resetUndoStoreForTest(): void {
   states.clear();
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function useUndoState(key: string): UndoState {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => states.get(key) ?? IDLE,
-  );
+  return useSyncExternalStore(subscribeUndo, () => states.get(key) ?? IDLE);
 }
 
 /// The Undo click: asks the host what it would do (no write), then waits for the confirmation.
@@ -83,10 +97,12 @@ export async function checkUndo(key: string, files: readonly EditedFile[]) {
 export async function applyUndo(key: string, files: readonly EditedFile[]) {
   const state = states.get(key);
   if (state?.phase !== "confirm") return;
-  const chosen = files.filter((file) => {
+  const chosen: EditedFile[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
     const status = state.dryRun.get(file.path);
-    return status === "wouldRevert" || status === "wouldTrash";
-  });
+    if (status === "wouldRevert" || status === "wouldTrash") chosen.push(file);
+  }
   set(key, { phase: "undoing" });
   try {
     const answer = readUndoReply(await call(undoFiles(chosen), true));

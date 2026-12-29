@@ -17,59 +17,80 @@ export function nativeFoldedRows(
   bindings: () => readonly RowToolBinding[],
   quick: readonly HeaderQuickTool[] = [],
 ): ChatMenuItem[] {
+  if (folded.length === 0) return [];
   const tools = bindings();
+  const toolById = new Map<string, RowToolBinding["tool"]>();
+  for (let i = 0; i < tools.length; i += 1) {
+    const tool = tools[i]!.tool;
+    if (!toolById.has(tool.id)) toolById.set(tool.id, tool);
+  }
+  const quickById = quick.length > 0 ? new Map<string, HeaderQuickTool>() : undefined;
+  if (quickById) {
+    for (let i = 0; i < quick.length; i += 1) {
+      const candidate = quick[i]!;
+      if (!quickById.has(candidate.id)) quickById.set(candidate.id, candidate);
+    }
+  }
   const run = (id: string, menuItemId?: string) =>
     dispatchNativeRowTool(menuItemId ? { id, menuItemId } : { id }, bindings());
-  return folded.flatMap((id): ChatMenuItem[] => {
-    const tool = tools.find((binding) => binding.tool.id === id)?.tool;
-    if (!tool || id === "chat-menu") return [];
-    const shown = quick.find((candidate) => candidate.id === id);
+  const out: ChatMenuItem[] = [];
+  for (let i = 0; i < folded.length; i += 1) {
+    const id = folded[i]!;
+    if (id === "chat-menu") continue;
+    const tool = toolById.get(id);
+    if (!tool) continue;
+    const shown = quickById?.get(id);
     const shortcutAction = (HEADER_ACTIONS as Record<string, string | undefined>)[id];
-    const children = tool.menu?.length ? childRows(id, tool.menu, run) : undefined;
-    return [
-      {
-        key: `folded-${id}`,
-        label: shown?.label ?? tool.label,
-        icon: shown?.icon ?? ICON_FOR_SYMBOL.get(tool.symbol) ?? tool.symbol,
-        ...(shortcutAction ? { shortcutAction } : {}),
-        disabled: !tool.enabled,
-        ...(children ? { children } : { onSelect: () => run(id) }),
-      },
-    ];
-  });
+    let children: ChatMenuChild[] | undefined;
+    if (tool.menu?.length) {
+      children = [];
+      appendChildRows(id, tool.menu, run, children);
+    }
+    out.push({
+      key: `folded-${id}`,
+      label: shown?.label ?? tool.label,
+      icon: shown?.icon ?? ICON_FOR_SYMBOL.get(tool.symbol) ?? tool.symbol,
+      ...(shortcutAction ? { shortcutAction } : {}),
+      disabled: !tool.enabled,
+      ...(children ? { children } : { onSelect: () => run(id) }),
+    });
+  }
+  return out;
 }
 
-function childRows(
+const NOOP_SELECT = () => undefined;
+
+function appendChildRows(
   id: string,
   items: readonly NativeRowMenuItem[],
   run: (id: string, menuItemId?: string) => void,
-): ChatMenuChild[] {
+  out: ChatMenuChild[],
+): void {
   // A submenu row holds one level: a nested group (e.g. a Needs you ask) keeps its label as a
   // disabled header row above its actions so multiple asks remain distinguishable.
-  return items.flatMap((item, index) =>
-    item.children?.length
-      ? [
-          {
-            key: `folded-${id}-${item.id}-header`,
-            label: item.label,
-            disabled: true,
-            separatorBefore: index > 0 || item.separatorBefore,
-            onSelect: () => undefined,
-          },
-          ...childRows(id, item.children, run),
-        ]
-      : [
-          {
-            key: `folded-${id}-${item.id}`,
-            label: item.label,
-            disabled: !item.enabled,
-            separatorBefore: item.separatorBefore,
-            ...(item.checked === undefined ? {} : { checked: item.checked }),
-            onSelect: () => {
-              if (item.url) window.open(item.url, "_blank", "noopener");
-              run(id, item.id);
-            },
-          },
-        ],
-  );
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    if (item.children?.length) {
+      out.push({
+        key: `folded-${id}-${item.id}-header`,
+        label: item.label,
+        disabled: true,
+        separatorBefore: index > 0 || item.separatorBefore,
+        onSelect: NOOP_SELECT,
+      });
+      appendChildRows(id, item.children, run, out);
+    } else {
+      out.push({
+        key: `folded-${id}-${item.id}`,
+        label: item.label,
+        disabled: !item.enabled,
+        separatorBefore: item.separatorBefore,
+        ...(item.checked === undefined ? {} : { checked: item.checked }),
+        onSelect: () => {
+          if (item.url) window.open(item.url, "_blank", "noopener");
+          run(id, item.id);
+        },
+      });
+    }
+  }
 }

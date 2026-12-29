@@ -1,18 +1,18 @@
-import AppKit
+package import AppKit
 import CmuxNextCompat
 
 /// The tooltip's ink and legibility tint, read in the panel's theme scope.
-struct TooltipStyle {
+package struct TooltipStyle {
     /// `TooltipSurface.ink`: the theme's primary text, unless no translucent tint reads under it.
-    var ink: NSColor
-    var hint: NSColor
+    package var ink: NSColor
+    package var hint: NSColor
     /// `TooltipSurface.tint`: the popup surface at the least alpha that keeps `ink` at 4.5:1 over
     /// the tint laid on pure black and on pure white, at most `maximumTintAlpha`. Always
     /// translucent glass, never solid.
     var tint: NSColor
 
     /// The scope's colors, frozen (the labels draw them as they are). theme-scoped
-    @MainActor static func current() -> TooltipStyle {
+    @MainActor package static func current() -> TooltipStyle {
         func frozen(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB) ?? color }
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
         let surface = TooltipSurface(tokens, lift: ChromeTunables.opaqueOverlayLift.value)
@@ -34,9 +34,9 @@ struct TooltipStyle {
 /// It shows and goes in one frame, as the pages' tooltip does (Leo, 2026-11-11: "the fade-in, the
 /// fade-out, is just so stupid... It's just sluggish."; Lawrence 2026-11-20: one tooltip, consistent
 /// everywhere): the hover delay and the warm group's hand-off are the motion (`TooltipPresenter`).
-final class TooltipPanel: NSPanel {
-    static var maxWidth: CGFloat { TooltipMetrics.maxWidth * TooltipContentView.scale }
-    static var radius: CGFloat { TooltipMetrics.radius * TooltipContentView.scale }
+package final class TooltipPanel: NSPanel {
+    package static var maxWidth: CGFloat { TooltipMetrics.maxWidth * TooltipContentView.scale }
+    package static var radius: CGFloat { TooltipMetrics.radius * TooltipContentView.scale }
     /// Room around the surface for its shadow.
     static let margin: CGFloat = 3
 
@@ -59,7 +59,17 @@ final class TooltipPanel: NSPanel {
     private weak var adoptedScope: ThemeScope?
     /// The shared hover surface's look the glass draws (``HoverSurfaceLook``).
     private var hoverLook: HoverSurfaceLook
+    struct ShadowState: Equatable {
+        let layerID: ObjectIdentifier
+        let opacity: Float
+        let radius: CGFloat
+        let offset: CGSize
+    }
+    private static let clearColor = NSColor.clear.cgColor
+    private static let blackColor = NSColor.black.cgColor
     private var shadowPathCache = ShadowPathCache()
+    private(set) var appliedShadowState: ShadowState?
+    private(set) var appliedLegibilityColor: CGColor?
 
     init() {
         glass = Glass.makeSurface(.tooltip, cornerRadius: Self.radius, interactive: false)
@@ -111,14 +121,20 @@ final class TooltipPanel: NSPanel {
     private func configureSurfaceShadow() {
         guard let layer = surface.layer else { return }
         let shadow = hoverLook.shadow(default: TooltipSurface.shadow)
-        layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = Float(shadow.alpha)
-        layer.shadowRadius = shadow.layerRadius
-        layer.shadowOffset = shadow.layerOffset()
+        let opacity = Float(shadow.alpha)
+        let radius = shadow.layerRadius
+        let offset = shadow.layerOffset()
+        let state = ShadowState(layerID: ObjectIdentifier(layer), opacity: opacity, radius: radius, offset: offset)
+        guard appliedShadowState != state else { return }
+        appliedShadowState = state
+        if layer.shadowColor != Self.blackColor { layer.shadowColor = Self.blackColor }
+        if layer.shadowOpacity != opacity { layer.shadowOpacity = opacity }
+        if layer.shadowRadius != radius { layer.shadowRadius = radius }
+        if layer.shadowOffset != offset { layer.shadowOffset = offset }
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    package override var canBecomeKey: Bool { false }
+    package override var canBecomeMain: Bool { false }
 
     /// The surface's size: the window's, less the shadow's margin.
     var surfaceSize: NSSize {
@@ -132,7 +148,7 @@ final class TooltipPanel: NSPanel {
             scope.adopt(self)
             adoptedScope = scope
         }
-        self.appearance = appearance
+        if self.appearance !== appearance { self.appearance = appearance }
         // The shared hover surface (solid by default; its glass is the setting's other value), applied
         // again only when the setting changed, so a pinned material holds.
         if HoverSurfaceLook.current != hoverLook {
@@ -145,15 +161,18 @@ final class TooltipPanel: NSPanel {
         applyColors()
         let size = content.fittingSurfaceSize(maxWidth: Self.maxWidth)
         let radius = Self.radius
-        glass.cornerRadius = radius
-        legibility.layer?.cornerRadius = radius
-        setContentSize(NSSize(width: size.width + Self.margin * 2, height: size.height + Self.margin * 2))
-        surface.frame = NSRect(x: Self.margin, y: Self.margin, width: size.width, height: size.height)
-        glass.frame = surface.bounds
-        legibility.frame = surface.bounds
-        content.frame = surface.bounds
+        if glass.cornerRadius != radius { glass.cornerRadius = radius }
+        if let legibilityLayer = legibility.layer, legibilityLayer.cornerRadius != radius { legibilityLayer.cornerRadius = radius }
+        let contentSize = NSSize(width: size.width + Self.margin * 2, height: size.height + Self.margin * 2)
+        if contentRect(forFrameRect: frame).size != contentSize { setContentSize(contentSize) }
+        let surfaceFrame = NSRect(x: Self.margin, y: Self.margin, width: size.width, height: size.height)
+        if surface.frame != surfaceFrame { surface.frame = surfaceFrame }
+        let surfaceBounds = surface.bounds
+        if glass.frame != surfaceBounds { glass.frame = surfaceBounds }
+        if legibility.frame != surfaceBounds { legibility.frame = surfaceBounds }
+        if content.frame != surfaceBounds { content.frame = surfaceBounds }
         content.layoutSubtreeIfNeeded()
-        if let layer = surface.layer { shadowPathCache.update(layer: layer, active: true, rect: surface.bounds, cornerRadius: radius) }
+        if let layer = surface.layer { shadowPathCache.update(layer: layer, active: true, rect: surfaceBounds, cornerRadius: radius) }
         configureSurfaceShadow()
     }
 
@@ -162,7 +181,11 @@ final class TooltipPanel: NSPanel {
     private func applyColors() {
         let style = legibility.performWithTheme { TooltipStyle.current() }
         content.paint(ink: style.ink, hint: style.hint)
-        legibility.layer?.backgroundColor = glass.material == .opaque ? NSColor.clear.cgColor : style.tint.cgColor
+        let nextColor = glass.material == .opaque ? Self.clearColor : style.tint.cgColor
+        if appliedLegibilityColor != nextColor || legibility.layer?.backgroundColor != nextColor {
+            appliedLegibilityColor = nextColor
+            legibility.layer?.backgroundColor = nextColor
+        }
     }
 
     /// Puts it on screen, in one frame.

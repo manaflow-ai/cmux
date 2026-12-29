@@ -57,6 +57,37 @@ export interface VirtualListProps {
 
 /** Scrolls to the active row when its index or `key` changes: never on the user's own scrolling. The
  * active result can change without changing its numeric index (a filter keeps the highlight at 0). */
+const STYLE_OVERFLOW_VISIBLE: CSSProperties = Object.freeze({ overflow: "visible" });
+const STYLE_OVERFLOW_AUTO: CSSProperties = Object.freeze({ overflow: "auto" });
+
+function insertSortedIndex(indexes: number[], value: number): number[] {
+  const len = indexes.length;
+  if (len === 0) {
+    indexes.push(value);
+    return indexes;
+  }
+  const lo = indexes[0]!;
+  if (value < lo) {
+    indexes.unshift(value);
+    return indexes;
+  }
+  const hi = indexes[len - 1]!;
+  if (value > hi) {
+    indexes.push(value);
+    return indexes;
+  }
+  if (hi - lo + 1 === len) return indexes;
+  for (let i = 0; i < len; i += 1) {
+    const cur = indexes[i]!;
+    if (cur === value) return indexes;
+    if (cur > value) {
+      indexes.splice(i, 0, value);
+      return indexes;
+    }
+  }
+  return indexes;
+}
+
 function useScrollToIndex(index: number | undefined, key: string, scrollTo: (index: number) => void) {
   const last = useRef<{ index: number; key: string } | null>(null);
   useLayoutEffect(() => {
@@ -198,9 +229,8 @@ export function VirtualList(props: VirtualListProps) {
     overscan,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (activeIndex !== undefined && activeIndex >= 0 && activeIndex < count && !indexes.includes(activeIndex)) {
-        indexes.push(activeIndex);
-        indexes.sort((a, b) => a - b);
+      if (activeIndex !== undefined && activeIndex >= 0 && activeIndex < count) {
+        return insertSortedIndex(indexes, activeIndex);
       }
       return indexes;
     },
@@ -223,34 +253,40 @@ export function VirtualList(props: VirtualListProps) {
     count > 0 &&
     (scrollOffset + viewportHeight + offscreenBuffer < scrollMargin ||
       scrollOffset - offscreenBuffer > scrollMargin + totalSize);
-  const items =
-    marginReady && !offscreen
-      ? virtualizer.getVirtualItems().map((item) => ({ index: item.index, start: item.start, size: item.size }))
-      : [];
-  if (
-    activeIndex !== undefined &&
-    activeIndex >= 0 &&
-    activeIndex < count &&
-    !items.some((item) => item.index === activeIndex)
-  ) {
-    const measured = virtualizer.measurementsCache[activeIndex];
-    items.push({
-      index: activeIndex,
-      start: measured?.start ?? 0,
-      size: measured?.size ?? estimateSize(activeIndex),
-    });
+  const measureEl = measureRows ? virtualizer.measureElement : undefined;
+  const rows: ReactNode[] = [];
+  let activeRow: ReactNode;
+  let sawActive = false;
+  if (marginReady && !offscreen) {
+    const virtualItems = virtualizer.getVirtualItems();
+    for (let i = 0; i < virtualItems.length; i += 1) {
+      const item = virtualItems[i]!;
+      const rendered = renderRow(
+        item.index,
+        virtualRowStyle(item.start - scrollMargin, measureRows ? undefined : item.size),
+        measureEl,
+      );
+      rows.push(rendered);
+      if (item.index === activeIndex) {
+        sawActive = true;
+        activeRow = rendered;
+      }
+    }
   }
-  const rows = items.map((item) =>
-    renderRow(
-      item.index,
-      virtualRowStyle(item.start - scrollMargin, measureRows ? undefined : item.size),
-      measureRows ? virtualizer.measureElement : undefined,
-    ),
-  );
+  if (!sawActive && activeIndex !== undefined && activeIndex >= 0 && activeIndex < count) {
+    const measured = virtualizer.measurementsCache[activeIndex];
+    const start = measured?.start ?? 0;
+    const size = measured?.size ?? estimateSize(activeIndex);
+    activeRow = renderRow(
+      activeIndex,
+      virtualRowStyle(start - scrollMargin, measureRows ? undefined : size),
+      measureEl,
+    );
+    rows.push(activeRow);
+  }
   // The active row's identity: its React key (a filter's new first result at the same index), or the
   // count for a row without one. Not the count beside a key: a live list growing past the active
   // row (a feed) does not pull a list the user scrolled back to it.
-  const activeRow = rows[items.findIndex((item) => item.index === activeIndex)];
   const activeRowKey = isValidElement(activeRow) && activeRow.key !== null ? `key:${activeRow.key}` : `count:${count}`;
   useScrollToIndex(activeIndex, `${activeRowKey}\0${activeScrollKey ?? ""}`, (index) =>
     virtualizer.scrollToIndex(index, { align: "auto" }),
@@ -263,7 +299,7 @@ export function VirtualList(props: VirtualListProps) {
       ref={mounted}
       id={id}
       className={cx("ui-virtual", fade && !scrollParent && "ui-scroll-edge-fade", className)}
-      style={{ overflow: scrollParent ? "visible" : "auto" }}
+      style={scrollParent ? STYLE_OVERFLOW_VISIBLE : STYLE_OVERFLOW_AUTO}
       role={role}
       aria-label={label}
       aria-rowcount={role === "grid" ? rowCount : undefined}

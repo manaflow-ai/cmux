@@ -14,6 +14,7 @@ import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Popover, type UiAnchor } from "../../../ui/Popover";
 import { VirtualList } from "../../../ui/VirtualList";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { postNative } from "../native";
 import { NativeError } from "../nativeError";
 import { useT, type Translate } from "../i18n";
@@ -288,10 +289,37 @@ export function CloudRepositoryPicker({
     setRowWidth(0);
   }
   const optionMetrics = useRef<OptionStyleMetrics | null>(null);
+  const pendingWidthMeasure = useRef(false);
   useEffect(() => {
-    if (!open) optionMetrics.current = null;
-  }, [open]);
+    if (!open) {
+      optionMetrics.current = null;
+      pendingWidthMeasure.current = false;
+      return;
+    }
+    const doc = anchor.current?.ownerDocument ?? document;
+    const flushPendingWidth = () => {
+      if (!pendingWidthMeasure.current || isPageHidden(doc)) return;
+      pendingWidthMeasure.current = false;
+      const listEl = doc.getElementById(listId);
+      if (!listEl) return;
+      let nextWidest = 0;
+      for (const btn of listEl.querySelectorAll<HTMLElement>("button")) {
+        const w = naturalWidth(btn, optionMetrics);
+        if (w > nextWidest) nextWidest = w;
+      }
+      if (nextWidest > 0) setRowWidth((widest) => Math.max(widest, nextWidest));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) flushPendingWidth();
+    }, doc);
+    flushPendingWidth();
+    return stopVisibility;
+  }, [anchor, listId, open]);
   const measureRowWidth = useCallback((button: HTMLElement) => {
+    if (isPageHidden(button.ownerDocument)) {
+      pendingWidthMeasure.current = true;
+      return;
+    }
     const width = naturalWidth(button, optionMetrics);
     setRowWidth((widest) => Math.max(widest, width));
   }, []);

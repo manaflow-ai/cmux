@@ -19,18 +19,23 @@ final class SidebarEmojiGlyphView: NSView {
     var leadsWithInk = false { didSet { if leadsWithInk != oldValue { needsDisplay = true } } }
 
     private struct Key: Hashable { let text: String; let size: CGFloat; let pixelScale: CGFloat }
+    private struct FitKey: Equatable { let text: String; let target: CGFloat; let pixelScale: CGFloat }
     private nonisolated static let deviceRGB = CGColorSpaceCreateDeviceRGB()
     /// Ink rect of an emoji at a point size and pixel scale, relative to its baseline origin.
     private static var inkCache: [Key: CGRect] = [:]
     private static let maxCacheEntries = 512
+    /// Cached fitted `(size, ink)` for this view's last drawn `(text, target, pixelScale)`.
+    private var cachedFit: (key: FitKey, size: CGFloat, ink: CGRect)?
     /// Cached `CTLine` for this view's last drawn `(text, size)` so redraws/scrolls skip per-frame allocations.
     private var cachedLine: (text: String, size: CGFloat, line: CTLine)?
+    var onFitCompute: (@MainActor () -> Void)?
+    var onBuildLine: (@MainActor () -> Void)?
 
     override func draw(_ dirtyRect: NSRect) {
         guard !text.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
         let target = min(bounds.width, bounds.height) * fill
         let pixelScale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
-        guard target > 0, let (size, ink) = Self.fit(text, target: target, pixelScale: pixelScale) else { return }
+        guard target > 0, let (size, ink) = cachedEmojiFit(text, target: target, pixelScale: pixelScale) else { return }
         context.saveGState()
         context.textMatrix = .identity
         let x = leadsWithInk ? SidebarStyle.iconColumnGlyphX(leading: bounds.minX, ink: ink) : bounds.midX - ink.midX
@@ -39,10 +44,25 @@ final class SidebarEmojiGlyphView: NSView {
         context.restoreGState()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    private func cachedEmojiFit(_ text: String, target: CGFloat, pixelScale: CGFloat) -> (CGFloat, CGRect)? {
+        let key = FitKey(text: text, target: target, pixelScale: pixelScale)
+        if let cached = cachedFit, cached.key == key { return (cached.size, cached.ink) }
+        guard let fitted = Self.fit(text, target: target, pixelScale: pixelScale) else { return nil }
+        cachedFit = (key, fitted.0, fitted.1)
+        onFitCompute?()
+        return fitted
+    }
+
     private func cachedDrawLine(_ text: String, size: CGFloat) -> CTLine {
         if let cached = cachedLine, cached.text == text, cached.size == size { return cached.line }
         let created = Self.line(text, size: size)
         cachedLine = (text, size, created)
+        onBuildLine?()
         return created
     }
 

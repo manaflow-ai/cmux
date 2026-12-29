@@ -247,3 +247,77 @@ fn an_inner_name_wins_while_it_is_polled() {
     }));
     assert!(polling::polling_now().iter().all(|p| &*p.name != "outer"));
 }
+
+#[test]
+fn an_unnamed_task_stuck_in_its_poll_reports_its_location() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("loc-worker")
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let scope = runtime.block_on(async { Scope::new("test") });
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let task = {
+        let _entered = runtime.enter();
+        scope.spawn(async move {
+            inside.send(()).expect("send");
+            held.recv().expect("release");
+        })
+    };
+    entered.recv().expect("entered");
+    let stuck = polling::polling_now();
+    assert!(
+        stuck.iter().any(|p| p.thread == "loc-worker" && p.name.starts_with(file!())),
+        "expected file:line location in polling_now: {stuck:?}"
+    );
+    release.send(()).expect("release");
+    runtime.block_on(task).expect("joined");
+    let report = runtime.block_on(scope.close(Duration::from_secs(1)));
+    assert!(report.joined(), "{report}");
+}
+
+#[test]
+fn a_panicking_poll_restores_the_outer_name_in_the_slot() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    runtime.block_on(polling::named(Arc::from("outer-safe"), async {
+        let mut inner = std::pin::pin!(polling::named(Arc::from("panicking-inner"), async {
+            panic!("boom");
+        }));
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            let _ = inner.as_mut().poll(&mut cx);
+        }));
+        assert!(res.is_err());
+        let now = polling::polling_now();
+        assert!(now.iter().any(|p| &*p.name == "outer-safe"), "{now:?}");
+        assert!(now.iter().all(|p| &*p.name != "panicking-inner"), "{now:?}");
+    }));
+    assert!(polling::polling_now().iter().all(|p| &*p.name != "outer-safe"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn child_scope_multi_level_spawns_clean_up_every_ancestor_table() {
+    let root = Scope::new("root");
+    let child = root.child("child");
+    let grand = child.child("grand");
+    let mut handles = Vec::new();
+    for i in 0..32 {
+        let h = grand.spawn_named("leaf", async move {
+            tokio::task::yield_now().await;
+            i
+        });
+        handles.push(h);
+    }
+    for (i, h) in handles.into_iter().enumerate() {
+        assert_eq!(h.await.expect("joined"), i);
+    }
+    assert!(root.live.lock().tasks.is_empty());
+    assert!(child.live.lock().tasks.is_empty());
+    assert!(grand.live.lock().tasks.is_empty());
+    assert!(grand.close(Duration::from_secs(1)).await.joined());
+    assert!(child.close(Duration::from_secs(1)).await.joined());
+    assert!(root.close(Duration::from_secs(1)).await.joined());
+}

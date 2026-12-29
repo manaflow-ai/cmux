@@ -9,6 +9,42 @@ import QuartzCore
 /// else nothing. It has no kind glyph or agent brand fallback: workspace rows
 /// are text only by default (WORKSPACE-ROWS-NO-DEFAULT-ICON, Lawrence 2026-10-14).
 final class SidebarIconView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayerKey: Equatable {
+        let icon: WorkspaceIcon?
+        let tint: ColorKey?
+        let swatchHidden: Bool
+        let swatchColor: ColorKey?
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let icon: WorkspaceIcon?
+        let leadsWithInk: Bool
+        let inkKey: String
+        let glyphSide: CGFloat
+        let dotSize: CGFloat
+        let rowGlyphOpticalSide: CGFloat
+        let rowFaviconOpticalSide: CGFloat
+        let faviconTreatment: SidebarFaviconTreatment?
+        let scale: CGFloat
+    }
+
     private let imageView = DecorativeImageView()
     private let swatch = CALayer()
     private let emoji = SidebarEmojiGlyphView()
@@ -20,6 +56,10 @@ final class SidebarIconView: NSView {
     /// How the shown favicon draws and the pixel side its bitmap was made at; nil without a favicon. Drawn again
     /// when the theme, the backing scale or the style changes, never per frame.
     private var faviconDrawing: SidebarFaviconDrawing?
+    private var appliedLayerKey: LayerKey?
+    private var appliedLayoutKey: LayoutKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
+    var onLayoutPass: (@MainActor () -> Void)?
     /// One ink for every symbol, tinted or not (the solid group header's
     /// glyph ink, cx-qno.22: a red icon must not vanish on a red bar); nil
     /// keeps a symbol's tint and draws an uncolored one in the secondary text color.
@@ -55,7 +95,7 @@ final class SidebarIconView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
@@ -75,6 +115,7 @@ final class SidebarIconView: NSView {
         if let configured, configured.icon == icon, configured.pointSize == pointSize, configured.faviconStyle == faviconStyle { return }
         configured = (icon, pointSize, faviconStyle)
         self.icon = icon
+        appliedLayoutKey = nil
         isHidden = !Self.showsIcon(icon)
         emoji.isHidden = true
         faviconDrawing = nil
@@ -84,7 +125,7 @@ final class SidebarIconView: NSView {
             emoji.fill = chip == nil ? 0.86 : 0.7
             emoji.isHidden = false
             imageView.isHidden = true
-        case let .symbol(name, tint)?:
+        case let .symbol(name, _)?:
             let config = SidebarStyle.glyphConfig
             // A workspace's icon is data (the user's pick, synced or imported): only a public symbol, else the terminal.
             imageView.image = NSImage.systemSymbol(name, fallback: nil)?.withSymbolConfiguration(config)
@@ -116,8 +157,7 @@ final class SidebarIconView: NSView {
     }
 
     override func updateLayer() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let tint: NSColor? = if case let .symbol(_, tint)? = icon {
                 symbolInk ?? tint.map(SidebarStyle.color) ?? Palette.textSecondary
@@ -130,60 +170,101 @@ final class SidebarIconView: NSView {
             } else {
                 nil
             }
+            let swatchColor: NSColor? = switch icon {
+            case let .swatch(color)?: SidebarStyle.color(color)
+            case let .emoji(_, chip?)?: SidebarStyle.color(chip).withAlphaComponent(Self.chipAlpha)
+            default: nil
+            }
+            let swatchHidden = swatchColor == nil
+            let layerKey: LayerKey?
+            if shownFavicon == nil {
+                let tintKey = tint.flatMap(ColorKey.init)
+                let swatchKey = swatchColor.flatMap(ColorKey.init)
+                if (tint == nil || tintKey != nil), (swatchColor == nil || swatchKey != nil) {
+                    layerKey = LayerKey(icon: icon, tint: tintKey, swatchHidden: swatchHidden, swatchColor: swatchKey, scale: scale)
+                } else {
+                    layerKey = nil
+                }
+            } else {
+                layerKey = nil
+            }
+            if let layerKey, appliedLayerKey == layerKey { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             if let tint { imageView.setTint(tint) }
             if let favicon = shownFavicon { themeFavicon(favicon) }
-            switch icon {
-            case let .swatch(color)?:
+            if let swatchColor {
                 swatch.isHidden = false
-                swatch.backgroundColor = SidebarStyle.color(color).cgColor
-            case let .emoji(_, chip?)?:
-                swatch.isHidden = false
-                swatch.backgroundColor = SidebarStyle.color(chip).withAlphaComponent(Self.chipAlpha).cgColor
-            default:
+                swatch.backgroundColor = swatchColor.cgColor
+            } else {
                 swatch.isHidden = true
             }
+            CATransaction.commit()
+            appliedLayerKey = layerKey
+            onUpdateLayer?()
         }
-        CATransaction.commit()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         // A favicon's bitmap is made at the drawn pixel size: a new scale makes it again.
-        if let favicon = shownFavicon { showFavicon(favicon); needsLayout = true }
+        if let favicon = shownFavicon { showFavicon(favicon) }
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         if let favicon = shownFavicon, faviconDrawing?.pixels != faviconPixels { showFavicon(favicon) }
+        let glyphSide = SidebarStyle.workspaceGlyphSide
+        let dotSize = SidebarStyle.dotSize
+        let rowGlyphOpticalSide = SidebarStyle.rowGlyphOpticalSide
+        let rowFaviconOpticalSide = SidebarStyle.rowFaviconOpticalSide
+        let scale = max(1, window?.backingScaleFactor ?? 2)
+        let key = LayoutKey(
+            size: bounds.size,
+            icon: icon,
+            leadsWithInk: leadsWithInk,
+            inkKey: inkKey,
+            glyphSide: glyphSide,
+            dotSize: dotSize,
+            rowGlyphOpticalSide: rowGlyphOpticalSide,
+            rowFaviconOpticalSide: rowFaviconOpticalSide,
+            faviconTreatment: faviconDrawing?.treatment,
+            scale: scale
+        )
+        if appliedLayoutKey == key { return }
         // A row's icon column can be wider than the glyph (the comfortable 20 pt box): the glyph keeps its own
         // `iconBox` square, centered in the column, so density moves the column and not the glyph's size.
         // `leadsWithInk`: each glyph's drawn ink starts at x 0 by `SidebarStyle.iconColumnGlyphX`; the chip, the dot and
         // the emoji's square are their own ink, a symbol or favicon image is measured (`SidebarGlyphInk`).
-        let side = min(bounds.width, bounds.height, SidebarStyle.workspaceGlyphSide)
+        let side = min(bounds.width, bounds.height, glyphSide)
         let square = CGRect(x: 0, y: 0, width: side, height: side)
         let content = CGRect(x: leadsWithInk ? SidebarStyle.iconColumnGlyphX(leading: 0, ink: square) : (bounds.width - side) / 2,
                              y: (bounds.height - side) / 2, width: side, height: side)
-        imageView.frame = leadsWithInk ? leadingImageFrame(side: side) ?? content : content
+        let nextImageFrame = leadsWithInk ? leadingImageFrame(side: side) ?? content : content
+        if imageView.frame != nextImageFrame { imageView.frame = nextImageFrame }
         if shownFavicon != nil { layoutFavicon(content: content) }
-        emoji.frame = content
+        if emoji.frame != content { emoji.frame = content }
         // A bare emoji's ink is narrower than its square: it starts its ink at the edge; on a chip it centers in it.
         if case .emoji(_, nil)? = icon { emoji.leadsWithInk = leadsWithInk } else { emoji.leadsWithInk = false }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if case .emoji(_, _?)? = icon {
             // The chip fills the icon square behind the emoji.
-            swatch.frame = content
-            swatch.cornerRadius = bounds.height * 0.25
+            if swatch.frame != content { swatch.frame = content }
+            let radius = bounds.height * 0.25
+            if swatch.cornerRadius != radius { swatch.cornerRadius = radius }
         } else {
-            let dot = SidebarStyle.dotSize
             // A leading dot centers in the rows' one optical glyph square, on the line every row glyph centers on (#42431).
-            let scale = max(1, window?.backingScaleFactor ?? 2)
-            let x = leadsWithInk ? ((SidebarStyle.rowGlyphOpticalSide - dot) / 2 * scale).rounded() / scale
-                : (bounds.width - dot) / 2
-            swatch.frame = CGRect(x: x, y: (bounds.height - dot) / 2, width: dot, height: dot)
-            swatch.cornerRadius = dot / 2
+            let x = leadsWithInk ? ((rowGlyphOpticalSide - dotSize) / 2 * scale).rounded() / scale
+                : (bounds.width - dotSize) / 2
+            let dotFrame = CGRect(x: x, y: (bounds.height - dotSize) / 2, width: dotSize, height: dotSize)
+            if swatch.frame != dotFrame { swatch.frame = dotFrame }
+            if swatch.cornerRadius != dotSize / 2 { swatch.cornerRadius = dotSize / 2 }
         }
         CATransaction.commit()
+        appliedLayoutKey = key
+        onLayoutPass?()
         needsDisplay = true
     }
 
@@ -247,7 +328,7 @@ final class SidebarIconView: NSView {
 
     /// Inside `updateLayer`'s theme: a theme change can change the drawing (a mono icon tints on dark, not on light;
     /// a plate is light on dark); a template takes the label colour.
-    private func themeFavicon(_ favicon: SidebarFavicon) {
+    private func themeFavicon(_ favicon: SidebarFavicon) { // theme-scoped
         showFavicon(favicon)
         if faviconDrawing?.isTemplate == true { imageView.setTint(symbolInk ?? Palette.textPrimary) }
     }

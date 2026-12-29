@@ -141,7 +141,7 @@ final class SidebarNoticeCardView: NSView {
             lineLabels.forEach { $0.removeFromSuperview() }
             lineLabels = notice.lines.prefix(Self.maxLines).map { line in
                 let label = Self.wrappingLabel()
-                label.attributedStringValue = Self.bulleted(line)
+                label.attributedStringValue = self.bulleted(line)
                 content.addSubview(label)
                 return label
             }
@@ -378,9 +378,10 @@ final class SidebarNoticeCardView: NSView {
         let dismissWidth = notice.dismissTitle == nil ? 0 : dismissButton.fittingWidth
         let trailingWidth = notice.trailing == nil ? 0 : trailingButton.fittingWidth
         let key = FramesKey(notice: notice, width: width, dismissWidth: dismissWidth, trailingWidth: trailingWidth, placement: glyphPlacement,
-                            scale: [Self.padding, Metrics.space1, Metrics.space2, Metrics.cardRowGap, Metrics.space4, Metrics.cardTextGap,
-                                    Typography.cardBody.pointSize, Typography.cardCaption.pointSize, Typography.cardTitle.pointSize, SidebarUpdateButton.font.pointSize, SidebarUpdateButton.height],
-                            faces: [Typography.cardBody.fontName, Typography.cardTitle.fontName, SidebarUpdateButton.font.fontName])
+                            padding: Self.padding, space1: Metrics.space1, space2: Metrics.space2, cardRowGap: Metrics.cardRowGap,
+                            space4: Metrics.space4, cardTextGap: Metrics.cardTextGap, cardCaptionPointSize: Typography.cardCaption.pointSize,
+                            buttonHeight: SidebarUpdateButton.height, cardBodyFont: Typography.cardBody,
+                            cardTitleFont: Typography.cardTitle, buttonFont: SidebarUpdateButton.font)
         if let measured, measured.key == key { return measured.frames }
         let frames = Self.measureFrames(for: notice, width: width, dismissWidth: dismissWidth, trailingWidth: trailingWidth,
                                         placement: glyphPlacement, measuring: measuring)
@@ -389,14 +390,9 @@ final class SidebarNoticeCardView: NSView {
     }
 
     private struct FramesKey: Hashable {
-        var notice: SidebarNoticeCard
-        var width: CGFloat
-        var dismissWidth: CGFloat
-        var trailingWidth: CGFloat
-        var placement: GlyphPlacement
-        /// Every spacing and type size the rows are measured in (the trailing control's side included), and the faces.
-        var scale: [CGFloat]
-        var faces: [String]
+        var notice: SidebarNoticeCard; var width, dismissWidth, trailingWidth: CGFloat; var placement: GlyphPlacement
+        var padding, space1, space2, cardRowGap, space4, cardTextGap, cardCaptionPointSize, buttonHeight: CGFloat
+        var cardBodyFont, cardTitleFont, buttonFont: NSFont
     }
 
     /// Measures wrapped text the way the card's labels lay it out.
@@ -450,13 +446,16 @@ final class SidebarNoticeCardView: NSView {
         // The list sits one row gap under the detail, its items a small gap apart so wrapped items read as one.
         if !lines.isEmpty { y += Metrics.space2 }
         let lineGap = Metrics.space1 / 2
-        for text in lines {
-            measuring.font = Typography.cardBody
-            measuring.attributedStringValue = bulleted(text)
-            let height = max(line.caption, ceil(measuring.size(forWidth: bodyWidth).height))
-            if !frames.lines.isEmpty { y += lineGap }
-            frames.lines.append(CGRect(x: bodyX, y: y, width: bodyWidth, height: height))
-            y += height
+        if !lines.isEmpty {
+            let bulletFont = Typography.cardBody, bulletStyle = bulletParagraphStyle(for: bulletFont)
+            for text in lines {
+                measuring.font = bulletFont
+                measuring.attributedStringValue = NSAttributedString(string: bullet + text, attributes: [.font: bulletFont, .paragraphStyle: bulletStyle])
+                let height = max(line.caption, ceil(measuring.size(forWidth: bodyWidth).height))
+                if !frames.lines.isEmpty { y += lineGap }
+                frames.lines.append(CGRect(x: bodyX, y: y, width: bodyWidth, height: height))
+                y += height
+            }
         }
         // Every loading stage keeps the bar's row (Lawrence 2026-10-20: "needs better loading
         // indicator"): Checking to Downloading to Installing never changes the card's height.
@@ -488,20 +487,7 @@ final class SidebarNoticeCardView: NSView {
         return frames
     }
 
-    /// A list line's mark.
-    private static let bullet = "• "
-
-    /// `line` after its bullet with a hanging indent: a wrapped line starts under the text, not under the bullet
-    /// (Lawrence 2026-11-26, on the Update Available card's changelog). It carries the card body font itself: an
-    /// attributed string with no font draws (and measures) in AppKit's default, not the label's.
-    static func bulleted(_ line: String) -> NSAttributedString {
-        let font = Typography.cardBody
-        let indent = ceil((bullet as NSString).size(withAttributes: [.font: font]).width)
-        let style = NSMutableParagraphStyle()
-        style.headIndent = indent
-        style.lineBreakMode = .byWordWrapping
-        return NSAttributedString(string: bullet + line, attributes: [.font: font, .paragraphStyle: style])
-    }
+    var cachedBulletStyle: (font: NSFont, style: NSParagraphStyle)?
 
     override func layout() {
         super.layout()

@@ -11,7 +11,7 @@ struct DaemonUnavailableScreenTests {
     private func screen(_ error: DaemonError) -> DaemonConnectingView {
         _ = NSApplication.shared // performClick dispatches through NSApp
         let view = DaemonConnectingView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        view.apply(.unavailable(error))
+        view.apply(DaemonStartupState.unavailable(error))
         return view
     }
 
@@ -23,9 +23,9 @@ struct DaemonUnavailableScreenTests {
         let view = DaemonConnectingView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         #expect(view.titleText.isEmpty)
         #expect(view.accessibilityLabel()?.isEmpty == true)
-        view.apply(.unavailable(.timedOut("session service")))
+        view.apply(DaemonStartupState.unavailable(.timedOut("session service")))
         #expect(!view.titleText.isEmpty, "the bounded failure still offers recovery")
-        view.apply(.connecting)
+        view.apply(DaemonStartupState.connecting)
         #expect(view.titleText.isEmpty, "retrying clears the failure line")
         #expect(view.accessibilityLabel()?.isEmpty == true)
     }

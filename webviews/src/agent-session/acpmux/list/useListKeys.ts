@@ -74,13 +74,20 @@ export function useListKeys(
     const stays = Boolean(now.active) && presence.active;
     const whole = !now.range || (presence.anchor && presence.focus);
     if ((stays || now.active === rows[0]?.id) && whole) return;
-    setKept({ session, active: stays ? now.active : rows[0]?.id, ...(whole && now.range ? { range: now.range } : {}) });
+    const nextActive = stays ? now.active : rows[0]?.id;
+    setKept(whole && now.range ? { session, active: nextActive, range: now.range } : { session, active: nextActive });
   }, [rows, session]);
 
   const bounds = useMemo(() => {
     if (!range) return undefined;
-    const anchor = rows.findIndex((row) => row.id === range.anchorId);
-    const focus = rows.findIndex((row) => row.id === range.focusId);
+    let anchor = -1;
+    let focus = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const id = rows[i]!.id;
+      if (anchor < 0 && id === range.anchorId) anchor = i;
+      if (focus < 0 && id === range.focusId) focus = i;
+      if (anchor >= 0 && focus >= 0) break;
+    }
     if (anchor < 0 || focus < 0) return undefined;
     return { first: Math.min(anchor, focus), last: Math.max(anchor, focus) };
   }, [rows, range]);
@@ -101,7 +108,7 @@ export function useListKeys(
   const focusRow = (index: number, next: Selection["range"]) => {
     const id = rows[Math.max(0, Math.min(rows.length - 1, index))]?.id;
     if (id === undefined) return;
-    setKept({ session, active: id, ...(next ? { range: next } : {}) });
+    setKept(next ? { session, active: id, range: next } : { session, active: id });
     const node = engine.node(id);
     if (node) {
       pending.current = undefined;

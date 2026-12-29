@@ -298,9 +298,10 @@ export function createLanguageDetector(config: LanguageDetectorConfig) {
   }
   const overrideByFileName = lowerKeys(config.overrides?.filenames);
   const overrideByExtension = new Map<string, string>();
-  if (config.overrides?.extensions) {
-    for (const [key, value] of Object.entries(config.overrides.extensions)) {
-      overrideByExtension.set(normalizeExtension(key), value);
+  const extOverrides = config.overrides?.extensions;
+  if (extOverrides) {
+    for (const key in extOverrides) {
+      if (Object.hasOwn(extOverrides, key)) overrideByExtension.set(normalizeExtension(key), extOverrides[key]!);
     }
   }
 
@@ -418,5 +419,10 @@ function normalizeExtension(extension: string): string {
 }
 
 function lowerKeys(record: Record<string, string> | undefined): Map<string, string> {
-  return new Map(Object.entries(record ?? {}).map(([key, value]) => [key.toLowerCase(), value]));
+  const out = new Map<string, string>();
+  if (!record) return out;
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) out.set(key.toLowerCase(), record[key]!);
+  }
+  return out;
 }

@@ -355,9 +355,9 @@ impl App {
             }
             Action::SidebarWiden => {
                 let cur = self.sidebar_width.unwrap_or(render::SIDEBAR_WIDTH);
-                let total = self.areas.sidebar.width + self.areas.transcript.width;
+                let total = self.areas.sidebar.width.saturating_add(self.areas.transcript.width);
                 self.sidebar_width =
-                    Some((cur + 2).min(total.saturating_sub(render::MIN_MAIN_WIDTH)));
+                    Some(cur.saturating_add(2).min(total.saturating_sub(render::MIN_MAIN_WIDTH)));
             }
             Action::Send => self.send_prompt(false),
             Action::Steer => self.send_prompt(true),
@@ -400,7 +400,7 @@ impl App {
                 });
                 match hit {
                     Some(i) => {
-                        self.select(i + ndrafts);
+                        self.select(i.saturating_add(ndrafts));
                         self.focus = Focus::Input;
                     }
                     None => self.report_error(format!("no session matches {want:?}")),

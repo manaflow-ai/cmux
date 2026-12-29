@@ -380,7 +380,7 @@ fn ended(child: &Session, turn: &str, status: &str, error: Option<&str>) {
     if let Some(error) = error {
         last["errorText"] = json!(error);
     }
-    child.meta.lock().unwrap().last_turn = Some(last);
+    child.meta.lock().unwrap().last_turn = Some(last.into());
 }
 
 /// Review of #34437 (GPT F1): a turn a connection error cut is continued under a new turn id

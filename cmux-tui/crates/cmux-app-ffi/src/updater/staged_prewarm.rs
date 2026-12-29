@@ -288,8 +288,8 @@ pub fn read_pages(root: &Path) -> Pages {
             } else if kind.is_file()
                 && let Some(pages) = map_and_touch(&path, page, &mut fold)
             {
-                result.files += 1;
-                result.pages += pages;
+                result.files = result.files.saturating_add(1);
+                result.pages = result.pages.saturating_add(pages);
             }
         }
     }
@@ -323,8 +323,8 @@ fn map_and_touch(path: &Path, page: usize, fold: &mut u8) -> Option<u64> {
     while offset < size {
         // SAFETY: `offset < size`, inside the mapping.
         *fold ^= unsafe { std::ptr::read_volatile(base.cast::<u8>().add(offset)) };
-        pages += 1;
-        offset += page;
+        pages = pages.saturating_add(1);
+        offset = offset.saturating_add(page);
     }
     // SAFETY: the mapping made above, unmapped once.
     unsafe { libc::munmap(base, size) };

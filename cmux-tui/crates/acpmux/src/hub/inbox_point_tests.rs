@@ -53,6 +53,7 @@ impl PointStore {
     }
 }
 
+impl crate::store::StoreOps for PointStore {}
 impl Store for PointStore {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

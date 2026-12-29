@@ -149,9 +149,9 @@ struct DaemonRestartTests {
     /// Waits for the launch window's failure (the startup deadline, 10 s, after a failed ensure),
     /// so a fixture that never got there fails here or at the suite's time limit.
     private static func unavailableView(_ launched: Launched) async throws -> DaemonConnectingView {
-        await wait { launched.view?.state.isUnavailable == true }
+        await wait { launched.view?.currentState?.recoveryUnavailable != nil }
         let view = try #require(launched.view, "the launch window never showed the connecting view")
-        try #require(view.state.isUnavailable, "the launch window never showed the failure")
+        try #require(view.currentState?.recoveryUnavailable != nil, "the launch window never showed the failure")
         return view
     }
 

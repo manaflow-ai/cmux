@@ -59,8 +59,8 @@ impl CreationHoldLog {
     /// A hold's end reduced its held keys: `pairs` went together, `lost`
     /// lone Close Tab keys were dropped (the app logs those).
     pub fn tab_keys_reduced(&mut self, pairs: u64, lost: u64) {
-        self.cancelled_tab_key_pairs += pairs;
-        self.lost_close_keys += lost;
+        self.cancelled_tab_key_pairs = self.cancelled_tab_key_pairs.saturating_add(pairs);
+        self.lost_close_keys = self.lost_close_keys.saturating_add(lost);
     }
 
     /// `tab`'s page exists: a later cold show of it may hold its keys again.
@@ -82,14 +82,14 @@ impl CreationHoldLog {
     /// `count` held keys ran again for a terminal the person closed: lost,
     /// counted by the end of the hold that gave them out.
     pub fn went_with_terminal(&mut self, count: u64) {
-        self.gone += count;
+        self.gone = self.gone.saturating_add(count);
     }
 
     /// A hold of `window` ended `end`; `stranded` keys for a new terminal had
     /// no terminal to go to. Keeps its count of lost keys and names the line
     /// to log, with the lost count.
     pub fn note_ended(&mut self, end: HoldEnd, window: i64, stranded: u64) -> (Option<Note>, u64) {
-        let untyped = stranded + self.gone;
+        let untyped = stranded.saturating_add(self.gone);
         self.lost_keys.insert(window, untyped);
         self.gone = 0;
         let note = match end {

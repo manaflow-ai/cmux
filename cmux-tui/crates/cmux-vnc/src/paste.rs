@@ -36,8 +36,8 @@ pub(crate) fn write(
         eprintln!("cmux-vnc: full paste typed; text exceeds the RFB clipboard length field");
         return Ok(());
     };
-    writer.write_all(&[6, 0, 0, 0])?;
-    writer.write_all(&length.to_be_bytes())?;
+    batch.extend_from_slice(&[6, 0, 0, 0]);
+    batch.extend_from_slice(&length.to_be_bytes());
     for c in text.chars() {
         batch.push(u8::try_from(u32::from(c)).unwrap_or(b'?'));
         if batch.len() == CHUNK_BYTES {

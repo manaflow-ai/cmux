@@ -54,11 +54,13 @@ public struct TabHoverCardGallery {
         }
     }
 
+    private nonisolated static let galleryRGBSpace = CGColorSpaceCreateDeviceRGB()
+
     /// A small rounded-square favicon in the cmux blue, drawn here (no network in a gallery).
     private static func favicon() -> TabImage? {
         let side = 32
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: galleryRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.setFillColor(CGColor(red: 0.22, green: 0.45, blue: 0.95, alpha: 1))
         context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerWidth: Metrics.insetCornerRadius, cornerHeight: Metrics.insetCornerRadius, transform: nil))

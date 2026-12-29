@@ -5,7 +5,34 @@ import CmuxNextDesign
 /// (plans/cmux-next/remote-localhost.md section 6), at the trailing end of
 /// the omnibar. Hidden while the page is not a loopback origin.
 final class MachineBadgeView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let background: ColorKey
+        let text: ColorKey
+        let scale: CGFloat
+    }
+
     private let label = ChromeLabel(labelWithString: "")
+    private var hasShown = false
+    private var appliedText = ""
+    private var appliedHelp = ""
+    private var appliedThemeKey: ThemeKey?
+    var onShowWrite: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -51,18 +78,35 @@ final class MachineBadgeView: NSView {
     }
 
     func show(text: String, help: String) {
-        label.stringValue = text
+        if hasShown, appliedText == text, appliedHelp == help { return }
+        hasShown = true
+        appliedText = text
+        appliedHelp = help
+        if label.stringValue != text { label.stringValue = text }
         setAccessibilityLabel(help) // it shows its words: no tooltip (a1315's cut 2)
+        onShowWrite?()
         updateLayer()
     }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = Palette.hoverFill.cgColor
+            let background = Palette.hoverFill
             // The bar's ink on the plate (`OmnibarInk`; issue 50986).
-            label.textColor = OmnibarStyle.ink.iconColor(on: [Palette.hoverFill], bare: false)
+            let text = OmnibarStyle.ink.iconColor(on: [background], bare: false)
+            let key: ThemeKey?
+            if let bgKey = ColorKey(background), let textKey = ColorKey(text) {
+                key = ThemeKey(background: bgKey, text: textKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            layer?.backgroundColor = background.cgColor
+            label.textColor = text
+            appliedThemeKey = key
+            onUpdateLayer?()
         }
     }
 

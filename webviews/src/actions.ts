@@ -1,5 +1,29 @@
 import type { DiffViewerLabelResolver } from "./labels";
 
+const URL_SCHEME_RE = /^[a-zA-Z][\w+.-]*:/;
+const DELIMITER_TOKEN_RE = /^[A-Za-z0-9]+$/;
+const HEX_BYTES = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
+function dropFirstPathSegment(pathname: string): string {
+  const len = pathname.length;
+  let i = 0;
+  let skippedFirst = false;
+  let result = "";
+  while (i < len) {
+    while (i < len && pathname.charCodeAt(i) === 47) i += 1;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && pathname.charCodeAt(i) !== 47) i += 1;
+    if (!skippedFirst) {
+      skippedFirst = true;
+      continue;
+    }
+    const seg = pathname.slice(start, i);
+    result = result ? `${result}/${seg}` : seg;
+  }
+  return result;
+}
+
 export function resolveDiffNavigationURL(rawURL: string): string {
   // Root-relative URLs (the branch picker rebases its endpoints against the
   // current page origin) resolve natively against `window.location` for BOTH
@@ -16,7 +40,7 @@ export function resolveDiffNavigationURL(rawURL: string): string {
       window.location.protocol === "cmux-diff-viewer:" &&
       (target.protocol === "http:" || target.protocol === "https:")
     ) {
-      const rest = target.pathname.split("/").filter(Boolean).slice(1).join("/");
+      const rest = dropFirstPathSegment(target.pathname);
       return `cmux-diff-viewer://${window.location.host}/${rest}`;
     }
     return target.href;
@@ -30,7 +54,7 @@ export function resolveDiffNavigationURL(rawURL: string): string {
 // or a protocol-relative/relative path has no scheme and is left for the
 // browser to resolve against the current document.
 function hasURLScheme(url: string): boolean {
-  return /^[a-zA-Z][\w+.-]*:/.test(url);
+  return URL_SCHEME_RE.test(url);
 }
 
 export async function copyGitApplyCommand(
@@ -95,10 +119,6 @@ export async function copyText(text: string, fallbackTextarea: HTMLTextAreaEleme
 // oxlint-disable-next-line no-control-regex -- matching control characters is the point.
 const UNSAFE_SHELL_PASTE_CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/;
 
-// Every sequence an interactive shell or terminal treats as a line boundary.
-// A bare CR submits a line just like LF, so it must split lines here too.
-const SHELL_LINE_BOUNDARY = /\r\n|\r|\n/;
-
 const GIT_APPLY_DELIMITER_PREFIX = "CMUX_DIFF_PATCH_";
 
 /**
@@ -120,14 +140,14 @@ export function buildGitApplyCommand(patchText: string, randomToken: () => strin
 }
 
 function gitApplyDelimiter(patch: string, randomToken: () => string): string {
-  const lines = new Set(patch.split(SHELL_LINE_BOUNDARY));
   for (let attempt = 0; attempt < 16; attempt += 1) {
     const token = randomToken();
-    if (!/^[A-Za-z0-9]+$/.test(token)) {
+    if (!DELIMITER_TOKEN_RE.test(token)) {
       continue;
     }
     const delimiter = `${GIT_APPLY_DELIMITER_PREFIX}${token}`;
-    if (!patch.includes(delimiter) && !lines.has(delimiter)) {
+    // Substring absence guarantees no line (regardless of LF/CRLF/CR boundary) equals the delimiter.
+    if (!patch.includes(delimiter)) {
       return delimiter;
     }
   }
@@ -137,5 +157,7 @@ function gitApplyDelimiter(patch: string, randomToken: () => string): string {
 function randomDelimiterToken(): string {
   const bytes = new Uint8Array(12);
   globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let token = "";
+  for (let i = 0; i < bytes.length; i += 1) token += HEX_BYTES[bytes[i]!]!;
+  return token;
 }

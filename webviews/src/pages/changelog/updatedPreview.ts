@@ -7,15 +7,17 @@
 // This file holds the parts with no DOM: the rows the preview lists, and the hover intent that
 // decides when it opens and closes.
 import { HOVER_INTENT } from "../../ui/hoverIntent";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { areaOf, byArea, subjectArea, type AreaKey } from "./areas";
 import { changeItems, echoKey, mergedView, readableChanges, readableUpdate } from "./model";
 import { plainChange, readableChange, type ChangeGroup } from "./readableChange";
-
-const KIND: Record<ChangeGroup, WhatsNewCategory> = { new: "new", fixed: "fixed", changed: "improved" };
 import { curatedArea } from "./SheetPage";
 import type { ReleaseNotes, WhatsNewCategory } from "./types";
 import type { UpdateHighlights } from "./updateHighlights";
 import { GENERIC_ENTRY_ID, hasCuratedChanges, isGenericEntry, isGenericWhatsNewEntry } from "./updateSummary";
+
+const KIND: Record<ChangeGroup, WhatsNewCategory> = { new: "new", fixed: "fixed", changed: "improved" };
+const NON_ALNUM_RE = /[^\p{L}\p{N}]+/gu;
 
 /** One row of the preview: the change's title, and what its description adds (absent: none). */
 export interface PreviewEntry {
@@ -100,8 +102,7 @@ export function previewEntries(
     // The generic entry leaves by its source identity before mergedView localizes its title: in
     // another language its title is not the English one (#37615 F1).
     const view = mergedView(span.map(withoutGenericEntry), language);
-    const items = [...(view.hero ? [view.hero] : []), ...view.groups.flatMap((group) => group.items)];
-    for (const item of items)
+    const addCurated = (item: NonNullable<typeof view.hero>) =>
       add({
         id: item.id,
         title: item.title,
@@ -109,39 +110,53 @@ export function previewEntries(
         category: item.category,
         area: curatedArea(item.title, item.summary),
       });
+    if (view.hero) addCurated(view.hero);
+    for (let g = 0; g < view.groups.length; g += 1) {
+      const groupItems = view.groups[g]!.items;
+      for (let i = 0; i < groupItems.length; i += 1) addCurated(groupItems[i]!);
+    }
     // A build with no reviewed entries reads its commits' readable titles, as the card's summary
     // does; one with reviewed entries reads those alone (#37615 F4).
-    for (const build of span) {
+    for (let b = 0; b < span.length; b += 1) {
+      const build = span[b]!;
       if (hasCuratedChanges(build)) continue;
       // Each change's area from its commit subject, before the subject reads as a title, as the
       // page files it (model.ts pageChanges; review F2 of #38332).
-      const items = changeItems(build).map((item) => ({ ...item, area: subjectArea(item.title) }));
+      const rawItems = changeItems(build);
+      const items: Array<(typeof rawItems)[number] & { area: AreaKey | undefined }> = [];
       // Each change's kind from its subject's type (feat: New, fix: Fixed), as the notes group it:
       // the popover heads its changes New, Improved and Fixed (Leo's reference, 2026-11-14).
-      const kinds = new Map(
-        items.map((item) => {
-          const readable = readableChange(item.title);
-          return [readable.title, KIND[readable.group]] as const;
-        }),
-      );
-      readableChanges(items).changes.forEach((change, index) =>
+      const kinds = new Map<string, WhatsNewCategory>();
+      for (let i = 0; i < rawItems.length; i += 1) {
+        const item = rawItems[i]!;
+        items.push({ ...item, area: subjectArea(item.title) });
+        const readable = readableChange(item.title);
+        kinds.set(readable.title, KIND[readable.group]);
+      }
+      const { changes } = readableChanges(items);
+      for (let index = 0; index < changes.length; index += 1) {
+        const change = changes[index]!;
         add({
           id: `${build.build}-${index}`,
           title: change.title,
           detail: change.description || undefined,
           category: kinds.get(change.title) ?? "improved",
           area: change.area,
-        }),
-      );
+        });
+      }
     }
     if (rows.length > 0) return rows;
   }
   const readable = readableUpdate(data);
-  for (const item of [...readable.items, ...(readable.rest ?? [])]) {
+  const addReadable = (item: (typeof readable.items)[number]) => {
     // The host's items come in the page's language: the generic entry leaves by its id alone, as
     // its title is the English one only in English (review F1 of #37894).
-    if (item.id === GENERIC_ENTRY_ID) continue;
+    if (item.id === GENERIC_ENTRY_ID) return;
     add({ id: item.id, title: item.title, detail: item.summary ?? undefined, category: item.category });
+  };
+  for (let i = 0; i < readable.items.length; i += 1) addReadable(readable.items[i]!);
+  if (readable.rest) {
+    for (let i = 0; i < readable.rest.length; i += 1) addReadable(readable.rest[i]!);
   }
   return rows;
 }
@@ -157,12 +172,8 @@ const ECHO_PREFIX = 20;
     starts with the other or they open with the same ECHO_PREFIX characters. A leading article does
     not count, as in the notes' own comparison (``echoKey``). */
 export function repeatsTitle(title: string, detail: string): boolean {
-  const plain = (text: string) =>
-    echoKey(text)
-      .replace(/[^\p{L}\p{N}]+/gu, " ")
-      .trim();
-  const a = plain(title);
-  const b = plain(detail);
+  const a = echoKey(title).replace(NON_ALNUM_RE, " ").trim();
+  const b = echoKey(detail).replace(NON_ALNUM_RE, " ").trim();
   if (!a || !b) return false;
   let shared = 0;
   while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++;
@@ -181,9 +192,56 @@ export interface IntentTimers {
   clear(handle: unknown): void;
 }
 
+function scheduleVisibleIntentTimer(run: () => void, ms: number): () => void {
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const cancel = () => {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const finish = () => {
+    if (done) return;
+    cancel();
+    run();
+  };
+  const arm = (now = Date.now(), initial = false) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, ms - Math.max(0, now - start));
+    if (remaining === 0 && !initial) {
+      finish();
+      return;
+    }
+    // timeout: run Updated preview hover dwell/grace/reopen timer while visible (hibernates while hidden).
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!done && !isPageHidden()) finish();
+    }, remaining);
+  };
+  arm(start, true);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
+  return cancel;
+}
+
 const realTimers: IntentTimers = {
-  set: (run, ms) => setTimeout(run, ms),
-  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  set: (run, ms) => scheduleVisibleIntentTimer(run, ms),
+  clear: (handle) => (handle as () => void)(),
 };
 
 /** When the preview opens: the pointer has rested on the card for the dwell; and when it closes:

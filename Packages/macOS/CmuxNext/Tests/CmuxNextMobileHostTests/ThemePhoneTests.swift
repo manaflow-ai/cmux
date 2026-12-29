@@ -68,4 +68,20 @@ import Testing
         #expect(CGImageDestinationFinalize(destination))
         return url
     }
+
+    @Test func themeHexMatchesStringFormatAcrossAllByteValuesAndClamping() {
+        for v in stride(from: -0.25, through: 1.25, by: 0.05) {
+            let c = ThemeRGB(red: v, green: 1.0 - v, blue: v * 0.5)
+            let expected = String(format: "#%02x%02x%02x",
+                                  Int((min(max(c.red, 0), 1) * 255).rounded()),
+                                  Int((min(max(c.green, 0), 1) * 255).rounded()),
+                                  Int((min(max(c.blue, 0), 1) * 255).rounded()))
+            #expect(ThemePhone.hex(c) == expected)
+        }
+        for byte in 0...255 {
+            let v = Double(byte) / 255.0
+            let expected = String(format: "#%02x%02x%02x", byte, 255 - byte, byte)
+            #expect(ThemePhone.hex(ThemeRGB(red: v, green: 1.0 - v, blue: v)) == expected)
+        }
+    }
 }

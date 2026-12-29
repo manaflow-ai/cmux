@@ -8,7 +8,7 @@
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
 
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
+const HERMETIC: daemon_env::Process = daemon_env::Process::deny().tools(&["node"]).keep(&[
     "ACPMUX_COST_ATTACHED",
     "ACPMUX_COST_CHUNKS",
     "ACPMUX_COST_DAEMON_BIN",
@@ -81,3 +81,4 @@ mod reconnect_bench;
 mod session_tail_orphan;
 mod startup_load;
 mod stop_watchdog;
+mod web_image_attachments;

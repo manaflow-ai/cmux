@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::encoding::{Encoding, decode};
 use super::entry::{Entry, EntryKind, Meta, StatResult, check_name, mode_display};
 use super::error::FsError;
-use super::listing::{Filter, Listings, MAX_BATCH, Sort, sort_entries};
+use super::listing::{CompiledFilter, Filter, Listings, MAX_BATCH, Sort, sort_entries};
 use super::resolve::{Resolved, Roots};
 use super::sys;
 use super::write::{PendingWrite, WriteMode, append, remove_tree};
@@ -200,9 +200,8 @@ impl FsService {
             return to_value(&page);
         }
         let path = params.path.ok_or_else(|| FsError::ParamsInvalid("path is required".into()))?;
-        let (entries, revision) = self.read_directory(&path)?;
-        let mut entries: Vec<Entry> =
-            entries.into_iter().filter(|entry| params.filter.admits(entry)).collect();
+        let compiled = CompiledFilter::new(&params.filter);
+        let (mut entries, revision) = self.read_directory_filtered(&path, Some(&compiled))?;
         sort_entries(&mut entries, params.sort);
         let page = self.lock().insert(owner, entries, revision, params.limit, now)?;
         to_value(&page)
@@ -210,15 +209,23 @@ impl FsService {
 
     /// Every entry of the folder at `path` (unsorted) and its revision.
     pub fn read_directory(&self, path: &str) -> Result<(Vec<Entry>, String), FsError> {
+        self.read_directory_filtered(path, None)
+    }
+
+    fn read_directory_filtered(
+        &self,
+        path: &str,
+        filter: Option<&CompiledFilter<'_>>,
+    ) -> Result<(Vec<Entry>, String), FsError> {
         let resolved = self.roots.resolve(path, true)?;
         let dir = match &resolved.name {
-            Some(name) => {
-                let meta = Meta::of(&sys::lstat_at(resolved.dir(), name)?);
-                if meta.kind != EntryKind::Dir {
+            Some(name) => match sys::open_dir_at(resolved.dir(), name) {
+                Ok(fd) => fd,
+                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
                     return Err(FsError::NotADirectory);
                 }
-                sys::open_dir_at(resolved.dir(), name)?
-            }
+                Err(error) => return Err(error.into()),
+            },
             None => resolved.dir,
         };
         let revision = Meta::of(&sys::stat_fd(dir.as_fd())?).revision();
@@ -229,18 +236,29 @@ impl FsService {
             }
         })?;
         let mut entries = Vec::with_capacity(names.len());
-        let mut resolved_links = 0;
+        let mut resolved_links = 0usize;
         for raw in names {
             let Ok(name) = String::from_utf8(raw) else { continue };
             if check_name(&name).is_err() {
                 continue;
             }
+            if let Some(filter) = filter
+                && !filter.admits_name(&name)
+            {
+                continue;
+            }
             // A name removed since the read is skipped.
             let Ok(stat) = sys::lstat_at(dir.as_fd(), &name) else { continue };
-            let mut entry = Entry::new(&name, &Meta::of(&stat));
+            let meta = Meta::of(&stat);
+            if let Some(filter) = filter
+                && !filter.admits_kind(meta.kind)
+            {
+                continue;
+            }
+            let mut entry = Entry::from_owned(name, &meta);
             if entry.kind == EntryKind::Symlink && resolved_links < MAX_RESOLVED_SYMLINKS {
-                resolved_links += 1;
-                entry.target_kind = self.roots.target_kind(&join(path, &name));
+                resolved_links = resolved_links.saturating_add(1);
+                entry.target_kind = self.roots.target_kind(&join(path, &entry.name));
             }
             entries.push(entry);
         }
@@ -252,13 +270,16 @@ impl FsService {
         let wanted =
             params.max_bytes.min(MAX_READ_BYTES).min(meta.size.saturating_sub(params.offset));
         let mut bytes = vec![0u8; usize::try_from(wanted).unwrap_or(0)];
-        let mut filled = 0;
-        while filled < bytes.len() {
-            let read = file.read_at(&mut bytes[filled..], params.offset + filled as u64)?;
+        let mut filled = 0usize;
+        while let Some(dst) = bytes.get_mut(filled..) {
+            if dst.is_empty() {
+                break;
+            }
+            let read = file.read_at(dst, params.offset.saturating_add(filled as u64))?;
             if read == 0 {
                 break;
             }
-            filled += read;
+            filled = filled.saturating_add(read);
         }
         bytes.truncate(filled);
         let truncated = params.offset.saturating_add(filled as u64) < meta.size;
@@ -418,7 +439,7 @@ impl FsService {
             match part {
                 "" | "." => {}
                 ".." => depth = depth.checked_sub(1).ok_or(FsError::PermissionDenied)?,
-                _ => depth += 1,
+                _ => depth = depth.saturating_add(1),
             }
         }
         sys::symlink_at(resolved.dir(), name, target)?;
@@ -476,9 +497,14 @@ impl FsService {
 /// True when JSON escapes (`\u00XX`, 6 bytes each) would make `text`
 /// longer than its base64 (4/3 of its bytes).
 fn escape_heavy(text: &str) -> bool {
-    let escaped =
-        text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r')).count();
-    escaped.saturating_mul(5) > text.len() / 3
+    let escaped = if text.is_ascii() {
+        text.bytes()
+            .filter(|&b| (b < 0x20 || b == 0x7f) && !matches!(b, b'\n' | b'\t' | b'\r'))
+            .count()
+    } else {
+        text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r')).count()
+    };
+    escaped.saturating_mul(5) > text.len().checked_div(3).unwrap_or(0)
 }
 
 fn lstat_resolved(resolved: &Resolved) -> Result<libc::stat, FsError> {

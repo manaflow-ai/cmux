@@ -237,3 +237,22 @@ async fn a_rename_the_person_typed_behind_an_unanswered_one_is_theirs() {
     assert!(result_of(&out, 6).is_some_and(|r| r.is_ok()), "{out:?}");
     assert!(result_of(&out, 4).is_none(), "their result answered acpmux's rename: {out:?}");
 }
+
+#[tokio::test]
+async fn fail_pending_clears_background_ask_flag_and_line_session_borrows_main_id() {
+    let t = translator().await;
+    assert!(matches!(t.line_session(None), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(t.line_session(Some("toolu_1")), std::borrow::Cow::Owned(_)));
+
+    assert!(!t.has_background_asks.load(Ordering::Acquire));
+    let bg_req = Message::request(50, BACKGROUND_TASKS, json!({"timeoutMs": 60_000}));
+    let _ = t.outbound(&bg_req).await;
+    assert!(t.has_background_asks.load(Ordering::Acquire));
+
+    let failed = t.fail_pending("transport closed").await;
+    assert!(!failed.is_empty());
+    assert!(
+        !t.has_background_asks.load(Ordering::Acquire),
+        "fail_pending must clear has_background_asks under pending lock"
+    );
+}

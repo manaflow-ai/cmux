@@ -31,12 +31,19 @@ export type CloudMachineSize = { cpu?: number; memoryMb?: number; diskMb?: numbe
 /// The `size` of a list row: only the positive whole numbers it carries; none when it has none.
 export function cloudMachineSize(raw: unknown): CloudMachineSize | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const cpu = rec.cpu;
+  const memoryMb = rec.memoryMb;
+  const diskMb = rec.diskMb;
+  const hasCpu = typeof cpu === "number" && Number.isInteger(cpu) && cpu > 0;
+  const hasMem = typeof memoryMb === "number" && Number.isInteger(memoryMb) && memoryMb > 0;
+  const hasDisk = typeof diskMb === "number" && Number.isInteger(diskMb) && diskMb > 0;
+  if (!hasCpu && !hasMem && !hasDisk) return undefined;
   const size: CloudMachineSize = {};
-  for (const key of ["cpu", "memoryMb", "diskMb"] as const) {
-    const value = (raw as Record<string, unknown>)[key];
-    if (typeof value === "number" && Number.isInteger(value) && value > 0) size[key] = value;
-  }
-  return Object.keys(size).length > 0 ? size : undefined;
+  if (hasCpu) size.cpu = cpu;
+  if (hasMem) size.memoryMb = memoryMb;
+  if (hasDisk) size.diskMb = diskMb;
+  return size;
 }
 /// A Cloud machine as a row of the machine list: a Cloud environment carrying its machine.
 export type CloudMachineRow = Environment & { cloudMachine: CloudMachine };
@@ -77,7 +84,9 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   const value = reply as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
-  for (const raw of value.machines.slice(0, MAX_ROWS)) {
+  const limit = Math.min(value.machines.length, MAX_ROWS);
+  for (let i = 0; i < limit; i += 1) {
+    const raw = value.machines[i];
     const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
@@ -115,18 +124,27 @@ export function cloudMachineRows(
   machines: readonly CloudMachine[],
   listed: readonly Pick<Environment, "id" | "label">[],
 ): CloudMachineRow[] {
-  const names = new Set(listed.flatMap((environment) => [environment.id, environment.label].map(lower)));
+  const names = new Set<string>();
+  for (let i = 0; i < listed.length; i += 1) {
+    const environment = listed[i]!;
+    names.add(lower(environment.id));
+    names.add(lower(environment.label));
+  }
   // Not connected: acpmux has no link to it, so it is no chat pick and takes no ⌥⌘ digit
   // (environments.ts environmentReady); a pick runs its machine action instead.
-  return machines
-    .filter((machine) => !names.has(lower(machine.name)))
-    .map((machine) => ({
+  const out: CloudMachineRow[] = [];
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    if (names.has(lower(machine.name))) continue;
+    out.push({
       id: ROW_PREFIX + machine.id,
       label: machine.name,
       kind: "cloud",
       connected: false,
       cloudMachine: machine,
-    }));
+    });
+  }
+  return out;
 }
 
 const lower = (text: string) => text.toLowerCase();
@@ -142,21 +160,31 @@ export function withCloudMachines<T extends Pick<Environment, "id" | "label" | "
   keep: string,
 ): (T | CloudMachineRow)[] {
   const peerSet = new Set(peers);
-  const rows = cloudMachineRows(
-    machines,
-    listed.filter(
-      (environment) => environment.kind === "local" || peerSet.has(environment.id) || environment.id === keep,
-    ),
-  );
-  const taken = new Set(rows.map((row) => lower(row.label)));
-  const kept = listed.filter(
-    (environment) =>
+  const pinned: T[] = [];
+  for (let i = 0; i < listed.length; i += 1) {
+    const environment = listed[i]!;
+    if (environment.kind === "local" || peerSet.has(environment.id) || environment.id === keep) {
+      pinned.push(environment);
+    }
+  }
+  const rows = cloudMachineRows(machines, pinned);
+  if (rows.length === 0) return listed.slice();
+  const taken = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) taken.add(lower(rows[i]!.label));
+  const out: (T | CloudMachineRow)[] = [];
+  for (let i = 0; i < listed.length; i += 1) {
+    const environment = listed[i]!;
+    if (
       environment.kind === "local" ||
       peerSet.has(environment.id) ||
       environment.id === keep ||
-      !taken.has(lower(environment.label)),
-  );
-  return [...kept, ...rows];
+      !taken.has(lower(environment.label))
+    ) {
+      out.push(environment);
+    }
+  }
+  for (let i = 0; i < rows.length; i += 1) out.push(rows[i]!);
+  return out;
 }
 
 /// `CloudMachineStage` names of a machine on its way up (Swift CloudMachineStage: `resuming` while
@@ -216,7 +244,25 @@ export function cloudMachineAction(machine: CloudMachine): "resume" | "open" {
 // again (useMachineRefresh), one request at a time.
 let machines: readonly CloudMachine[] = [];
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let inFlight: Promise<void> | undefined;
+
+function emitListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    for (const listener of listeners) {
+      listener();
+      return;
+    }
+  }
+  let snapshotList = listenersSnapshot;
+  if (!snapshotList) {
+    snapshotList = Array.from(listeners);
+    listenersSnapshot = snapshotList;
+  }
+  for (let i = 0; i < snapshotList.length; i += 1) snapshotList[i]!();
+}
 /// Bumped by a reset: a reply to a read asked before it is dropped.
 let generation = 0;
 
@@ -248,7 +294,7 @@ function sameCloudMachines(a: readonly CloudMachine[], b: readonly CloudMachine[
 function publish(next: readonly CloudMachine[]): void {
   if (sameCloudMachines(next, machines)) return;
   machines = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 /// The team the account works in (the reply's `team`); the Cloud row and face no longer name it
@@ -259,7 +305,7 @@ let activeTeam: ActiveTeamTag | undefined;
 function publishTeam(next: ActiveTeamTag | undefined): void {
   if (next?.name === activeTeam?.name && next?.personal === activeTeam?.personal) return;
   activeTeam = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 /// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
@@ -273,13 +319,18 @@ export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow
   const active = (team ?? {}) as { id?: unknown; name?: unknown };
   const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
   const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
-  return teams.flatMap((row) => {
-    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
-    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
+  const out: CloudTeamRow[] = [];
+  for (let i = 0; i < teams.length; i += 1) {
+    const raw = teams[i];
+    if (!raw || typeof raw !== "object") continue;
+    const { id, name, personal } = raw as { id?: unknown; name?: unknown; personal?: unknown };
+    if (typeof id !== "string" || !id || typeof name !== "string") continue;
     const trimmed = name.trim();
+    if (!trimmed) continue;
     const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
-    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
-  });
+    out.push({ id, name: trimmed, personal: personal === true, active: isActive });
+  }
+  return out;
 }
 
 function sameCloudTeams(a: readonly CloudTeamRow[], b: readonly CloudTeamRow[]): boolean {
@@ -304,7 +355,7 @@ function sameCloudTeams(a: readonly CloudTeamRow[], b: readonly CloudTeamRow[]):
 function publishTeams(next: readonly CloudTeamRow[]): void {
   if (sameCloudTeams(next, accountTeams)) return;
   accountTeams = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 /// The account's Cloud plan as the reply's `plan` says it (cloudPlans.ts): `unknown` until a reply names one, after
@@ -315,7 +366,7 @@ let cloudPlan: CloudPlanView = UNKNOWN_PLAN;
 function publishPlan(next: CloudPlanView): void {
   if (next.state === cloudPlan.state && next.id === cloudPlan.id && next.maxSize === cloudPlan.maxSize) return;
   cloudPlan = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 /// The kept list's age (cloudLastSeenFromReply): set while the page shows machines from the last launch,
@@ -325,13 +376,13 @@ let lastSeenAt: number | undefined;
 function publishLastSeen(next: number | undefined): void {
   if (next === lastSeenAt) return;
   lastSeenAt = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 function publishAccount(next: boolean | undefined): void {
   if (next === accountSignedIn) return;
   accountSignedIn = next;
-  for (const listener of listeners) listener();
+  emitListeners();
 }
 
 /// Reads the app's list again. A read the app refused clears both snapshots: the previous
@@ -557,8 +608,14 @@ export async function readUntilMoved(
 
 export function cloudMachineForRegistry(registryId: string | undefined): CloudMachine | undefined {
   if (!registryId) return undefined;
-  const matches = machines.filter((machine) => machine.cloudRegistryId === registryId);
-  return matches.length === 1 ? matches[0] : undefined;
+  let found: CloudMachine | undefined;
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    if (machine.cloudRegistryId !== registryId) continue;
+    if (found) return undefined;
+    found = machine;
+  }
+  return found;
 }
 
 export function useCloudMachines(): readonly CloudMachine[] {
@@ -582,7 +639,10 @@ export function cloudSignedInForDebug(): boolean | undefined {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 const snapshot = () => machines;
 

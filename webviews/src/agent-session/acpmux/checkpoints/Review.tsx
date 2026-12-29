@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { COPIED_MS } from "../conversation/copyButtonModel";
 import type { Checkpoint, CheckpointList } from "./protocol";
 import type { CheckpointStrings } from "./strings";
 import "./styles.css";
 import { intl } from "../../../ui/intl";
+
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
 
 /** The checked list is the Create intent. All receipts and omissions come from the Git owner. */
 export function CheckpointReview({
@@ -41,22 +44,33 @@ export function CheckpointReview({
   const [selection, setSelection] = useState<{ list: CheckpointList; paths: ReadonlySet<string> }>();
   const [copiedFor, setCopiedFor] = useState<string>();
   const copySeq = useRef(0);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyCleanup = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     setCopiedFor(undefined);
     return () => {
       copySeq.current += 1;
-      clearTimeout(copyTimer.current);
-      copyTimer.current = undefined;
+      copyCleanup.current?.();
+      copyCleanup.current = undefined;
     };
   }, [record?.checkpoint_id]);
   const candidateEdges = useScrollEdges();
   const skippedEdges = useScrollEdges();
   const candidates = list?.candidates ?? [];
-  const selected =
-    selection && selection.list === list
-      ? selection.paths
-      : new Set(candidates.filter((candidate) => candidate.eligible).map((candidate) => candidate.path));
+  let hasEligible = false;
+  let defaultSelected: Set<string> | undefined;
+  const usesSelection = selection !== undefined && selection.list === list;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!;
+    if (!candidate.eligible) continue;
+    hasEligible = true;
+    if (!usesSelection) {
+      if (!defaultSelected) defaultSelected = new Set();
+      defaultSelected.add(candidate.path);
+    } else {
+      break;
+    }
+  }
+  const selected: ReadonlySet<string> = usesSelection ? selection.paths : (defaultSelected ?? EMPTY_PATHS);
   const toggle = (path: string) => {
     if (!list) return;
     const paths = new Set(selected);
@@ -79,7 +93,10 @@ export function CheckpointReview({
       : s.unavailable;
   };
   const pins = record?.pins ?? [];
-  const userPins = pins.filter((pin) => !pin.pin_id.startsWith("handoff:") && !pin.pin_id.startsWith("restore:"));
+  const userPins =
+    pins.length > 0
+      ? pins.filter((pin) => !pin.pin_id.startsWith("handoff:") && !pin.pin_id.startsWith("restore:"))
+      : pins;
   return (
     <section className="acpmux-checkpoint-review" data-variant={variant} aria-label={s.title}>
       <header>
@@ -152,8 +169,8 @@ export function CheckpointReview({
               onClick={() => {
                 const checkpointId = record.checkpoint_id;
                 const seq = ++copySeq.current;
-                clearTimeout(copyTimer.current);
-                copyTimer.current = undefined;
+                copyCleanup.current?.();
+                copyCleanup.current = undefined;
                 setCopiedFor(undefined);
                 Promise.resolve()
                   .then(() => onCopy(record))
@@ -161,10 +178,52 @@ export function CheckpointReview({
                     () => {
                       if (seq !== copySeq.current) return;
                       setCopiedFor(checkpointId);
-                      copyTimer.current = setTimeout(() => {
-                        copyTimer.current = undefined;
+                      const start = Date.now();
+                      const dueAt = start + COPIED_MS;
+                      let timer: ReturnType<typeof setTimeout> | undefined;
+                      let done = false;
+                      let unsubscribe = () => {};
+                      const clear = () => {
+                        if (timer !== undefined) {
+                          clearTimeout(timer);
+                          timer = undefined;
+                        }
+                      };
+                      const finish = () => {
+                        if (done) return;
+                        done = true;
+                        clear();
+                        unsubscribe();
+                        if (copyCleanup.current === cleanup) copyCleanup.current = undefined;
                         if (seq === copySeq.current) setCopiedFor(undefined);
-                      }, COPIED_MS);
+                      };
+                      const arm = (now: number) => {
+                        if (done || timer !== undefined) return;
+                        const left = dueAt - now;
+                        if (left <= 0) {
+                          finish();
+                          return;
+                        }
+                        // timeout: reset Copied state on checkpoint reference; hibernates while hidden.
+                        timer = setTimeout(() => {
+                          timer = undefined;
+                          finish();
+                        }, left);
+                      };
+                      const cleanup = () => {
+                        done = true;
+                        clear();
+                        unsubscribe();
+                      };
+                      copyCleanup.current = cleanup;
+                      if (!isPageHidden()) arm(start);
+                      if (!done) {
+                        unsubscribe = onPageVisibilityChange((hidden) => {
+                          if (done) return;
+                          if (hidden) clear();
+                          else arm(Date.now());
+                        });
+                      }
                     },
                     () => undefined,
                   );
@@ -197,7 +256,7 @@ export function CheckpointReview({
         >
           <fieldset disabled={!!busy || !!pending || !list}>
             <legend>{s.untracked}</legend>
-            {list && !candidates.some((candidate) => candidate.eligible) && <p>{s.emptyUntracked}</p>}
+            {list && !hasEligible && <p>{s.emptyUntracked}</p>}
             <ul ref={candidateEdges} className="acpmux-checkpoint-candidates ui-scroll-edge-fade">
               {candidates.map((candidate) => (
                 <li key={candidate.path}>

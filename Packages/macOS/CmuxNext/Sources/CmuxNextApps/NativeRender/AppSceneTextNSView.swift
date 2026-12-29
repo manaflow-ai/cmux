@@ -6,11 +6,27 @@ import CmuxNextDesign
 /// (primary by default), `lineLimit` lines (no limit by default) and `truncation`. With a `date` it is a host-ticking
 /// Text (`dateStyle`, ``AppSceneDateText``): its string comes from the date and ``AppSceneClock`` ticks it.
 final class AppSceneTextNSView: AppSceneNodeNSView {
+    struct MetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let lines: Int
+        let mode: NSLineBreakMode
+        let scale: CGFloat
+    }
+
+    struct HeightKey: Equatable {
+        let metrics: MetricsKey
+        let width: CGFloat
+    }
+
     let label = ChromeLabel(wrappingLabelWithString: "")
+    private(set) var cachedNaturalWidth: (key: MetricsKey, width: CGFloat)?
+    private(set) var cachedHeight: (key: HeightKey, height: CGFloat)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
         addSubview(label)
+        setAccessibilityElement(false)
     }
 
     /// The ticking date this Text shows, if any.
@@ -18,6 +34,11 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
 
     /// The text the label shows now: the date's at this second, or the app's `text`.
     private var shownText: String { dateText?.text(at: Date()) ?? node.string("text") ?? "" }
+
+    private func invalidateMeasurementCaches() {
+        cachedNaturalWidth = nil
+        cachedHeight = nil
+    }
 
     override func configure(_ node: AppSceneNode) {
         let before = label.stringValue
@@ -32,19 +53,38 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
             Motion.appScenes.sceneCrossfade(motion, on: label.layer, in: window)
         }
         if !node.flag("strikethrough") || text != before || cachedStrikethrough == nil {
-            label.stringValue = text
+            if label.stringValue != text || cachedStrikethrough != nil {
+                label.stringValue = text
+                invalidateMeasurementCaches()
+            }
             cachedStrikethrough = nil
         }
-        label.font = Self.font(node)
+        let nextFont = Self.font(node)
+        if label.font != nextFont {
+            label.font = nextFont
+            invalidateMeasurementCaches()
+        }
         let lines = node.number("lineLimit").map { max(1, Int($0)) } ?? 0
-        label.maximumNumberOfLines = lines
-        label.lineBreakMode = switch node.string("truncation") {
+        if label.maximumNumberOfLines != lines {
+            label.maximumNumberOfLines = lines
+            invalidateMeasurementCaches()
+        }
+        let nextMode: NSLineBreakMode = switch node.string("truncation") {
         case "head": .byTruncatingHead
         case "middle": .byTruncatingMiddle
         default: lines == 0 ? .byWordWrapping : .byTruncatingTail
         }
-        setAccessibilityElement(false)
+        if label.lineBreakMode != nextMode {
+            label.lineBreakMode = nextMode
+            invalidateMeasurementCaches()
+        }
         performWithTheme { paintContent() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        invalidateMeasurementCaches()
+        needsLayout = true
     }
 
     override func viewDidMoveToWindow() {
@@ -56,6 +96,7 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
                 if text != label.stringValue {
                     label.stringValue = text
                     cachedStrikethrough = nil
+                    invalidateMeasurementCaches()
                 }
             }
             performWithTheme { paintContent() }
@@ -84,6 +125,7 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
         let resize = text.count != label.stringValue.count
         label.stringValue = text
         cachedStrikethrough = nil
+        invalidateMeasurementCaches()
         performWithTheme { paintContent() }
         guard resize else { return }
         var view: NSView? = self
@@ -126,7 +168,7 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
 
     private func paintContent() {
         let color = node.props["color"]?.sceneColor ?? Palette.textPrimary
-        label.textColor = color
+        if label.textColor != color { label.textColor = color }
         guard node.flag("strikethrough") else {
             cachedStrikethrough = nil
             return
@@ -174,11 +216,35 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
         return new >= old
     }
 
-    override var contentNaturalWidth: CGFloat? { ceil(label.naturalSize.width) }
+    private func currentMetricsKey() -> MetricsKey {
+        MetricsKey(
+            text: label.stringValue,
+            font: label.font,
+            lines: label.maximumNumberOfLines,
+            mode: label.lineBreakMode,
+            scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2
+        )
+    }
 
-    override func contentHeight(width: CGFloat) -> CGFloat { ceil(label.size(forWidth: width).height) }
+    override var contentNaturalWidth: CGFloat? {
+        let key = currentMetricsKey()
+        if let cached = cachedNaturalWidth, cached.key == key { return cached.width }
+        let width = ceil(label.naturalSize.width)
+        cachedNaturalWidth = (key, width)
+        return width
+    }
 
-    override func layoutContent(in rect: CGRect) { label.frame = rect }
+    override func contentHeight(width: CGFloat) -> CGFloat {
+        let key = HeightKey(metrics: currentMetricsKey(), width: width)
+        if let cached = cachedHeight, cached.key == key { return cached.height }
+        let height = ceil(label.size(forWidth: width).height)
+        cachedHeight = (key, height)
+        return height
+    }
+
+    override func layoutContent(in rect: CGRect) {
+        if label.frame != rect { label.frame = rect }
+    }
 
     /// The first line's baseline below the node's top (an HStack's `firstTextBaseline`).
     override func firstBaseline(width: CGFloat) -> CGFloat? {

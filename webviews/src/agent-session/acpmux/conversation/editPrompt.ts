@@ -36,6 +36,12 @@ export type EditableTurns = {
   seqs: Map<string, number>;
 };
 
+function keepCountBefore<T extends { index: number }>(kept: readonly T[] | undefined, from: number): number {
+  let keep = kept ? kept.length : 0;
+  while (keep > 0 && kept![keep - 1]!.index >= from) keep -= 1;
+  return keep;
+}
+
 export function trackEditableTurns(
   rows: readonly AcpmuxRow[],
   family: string | boolean | undefined,
@@ -43,39 +49,77 @@ export function trackEditableTurns(
 ): EditableTurns {
   if (previous && previous.rows === rows && previous.family === family) return previous;
   let from = 0;
-  if (previous && previous.family === family)
-    while (from < rows.length && from < previous.rows.length && rows[from] === previous.rows[from]) from += 1;
-  const before = <T extends { index: number }>(kept: readonly T[] | undefined) => {
-    let keep = kept?.length ?? 0;
-    while (keep > 0 && kept![keep - 1]!.index >= from) keep -= 1;
-    return kept ? kept.slice(0, keep) : [];
-  };
-  const summaries = before(previous?.summaries);
+  if (previous && previous.family === family) {
+    const limit = Math.min(rows.length, previous.rows.length);
+    while (from < limit && rows[from] === previous.rows[from]) from += 1;
+  }
+  const prevSummaries = previous?.summaries;
+  const keepSummaries = keepCountBefore(prevSummaries, from);
+  let summariesCopied = !prevSummaries || keepSummaries !== prevSummaries.length;
+  let summaries = prevSummaries ? (summariesCopied ? prevSummaries.slice(0, keepSummaries) : prevSummaries) : [];
   // A prompt edits only once a turn summary follows it (its turn ended), so the prompts after the
   // last kept summary are read again: the running turn's tail, never the whole chat.
-  from = Math.min(from, (summaries.at(-1)?.index ?? -1) + 1);
-  const prompts = canEditThrough(family) ? before(previous?.prompts) : [];
-  let through: number | undefined = summaries.at(-1)?.seq;
+  const lastSummary = summaries.length > 0 ? summaries[summaries.length - 1] : undefined;
+  from = Math.min(from, (lastSummary ? lastSummary.index : -1) + 1);
+  const editable = canEditThrough(family);
+  const prevPrompts = editable ? previous?.prompts : undefined;
+  const keepPrompts = keepCountBefore(prevPrompts, from);
+  let promptsCopied = !prevPrompts || keepPrompts !== prevPrompts.length;
+  let prompts = prevPrompts ? (promptsCopied ? prevPrompts.slice(0, keepPrompts) : prevPrompts) : [];
+  let through: number | undefined = lastSummary?.seq;
   // Prompts since the last summary: they edit once a summary closes their turn.
-  let open: { index: number; id: string; seq: number }[] = [];
+  let open: { index: number; id: string; seq: number }[] | undefined;
   for (let index = from; index < rows.length; index += 1) {
     const row = rows[index]!;
     if (row.kind === "turnSummary") {
       // Any summary ends the prompts' turn; only a logged one (with a seq) is a turn to fork through.
-      prompts.push(...open);
-      open = [];
+      if (open && open.length > 0) {
+        if (!promptsCopied) {
+          prompts = prompts.slice();
+          promptsCopied = true;
+        }
+        for (let i = 0; i < open.length; i += 1) prompts.push(open[i]!);
+        open.length = 0;
+      }
       if (row.seq !== undefined) {
+        if (!summariesCopied) {
+          summaries = summaries.slice();
+          summariesCopied = true;
+        }
         summaries.push({ index, seq: row.seq });
         through = row.seq;
       }
-    } else if (canEditThrough(family) && through !== undefined && isEditablePrompt(row))
+    } else if (editable && through !== undefined && isEditablePrompt(row)) {
+      if (open === undefined) open = [];
       open.push({ index, id: row.id, seq: through });
+    }
   }
-  const same =
-    previous &&
-    previous.prompts.length === prompts.length &&
-    previous.prompts.every((prompt, at) => prompt.id === prompts[at]!.id && prompt.seq === prompts[at]!.seq);
-  const seqs = same ? previous.seqs : new Map(prompts.map((prompt) => [prompt.id, prompt.seq] as const));
+  let same = false;
+  if (previous) {
+    if (prompts === previous.prompts) {
+      same = true;
+    } else if (previous.prompts.length === prompts.length) {
+      same = true;
+      for (let at = 0; at < prompts.length; at += 1) {
+        const prevPrompt = previous.prompts[at]!;
+        const nextPrompt = prompts[at]!;
+        if (prevPrompt.id !== nextPrompt.id || prevPrompt.seq !== nextPrompt.seq) {
+          same = false;
+          break;
+        }
+      }
+    }
+  }
+  let seqs: Map<string, number>;
+  if (same) {
+    seqs = previous!.seqs;
+  } else {
+    seqs = new Map();
+    for (let at = 0; at < prompts.length; at += 1) {
+      const prompt = prompts[at]!;
+      seqs.set(prompt.id, prompt.seq);
+    }
+  }
   return { rows, family, summaries, prompts, seqs };
 }
 
@@ -105,42 +149,94 @@ export function trackPromptTurns(rows: readonly AcpmuxRow[], previous?: PromptTu
   if (previous && previous.rows === rows) return previous;
   if (rows.length === 0) return previous && previous.seqs.size === 0 ? previous : NO_PROMPT_TURNS;
   let from = 0;
-  if (previous)
-    while (from < rows.length && from < previous.rows.length && rows[from] === previous.rows[from]) from += 1;
-  const before = <T extends { index: number }>(kept: readonly T[] | undefined) => {
-    let keep = kept?.length ?? 0;
-    while (keep > 0 && kept![keep - 1]!.index >= from) keep -= 1;
-    return kept ? kept.slice(0, keep) : [];
-  };
-  const users = before(previous?.users);
-  const turns = before(previous?.turns);
+  if (previous) {
+    const limit = Math.min(rows.length, previous.rows.length);
+    while (from < limit && rows[from] === previous.rows[from]) from += 1;
+  }
+  const prevUsers = previous?.users;
+  const keepUsers = keepCountBefore(prevUsers, from);
+  let usersCopied = !prevUsers || keepUsers !== prevUsers.length;
+  let users = prevUsers ? (usersCopied ? prevUsers.slice(0, keepUsers) : prevUsers) : [];
+  const prevTurns = previous?.turns;
+  const keepTurns = keepCountBefore(prevTurns, from);
+  let turnsCopied = !prevTurns || keepTurns !== prevTurns.length;
+  let turns = prevTurns ? (turnsCopied ? prevTurns.slice(0, keepTurns) : prevTurns) : [];
   // The prompts still waiting for their turn's end where the read resumes: those after the last
   // answered turn's summary (a turn's opening prompt and the steers read in it).
-  const answered = turns.at(-1)?.index ?? -1;
+  const answered = turns.length > 0 ? turns[turns.length - 1]!.index : -1;
   // Read back from the end, so a resumed read costs the open turn's prompts, not the chat's.
   let first = users.length;
   while (first > 0 && users[first - 1]!.index > answered) first -= 1;
-  let open = users.slice(first).map((user) => user.id);
+  let open: string[] | undefined;
   for (let index = from; index < rows.length; index += 1) {
     const row = rows[index]!;
     if (row.kind === "user" && !row.failed && !row.queued && !row.pending) {
+      if (open === undefined) {
+        open = [];
+        for (let i = first; i < users.length; i += 1) open.push(users[i]!.id);
+      }
+      if (!usersCopied) {
+        users = users.slice();
+        usersCopied = true;
+      }
       users.push({ index, id: row.id });
       open.push(row.id);
-    } else if (row.kind === "turnSummary" && row.seq !== undefined && open.length > 0) {
-      for (const id of open) turns.push({ index, id, seq: row.seq });
-      open = [];
+    } else if (row.kind === "turnSummary" && row.seq !== undefined) {
+      if (open === undefined) {
+        if (first < users.length) {
+          if (!turnsCopied) {
+            turns = turns.slice();
+            turnsCopied = true;
+          }
+          for (let i = first; i < users.length; i += 1) turns.push({ index, id: users[i]!.id, seq: row.seq });
+          open = [];
+        }
+      } else if (open.length > 0) {
+        if (!turnsCopied) {
+          turns = turns.slice();
+          turnsCopied = true;
+        }
+        for (let i = 0; i < open.length; i += 1) turns.push({ index, id: open[i]!, seq: row.seq });
+        open.length = 0;
+      }
     }
   }
-  const same =
-    previous &&
-    previous.turns.length === turns.length &&
-    previous.turns.every((turn, at) => turn.id === turns[at]!.id && turn.seq === turns[at]!.seq);
+  let same = false;
+  if (previous) {
+    if (turns === previous.turns) {
+      same = true;
+    } else if (previous.turns.length === turns.length) {
+      same = true;
+      for (let at = 0; at < turns.length; at += 1) {
+        const prevTurn = previous.turns[at]!;
+        const nextTurn = turns[at]!;
+        if (prevTurn.id !== nextTurn.id || prevTurn.seq !== nextTurn.seq) {
+          same = false;
+          break;
+        }
+      }
+    }
+  }
   // As `promptTurns`: a prompt id answered twice keeps its last turn.
-  const seqs = same ? previous.seqs : new Map(turns.map((turn) => [turn.id, turn.seq] as const));
+  let seqs: Map<string, number>;
+  if (same) {
+    seqs = previous!.seqs;
+  } else {
+    seqs = new Map();
+    for (let at = 0; at < turns.length; at += 1) {
+      const turn = turns[at]!;
+      seqs.set(turn.id, turn.seq);
+    }
+  }
   return { rows, users, turns, seqs };
 }
 
 /// The same prompts as a string, so the App rebuilds its actions only when they change (not on every
 /// streamed row).
-export const editableKey = (seqs: ReadonlyMap<string, number>) =>
-  [...seqs].map(([id, seq]) => `${id}:${seq}`).join(",");
+export function editableKey(seqs: ReadonlyMap<string, number>): string {
+  let out = "";
+  for (const [id, seq] of seqs) {
+    out += out.length === 0 ? `${id}:${seq}` : `,${id}:${seq}`;
+  }
+  return out;
+}

@@ -308,10 +308,14 @@ interface LayoutProps {
 }
 
 function labelsOf(labels: ReadonlyMap<string, Label>, task: Task): Label[] {
-  return (task.labels ?? []).flatMap((id) => {
-    const label = labels.get(id);
-    return label ? [label] : [];
-  });
+  const ids = task.labels;
+  if (!ids || ids.length === 0) return [];
+  const out: Label[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const label = labels.get(ids[i]!);
+    if (label) out.push(label);
+  }
+  return out;
 }
 
 const NO_LABELS: readonly Label[] = Object.freeze([]);
@@ -322,17 +326,31 @@ const rowLabels = new WeakMap<Task, readonly Label[]>();
  * boundary) redraws only when a label it wears changes, not on every label event. Costs the row's
  * own few labels; the cache is keyed by the task object and lets go of it with the task. */
 function labelsFor(labels: ReadonlyMap<string, Label>, task: Task): readonly Label[] {
+  if (!task.labels || task.labels.length === 0) return NO_LABELS;
   const next = labelsOf(labels, task);
   if (!next.length) return NO_LABELS;
   const kept = rowLabels.get(task);
-  if (kept && kept.length === next.length && kept.every((label, index) => label === next[index])) return kept;
+  if (kept && kept.length === next.length) {
+    let same = true;
+    for (let i = 0; i < kept.length; i += 1) {
+      if (kept[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return kept;
+  }
   rowLabels.set(task, next);
   return next;
 }
 
 /** The workflow's few statuses, not the tasks. */
 function statusOf(statuses: readonly Status[], task: Task): Status | undefined {
-  return statuses.find((status) => status.id === task.status);
+  for (let i = 0; i < statuses.length; i += 1) {
+    const status = statuses[i]!;
+    if (status.id === task.status) return status;
+  }
+  return undefined;
 }
 
 /** Right-click on a task: its status choices, then the Assignee choices. */

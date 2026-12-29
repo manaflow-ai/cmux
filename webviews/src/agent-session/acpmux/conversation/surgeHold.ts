@@ -44,7 +44,10 @@ export function surgeOfEvent(kind: string, msg: unknown, seq: number, at?: numbe
   const record = (msg ?? {}) as Record<string, unknown>;
   if (kind === "inbox" && record.surgeHeld !== true) return undefined;
   const counts = surgeCounts(record.surge);
-  return counts && { ...counts, seq, ...(at !== undefined && { at }) };
+  if (!counts) return undefined;
+  const hold: SurgeHold = { held: counts.held, needYou: counts.needYou, seq };
+  if (at !== undefined) hold.at = at;
+  return hold;
 }
 
 /// The newer of two snapshots: by seq, a tie to the later one heard.
@@ -87,29 +90,97 @@ const senderOf = (value: unknown): SenderRef | undefined => {
   const record = value as Record<string, unknown>;
   const session = text(record.session);
   const label = text(record.label);
-  return session || label ? { ...(session && { session }), ...(label && { label }) } : undefined;
+  if (!session && !label) return undefined;
+  const ref: SenderRef = {};
+  if (session) ref.session = session;
+  if (label) ref.label = label;
+  return ref;
 };
 
 /// The listing's reply as the threads the panel lists: a listing that marks held threads
 /// (`surgeHeld` or `held` on a thread) lists only those; one that marks none lists every thread.
 /// The ones that need the person first, then the newest.
+const WS_SPLIT_RE = /\s+/;
+
+type CachedThreadHay = {
+  label: string;
+  preview: string;
+  senderLabel: string;
+  from: readonly string[];
+  fromSnapshot: readonly string[];
+  hay: string;
+};
+
+const threadHayCache = new WeakMap<HeldThread, CachedThreadHay>();
+
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function threadHaystack(thread: HeldThread): string {
+  const senderLabel = thread.sender?.label ?? "";
+  const cached = threadHayCache.get(thread);
+  if (
+    cached &&
+    cached.label === thread.label &&
+    cached.preview === thread.preview &&
+    cached.senderLabel === senderLabel &&
+    cached.from === thread.from &&
+    sameStrings(cached.fromSnapshot, thread.from)
+  ) {
+    return cached.hay;
+  }
+  let joined = thread.label;
+  for (let i = 0; i < thread.from.length; i += 1) joined += `\n${thread.from[i]!}`;
+  joined += `\n${senderLabel}\n${thread.preview}`;
+  const hay = foldFind(joined);
+  threadHayCache.set(thread, {
+    label: thread.label,
+    preview: thread.preview,
+    senderLabel,
+    from: thread.from,
+    fromSnapshot: thread.from.slice(),
+    hay,
+  });
+  return hay;
+}
+
 export function heldThreads(reply: unknown): HeldThread[] {
   const listed = (reply as { threads?: unknown } | null)?.threads;
-  if (!Array.isArray(listed)) return [];
-  const rows = listed.filter((row): row is ListedThread => Boolean(row) && typeof row === "object");
-  const marks = rows.some((row) => row.surgeHeld === true || row.held === true);
+  if (!Array.isArray(listed) || listed.length === 0) return [];
+  let marks = false;
+  for (let i = 0; i < listed.length; i += 1) {
+    const entry = listed[i];
+    if (entry && typeof entry === "object") {
+      const row = entry as ListedThread;
+      if (row.surgeHeld === true || row.held === true) {
+        marks = true;
+        break;
+      }
+    }
+  }
   const threads: HeldThread[] = [];
-  for (const row of marks ? rows.filter((r) => r.surgeHeld === true || r.held === true) : rows) {
+  for (let i = 0; i < listed.length; i += 1) {
+    const entry = listed[i];
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as ListedThread;
+    if (marks && row.surgeHeld !== true && row.held !== true) continue;
     const threadId = text(row.threadId);
     if (!threadId) continue;
-    const from = Array.isArray(row.from) ? row.from.filter((f): f is string => typeof f === "string" && f !== "") : [];
+    const from: string[] = [];
+    if (Array.isArray(row.from)) {
+      for (let j = 0; j < row.from.length; j += 1) {
+        const senderName = row.from[j];
+        if (typeof senderName === "string" && senderName !== "") from.push(senderName);
+      }
+    }
     const sender = senderOf(row.sender);
-    threads.push({
+    const heldThread: HeldThread = {
       threadId,
       label: text(row.label),
       from,
-      ...(sender && { sender }),
-      ...(sender?.session && { fromSession: sender.session }),
       count: count(row.count) || 1,
       preview: text(row.newestPreview),
       // The bar's "need you" count and its filter are one rule, the daemon's; an older daemon
@@ -117,7 +188,12 @@ export function heldThreads(reply: unknown): HeldThread[] {
       blocker: typeof row.needYou === "boolean" ? row.needYou : row.class === "blocker",
       promptIds: [],
       newestAt: count(row.newestAt) ?? 0,
-    });
+    };
+    if (sender) {
+      heldThread.sender = sender;
+      if (sender.session) heldThread.fromSession = sender.session;
+    }
+    threads.push(heldThread);
   }
   return threads.sort((a, b) => Number(b.blocker) - Number(a.blocker) || b.newestAt - a.newestAt);
 }
@@ -125,12 +201,23 @@ export function heldThreads(reply: unknown): HeldThread[] {
 /// The threads a search keeps: every word of it in the thread's label, senders or newest preview
 /// (case and accents folded as Find folds them). An empty search keeps them all.
 export function searchThreads(threads: readonly HeldThread[], query: string): HeldThread[] {
-  const words = foldFind(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [...threads];
-  return threads.filter((thread) => {
-    const hay = foldFind([thread.label, ...thread.from, thread.sender?.label ?? "", thread.preview].join("\n"));
-    return words.every((word) => hay.includes(word));
-  });
+  const folded = foldFind(query).trim();
+  if (!folded) return [...threads];
+  const words = folded.split(WS_SPLIT_RE);
+  const out: HeldThread[] = [];
+  for (let i = 0; i < threads.length; i += 1) {
+    const thread = threads[i]!;
+    const hay = threadHaystack(thread);
+    let matched = true;
+    for (let j = 0; j < words.length; j += 1) {
+      if (!hay.includes(words[j]!)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) out.push(thread);
+  }
+  return out;
 }
 
 /// The threads drawn, as one notice for the received-messages card.

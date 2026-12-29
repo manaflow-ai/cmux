@@ -1,3 +1,4 @@
+@testable import CmuxNextHostedChief
 import CmuxHomeCore
 import CmuxNextDaemon
 import CmuxNextDesign

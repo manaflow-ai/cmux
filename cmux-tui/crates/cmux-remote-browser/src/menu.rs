@@ -26,7 +26,7 @@ impl OpenMenu {
     /// menu (separators and submenu headers are not choices; nested
     /// commands are) or the option count of a `<select>`.
     pub fn for_menu(token: u64, menu: &Menu) -> Self {
-        let mut item_ids = Vec::new();
+        let mut item_ids = Vec::with_capacity(menu.items.len());
         command_ids(&menu.items, &mut item_ids);
         Self {
             token,
@@ -127,7 +127,7 @@ impl MenuTokens {
                     out.effects.push(MenuEffect::ViewerCancel { token: old.token });
                 }
                 let token = self.next_token;
-                self.next_token += 1;
+                self.next_token = self.next_token.saturating_add(1);
                 self.open = Some(OpenMenu { token, kind, item_ids, item_count, multiple });
                 out.effects.push(MenuEffect::ViewerShow { token });
             }
@@ -162,17 +162,46 @@ impl MenuTokens {
     }
 }
 
+fn all_unique_in_range(indices: &[u32], item_count: u32) -> bool {
+    let mut prev: Option<u32> = None;
+    let mut strictly_sorted = true;
+    for &idx in indices {
+        if idx >= item_count {
+            return false;
+        }
+        if let Some(p) = prev {
+            if idx == p {
+                return false;
+            }
+            if idx < p {
+                strictly_sorted = false;
+            }
+        }
+        prev = Some(idx);
+    }
+    if strictly_sorted || indices.len() <= 1 {
+        return true;
+    }
+    if indices.len() <= 32 {
+        for (i, &idx) in indices.iter().enumerate() {
+            if indices.get(..i).is_some_and(|seen| seen.contains(&idx)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    let mut sorted = indices.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    sorted.len() == indices.len()
+}
+
 fn choice_is_valid(open: &OpenMenu, choice: &MenuChoice) -> bool {
     match (open.kind, choice) {
         (_, MenuChoice::Cancel) => true,
         (MenuKind::Context, MenuChoice::Command { id }) => open.item_ids.contains(id),
         (MenuKind::Select, MenuChoice::Indices { indices }) => {
-            let count_ok = open.multiple || indices.len() == 1;
-            let in_range = indices.iter().all(|&i| i < open.item_count);
-            let mut sorted = indices.clone();
-            sorted.sort_unstable();
-            sorted.dedup();
-            count_ok && in_range && sorted.len() == indices.len()
+            (open.multiple || indices.len() == 1) && all_unique_in_range(indices, open.item_count)
         }
         _ => false,
     }

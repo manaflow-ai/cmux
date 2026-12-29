@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Duplicate send during a switch (RFD 0164 A5), on a paused clock with the real
 //! `RemoteDaemon` and `ClientConnection` over in-memory links.
 //!
@@ -11,7 +10,7 @@
 //!
 //! The flag is process wide, so this file is one test that measures off, then on.
 //!
-//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test switch_duplicate_e2e -- --nocapture`.
+//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test it_e2e_env switch_duplicate_e2e:: -- --nocapture`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -392,8 +391,18 @@ fn median(samples: &[Duration]) -> Duration {
     sorted[sorted.len() / 2]
 }
 
+struct WindowOverrideReset;
+
+impl Drop for WindowOverrideReset {
+    fn drop(&mut self) {
+        switch_duplicate::set_window_for_tests(None);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_switch_keeps_keystrokes_on_the_old_link_for_the_window() {
+    let _env = crate::env_guard::lock().await;
+    let _reset = WindowOverrideReset;
     let (off_inside, off_after) = switch_and_measure(None).await;
     let (on_inside, on_after) = switch_and_measure(Some(WINDOW)).await;
     switch_duplicate::set_window_for_tests(None);

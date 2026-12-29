@@ -40,8 +40,7 @@ pub(super) fn next(hop: &Hop, status: u16, location: &str) -> Result<Hop, String
     if to_get {
         next.method = "GET".into();
         next.body = None;
-        next.headers
-            .retain(|(name, _)| !BODY_HEADERS.contains(&name.to_ascii_lowercase().as_str()));
+        next.headers.retain(|(name, _)| !BODY_HEADERS.iter().any(|h| name.eq_ignore_ascii_case(h)));
     }
     if base.origin() != url.origin() {
         next.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));

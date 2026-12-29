@@ -51,7 +51,25 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         }
         return registry
     }()
+    struct GlyphKey: Hashable {
+        let icon: IconName
+        let size: CGFloat
+    }
+
+    struct TintState: Equatable {
+        let inkColor: CGColor
+    }
+
+    struct FillState: Equatable {
+        let fillColor: CGColor?
+    }
+
+    private static let glyphCacheLimit = 8
     private let density = DensityBinding()
+    private var cachedGlyphs: [GlyphKey: NSImage] = [:]
+    private(set) var appliedGlyphKey: GlyphKey?
+    private(set) var appliedTintState: TintState?
+    private(set) var appliedFillState: FillState?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -95,7 +113,21 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     private func applyImage() {
         guard let icon = shownIcon else { return }
-        image.glyph = NSImage.icon(icon, size: AnnotatePageButton.side(star: OmnibarStyle.starIconSize))
+        let size = AnnotatePageButton.side(star: OmnibarStyle.starIconSize)
+        let key = GlyphKey(icon: icon, size: size)
+        if appliedGlyphKey == key, image.glyph != nil { return }
+        let glyph: NSImage
+        if let cached = cachedGlyphs[key] {
+            glyph = cached
+        } else {
+            if cachedGlyphs.count >= Self.glyphCacheLimit {
+                cachedGlyphs.removeAll(keepingCapacity: true)
+            }
+            glyph = NSImage.icon(icon, size: size)
+            cachedGlyphs[key] = glyph
+        }
+        image.glyph = glyph
+        appliedGlyphKey = key
     }
 
     private func applySpacing() {
@@ -105,8 +137,9 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
-        image.frame = bounds
+        let radius = OmnibarStyle.starPlateCornerRadius(side: min(bounds.width, bounds.height))
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+        if image.frame != bounds { image.frame = bounds }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
@@ -204,14 +237,30 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme { image.contentTintColor = OmnibarStyle.inBarIconInk(for: self) }
+        performWithTheme {
+            let ink = OmnibarStyle.inBarIconInk(for: self)
+            let nextTint = TintState(inkColor: ink.cgColor)
+            if appliedTintState == nextTint, image.contentTintColor != nil { return }
+            image.contentTintColor = ink
+            appliedTintState = nextTint
+        }
     }
 
     private func paintFill(animated: Bool) {
         guard let layer else { return }
         performWithTheme {
             let fill = isHovered ? OmnibarStyle.starHoverFill(isDark: themeScope.tokens.isDark) : nil
+            let fillCG = fill?.cgColor
+            let nextState = FillState(fillColor: fillCG)
+            let shown = fill == nil && layer.backgroundColor?.alpha == 0 ? nil : layer.backgroundColor
+            if !animated,
+               layer.animation(forKey: "backgroundColor") == nil,
+               appliedFillState == nextState,
+               shown == fillCG {
+                return
+            }
             ChromeHover.paint(layer, fill, animated: animated && window != nil)
+            appliedFillState = nextState
         }
     }
 }

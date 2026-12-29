@@ -605,7 +605,7 @@ mod tests {
 
         let mut exec = RacingManualExec {
             store: store.clone(),
-            automation_id: a.id.clone(),
+            automation_id: a.id,
             injected: Cell::new(false),
             started: Vec::new(),
         };

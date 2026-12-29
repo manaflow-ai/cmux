@@ -12,10 +12,18 @@ use super::*;
 
 impl Translator {
     /// The session id for the updates of a line with this `parent_tool_use_id`.
-    pub(super) fn line_session(&self, parent: Option<&str>) -> String {
+    pub(super) fn line_session(&self, parent: Option<&str>) -> std::borrow::Cow<'_, str> {
         match parent {
-            Some(tool) => format!("{}/{tool}", self.acp_session_id),
-            None => self.acp_session_id.clone(),
+            Some(tool) => std::borrow::Cow::Owned(format!("{}/{tool}", self.acp_session_id)),
+            None => std::borrow::Cow::Borrowed(&self.acp_session_id),
+        }
+    }
+
+    /// Marks `parent` as having streamed text or thinking deltas, allocating only on first sighting.
+    pub(super) async fn mark_streamed_subagent(&self, parent: &str) {
+        let mut streamed = self.streamed_subagents.lock().await;
+        if !streamed.contains(parent) {
+            streamed.insert(parent.to_owned());
         }
     }
 }

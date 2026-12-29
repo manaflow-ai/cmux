@@ -55,6 +55,7 @@ let lastText: string | undefined;
 /// 2026-11-22: "lags every few frames or something. like a regular stutter").
 let unparsed: { at: number; raw: string } | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 function storage(): Storage | undefined {
   try {
@@ -69,10 +70,14 @@ function parse(raw: string | null | undefined): Stored | undefined {
   try {
     const value = JSON.parse(raw) as Partial<Stored> | null;
     if (!value || typeof value.at !== "number" || !Array.isArray(value.sessions)) return undefined;
-    const sessions = value.sessions.filter(
-      (session): session is AcpmuxSessionEntry =>
-        !!session && typeof session === "object" && typeof (session as AcpmuxSessionEntry).sessionId === "string",
-    );
+    const rawSessions = value.sessions;
+    const sessions: AcpmuxSessionEntry[] = [];
+    for (let i = 0; i < rawSessions.length; i += 1) {
+      const session = rawSessions[i];
+      if (session && typeof session === "object" && typeof (session as AcpmuxSessionEntry).sessionId === "string") {
+        sessions.push(session as AcpmuxSessionEntry);
+      }
+    }
     return { at: value.at, sessions };
   } catch {
     return undefined;
@@ -80,7 +85,14 @@ function parse(raw: string | null | undefined): Stored | undefined {
 }
 
 function notify(): void {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 /// The `at` and the sessions' JSON of a value `encode` wrote, read without parsing the list: a
@@ -212,19 +224,49 @@ function encodedEntry(session: AcpmuxSessionEntry, index: number): [AcpmuxSessio
 
 /// The daemon's chats, newest first (a tie on its id): every page talks to this Mac's daemon, whose
 /// list names other machines' chats too (`peer`).
-function ordered(sessions: Sessions): AcpmuxSessionEntry[] {
-  return (sessions as AcpmuxSessionEntry[]).filter(Boolean).sort(newestFirst);
+function ordered(sessions: Sessions): readonly AcpmuxSessionEntry[] {
+  const raw = sessions as readonly AcpmuxSessionEntry[];
+  const len = raw.length;
+  let hasFalsy = false;
+  let sorted = true;
+  let prev: AcpmuxSessionEntry | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const session = raw[i];
+    if (!session) {
+      hasFalsy = true;
+      continue;
+    }
+    if (sorted && prev !== undefined) {
+      const cmp = newestFirst(prev, session);
+      if (cmp > 0 || Number.isNaN(cmp)) sorted = false;
+    }
+    prev = session;
+  }
+  if (!hasFalsy && sorted) return raw;
+  let list: AcpmuxSessionEntry[];
+  if (!hasFalsy) {
+    list = raw.slice();
+  } else {
+    list = [];
+    for (let i = 0; i < len; i += 1) {
+      const session = raw[i];
+      if (session) list.push(session);
+    }
+  }
+  if (!sorted) list.sort(newestFirst);
+  return list;
 }
 
 /// What the store keeps of `sessions` (``keptEntry`` at each place), and the list's JSON text.
 function keptList(sessions: Sessions): { sessions: AcpmuxSessionEntry[]; listed: string } {
+  const list = ordered(sessions);
   const kept: AcpmuxSessionEntry[] = [];
   const parts: string[] = [];
-  ordered(sessions).forEach((session, index) => {
-    const [entry, text] = encodedEntry(session, index);
+  for (let index = 0; index < list.length; index += 1) {
+    const [entry, text] = encodedEntry(list[index]!, index);
     kept.push(entry);
     parts.push(text);
-  });
+  }
   return { sessions: kept, listed: `[${parts.join(",")}]` };
 }
 
@@ -386,7 +428,10 @@ export function sharedSessions(own: Sessions): Sessions {
 function subscribe(listener: () => void): () => void {
   load();
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 function value(): Stored | undefined {

@@ -55,24 +55,28 @@ export type TonedAgent = { id: string; startedAt?: number };
 /// The tones of a chat's agents (its subagents and the chats it started), by id: distinct while there
 /// are no more agents than tones, and as even as they can be past that. An agent keeps the tone it
 /// already has; a newer one moves off a tone a sibling holds.
+function agentRank(id: string): number {
+  if (pinned.has(id)) return 0;
+  return assigned.has(id) ? 1 : 2;
+}
+
 export function agentTones(agents: Iterable<TonedAgent>): Map<string, number> {
-  const byStart = [...agents].sort(
-    (a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
   // Pinned agents (handed over from a parent chat) go first, then agents this page already colored,
   // so siblings or older history never take their tone; the rest follow in start order.
-  const ordered = [
-    ...byStart.filter(({ id }) => pinned.has(id)),
-    ...byStart.filter(({ id }) => !pinned.has(id) && assigned.has(id)),
-    ...byStart.filter(({ id }) => !pinned.has(id) && !assigned.has(id)),
-  ];
-  const uses = Array.from({ length: AGENT_TONES }, () => 0);
+  const ordered = Array.from(agents).sort(
+    (a, b) =>
+      agentRank(a.id) - agentRank(b.id) ||
+      (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  const uses = new Int32Array(AGENT_TONES);
   const tones = new Map<string, number>();
-  for (const { id } of ordered) {
+  for (let idx = 0; idx < ordered.length; idx += 1) {
+    const id = ordered[idx]!.id;
     if (tones.has(id)) continue;
     const kept = assigned.get(id);
     let least = uses[0]!;
-    for (let i = 1; i < uses.length; i += 1) {
+    for (let i = 1; i < AGENT_TONES; i += 1) {
       if (uses[i]! < least) least = uses[i]!;
     }
     let tone = kept !== undefined && (pinned.has(id) || uses[kept] === least) ? kept : undefined;
@@ -86,8 +90,8 @@ export function agentTones(agents: Iterable<TonedAgent>): Map<string, number> {
         }
       }
     }
-    tone ??= hashTone(id);
-    uses[tone]++;
+    if (tone === undefined) tone = hashTone(id);
+    uses[tone] = uses[tone]! + 1;
     tones.set(id, tone);
     if (kept !== tone) {
       assigned.delete(id);

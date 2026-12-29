@@ -408,7 +408,7 @@ impl Hub {
         let rule = session
             .read_meta(|m| m.permission_rules.clone())
             .as_ref()
-            .and_then(|r| super::rules::decide(r, &probe));
+            .and_then(|r| super::rules::decide(&r.to_value(), &probe));
         let mut denied = matches!(rule, Some(super::rules::RuleDecision::Deny))
             || (rule.is_none() && policy == PermissionPolicy::DenyAll);
         if !denied && (outside || matches!(rule, Some(super::rules::RuleDecision::Ask))) {
@@ -634,7 +634,7 @@ impl Hub {
             let rule_decided = meta
                 .permission_rules
                 .as_ref()
-                .and_then(|r| super::rules::decide(r, &request))
+                .and_then(|r| super::rules::decide(&r.to_value(), &request))
                 .is_some();
             let answered = shell_reads || super::approval_review::policy_answers(policy, kind);
             if super::approval_review::eligible(policy, rule_decided, answered, needs_person)
@@ -700,7 +700,7 @@ impl Hub {
                 .meta()
                 .permission_rules
                 .as_ref()
-                .and_then(|r| super::rules::decide(r, &request));
+                .and_then(|r| super::rules::decide(&r.to_value(), &request));
             let auto = match rule {
                 Some(super::rules::RuleDecision::Approve) => pick(&["allow_once", "allow_always"]),
                 Some(super::rules::RuleDecision::Deny) => pick(&["reject_once", "reject_always"]),
@@ -859,7 +859,7 @@ impl Hub {
             self.append(session, "mux", "permission_request", asked);
             self.watch_permission_stall(session, &permission_id);
             self.background_attention(session);
-            self.set_waiting(session, super::WaitReason::of_request(&request));
+            self.set_waiting(session, super::wait_reason_of_request(&request));
             // A tool prompt in a chat an agent or a script started is refused once nobody
             // attended it for the bound (`unattended_ask.rs`).
             let unattended = (!needs_person
@@ -942,7 +942,7 @@ impl Hub {
     ) -> Option<WaitReason> {
         let mut reason = None;
         for pending in state.pending.values() {
-            match WaitReason::of_request(&pending.request) {
+            match super::wait_reason_of_request(&pending.request) {
                 WaitReason::Question => return Some(WaitReason::Question),
                 other => reason = Some(other),
             }
@@ -1095,7 +1095,7 @@ impl Hub {
                         .meta()
                         .permission_rules
                         .as_ref()
-                        .and_then(|r| super::rules::decide(r, &p.request))
+                        .and_then(|r| super::rules::decide(&r.to_value(), &p.request))
                         == Some(super::rules::RuleDecision::Deny);
                 if !is_reject && denied {
                     return Err(RpcError::new(-32000, "policy_changed")

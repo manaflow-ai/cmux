@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import CmuxEgress
 public import CmuxNextWakeups
 public import Foundation

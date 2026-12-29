@@ -11,6 +11,21 @@ import { GitHubMarkdown } from "./GitHubMarkdown";
 import type { IssuesStore } from "./issuesStore";
 import type { GitHubIssue, GitHubIssueComment, GitHubIssueLabel } from "./types";
 
+const ISSUE_ISO_CACHE_LIMIT = 512;
+const issueIsoCache = new Map<string, number>();
+
+function parseIssueIso(iso: string): number {
+  const cached = issueIsoCache.get(iso);
+  if (cached !== undefined) return cached;
+  const at = Date.parse(iso);
+  if (issueIsoCache.size >= ISSUE_ISO_CACHE_LIMIT) {
+    const oldest = issueIsoCache.keys().next().value;
+    if (oldest !== undefined) issueIsoCache.delete(oldest);
+  }
+  issueIsoCache.set(iso, at);
+  return at;
+}
+
 export function GitHubIssues({
   store,
   strings,
@@ -51,7 +66,7 @@ export function GitHubIssues({
     );
   }
   const { issue, comments = [] } = snapshot;
-  const updatedAt = issue ? Date.parse(issue.updated_at) : Number.NaN;
+  const updatedAt = issue ? parseIssueIso(issue.updated_at) : Number.NaN;
   return (
     <main className="gh gh-issues" data-width="fill" aria-busy={snapshot.loading}>
       <header className="gh-head">
@@ -163,10 +178,11 @@ function IssueList({
     return snapshot.loading ? <p className="gh-muted gh-issues-note">{strings.t("github.issues.loading")}</p> : null;
   }
   if (issues.length === 0) return <p className="gh-muted gh-issues-note">{strings.t("github.issues.empty")}</p>;
+  const currentNow = now();
   return (
     <ul className="gh-list gh-issue-list">
       {issues.map((issue) => {
-        const updatedAt = Date.parse(issue.updated_at);
+        const updatedAt = parseIssueIso(issue.updated_at);
         return (
           <li key={issue.number} className="gh-issue-row" data-state={issue.state}>
             <IssueGlyph issue={issue} />
@@ -188,7 +204,7 @@ function IssueList({
                   </>
                 )}
                 {Number.isFinite(updatedAt) && (
-                  <> · {strings.format("github.updated", relativeTime(updatedAt, now(), strings.language))}</>
+                  <> · {strings.format("github.updated", relativeTime(updatedAt, currentNow, strings.language))}</>
                 )}
               </span>
             </div>
@@ -216,7 +232,7 @@ function Comment({
   now: () => number;
   open: (url: string) => void;
 }) {
-  const at = Date.parse(comment.created_at);
+  const at = parseIssueIso(comment.created_at);
   return (
     <li className="gh-entry" data-kind="comment">
       <div className="gh-entry-head">

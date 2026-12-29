@@ -250,11 +250,106 @@ prepare_build() {
   export PATH
 }
 
+# Configure persistent host helper caches, bounded Cargo target dirs, and dsymutil-free xcodebuild settings
+# before reload.sh (matching split-spring.sh #90835):
+# - Fleet steps run with ephemeral $HOME, causing cold builds of optchat-chief (~2m52s), cmux-mobile-host
+#   (~2m41s), and cmux-rd-host (~1m09s). Pointing CMUX_HOST_HELPER_CACHE_ROOT at the real account cache (or
+#   $CI_SHARED_CACHE_DIR/host-helper-caches) turns those into cache hits, and persistent Cargo target dirs keep
+#   misses incremental.
+# - Ephemeral measure builds do not need .dSYM bundles; passing DEBUG_INFORMATION_FORMAT=dwarf skips ~2+ min
+#   of dsymutil without changing codegen or CAS keys.
+tsw_configure_build_caches() {
+  local account_home="${TSW_ACCOUNT_HOME:-}"
+  if [[ -z "$account_home" && "$(uname -s)" == Darwin ]] && command -v dscl >/dev/null 2>&1; then
+    account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+  fi
+  if [[ -z "${CMUX_HOST_HELPER_CACHE_ROOT:-}" ]]; then
+    local host_caches=""
+    if [[ -n "$account_home" ]]; then
+      local candidate="$account_home/Library/Caches/cmux-nightly-next/host-caches"
+      if mkdir -p "$candidate" 2>/dev/null && [[ -w "$candidate" ]]; then
+        host_caches="$candidate"
+      fi
+    fi
+    if [[ -z "$host_caches" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+      local shared_candidate="$CI_SHARED_CACHE_DIR/host-helper-caches"
+      if mkdir -p "$shared_candidate" 2>/dev/null && [[ -w "$shared_candidate" ]]; then
+        host_caches="$shared_candidate"
+      fi
+    fi
+    if [[ -n "$host_caches" ]]; then
+      export CMUX_HOST_HELPER_CACHE_ROOT="$host_caches"
+    fi
+  fi
+  if [[ -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+    local cargo_root="$CI_SHARED_CACHE_DIR/tab-switch-cargo"
+    if [[ -z "${CMUX_CI_STEP_CLASS:-}" || "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]; then
+      local cap_gib="${TSW_CARGO_CAP_GIB:-8}" used_kib=""
+      if [[ "$cap_gib" =~ ^[0-9]+$ ]] && [[ -d "$cargo_root" ]]; then
+        used_kib="$(du -sk "$cargo_root" 2>/dev/null | cut -f1 || true)"
+        if [[ "${used_kib:-0}" =~ ^[0-9]+$ ]] && (( used_kib > cap_gib * 1048576 )); then
+          echo "TSW cargo target cache is $((used_kib / 1048576)) GiB (> ${cap_gib} GiB cap); resetting"
+          rm -rf "$cargo_root"
+        fi
+      fi
+    fi
+    if mkdir -p "$cargo_root" 2>/dev/null && [[ -w "$cargo_root" ]]; then
+      : "${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:=$cargo_root/optchat-chief}"
+      : "${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:=$cargo_root/cmux-mobile-host}"
+      : "${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:=$cargo_root/screen-sharing-helper}"
+      : "${CMUX_TUI_CLIENT_TARGET_DIR:=$cargo_root/cmux-tui}"
+      export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR CMUX_NEXT_MOBILE_HOST_TARGET_DIR \
+        CMUX_NEXT_SCREEN_HELPER_TARGET_DIR CMUX_TUI_CLIENT_TARGET_DIR
+    fi
+  fi
+  if [[ " ${CMUX_RELOAD_XCODEBUILD_SETTINGS:-} " != *" DEBUG_INFORMATION_FORMAT="* ]]; then
+    CMUX_RELOAD_XCODEBUILD_SETTINGS="${CMUX_RELOAD_XCODEBUILD_SETTINGS:+$CMUX_RELOAD_XCODEBUILD_SETTINGS }DEBUG_INFORMATION_FORMAT=dwarf DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO"
+    export CMUX_RELOAD_XCODEBUILD_SETTINGS
+  fi
+}
+
+# Download a nightly DMG into DEST, reusing $CI_SHARED_CACHE_DIR/nightly-dmg-cache (shared with
+# nightly-fresh-launch.sh, capped to 2 newest) for immutable versioned DMG URLs.
+tsw_download_nightly_dmg() { # URL DEST PREFIX
+  local url="$1" dest="$2" prefix="${3:-TSW}" base="" cache_dir="" cached="" part="" old=""
+  base="$(basename "$url")"
+  if [[ -n "${CI_SHARED_CACHE_DIR:-}" && "$base" =~ ^[A-Za-z0-9._-]+-macos-arm64-[0-9]+\.dmg$ ]]; then
+    cache_dir="$CI_SHARED_CACHE_DIR/nightly-dmg-cache"
+    if mkdir -p "$cache_dir" 2>/dev/null && [[ -w "$cache_dir" ]]; then
+      cached="$cache_dir/$base"
+      if [[ -s "$cached" ]]; then
+        touch "$cached" 2>/dev/null || true
+        if ln -f "$cached" "$dest" 2>/dev/null || cp -c "$cached" "$dest" 2>/dev/null || cp "$cached" "$dest" 2>/dev/null; then
+          echo "$prefix dmg cache hit $cached"
+          return 0
+        fi
+      fi
+      part="$cache_dir/.$base.part.$$"
+      if curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-tab-switch/1 -o "$part" "$url"; then
+        mv -f "$part" "$cached"
+        # Keep at most 2 cached DMGs (~800 MB).
+        # shellcheck disable=SC2012
+        ls -1t "$cache_dir"/*.dmg 2>/dev/null | tail -n +3 | while IFS= read -r old; do
+          [[ -n "$old" ]] && rm -f "$old"
+        done
+        if ln -f "$cached" "$dest" 2>/dev/null || cp -c "$cached" "$dest" 2>/dev/null || cp "$cached" "$dest"; then
+          return 0
+        fi
+      else
+        rm -f "$part"
+        return 3
+      fi
+    fi
+  fi
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-tab-switch/1 -o "$dest" "$url" || return 3
+}
+
 # The app build in SRC with scratch folder TMP and reload tag TAG; the rest goes to reload.sh. Run by tsw_step, in
 # its own subshell, so the cd stays there.
 tsw_build_app() { # SRC TMP TAG RELOAD-ARGS...
   local src="$1" tmp="$2" tag="$3"
   shift 3
+  tsw_configure_build_caches
   cd "$src" && prepare_build "$tmp" && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links "$@"
 }
 # The settle matrix's scale seeder, from this checkout's cmux-tui (its target folder stays warm between steps).
@@ -311,7 +406,7 @@ PY_APP
     fi
     [[ "$dmg" == https://* ]] || { echo "$prefix no nightly DMG in the feed"; return 3; }
     echo "$prefix dmg $dmg"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-tab-switch/1 -o "$tmp/in.dmg" "$dmg" || { echo "$prefix download failed"; return 3; }
+    tsw_download_nightly_dmg "$dmg" "$tmp/in.dmg" "$prefix" || { echo "$prefix download failed"; return 3; }
     APP_LABEL="nightly $(basename "$dmg" .dmg)"
     APP_ARGS=(--dmg "$tmp/in.dmg")
     source scripts/ci/lib/signing-runtime-guard.sh
@@ -557,6 +652,7 @@ for arg in "$@"; do
   esac
 done
 set -- ${bench_args[@]+"${bench_args[@]}"}
+tsw_configure_build_caches
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then

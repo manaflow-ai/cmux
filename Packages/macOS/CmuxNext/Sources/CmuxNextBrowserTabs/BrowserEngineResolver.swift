@@ -73,7 +73,33 @@ extension DaemonBrowserEngine {
     /// The engine a request names (`cef`, `chromium`, `chrome`, `webkit`,
     /// `safari`, any case), nil when it names none.
     public nonisolated init?(requested: String?) {
-        switch requested?.lowercased() {
+        guard var raw = requested else { return nil }
+        let matched: DaemonBrowserEngine? = raw.withUTF8 { buf in
+            switch buf.count {
+            case 3:
+                return (buf[0] | 0x20) == 0x63 && (buf[1] | 0x20) == 0x65 && (buf[2] | 0x20) == 0x66 ? .cef : nil
+            case 6:
+                if (buf[0] | 0x20) == 0x63, (buf[1] | 0x20) == 0x68, (buf[2] | 0x20) == 0x72,
+                   (buf[3] | 0x20) == 0x6F, (buf[4] | 0x20) == 0x6D, (buf[5] | 0x20) == 0x65 { return .cef }
+                if (buf[0] | 0x20) == 0x77, (buf[1] | 0x20) == 0x65, (buf[2] | 0x20) == 0x62,
+                   (buf[3] | 0x20) == 0x6B, (buf[4] | 0x20) == 0x69, (buf[5] | 0x20) == 0x74 { return .webkit }
+                if (buf[0] | 0x20) == 0x73, (buf[1] | 0x20) == 0x61, (buf[2] | 0x20) == 0x66,
+                   (buf[3] | 0x20) == 0x61, (buf[4] | 0x20) == 0x72, (buf[5] | 0x20) == 0x69 { return .webkit }
+                return nil
+            case 8:
+                return (buf[0] | 0x20) == 0x63 && (buf[1] | 0x20) == 0x68 && (buf[2] | 0x20) == 0x72
+                    && (buf[3] | 0x20) == 0x6F && (buf[4] | 0x20) == 0x6D && (buf[5] | 0x20) == 0x69
+                    && (buf[6] | 0x20) == 0x75 && (buf[7] | 0x20) == 0x6D ? .cef : nil
+            default:
+                return nil
+            }
+        }
+        if let matched {
+            self = matched
+            return
+        }
+        guard raw.utf8.contains(where: { $0 >= 0x80 }) else { return nil }
+        switch raw.lowercased() {
         case "cef", "chromium", "chrome": self = .cef
         case "webkit", "safari": self = .webkit
         default: return nil

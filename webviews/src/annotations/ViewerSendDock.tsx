@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../ui/Menu";
 import { MenuCheckGlyph } from "../ui/MenuCheckGlyph";
 import { Surface } from "../ui/surface/Surface";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { currentTarget, type SendTarget, type SendTargets } from "./sendTargets";
 import "./viewerSendDock.css";
 
@@ -55,12 +56,22 @@ function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
     </svg>
   );
 }
+const CARET_PATHS = ["M8 14L12 10L16 14"];
+const GRIP_DOTS = [
+  [9, 6],
+  [15, 6],
+  [9, 12],
+  [15, 12],
+  [9, 18],
+  [15, 18],
+] as const;
+
 function GripGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-      {[6, 12, 18].flatMap((y) =>
-        [9, 15].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />),
-      )}
+      {GRIP_DOTS.map(([x, y]) => (
+        <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" fill="currentColor" />
+      ))}
     </svg>
   );
 }
@@ -99,24 +110,84 @@ export function ViewerSendDock({
   }, [failedTick]);
   useEffect(() => {
     if (!failed) return;
-    const timer = window.setTimeout(() => setFailed(false), 3000);
-    return () => window.clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        setFailed(false);
+        return;
+      }
+      clearTimer();
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setFailed(false);
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      clearTimer();
+      stopVisibility();
+    };
   }, [failed]);
   const dock = useRef<HTMLDivElement>(null);
   const shown = count > 0;
   // Spawned at the host's spot (a page's first annotation): placed before the first paint, kept in the window.
   const [spawned, setSpawned] = useState(false);
+  const [visibleRetry, setVisibleRetry] = useState(0);
+  const deferredSpawn = useRef(false);
   useLayoutEffect(() => {
-    if (!shown) return setSpawned(false);
-    const box = dock.current?.getBoundingClientRect();
-    const at = box && spawn?.({ width: box.width, height: box.height });
-    if (!box || !at) return;
+    if (!shown) {
+      deferredSpawn.current = false;
+      return setSpawned(false);
+    }
+    const el = dock.current;
+    if (!el) return;
+    if (isPageHidden(el.ownerDocument)) {
+      deferredSpawn.current = true;
+      return;
+    }
+    deferredSpawn.current = false;
+    const box = el.getBoundingClientRect();
+    const at = spawn?.({ width: box.width, height: box.height });
+    if (!at) return;
+    const view = el.ownerDocument.defaultView ?? window;
     setMoved({
-      left: Math.min(Math.max(EDGE, at.left), window.innerWidth - box.width - EDGE),
-      top: Math.min(Math.max(EDGE, at.top), window.innerHeight - box.height - EDGE),
+      left: Math.min(Math.max(EDGE, at.left), view.innerWidth - box.width - EDGE),
+      top: Math.min(Math.max(EDGE, at.top), view.innerHeight - box.height - EDGE),
     });
     setSpawned(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, visibleRetry]);
+  useEffect(() => {
+    if (!shown) return;
+    const doc = dock.current?.ownerDocument ?? document;
+    const retry = () => {
+      if (deferredSpawn.current && !isPageHidden(doc)) {
+        deferredSpawn.current = false;
+        setVisibleRetry((tick) => tick + 1);
+      }
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) retry();
+    }, doc);
+    retry();
+    return stop;
   }, [shown]);
 
   // The targets, fetched when the dock shows and when the pointer comes to it, never while the menu is
@@ -200,6 +271,7 @@ export function ViewerSendDock({
     event.preventDefault();
     stopDrag.current?.();
     const grip = event.currentTarget;
+    const doc = grip.ownerDocument;
     grip.setPointerCapture(event.pointerId);
     const dx = event.clientX - box.left;
     const dy = event.clientY - box.top;
@@ -216,6 +288,7 @@ export function ViewerSendDock({
       setMoved((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
     };
     const move = (next: PointerEvent) => {
+      if (isPageHidden(doc)) return;
       latestX = next.clientX;
       latestY = next.clientY;
       dirty = true;
@@ -225,7 +298,11 @@ export function ViewerSendDock({
       }
       if (!frame) frame = requestAnimationFrame(commit);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+    }, doc);
     const cleanup = () => {
+      stopVisibility();
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -265,6 +342,7 @@ export function ViewerSendDock({
   return (
     <Surface
       ref={dock}
+      // oxlint-disable-next-line jsx-a11y/aria-role -- Surface visual role prop, not an ARIA role
       role="popover"
       className="cv-send-dock"
       data-moved={moved ? "" : undefined}
@@ -301,7 +379,7 @@ export function ViewerSendDock({
         </Button>
         <Menu open={menu} onOpenChange={setMenu}>
           <MenuButton className="cv-send-dock__caret" label={labels.sendTo} title={labels.sendTo} aria-haspopup="menu">
-            <Glyph paths={["M8 14L12 10L16 14"]} />
+            <Glyph paths={CARET_PATHS} />
           </MenuButton>
           <MenuPopup side="top" align="end" className="cv-send-dock__menu">
             <MenuGroup label={labels.sendTo}>

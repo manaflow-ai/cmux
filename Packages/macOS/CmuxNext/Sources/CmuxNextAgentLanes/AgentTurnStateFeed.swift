@@ -52,13 +52,10 @@ public final class AgentTurnStateFeed {
     var parkedStaleSocket: SocketIdentity?
     var maxRefusedAttempts = 3
     var connectAttempts = 0
-    /// This connection's usage read (``usageRequest(cursor:)``): its numbers until the watch's page
-    /// arrives (the page would replace them), whether the page did, and the pages it read.
-    private var usageRead: (numbers: [String: AgentChatDetail], paged: Bool, pages: Int) = ([:], false, 0)
-    /// A watch result whose later pages are still being read (``AgentWatchPage``): the pages so far,
-    /// what a push changed meanwhile (newer than the pages, so kept: this Mac's sessions by id, a
-    /// peer's rows by session id and peer) and the cursors asked.
-    /// `notices`: those pushes, laid over the list the feed holds (`held`) once it is whole.
+    /// This connection's usage read (``usageAloneRequest(known:)`` or fallback ``usageRequest(cursor:)``).
+    private var usageRead: (numbers: [String: AgentChatDetail], paged: Bool, pages: Int, needed: Bool, fellBack: Bool) = ([:], false, 0, false, false)
+    private var usageCache: (digest: String, numbers: [String: AgentChatDetail])?
+    /// In-flight multi-page watch result, concurrent push overrides, cursors asked, and buffered notices.
     private var paging: (page: AgentWatchPage, changed: Set<String>, changedPeers: [String: Set<String>], cursors: Set<String>,
                          notices: [Message])?
     /// The list position applied and whether acpmux follows one: kept across reconnects.
@@ -149,25 +146,20 @@ public final class AgentTurnStateFeed {
         logger.info("agent turn states: watching \(self.socket, privacy: .public)")
         let connection = AgentActivityLineConnection(path: socket)
         subscription = connection
-        usageRead = ([:], false, 0)
+        usageRead = ([:], false, 0, !listFollow.canFollow, false)
         paging = nil
         pageAsked = nil
         resyncing = false
         storeWhole = false
         idleFactsSupported = false
-        // Lines decode on the socket queue; one main-actor batch at a time, never a Task per
-        // line (MainActorLineBatch), and a chat's pushes while one waits are its newest alone
-        // (`Message.key`). The main actor only sets the states that changed.
-        // A reconnect with a cursor follows it: the rows changed while the watch was down. The rows'
-        // positions were the last connection's (maybe another daemon run's): this one's replies place them.
+        // Decode off main actor; coalesce per chat (`Message.key`); reconnect follows `listFollow` cursor.
         listFollow.reconnected()
         resyncing = listFollow.canFollow
         connection.start(send: Self.watchRequest(listFollow.watchParams), key: Message.key, decode: Message.init(line:)) { [weak self, weak connection] drain in
             guard let self, let connection, subscription === connection else { return }
             let started = ContinuousClock.now
             defer { Self.drained?(drain.values.count, ContinuousClock.now - started) }
-            // The lines dropped came after the ones here, but a chat's newest push moves to the
-            // batch's end (`Message.key`), maybe past them: a follow starts from before the batch.
+            // Dropped lines may precede a coalesced push at batch end; rewind follow before batch.
             let before = listFollow.cursor
             for message in drain.values { handle(message) }
             if drain.closed { return lost(connection) }
@@ -179,10 +171,7 @@ public final class AgentTurnStateFeed {
         }
     }
 
-    /// The list read again on the open watch after it dropped lines: the states stay on screen
-    /// meanwhile, and a read still out covers later drops too. It reconnected instead, which
-    /// cleared every state and read the whole list again on each overflow (the app sent 31 MB
-    /// list reads about seven times a minute on one Mac, 2026-11-11: "im at 100% cpu rn").
+    /// Re-reads the list on the open watch after dropped lines without clearing states on screen.
     private func resync() {
         guard let subscription, !resyncing else { return }
         resyncing = true
@@ -194,8 +183,7 @@ public final class AgentTurnStateFeed {
         subscription.send(Self.watchOnlyRequest(listFollow.watchParams))
     }
 
-    /// A page acpmux refused (it paces list reads): asked again after a wait, from where the list
-    /// stopped. Without it a refused page left the list unread until the watch reconnected.
+    /// Retries a paced (`list.paced`) list page after a short wait from the same cursor.
     private func retryPage() {
         guard let connection = subscription, pageRetry == nil else { return }
         let cursor = pageAsked
@@ -298,9 +286,12 @@ public final class AgentTurnStateFeed {
                 return
             }
             listRead()
-        case .initialized(let follows, let idleFacts):
-            listFollow.follows = follows
-            idleFactsSupported = idleFacts
+        case .initialized(let follows, let idleFacts, let usageAlone):
+            listFollow.follows = follows; idleFactsSupported = idleFacts
+            if usageRead.needed {
+                usageRead.needed = false
+                subscription?.send(usageAlone ? Self.usageAloneRequest(known: usageCache?.digest) : Self.usageRequest(cursor: nil))
+            }
         case .lagged:
             // acpmux dropped pushes of the watch: an acpmux that follows a cursor answers the rows
             // changed since the last applied. An older one's lag is left as before.
@@ -331,13 +322,15 @@ public final class AgentTurnStateFeed {
             if deleted, !isMirror { Self.purged?(session) }
             if let peer, !isMirror { peerSessionChanged?(peer.name, peer.stale) }
         case .usage(let numbers, let next):
-            usageRead.numbers.merge(numbers) { $1 }
-            usageRead.pages += 1
-            if usageRead.paged {
-                turns.applyUsage(numbers, source: source)
-                held?.addUsage(numbers)
-            }
+            applyUsageNumbers(numbers); usageRead.pages += 1
             if let next, usageRead.pages < Self.usagePages { subscription?.send(Self.usageRequest(cursor: next)) }
+        case .usageAlone(let numbers, let digest):
+            if let digest { usageCache = (digest, numbers) }
+            applyUsageNumbers(numbers)
+        case .usageUnchanged(let digest):
+            if let cached = usageCache, digest == nil || cached.digest == digest { applyUsageNumbers(cached.numbers) }
+            else { fallbackUsageRead() }
+        case .usageFallback: fallbackUsageRead()
         case .peerState(let peer, let state):
             if !isMirror { peerStateChanged?(peer, state) }
         case .pageRefused:
@@ -353,14 +346,18 @@ public final class AgentTurnStateFeed {
         }
     }
 
-    /// The list is whole on this connection (a page's last, or a follow's): the lanes are live, the
-    /// peer list is read again, and a usage read that answered first lays its numbers over it.
+    private func applyUsageNumbers(_ numbers: [String: AgentChatDetail]) {
+        usageRead.numbers.merge(numbers) { $1 }
+        if usageRead.paged { turns.applyUsage(numbers, source: source); held?.addUsage(numbers) }
+    }
+    private func fallbackUsageRead() {
+        guard !usageRead.fellBack else { return }
+        usageRead.fellBack = true; subscription?.send(Self.usageRequest(cursor: nil))
+    }
     private func listRead() {
         resyncing = false
         if !self.lanes.live { self.lanes.live = true }
-        // A fresh page (the first, or after a reconnect): the peer list is read again.
         if !isMirror { peerStateChanged?(nil, nil) }
-        // A usage read that answered first: its numbers are newer than the page's.
         usageRead.paged = true
         if !usageRead.numbers.isEmpty { turns.applyUsage(usageRead.numbers, source: source) }
     }
@@ -384,8 +381,7 @@ public final class AgentTurnStateFeed {
         resyncing = false
         pageRetry?.cancel()
         pageRetry = nil
-        // A closed watch knows nothing: no stale working dots until it reconnects. The cursor and
-        // the list held stay (`listFollow`, `held`): the reconnect follows them.
+        // Closed watch: clear live dots; keep `listFollow` and `held` so reconnect follows.
         if !isMirror { turns.watching = false }
         // Titles stay: a tab keeps reading as its chat while the watch reconnects.
         turns.clearLive(source: source)

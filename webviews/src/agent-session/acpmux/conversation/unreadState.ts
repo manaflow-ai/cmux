@@ -44,6 +44,16 @@ export const isUnreadBannerMode = (value: unknown): value is UnreadBannerMode =>
 
 let view: UnreadView | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function publish(next: UnreadView): void {
   const now = view;
@@ -59,7 +69,7 @@ function publish(next: UnreadView): void {
   )
     return;
   view = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The view for `mark`: a mark not met yet starts above (the chat opened at its latest message).
@@ -69,7 +79,11 @@ function of(mark: string): UnreadView {
 
 export const subscribeUnread = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 };
 export const readUnread = (): UnreadView | undefined => view;
 
@@ -81,11 +95,16 @@ export function noteUnreadSide(mark: string, side: UnreadSide, inPlace = false):
   const now = of(mark);
   const first = !now.placed;
   const readNow = first && inPlace && side === "in";
+  const nextSeen = now.seen || side === "in";
+  const nextRead = now.read || readNow;
+  if (view === now && now.side === side && now.seen === nextSeen && now.read === nextRead && now.placed === true) {
+    return;
+  }
   publish({
     ...now,
     side,
-    seen: now.seen || side === "in",
-    read: now.read || readNow,
+    seen: nextSeen,
+    read: nextRead,
     placed: true,
   });
 }
@@ -96,7 +115,10 @@ export function noteUnreadSide(mark: string, side: UnreadSide, inPlace = false):
 export function noteUnreadNews(mark: string, news: boolean): void {
   const now = of(mark);
   const live = news && now.quiet === true && now.side === "in";
-  publish({ ...now, quiet: !news, read: now.read || live });
+  const nextQuiet = !news;
+  const nextRead = now.read || live;
+  if (view === now && now.quiet === nextQuiet && now.read === nextRead) return;
+  publish({ ...now, quiet: nextQuiet, read: nextRead });
 }
 
 /// How many messages came under the line for `mark` (the transcript's `sinceCount`; Leo, 2026-11-15,
@@ -105,6 +127,7 @@ export function noteUnreadNews(mark: string, news: boolean): void {
 export function noteUnreadCount(mark: string, count: number | undefined): void {
   const now = of(mark);
   if (now.read || count === undefined) return;
+  if (view === now && now.count === count) return;
   publish({ ...now, count });
 }
 
@@ -112,6 +135,7 @@ export function noteUnreadCount(mark: string, count: number | undefined): void {
 /// it has done its job and fades. The banner goes with it.
 export function dissipateUnread(mark: string): void {
   const now = of(mark);
+  if (view === now && now.seen && now.read) return;
   publish({ ...now, seen: true, read: true });
 }
 
@@ -127,17 +151,23 @@ export function noteUnreadMounted(mark: string): void {
 export function sinceDone(mark: string, reachedLatest = false): void {
   const now = of(mark);
   const side: UnreadSide = now.side === "in" ? "in" : "above";
-  publish({ ...now, side, seen: true, read: now.read || (reachedLatest && now.seen) });
+  const nextRead = now.read || (reachedLatest && now.seen);
+  if (view === now && now.side === side && now.seen && now.read === nextRead) return;
+  publish({ ...now, side, seen: true, read: nextRead });
 }
 
 /// Mark read: the line fades in place and the banner goes until the next mark.
 export function markUnreadRead(mark: string): void {
-  publish({ ...of(mark), seen: true, read: true, hidden: true });
+  const now = of(mark);
+  if (view === now && now.seen && now.read && now.hidden) return;
+  publish({ ...now, seen: true, read: true, hidden: true });
 }
 
 /// The banner's own dismiss without reading: it goes until the next mark, the line stays.
 export function hideUnreadBanner(mark: string): void {
-  publish({ ...of(mark), hidden: true });
+  const now = of(mark);
+  if (view === now && now.hidden) return;
+  publish({ ...now, hidden: true });
 }
 
 /// Whether the banner shows for `mark`: not off, not hidden for this mark, not done, and the line
@@ -170,5 +200,5 @@ export const unreadPending = (mark: string | undefined, current: UnreadView | un
 /// Test seam: forget every mark.
 export function resetUnreadForTest(): void {
   view = undefined;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }

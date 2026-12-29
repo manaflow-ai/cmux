@@ -7,6 +7,7 @@
 //! its one-line text form (`dial leg outcome=n ...`).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -46,6 +47,28 @@ impl Outcome {
         }
     }
 
+    const ALL: [Self; 7] = [
+        Self::Won,
+        Self::Outrun,
+        Self::Timeout,
+        Self::Refused,
+        Self::Unreachable,
+        Self::Tls,
+        Self::Other,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Won => 0,
+            Self::Outrun => 1,
+            Self::Timeout => 2,
+            Self::Refused => 3,
+            Self::Unreachable => 4,
+            Self::Tls => 5,
+            Self::Other => 6,
+        }
+    }
+
     /// The kind of a failed attempt's `error`.
     #[must_use]
     pub fn of(error: &io::Error) -> Self {
@@ -58,26 +81,33 @@ impl Outcome {
             | io::ErrorKind::HostUnreachable
             | io::ErrorKind::AddrNotAvailable
             | io::ErrorKind::NetworkDown => Self::Unreachable,
-            _ => Self::of_text(&error.to_string()),
+            _ => {
+                let mut stack = StackStr::new();
+                if write!(stack, "{error}").is_ok() {
+                    Self::of_text(stack.as_str())
+                } else {
+                    Self::of_text(&error.to_string())
+                }
+            }
         }
     }
 
     /// The kind a failure's text names (a route's error is often only text).
     #[must_use]
     pub fn of_text(text: &str) -> Self {
-        let text = text.to_ascii_lowercase();
-        let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
-        if has(&["timed out", "timeout", "no answer within"]) {
-            Self::Timeout
-        } else if has(&["refused", "reset by peer", "connection reset"]) {
-            Self::Refused
-        } else if has(&["unreachable", "no route to host", "not available"]) {
-            Self::Unreachable
-        } else if has(&["tls", "certificate", "handshake", "noise"]) {
-            Self::Tls
-        } else {
-            Self::Other
+        if !text.bytes().any(|b| b.is_ascii_uppercase()) {
+            return classify_lower(text);
         }
+        let mut stack = [0u8; 256];
+        if let Some(dst) = stack.get_mut(..text.len()) {
+            for (d, &s) in dst.iter_mut().zip(text.as_bytes()) {
+                *d = s.to_ascii_lowercase();
+            }
+            if let Ok(lower) = std::str::from_utf8(dst) {
+                return classify_lower(lower);
+            }
+        }
+        classify_lower(&text.to_ascii_lowercase())
     }
 }
 
@@ -108,32 +138,118 @@ impl Leg for String {
 /// Counts per (dial, leg, outcome).
 pub type Snapshot = BTreeMap<(String, String, Outcome), u64>;
 
-static TALLY: Mutex<BTreeMap<(String, String, Outcome), u64>> = Mutex::new(BTreeMap::new());
+struct StackStr {
+    buf: [u8; 256],
+    len: usize,
+}
+
+impl StackStr {
+    const fn new() -> Self {
+        Self { buf: [0; 256], len: 0 }
+    }
+
+    fn as_str(&self) -> &str {
+        self.buf.get(..self.len).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("")
+    }
+}
+
+impl std::fmt::Write for StackStr {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let end = self.len.saturating_add(bytes.len());
+        let Some(dst) = self.buf.get_mut(self.len..end) else {
+            return Err(std::fmt::Error);
+        };
+        dst.copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
+#[inline]
+fn classify_lower(text: &str) -> Outcome {
+    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if has(&["timed out", "timeout", "no answer within"]) {
+        Outcome::Timeout
+    } else if has(&["refused", "reset by peer", "connection reset"]) {
+        Outcome::Refused
+    } else if has(&["unreachable", "no route to host", "not available"]) {
+        Outcome::Unreachable
+    } else if has(&["tls", "certificate", "handshake", "noise"]) {
+        Outcome::Tls
+    } else {
+        Outcome::Other
+    }
+}
+
+static TALLY: Mutex<BTreeMap<String, BTreeMap<String, [u64; 7]>>> = Mutex::new(BTreeMap::new());
 
 /// Counts one `outcome` of `leg` in a race of `dial` (`cmux-remote.tcp`, `remote.route`, ...).
 pub fn record(dial: &str, leg: &str, outcome: Outcome) {
     let mut tally = TALLY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *tally.entry((dial.to_string(), leg.to_string(), outcome)).or_default() += 1;
+    let idx = outcome.index();
+    if let Some(legs) = tally.get_mut(dial) {
+        if let Some(counts) = legs.get_mut(leg) {
+            if let Some(slot) = counts.get_mut(idx) {
+                *slot = slot.saturating_add(1);
+            }
+            return;
+        }
+        let mut counts = [0u64; 7];
+        if let Some(slot) = counts.get_mut(idx) {
+            *slot = 1;
+        }
+        legs.insert(leg.to_owned(), counts);
+        return;
+    }
+    let mut counts = [0u64; 7];
+    if let Some(slot) = counts.get_mut(idx) {
+        *slot = 1;
+    }
+    let mut legs = BTreeMap::new();
+    legs.insert(leg.to_owned(), counts);
+    tally.insert(dial.to_owned(), legs);
 }
 
 /// Every count so far in this process.
 #[must_use]
 pub fn snapshot() -> Snapshot {
-    TALLY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    let tally = TALLY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut out = Snapshot::new();
+    for (dial, legs) in tally.iter() {
+        for (leg, counts) in legs {
+            for (outcome, &count) in Outcome::ALL.iter().zip(counts.iter()) {
+                if count > 0 {
+                    out.insert((dial.clone(), leg.clone(), *outcome), count);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `snapshot`'s counts, one line per (dial, leg): `remote.route wss won=12 timeout=1`.
 #[must_use]
 pub fn render(snapshot: &Snapshot) -> String {
-    let mut lines: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
-    for ((dial, leg, outcome), count) in snapshot {
-        lines.entry((dial, leg)).or_default().push(format!("{}={count}", outcome.as_str()));
+    if snapshot.is_empty() {
+        return String::new();
     }
-    lines
-        .into_iter()
-        .map(|((dial, leg), counts)| format!("{dial} {leg} {}", counts.join(" ")))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(snapshot.len().saturating_mul(24));
+    let mut current: Option<(&str, &str)> = None;
+    for ((dial, leg, outcome), count) in snapshot {
+        let key = (dial.as_str(), leg.as_str());
+        if current != Some(key) {
+            if current.is_some() {
+                out.push('\n');
+            }
+            out.push_str(dial);
+            out.push(' ');
+            out.push_str(leg);
+            current = Some(key);
+        }
+        let _ = write!(out, " {}={count}", outcome.as_str());
+    }
+    out
 }
 
 #[cfg(test)]

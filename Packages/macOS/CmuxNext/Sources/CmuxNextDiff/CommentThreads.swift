@@ -1,6 +1,6 @@
+import CmuxNextCompat
 public import CmuxNextAgentGit
 public import CmuxNextPageContract
-import CmuxNextWakeups
 import Foundation
 public import Observation
 

@@ -13,7 +13,7 @@ import CmuxNextHomeEngine
 import CmuxNextMacScreen; import CmuxNextPalette
 import CmuxNextOnboarding
 import CmuxNextSettings
-import CmuxNextTerminal
+import CmuxNextDictation; import CmuxNextTerminal
 import CmuxNextWindowRules
 import Observation
 
@@ -38,7 +38,7 @@ enum AgentHandlers {
     }
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let terminalDictation = TerminalDictation()
+        let terminalDictation = TerminalDictation(claims: DictationMicrophoneClaims.shared, makeSession: DictationSession.defaultTerminalSession)
         registry.bind("agentPaneZoomIn", run: { invocation in try setAgentPaneZoom("agentPaneZoomIn", by: AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomOut", run: { invocation in try setAgentPaneZoom("agentPaneZoomOut", by: -AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomReset", run: { invocation in try resetAgentPaneZoom(context, invocation: invocation) })

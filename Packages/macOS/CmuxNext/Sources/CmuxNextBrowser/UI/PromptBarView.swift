@@ -348,6 +348,11 @@ final class PromptBarView: NSView {
 
     /// Builds an attributed prompt message with comfortable line spacing, applying `emphasizedFont` to the
     /// exact ranges wrapped by `mark(...)` regardless of locale word order or quotation punctuation.
+    private static let defaultParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle(); style.lineSpacing = 3
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }()
+
     static func attributedMarked(_ build: (_ mark: (String) -> String) -> String, baseFont: NSFont,
                                  emphasizedFont: NSFont, lineSpacing: CGFloat = 3,
                                  paragraphSpacing: CGFloat = 0) -> NSAttributedString {
@@ -362,9 +367,11 @@ final class PromptBarView: NSView {
             else if ch == close, let s = startUTF16 { ranges.append(NSRange(location: s, length: plain.utf16.count - s)); startUTF16 = nil }
             else { plain.append(ch) }
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = lineSpacing
-        if paragraphSpacing > 0 { paragraph.paragraphSpacing = paragraphSpacing }
+        let paragraph: NSParagraphStyle = (lineSpacing == 3 && paragraphSpacing <= 0) ? Self.defaultParagraphStyle : {
+            let custom = NSMutableParagraphStyle(); custom.lineSpacing = lineSpacing
+            if paragraphSpacing > 0 { custom.paragraphSpacing = paragraphSpacing }
+            return custom
+        }()
         let result = NSMutableAttributedString(string: plain, attributes: [.font: baseFont, .paragraphStyle: paragraph])
         for range in ranges where range.length > 0 { result.addAttribute(.font, value: emphasizedFont, range: range) }
         return result

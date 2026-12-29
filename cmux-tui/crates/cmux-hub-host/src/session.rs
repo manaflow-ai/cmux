@@ -143,7 +143,7 @@ pub fn failed_reason(why: &str) -> String {
     out.push_str(": ");
     let mut units = out.len();
     for c in why.chars() {
-        units += c.len_utf16();
+        units = units.saturating_add(c.len_utf16());
         if units > HUB_REASON_MAX {
             break;
         }
@@ -156,6 +156,7 @@ pub fn failed_reason(why: &str) -> String {
 struct Serve {
     child: Child,
     stdin: Option<ChildStdin>,
+    send_buf: Vec<u8>,
     lines: Receiver<Value>,
 }
 
@@ -175,23 +176,33 @@ impl Serve {
         let stdin = child.stdin.take();
         let (tx, lines) = mpsc::channel();
         std::thread::Builder::new().name("rd-serve-out".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
-                    && tx.send(value).is_err()
-                {
-                    break;
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Ok(value) = serde_json::from_str::<Value>(line.trim_end())
+                            && tx.send(value).is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
             }
         })?;
-        Ok(Self { child, stdin, lines })
+        Ok(Self { child, stdin, send_buf: Vec::with_capacity(256), lines })
     }
 
     fn send(&mut self, value: &Value) {
         if let Some(stdin) = self.stdin.as_mut() {
-            let mut line = value.to_string();
-            line.push('\n');
-            if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
+            self.send_buf.clear();
+            if serde_json::to_writer(&mut self.send_buf, value).is_err() {
+                return;
+            }
+            self.send_buf.push(b'\n');
+            if stdin.write_all(&self.send_buf).and_then(|()| stdin.flush()).is_err() {
                 self.stdin = None;
             }
         }
@@ -274,14 +285,19 @@ pub fn serve(
                             doc.displays = displays
                                 .iter()
                                 .filter_map(|d| {
-                                    Some((d[0].as_u64()? as u32, d[1].as_u64()? as u32))
+                                    let w = u32::try_from(d[0].as_u64()?).ok()?;
+                                    let h = u32::try_from(d[1].as_u64()?).ok()?;
+                                    Some((w, h))
                                 })
                                 .collect();
-                            doc.current_display = line["current"].as_u64().map(|c| c as usize);
+                            doc.current_display =
+                                line["current"].as_u64().and_then(|c| usize::try_from(c).ok());
                             doc.display_ids = line["display_ids"]
                                 .as_array()
                                 .map(|ids| {
-                                    ids.iter().filter_map(|i| Some(i.as_u64()? as u32)).collect()
+                                    ids.iter()
+                                        .filter_map(|i| u32::try_from(i.as_u64()?).ok())
+                                        .collect()
                                 })
                                 .unwrap_or_default();
                         }

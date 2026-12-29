@@ -42,13 +42,14 @@ export async function uploadForSend(
   if (paths.length !== chips.length || paths.some((path) => !path)) return { error: translate("upload.notCompleted") };
   return {
     ticket,
-    attachments: chips.map((chip, index) => ({
-      ...savedAttachment(paths[index]!, chip.name),
-      id: chip.id,
-      ...(chip.inline ? { inline: true } : {}),
-      mimeType: chip.mimeType,
-      size: chip.size,
-    })),
+    attachments: chips.map((chip, index) => {
+      const saved = savedAttachment(paths[index]!, chip.name);
+      saved.id = chip.id;
+      saved.mimeType = chip.mimeType;
+      saved.size = chip.size;
+      if (chip.inline) saved.inline = true;
+      return saved;
+    }),
   };
 }
 

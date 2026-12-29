@@ -15,6 +15,31 @@ import {
 import { L } from "./strings";
 import "./environment.css";
 
+function joinNamedEntries(items: readonly { name: string }[], fallback: string): string {
+  let out = "";
+  for (let i = 0; i < items.length; i += 1) {
+    const name = items[i]!.name;
+    if (!name) continue;
+    out = out ? `${out}, ${name}` : name;
+  }
+  return out || fallback;
+}
+
+function formatNetworkDetail(
+  network: { mode: string; domains: readonly string[]; package_managers: boolean },
+  t: Strings["t"],
+): string {
+  let out = t(network.mode === "full" ? L.envFull : L.envLimited);
+  if (network.mode === "limited") {
+    for (let i = 0; i < network.domains.length; i += 1) {
+      const domain = network.domains[i]!;
+      if (domain) out += ` · ${domain}`;
+    }
+    if (network.package_managers) out += ` · ${t(L.envPackages)}`;
+  }
+  return out;
+}
+
 export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; strings: Strings }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t } = strings;
@@ -99,23 +124,8 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                     </div>
                     {draft.network.mode === "limited" && <p className="env-note">{t(L.envNetworkPending)}</p>}
                     <div className="env-rows">
-                      {row(
-                        "network",
-                        [
-                          t(draft.network.mode === "full" ? L.envFull : L.envLimited),
-                          ...(draft.network.mode === "limited" ? draft.network.domains.filter(Boolean) : []),
-                          ...(draft.network.mode === "limited" && draft.network.package_managers
-                            ? [t(L.envPackages)]
-                            : []),
-                        ].join(" · "),
-                      )}
-                      {row(
-                        "secrets",
-                        draft.secrets
-                          .map((secret) => secret.name)
-                          .filter(Boolean)
-                          .join(", ") || t(L.envNone),
-                      )}
+                      {row("network", formatNetworkDetail(draft.network, t))}
+                      {row("secrets", joinNamedEntries(draft.secrets, t(L.envNone)))}
                       {row(
                         "script",
                         t(
@@ -126,13 +136,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                               : L.envScriptUnset,
                         ),
                       )}
-                      {row(
-                        "variables",
-                        draft.variables
-                          .map((variable) => variable.name)
-                          .filter(Boolean)
-                          .join(", ") || t(L.envNone),
-                      )}
+                      {row("variables", joinNamedEntries(draft.variables, t(L.envNone)))}
                     </div>
                   </div>
                 )}

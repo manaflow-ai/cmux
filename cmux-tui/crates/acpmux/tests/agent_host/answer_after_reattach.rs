@@ -96,6 +96,7 @@ const ANSWER: &str = r#"{"outcome": {"outcome": "selected", "optionId": "allow"}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_written_while_the_link_is_down_reaches_the_agent_once_after_the_reattach() {
+    let _env = crate::env_guard::read().await;
     let (dir, record, lock, agent, mut rx) = asked_agent("answer-down").await;
     let taken = take_over(&record, &agent).await;
     // The person's answer is written while the link is down.
@@ -118,6 +119,7 @@ async fn an_answer_written_while_the_link_is_down_reaches_the_agent_once_after_t
 /// the reattach.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_the_agent_read_is_not_sent_again_after_a_reattach() {
+    let _env = crate::env_guard::read().await;
     let (dir, record, lock, agent, mut rx) = asked_agent("answer-read").await;
     let answer: Value = serde_json::from_str(ANSWER).unwrap();
     agent.respond(json!(7), Ok(answer)).await.expect("the answer is written");

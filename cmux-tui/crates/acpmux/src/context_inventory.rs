@@ -5,35 +5,13 @@
 //! returned only for cmux-owned additions (or a verified local preset file).
 
 use crate::config::Config;
-use crate::store::{SessionMeta, SharedText};
+use crate::store::SessionMeta;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// A token count plus its origin. `text` is absent when the harness did not expose
-/// the underlying bytes (for example Claude's built-in system prompt).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextPart {
-    pub id: String,
-    pub source: String,
-    pub label: String,
-    pub tokens: u64,
-    pub included: bool,
-    pub editable: bool,
-    /// `measured` comes from the harness, `estimated` is derived by cmux, and
-    /// `unavailable` means the provider did not expose this part.
-    pub measurement: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_bytes: Option<u64>,
-    /// Delivery channel, when known. Describing a source never injects it again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel: Option<String>,
-    /// One copy for every chat that captured the same text (guidance, rules, a preset's prompt).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<SharedText>,
-}
+pub use acpmux_store::context_inventory::ContextPart;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -251,7 +229,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let provider_total_tokens = breakdown
         .as_ref()
         .and_then(|v| v.get("totalTokens").and_then(Value::as_u64))
-        .or_else(|| meta.usage.as_ref().and_then(|v| v.get("used")).and_then(Value::as_u64));
+        .or_else(|| meta.usage.as_ref().and_then(|v| v.get_u64("used")));
     // Category rows and their memory/tool/skill detail rows overlap. Never sum them.
     let cmux_tokens = parts
         .iter()
@@ -262,7 +240,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let max_tokens = breakdown
         .as_ref()
         .and_then(|v| v.get("maxTokens").and_then(Value::as_u64))
-        .or_else(|| meta.usage.as_ref().and_then(|v| v.get("size")).and_then(Value::as_u64));
+        .or_else(|| meta.usage.as_ref().and_then(|v| v.get_u64("size")));
     ContextInventory {
         parts,
         total_tokens,
@@ -749,14 +727,6 @@ fn snapshot_on_with(
         channel: Some(channel.into()),
         text: Some(text.into()),
     }]
-}
-
-impl SessionMeta {
-    /// Whether the agent session this chat runs has cmux's rules from its `session/new`
-    /// (`cmux_rules_session`).
-    pub fn rules_in_session(&self) -> bool {
-        self.cmux_rules_session.is_some() && self.cmux_rules_session == self.agent_session_id
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

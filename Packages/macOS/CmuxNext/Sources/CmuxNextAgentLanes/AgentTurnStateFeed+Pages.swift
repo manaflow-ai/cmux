@@ -94,43 +94,15 @@ public nonisolated struct AgentWatchPage: Sendable {
 }
 
 extension AgentTurnStateFeed {
-    /// The most later pages one watch result follows (byte-sized pages: far past any real list).
+    /// The most later pages one watch result follows (200 × 200 = 40,000 sessions).
     static let watchPages = 200
 
-    private nonisolated static let usageRootLine = Data(
-        #"{"jsonrpc":"2.0","id":3,"method":"_acpmux/sessions","params":{"usage":true}}"#.utf8
-    ) + Data([0x0A])
-    private nonisolated static let usageCursorPrefix = Array(
-        #"{"jsonrpc":"2.0","id":3,"method":"_acpmux/sessions","params":{"usage":true,"cursor":"#.utf8
-    )
-    private nonisolated static let pageCursorPrefix = Array(
-        #"{"jsonrpc":"2.0","id":4,"method":"_acpmux/sessions","params":{"cursor":"#.utf8
-    )
-    private nonisolated static let requestSuffix: [UInt8] = [0x7D, 0x7D, 0x0A]
+    /// Fallback `_acpmux/sessions` usage page (id 3) projected to `usageStats`.
+    static func usageRequest(cursor: String?) -> Data { AgentTurnStateWire.usageRequest(cursor: cursor) }
 
-    /// `_acpmux/sessions` with `usage: true` (id 3), from `cursor` on: acpmux reads each chat's
-    /// harness records first (one pass at most every 5 s, waited for at most 750 ms) instead of
-    /// answering the last pass's numbers, or none when nothing asked since it started. The watch's
-    /// own list carries only those, so the hover card's usage row stayed empty or stale. Asked
-    /// once each time the watch (re)connects, never on a timer: after it, each chat's turn end
-    /// brings its own fresh numbers over `_acpmux/session_changed`.
-    static func usageRequest(cursor: String?) -> Data {
-        guard let cursor else { return usageRootLine }
-        return cursorRequest(prefix: usageCursorPrefix, cursor: cursor)
-    }
+    /// `_acpmux/usage` (id 3) for daemons advertising `session-usage-v1`.
+    static func usageAloneRequest(known digest: String? = nil) -> Data { AgentTurnStateWire.usageAloneRequest(known: digest) }
 
-    /// `_acpmux/sessions` from `cursor` on (id 4): the rest of a watch result too large for one
-    /// message, as an acpmux peer link reads it (`peer.rs` `watch_pages`).
-    static func pageRequest(cursor: String) -> Data {
-        cursorRequest(prefix: pageCursorPrefix, cursor: cursor)
-    }
-
-    private static func cursorRequest(prefix: [UInt8], cursor: String) -> Data {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(prefix.count + cursor.utf8.count + 5)
-        bytes.append(contentsOf: prefix)
-        JSONCoders.appendJSONString(cursor, to: &bytes)
-        bytes.append(contentsOf: requestSuffix)
-        return Data(bytes)
-    }
+    /// `_acpmux/sessions` follow-up page (id 4) projected to ``AgentTurnStateWire/watchFields``.
+    static func pageRequest(cursor: String) -> Data { AgentTurnStateWire.pageRequest(cursor: cursor) }
 }

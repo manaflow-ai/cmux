@@ -1,5 +1,6 @@
 import type { ComposerAttachment } from "../attachments";
 import type { KeptAttachments } from "./keptAttachments";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// acpmux's draft chips (`_acpmux/draft_get {attachments: true}` / `_acpmux/draft_set {attachments}`),
 /// as the page's client installs them (`chat.readDraftAttachments`, `chat.writeDraftAttachments`).
@@ -117,15 +118,54 @@ export function draftAttachmentsStore(
   const connected = async (): Promise<DraftAttachmentActions> => {
     const now = actions();
     if (now.read || !options.actionsChanged) return now;
+    const waitMs = options.connectWaitMs ?? DRAFT_ATTACHMENTS_CONNECT_WAIT_MS;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(done, options.connectWaitMs ?? DRAFT_ATTACHMENTS_CONNECT_WAIT_MS);
-      const stop = options.actionsChanged!(() => {
-        if (actions().read) done();
-      });
+      const start = Date.now();
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
+      let stop = () => {};
       function done() {
-        clearTimeout(timer);
+        if (finished) return;
+        finished = true;
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        unsubscribe();
         stop();
         resolve();
+      }
+      const arm = (now = Date.now(), initial = false) => {
+        if (finished || timer !== undefined || isPageHidden()) return;
+        const remaining = Math.max(0, waitMs - Math.max(0, now - start));
+        if (remaining === 0 && !initial) {
+          done();
+          return;
+        }
+        // timeout: wait briefly for draft attachment actions to mount while visible (hibernates while hidden).
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (!finished && !isPageHidden()) done();
+        }, remaining);
+      };
+      stop = options.actionsChanged!(() => {
+        if (actions().read) done();
+      });
+      if (!finished) {
+        arm(start, true);
+        if (!finished) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              return;
+            }
+            arm();
+          });
+        }
       }
     });
     return actions();

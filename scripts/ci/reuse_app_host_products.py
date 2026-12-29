@@ -10,6 +10,7 @@ downloads are cache misses.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import gzip
 import http.client
@@ -25,6 +26,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -33,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's 
 import app_host_test_products as products  # noqa: E402
 import parallel_artifact_download as parallel
 import product_input_identity as product_inputs
+from ci_process_tree import run_bounded  # noqa: E402
 
 RECEIPT = "cmux-product-reuse.json"
 PREFIX = "app-host-products-v1-"
@@ -164,7 +167,7 @@ CANONICAL_DERIVED_DATA = (
 
 
 def read(*args):
-    return subprocess.check_output(args, text=True, timeout=30).strip()
+    return run_bounded(args, text=True, timeout=30, stdout=subprocess.PIPE, check=True).stdout.strip()
 
 
 def contract_sdkroot(sdkroot):
@@ -215,26 +218,50 @@ def contract(derived=None):
 
     Without `derived` (the Release product contract) the pool is still hashed.
     """
-    versions = {}
-    for command in ("rustc", "cargo", "go", "zig", "node", "bun"):
-        executable = shutil.which(command)
-        versions[command] = read(executable, "version" if command in {"go", "zig"} else "--version") if executable else "absent"
+    tool_commands = ("rustc", "cargo", "go", "zig", "node", "bun")
+    executables = {command: shutil.which(command) for command in tool_commands}
+    raw_sdkroot = os.environ.get("SDKROOT", "")
+    tasks = {
+        "product_inputs": product_inputs.local_identity,
+        "xcode": lambda: read("xcodebuild", "-version"),
+        "sdk": lambda: read("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
+        "os": (
+            (lambda: read("sw_vers", "-buildVersion"))
+            if derived is None
+            else (lambda: read("sw_vers", "-productVersion").split(".", 1)[0])
+        ),
+    }
+    if raw_sdkroot:
+        tasks["sdkroot"] = lambda: contract_sdkroot(raw_sdkroot)
+    for command, executable in executables.items():
+        if executable:
+            arg = "version" if command in {"go", "zig"} else "--version"
+            tasks[f"tool:{command}"] = lambda exe=executable, flag=arg: read(exe, flag)
+
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = {name: pool.submit(fn) for name, fn in tasks.items()}
+        results = {name: fut.result() for name, fut in futures.items()}
+
+    versions = {
+        command: results[f"tool:{command}"] if executables[command] else "absent"
+        for command in tool_commands
+    }
     value = {
-        "product_inputs": product_inputs.local_identity(),
-        "xcode": read("xcodebuild", "-version"),
-        "sdk": read("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
+        "product_inputs": results["product_inputs"],
+        "xcode": results["xcode"],
+        "sdk": results["sdk"],
         "architecture": platform.machine(),
         "tools": versions,
         "environment": {k: os.environ.get(k, "") for k in CONTRACT_ENVIRONMENT},
     }
-    value["environment"]["SDKROOT"] = contract_sdkroot(value["environment"]["SDKROOT"])
+    value["environment"]["SDKROOT"] = results["sdkroot"] if raw_sdkroot else ""
     if derived is None:
-        value["os"] = read("sw_vers", "-buildVersion")
+        value["os"] = results["os"]
         value["environment"].update(
             {k: os.environ.get(k, "") for k in ("ImageOS", "ImageVersion")})
         value["runner"] = os.environ.get("CMUX_PRODUCT_RUNNER", "")
         return value
-    value["macos"] = read("sw_vers", "-productVersion").split(".", 1)[0]
+    value["macos"] = results["os"]
     value["build_location"] = str(Path(derived).resolve())
     return value
 
@@ -293,7 +320,7 @@ def switch_root(root, wait_seconds=ROOT_SWITCH_WAIT_S):
     CMUX_CI_CANONICAL_ROOT at it; the DerivedData and cache paths follow here.
     """
     try:
-        result = subprocess.run(
+        result = run_bounded(
             [str(ROOT_HELPER), "take", str(root), "--switch", "--wait", str(wait_seconds)],
             text=True, capture_output=True, timeout=wait_seconds + 60)
     except (OSError, subprocess.SubprocessError) as error:
@@ -619,14 +646,29 @@ def candidates(api, value, reasons):
     artifact for this contract in one bounded request per attempt. A failed or
     malformed listing is a miss for that attempt alone, never an exception.
     """
-    found = []
+    queries = []
     for attempt in range(1, LOOKUP_ATTEMPTS + 1):
         name = artifact_name(value, attempt)
         query = urlencode({"name": name, "per_page": ARTIFACTS_PER_PAGE})
+        queries.append((attempt, name, f"actions/artifacts?{query}"))
+
+    def fetch_one(path):
         try:
-            batch = api.get(f"actions/artifacts?{query}")["artifacts"]
+            return api.get(path)["artifacts"], None
         except (TypeError, AttributeError, ValueError, KeyError, OSError,
-                UnicodeError, subprocess.SubprocessError):
+                UnicodeError, subprocess.SubprocessError) as error:
+            return None, error
+
+    if isinstance(api, GitHub) and len(queries) > 1:
+        with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+            futures = [pool.submit(fetch_one, path) for _, _, path in queries]
+            fetched = [fut.result() for fut in futures]
+    else:
+        fetched = [fetch_one(path) for _, _, path in queries]
+
+    found = []
+    for (attempt, name, _), (batch, error) in zip(queries, fetched):
+        if error is not None:
             record_reason(reasons, "artifact_listing_unavailable")
             continue
         if not isinstance(batch, list):
@@ -755,15 +797,15 @@ def bounded_copy(source, output, limit):
 
 
 class BoundedReader:
-    def __init__(self, source, limit):
-        self.source, self.remaining = source, limit
+    def __init__(self, source, limit, message="tar stream expansion limit exceeded"):
+        self.source, self.remaining, self.message = source, limit, message
 
     def read(self, size=-1):
         size = self.remaining + 1 if size < 0 else min(size, self.remaining + 1)
         chunk = self.source.read(size)
         self.remaining -= len(chunk)
         if self.remaining < 0:
-            raise ValueError("tar stream expansion limit exceeded")
+            raise ValueError(self.message)
         return chunk
 
 
@@ -788,50 +830,60 @@ def unpack(archive, staging, digest):
             h.update(chunk)
     if "sha256:" + h.hexdigest() != digest:
         raise ValueError("artifact digest mismatch")
-    compressed = staging / "app-host-products.tar.gz"
+    expanded = 0
+    hardlinks = []
+    # Stream zip -> gzip -> tar without materializing the ~0.8 GiB intermediate
+    # tarball on disk, while keeping every expansion layer independently bounded.
     with zipfile.ZipFile(archive) as z:
         if z.namelist() != ["app-host-products.tar.gz"]:
             raise ValueError("unexpected artifact contents")
         info = z.infolist()[0]
         if info.file_size > MAX_ARCHIVE_BYTES:
             raise ValueError("zip expansion limit exceeded")
-        with z.open(info) as source, compressed.open("wb") as output:
-            bounded_copy(source, output, MAX_ARCHIVE_BYTES)
-    expanded = 0
-    hardlinks = []
-    # Limit the decompressed stream too: tar metadata/PAX headers must not
-    # bypass the per-file limits or force getmembers() to allocate unboundedly.
-    with gzip.open(compressed, "rb") as gz:
-        try:
-            with tarfile.open(fileobj=BoundedReader(gz, MAX_TAR_BYTES), mode="r|", tarinfo=BoundedTarInfo) as tar:
-                for count, member in enumerate(tar, 1):
-                    if count > MAX_MEMBERS:
-                        raise ValueError("archive member count limit exceeded")
-                    parts = Path(member.name).parts
-                    if parts[:2] != ("Build", "Products") or ".." in parts:
-                        raise tarfile.ExtractError("unscoped product path")
-                    if not (member.isdir() or member.isfile() or member.islnk()):
-                        raise tarfile.ExtractError("unsupported product entry")
-                    if member.size > MAX_MEMBER_BYTES or expanded + member.size > MAX_EXPANDED_BYTES:
-                        raise ValueError("archive member size limit exceeded")
-                    target = staging / member.name
-                    if member.isdir():
-                        target.mkdir(parents=True, exist_ok=True)
-                    elif member.isfile():
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        with tar.extractfile(member) as source, target.open("wb") as output:
-                            copied = bounded_copy(source, output, min(MAX_MEMBER_BYTES, MAX_EXPANDED_BYTES - expanded))
-                        if copied != member.size:
-                            raise ValueError("truncated archive member")
-                        expanded += copied
-                        target.chmod(member.mode & 0o777)
-                    else:
-                        target_parts = Path(member.linkname).parts
-                        if target_parts[:2] != ("Build", "Products") or ".." in target_parts:
-                            raise tarfile.ExtractError("unscoped product hardlink")
-                        hardlinks.append(member)
-        except (gzip.BadGzipFile, EOFError) as error:
-            raise tarfile.ReadError("invalid compressed product archive") from error
+        with z.open(info) as source:
+            bounded_zip = BoundedReader(
+                source, MAX_ARCHIVE_BYTES, "archive expansion limit exceeded"
+            )
+            try:
+                with gzip.GzipFile(fileobj=bounded_zip, mode="rb") as gz:
+                    with tarfile.open(
+                        fileobj=BoundedReader(gz, MAX_TAR_BYTES),
+                        mode="r|",
+                        tarinfo=BoundedTarInfo,
+                    ) as tar:
+                        for count, member in enumerate(tar, 1):
+                            if count > MAX_MEMBERS:
+                                raise ValueError("archive member count limit exceeded")
+                            parts = Path(member.name).parts
+                            if parts[:2] != ("Build", "Products") or ".." in parts:
+                                raise tarfile.ExtractError("unscoped product path")
+                            if not (member.isdir() or member.isfile() or member.islnk()):
+                                raise tarfile.ExtractError("unsupported product entry")
+                            if member.size > MAX_MEMBER_BYTES or expanded + member.size > MAX_EXPANDED_BYTES:
+                                raise ValueError("archive member size limit exceeded")
+                            target = staging / member.name
+                            if member.isdir():
+                                target.mkdir(parents=True, exist_ok=True)
+                            elif member.isfile():
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                with tar.extractfile(member) as member_src, target.open("wb") as output:
+                                    copied = bounded_copy(
+                                        member_src, output, min(MAX_MEMBER_BYTES, MAX_EXPANDED_BYTES - expanded)
+                                    )
+                                if copied != member.size:
+                                    raise ValueError("truncated archive member")
+                                expanded += copied
+                                target.chmod(member.mode & 0o777)
+                            else:
+                                target_parts = Path(member.linkname).parts
+                                if target_parts[:2] != ("Build", "Products") or ".." in target_parts:
+                                    raise tarfile.ExtractError("unscoped product hardlink")
+                                hardlinks.append(member)
+                # Drain any trailing zip member bytes so forged headers stay bounded by MAX_ARCHIVE_BYTES.
+                while bounded_zip.read(1024 * 1024):
+                    pass
+            except (gzip.BadGzipFile, EOFError, zlib.error) as error:
+                raise tarfile.ReadError("invalid compressed product archive") from error
     for member in hardlinks:
         source_path = staging / member.linkname
         target = staging / member.name

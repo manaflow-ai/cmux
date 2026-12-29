@@ -15,6 +15,9 @@ type GitHubAction = "connect" | "refresh" | "retry";
 const HTTPS_PREFIX_RE = /^https:\/\//i;
 const WS_RE = /\s/;
 const AUTH_URL_RE = /^https?:\/\/[^/]*@/i;
+const TRAILING_SLASH_RE = /\/+$/;
+const FAST_HTTPS_GIT_URL_RE =
+  /^https:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*(?:\/([A-Za-z0-9\-._~!$&'()*+,;=:@/]*))?$/i;
 
 export function githubSource(state: GitHubPickerState): {
   status: StringKey;
@@ -42,12 +45,10 @@ export function githubSource(state: GitHubPickerState): {
     }
   }
   if (state.status.state === "not_connected")
-    return {
-      status: state.status.pendingApproval ? "source.github.needsApproval" : "composer.githubConnect",
-      action: "connect",
-      // What happens next, not only what is missing: the repositories come here once an owner approves (Leo 2026-11-25).
-      ...(state.status.pendingApproval ? { message: "source.github.approvalNext" as const } : {}),
-    };
+    // What happens next, not only what is missing: the repositories come here once an owner approves (Leo 2026-11-25).
+    return state.status.pendingApproval
+      ? { status: "source.github.needsApproval", action: "connect", message: "source.github.approvalNext" }
+      : { status: "composer.githubConnect", action: "connect" };
   if (state.error)
     return { status: state.rateLimited ? "source.github.busy" : "source.github.offline", action: "retry" };
   if (state.query === null && state.repos?.length === 0 && !state.loading)
@@ -65,12 +66,26 @@ export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: 
   return account ? `${t(status)} · ${account}` : t(status);
 }
 
+function isQuerySpace(str: string, index: number): boolean {
+  const code = str.charCodeAt(index);
+  if (code <= 127) return code === 32 || (code >= 9 && code <= 13);
+  return WS_RE.test(str[index]!);
+}
+
 export function matchesSourceQuery(text: string, query: string): boolean {
   const lower = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => lower.includes(word));
+  const q = query.toLowerCase();
+  const len = q.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isQuerySpace(q, i)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !isQuerySpace(q, i)) i += 1;
+    const word = start === 0 && i === len ? q : q.slice(start, i);
+    if (!lower.includes(word)) return false;
+  }
+  return true;
 }
 
 /// `disabled`: its machine cannot take a new chat now (offline, or already resuming) and has no action to start a
@@ -123,32 +138,53 @@ export function cloudSourceFolders(
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
 ): CloudFolder[] {
-  const byPeer = new Map(machines.map((machine) => [machine.id, machine]));
+  const byPeer = new Map<string, (typeof machines)[number]>();
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    byPeer.set(machine.id, machine);
+  }
   const groups = new Map<string, Map<string, CloudFolder>>();
-  for (const session of sessions) {
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     const peer = session.peer;
-    if (!peer || session.where === "device" || peerKinds[peer] !== "cloud") continue;
-    const path = session.cwd?.replace(/\/+$/, "");
+    if (
+      !peer ||
+      session.where === "device" ||
+      !Object.prototype.hasOwnProperty.call(peerKinds, peer) ||
+      peerKinds[peer] !== "cloud"
+    )
+      continue;
+    const path = session.cwd?.replace(TRAILING_SLASH_RE, "");
     if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
     if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
-    const group = groups.get(peer) ?? new Map<string, CloudFolder>();
+    let group = groups.get(peer);
+    if (!group) {
+      group = new Map<string, CloudFolder>();
+      groups.set(peer, group);
+    }
     const used = activityTime(session);
     const known = group.get(path);
-    if (known && used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
-    if (!group.has(path))
-      group.set(path, {
-        id: path,
-        label: projectLabel(path),
-        peer,
-        machine: machine?.label === peer ? (session.host ?? peer) : (machine?.label ?? session.host ?? peer),
-        stage: machine?.detail,
-        ...(machine?.disabled ? { disabled: true } : {}),
-        ...(used !== undefined ? { at: used } : {}),
-      });
-    groups.set(peer, group);
+    if (known) {
+      if (used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
+      continue;
+    }
+    const folder: CloudFolder = {
+      id: path,
+      label: projectLabel(path),
+      peer,
+      machine: machine?.label === peer ? (session.host ?? peer) : (machine?.label ?? session.host ?? peer),
+      stage: machine?.detail,
+    };
+    if (machine?.disabled) folder.disabled = true;
+    if (used !== undefined) folder.at = used;
+    group.set(path, folder);
   }
-  return [...groups.values()].flatMap((group) => [...group.values()]);
+  const out: CloudFolder[] = [];
+  for (const group of groups.values()) {
+    for (const folder of group.values()) out.push(folder);
+  }
+  return out;
 }
 
 /** The selected repository is portable across machines. A Mac path is not. */
@@ -170,24 +206,31 @@ export function cloudV2ChipFolder(on: boolean, folder: string | undefined): stri
 }
 
 /// Why a typed Git URL names no repository to clone, or nothing when it is an https URL with an owner and a name.
+function hasTwoPathSegments(path: string): boolean {
+  let segments = 0;
+  let pos = 0;
+  while (pos < path.length) {
+    while (pos < path.length && path.charCodeAt(pos) === 47) pos += 1;
+    if (pos >= path.length) break;
+    segments += 1;
+    if (segments >= 2) return true;
+    const next = path.indexOf("/", pos);
+    if (next < 0) break;
+    pos = next + 1;
+  }
+  return false;
+}
+
 export function gitURLValidation(url: string): StringKey | undefined {
   if (!HTTPS_PREFIX_RE.test(url) || WS_RE.test(url)) return "source.url.invalid";
+  if (!url.includes("/.")) {
+    const fast = FAST_HTTPS_GIT_URL_RE.exec(url);
+    if (fast) return hasTwoPathSegments(fast[1] ?? "") ? undefined : "source.url.invalid";
+  }
   try {
     const parsed = new URL(url);
     if (parsed.username || parsed.password || parsed.search || parsed.hash) return "source.url.credentials";
-    const path = parsed.pathname;
-    let segments = 0;
-    let pos = 0;
-    while (pos < path.length) {
-      while (pos < path.length && path.charCodeAt(pos) === 47) pos += 1;
-      if (pos >= path.length) break;
-      segments += 1;
-      if (segments >= 2) return undefined;
-      const next = path.indexOf("/", pos);
-      if (next < 0) break;
-      pos = next + 1;
-    }
-    return "source.url.invalid";
+    return hasTwoPathSegments(parsed.pathname) ? undefined : "source.url.invalid";
   } catch {
     return "source.url.invalid";
   }

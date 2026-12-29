@@ -49,6 +49,7 @@ async fn started(owner: &Link, dir: &Path, logged: &mut u64) -> String {
 
 #[tokio::test]
 async fn an_idle_host_whose_controller_is_gone_ends_after_its_wait() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-idle");
     let record = link::spawn(&launcher(), &orphan_spec(&dir, "s-orph-idle")).await.unwrap();
     let (owner, _) = connected(&record, 0).await;
@@ -73,6 +74,7 @@ async fn an_idle_host_whose_controller_is_gone_ends_after_its_wait() {
 
 #[tokio::test]
 async fn a_host_with_its_controller_connected_never_ends_for_idleness() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-kept");
     let record = link::spawn(&launcher(), &orphan_spec(&dir, "s-orph-kept")).await.unwrap();
     let lock = live_lock(&dir, &record);
@@ -95,6 +97,7 @@ async fn a_host_with_its_controller_connected_never_ends_for_idleness() {
 
 #[tokio::test]
 async fn a_host_keeps_a_running_turn_and_its_unlogged_end_for_the_next_daemon() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-turn");
     let record = link::spawn(&launcher(), &orphan_spec(&dir, "s-orph-turn")).await.unwrap();
     let (first, _) = connected(&record, 0).await;
@@ -131,6 +134,7 @@ async fn a_host_keeps_a_running_turn_and_its_unlogged_end_for_the_next_daemon() 
 /// a line, so no event ever came. The host's wait starts as it starts serving (review 1).
 #[tokio::test]
 async fn a_host_no_controller_ever_reached_ends_after_its_wait() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-never");
     let record = link::spawn(&launcher(), &orphan_spec(&dir, "s-orph-never")).await.unwrap();
     assert!(
@@ -145,6 +149,7 @@ async fn a_host_no_controller_ever_reached_ends_after_its_wait() {
 /// is told it exited; it logs the exit and the host ends as every host does (review 4).
 #[tokio::test]
 async fn a_daemon_connecting_while_the_harness_ends_is_told_it_exited() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-late");
     let term = dir.join("term");
     let agent = dir.join("agent");
@@ -181,6 +186,7 @@ async fn a_daemon_connecting_while_the_harness_ends_is_told_it_exited() {
 /// one that connects then logs it with the exit (review 5).
 #[tokio::test]
 async fn what_the_harness_writes_as_it_ends_waits_for_a_daemon() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-last");
     let agent = dir.join("agent");
     write_executable(
@@ -219,6 +225,7 @@ async fn what_the_harness_writes_as_it_ends_waits_for_a_daemon() {
 /// instead of running on for good (review 6).
 #[tokio::test]
 async fn an_end_whose_output_the_buffer_cap_holds_back_still_ends() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-cap");
     let agent = dir.join("agent");
     write_executable(
@@ -249,6 +256,7 @@ async fn an_end_whose_output_the_buffer_cap_holds_back_still_ends() {
 /// an exit that waits for this daemon).
 #[tokio::test]
 async fn a_daemon_connecting_during_a_capped_end_reads_every_line_and_the_exit() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-cap-late");
     let term = dir.join("term");
     let agent = dir.join("agent");
@@ -291,6 +299,7 @@ async fn a_daemon_connecting_during_a_capped_end_reads_every_line_and_the_exit()
 /// disconnected, and exits cleanly once the subagent finishes (`subagent_state_update`).
 #[tokio::test]
 async fn a_non_claude_host_with_live_acp_subagent_outlives_wait_until_subagent_ends() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-acp-sub");
     let finish = dir.join("finish");
     let agent = dir.join("agent");
@@ -357,6 +366,7 @@ async fn a_non_claude_host_with_live_acp_subagent_outlives_wait_until_subagent_e
 #[tokio::test]
 async fn an_antigravity_host_with_live_invoke_subagent_outlives_wait_and_ends_when_transcript_completes()
  {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("orph-agy-sub");
     let cid = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
     let log_dir =

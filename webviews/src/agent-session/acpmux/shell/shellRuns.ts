@@ -109,14 +109,14 @@ export class ShellRuns {
     const run: ShellRun = {
       id: crypto.randomUUID(),
       command,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
-      ...(where.sessionId ? { sessionId: where.sessionId } : {}),
       startedAt: this.now(),
       status: "running",
       output: "",
       truncated: false,
       version: 1,
     };
+    if (where.cwd) run.cwd = where.cwd;
+    if (where.sessionId) run.sessionId = where.sessionId;
     this.byId.set(run.id, run);
     this.runs = [...this.runs, run];
     this.emit();
@@ -130,14 +130,14 @@ export class ShellRuns {
     const run: ShellRun = {
       id: crypto.randomUUID(),
       command,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
-      ...(where.sessionId ? { sessionId: where.sessionId } : {}),
       startedAt: this.now(),
       status: "running",
       output: "",
       truncated: false,
       version: 1,
     };
+    if (where.cwd) run.cwd = where.cwd;
+    if (where.sessionId) run.sessionId = where.sessionId;
     this.byId.set(run.id, run);
     this.runs = [...this.runs, run];
     this.emit();
@@ -156,7 +156,7 @@ export class ShellRuns {
 
   private async pump(id: string, command: string, cwd?: string) {
     try {
-      const started = await this.callNative<{ id: string }>("shell.run", { command, ...(cwd ? { cwd } : {}) });
+      const started = await this.callNative<{ id: string }>("shell.run", cwd ? { command, cwd } : { command });
       await this.pumpHostRun(id, started.id);
     } catch (error) {
       this.update(id, {
@@ -181,11 +181,12 @@ export class ShellRuns {
         if (read.exit) {
           const stopped = this.stopping.has(id) && read.exit.code === undefined;
           const code = read.exit.code;
-          this.update(id, {
+          const patch: Partial<ShellRun> = {
             status: stopped ? "stopped" : code === 0 ? "done" : "failed",
-            ...(code !== undefined ? { exitCode: code } : {}),
             endedAt: this.now(),
-          });
+          };
+          if (code !== undefined) patch.exitCode = code;
+          this.update(id, patch);
           return;
         }
       }
@@ -241,11 +242,12 @@ export function composerShell(
   runs: ShellRuns,
   chat: { cwd?: string; sessionId?: string },
 ): (command: string) => ShellRun {
-  return (command) =>
-    runs.start(command, {
-      ...(chat.cwd ? { cwd: chat.cwd } : {}),
-      ...(chat.sessionId ? { sessionId: chat.sessionId } : {}),
-    });
+  return (command) => {
+    const where: { cwd?: string; sessionId?: string } = {};
+    if (chat.cwd) where.cwd = chat.cwd;
+    if (chat.sessionId) where.sessionId = chat.sessionId;
+    return runs.start(command, where);
+  };
 }
 
 // oxlint-disable-next-line no-control-regex

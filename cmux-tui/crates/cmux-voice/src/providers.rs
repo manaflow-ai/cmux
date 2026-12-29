@@ -5,10 +5,19 @@
 //! microphone. Keeping endpoint resolution and wire parsing here gives every
 //! surface the same provider names, safety rules, and error vocabulary.
 
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
+#[path = "providers_wire.rs"]
+mod wire;
+
+pub use wire::{
+    DiscoveryStatus, ProviderStatus, TranscriptionError, TranscriptionRequest,
+    TranscriptionResponse, build_request, classify_discovery_status, classify_status,
+    keychain_account, parse_response,
+};
 
 /// The provider selected in the dictation setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,74 +100,105 @@ pub struct ProviderDescriptor {
     pub capabilities: Capabilities,
 }
 
+const ON_DEVICE: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::OnDevice,
+    label: "On This Mac",
+    kind: ProviderKind::Local,
+    wire: Wire::BuiltIn,
+    key: KeyRequirement::None,
+    default_url: None,
+    default_model: None,
+    capabilities: Capabilities::NONE,
+};
+
+const OPEN_AI: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::OpenAi,
+    label: "OpenAI",
+    kind: ProviderKind::Cloud,
+    wire: Wire::OpenAiStyleTranscriptions,
+    key: KeyRequirement::Required,
+    default_url: Some("https://api.openai.com/v1"),
+    default_model: Some("gpt-4o-mini-transcribe"),
+    capabilities: Capabilities::BATCH,
+};
+
+const GROQ: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::Groq,
+    label: "Groq",
+    kind: ProviderKind::Cloud,
+    wire: Wire::OpenAiStyleTranscriptions,
+    key: KeyRequirement::Required,
+    default_url: Some("https://api.groq.com/openai/v1"),
+    default_model: Some("whisper-large-v3-turbo"),
+    capabilities: Capabilities::BATCH,
+};
+
+const LOCAL_SERVER: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::LocalServer,
+    label: "Local server",
+    kind: ProviderKind::Local,
+    wire: Wire::OpenAiStyleTranscriptions,
+    key: KeyRequirement::Optional,
+    default_url: Some("http://127.0.0.1:8000/v1"),
+    default_model: None,
+    capabilities: Capabilities::BATCH,
+};
+
+const WHISPER_CPP: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::WhisperCpp,
+    label: "whisper.cpp",
+    kind: ProviderKind::Local,
+    wire: Wire::WhisperCpp,
+    key: KeyRequirement::None,
+    default_url: Some("http://127.0.0.1:8080"),
+    default_model: None,
+    capabilities: Capabilities::BATCH,
+};
+
+const CUSTOM: ProviderDescriptor = ProviderDescriptor {
+    id: ProviderId::Custom,
+    label: "Custom server",
+    kind: ProviderKind::Cloud,
+    wire: Wire::OpenAiStyleTranscriptions,
+    key: KeyRequirement::Optional,
+    default_url: None,
+    default_model: None,
+    capabilities: Capabilities::BATCH,
+};
+
+const CATALOG: [ProviderDescriptor; 6] =
+    [ON_DEVICE, OPEN_AI, GROQ, LOCAL_SERVER, WHISPER_CPP, CUSTOM];
+
 /// All providers exposed by slice 1. The order is the settings order.
 pub const fn catalog() -> &'static [ProviderDescriptor] {
-    &[
-        ProviderDescriptor {
-            id: ProviderId::OnDevice,
-            label: "On This Mac",
-            kind: ProviderKind::Local,
-            wire: Wire::BuiltIn,
-            key: KeyRequirement::None,
-            default_url: None,
-            default_model: None,
-            capabilities: Capabilities::NONE,
-        },
-        ProviderDescriptor {
-            id: ProviderId::OpenAi,
-            label: "OpenAI",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Required,
-            default_url: Some("https://api.openai.com/v1"),
-            default_model: Some("gpt-4o-mini-transcribe"),
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::Groq,
-            label: "Groq",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Required,
-            default_url: Some("https://api.groq.com/openai/v1"),
-            default_model: Some("whisper-large-v3-turbo"),
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::LocalServer,
-            label: "Local server",
-            kind: ProviderKind::Local,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Optional,
-            default_url: Some("http://127.0.0.1:8000/v1"),
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::WhisperCpp,
-            label: "whisper.cpp",
-            kind: ProviderKind::Local,
-            wire: Wire::WhisperCpp,
-            key: KeyRequirement::None,
-            default_url: Some("http://127.0.0.1:8080"),
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::Custom,
-            label: "Custom server",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Optional,
-            default_url: None,
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-    ]
+    &CATALOG
 }
 
-fn descriptor(id: ProviderId) -> Option<&'static ProviderDescriptor> {
-    catalog().iter().find(|candidate| candidate.id == id)
+const fn descriptor(id: ProviderId) -> &'static ProviderDescriptor {
+    match id {
+        ProviderId::OnDevice => &ON_DEVICE,
+        ProviderId::OpenAi => &OPEN_AI,
+        ProviderId::Groq => &GROQ,
+        ProviderId::LocalServer => &LOCAL_SERVER,
+        ProviderId::WhisperCpp => &WHISPER_CPP,
+        ProviderId::Custom => &CUSTOM,
+    }
+}
+
+static DEFAULT_OPENAI_URL: OnceLock<Option<Url>> = OnceLock::new();
+static DEFAULT_GROQ_URL: OnceLock<Option<Url>> = OnceLock::new();
+static DEFAULT_LOCAL_SERVER_URL: OnceLock<Option<Url>> = OnceLock::new();
+static DEFAULT_WHISPER_CPP_URL: OnceLock<Option<Url>> = OnceLock::new();
+
+fn cached_default_url(id: ProviderId) -> Option<&'static Url> {
+    let (slot, raw) = match id {
+        ProviderId::OpenAi => (&DEFAULT_OPENAI_URL, "https://api.openai.com/v1"),
+        ProviderId::Groq => (&DEFAULT_GROQ_URL, "https://api.groq.com/openai/v1"),
+        ProviderId::LocalServer => (&DEFAULT_LOCAL_SERVER_URL, "http://127.0.0.1:8000/v1"),
+        ProviderId::WhisperCpp => (&DEFAULT_WHISPER_CPP_URL, "http://127.0.0.1:8080"),
+        ProviderId::OnDevice | ProviderId::Custom => return None,
+    };
+    slot.get_or_init(|| Url::parse(raw).ok()).as_ref()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,13 +214,6 @@ pub struct ResolvedProvider {
     pub descriptor: ProviderDescriptor,
     pub endpoint: Option<Url>,
     pub model: Option<String>,
-}
-
-/// The generic-password account used by the signed app for this provider and
-/// origin. The path is excluded, so changing a URL cannot reuse a key saved
-/// for another server.
-pub fn keychain_account(provider: ProviderId, endpoint: &Url) -> String {
-    format!("{}@{}", provider.as_str(), endpoint.origin().ascii_serialization())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -199,36 +232,52 @@ pub enum ResolveError {
 
 impl ProviderConfig {
     pub fn resolve(&self) -> Result<ResolvedProvider, ResolveError> {
-        let Some(provider) = descriptor(self.id).copied() else {
-            return Err(ResolveError::InvalidUrl);
-        };
+        let provider = *descriptor(self.id);
         if provider.wire == Wire::BuiltIn {
             return Ok(ResolvedProvider { descriptor: provider, endpoint: None, model: None });
         }
 
-        let raw_url = self
-            .url_override
-            .as_deref()
-            .or(provider.default_url)
-            .ok_or(ResolveError::MissingUrl)?;
-        let endpoint = Url::parse(raw_url).map_err(|_| ResolveError::InvalidUrl)?;
-        validate_endpoint(&endpoint, self.has_key)?;
+        let endpoint = if let Some(raw_url) = self.url_override.as_deref() {
+            let parsed = Url::parse(raw_url).map_err(|_| ResolveError::InvalidUrl)?;
+            validate_endpoint(&parsed, self.has_key)?;
+            parsed
+        } else if let Some(default_url) = cached_default_url(self.id) {
+            if provider.key == KeyRequirement::Required && !self.has_key {
+                return Err(ResolveError::MissingKey);
+            }
+            let model_str = self.model_override.as_deref().or(provider.default_model);
+            if matches!(provider.wire, Wire::OpenAiStyleTranscriptions)
+                && model_str.is_some_and(str::is_empty)
+            {
+                return Err(ResolveError::EmptyModel);
+            }
+            let model =
+                self.model_override.clone().or_else(|| provider.default_model.map(str::to_owned));
+            return Ok(ResolvedProvider {
+                descriptor: provider,
+                endpoint: Some(default_url.clone()),
+                model,
+            });
+        } else {
+            return Err(ResolveError::MissingUrl);
+        };
 
         if provider.key == KeyRequirement::Required && !self.has_key {
             return Err(ResolveError::MissingKey);
         }
-        let model =
-            self.model_override.clone().or_else(|| provider.default_model.map(str::to_owned));
+        let model_str = self.model_override.as_deref().or(provider.default_model);
         if matches!(provider.wire, Wire::OpenAiStyleTranscriptions)
-            && model.as_deref().is_some_and(str::is_empty)
+            && model_str.is_some_and(str::is_empty)
         {
             return Err(ResolveError::EmptyModel);
         }
+        let model =
+            self.model_override.clone().or_else(|| provider.default_model.map(str::to_owned));
         Ok(ResolvedProvider { descriptor: provider, endpoint: Some(endpoint), model })
     }
 }
 
-fn validate_endpoint(url: &Url, has_key: bool) -> Result<(), ResolveError> {
+pub(super) fn validate_endpoint(url: &Url, has_key: bool) -> Result<(), ResolveError> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err(ResolveError::InvalidUrl);
     }
@@ -260,295 +309,13 @@ fn is_private_network(url: &Url) -> bool {
                 || (first == 192 && second == 168)
         }
         Some(Host::Ipv6(address)) => {
-            let first = address.segments()[0];
+            let [first, ..] = address.segments();
             address.is_loopback() || first & 0xfe00 == 0xfc00
         }
         Some(Host::Domain(_)) | None => false,
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct TranscriptionRequest {
-    pub url: Url,
-    pub bearer_token: Option<String>,
-    pub model: Option<String>,
-    pub file_name: String,
-    pub audio: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptionResponse {
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderStatus {
-    Unauthorized,
-    BadEndpoint,
-    Rejected,
-    TooLarge,
-    RateLimited,
-    ProviderError,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiscoveryStatus {
-    Unsupported,
-    Provider(ProviderStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum TranscriptionError {
-    #[error(transparent)]
-    InvalidProvider(#[from] ResolveError),
-    #[error("recording is empty")]
-    EmptyAudio,
-    #[error("recording is larger than 24 MiB")]
-    TooLarge,
-    #[error("provider returned HTTP {0:?}")]
-    Provider(ProviderStatus),
-    #[error("provider response did not contain transcription text")]
-    BadResponse,
-    #[error("response JSON was invalid")]
-    InvalidJson,
-}
-
-pub fn build_request(
-    resolved: &ResolvedProvider,
-    bearer_token: Option<&str>,
-    file_name: impl Into<String>,
-    audio: &[u8],
-) -> Result<TranscriptionRequest, TranscriptionError> {
-    if audio.is_empty() {
-        return Err(TranscriptionError::EmptyAudio);
-    }
-    if audio.len() > MAX_AUDIO_BYTES {
-        return Err(TranscriptionError::TooLarge);
-    }
-    let Some(mut url) = resolved.endpoint.clone() else {
-        return Err(TranscriptionError::BadResponse);
-    };
-    let has_key = bearer_token.is_some_and(|token| !token.is_empty());
-    validate_endpoint(&url, has_key)?;
-    if resolved.descriptor.key == KeyRequirement::Required && !has_key {
-        return Err(ResolveError::MissingKey.into());
-    }
-    let path = match resolved.descriptor.wire {
-        Wire::OpenAiStyleTranscriptions => "audio/transcriptions",
-        Wire::WhisperCpp => "inference",
-        Wire::BuiltIn => return Err(TranscriptionError::BadResponse),
-    };
-    let base = url.path().trim_end_matches('/');
-    url.set_path(&format!("{base}/{path}"));
-    Ok(TranscriptionRequest {
-        url,
-        bearer_token: bearer_token.filter(|token| !token.is_empty()).map(str::to_owned),
-        model: resolved.model.clone(),
-        file_name: file_name.into(),
-        audio: audio.to_vec(),
-    })
-}
-
-pub fn parse_response(body: &[u8]) -> Result<TranscriptionResponse, TranscriptionError> {
-    let response: TranscriptionResponse =
-        serde_json::from_slice(body).map_err(|_| TranscriptionError::InvalidJson)?;
-    if response.text.trim().is_empty() {
-        return Err(TranscriptionError::BadResponse);
-    }
-    Ok(response)
-}
-
-pub fn classify_status(status: u16) -> Result<(), TranscriptionError> {
-    let failure = match status {
-        200..=299 => return Ok(()),
-        401 | 403 => ProviderStatus::Unauthorized,
-        404 | 405 => ProviderStatus::BadEndpoint,
-        413 => ProviderStatus::TooLarge,
-        422 | 400 => ProviderStatus::Rejected,
-        429 => ProviderStatus::RateLimited,
-        500..=599 => ProviderStatus::ProviderError,
-        _ => ProviderStatus::ProviderError,
-    };
-    Err(TranscriptionError::Provider(failure))
-}
-
-pub fn classify_discovery_status(status: u16) -> Result<(), DiscoveryStatus> {
-    let failure = match status {
-        200..=299 => return Ok(()),
-        404 | 405 => return Err(DiscoveryStatus::Unsupported),
-        401 | 403 => ProviderStatus::Unauthorized,
-        413 => ProviderStatus::TooLarge,
-        422 | 400 => ProviderStatus::Rejected,
-        429 => ProviderStatus::RateLimited,
-        500..=599 => ProviderStatus::ProviderError,
-        _ => ProviderStatus::ProviderError,
-    };
-    Err(DiscoveryStatus::Provider(failure))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn catalog_matches_slice_one() {
-        assert_eq!(catalog().len(), 6);
-        assert_eq!(catalog()[1].default_url, Some("https://api.openai.com/v1"));
-        assert_eq!(catalog()[4].wire, Wire::WhisperCpp);
-    }
-
-    #[test]
-    fn resolves_default_hosted_provider() {
-        let resolved = ProviderConfig {
-            id: ProviderId::OpenAi,
-            url_override: None,
-            model_override: None,
-            has_key: true,
-        }
-        .resolve()
-        .expect("default OpenAI endpoint resolves");
-        assert_eq!(resolved.endpoint.as_ref().map(Url::as_str), Some("https://api.openai.com/v1"));
-        assert_eq!(resolved.model.as_deref(), Some("gpt-4o-mini-transcribe"));
-    }
-
-    #[test]
-    fn refuses_key_on_remote_http() {
-        let result = ProviderConfig {
-            id: ProviderId::Custom,
-            url_override: Some("http://voice.example.test/v1".into()),
-            model_override: None,
-            has_key: true,
-        }
-        .resolve();
-        assert_eq!(result, Err(ResolveError::InsecureRemoteUrl));
-    }
-
-    #[test]
-    fn allows_keyless_private_http() {
-        let resolved = ProviderConfig {
-            id: ProviderId::Custom,
-            url_override: Some("http://192.168.1.9:8000/v1".into()),
-            model_override: None,
-            has_key: false,
-        }
-        .resolve()
-        .expect("keyless private server is allowed");
-        assert_eq!(resolved.endpoint.as_ref().map(Url::as_str), Some("http://192.168.1.9:8000/v1"));
-        assert!(build_request(&resolved, None, "clip.wav", b"RIFF").is_ok());
-        assert_eq!(
-            build_request(&resolved, Some("secret"), "clip.wav", b"RIFF").err(),
-            Some(TranscriptionError::InvalidProvider(ResolveError::InsecureRemoteUrl))
-        );
-    }
-
-    #[test]
-    fn refuses_keyless_remote_http() {
-        let result = ProviderConfig {
-            id: ProviderId::Custom,
-            url_override: Some("http://voice.example.test/v1".into()),
-            model_override: None,
-            has_key: false,
-        }
-        .resolve();
-        assert_eq!(result, Err(ResolveError::InsecureRemoteUrl));
-    }
-
-    #[test]
-    fn refuses_keyless_link_local_http() {
-        for url in ["http://169.254.1.1/v1", "http://[fe80::1]/v1"] {
-            let result = ProviderConfig {
-                id: ProviderId::Custom,
-                url_override: Some(url.into()),
-                model_override: None,
-                has_key: false,
-            }
-            .resolve();
-            assert_eq!(result, Err(ResolveError::InsecureRemoteUrl), "{url}");
-        }
-    }
-
-    #[test]
-    fn builds_openai_style_request_and_parses_text() {
-        let resolved = ProviderConfig {
-            id: ProviderId::OpenAi,
-            url_override: None,
-            model_override: None,
-            has_key: true,
-        }
-        .resolve()
-        .expect("provider resolves");
-        assert_eq!(
-            build_request(&resolved, None, "clip.wav", b"RIFF").err(),
-            Some(TranscriptionError::InvalidProvider(ResolveError::MissingKey))
-        );
-        let request =
-            build_request(&resolved, Some("secret"), "clip.wav", b"RIFF").expect("request builds");
-        assert_eq!(request.url.as_str(), "https://api.openai.com/v1/audio/transcriptions");
-        assert_eq!(request.model.as_deref(), Some("gpt-4o-mini-transcribe"));
-        assert_eq!(parse_response(br#"{"text":"hello"}"#).expect("response parses").text, "hello");
-        assert_eq!(parse_response(br#"{"text":"   "}"#), Err(TranscriptionError::BadResponse));
-        assert_eq!(
-            resolved
-                .endpoint
-                .as_ref()
-                .map(|endpoint| keychain_account(ProviderId::OpenAi, endpoint)),
-            Some("openai@https://api.openai.com".to_owned())
-        );
-    }
-
-    #[test]
-    fn maps_provider_failures_to_closed_set() {
-        assert_eq!(
-            classify_status(401),
-            Err(TranscriptionError::Provider(ProviderStatus::Unauthorized))
-        );
-        assert_eq!(
-            classify_status(429),
-            Err(TranscriptionError::Provider(ProviderStatus::RateLimited))
-        );
-        assert_eq!(
-            classify_status(503),
-            Err(TranscriptionError::Provider(ProviderStatus::ProviderError))
-        );
-    }
-
-    #[test]
-    fn discovery_404_and_405_are_optional_unsupported() {
-        assert_eq!(classify_discovery_status(404), Err(DiscoveryStatus::Unsupported));
-        assert_eq!(classify_discovery_status(405), Err(DiscoveryStatus::Unsupported));
-    }
-
-    #[test]
-    fn discovery_success_accepts_successful_responses() {
-        assert_eq!(classify_discovery_status(200), Ok(()));
-        assert_eq!(classify_discovery_status(204), Ok(()));
-    }
-
-    #[test]
-    fn discovery_failures_preserve_provider_categories() {
-        assert_eq!(
-            classify_discovery_status(401),
-            Err(DiscoveryStatus::Provider(ProviderStatus::Unauthorized))
-        );
-        assert_eq!(
-            classify_discovery_status(429),
-            Err(DiscoveryStatus::Provider(ProviderStatus::RateLimited))
-        );
-        assert_eq!(
-            classify_discovery_status(503),
-            Err(DiscoveryStatus::Provider(ProviderStatus::ProviderError))
-        );
-    }
-
-    #[test]
-    fn transcription_404_and_405_remain_bad_endpoint() {
-        assert_eq!(
-            classify_status(404),
-            Err(TranscriptionError::Provider(ProviderStatus::BadEndpoint))
-        );
-        assert_eq!(
-            classify_status(405),
-            Err(TranscriptionError::Provider(ProviderStatus::BadEndpoint))
-        );
-    }
-}
+#[path = "providers_tests.rs"]
+mod tests;

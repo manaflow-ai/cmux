@@ -294,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.popups.makePageInfoWebContent = Self.makePageInfoWebContent
         let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger, profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks, contextMenus: services.contextMenus, activeLook: services.activeLook, makePageInfoWebContent: Self.makePageInfoWebContent)
         // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
-        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
+        webAuthHandler = WebAuthSessionHandler.install(opener: webAuthWindows) { GitHubInstallSheet.wire(broker: $0, auth: services.cloud.auth) { BrowserExternalApps.shared.ownReturn = $0 } }; webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         // A cmux tab's return to this app (GitHub's completion, the sign-in callback): same route, no prompt, its tab closes.

@@ -6,13 +6,19 @@ import CmuxNextDesign
 public final class TerminalDictationPreview: NSView {
     private let label = ThemedLabel(labelWithString: "")
     private let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, interactive: false, tone: .neutralGlass(.transient))
+    private var appliedVolatileText: String?
+    var textApplyCount = 0
+
+    private static func labelColor() -> NSColor { // theme-scoped
+        Palette.toastText(.secondary)
+    }
 
     public init() {
         super.init(frame: .zero)
         glass.translatesAutoresizingMaskIntoConstraints = false
         label.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
         // Fitted to the toast glass it draws on, in the theme's tint.
-        label.themeColor = { Palette.toastText(.secondary) }
+        label.themeColor = Self.labelColor
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -42,14 +48,19 @@ public final class TerminalDictationPreview: NSView {
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     public func show(volatileText: String) {
+        if !isHidden, appliedVolatileText == volatileText { return }
+        appliedVolatileText = volatileText
+        textApplyCount += 1
         let text = volatileText.isEmpty ? "Listening…" : "Listening… \(volatileText)"
-        label.stringValue = text
+        if label.stringValue != text { label.stringValue = text }
         setAccessibilityLabel(text)
-        isHidden = false
+        if isHidden { isHidden = false }
     }
 
     public func hide() {
-        isHidden = true
-        label.stringValue = ""
+        guard !isHidden || appliedVolatileText != nil || !label.stringValue.isEmpty else { return }
+        appliedVolatileText = nil
+        if !isHidden { isHidden = true }
+        if !label.stringValue.isEmpty { label.stringValue = "" }
     }
 }

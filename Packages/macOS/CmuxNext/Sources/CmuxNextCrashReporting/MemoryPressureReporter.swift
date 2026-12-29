@@ -1,5 +1,4 @@
 public import CmuxNextCompat
-import CmuxNextWakeups
 public import Darwin
 public import Foundation
 public import Sentry

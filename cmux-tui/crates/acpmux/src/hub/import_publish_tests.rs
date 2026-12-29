@@ -12,6 +12,7 @@ struct ReceiptWatch {
     open_at_receipt: Arc<StdMutex<Option<bool>>>,
 }
 
+impl crate::store::StoreOps for ReceiptWatch {}
 impl Store for ReceiptWatch {
     fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
         self.inner.list()

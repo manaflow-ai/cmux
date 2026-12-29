@@ -21,6 +21,8 @@
 # Prints `FRSW side=on|off title=0|1 rows=a,b,... presses=... classic_dialog=0|1 {...}` per side, then `FRSW exit=N`
 # (0: on shows the title and agents, account and cli, plus classic when Classic state is on this Mac; off shows no title).
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/first-run-setup-walk"
@@ -57,7 +59,7 @@ cleanup() {
   # Only what the Classic seed made: its session file, and its folder when the seed created the folder.
   [[ -n "$seeded_file" ]] && rm -f "$seeded_file"
   [[ -n "$seeded_dir" ]] && rm -rf "$seeded_dir"
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -73,12 +75,12 @@ elif [[ -n "$build_job" ]]; then
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 else
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "FRSW download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "FRSW" || { echo "FRSW download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   app="$work/app/cmux NIGHTLY.app"
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-  hdiutil detach "$mnt" >/dev/null || exit 3
+  measure_detach_dmg "$mnt" || exit 3
   mnt=""
 fi
 [[ -n "$app" && -f "$app/Contents/Info.plist" ]] || { echo "FRSW no app in the supplied artifact" >&2; exit 3; }

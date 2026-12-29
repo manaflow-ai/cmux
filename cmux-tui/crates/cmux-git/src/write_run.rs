@@ -144,10 +144,12 @@ impl WriteGit<'_> {
 /// Kills git and anything it started, so the output pipes close.
 fn stop(child: &mut Child) {
     #[cfg(unix)]
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+    if let Ok(group) = libc::pid_t::try_from(child.id())
+        && let Some(pgid) = group.checked_neg()
+    {
         // SAFETY: `kill` takes plain integers; the group is the one git leads.
         unsafe {
-            libc::kill(-group, libc::SIGKILL);
+            libc::kill(pgid, libc::SIGKILL);
         }
     }
     let _ = child.kill();
@@ -168,7 +170,9 @@ fn drain(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
                 if read > room {
                     truncated = true;
                 }
-                kept.extend_from_slice(&chunk[..read.min(room)]);
+                if let Some(slice) = chunk.get(..read.min(room)) {
+                    kept.extend_from_slice(slice);
+                }
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(_) => break,

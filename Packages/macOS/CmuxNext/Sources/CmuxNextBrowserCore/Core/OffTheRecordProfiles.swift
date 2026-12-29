@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Browser profiles that keep nothing on disk: the store of an incognito

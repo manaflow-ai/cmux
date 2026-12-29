@@ -34,11 +34,6 @@ path = "tests/it/main.rs"
 name = "it_env"
 path = "tests/it_env/main.rs"
 
-# calls unsafe std::env::set_var("MCP_HUB_TEST_SECRET", ...)
-[[test]]
-name = "mcp_hub"
-path = "tests/mcp_hub.rs"
-
 # chief-evals.yml / evals/run.sh deterministic eval suite (all 10 eval_*.rs modules).
 [[test]]
 name = "eval_suite"

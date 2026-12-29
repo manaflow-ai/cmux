@@ -9,7 +9,9 @@ machine could miss. Every test runs even after a failure so one red run names
 every failing file, and each test's output prints as one block when it ends.
 
 With `--shard K/N` it runs only the K-th of N parts of the lanes' tests, so N
-machines can share a lane. The parts are balanced by the seconds each test took
+machines can share a lane. With `--budget S` no test starts once S seconds have passed: the ones left are named
+as not run (a warning, not a failure), and a test still running then gets BUDGET_GRACE_SECONDS more before it is
+killed, so a wide selection ends with a verdict on what ran instead of its step's timeout (BUDGET, below). The parts are balanced by the seconds each test took
 in CI (SECONDS_FILE; a test without a record counts UNKNOWN_SECONDS), longest
 first onto the least loaded part, and each part keeps registry order.
 """
@@ -18,15 +20,25 @@ from __future__ import annotations
 
 import argparse
 import ast
+from datetime import datetime, timezone
+import hashlib
+import http.client
 import json
 import math
 import os
+import platform
+import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +62,12 @@ UNKNOWN_SECONDS = 5.0
 # tests/test_cmux_next_prepush_gate.py, which runs 4x sharded in cmux-next-slow-checks.txt)
 # cannot bottleneck the lane past the step timeout.
 DEFAULT_FILE_SHARDS = 4
+# When a lane/shard runs only a single unittest_shard-capable suite (such as
+# tests/test_cmux_next_prepush_gate.py in python-tests-reading-changes-1), allow up to
+# MAX_SOLO_FILE_SHARDS workers so idle CPUs cut the straggler wall time.
+MAX_SOLO_FILE_SHARDS = 6
+# Optional sitecustomize shim that routes yaml.safe_load to CSafeLoader (~11x faster workflow parsing).
+FAST_YAML_DIR = Path(__file__).resolve().parent / "fast_yaml"
 
 
 @dataclass
@@ -58,6 +76,8 @@ class Result:
     returncode: int
     seconds: float
     output: str
+    budget_cut: bool = False  # killed by the --budget grace, not by its own timeout
+    cached: bool = False
 
 
 def environment_for(entry: dict[str, object]) -> dict[str, str]:
@@ -72,6 +92,53 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
     if "fish" in requirements and shutil.which("fish", path=env.get("PATH")) is None:
         raise SystemExit(f"{entry.get('path')}: lane requires fish on PATH")
     return env
+
+
+# --budget: a running test's grace past the budget before it is killed (a failure, as any timeout). Why: on the base
+# tier python-tests-reading-changes selects by every path changed since the last green tip, so a red streak widened
+# the selection until it ran past the step's 900 s with no verdict at all (base linux run 46582641561, 2026-12-01:
+# test_app_ffi_release_workflow.py alone took 327 s, then new_red_only.sh ran the whole selection again on the base).
+BUDGET_GRACE_SECONDS = 60.0
+RETRY_TIMEOUT_SECONDS = 120.0
+RETRY_MIN_SECONDS = 30.0
+# A test whose recorded time (SECONDS_FILE) is past RETRY_TIMEOUT_SECONDS gets this many times its record when it runs
+# alone, or it can never pass the retry: test_app_ffi_release_workflow.py (319.7 s recorded) was killed at 120 s alone on
+# cmux#81758, #81636, #81750 and #81541 (2026-12-12) and counted as a new red while the base ran it green in 237-321 s.
+RETRY_RECORD_FACTOR = 1.5
+
+
+def retry_timeout(path: str, seconds: dict[str, float], room: float | None) -> float:
+    """Seconds a budget-killed test gets alone: the floor, or 1.5x its recorded time, never past the step's room."""
+    want = max(RETRY_TIMEOUT_SECONDS, RETRY_RECORD_FACTOR * seconds.get(path, 0.0))
+    return want if room is None else min(want, room)
+
+
+def step_room() -> float | None:
+    """Seconds left before CI_STEP_DEADLINE (epoch) less a margin; None when no deadline is set."""
+    raw = os.environ.get("CI_STEP_DEADLINE", "")
+    try:
+        return float(raw) - time.time() - 60.0
+    except ValueError:
+        return None
+
+
+def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, deadline: float | None,
+                extra_args: tuple[str, ...] = ()) -> Result | None:
+    """run_one, or None (not run) once DEADLINE (time.monotonic()) has passed; its timeout ends by the grace."""
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        if left + BUDGET_GRACE_SECONDS < timeout:
+            timeout = left + BUDGET_GRACE_SECONDS
+            cut = True
+        else:
+            cut = False
+    else:
+        cut = False
+    result = run_one(path, env, log_path, timeout, extra_args) if extra_args else run_one(path, env, log_path, timeout)
+    result.budget_cut = cut and result.returncode == TIMEOUT_EXIT
+    return result
 
 
 def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
@@ -91,6 +158,12 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
         home = log_path.with_suffix(".home")
         home.mkdir(mode=0o700, exist_ok=True)
         env = {**env, "CFFIXED_USER_HOME": str(home)}
+    if env.get("CMUX_FAST_YAML") != "0" and FAST_YAML_DIR.is_dir():
+        shim = str(FAST_YAML_DIR)
+        cur = env.get("PYTHONPATH", "")
+        parts = [part for part in cur.split(os.pathsep) if part]
+        if shim not in parts:
+            env = {**env, "PYTHONPATH": os.pathsep.join([shim, *parts])}
     started = time.monotonic()
     try:
         with log_path.open("wb") as log:
@@ -174,7 +247,12 @@ def _is_main_guard(node: ast.If) -> bool:
 def supports_unittest_shard(path: Path) -> bool:
     """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` body."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        # An ASCII source without this identifier cannot contain the call.
+        # Non-ASCII identifiers can normalize to unittest_shard in the AST.
+        if "unittest_shard" not in source and source.isascii():
+            return False
+        tree = ast.parse(source)
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
         return False
     for node in tree.body:
@@ -193,10 +271,10 @@ def supports_unittest_shard(path: Path) -> bool:
     return False
 
 
-def file_shard_count(path: str, jobs: int) -> int:
+def file_shard_count(path: str, jobs: int, *, max_shards: int = DEFAULT_FILE_SHARDS) -> int:
     if jobs <= 1:
         return 1
-    return min(DEFAULT_FILE_SHARDS, jobs) if supports_unittest_shard(ROOT / path) else 1
+    return min(max_shards, jobs) if supports_unittest_shard(ROOT / path) else 1
 
 
 def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
@@ -213,7 +291,8 @@ def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
         for result in shard_results
         if result.output
     ]
-    return Result(path, returncode, seconds, "".join(chunks))
+    return Result(path, returncode, seconds, "".join(chunks),
+                  budget_cut=any(result.budget_cut for result in shard_results))
 
 
 def concurrent_submit_order(paths: list[str], seconds: dict[str, float],
@@ -235,6 +314,433 @@ def report(result: Result) -> None:
     sys.stdout.flush()
 
 
+_PRISM_LANE_AC_SCOPE = "ci-python-lane"
+_PRISM_LANE_AC_SCHEMA = "cmux-python-test-lane/v1"
+_PRISM_LANE_AC_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_OUTPUT_BYTES = 56000
+_PRISM_MAX_BODY_BYTES = 60000
+_PRISM_HAS_BATCH_SIZE = 256
+_PRISM_OVERLAY_ROOTS = ("scripts/ci", "tests")
+_PRISM_DIFF_OR_HISTORY_RE = re.compile(
+    r"\bgit\s+(-C\s+\S+\s+)?(diff|log|rev-list|show|blame|merge-base|submodule)\b"
+    r"""|["']git["'],\s*(["']-C["'],\s*[^,]+,\s*)?["'](diff|log|rev-list|show|blame|merge-base|submodule)["']"""
+    r"|merge-base|HEAD\^|HEAD~|BASE_SHA|BASE_REF|GITHUB_BASE|GITHUB_EVENT_PATH"
+    r"|guard_delta|CI_PATHS_FILE|CMUX_GUARDS_BASE_SHA|CMUX_NEW_RED_ONLY"
+)
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_PYTHON_LANE_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"])
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    for cand in candidates:
+        if _prism_probe_socket(cand):
+            return cand
+    return ""
+
+
+def _prism_ac_has_batch(sock_path: str, digests: list[str]) -> set[str] | None:
+    if not sock_path or not digests:
+        return set()
+    prefix = f"{_PRISM_LANE_AC_SCOPE}/"
+    present: set[str] = set()
+    for i in range(0, len(digests), _PRISM_HAS_BATCH_SIZE):
+        chunk = digests[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [prefix + d for d in chunk]}, separators=(",", ":")).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                return None
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("present"), list):
+                return None
+            for k in data["present"]:
+                if isinstance(k, str):
+                    present.add(k[len(prefix):] if k.startswith(prefix) else k)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_LANE_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if data.get("schema") != _PRISM_LANE_AC_SCHEMA or data.get("ok") is not True:
+            return None
+        if not isinstance(data.get("output"), str):
+            return None
+        return data
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+    try:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return False
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_LANE_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_LANE_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_git(repo: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _prism_is_overlay_rel(rel: str) -> bool:
+    for root in _PRISM_OVERLAY_ROOTS:
+        prefix = root.rstrip("/") + "/"
+        if rel == root or rel.startswith(prefix):
+            return True
+    return False
+
+
+def _prism_overlay_state(repo: Path) -> tuple[dict[str, tuple[str, str]], str] | None:
+    """Return `(overlay_map, overlay_digest)` when dirty/untracked paths exist ONLY under ci-stable overlay roots.
+
+    ci-stable overlays (RFD 0284) write `scripts/ci/` and `tests/` onto the checkout without committing them.
+    Every modified/untracked/deleted overlay path is hashed from disk and merged into `stage_map` (Tier A) and
+    `overlay_digest` (Tier B). Any dirty/untracked path outside `scripts/ci/` and `tests/`, or any overlay symlink,
+    returns None (fail closed).
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    overlay_rels: set[str] = set()
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return None
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _prism_is_overlay_rel(rel):
+            return None
+        overlay_rels.add(rel)
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return None
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _prism_is_overlay_rel(orig):
+                return None
+            overlay_rels.add(orig)
+
+    overlay_map: dict[str, tuple[str, str]] = {}
+    for rel in sorted(overlay_rels):
+        p = repo / rel
+        if p.is_symlink():
+            return None
+        if not p.exists():
+            overlay_map[rel] = ("deleted", "")
+            continue
+        if not p.is_file():
+            return None
+        try:
+            dig = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        overlay_map[rel] = ("overlay-file", dig)
+
+    digest = hashlib.sha256(
+        json.dumps(sorted(overlay_map.items()), separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return overlay_map, digest
+
+
+def _prism_repo_is_clean(repo: Path) -> bool:
+    return _prism_overlay_state(repo) is not None
+
+
+def _prism_stage_map(repo: Path) -> dict[str, tuple[str, str]] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "--stage", "-z"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    staged: dict[str, tuple[str, str]] = {}
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("utf-8", errors="replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1:])
+        staged[rel] = (meta[0], meta[1])
+    return staged
+
+
+def _prism_build_test_cache_keys(
+    repo: Path,
+    entries: list[dict[str, object]],
+    *,
+    overlay_map: dict[str, tuple[str, str]] | None = None,
+    overlay_digest: str = "",
+) -> dict[str, str]:
+    """Compute per-test content-addressed prismd AC keys for clean-tree Python lane tests.
+
+    - Fail-closed (omits key) for any test whose source (or reached test helper) reads git history,
+      git diffs, CI_PATHS_FILE, BASE_SHA, guard_delta, or GITHUB_EVENT_PATH.
+    - Tier A (cross-commit scoped): uses guard_step_inputs.py's audit-verified closed input graph
+      (files, data, folders, globs, modules) against a single `git ls-files --stage -z` snapshot
+      merged with any ci-stable overlay files under `scripts/ci/` and `tests/`, so unrelated
+      edits/commits never invalidate unchanged tests in the same shard!
+    - Tier B (whole-tree non-diff-sensitive): keys on `HEAD^{tree}` + `HEAD^1^{tree}` + `overlay_digest`
+      when a pure test walks the repo root or has dynamic non-diff reads.
+    """
+    head_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^{tree}")
+    if not head_tree:
+        return {}
+    parent_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^1^{tree}") or "none"
+    if overlay_map is None:
+        state = _prism_overlay_state(repo)
+        if state is None:
+            return {}
+        overlay_map, overlay_digest = state
+    stage_map = _prism_stage_map(repo)
+    if stage_map is None:
+        return {}
+    for rel, entry_val in overlay_map.items():
+        if entry_val[0] == "deleted":
+            stage_map.pop(rel, None)
+        else:
+            stage_map[rel] = entry_val
+    try:
+        runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+    except OSError:
+        return {}
+
+    gsi_mod = None
+    gsi_tree = None
+    try:
+        import guard_step_inputs as _gsi  # noqa: PLC0415
+
+        gsi_mod = _gsi
+        gsi_tree = _gsi.Tree(repo)
+    except Exception:  # noqa: BLE001 - fail-open to whole-tree tier if guard_step_inputs unavailable
+        gsi_mod = None
+        gsi_tree = None
+
+    cmux_now = os.environ.get("CMUX_NOW_EPOCH", "")
+    today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
+        "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    }
+    fast_yaml_flag = os.environ.get("CMUX_FAST_YAML", "1")
+    all_tracked_sorted = sorted(stage_map.keys())
+    text_cache: dict[str, str] = {}
+
+    def _read_text(rel: str) -> str:
+        if rel not in text_cache:
+            try:
+                text_cache[rel] = (repo / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text_cache[rel] = ""
+        return text_cache[rel]
+
+    keys: dict[str, str] = {}
+    for entry in entries:
+        path = str(entry["path"])
+        test_text = _read_text(path)
+        if not test_text or _PRISM_DIFF_OR_HISTORY_RE.search(test_text):
+            continue
+        reqs = sorted(str(r) for r in (entry.get("requirements") or []))
+        base_doc = {
+            "schema": _PRISM_LANE_AC_SCHEMA,
+            "path": path,
+            "runner_sha256": runner_sha,
+            "fast_yaml": fast_yaml_flag,
+            "requirements": reqs,
+            "platform": sys.platform,
+            "arch": platform.machine(),
+            "py": f"{sys.version_info.major}.{sys.version_info.minor}",
+            "today": today_key,
+        }
+
+        scoped_inputs: list[list[str]] | None = None
+        diff_sensitive = False
+        if gsi_mod is not None and gsi_tree is not None:
+            try:
+                inp = gsi_mod.step_inputs(gsi_tree, f"python3 {path}", None, frozenset())
+            except Exception:  # noqa: BLE001
+                inp = None
+            if inp is not None:
+                # Check any reached code files for diff/history markers too.
+                for reached_file in inp.files:
+                    if reached_file != path and _PRISM_DIFF_OR_HISTORY_RE.search(_read_text(reached_file)):
+                        diff_sensitive = True
+                        break
+                if diff_sensitive:
+                    continue
+                if not inp.whole and not inp.opaque:
+                    matched: list[list[str]] = []
+                    for rel in all_tracked_sorted:
+                        if rel == path or inp.reaches(rel):
+                            mode, oid = stage_map[rel]
+                            matched.append([rel, mode, oid])
+                    # Also bind any explicit non-existent files named by inp.files/inp.data
+                    for rel in sorted((inp.files | inp.data) - stage_map.keys()):
+                        matched.append([rel, "absent", ""])
+                    scoped_inputs = matched
+
+        if scoped_inputs is not None:
+            key_doc = {**base_doc, "tier": "scoped", "inputs": scoped_inputs}
+        else:
+            key_doc = {
+                **base_doc,
+                "tier": "repo-tree",
+                "head_tree": head_tree,
+                "parent_tree": parent_tree,
+                "overlay_digest": overlay_digest,
+            }
+        keys[path] = hashlib.sha256(
+            json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    return keys
+
 def main(argv: list[str]) -> int:
     if "--list" not in argv:
         # A fleet host that runs no tests (a person's own Mac) refuses and names the fleet command
@@ -244,23 +750,36 @@ def main(argv: list[str]) -> int:
 
         fleet_test_host.refuse_here()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
+    chosen_lanes = parser.add_mutually_exclusive_group(required=True)
+    chosen_lanes.add_argument("--lane", action="append", help="lane to run; repeat to run several together")
+    # The manual lane is inventory: no workflow step runs its files, so a red one stayed red unseen
+    # (tests/test_ci_fork_runner_routing.py, parked manual while red). The post-merge batch sweeps it
+    # at the merged tip (cmux-next-tooling-tests-batch.yml, job manual-lane); a pull request never does.
+    chosen_lanes.add_argument("--manual-sweep", action="store_true",
+                              help="run every manual-lane test (the post-merge sweep; --lane manual still refuses)")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds before one test is killed")
+    parser.add_argument("--budget", type=float, help="seconds after which no test starts (the rest: not run, a warning)")
     parser.add_argument("--list", action="store_true", help="print lane members without executing them")
     parser.add_argument("--shard", type=shard_argument, help="K/N: run only the K-th of N balanced parts")
     parser.add_argument("--path", action="append", default=[],
                         help="run only this registered test (repeatable; before --shard splits them). "
                              "scripts/ci/affected_tests.py passes the tests a change selects")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable fail-open local prismd Action Cache lookup/write for pure Python lane tests")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         raise SystemExit("--jobs must be at least 1")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise SystemExit("--timeout must be a positive finite number")
+    if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
+        raise SystemExit("--budget must be a positive finite number")
 
-    for lane in args.lane:
+    for lane in args.lane or []:
         if lane in NON_RUNNABLE_LANES:
             raise SystemExit(f"{lane!r} is inventory, not an executable lane")
+    if args.manual_sweep:
+        args.lane = ["manual"]
 
     try:
         entries = load_tree(ROOT)
@@ -294,12 +813,45 @@ def main(argv: list[str]) -> int:
     # Resolve every environment before starting anything so a missing
     # requirement fails fast instead of after minutes of other tests.
     planned = [(str(entry["path"]), environment_for(entry), entry.get("serial") is True) for entry in tests]
+    prism_sock = ""
+    prism_head_sha = ""
+    prism_overlay_digest = ""
+    prism_keys: dict[str, str] = {}
+    prism_cached_results: dict[str, Result] = {}
+    if not args.no_prism_cache and planned:
+        prism_sock = _prism_resolve_socket()
+        overlay_state = _prism_overlay_state(ROOT) if prism_sock else None
+        if prism_sock and overlay_state is not None:
+            prism_head_sha = _prism_git(ROOT, "rev-parse", "--verify", "HEAD") or ""
+            if prism_head_sha:
+                overlay_map, prism_overlay_digest = overlay_state
+                prism_keys = _prism_build_test_cache_keys(
+                    ROOT, tests, overlay_map=overlay_map, overlay_digest=prism_overlay_digest
+                )
+                if prism_keys:
+                    present = _prism_ac_has_batch(prism_sock, list(dict.fromkeys(prism_keys.values())))
+                    for path, _, _ in planned:
+                        ck = prism_keys.get(path)
+                        if ck and (present is None or ck in present):
+                            t_hit = time.monotonic()
+                            cached_doc = _prism_ac_get(prism_sock, ck)
+                            if cached_doc is not None:
+                                prism_cached_results[path] = Result(
+                                    path,
+                                    0,
+                                    time.monotonic() - t_hit,
+                                    cached_doc["output"],
+                                    cached=True,
+                                )
+
     serial = [item for item in planned if item[2]]
     concurrent = [item for item in planned if not item[2]]
 
     base = Path(tempfile.mkdtemp(prefix="cmux-lane-logs-"))
     started = time.monotonic()
+    deadline = None if args.budget is None else started + args.budget
     results: list[Result] = []
+    not_run: list[str] = []
     try:
         index = 0
 
@@ -309,45 +861,112 @@ def main(argv: list[str]) -> int:
             return base / f"{index:03d}.log"
 
         for path, env, _ in serial:
-            result = run_one(path, env, slot(), args.timeout)
-            report(result)
+            cached_res = prism_cached_results.get(path)
+            if cached_res is not None:
+                report(cached_res)
+                results.append(cached_res)
+                continue
+            result = bounded_run(path, env, slot(), args.timeout, deadline)
+            if result is None:
+                not_run.append(path)
+                continue
+            if not result.budget_cut:
+                report(result)
             results.append(result)
 
+        uncached_concurrent = [item for item in concurrent if item[0] not in prism_cached_results]
         seconds = recorded_seconds()
-        shard_counts = {path: file_shard_count(path, args.jobs) for path, _, _ in concurrent}
+        max_file_shards = MAX_SOLO_FILE_SHARDS if len(uncached_concurrent) == 1 else DEFAULT_FILE_SHARDS
+        shard_counts = {path: file_shard_count(path, args.jobs, max_shards=max_file_shards) for path, _, _ in uncached_concurrent}
         sharded_paths = {path for path, count in shard_counts.items() if count > 1}
-        order = concurrent_submit_order([path for path, _, _ in concurrent], seconds, sharded_paths)
+        order = concurrent_submit_order([path for path, _, _ in uncached_concurrent], seconds, sharded_paths)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            submitted = {}
+            submitted_by_path = {}
             for i in order:
-                path, env, _ = concurrent[i]
+                path, env, _ = uncached_concurrent[i]
                 count = shard_counts[path]
                 if count > 1:
-                    submitted[i] = [
-                        pool.submit(run_one, path, env, slot(), args.timeout, ("--shard", f"{k}/{count}"))
+                    submitted_by_path[path] = [
+                        pool.submit(bounded_run, path, env, slot(), args.timeout, deadline, ("--shard", f"{k}/{count}"))
                         for k in range(1, count + 1)
                     ]
                 else:
-                    submitted[i] = [pool.submit(run_one, path, env, slot(), args.timeout)]
+                    submitted_by_path[path] = [pool.submit(bounded_run, path, env, slot(), args.timeout, deadline)]
             # Print in registry order so logs stay comparable between runs;
             # submitting sharded and longest recorded tests first prevents a late straggler
             # from holding one thread open after the rest of the pool finishes.
-            for i in range(len(concurrent)):
-                path = concurrent[i][0]
-                part_results = [future.result() for future in submitted[i]]
+            for path, _, _ in concurrent:
+                cached_res = prism_cached_results.get(path)
+                if cached_res is not None:
+                    report(cached_res)
+                    results.append(cached_res)
+                    continue
+                part_results = [future.result() for future in submitted_by_path[path]]
+                if any(part is None for part in part_results):
+                    # A shard past the budget leaves the test's verdict incomplete: report it not run, not passed.
+                    not_run.append(path)
+                    continue
                 result = combine_shard_results(path, part_results) if len(part_results) > 1 else part_results[0]
-                report(result)
+                if not result.budget_cut:
+                    report(result)
                 results.append(result)
+        # A budget-grace kill may be contention. Retry alone after the pool drains and report one final result
+        # per file, so the base comparison can attribute failures and ignore diagnostics from the cut attempt.
+        envs = {path: env for path, env, _ in planned}
+        for position, result in enumerate(results):
+            if not result.budget_cut:
+                continue
+            alone_timeout = retry_timeout(result.path, seconds, step_room())
+            if alone_timeout < RETRY_MIN_SECONDS:
+                print(f"{result.path}: budget kill not retried (no room before the step deadline)")
+                report(result)
+                continue
+            print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({alone_timeout:.0f}s)")
+            again = run_one(result.path, envs[result.path], slot(), alone_timeout)
+            results[position] = again
+            report(again)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
+    if prism_sock and prism_keys and prism_head_sha:
+        to_put = [
+            (prism_keys[r.path], r.output)
+            for r in results
+            if not r.cached
+            and r.returncode == 0
+            and not r.budget_cut
+            and r.path in prism_keys
+            and len(r.output.encode("utf-8", errors="replace")) <= _PRISM_MAX_OUTPUT_BYTES
+        ]
+        post_state = _prism_overlay_state(ROOT) if to_put else None
+        if (
+            to_put
+            and post_state is not None
+            and post_state[1] == prism_overlay_digest
+            and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head_sha
+        ):
+            for ck, out_text in to_put:
+                _prism_ac_put(
+                    prism_sock,
+                    ck,
+                    {"schema": _PRISM_LANE_AC_SCHEMA, "ok": True, "output": out_text},
+                )
+
     failed = [result for result in results if result.returncode != 0]
+    cached_count = sum(1 for result in results if result.cached)
     print(
         f"==> {len(results)} tests in {time.monotonic() - started:.1f}s "
         f"(jobs={args.jobs}, serial={len(serial)}); {len(failed)} failed"
     )
+    if cached_count:
+        print(f"run_python_test_lane: {cached_count}/{len(results)} tests cached (prismd)")
     for result in failed:
         print(f"FAILED: {result.path} (exit {result.returncode})")
+    if not_run:
+        print(f"::warning title=test budget::{len(not_run)} of {len(not_run) + len(results)} tests not run: "
+              f"past the {args.budget:.0f} s budget")
+        for path in not_run:
+            print(f"not run (past the budget): {path}")
     return 1 if failed else 0
 
 

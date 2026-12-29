@@ -38,7 +38,7 @@ pub(crate) use cmux_tui_stores::resume_ring;
 mod scrolling;
 mod shutdown;
 pub(crate) mod spawn;
-mod stream_progress;
+use cmux_tui_runtime::stream_progress;
 mod terminal_runtime;
 mod terminal_stream;
 pub use color_overrides::apply_terminal_color_overrides;
@@ -143,7 +143,7 @@ mod rehost;
 use directory::PublishedDirectory;
 
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 #[cfg(test)]
 use std::io::Read;
 use std::io::Write;
@@ -168,7 +168,6 @@ use ghostty_vt::{
 
 use crate::daemon_env::set_env;
 use crate::lock_rank::{LockRank, RankedGuard, RankedMutex};
-use crate::mux::ResourceWaitWake;
 use crate::platform;
 use crate::resource::{ContentPublicId, TabResourceIdentity, TerminalPublicId};
 use crate::terminal_end::TerminalEnd;

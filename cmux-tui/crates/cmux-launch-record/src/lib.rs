@@ -130,15 +130,15 @@ impl LaunchRecord {
     /// `MAX_BYTES` or malformed. Fields are views into the one buffer it reads.
     pub fn read(path: impl AsRef<Path>) -> Option<Self> {
         let file = File::open(path).ok()?;
+        let max_bytes = u64::try_from(MAX_BYTES).ok()?;
         let length = file.metadata().ok()?.len();
-        if length > MAX_BYTES as u64 {
+        if length > max_bytes {
             return None;
         }
-        let mut bytes = vec![0; length as usize];
-        let mut file = file;
-        file.read_exact(&mut bytes).ok()?;
-        let mut extra = [0u8; 1];
-        if file.read(&mut extra).ok()? != 0 {
+        let cap = usize::try_from(length).ok()?.saturating_add(1);
+        let mut bytes = Vec::with_capacity(cap);
+        file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes).ok()?;
+        if bytes.len() > MAX_BYTES {
             return None;
         }
         Self::from_bytes(bytes)
@@ -278,7 +278,7 @@ impl<'a> Iterator for WindowIter<'a> {
         }
         let (v, end) = decode_window(&self.record.bytes, self.pos, self.record.version)?;
         self.pos = end;
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         Some(v)
     }
 }
@@ -295,7 +295,7 @@ impl<'a> Iterator for SidebarIter<'a> {
         }
         let (v, end) = decode_sidebar(&self.record.bytes, self.pos)?;
         self.pos = end;
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         Some(v)
     }
 }
@@ -310,10 +310,11 @@ impl<'a> Iterator for TabIter<'a> {
         if self.left == 0 {
             return None;
         }
-        let (s, end) = read_span(self.bytes, self.pos)?;
-        self.pos = end;
-        self.left -= 1;
-        span_str(self.bytes, s)
+        let mut p = Parser::at(self.bytes, self.pos);
+        let text = p.str()?;
+        self.pos = p.position();
+        self.left = self.left.saturating_sub(1);
+        Some(text)
     }
 }
 
@@ -353,7 +354,10 @@ fn frame_is_usable(f: Frame) -> bool {
 
 pub fn write_atomic(path: impl AsRef<Path>, record: &LaunchRecordData) -> io::Result<()> {
     let bytes = encode(record).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let path = path.as_ref();
+    write_atomic_bytes(path.as_ref(), &bytes)
+}
+
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
@@ -366,7 +370,7 @@ pub fn write_atomic(path: impl AsRef<Path>, record: &LaunchRecordData) -> io::Re
     // A failed exclusive create owns no file; never remove another writer's temp.
     let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let result: io::Result<()> = (|| {
-        f.write_all(&bytes)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         fs::rename(&tmp, path)
     })();
@@ -375,15 +379,54 @@ pub fn write_atomic(path: impl AsRef<Path>, record: &LaunchRecordData) -> io::Re
     }
     result
 }
-fn encode(r: &LaunchRecordData) -> Result<Vec<u8>, &'static str> {
-    if r.windows.len() > u16::MAX as usize || r.sidebar_rows.len() > u16::MAX as usize {
+
+fn encoded_len(r: &LaunchRecordData) -> Result<usize, &'static str> {
+    if r.windows.len() > usize::from(u16::MAX) || r.sidebar_rows.len() > usize::from(u16::MAX) {
         return Err("too many records");
-    };
-    let mut o = Vec::with_capacity(1024);
+    }
+    // Header (14) + socket len (2) + registry len (2) + written_at_ms (8) = 26.
+    let mut total = 26usize
+        .saturating_add(r.session_socket_path.len())
+        .saturating_add(r.session_registry_id.len());
+    for w in &r.windows {
+        if w.visible_tab_ids.len() > usize::from(u16::MAX) {
+            return Err("too many tabs");
+        }
+        total = total
+            .saturating_add(WINDOW_MIN_BYTES)
+            .saturating_add(w.id.len())
+            .saturating_add(w.image_key.len())
+            .saturating_add(w.visible_workspace_id.len());
+        for tab in &w.visible_tab_ids {
+            total = total.saturating_add(2).saturating_add(tab.len());
+        }
+        if total > MAX_BYTES {
+            return Err("record exceeds 64 KiB");
+        }
+    }
+    for s in &r.sidebar_rows {
+        total = total
+            .saturating_add(6)
+            .saturating_add(s.id.len())
+            .saturating_add(s.title.len())
+            .saturating_add(s.icon_key.len());
+        if total > MAX_BYTES {
+            return Err("record exceeds 64 KiB");
+        }
+    }
+    if total > MAX_BYTES {
+        return Err("record exceeds 64 KiB");
+    }
+    Ok(total)
+}
+
+fn encode(r: &LaunchRecordData) -> Result<Vec<u8>, &'static str> {
+    let exact = encoded_len(r)?;
+    let mut o = Vec::with_capacity(exact);
     o.extend_from_slice(MAGIC);
-    put_u16(&mut o, FORMAT_VERSION as usize);
-    put_u16(&mut o, r.windows.len());
-    put_u16(&mut o, r.sidebar_rows.len());
+    put_u16(&mut o, usize::from(FORMAT_VERSION))?;
+    put_u16(&mut o, r.windows.len())?;
+    put_u16(&mut o, r.sidebar_rows.len())?;
     for w in &r.windows {
         put_string(&mut o, &w.id)?;
         put_frame(&mut o, w.frame);
@@ -397,44 +440,43 @@ fn encode(r: &LaunchRecordData) -> Result<Vec<u8>, &'static str> {
         put_frame(&mut o, w.screen_frame);
         o.extend_from_slice(&[w.appearance, w.appearance_follows_system, w.fullscreen]);
         put_string(&mut o, &w.visible_workspace_id)?;
-        if w.visible_tab_ids.len() > u16::MAX as usize {
-            return Err("too many tabs");
-        };
-        put_u16(&mut o, w.visible_tab_ids.len());
+        put_u16(&mut o, w.visible_tab_ids.len())?;
         for t in &w.visible_tab_ids {
-            put_string(&mut o, t)?
+            put_string(&mut o, t)?;
         }
         o.extend_from_slice(&w.sidebar_width.to_le_bytes());
     }
     for s in &r.sidebar_rows {
         put_string(&mut o, &s.id)?;
         put_string(&mut o, &s.title)?;
-        put_string(&mut o, &s.icon_key)?
+        put_string(&mut o, &s.icon_key)?;
     }
     put_string(&mut o, &r.session_socket_path)?;
     put_string(&mut o, &r.session_registry_id)?;
     o.extend_from_slice(&r.written_at_ms.to_le_bytes());
     if o.len() > MAX_BYTES {
         return Err("record exceeds 64 KiB");
-    };
+    }
     Ok(o)
 }
 fn put_frame(o: &mut Vec<u8>, f: Frame) {
     for n in [f.x, f.y, f.width, f.height] {
-        o.extend_from_slice(&n.to_le_bytes())
+        o.extend_from_slice(&n.to_le_bytes());
     }
 }
-fn put_u16(o: &mut Vec<u8>, n: usize) {
-    o.extend_from_slice(&(n as u16).to_le_bytes())
+fn put_u16(o: &mut Vec<u8>, n: usize) -> Result<(), &'static str> {
+    let val = u16::try_from(n).map_err(|_| "count exceeds u16")?;
+    o.extend_from_slice(&val.to_le_bytes());
+    Ok(())
 }
 fn put_string(o: &mut Vec<u8>, s: &str) -> Result<(), &'static str> {
-    if s.len() > u16::MAX as usize {
+    if s.len() > usize::from(u16::MAX) {
         return Err("string must be <= 65535 bytes");
-    };
+    }
     if o.len().saturating_add(2).saturating_add(s.len()) > MAX_BYTES {
         return Err("record exceeds 64 KiB");
     }
-    put_u16(o, s.len());
+    put_u16(o, s.len())?;
     o.extend_from_slice(s.as_bytes());
     Ok(())
 }
@@ -445,6 +487,9 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(b: &'a [u8]) -> Self {
         Self { b, p: 0 }
+    }
+    fn at(b: &'a [u8], p: usize) -> Self {
+        Self { b, p }
     }
     fn position(&self) -> usize {
         self.p
@@ -458,14 +503,32 @@ impl<'a> Parser<'a> {
     fn u16(&mut self) -> Option<u16> {
         Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
     }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
     fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
+    fn f64(&mut self) -> Option<f64> {
+        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn frame(&mut self) -> Option<Frame> {
+        Some(Frame { x: self.f64()?, y: self.f64()?, width: self.f64()?, height: self.f64()? })
+    }
     fn string_span(&mut self) -> Option<(usize, usize)> {
-        let n = self.u16()? as usize;
+        let n = usize::from(self.u16()?);
         let s = self.p;
         std::str::from_utf8(self.take(n)?).ok()?;
         Some((s, n))
+    }
+    fn str(&mut self) -> Option<&'a str> {
+        let n = usize::from(self.u16()?);
+        std::str::from_utf8(self.take(n)?).ok()
+    }
+    fn skip_span(&mut self) -> Option<()> {
+        let n = usize::from(self.u16()?);
+        self.take(n)?;
+        Some(())
     }
 }
 fn parse_window(p: &mut Parser<'_>, version: u16) -> Option<()> {
@@ -478,7 +541,7 @@ fn parse_window(p: &mut Parser<'_>, version: u16) -> Option<()> {
         p.take(8 + 32 + 3)?;
     }
     p.string_span()?;
-    let n = p.u16()? as usize;
+    let n = usize::from(p.u16()?);
     for _ in 0..n {
         p.string_span()?;
     }
@@ -494,68 +557,40 @@ fn parse_sidebar(p: &mut Parser<'_>) -> Option<()> {
     p.string_span()?;
     Some(())
 }
-fn read_span(b: &[u8], at: usize) -> Option<((usize, usize), usize)> {
-    let n = u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize;
-    let s = at + 2;
-    let e = s.checked_add(n)?;
-    b.get(s..e)?;
-    Some(((s, n), e))
-}
 fn span_str(b: &[u8], (s, n): (usize, usize)) -> Option<&str> {
-    std::str::from_utf8(b.get(s..s + n)?).ok()
+    let end = s.checked_add(n)?;
+    std::str::from_utf8(b.get(s..end)?).ok()
 }
-fn read_f64(b: &[u8], p: &mut usize) -> Option<f64> {
-    let v = f64::from_le_bytes(b.get(*p..*p + 8)?.try_into().ok()?);
-    *p += 8;
-    Some(v)
-}
-fn read_frame(b: &[u8], p: &mut usize) -> Option<Frame> {
-    Some(Frame {
-        x: read_f64(b, p)?,
-        y: read_f64(b, p)?,
-        width: read_f64(b, p)?,
-        height: read_f64(b, p)?,
-    })
-}
-fn decode_window(b: &[u8], mut p: usize, version: u16) -> Option<(WindowView<'_>, usize)> {
-    let (idsp, e) = read_span(b, p)?;
-    p = e;
-    let frame = read_frame(b, &mut p)?;
-    let display_id = u32::from_le_bytes(b.get(p..p + 4)?.try_into().ok()?);
-    p += 4;
-    let bg = b.get(p..p + 4)?.try_into().ok()?;
-    p += 4;
-    let bar = b.get(p..p + 4)?.try_into().ok()?;
-    p += 4;
-    let (img, e) = read_span(b, p)?;
-    p = e;
-    let iw = u32::from_le_bytes(b.get(p..p + 4)?.try_into().ok()?);
-    p += 4;
-    let ih = u32::from_le_bytes(b.get(p..p + 4)?.try_into().ok()?);
-    p += 4;
+fn decode_window(b: &[u8], start: usize, version: u16) -> Option<(WindowView<'_>, usize)> {
+    let mut p = Parser::at(b, start);
+    let id = p.str()?;
+    let frame = p.frame()?;
+    let display_id = p.u32()?;
+    let bg: [u8; 4] = p.take(4)?.try_into().ok()?;
+    let bar: [u8; 4] = p.take(4)?.try_into().ok()?;
+    let img = p.str()?;
+    let iw = p.u32()?;
+    let ih = p.u32()?;
     // v1 stored an image path, not a key; it is never shown, so expose no key.
     let (image_key, backing_scale, screen_frame, flags) = if version >= 2 {
-        let scale = read_f64(b, &mut p)?;
-        let screen = read_frame(b, &mut p)?;
-        let flags: [u8; 3] = b.get(p..p + 3)?.try_into().ok()?;
-        p += 3;
-        (span_str(b, img)?, scale, screen, flags)
+        let scale = p.f64()?;
+        let screen = p.frame()?;
+        let flags: [u8; 3] = p.take(3)?.try_into().ok()?;
+        (img, scale, screen, flags)
     } else {
         ("", 0.0, Frame::default(), [0; 3])
     };
-    let (ws, e) = read_span(b, p)?;
-    p = e;
-    let tabs = u16::from_le_bytes(b.get(p..p + 2)?.try_into().ok()?) as usize;
-    p += 2;
-    let ts = p;
+    let ws = p.str()?;
+    let tabs = usize::from(p.u16()?);
+    let ts = p.position();
     for _ in 0..tabs {
-        p = read_span(b, p)?.1
+        p.skip_span()?;
     }
-    let sidebar_width = if version >= 3 { read_f64(b, &mut p)? } else { 0.0 };
+    let sidebar_width = if version >= 3 { p.f64()? } else { 0.0 };
     Some((
         WindowView {
             bytes: b,
-            id: span_str(b, idsp)?,
+            id,
             frame,
             display_id,
             background_rgba: bg,
@@ -568,22 +603,20 @@ fn decode_window(b: &[u8], mut p: usize, version: u16) -> Option<(WindowView<'_>
             appearance_follows_system: flags[1],
             fullscreen: flags[2],
             screen_frame,
-            visible_workspace_id: span_str(b, ws)?,
+            visible_workspace_id: ws,
             sidebar_width,
             tabs_start: ts,
             tabs,
         },
-        p,
+        p.position(),
     ))
 }
-fn decode_sidebar(b: &[u8], p: usize) -> Option<(SidebarView<'_>, usize)> {
-    let (a, p) = read_span(b, p)?;
-    let (c, p) = read_span(b, p)?;
-    let (d, p) = read_span(b, p)?;
-    Some((
-        SidebarView { id: span_str(b, a)?, title: span_str(b, c)?, icon_key: span_str(b, d)? },
-        p,
-    ))
+fn decode_sidebar(b: &[u8], start: usize) -> Option<(SidebarView<'_>, usize)> {
+    let mut p = Parser::at(b, start);
+    let id = p.str()?;
+    let title = p.str()?;
+    let icon_key = p.str()?;
+    Some((SidebarView { id, title, icon_key }, p.position()))
 }
 /// v2 fields follow the v1 fields so their offsets are unchanged.
 #[repr(C)]
@@ -654,7 +687,9 @@ unsafe fn c_string<'a>(p: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(p).to_str().ok() }
 }
 
-unsafe fn input_data(
+/// Encodes FFI inputs directly into the bounded wire buffer without building
+/// an intermediate `LaunchRecordData` / `Vec<WindowRecord>` / `String` tree.
+unsafe fn encode_ffi(
     windows: *const CmuxLaunchWindowInput,
     window_count: usize,
     sidebars: *const CmuxLaunchSidebarInput,
@@ -662,7 +697,7 @@ unsafe fn input_data(
     socket: *const c_char,
     registry: &str,
     written_at_ms: u64,
-) -> Option<LaunchRecordData> {
+) -> Option<Vec<u8>> {
     // A window needs at least WINDOW_MIN_BYTES encoded bytes; a sidebar row needs six.
     // Reject impossible counts before allocating or dereferencing an array.
     if window_count > MAX_BYTES / WINDOW_MIN_BYTES
@@ -672,65 +707,74 @@ unsafe fn input_data(
     {
         return None;
     }
-    let mut output = LaunchRecordData {
-        windows: Vec::with_capacity(window_count),
-        sidebar_rows: Vec::with_capacity(sidebar_count),
-        session_socket_path: unsafe { c_string(socket)? }.to_owned(),
-        session_registry_id: registry.to_owned(),
-        written_at_ms,
-    };
+    let socket = unsafe { c_string(socket)? };
+    let est = 26usize
+        .saturating_add(window_count.saturating_mul(WINDOW_MIN_BYTES))
+        .saturating_add(sidebar_count.saturating_mul(32))
+        .saturating_add(socket.len())
+        .saturating_add(registry.len())
+        .min(MAX_BYTES);
+    let mut o = Vec::with_capacity(est);
+    o.extend_from_slice(MAGIC);
+    put_u16(&mut o, usize::from(FORMAT_VERSION)).ok()?;
+    put_u16(&mut o, window_count).ok()?;
+    put_u16(&mut o, sidebar_count).ok()?;
     for i in 0..window_count {
         let w = unsafe { &*windows.add(i) };
-        let id = unsafe { c_string(w.window_id)? }.to_owned();
-        let image_key = unsafe { c_string(w.image_key)? }.to_owned();
-        let workspace = unsafe { c_string(w.visible_workspace_id)? }.to_owned();
+        let id = unsafe { c_string(w.window_id)? };
+        let image_key = unsafe { c_string(w.image_key)? };
+        let workspace = unsafe { c_string(w.visible_workspace_id)? };
         if w.visible_tab_count > MAX_BYTES / 2
             || (w.visible_tab_count != 0 && w.visible_tab_ids.is_null())
         {
             return None;
         }
-        let mut tabs = Vec::with_capacity(w.visible_tab_count);
-        for j in 0..w.visible_tab_count {
-            tabs.push(unsafe { c_string(*w.visible_tab_ids.add(j))? }.to_owned());
-        }
-        output.windows.push(WindowRecord {
-            id,
-            frame: Frame {
-                x: w.frame_x,
-                y: w.frame_y,
-                width: w.frame_width,
-                height: w.frame_height,
-            },
-            display_id: w.display_id,
-            background_rgba: w.background_rgba,
-            bar_rgba: w.bar_rgba,
-            image_key,
-            image_pixel_width: w.image_pixel_width,
-            image_pixel_height: w.image_pixel_height,
-            backing_scale: w.backing_scale,
-            appearance: w.appearance,
-            appearance_follows_system: w.appearance_follows_system,
-            fullscreen: w.fullscreen,
-            screen_frame: Frame {
+        put_string(&mut o, id).ok()?;
+        put_frame(
+            &mut o,
+            Frame { x: w.frame_x, y: w.frame_y, width: w.frame_width, height: w.frame_height },
+        );
+        o.extend_from_slice(&w.display_id.to_le_bytes());
+        o.extend_from_slice(&w.background_rgba);
+        o.extend_from_slice(&w.bar_rgba);
+        put_string(&mut o, image_key).ok()?;
+        o.extend_from_slice(&w.image_pixel_width.to_le_bytes());
+        o.extend_from_slice(&w.image_pixel_height.to_le_bytes());
+        o.extend_from_slice(&w.backing_scale.to_le_bytes());
+        put_frame(
+            &mut o,
+            Frame {
                 x: w.screen_frame_x,
                 y: w.screen_frame_y,
                 width: w.screen_frame_width,
                 height: w.screen_frame_height,
             },
-            visible_workspace_id: workspace,
-            visible_tab_ids: tabs,
-            sidebar_width: w.sidebar_width,
-        });
+        );
+        o.extend_from_slice(&[w.appearance, w.appearance_follows_system, w.fullscreen]);
+        put_string(&mut o, workspace).ok()?;
+        put_u16(&mut o, w.visible_tab_count).ok()?;
+        for j in 0..w.visible_tab_count {
+            let tab = unsafe { c_string(*w.visible_tab_ids.add(j))? };
+            put_string(&mut o, tab).ok()?;
+        }
+        o.extend_from_slice(&w.sidebar_width.to_le_bytes());
+        if o.len() > MAX_BYTES {
+            return None;
+        }
     }
     for i in 0..sidebar_count {
         let s = unsafe { &*sidebars.add(i) };
-        output.sidebar_rows.push(SidebarRow {
-            id: unsafe { c_string(s.id)? }.to_owned(),
-            title: unsafe { c_string(s.title)? }.to_owned(),
-            icon_key: unsafe { c_string(s.icon_key)? }.to_owned(),
-        });
+        put_string(&mut o, unsafe { c_string(s.id)? }).ok()?;
+        put_string(&mut o, unsafe { c_string(s.title)? }).ok()?;
+        put_string(&mut o, unsafe { c_string(s.icon_key)? }).ok()?;
     }
-    Some(output)
+    put_string(&mut o, socket).ok()?;
+    put_string(&mut o, registry).ok()?;
+    o.extend_from_slice(&written_at_ms.to_le_bytes());
+    if o.len() > MAX_BYTES {
+        return None;
+    }
+    Some(o)
 }
 
 /// Writes a bounded launch record through the app FFI. Null pointers, invalid UTF-8,
@@ -786,12 +830,12 @@ pub unsafe extern "C" fn cmux_launch_record_write_registry(
     else {
         return false;
     };
-    let Some(data) = (unsafe {
-        input_data(windows, window_count, sidebars, sidebar_count, socket, registry, written_at_ms)
+    let Some(bytes) = (unsafe {
+        encode_ffi(windows, window_count, sidebars, sidebar_count, socket, registry, written_at_ms)
     }) else {
         return false;
     };
-    write_atomic(path, &data).is_ok()
+    write_atomic_bytes(Path::new(path), &bytes).is_ok()
 }
 impl Default for CmuxLaunchWindow {
     fn default() -> Self {
@@ -803,16 +847,22 @@ fn copy_c(dst: &mut [c_char], s: &str) {
     for (d, b) in dst.iter_mut().zip(s.bytes()) {
         *d = b as c_char;
     }
-    dst[s.len()] = 0;
+    if let Some(nul) = dst.get_mut(s.len()) {
+        *nul = 0;
+    }
 }
+
+fn window_fits_ffi(w: &WindowView<'_>) -> bool {
+    w.id.len() < 65
+        && w.image_key.len() < 1025
+        && !w.id.contains('\0')
+        && !w.image_key.contains('\0')
+        && frame_is_usable(w.frame)
+}
+
 /// Fills `o` from `w`; false when a string does not fit or the frame is unusable.
 fn fill_window(w: &WindowView<'_>, o: &mut CmuxLaunchWindow) -> bool {
-    if w.id.len() >= o.window_id.len()
-        || w.image_key.len() >= o.image_key.len()
-        || w.id.contains('\0')
-        || w.image_key.contains('\0')
-        || !frame_is_usable(w.frame)
-    {
+    if !window_fits_ffi(w) {
         return false;
     }
     *o = CmuxLaunchWindow {
@@ -890,13 +940,14 @@ pub unsafe extern "C" fn cmux_launch_record_windows(
         unsafe { std::slice::from_raw_parts_mut(out, filled) }
     };
     for (i, w) in record.windows().enumerate() {
-        let mut one = CmuxLaunchWindow::default();
-        if !fill_window(&w, &mut one) {
+        if let Some(slot) = out.get_mut(i) {
+            if !fill_window(&w, slot) {
+                out.fill(CmuxLaunchWindow::default());
+                return 0;
+            }
+        } else if !window_fits_ffi(&w) {
             out.fill(CmuxLaunchWindow::default());
             return 0;
-        }
-        if let Some(slot) = out.get_mut(i) {
-            *slot = one;
         }
     }
     count

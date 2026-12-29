@@ -40,17 +40,15 @@ export function contextSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const { usage } = input;
-  const base = {
-    id: "context",
-    group: "about",
-    title: t("rail.context"),
-    symbol: CONTEXT_SYMBOL,
-  } as const;
+  const title = t("rail.context");
   if (usage === undefined || usage.size <= 0) {
     const progress = input.agent ? subagentProgress(t, input.language, input.agent) : [];
     if (progress.length === 0) return undefined;
     return {
-      ...base,
+      id: "context",
+      group: "about",
+      title,
+      symbol: CONTEXT_SYMBOL,
       meta: progress.join(" · "),
       open: true,
       foldable: false,
@@ -68,96 +66,112 @@ export function contextSection(
     style: "percent",
     maximumFractionDigits: 1,
   });
-  const rows: NativeInfoRow[] = [
-    {
-      id: "total",
-      title: t("context.percent", { percent }),
-      trailing: `${tokens.format(usage.used)} / ${tokens.format(usage.size)}`,
-      ...(input.onCompact
-        ? {
-            buttons: [
-              {
-                label: t("sessionInfo.context.compactSession"),
-                action: actions.add("context.compact", input.onCompact),
-              },
-            ],
-          }
-        : {}),
-    },
-  ];
+  const totalRow: NativeInfoRow = {
+    id: "total",
+    title: t("context.percent", { percent }),
+    trailing: `${tokens.format(usage.used)} / ${tokens.format(usage.size)}`,
+  };
+  if (input.onCompact) {
+    totalRow.buttons = [
+      {
+        label: t("sessionInfo.context.compactSession"),
+        action: actions.add("context.compact", input.onCompact),
+      },
+    ];
+  }
+  const rows: NativeInfoRow[] = [totalRow];
   const breakdown = contextBreakdown(input.breakdown);
-  const free = breakdown?.rows.some((row) => row.kind === "buffer")
-    ? breakdown.rows.find((row) => row.kind === "free")
-    : undefined;
   if (breakdown) {
     // The open section's "N% used" line sits over the segmented bar, as the web card draws it (#53132): the
     // used categories in their hues, then the buffer; free space is the track.
-    const segments = breakdown.rows
-      .filter((row) => (row.kind === "used" || row.kind === "buffer") && (row.share ?? 0) > 0)
-      .map((row) => ({
-        share: row.share ?? 0,
-        color: row.kind === "buffer" ? "buffer" : `context${row.tone ?? 0}`,
-      }));
-    if (segments.length > 0) rows[0] = { ...rows[0]!, segments };
-    breakdown.rows.forEach((row, index) => {
+    let hasBuffer = false;
+    let freeRow: (typeof breakdown.rows)[number] | undefined;
+    const segments: { share: number; color: string }[] = [];
+    for (let i = 0; i < breakdown.rows.length; i += 1) {
+      const row = breakdown.rows[i]!;
+      if (row.kind === "buffer") hasBuffer = true;
+      else if (row.kind === "free" && !freeRow) freeRow = row;
+      const rowShare = row.share ?? 0;
+      if ((row.kind === "used" || row.kind === "buffer") && rowShare > 0) {
+        segments.push({
+          share: rowShare,
+          color: row.kind === "buffer" ? "buffer" : `context${row.tone ?? 0}`,
+        });
+      }
+    }
+    if (segments.length > 0) totalRow.segments = segments;
+    const free = hasBuffer ? freeRow : undefined;
+    for (let index = 0; index < breakdown.rows.length; index += 1) {
+      const row = breakdown.rows[index]!;
       const drawn = (row.kind === "used" || row.kind === "buffer") && (row.share ?? 0) > 0;
-      rows.push({
+      const entry: NativeInfoRow = {
         id: `category:${index}:${row.name}`,
         symbol: "square.fill",
         title: row.name,
         trailing: `${tokens.format(row.tokens)} · ${row.share === undefined ? "—" : share.format(row.share)}`,
         tone: row.kind === "used" ? undefined : "muted",
         symbolColor: row.kind === "used" ? `context${row.tone ?? 0}` : row.kind === "buffer" ? "buffer" : "free",
-        ...(row.kind === "free" && free && input.onCompact
-          ? { subtitle: t("sessionInfo.context.untilAutoCompact", { tokens: tokens.format(free.tokens) }) }
-          : {}),
-        ...(drawn ? { meter: row.share } : {}),
-      });
-    });
-    for (const list of breakdown.lists) {
+      };
+      if (row.kind === "free" && free && input.onCompact) {
+        entry.subtitle = t("sessionInfo.context.untilAutoCompact", { tokens: tokens.format(free.tokens) });
+      }
+      if (drawn) entry.meter = row.share;
+      rows.push(entry);
+    }
+    for (let listIndex = 0; listIndex < breakdown.lists.length; listIndex += 1) {
+      const list = breakdown.lists[listIndex]!;
       const open = input.openLists?.has(list.id) === true;
       const toggle = input.onToggleList;
-      rows.push({
+      const listRow: NativeInfoRow = {
         id: `list:${list.id}`,
         symbol: open ? "chevron.down" : "chevron.right",
         title: t(LIST_LABEL[list.id]),
         trailing: String(list.items.length),
-        ...(toggle
-          ? {
-              action: actions.add(`context.toggle:${list.id}`, () => toggle(list.id)),
-            }
-          : {}),
-      });
-      if (open)
-        list.items.forEach((item, index) =>
-          rows.push({
+      };
+      if (toggle) {
+        listRow.action = actions.add(`context.toggle:${list.id}`, () => toggle(list.id));
+      }
+      rows.push(listRow);
+      if (open) {
+        for (let index = 0; index < list.items.length; index += 1) {
+          const item = list.items[index]!;
+          const itemRow: NativeInfoRow = {
             id: `list:${list.id}:${index}:${item.name}`,
             title: item.name,
-            ...(item.detail
-              ? {
-                  detail: item.detail,
-                  help: item.detail,
-                  hover: { title: item.name, detail: item.detail },
-                }
-              : {}),
             trailing: tokens.format(item.tokens),
             indent: 1,
-          }),
-        );
+          };
+          if (item.detail) {
+            itemRow.detail = item.detail;
+            itemRow.help = item.detail;
+            itemRow.hover = { title: item.name, detail: item.detail };
+          }
+          rows.push(itemRow);
+        }
+      }
     }
   } else {
-    for (const part of contextParts(usage))
-      rows.push({
+    const parts = contextParts(usage);
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      const isUsed = part.id === "used";
+      const partRow: NativeInfoRow = {
         id: part.id,
         symbol: "square.fill",
-        symbolColor: part.id === "used" ? "accent" : "free",
-        title: t(part.id === "used" ? "sessionInfo.context.used" : "sessionInfo.context.free"),
+        symbolColor: isUsed ? "accent" : "free",
+        title: t(isUsed ? "sessionInfo.context.used" : "sessionInfo.context.free"),
         trailing: `${tokens.format(part.tokens)} · ${share.format(part.share)}`,
-        ...(part.id === "used" ? { meter: part.share } : { tone: "muted" as const }),
-      });
+      };
+      if (isUsed) partRow.meter = part.share;
+      else partRow.tone = "muted";
+      rows.push(partRow);
+    }
   }
   return {
-    ...base,
+    id: "context",
+    group: "about",
+    title,
+    symbol: CONTEXT_SYMBOL,
     open: input.open,
     foldable: true,
     reorderable: true,

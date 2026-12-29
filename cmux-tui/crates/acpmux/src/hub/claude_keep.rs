@@ -37,7 +37,7 @@ impl Hub {
             let cfg = self.config.read().await;
             cfg.profile(&meta.harness)
                 .filter(|p| p.kind == crate::config::HarnessKind::ClaudeStdio)
-                .map(|p| meta.claude_store(&p.env))
+                .map(|p| crate::store::claude_store(&meta, &p.env))
         };
         *session.claude_store.lock_or_recover() = store;
     }

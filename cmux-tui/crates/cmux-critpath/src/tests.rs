@@ -142,3 +142,43 @@ fn acpmux_turn_with_stall_and_parallel_tools() {
     assert!(!drag.contains_key("tool:Bash:ls"));
     assert_eq!(drag["model:first-token"], 2_000);
 }
+
+#[test]
+fn spans_zero_dom_scanner_edge_cases_and_folded_perfetto_parity() {
+    let text = concat!(
+        "not json\n",
+        "123\n",
+        "{\"run\":\"r1\",\"id\":\"a\",\"name\":\"step \\\"1\\\"\",\"cat\":\"ci:a\",\"state\":\"ours\",\"start\":0,\"end\":100,\"extra\":{\"deep\":[1,true,false,null,\"escaped \\\\ quote\"]}}\n",
+        "{\"run\":\"r1\",\"id\":\"b\",\"name\":\"step 2\",\"cat\":\"ci:b\",\"state\":\"tool\",\"start_s\":0.1,\"end_s\":0.35,\"follows\":[\"a\",\"missing\",\"a\"]}\n",
+        "{\"run\":\"r2\",\"id\":\"x\",\"start\":10,\"end\":50,\"start\":20,\"end\":60,\"state\":\"model\"}\n",
+        "{\"run\":\"r1\",\"id\":\"c\",\"name\":\"step 3\",\"cat\":\"ci:b\",\"state\":\"wait\",\"start\":400,\"end\":500,\"follows\":[\"b\"]}\n",
+        "{\"run\":\"r1\",\"id\":\"bad_missing_end\",\"start\":0}\n",
+        "{\"run\":\"r1\",\"id\":\"bad_trailing\",\"start\":0,\"end\":1} trailing\n",
+    );
+    let (graphs, bad) = spans::parse(text);
+    assert_eq!(bad, 4);
+    assert_eq!(graphs.len(), 2);
+    assert_eq!(graphs[0].label, "r1");
+    assert_eq!(graphs[0].nodes.len(), 3);
+    assert_eq!(graphs[0].nodes[0].name, "step \"1\"");
+    assert_eq!(graphs[0].nodes[1].start, 100);
+    assert_eq!(graphs[0].nodes[1].end, 350);
+    assert_eq!(graphs[0].nodes[2].deps, vec![1]);
+    assert_eq!(graphs[1].label, "r2");
+    assert_eq!(graphs[1].nodes[0].start, 20);
+    assert_eq!(graphs[1].nodes[0].end, 60);
+    assert_eq!(graphs[1].nodes[0].state, State::Model);
+
+    let mut rollup = Rollup::default();
+    for g in &graphs {
+        rollup.add(g);
+    }
+    assert_eq!(rollup.runs, 2);
+    assert_eq!(rollup.elapsed_ms, 540);
+    let fold = folded(&graphs, true);
+    assert!(fold.contains("r1;wait;until:ci:b 50\n"), "{fold}");
+    assert!(fold.contains("r1;ours;ci:a;step_\"1\" 100\n"), "{fold}");
+    let trace = perfetto(&graphs);
+    let events = trace.get("traceEvents").and_then(|v| v.as_array()).unwrap();
+    assert!(!events.is_empty());
+}

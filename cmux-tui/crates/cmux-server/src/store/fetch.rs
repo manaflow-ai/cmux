@@ -86,7 +86,7 @@ pub fn fetch_small(fetcher: &dyn Fetch, url: &str, limit: u64) -> Result<Vec<u8>
     let mut out = Vec::new();
     fetcher
         .open(url)?
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|e| Error::unreachable(format!("download {url}: {e}")))?;
     if out.len() as u64 > limit {
@@ -108,7 +108,7 @@ pub fn download_verified(
     let result = (|| {
         let mut file = create_private(dest).ctx(dest.display())?;
         let reader = fetcher.open(url)?;
-        let (written, digest) = copy_hashing(reader.take(size + 1), &mut file)
+        let (written, digest) = copy_hashing(reader.take(size.saturating_add(1)), &mut file)
             .map_err(|e| Error::unreachable(format!("download {url}: {e}")))?;
         file.sync_all().ctx(dest.display())?;
         if written != size {
@@ -158,7 +158,7 @@ fn copy_hashing(mut reader: impl Read, out: &mut impl Write) -> io::Result<(u64,
         let Some(chunk) = buf.get(..n) else { break };
         hasher.update(chunk);
         out.write_all(chunk)?;
-        total += n as u64;
+        total = total.saturating_add(n as u64);
     }
     Ok((total, hasher.finalize().into()))
 }

@@ -140,7 +140,8 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
             if buffer.count > maxResponseHeadBytes {
                 throw LoopbackTunnelFailure.other("Cloud browser proxy returned an oversized response")
             }
-            if let end = buffer.range(of: Data("\r\n\r\n".utf8))?.upperBound {
+            if let endOffset = ProxyRequestHead.findHeaderEnd(in: buffer) {
+                let end = buffer.index(buffer.startIndex, offsetBy: endOffset + 4)
                 return (Data(buffer[..<end]), Data(buffer[end...]))
             }
             if complete { break }
@@ -154,11 +155,26 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
     /// machine's resolver does not know, `forbidden` an address a tunnel may not end at. Nil for an established
     /// tunnel and for an answer that names no reason.
     static func refusal(_ head: Data) -> LoopbackTunnelFailure? {
-        guard !isEstablished(head), let text = String(data: head, encoding: .utf8) else { return nil }
-        let reason = text.components(separatedBy: "\r\n").dropFirst().lazy.compactMap { line -> String? in
-            guard let separator = line.firstIndex(of: ":"), line[..<separator].lowercased() == "x-cmux-reason" else { return nil }
-            return line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces).lowercased()
-        }.first
+        guard !isEstablished(head), isValidUTF8(head) else { return nil }
+        let reason: String? = head.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let slice = headerValueBytes(in: buf, lowerName: "x-cmux-reason") else { return nil }
+            var lo = slice.0, hi = slice.1
+            var isASCII = true, k = lo
+            while k < hi { if buf[k] >= 0x80 { isASCII = false; break }; k &+= 1 }
+            if !isASCII {
+                return String(decoding: UnsafeBufferPointer(rebasing: buf[lo..<hi]), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespaces).lowercased()
+            }
+            while lo < hi && (buf[lo] == 0x20 || buf[lo] == 0x09) { lo &+= 1 }
+            while hi > lo && (buf[hi &- 1] == 0x20 || buf[hi &- 1] == 0x09) { hi &-= 1 }
+            if sliceEqualsCI(buf, lo, hi, "refused") { return "refused" }
+            if sliceEqualsCI(buf, lo, hi, "unreachable") { return "unreachable" }
+            if sliceEqualsCI(buf, lo, hi, "unsupported") { return "unsupported" }
+            if sliceEqualsCI(buf, lo, hi, "not-found") { return "not-found" }
+            if sliceEqualsCI(buf, lo, hi, "forbidden") { return "forbidden" }
+            return nil
+        }
         switch reason {
         case "refused": return .refused
         case "unreachable": return .unavailable("Cloud machine did not answer")
@@ -169,12 +185,25 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
         }
     }
 
-    private static func isEstablished(_ head: Data) -> Bool {
-        guard let text = String(data: head, encoding: .utf8), let first = text.components(separatedBy: "\r\n").first else {
-            return false
+    static func isEstablished(_ head: Data) -> Bool {
+        guard isValidUTF8(head) else { return false }
+        return head.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            let lineEnd = nextCRLF(in: buf, from: 0, limit: buf.count)
+            var i = 0
+            while i < lineEnd && buf[i] == 0x20 { i &+= 1 }
+            let p0Start = i
+            while i < lineEnd && buf[i] != 0x20 { i &+= 1 }
+            let p0End = i
+            guard p0End &- p0Start >= 7,
+                  buf[p0Start] == 0x48 && buf[p0Start &+ 1] == 0x54 && buf[p0Start &+ 2] == 0x54
+                  && buf[p0Start &+ 3] == 0x50 && buf[p0Start &+ 4] == 0x2F && buf[p0Start &+ 5] == 0x31
+                  && buf[p0Start &+ 6] == 0x2E else { return false }
+            while i < lineEnd && buf[i] == 0x20 { i &+= 1 }
+            let p1Start = i
+            while i < lineEnd && buf[i] != 0x20 { i &+= 1 }
+            return i &- p1Start == 3 && buf[p1Start] == 0x32 && buf[p1Start &+ 1] == 0x30 && buf[p1Start &+ 2] == 0x30
         }
-        let parts = first.split(separator: " ", omittingEmptySubsequences: true)
-        return parts.count >= 2 && parts[0].starts(with: "HTTP/1.") && parts[1] == "200"
     }
 
     private static func authenticationCode(secret: String, message: String) -> String {
@@ -184,17 +213,28 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
         ))
     }
 
-    private static func hasValidServerProof(_ head: Data, secret: String, message: String) -> Bool {
-        guard let text = String(data: head, encoding: .utf8),
-              let line = text.components(separatedBy: "\r\n").dropFirst().first(where: {
-                  $0.split(separator: ":", maxSplits: 1).first?.lowercased() == "proxy-authentication-info"
-              }),
-              let separator = line.firstIndex(of: ":")
-        else { return false }
-        let value = String(line[line.index(after: separator)...]).trimmingCharacters(in: .whitespaces)
-        guard value.hasPrefix("CMUX "), let proof = Self.hexBytes(String(value.dropFirst(5))) else {
-            return false
+    static func hasValidServerProof(_ head: Data, secret: String, message: String) -> Bool {
+        guard isValidUTF8(head) else { return false }
+        let proof: [UInt8]? = head.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let slice = headerValueBytes(in: buf, lowerName: "proxy-authentication-info") else { return nil }
+            var lo = slice.0, hi = slice.1
+            var isASCII = true, k = lo
+            while k < hi { if buf[k] >= 0x80 { isASCII = false; break }; k &+= 1 }
+            if !isASCII {
+                let value = String(decoding: UnsafeBufferPointer(rebasing: buf[lo..<hi]), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespaces)
+                guard value.hasPrefix("CMUX ") else { return nil }
+                return Self.hexBytes(String(value.dropFirst(5)))
+            }
+            while lo < hi && (buf[lo] == 0x20 || buf[lo] == 0x09) { lo &+= 1 }
+            while hi > lo && (buf[hi &- 1] == 0x20 || buf[hi &- 1] == 0x09) { hi &-= 1 }
+            guard hi &- lo == 69,
+                  buf[lo] == 0x43 && buf[lo &+ 1] == 0x4D && buf[lo &+ 2] == 0x55
+                  && buf[lo &+ 3] == 0x58 && buf[lo &+ 4] == 0x20 else { return nil }
+            return decodeHex64(buf, start: lo &+ 5)
         }
+        guard let proof else { return false }
         return HMAC<SHA256>.isValidAuthenticationCode(
             proof,
             authenticating: Data(message.utf8),
@@ -202,17 +242,92 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
         )
     }
 
-    private static func hexBytes(_ value: String) -> [UInt8]? {
-        guard value.count == 64, value.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return nil }
+    static func hexBytes(_ value: String) -> [UInt8]? {
+        if let fast = value.utf8.withContiguousStorageIfAvailable({ buf -> [UInt8]? in
+            guard buf.count == 64 else { return nil }
+            return decodeHex64(buf, start: 0)
+        }) { return fast }
         var bytes: [UInt8] = []
-        bytes.reserveCapacity(value.count / 2)
-        var index = value.startIndex
-        while index < value.endIndex {
-            let next = value.index(index, offsetBy: 2)
-            guard let byte = UInt8(value[index..<next], radix: 16) else { return nil }
-            bytes.append(byte)
-            index = next
+        bytes.reserveCapacity(32)
+        var it = value.utf8.makeIterator()
+        for _ in 0..<32 {
+            guard let b0 = it.next(), let hi = lowerHexNibble(b0),
+                  let b1 = it.next(), let lo = lowerHexNibble(b1) else { return nil }
+            bytes.append((hi << 4) | lo)
+        }
+        return it.next() == nil ? bytes : nil
+    }
+
+    @inline(__always)
+    private static func lowerHexNibble(_ b: UInt8) -> UInt8? {
+        if b >= 0x30 && b <= 0x39 { return b &- 0x30 }
+        if b >= 0x61 && b <= 0x66 { return b &- 0x57 }
+        return nil
+    }
+
+    private static func decodeHex64(_ buf: UnsafeBufferPointer<UInt8>, start: Int) -> [UInt8]? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(32)
+        var i = start
+        let end = start &+ 64
+        while i < end {
+            guard let hi = lowerHexNibble(buf[i]), let lo = lowerHexNibble(buf[i &+ 1]) else { return nil }
+            bytes.append((hi << 4) | lo)
+            i &+= 2
         }
         return bytes
+    }
+
+    @inline(__always)
+    private static func isValidUTF8(_ data: Data) -> Bool {
+        let isASCII = data.withUnsafeBytes { raw -> Bool in
+            let buf = raw.bindMemory(to: UInt8.self)
+            var i = 0
+            while i < buf.count { if buf[i] >= 0x80 { return false }; i &+= 1 }
+            return true
+        }
+        return isASCII || String(data: data, encoding: .utf8) != nil
+    }
+
+    @inline(__always)
+    private static func nextCRLF(in buf: UnsafeBufferPointer<UInt8>, from start: Int, limit: Int) -> Int {
+        var i = start
+        while i &+ 1 < limit {
+            if buf[i] == 0x0D && buf[i &+ 1] == 0x0A { return i }
+            i &+= 1
+        }
+        return limit
+    }
+
+    @inline(__always)
+    private static func sliceEqualsCI(_ buf: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int, _ lowerLit: StaticString) -> Bool {
+        let len = lowerLit.utf8CodeUnitCount
+        guard end &- start == len else { return false }
+        let ptr = lowerLit.utf8Start
+        var i = 0
+        while i < len {
+            let b = buf[start &+ i]
+            let lb = (b >= 0x41 && b <= 0x5A) ? (b &+ 0x20) : b
+            if lb != ptr[i] { return false }
+            i &+= 1
+        }
+        return true
+    }
+
+    private static func headerValueBytes(in buf: UnsafeBufferPointer<UInt8>, lowerName: StaticString) -> (Int, Int)? {
+        let n = buf.count
+        let firstEnd = nextCRLF(in: buf, from: 0, limit: n)
+        var pos = firstEnd &+ 2
+        while pos < n {
+            let lineEnd = nextCRLF(in: buf, from: pos, limit: n)
+            var colon = -1, k = pos
+            while k < lineEnd { if buf[k] == 0x3A { colon = k; break }; k &+= 1 }
+            if colon > pos && sliceEqualsCI(buf, pos, colon, lowerName) {
+                return (colon &+ 1, lineEnd)
+            }
+            if lineEnd == n { break }
+            pos = lineEnd &+ 2
+        }
+        return nil
     }
 }

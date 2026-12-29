@@ -31,6 +31,10 @@
 #                    in; --page-engine=webkit after it holds each open to WebKit. With --fork-open the build
 #                    requires Chromium too, but that bench says no engine and gets no --page-engine.
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 . scripts/measure/require-chromium.sh
 . scripts/measure/app-at-commit.sh
@@ -128,6 +132,7 @@ else
       exit "$reload_status"
     fi
   else
+    if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches chat-open; fi
     CMUX_NEXT_REQUIRE_CEF="$require_chromium" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$reload_log" || reload_status=$?
     if [[ "$reload_status" -ne 0 ]]; then
       measure_chromium_failure chat-open "$reload_log" || true

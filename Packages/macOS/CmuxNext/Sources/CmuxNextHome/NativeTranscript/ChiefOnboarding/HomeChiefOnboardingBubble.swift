@@ -44,7 +44,15 @@ final class HomeChiefOnboardingBubble: NSView {
     var hasTail = true { didSet { if hasTail != oldValue { needsLayout = true } } }
     private var scale: CGFloat = 1
     private var textColor = NSColor.labelColor
+    struct BubbleLayoutKey: Equatable {
+        let bounds: CGRect
+        let hasTail: Bool
+        let scale: CGFloat
+        let backing: CGFloat
+    }
     private var lastGradientKey: (topY: CGFloat, height: CGFloat, span: CGFloat, topDown: Bool)?
+    private(set) var cachedLayout: (key: BubbleLayoutKey, path: CGPath)?
+    private var cachedTextSize: (maxWidth: CGFloat, text: String, scale: CGFloat, size: CGSize)?
     private var attributed = NSAttributedString()
 
     static var padX: CGFloat { HomeBubbleStyle.padX }
@@ -142,9 +150,14 @@ final class HomeChiefOnboardingBubble: NSView {
     }
 
     private func textSize(maxWidth: CGFloat) -> CGSize {
+        if let cached = cachedTextSize, cached.maxWidth == maxWidth, cached.text == text, cached.scale == scale {
+            return cached.size
+        }
         let rect = attributed.boundingRect(with: CGSize(width: max(1, maxWidth), height: .greatestFiniteMagnitude),
                                            options: [.usesLineFragmentOrigin])
-        return CGSize(width: ceil(rect.width), height: ceil(rect.height))
+        let size = CGSize(width: ceil(rect.width), height: ceil(rect.height))
+        cachedTextSize = (maxWidth, text, scale, size)
+        return size
     }
 
     /// The body's size when it may be up to `width` wide: its text's widest line plus the padding.
@@ -153,26 +166,36 @@ final class HomeChiefOnboardingBubble: NSView {
         return CGSize(width: text.width + 2 * Self.padX * scale, height: text.height + 2 * Self.padY * scale)
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let backing = window?.backingScaleFactor ?? 2
-        let path = Self.path(body: bounds, outgoing: outgoing, tail: hasTail, scale: scale)
-        let drop = hasTail ? ceil(HomeBubbleStyle.tailDrop(outgoing: outgoing) * scale) : 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shape.contentsScale = backing
-        shape.frame = bounds
-        shape.path = path
-        // The gradient layer extends below the body so the hanging tail is never clipped.
-        gradient.contentsScale = backing
-        gradient.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + drop)
-        gradientMask.contentsScale = backing
-        gradientMask.frame = gradient.bounds
-        gradientMask.path = path
-        CATransaction.commit()
+        let key = BubbleLayoutKey(bounds: bounds, hasTail: hasTail, scale: scale, backing: backing)
+        if cachedLayout?.key != key {
+            let path = Self.path(body: bounds, outgoing: outgoing, tail: hasTail, scale: scale)
+            cachedLayout = (key, path)
+            let drop = hasTail ? ceil(HomeBubbleStyle.tailDrop(outgoing: outgoing) * scale) : 0
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shape.contentsScale = backing
+            shape.frame = bounds
+            shape.path = path
+            // The gradient layer extends below the body so the hanging tail is never clipped.
+            gradient.contentsScale = backing
+            gradient.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + drop)
+            gradientMask.contentsScale = backing
+            gradientMask.frame = gradient.bounds
+            gradientMask.path = path
+            CATransaction.commit()
+        }
         updateGradientPoints()
-        ink.frame = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
-                           height: max(0, bounds.height - 2 * Self.padY * scale))
+        let inkRect = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
+                             height: max(0, bounds.height - 2 * Self.padY * scale))
+        if ink.frame != inkRect { ink.frame = inkRect }
     }
 
     /// The shared `MessagesLabHome` bubble outline (`BubblePath.make`) in this view's flipped space.

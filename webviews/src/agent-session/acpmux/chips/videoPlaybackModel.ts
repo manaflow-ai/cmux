@@ -15,10 +15,10 @@ export const PAIR_DRIFT_SECONDS = 0.05;
 
 /// The rate one step slower (`-1`) or faster (`1`) than `rate`, held at the ends.
 export function nextRate(rate: number, direction: -1 | 1): PlaybackRate {
-  const at = PLAYBACK_RATES.findIndex((known) => known >= rate - 1e-6);
-  const index = at < 0 ? PLAYBACK_RATES.length - 1 : at;
-  const next = Math.min(PLAYBACK_RATES.length - 1, Math.max(0, index + direction));
-  return PLAYBACK_RATES[next]!;
+  const threshold = rate - 1e-6;
+  const index = 0.5 >= threshold ? 0 : 1 >= threshold ? 1 : 2;
+  const next = index + direction;
+  return next <= 0 ? PLAYBACK_RATES[0] : next >= 2 ? PLAYBACK_RATES[2] : PLAYBACK_RATES[1];
 }
 
 /// Where a frame step from `time` lands, inside `[0, duration]`.
@@ -37,13 +37,17 @@ export function followerSeek(leadTime: number, followerTime: number, followerDur
   return Math.abs(target - followerTime) > PAIR_DRIFT_SECONDS ? target : undefined;
 }
 
+const TWO_DIGITS: readonly string[] = Array.from({ length: 60 }, (_, i) => (i < 10 ? `0${i}` : `${i}`));
+
 /// `m:ss.t` for the viewer's clock: tenths, so a frame step shows it moved.
 export function clockTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00.0";
   const tenths = Math.floor(seconds * 10);
   const m = Math.floor(tenths / 600);
-  const s = Math.floor((tenths % 600) / 10);
-  return `${m}:${String(s).padStart(2, "0")}.${tenths % 10}`;
+  const rem = tenths - m * 600;
+  const s = (rem / 10) | 0;
+  const t = rem - s * 10;
+  return `${m}:${TWO_DIGITS[s]!}.${t}`;
 }
 
 /// What a key does in the viewer; undefined for a key it leaves alone.
@@ -97,16 +101,30 @@ export function playbackKey(event: {
   }
 }
 
+function captionOf(item: { src: string; alt: string; label?: string }): string {
+  if (item.label) return item.label;
+  if (item.alt) return item.alt;
+  const src = item.src;
+  const q = src.indexOf("?");
+  const h = src.indexOf("#");
+  let end = src.length;
+  if (q >= 0 && q < end) end = q;
+  if (h >= 0 && h < end) end = h;
+  while (end > 0 && src.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return src;
+  const slash = src.lastIndexOf("/", end - 1);
+  return slash < 0 && end === src.length ? src : src.slice(slash + 1, end);
+}
+
 /// A pair's two captions: the labels the reply wrote, else Before and After when the names say so in
 /// that order, else the file names.
 export function pairCaptions(
   items: Array<{ src: string; alt: string; label?: string }>,
   names: { before: string; after: string },
 ): [string, string] {
-  const name = (item: { src: string; alt: string; label?: string }) =>
-    item.label || item.alt || item.src.split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) || item.src;
-  const [a, b] = [items[0]!, items[1]!];
-  if (a.label || b.label || a.alt || b.alt) return [name(a), name(b)];
+  const a = items[0]!;
+  const b = items[1]!;
+  if (a.label || b.label || a.alt || b.alt) return [captionOf(a), captionOf(b)];
   const beforeFirst = /before/i.test(a.src) && /after/i.test(b.src);
-  return beforeFirst ? [names.before, names.after] : [name(a), name(b)];
+  return beforeFirst ? [names.before, names.after] : [captionOf(a), captionOf(b)];
 }

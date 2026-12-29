@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+public import CmuxNextCompat
 import Foundation
 
 /// Takes one sample of a target: resolves its tabs and their processes and

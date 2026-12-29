@@ -84,8 +84,15 @@ function WidgetGrid({
   const meters = useMeters(owner, editing.editing, view.tiles);
   // An older host, or nothing installed and nothing placed: no grid and no affordance.
   if (!owner || !view.supported || (view.widgets.length === 0 && view.tiles.length === 0)) return null;
-  const byApp = new Map(view.widgets.map((widget) => [widget.app, widget]));
-  const order = view.tiles.map((tile) => tile.instance);
+  const byApp = new Map<string, WidgetInfo>();
+  for (let i = 0; i < view.widgets.length; i += 1) {
+    const widget = view.widgets[i]!;
+    byApp.set(widget.app, widget);
+  }
+  const order: string[] = [];
+  if (editing.editing) {
+    for (let i = 0; i < view.tiles.length; i += 1) order.push(view.tiles[i]!.instance);
+  }
   return (
     <section
       className="nt-widgets"
@@ -277,13 +284,23 @@ function useMeters(
 ): ReadonlyMap<string, WidgetMeter> {
   const [meters, setMeters] = useState<ReadonlyMap<string, WidgetMeter>>(new Map());
   // A resize or a remount gives a tile a new mount: read again for it.
-  const shape = tiles.map((tile) => `${tile.instance}:${tile.size}`).join(",");
+  let shape = "";
+  for (let i = 0; i < tiles.length; i += 1) {
+    const tile = tiles[i]!;
+    shape = i === 0 ? `${tile.instance}:${tile.size}` : `${shape},${tile.instance}:${tile.size}`;
+  }
   useEffect(() => {
     if (!owner || !editing || shape === "") return;
     let live = true;
     const read = () =>
       void owner.meters().then((rows) => {
-        if (live) setMeters(new Map(rows.map((row) => [row.instance, row])));
+        if (!live) return;
+        const next = new Map<string, WidgetMeter>();
+        for (let i = 0; i < rows.length; i += 1) {
+          const row = rows[i]!;
+          next.set(row.instance, row);
+        }
+        setMeters(next);
       });
     const stop = startVisibleInterval(read, METER_MS, { immediate: true });
     return () => {

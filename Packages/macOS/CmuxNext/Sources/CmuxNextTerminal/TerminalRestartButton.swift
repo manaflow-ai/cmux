@@ -8,12 +8,36 @@ import CmuxNextDesign
 /// `tab-restart-v1`). The theme's secondary text on its selection fill, no
 /// accent, like the banner.
 final class TerminalRestartButton: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let ink: ColorKey
+        let bezel: ColorKey
+        let scale: CGFloat
+    }
+
     var onRestart: (@MainActor () -> Void)? {
         didSet { refresh() }
     }
 
     private var exited = false
     private var linkLost = false
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyThemeTint: (@MainActor () -> Void)?
+    var onApplyTitle: (@MainActor () -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -42,18 +66,33 @@ final class TerminalRestartButton: ClickableButton {
         applyThemeTint()
     }
 
-    private func applyThemeTint() {
+    func applyThemeTint() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            contentTintColor = Palette.textSecondary
-            bezelColor = Palette.selectionFill
+            let ink = Palette.textSecondary
+            let bezel = Palette.selectionFill
+            let key: AppliedThemeKey?
+            if let inkKey = ColorKey(ink), let bezelKey = ColorKey(bezel) {
+                key = AppliedThemeKey(ink: inkKey, bezel: bezelKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            contentTintColor = ink
+            bezelColor = bezel
+            appliedThemeKey = key
+            onApplyThemeTint?()
         }
     }
 
     /// Follows the link status: visible while the shell has ended, or while
     /// cmux lost its link to it (`stall` `.linkLost`).
     func show(_ status: TerminalConnectionStatus, stall: TerminalShellStall? = nil) {
-        exited = status == .exited
-        linkLost = !exited && stall == .linkLost
+        let nextExited = status == .exited
+        let nextLinkLost = !nextExited && stall == .linkLost
+        guard nextExited != exited || nextLinkLost != linkLost else { return }
+        exited = nextExited
+        linkLost = nextLinkLost
         applyTitle()
         refresh()
     }
@@ -69,10 +108,12 @@ final class TerminalRestartButton: ClickableButton {
         guard title != text else { return }
         title = text
         setAccessibilityLabel(text)
+        onApplyTitle?()
     }
 
     private func refresh() {
-        isHidden = !(exited || linkLost) || onRestart == nil
+        let hidden = !(exited || linkLost) || onRestart == nil
+        if isHidden != hidden { isHidden = hidden }
     }
 
     @objc private func clicked() { onRestart?() }

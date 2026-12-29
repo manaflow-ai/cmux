@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! RFD 0164 A6, no dead view, on the mux path (`cmux.protocol/2`, what the iOS
 //! app and `cmux carrier dial` speak): how long from a resume to a correct
 //! screen when `scale` x [`UNIT_BYTES`] of missed output is queued ahead of
@@ -168,16 +167,10 @@ struct Run {
 
 #[tokio::test(flavor = "current_thread")]
 async fn mux_screen_is_correct_from_the_ready_before_the_replay_drains() {
+    let mut env = crate::env_guard::lock().await;
     let mut runs = Vec::new();
     for snapshot_resume in [false, true] {
-        // SAFETY: this binary's only test, on one thread; both ends read the
-        // flag when a mux stream opens, after this.
-        unsafe {
-            std::env::set_var(
-                cmux_remote::client::SNAPSHOT_RESUME_ENV,
-                if snapshot_resume { "1" } else { "0" },
-            );
-        }
+        env.set(cmux_remote::client::SNAPSHOT_RESUME_ENV, if snapshot_resume { "1" } else { "0" });
         for scale in SCALES {
             let run = tokio::task::LocalSet::new()
                 .run_until(tokio::time::timeout(RUN_TIMEOUT, run_once(scale, snapshot_resume)))

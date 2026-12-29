@@ -554,6 +554,7 @@ struct AfterScanStore {
     stop_at_decline: bool,
 }
 
+impl acpmux::store::StoreOps for AfterScanStore {}
 impl acpmux::store::Store for AfterScanStore {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         self.inner.list()
@@ -733,6 +734,14 @@ async fn a_relayed_guests_prompt_typing_and_view_are_taken_and_its_prompt_waits(
 /// `revision` and no `approval` on its provenance.
 struct UnmarkedStore(Box<dyn acpmux::store::Store>);
 
+impl acpmux::store::StoreOps for UnmarkedStore {
+    fn durability(&self) -> Option<acpmux::store::Durability> {
+        self.0.durability()
+    }
+    fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
+        self.0.stop_reason()
+    }
+}
 impl acpmux::store::Store for UnmarkedStore {
     fn list(&self) -> anyhow::Result<Vec<acpmux::store::SessionMeta>> {
         self.0.list()
@@ -786,12 +795,6 @@ impl acpmux::store::Store for UnmarkedStore {
     }
     fn wait_durable(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
         self.0.wait_durable(timeout)
-    }
-    fn durability(&self) -> Option<acpmux::store::Durability> {
-        self.0.durability()
-    }
-    fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
-        self.0.stop_reason()
     }
     fn seal(&self) {
         self.0.seal()

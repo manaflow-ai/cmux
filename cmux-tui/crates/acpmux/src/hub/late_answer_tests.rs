@@ -25,7 +25,7 @@ async fn a_late_answer_settles_an_outcome_unknown_turn_as_done() {
     );
     let failed = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": 1, "turnId": "t", "promptId": "p", "error": "never received", "errorText": "never received", "trigger": false});
     hub.append_unknown_outcome(&session, failed.clone());
-    assert_eq!(session.read_meta(|m| m.last_turn.clone()).unwrap()["status"], "failed");
+    assert_eq!(session.read_meta(|m| m.last_turn.clone()).unwrap().to_value()["status"], "failed");
     hub.settle_late_answer(&session, &failed, &json!({"stopReason": "end_turn"}));
     let last = hub
         .events("c1", 0, 10_000)
@@ -36,7 +36,10 @@ async fn a_late_answer_settles_an_outcome_unknown_turn_as_done() {
     assert_eq!(last.msg["status"], "completed", "{:?}", last.msg);
     assert_eq!(last.msg["stopReason"], "end_turn");
     assert_eq!(last.msg["turnId"], "t");
-    assert_eq!(session.read_meta(|m| m.last_turn.clone()).unwrap()["status"], "completed");
+    assert_eq!(
+        session.read_meta(|m| m.last_turn.clone()).unwrap().to_value()["status"],
+        "completed"
+    );
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }

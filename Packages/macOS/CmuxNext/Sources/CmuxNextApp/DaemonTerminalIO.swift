@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextControl
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextTerminal
 import CmuxNextTerminalSharing
 import CmuxNextWakeups

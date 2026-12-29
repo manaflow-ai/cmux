@@ -32,6 +32,7 @@ export interface DiffTransport {
 abstract class BaseDiffTransport implements DiffTransport {
   protected readonly version: number;
   private readonly listeners = new Set<DiffEventListener>();
+  private listenersSnapshot: DiffEventListener[] | null = null;
 
   constructor(version: number) {
     this.version = version;
@@ -41,7 +42,10 @@ abstract class BaseDiffTransport implements DiffTransport {
 
   subscribe(listener: DiffEventListener): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   }
 
   openResource(ref: DiffResourceRef): Promise<Response> {
@@ -51,8 +55,20 @@ abstract class BaseDiffTransport implements DiffTransport {
   close(): void {}
 
   protected receive(event: DiffEvent): void {
-    for (const listener of this.listeners) {
-      listener(event);
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!(event);
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener(event);
     }
   }
 

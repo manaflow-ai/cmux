@@ -29,13 +29,14 @@
 
 pub mod chat;
 pub mod progress;
+mod transient;
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 /// How long the daemon remembers a key it applied (`send_once::TTL` in cmux-tui-core). A hold
 /// must stay below it, or a resend after the daemon forgot the key could be applied twice.
@@ -75,9 +76,15 @@ impl Form {
     pub fn from_caps<'a>(caps: impl IntoIterator<Item = &'a str>) -> Option<Form> {
         let (mut key, mut submit, mut typed) = (false, false, false);
         for cap in caps {
-            key |= cap == "send-key-v1";
-            submit |= cap == "send-expect-agent-v1";
-            typed |= cap == "send-typed-submit-v1";
+            match cap {
+                "send-key-v1" => key = true,
+                "send-expect-agent-v1" => submit = true,
+                "send-typed-submit-v1" => typed = true,
+                _ => continue,
+            }
+            if key && submit && typed {
+                return Some(Form::TypedSubmit);
+            }
         }
         match (key, submit) {
             (true, true) if typed => Some(Form::TypedSubmit),
@@ -142,6 +149,41 @@ struct Entry {
     in_flight: bool,
 }
 
+impl Entry {
+    /// Materializes outcome text lazily for `push_keys` entries, avoiding UTF-8 scanning and
+    /// allocation on the common `Answer::Applied` happy path.
+    fn into_outcome_text(self) -> String {
+        match self.keys {
+            Some(bytes) => String::from_utf8(bytes)
+                .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
+            None => self.text,
+        }
+    }
+}
+
+/// Builds `"{nonce}-{seq}"` with a single exact-capacity allocation and stack decimal digits.
+fn format_entry_key(nonce: &str, mut seq: u64) -> String {
+    let mut digits = [0u8; 20];
+    let mut pos = digits.len();
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = digits.get_mut(pos) {
+            *slot = u8::try_from(seq % 10).unwrap_or(0).wrapping_add(b'0');
+        }
+        seq /= 10;
+        if seq == 0 {
+            break;
+        }
+    }
+    let suffix = digits.get(pos..).unwrap_or(b"0");
+    let suffix_str = std::str::from_utf8(suffix).unwrap_or("0");
+    let mut key = String::with_capacity(nonce.len().saturating_add(1).saturating_add(suffix.len()));
+    key.push_str(nonce);
+    key.push('-');
+    key.push_str(suffix_str);
+    key
+}
+
 /// The phone composer's Sends that the Mac has not answered yet, in tap order.
 #[derive(Debug, Clone)]
 pub struct Outbox {
@@ -149,6 +191,8 @@ pub struct Outbox {
     next_seq: u64,
     hold: Duration,
     entries: VecDeque<Entry>,
+    /// Number of leading entries currently in flight (`entries[..in_flight]` are all in flight).
+    in_flight: usize,
 }
 
 impl Outbox {
@@ -158,12 +202,16 @@ impl Outbox {
     pub fn new(nonce: impl Into<String>, hold: Duration) -> Outbox {
         let mut nonce: String = nonce.into();
         // Room for "-" and a u64 within the daemon's limit.
-        nonce.truncate(MAX_KEY_LEN.saturating_sub(21));
+        let max_nonce = MAX_KEY_LEN.saturating_sub(21);
+        if nonce.len() > max_nonce {
+            nonce.truncate(nonce.floor_char_boundary(max_nonce));
+        }
         Outbox {
             nonce,
             next_seq: 1,
             hold: hold.min(Duration::from_secs(DAEMON_KEY_TTL.as_secs() / 2)),
             entries: VecDeque::new(),
+            in_flight: 0,
         }
     }
 
@@ -173,25 +221,33 @@ impl Outbox {
 
     /// A tap on Send: `text` and, with `submit`, its Return. Returns the Send's number.
     pub fn push(&mut self, text: impl Into<String>, submit: bool, now: Instant) -> u64 {
-        self.push_entry(text.into(), submit, false, now)
+        self.push_entry(text.into(), submit, false, None, now)
     }
 
     /// A tap on Send of a one-line draft for a full-screen program: `text` typed, then Return,
     /// in one request ([`Form::TypedSubmit`]). A daemon without `send-typed-submit-v1` (one
     /// attached after the tap) gets it as a paste with Return, still one request.
     pub fn push_typed(&mut self, text: impl Into<String>, now: Instant) -> u64 {
-        self.push_entry(text.into(), true, true, now)
+        self.push_entry(text.into(), true, true, None, now)
     }
 
-    fn push_entry(&mut self, text: String, submit: bool, typed: bool, now: Instant) -> u64 {
+    fn push_entry(
+        &mut self,
+        text: String,
+        submit: bool,
+        typed: bool,
+        keys: Option<Vec<u8>>,
+        now: Instant,
+    ) -> u64 {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
+        let key = format_entry_key(&self.nonce, seq);
         self.entries.push_back(Entry {
             seq,
-            key: format!("{}-{seq}", self.nonce),
+            key,
             text,
             submit,
-            keys: None,
+            keys,
             typed,
             queued: now,
             tried: false,
@@ -205,70 +261,90 @@ impl Outbox {
     /// outcome rules apply; an outcome's `text` is the bytes read lossily as UTF-8 (the caller
     /// knows by `seq` that it was keys). Returns the entry's number.
     pub fn push_keys(&mut self, bytes: impl Into<Vec<u8>>, now: Instant) -> u64 {
-        let bytes: Vec<u8> = bytes.into();
-        let seq = self.push(String::from_utf8_lossy(&bytes).into_owned(), false, now);
-        if let Some(entry) = self.entries.back_mut() {
-            entry.keys = Some(bytes);
-        }
-        seq
+        self.push_entry(String::new(), false, false, Some(bytes.into()), now)
     }
 
     /// The next Send to go out, in tap order behind the ones in flight, while fewer than
     /// [`MAX_IN_FLIGHT`] are unanswered: its seq and `send` params without `surface`.
     pub fn next_request(&mut self, form: Form) -> Option<(u64, Value)> {
-        if self.entries.iter().filter(|e| e.in_flight).count() >= MAX_IN_FLIGHT {
+        if self.in_flight >= MAX_IN_FLIGHT {
             return None;
         }
-        let entry = self.entries.iter_mut().find(|e| !e.in_flight)?;
+        let entry = self.entries.get_mut(self.in_flight)?;
+        debug_assert!(!entry.in_flight);
         entry.in_flight = true;
         entry.tried = true;
+        self.in_flight = self.in_flight.saturating_add(1);
         if let Some(keys) = &entry.keys {
-            let params = json!({"bytes": STANDARD.encode(keys), "key": entry.key});
-            return Some((entry.seq, params));
+            let mut map = Map::with_capacity(2);
+            map.insert("bytes".to_owned(), Value::String(STANDARD.encode(keys)));
+            map.insert("key".to_owned(), Value::String(entry.key.clone()));
+            return Some((entry.seq, Value::Object(map)));
         }
-        let params = match (form, entry.submit) {
+        let mut map = Map::with_capacity(4);
+        match (form, entry.submit) {
             (Form::TypedSubmit, true) if entry.typed => {
-                json!({"text": entry.text, "submit": true, "key": entry.key})
+                map.insert("text".to_owned(), Value::String(entry.text.clone()));
+                map.insert("submit".to_owned(), Value::Bool(true));
+                map.insert("key".to_owned(), Value::String(entry.key.clone()));
             }
             (Form::PasteSubmit | Form::TypedSubmit, submit) => {
-                json!({"text": entry.text, "paste": true, "submit": submit, "key": entry.key})
+                map.insert("text".to_owned(), Value::String(entry.text.clone()));
+                map.insert("paste".to_owned(), Value::Bool(true));
+                map.insert("submit".to_owned(), Value::Bool(submit));
+                map.insert("key".to_owned(), Value::String(entry.key.clone()));
             }
             (Form::TextReturn, true) => {
-                json!({"text": format!("{}\r", entry.text), "key": entry.key})
+                let mut text = String::with_capacity(entry.text.len().saturating_add(1));
+                text.push_str(&entry.text);
+                text.push('\r');
+                map.insert("text".to_owned(), Value::String(text));
+                map.insert("key".to_owned(), Value::String(entry.key.clone()));
             }
-            (Form::TextReturn, false) => json!({"text": entry.text, "key": entry.key}),
-        };
-        Some((entry.seq, params))
+            (Form::TextReturn, false) => {
+                map.insert("text".to_owned(), Value::String(entry.text.clone()));
+                map.insert("key".to_owned(), Value::String(entry.key.clone()));
+            }
+        }
+        Some((entry.seq, Value::Object(map)))
     }
 
     /// The answer to an attempt at `seq`. A lost one sends every unanswered Send again, in tap
     /// order under its key (one behind it may have been typed already; its key makes the repeat
     /// write nothing). An answer that comes after that still settles the Send.
     pub fn answer(&mut self, seq: u64, answer: Answer) -> Option<Done> {
-        let index = self.entries.iter().position(|e| e.seq == seq && e.tried)?;
+        let index = self.entries.binary_search_by_key(&seq, |e| e.seq).ok()?;
         let entry = self.entries.get(index)?;
+        if !entry.tried {
+            return None;
+        }
+        if matches!(answer, Answer::Lost) {
+            if entry.in_flight {
+                self.link_lost();
+            }
+            return None;
+        }
+        let entry = self.entries.remove(index)?;
+        if entry.in_flight {
+            self.in_flight = self.in_flight.saturating_sub(1);
+        }
         let outcome = match answer {
             Answer::Applied => Outcome::Sent,
             // Nothing written: the text goes back.
-            Answer::Refused => Outcome::NotSent { text: entry.text.clone() },
-            Answer::Uncertain => Outcome::MaybeSent { text: entry.text.clone() },
-            Answer::Lost => {
-                if entry.in_flight {
-                    self.link_lost();
-                }
-                return None;
-            }
+            Answer::Refused => Outcome::NotSent { text: entry.into_outcome_text() },
+            Answer::Uncertain => Outcome::MaybeSent { text: entry.into_outcome_text() },
+            Answer::Lost => return None,
         };
-        self.entries.remove(index);
         Some(Done { seq, outcome })
     }
 
     /// The channel dropped: the attempt in flight has no answer coming, and goes again under its
     /// key on the next channel.
     pub fn link_lost(&mut self) {
-        for entry in &mut self.entries {
+        for entry in self.entries.iter_mut().take(self.in_flight) {
             entry.in_flight = false;
         }
+        self.in_flight = 0;
     }
 
     /// Sends older than the hold, given up (in tap order). One in flight waits for its answer.
@@ -278,12 +354,12 @@ impl Outbox {
             !entry.in_flight && now.saturating_duration_since(entry.queued) >= self.hold
         }) {
             let Some(entry) = self.entries.pop_front() else { break };
-            let outcome = if entry.tried {
-                Outcome::MaybeSent { text: entry.text }
-            } else {
-                Outcome::NotSent { text: entry.text }
-            };
-            done.push(Done { seq: entry.seq, outcome });
+            let seq = entry.seq;
+            let tried = entry.tried;
+            let text = entry.into_outcome_text();
+            let outcome =
+                if tried { Outcome::MaybeSent { text } } else { Outcome::NotSent { text } };
+            done.push(Done { seq, outcome });
         }
         done
     }
@@ -291,13 +367,14 @@ impl Outbox {
     /// One Send, given up now (its owner dropped it: keys before it were lost, say), if it is
     /// not in flight: [`Outcome::MaybeSent`] when an attempt went out, else [`Outcome::NotSent`].
     pub fn give_up_send(&mut self, seq: u64) -> Option<Done> {
-        let index = self.entries.iter().position(|e| e.seq == seq && !e.in_flight)?;
+        let index = self.entries.binary_search_by_key(&seq, |e| e.seq).ok()?;
+        if self.entries.get(index)?.in_flight {
+            return None;
+        }
         let entry = self.entries.remove(index)?;
-        let outcome = if entry.tried {
-            Outcome::MaybeSent { text: entry.text }
-        } else {
-            Outcome::NotSent { text: entry.text }
-        };
+        let tried = entry.tried;
+        let text = entry.into_outcome_text();
+        let outcome = if tried { Outcome::MaybeSent { text } } else { Outcome::NotSent { text } };
         Some(Done { seq, outcome })
     }
 
@@ -305,15 +382,21 @@ impl Outbox {
     /// order, [`Outcome::MaybeSent`] for one an attempt went out for, else
     /// [`Outcome::NotSent`].
     pub fn give_up(&mut self) -> Vec<Done> {
+        self.in_flight = 0;
         self.entries
             .drain(..)
-            .map(|entry| Done {
-                seq: entry.seq,
-                outcome: if entry.tried {
-                    Outcome::MaybeSent { text: entry.text }
-                } else {
-                    Outcome::NotSent { text: entry.text }
-                },
+            .map(|entry| {
+                let seq = entry.seq;
+                let tried = entry.tried;
+                let text = entry.into_outcome_text();
+                Done {
+                    seq,
+                    outcome: if tried {
+                        Outcome::MaybeSent { text }
+                    } else {
+                        Outcome::NotSent { text }
+                    },
+                }
             })
             .collect()
     }
@@ -613,5 +696,48 @@ mod tests {
         assert_eq!(params["text"], "/status");
         assert_eq!(params["paste"], true);
         assert_eq!(params["submit"], true);
+    }
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+    use crate::chat::is_transient_refusal;
+
+    #[test]
+    fn transient_refusal_matcher_covers_ascii_mixed_case_and_unicode() {
+        for marker in [
+            "BUSY",
+            "UnPrOvEn",
+            "starting",
+            "NOT_READY",
+            "NotReady",
+            "restarting",
+            "UNAVAILABLE",
+            "Loading",
+            "TIMED_OUT",
+            "timeout",
+            "not_connected",
+            "DRAINING",
+            "please_RETRY_later",
+        ] {
+            assert!(is_transient_refusal(None, Some(marker), None), "code {marker}");
+            assert!(is_transient_refusal(None, None, Some(marker)), "reason {marker}");
+        }
+        assert!(is_transient_refusal(Some("native"), None, None));
+        assert!(!is_transient_refusal(None, Some("invalid_input"), Some("permission denied")));
+        // Non-ASCII strings containing ASCII markers still match via the Unicode fallback.
+        assert!(is_transient_refusal(None, None, Some("エラー: ReStArTiNg now")));
+        assert!(!is_transient_refusal(None, None, Some("日本語エラー")));
+    }
+
+    #[test]
+    fn push_keys_lazy_utf8_preserves_lossy_outcome_text() {
+        let now = Instant::now();
+        let mut outbox = Outbox::new("nonce", DEFAULT_HOLD);
+        let seq = outbox.push_keys(vec![b'a', 0xff, b'b'], now);
+        let _ = outbox.next_request(Form::PasteSubmit).unwrap();
+        let done = outbox.answer(seq, Answer::Refused).unwrap();
+        assert_eq!(done.outcome, Outcome::NotSent { text: "a\u{fffd}b".to_owned() });
     }
 }

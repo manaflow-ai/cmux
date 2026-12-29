@@ -233,3 +233,72 @@ mod version_range {
         assert_eq!(peek.check(), None);
     }
 }
+
+#[test]
+fn data_payload_round_trips_across_stack_and_tls_boundaries_and_owned_value() {
+    for len in [0usize, 1, 2, 3, 64, 384, 385, 3071, 3072, 3073, 4096, MAX_DATA_BYTES] {
+        let raw: Vec<u8> = (0..len).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
+        let payload = DataPayload::new(raw.clone()).expect("within limit");
+        let json = serde_json::to_string(&payload).expect("serialize");
+        let decoded_str: DataPayload = serde_json::from_str(&json).expect("deserialize str");
+        assert_eq!(decoded_str.as_bytes(), raw.as_slice(), "len={len}");
+
+        // Exercise visit_string via serde_json::Value
+        let val: serde_json::Value = serde_json::from_str(&json).expect("value");
+        let decoded_val: DataPayload = serde_json::from_value(val).expect("deserialize value");
+        assert_eq!(decoded_val.as_bytes(), raw.as_slice(), "val len={len}");
+    }
+
+    // Oversized base64 string is rejected before decoding
+    let too_big = format!("\"{}\"", "A".repeat(MAX_ENCODED_DATA_BYTES + 4));
+    assert!(serde_json::from_str::<DataPayload>(&too_big).is_err());
+    // Invalid base64 is rejected
+    assert!(serde_json::from_str::<DataPayload>("\"!!!not-base64!!!\"").is_err());
+}
+
+#[test]
+fn identifier_and_text_validators_match_reference_parity() {
+    for b in 0u8..=255 {
+        assert_eq!(
+            is_identifier_byte(b),
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'),
+            "byte {b:#04x}"
+        );
+    }
+
+    for sample in [
+        "",
+        " ",
+        "a",
+        " a",
+        "a ",
+        "hello world",
+        "hello\tworld",
+        "hello\nworld",
+        "hello\x7fworld",
+        "café",
+        "\u{00a0}café",
+        "café\u{00a0}",
+        "ok\u{0085}ctrl",
+    ] {
+        let expected = !sample.is_empty()
+            && sample.len() <= 64
+            && sample.trim() == sample
+            && !sample.chars().any(char::is_control);
+        assert_eq!(valid_text(sample, 1, 64), expected, "sample={sample:?}");
+    }
+}
+
+#[test]
+fn version_incompatible_display_matches_expected_text() {
+    let older = VersionIncompatible { theirs: 0 };
+    assert_eq!(
+        older.to_string(),
+        "version.incompatible: the peer speaks machine-agent protocol 0 and this build 1; update the cmux server"
+    );
+    let newer = VersionIncompatible { theirs: 99 };
+    assert_eq!(
+        newer.to_string(),
+        "version.incompatible: the peer speaks machine-agent protocol 99 and this build 1; update cmux"
+    );
+}

@@ -1,4 +1,5 @@
 import { getMediaQuery, REDUCED_MOTION_QUERY } from "../mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 // The page's motion tokens (`--agent-motion-send`, `--agent-motion-move`, `--agent-motion-in`) as a node
 // resolves them, read once and kept until something that sets them changes. A read of a custom property
 // through getComputedStyle recalculates the whole page's style when it runs after a commit's writes: in a
@@ -41,6 +42,9 @@ const epochs = new WeakMap<Document, { epoch: number }>();
 const kept = new WeakMap<Element, Map<string, Kept>>();
 const warm = new Map<Element, readonly string[]>();
 let rewarm: (() => void) | undefined;
+let pendingRewarmView: Window | undefined;
+let stopRewarmVisibility: (() => void) | undefined;
+let watchedRewarmDoc: Document | undefined;
 
 /// The document's token epoch, watched from its first read: bumped when its root's attributes (the host's
 /// inline tokens, `data-agent-motion`, a page-wide minimal motion), its head's sheets (a theme.css, a lazily
@@ -105,7 +109,7 @@ function epochOf(doc: Document): { epoch: number } | undefined {
 /// The root's inline style is in it too: the host's theme writes the tokens there, and a read in the same
 /// task as that write (before the observer's callback) must see them.
 function docHidden(doc: Document | null | undefined): boolean {
-  return doc?.visibilityState === "hidden" || doc?.documentElement?.hasAttribute?.("data-cmux-page-hidden") === true;
+  return isPageHidden(doc);
 }
 
 function attrOf(el: Element | null, name: string): string {
@@ -224,7 +228,9 @@ export function motionTokens(
   const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
   if (!state) {
     const style = doc?.defaultView?.getComputedStyle(node);
-    return tokenNames.map((n) => style?.getPropertyValue(n).trim() ?? "");
+    const out: string[] = [];
+    for (let i = 0; i < tokenNames.length; i += 1) out.push(style?.getPropertyValue(tokenNames[i]!).trim() ?? "");
+    return out;
   }
   readKeyInto(node, doc!, scratchKey);
   let names = kept.get(node);
@@ -255,16 +261,64 @@ export function motionTokens(
   return out;
 }
 
+function teardownRewarmSchedule(): void {
+  rewarm?.();
+  rewarm = undefined;
+  pendingRewarmView = undefined;
+  stopRewarmVisibility?.();
+  stopRewarmVisibility = undefined;
+  watchedRewarmDoc = undefined;
+}
+
+function ensureRewarmVisibility(doc: Document): void {
+  if (watchedRewarmDoc === doc && stopRewarmVisibility) return;
+  stopRewarmVisibility?.();
+  stopRewarmVisibility = undefined;
+  watchedRewarmDoc = undefined;
+  if (typeof doc.addEventListener !== "function") return;
+  watchedRewarmDoc = doc;
+  stopRewarmVisibility = onPageVisibilityChange((hidden) => {
+    if (warm.size === 0) {
+      teardownRewarmSchedule();
+      return;
+    }
+    if (hidden) {
+      if (rewarm) {
+        rewarm();
+        rewarm = undefined;
+        pendingRewarmView = doc.defaultView ?? undefined;
+      }
+    } else if (pendingRewarmView) {
+      const resumeView = pendingRewarmView;
+      pendingRewarmView = undefined;
+      scheduleRewarm(resumeView);
+    }
+  }, doc);
+}
+
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
     else if (!docHidden(node.ownerDocument)) motionTokens(node, names, node.ownerDocument);
   }
+  if (warm.size === 0) teardownRewarmSchedule();
 }
 
 /// Reads the kept nodes' tokens again in an idle moment after the page's tokens changed.
 function scheduleRewarm(view: Window): void {
-  if (rewarm || warm.size === 0 || docHidden(view.document)) return;
+  if (warm.size === 0) return;
+  const doc = view.document;
+  if (doc) ensureRewarmVisibility(doc);
+  if (docHidden(doc)) {
+    if (rewarm) {
+      rewarm();
+      rewarm = undefined;
+    }
+    pendingRewarmView = view;
+    return;
+  }
+  if (rewarm) return;
+  pendingRewarmView = undefined;
   const done = () => {
     rewarm = undefined;
     warmNow();
@@ -289,5 +343,6 @@ export function warmMotionTokens(node: Element, names: readonly string[]): () =>
   scheduleRewarm(view);
   return () => {
     if (warm.get(node) === names) warm.delete(node);
+    if (warm.size === 0) teardownRewarmSchedule();
   };
 }

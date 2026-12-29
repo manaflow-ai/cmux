@@ -103,13 +103,16 @@ export function resolveDiffPreloadLanguages(
   registry: DiffLanguageRegistry = diffLanguages,
 ): string[] {
   const fileLanguage = resolveDiffFileLanguage(filePath, parsedLanguage, fileDiff, registry);
-  const languages = new Set([fileLanguage]);
-  if (markdownLanguages.has(fileLanguage)) {
-    for (const language of markdownFenceLanguages(fileDiff)) {
-      languages.add(language);
-    }
+  if (!markdownLanguages.has(fileLanguage) || (!fileDiff?.additionLines && !fileDiff?.deletionLines)) {
+    return [fileLanguage];
   }
-  return Array.from(languages);
+  const languages = new Set<string>([fileLanguage]);
+  collectFenceLanguages(fileDiff.additionLines, languages);
+  collectFenceLanguages(fileDiff.deletionLines, languages);
+  if (languages.size === 1) return [fileLanguage];
+  const out: string[] = [];
+  for (const language of languages) out.push(language);
+  return out;
 }
 
 const FENCE_LANG_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^`~\s]+)?/;
@@ -155,10 +158,14 @@ function collectFenceLanguages(value: unknown, languages: Set<string>): void {
 }
 
 export function markdownFenceLanguages(fileDiff: DiffFileText | null | undefined): string[] {
+  if (!fileDiff?.additionLines && !fileDiff?.deletionLines) return [];
   const languages = new Set<string>();
-  collectFenceLanguages(fileDiff?.additionLines, languages);
-  collectFenceLanguages(fileDiff?.deletionLines, languages);
-  return Array.from(languages);
+  collectFenceLanguages(fileDiff.additionLines, languages);
+  collectFenceLanguages(fileDiff.deletionLines, languages);
+  if (languages.size === 0) return [];
+  const out: string[] = [];
+  for (const language of languages) out.push(language);
+  return out;
 }
 
 /// Line 1 of either side, when a hunk starts there (a patch only carries hunk lines).

@@ -55,9 +55,12 @@ pub(crate) fn same_box(home: &std::path::Path, joined: &str, here: &str) -> bool
 }
 
 fn of(raw: &str) -> String {
-    let mut bytes = b"acpmux machine credential host v1\0".to_vec();
-    bytes.extend_from_slice(raw.as_bytes());
-    crate::sha256::sha256_hex(&bytes)
+    use sha2::{Digest as _, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"acpmux machine credential host v1\0");
+    hash.update(raw.as_bytes());
+    let digest: [u8; 32] = hash.finalize().into();
+    crate::sha256::hex_lower(&digest)
 }
 
 /// On a cmux Cloud machine, the instance id cmux-host binds before it starts the daemon
@@ -92,8 +95,7 @@ fn os_machine_identity() -> Option<String> {
     let timeout = libc::timespec { tv_sec: 5, tv_nsec: 0 };
     // SAFETY: gethostuuid writes exactly 16 bytes into `uuid`.
     let status = unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) };
-    (status == 0 && uuid.iter().any(|byte| *byte != 0))
-        .then(|| uuid.iter().map(|byte| format!("{byte:02x}")).collect())
+    (status == 0 && uuid.iter().any(|byte| *byte != 0)).then(|| crate::sha256::hex_lower(&uuid))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

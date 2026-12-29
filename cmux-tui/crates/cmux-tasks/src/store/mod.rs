@@ -142,10 +142,10 @@ impl Store {
             if record.seq <= state.seq {
                 continue;
             }
-            if record.seq != state.seq + 1 {
+            let expected_seq = state.seq.saturating_add(1);
+            if record.seq != expected_seq {
                 return Err(OpenError::Corrupt(format!(
-                    "gap: expected seq {}, found {}",
-                    state.seq + 1,
+                    "gap: expected seq {expected_seq}, found {}",
                     record.seq
                 )));
             }
@@ -164,7 +164,11 @@ impl Store {
             }
             recovered.push((record, commit.events));
         }
-        let writer = segment::Writer::open(&dir.join("log"), state.seq + 1, limits.segment_bytes)?;
+        let writer = segment::Writer::open(
+            &dir.join("log"),
+            state.seq.saturating_add(1),
+            limits.segment_bytes,
+        )?;
         let store = Self {
             dir: dir.to_owned(),
             _lock: lock,
@@ -206,9 +210,10 @@ impl Store {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let records = std::mem::take(&mut self.pending);
-        self.writer.append(&records)?;
-        if self.state.seq - self.last_snapshot >= self.limits.snapshot_every {
+        let result = self.writer.append(&self.pending);
+        self.pending.clear();
+        result?;
+        if self.state.seq.saturating_sub(self.last_snapshot) >= self.limits.snapshot_every {
             snapshot::write(&self.dir.join("snapshots"), &self.state)?;
             self.last_snapshot = self.state.seq;
         }

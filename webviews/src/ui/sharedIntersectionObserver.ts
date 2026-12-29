@@ -22,12 +22,14 @@ type ListenerRecord = {
 
 type TargetSlot = {
   listeners: Set<ListenerRecord>;
+  snapshot?: readonly ListenerRecord[];
   lastEntry?: IntersectionObserverEntry;
 };
 
 type IntersectionHub = {
   observer: IntersectionObserver;
   byTarget: Map<Element, TargetSlot>;
+  slotSnapshot?: readonly TargetSlot[];
   observingTarget: Element | null;
 };
 
@@ -54,6 +56,11 @@ function normalizeThresholdKey(threshold: number | number[] | undefined): string
   if (Array.isArray(threshold)) {
     if (threshold.length === 0) return "0";
     if (threshold.length === 1) return String(threshold[0]);
+    if (threshold.length === 2) {
+      const a = threshold[0]!;
+      const b = threshold[1]!;
+      return a <= b ? `${a},${b}` : `${b},${a}`;
+    }
     return threshold
       .slice()
       .sort((a, b) => a - b)
@@ -166,7 +173,12 @@ function getHub(
         callRecord(slot.listeners.values().next().value!, entry);
         return;
       }
-      for (const rec of Array.from(slot.listeners)) callRecord(rec, entry);
+      let snap = slot.snapshot;
+      if (!snap) {
+        snap = Array.from(slot.listeners);
+        slot.snapshot = snap;
+      }
+      for (let j = 0; j < snap.length; j += 1) callRecord(snap[j]!, entry);
     };
 
     for (let i = 0; i < entries.length; i += 1) {
@@ -179,7 +191,12 @@ function getHub(
       } else if (byTarget.size === 1) {
         deliver(byTarget.values().next().value, entry);
       } else if (byTarget.size > 1) {
-        for (const slot of Array.from(byTarget.values())) deliver(slot, entry);
+        let slots = hub.slotSnapshot;
+        if (!slots) {
+          slots = Array.from(byTarget.values());
+          hub.slotSnapshot = slots;
+        }
+        for (let j = 0; j < slots.length; j += 1) deliver(slots[j], entry);
       }
     }
 
@@ -212,6 +229,7 @@ export function observeElementIntersection(
   if (!slot) {
     slot = { listeners: new Set() };
     hub.byTarget.set(element, slot);
+    hub.slotSnapshot = undefined;
   }
 
   const rec: ListenerRecord = {
@@ -226,8 +244,10 @@ export function observeElementIntersection(
     rec.active = false;
     const current = hub.byTarget.get(element);
     if (!current || !current.listeners.delete(rec)) return;
+    current.snapshot = undefined;
     if (current.listeners.size > 0) return;
     hub.byTarget.delete(element);
+    hub.slotSnapshot = undefined;
     if (hub.byTarget.size === 0) {
       removeHubIfEmpty(ctor, root, key, hub);
     } else {
@@ -237,6 +257,7 @@ export function observeElementIntersection(
   rec.stop = stop;
 
   slot.listeners.add(rec);
+  slot.snapshot = undefined;
 
   if (needsObserve) {
     try {

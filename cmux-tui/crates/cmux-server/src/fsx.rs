@@ -40,12 +40,35 @@ pub fn local(path: &HostPath) -> PathBuf {
     PathBuf::from(path.as_str())
 }
 
+fn next_temp_nonce(pid: u32) -> [u8; 6] {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEED: OnceLock<u64> = OnceLock::new();
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+
+    let seed = *SEED.get_or_init(|| {
+        let mut bytes = [0u8; 8];
+        let _ = getrandom::fill(&mut bytes);
+        u64::from_le_bytes(bytes)
+    });
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut z = seed
+        .wrapping_add(seq.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(u64::from(pid).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    let [b0, b1, b2, b3, b4, b5, _, _] = z.to_le_bytes();
+    [b0, b1, b2, b3, b4, b5]
+}
+
 /// A unique sibling name for a temporary file next to `path`.
 pub fn temp_sibling(path: &Path, tag: &str) -> PathBuf {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    let mut nonce = [0u8; 6];
-    let _ = getrandom::fill(&mut nonce);
+    let pid = std::process::id();
+    let nonce = next_temp_nonce(pid);
     let mut hex_nonce = [0u8; 12];
     for (i, &b) in nonce.iter().enumerate() {
         let pos = i.saturating_mul(2);
@@ -64,7 +87,7 @@ pub fn temp_sibling(path: &Path, tag: &str) -> PathBuf {
     file_name.push('.');
     file_name.push_str(tag);
     file_name.push('.');
-    let _ = std::fmt::Write::write_fmt(&mut file_name, format_args!("{}", std::process::id()));
+    let _ = std::fmt::Write::write_fmt(&mut file_name, format_args!("{pid}"));
     file_name.push('.');
     file_name.push_str(nonce_str);
     path.with_file_name(file_name)
@@ -118,15 +141,46 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     atomic_write_with_mtime(path, bytes, mode, None)
 }
 
+fn set_fd_mode(file: &File, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, mode);
+        Ok(())
+    }
+}
+
+/// Writes `bytes` into a brand-new file at `path` (`O_CREAT | O_EXCL`), applies
+/// `mode` via `fchmod`, and `sync_all`s it. For files inside a private staging
+/// directory that the caller fsyncs and renames atomically as a whole.
+#[cfg(feature = "full")]
+pub(crate) fn write_new_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    let result = (|| -> io::Result<()> {
+        let mut file = open_new(path, mode)?;
+        file.write_all(bytes)?;
+        set_fd_mode(&file, mode)?;
+        file.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result.ctx(path.display())
+}
+
 fn atomic_write_with_mtime(
     path: &Path,
     bytes: &[u8],
     mode: u32,
     modified: Option<SystemTime>,
 ) -> Result<()> {
-    atomic_replace(path, mode, |tmp| {
+    atomic_replace(path, |tmp| {
         let mut file = open_new(tmp, mode)?;
         file.write_all(bytes)?;
+        set_fd_mode(&file, mode)?;
         file.sync_all()?;
         if let Some(modified) = modified {
             file.set_modified(modified)?;
@@ -139,25 +193,21 @@ fn atomic_write_with_mtime(
 /// (`O_EXCL`, a random name, so a planted file or symlink there is never
 /// written through), created with `mode`, fsync, one rename over `path`.
 pub fn atomic_copy(source: &Path, path: &Path, mode: u32) -> Result<()> {
-    atomic_replace(path, mode, |tmp| {
+    atomic_replace(path, |tmp| {
         let mut from = File::open(source)?;
         let mut file = open_new(tmp, mode)?;
         io::copy(&mut from, &mut file)?;
+        set_fd_mode(&file, mode)?;
         file.sync_all()?;
         Ok(from)
     })
 }
 
-fn atomic_replace<T>(
-    path: &Path,
-    mode: u32,
-    stage: impl FnOnce(&Path) -> io::Result<T>,
-) -> Result<()> {
+fn atomic_replace<T>(path: &Path, stage: impl FnOnce(&Path) -> io::Result<T>) -> Result<()> {
     let tmp = temp_sibling(path, "tmp");
     let result = (|| -> io::Result<()> {
         // For a copy, keep the source descriptor open until publication finishes.
         let _source = stage(&tmp)?;
-        set_mode(&tmp, mode)?;
         fs::rename(&tmp, path)?;
         if let Some(dir) = path.parent() {
             sys::fsync_dir(dir)?;
@@ -173,15 +223,58 @@ fn atomic_replace<T>(
 /// Like [`atomic_write`], but only when the content differs. Returns
 /// whether it wrote. Anything but a plain file at `path` (a symlink, even
 /// to the same bytes) is replaced, never kept or written through.
-pub fn write_if_changed(path: &Path, bytes: &[u8], mode: u32) -> Result<bool> {
-    let plain = fs::symlink_metadata(path).is_ok_and(|m| m.is_file());
-    match fs::read(path) {
-        Ok(old) if plain && old == bytes => {
-            set_mode(path, mode).ctx(path.display())?;
-            Ok(false)
+/// Compares the full contents of `file` against `expected` using a fixed stack
+/// buffer (no heap allocation, and avoids `File::read_to_end`'s extra `lseek`
+/// and `fstat` syscalls).
+fn file_content_matches(file: &mut File, expected: &[u8]) -> io::Result<bool> {
+    use std::io::Read as _;
+    let mut buf = [0u8; 8192];
+    let mut offset = 0usize;
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => return Ok(offset == expected.len()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let end = offset.saturating_add(n);
+        let Some(want) = expected.get(offset..end) else {
+            return Ok(false);
+        };
+        let Some(got) = buf.get(..n) else {
+            return Ok(false);
+        };
+        if got != want {
+            return Ok(false);
         }
-        _ => atomic_write(path, bytes, mode).map(|()| true),
+        offset = end;
     }
+}
+
+pub fn write_if_changed(path: &Path, bytes: &[u8], mode: u32) -> Result<bool> {
+    #[cfg(not(unix))]
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return atomic_write(path, bytes, mode).map(|()| true);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    if let Ok(mut file) = options.open(path)
+        && let Ok(meta) = file.metadata()
+        && meta.is_file()
+        && meta.len() == bytes.len() as u64
+        && file_content_matches(&mut file, bytes).unwrap_or(false)
+    {
+        if mode_of(&meta) != (mode & 0o7777) {
+            set_fd_mode(&file, mode).ctx(path.display())?;
+        }
+        return Ok(false);
+    }
+    atomic_write(path, bytes, mode).map(|()| true)
 }
 
 /// Writes `bytes` to `path` as a new file every time ([`atomic_write`]: a new
@@ -194,24 +287,6 @@ pub fn write_if_changed(path: &Path, bytes: &[u8], mode: u32) -> Result<bool> {
 /// old one's modification time, so systemd does not call the unit changed
 /// on disk (`NeedDaemonReload`).
 pub fn write_fresh(path: &Path, bytes: &[u8], mode: u32) -> Result<bool> {
-    if write_fresh_if(path, mode, |old| (old == Some(bytes)).then(|| bytes.to_vec()))? {
-        return Ok(false);
-    }
-    atomic_write(path, bytes, mode)?;
-    Ok(true)
-}
-
-/// Reads the plain file at `path` (this account's, not followed if it is a
-/// symlink) through one descriptor and asks `keep` which bytes to keep. Some:
-/// those bytes go into a new file with `mode` and the old modification time,
-/// renamed over `path`; returns true. None, or no plain file of this
-/// account's at `path`: nothing is written; returns false.
-fn write_fresh_if(
-    path: &Path,
-    mode: u32,
-    keep: impl FnOnce(Option<&[u8]>) -> Option<Vec<u8>>,
-) -> Result<bool> {
-    use std::io::Read as _;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -219,24 +294,18 @@ fn write_fresh_if(
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let old = match options.open(path) {
-        Ok(mut file) => {
-            let meta = file.metadata().ctx(path.display())?;
-            if meta.is_file() && sys::owner_uid(&meta) == sys::euid() {
-                let mut text = Vec::new();
-                file.read_to_end(&mut text).ctx(path.display())?;
-                Some((text, meta.modified().ok()))
-            } else {
-                None
-            }
+    if let Ok(mut file) = options.open(path) {
+        let meta = file.metadata().ctx(path.display())?;
+        if meta.is_file()
+            && sys::owner_uid(&meta) == sys::euid()
+            && meta.len() == bytes.len() as u64
+            && file_content_matches(&mut file, bytes).ctx(path.display())?
+        {
+            atomic_write_with_mtime(path, bytes, mode, meta.modified().ok())?;
+            return Ok(false);
         }
-        Err(_) => None,
-    };
-    let Some(bytes) = keep(old.as_ref().map(|(text, _)| text.as_slice())) else {
-        return Ok(false);
-    };
-    let modified = old.and_then(|(_, modified)| modified);
-    atomic_write_with_mtime(path, &bytes, mode, modified)?;
+    }
+    atomic_write(path, bytes, mode)?;
     Ok(true)
 }
 
@@ -347,14 +416,34 @@ fn hard_link_no_follow(existing: &Path, new: &Path) -> io::Result<()> {
 /// all but the newest `max_count` (`Duration::ZERO` or 0: all of them).
 pub fn prune_pins(link: &Path, max_age: Duration, max_count: usize) -> Result<()> {
     let (Some(dir), Some(name)) = (link.parent(), link.file_name()) else { return Ok(()) };
-    let prefix = format!(".{}.pin.", name.to_string_lossy());
     let Ok(entries) = fs::read_dir(dir) else { return Ok(()) };
+    let prefix = format!(".{}.pin.", name.to_string_lossy());
+    let prefix_bytes = prefix.as_bytes();
     let now = SystemTime::now();
-    let mut pins: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| fs::symlink_metadata(e.path()).ok().map(|m| (ctime(&m), e.path())))
-        .collect();
+    let mut pins: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        #[cfg(unix)]
+        let matches = {
+            use std::os::unix::ffi::OsStrExt;
+            fname.as_bytes().starts_with(prefix_bytes)
+        };
+        #[cfg(not(unix))]
+        let matches = {
+            let _ = prefix_bytes;
+            fname.to_string_lossy().starts_with(&prefix)
+        };
+        if !matches {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(m) = fs::symlink_metadata(&path) {
+            pins.push((ctime(&m), path));
+        }
+    }
+    if pins.is_empty() {
+        return Ok(());
+    }
     // Newest first.
     pins.sort_by_key(|pin| std::cmp::Reverse(pin.0));
     for (i, (at, path)) in pins.iter().enumerate() {
@@ -376,7 +465,7 @@ fn ctime(meta: &fs::Metadata) -> SystemTime {
         use std::os::unix::fs::MetadataExt;
         let secs = u64::try_from(meta.ctime()).unwrap_or(0);
         let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
-        UNIX_EPOCH + Duration::new(secs, nanos)
+        UNIX_EPOCH.checked_add(Duration::new(secs, nanos)).unwrap_or(UNIX_EPOCH)
     }
     #[cfg(not(unix))]
     {
@@ -390,14 +479,48 @@ pub fn make_read_only(root: &Path) -> Result<()> {
     for entry in fs::read_dir(root).ctx(root.display())? {
         let entry = entry.ctx(root.display())?;
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).ctx(path.display())?;
-        if meta.is_dir() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => fs::symlink_metadata(&path).ctx(path.display())?.file_type(),
+        };
+        if file_type.is_dir() {
             make_read_only(&path)?;
-        } else if meta.is_file() {
-            set_mode(&path, mode_of(&meta) & 0o555).ctx(path.display())?;
+        } else if file_type.is_file() {
+            let meta = fs::symlink_metadata(&path).ctx(path.display())?;
+            let cur = mode_of(&meta);
+            let ro = cur & 0o555;
+            if ro != cur {
+                set_mode(&path, ro).ctx(path.display())?;
+            }
         }
     }
     set_mode(root, 0o555).ctx(root.display())
+}
+
+fn remove_dir_tree(dir: &Path) -> Result<()> {
+    set_mode(dir, 0o700).ctx(dir.display())?;
+    for entry in fs::read_dir(dir).ctx(dir.display())? {
+        let entry = entry.ctx(dir.display())?;
+        let path = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => match fs::symlink_metadata(&path) {
+                Ok(m) => m.file_type(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(crate::error::Error::io(path.display(), e)),
+            },
+        };
+        if file_type.is_dir() {
+            remove_dir_tree(&path)?;
+        } else {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(crate::error::Error::io(path.display(), e)),
+            }
+        }
+    }
+    fs::remove_dir(dir).ctx(dir.display())
 }
 
 /// Removes `path` (file, symlink or tree). Read-only directories are made
@@ -411,11 +534,7 @@ pub fn remove_tree(path: &Path) -> Result<()> {
     if !meta.is_dir() {
         return fs::remove_file(path).ctx(path.display());
     }
-    set_mode(path, 0o700).ctx(path.display())?;
-    for entry in fs::read_dir(path).ctx(path.display())? {
-        remove_tree(&entry.ctx(path.display())?.path())?;
-    }
-    fs::remove_dir(path).ctx(path.display())
+    remove_dir_tree(path)
 }
 
 /// Removes the file at `path` only when, as it goes, it is still one
@@ -761,3 +880,7 @@ fn read_plain_file(path: &Path) -> Option<Vec<u8>> {
 pub fn exists_no_follow(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
+
+#[cfg(test)]
+#[path = "fsx_tests.rs"]
+mod tests;

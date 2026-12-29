@@ -119,13 +119,11 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
       if (into.has(row)) continue;
       const kept = seeding ? keptHeightFor(seeding.heights, row, scale) : undefined;
       if (kept) {
-        into.set(row, {
-          width: kept.width,
-          height: kept.height,
-          ...(kept.edge !== undefined ? { edge: kept.edge } : {}),
-          ...(kept.scale !== undefined ? { scale: kept.scale } : {}),
-          ...(kept.open !== undefined ? { open: kept.open } : {}),
-        });
+        const entry: RowHeight = { width: kept.width, height: kept.height };
+        if (kept.edge !== undefined) entry.edge = kept.edge;
+        if (kept.scale !== undefined) entry.scale = kept.scale;
+        if (kept.open !== undefined) entry.open = kept.open;
+        into.set(row, entry);
         continue;
       }
       if (disk && disk.width > 0) {
@@ -135,8 +133,9 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
     }
     if (seeding && sessionId !== undefined) {
       seeding.passes += 1;
-      seeding.since ??= this.now();
-      if (seeding.passes >= SEED_PASSES && this.now() - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
+      const now = this.now();
+      if (seeding.since === undefined) seeding.since = now;
+      if (seeding.passes >= SEED_PASSES && now - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
     }
     return into;
   }

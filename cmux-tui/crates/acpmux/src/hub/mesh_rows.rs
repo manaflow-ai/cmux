@@ -227,18 +227,20 @@ impl Hub {
 /// and an explicit BLOCKED reply are failures; arbitrary prose and ordinary turn errors remain
 /// their normal state.
 fn mesh_failure_reason(meta: &crate::store::SessionMeta) -> Option<String> {
-    let raw = if meta.harness_sandbox.failing {
-        meta.harness_sandbox.error.as_deref()
+    let raw: std::borrow::Cow<'_, str> = if meta.harness_sandbox.failing {
+        std::borrow::Cow::Borrowed(meta.harness_sandbox.error.as_deref()?)
     } else if !matches!(meta.status, SessionStatus::Idle | SessionStatus::Ready) {
         // A previous BLOCKED reply is ordinary preview text while a new turn is running (or
         // waiting for input); do not project that stale reply as a fresh heartbeat failure.
-        None
+        return None;
     } else if let Some(error) = cannot_run_here(meta.last_turn.as_ref()) {
-        Some(error)
+        std::borrow::Cow::Owned(error)
     } else {
-        meta.preview.as_deref().and_then(crate::session_liveness::blocked_reply)
-    }?;
-    let masked = crate::secret_scan::mask(raw);
+        std::borrow::Cow::Borrowed(
+            meta.preview.as_deref().and_then(crate::session_liveness::blocked_reply)?,
+        )
+    };
+    let masked = crate::secret_scan::mask(&raw);
     Some(masked.chars().take(512).collect())
 }
 
@@ -248,10 +250,10 @@ fn mesh_failure_reason(meta: &crate::store::SessionMeta) -> Option<String> {
 /// learned their messages went nowhere (2026-12-06: 7 lanes on a host whose model route refused
 /// every turn with a 403 read `waiting` for an hour while other chats handed them work).
 /// A failed turn of another kind (a tool error, a cancelled call) still says nothing here.
-fn cannot_run_here(last: Option<&serde_json::Value>) -> Option<&str> {
+fn cannot_run_here(last: Option<&crate::store::CompactJson>) -> Option<String> {
     use crate::recovery::kind;
     let last = last?;
-    if last.get("status").and_then(serde_json::Value::as_str) != Some("failed") {
+    if !last.get_str_eq("status", "failed") {
         return None;
     }
     let refused = [
@@ -263,10 +265,8 @@ fn cannot_run_here(last: Option<&serde_json::Value>) -> Option<&str> {
         kind::NEEDS_MAC,
         kind::ACCOUNT_DISABLED,
     ];
-    let error_kind = last.get("errorKind").and_then(serde_json::Value::as_str)?;
-    refused
-        .contains(&error_kind)
-        .then(|| last.get("errorText").and_then(serde_json::Value::as_str).unwrap_or(error_kind))
+    let error_kind = last.get_str("errorKind")?;
+    refused.contains(&error_kind.as_str()).then(|| last.get_str("errorText").unwrap_or(error_kind))
 }
 
 /// Whether `host` is this machine's name on the mesh or its host name (never the "host"

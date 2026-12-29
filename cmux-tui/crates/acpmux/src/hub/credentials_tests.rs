@@ -603,7 +603,7 @@ async fn a_saved_claude_rejection_survives_grant_loss_and_later_turns() {
         .await
         .unwrap();
     session.meta.lock().unwrap().last_turn =
-        Some(json!({"errorCode": "claude_cloud_token_rejected"}));
+        Some(json!({"errorCode": "claude_cloud_token_rejected"}).into());
     hub.check_claude_recovery(&session, None).await.unwrap();
     for connection in [None, Some("custom-mac-only:0123456789abcdef")] {
         {
@@ -615,7 +615,7 @@ async fn a_saved_claude_rejection_survives_grant_loss_and_later_turns() {
         hub.check_claude_recovery(&session, None).await.unwrap();
 
         hub.record_last_turn(&session, &json!({"errorCode": "model_not_found"}));
-        assert_eq!(session.meta().last_turn.unwrap()["errorCode"], "model_not_found");
+        assert_eq!(session.meta().last_turn.unwrap().to_value()["errorCode"], "model_not_found");
         hub.check_claude_recovery(&session, None).await.unwrap();
     }
     hub.shutdown_all().await;

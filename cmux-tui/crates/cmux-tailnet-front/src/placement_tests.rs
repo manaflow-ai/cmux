@@ -70,3 +70,29 @@ fn apply_messages() {
     assert_eq!(table.apply(&PlacementMessage::removed("alpha")), Applied::Removed);
     assert_eq!(table.apply(&PlacementMessage::removed("alpha")), Applied::Ignored);
 }
+
+#[test]
+fn in_place_set_and_move_to_preserve_generations_and_missing_checks() {
+    let table = PlacementTable::new();
+    // Moving a missing workspace with from_generation = Some fails without bumping generation.
+    assert_eq!(table.move_to("ghost", ssh("a:22"), Some(0)), None);
+    assert_eq!(table.get("ghost"), None);
+
+    // Moving a missing workspace with from_generation = None inserts at generation 1.
+    assert_eq!(table.move_to("alpha", ssh("a:22"), None), Some(1));
+    assert_eq!(table.ssh_target("alpha"), Some((Backend::new("a:22"), 1)));
+
+    // Updating an existing workspace in-place bumps generation and replaces placement.
+    assert_eq!(table.set("alpha", ssh("b:22")), 2);
+    assert_eq!(table.ssh_target("alpha"), Some((Backend::new("b:22"), 2)));
+
+    // Stale move_to is rejected; exact generation succeeds in-place.
+    assert_eq!(table.move_to("alpha", ssh("c:22"), Some(1)), None);
+    assert_eq!(table.move_to("alpha", ssh("c:22"), Some(2)), Some(3));
+    assert_eq!(table.ssh_target("alpha"), Some((Backend::new("c:22"), 3)));
+
+    // Workspaces list is sorted.
+    table.set("zeta", ssh("z:22"));
+    table.set("mid", ssh("m:22"));
+    assert_eq!(table.workspaces(), vec!["alpha", "mid", "zeta"]);
+}

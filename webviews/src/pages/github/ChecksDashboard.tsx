@@ -47,6 +47,8 @@ import {
   type DashboardItem,
   type DashboardRow,
   type DashboardSize,
+  countGridTracks,
+  mergeHeldIndices,
 } from "./checksModel";
 import { DashboardList } from "./DashboardList";
 import type { GitHubStore } from "./store";
@@ -363,8 +365,7 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
     const element = list.current;
     const probe = element?.querySelector<HTMLElement>(".gh-ci-probe");
     if (!element || !probe) return undefined;
-    const countTracks = () =>
-      Math.max(1, getComputedStyle(probe).gridTemplateColumns.split(" ").filter(Boolean).length);
+    const countTracks = () => countGridTracks(getComputedStyle(probe).gridTemplateColumns);
     let lastColumns = countTracks();
     setColumns(lastColumns);
     return observeElementResize(element, (entry) => {
@@ -470,8 +471,7 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
       const near = defaultRangeExtractor(range);
       const held =
         focused < 0 ? ends : [focused, stopFrom(items, focused - 1, -1), stopFrom(items, focused + 1, 1), ...ends];
-      const far = held.filter((index) => index >= 0 && index < range.count && !near.includes(index));
-      return far.length === 0 ? near : [...new Set([...near, ...far])].sort((a, b) => a - b);
+      return mergeHeldIndices(near, held, range.count);
     },
     [focused, ends, items],
   );

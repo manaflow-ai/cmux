@@ -19,6 +19,11 @@ import QuartzCore
 /// sky.loops = Motion.panes.animatesLoops
 /// ```
 public final class NightSkyView: NSView {
+    private struct RebuildKey: Equatable {
+        let size: CGSize
+        let loops: Bool
+    }
+
     /// Whether the stars twinkle and the Zs rise; false shows the still sky (the canvas at time 0).
     public var loops = true {
         didSet { if loops != oldValue { rebuild() } }
@@ -28,6 +33,10 @@ public final class NightSkyView: NSView {
     private var stars: [CALayer] = []
     private var zs: [CATextLayer] = []
     private var builtSize: CGSize = .zero
+    private var appliedRebuildKey: RebuildKey?
+    private var appliedBackingScale: CGFloat?
+    var rebuildApplyCount = 0
+    var backingScaleApplyCount = 0
 
     public override init(frame: NSRect) {
         super.init(frame: frame)
@@ -72,12 +81,19 @@ public final class NightSkyView: NSView {
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
+        guard appliedBackingScale != scale else { return }
+        appliedBackingScale = scale
+        backingScaleApplyCount += 1
         for z in zs { z.contentsScale = scale }
     }
 
     /// Places every layer for the current size and (re)starts or stops the loops.
     private func rebuild() {
         let size = bounds.size
+        let key = RebuildKey(size: size, loops: loops)
+        guard appliedRebuildKey != key else { return }
+        appliedRebuildKey = key
+        rebuildApplyCount += 1
         builtSize = size
         var seed: UInt64 = 0x5EED
         func next() -> Double {
@@ -88,8 +104,9 @@ public final class NightSkyView: NSView {
             // The canvas's top-left point, in this view's bottom-left coordinates.
             let x = next() * size.width, y = size.height - next() * size.height
             let phase = next() * .pi * 2, radius = 0.6 + next() * 1.4
-            star.frame = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-            star.cornerRadius = radius
+            let frame = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+            if star.frame != frame { star.frame = frame }
+            if star.cornerRadius != radius { star.cornerRadius = radius }
             star.opacity = Float(Self.starAlpha(time: 0, phase: phase))
             star.removeAllAnimations()
             if loops { star.add(Self.twinkle(phase: phase), forKey: "twinkle") }
@@ -97,7 +114,8 @@ public final class NightSkyView: NSView {
         let origin = CGPoint(x: size.width / 2 + 60, y: size.height / 2 + 150)
         for (index, z) in zs.enumerated() {
             let start = Double(index) / Double(Self.zCount)
-            z.position = Self.zPoint(origin: origin, progress: start)
+            let position = Self.zPoint(origin: origin, progress: start)
+            if z.position != position { z.position = position }
             z.opacity = Float(1 - start)
             z.setAffineTransform(Self.zScale(progress: start))
             z.removeAllAnimations()

@@ -1,5 +1,5 @@
-import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
 import os
@@ -20,8 +20,8 @@ import os
 ///   (Settings > Devices, on by default for a phone) can cover it.
 @MainActor
 final class MobileHostApproverSync {
-    private let environment: AcpmuxEnvironment
-    private var connection: AcpmuxCheckedLine?
+    private let environment: any AcpmuxLineEnvironment
+    private var connection: (any AcpmuxLineConnecting)?
     private var proven = false
     private var reconnect: Task<Void, Never>?
     private var backoff = Backoff(initial: .milliseconds(500), maximum: .seconds(30))
@@ -55,7 +55,7 @@ final class MobileHostApproverSync {
     private var nextID = 10
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone.approvers")
 
-    init(environment: AcpmuxEnvironment) {
+    init(environment: any AcpmuxLineEnvironment) {
         self.environment = environment
     }
 
@@ -162,7 +162,7 @@ final class MobileHostApproverSync {
     private func connect() {
         reconnect = nil
         guard FileManager.default.fileExists(atPath: environment.socketPath) else { return scheduleReconnect() }
-        let line = AcpmuxCheckedLine(environment: environment)
+        let line = environment.makeCheckedLine()
         connection = line
         proven = false
         let batch = MainActorLineBatch<IncomingReply> { [weak self] drain in
@@ -181,7 +181,7 @@ final class MobileHostApproverSync {
         return data
     }
 
-    private func handle(_ reply: IncomingReply, on line: AcpmuxCheckedLine) {
+    private func handle(_ reply: IncomingReply, on line: any AcpmuxLineConnecting) {
         guard connection === line else { return }
         switch reply.id {
         case 1:
@@ -269,7 +269,7 @@ final class MobileHostApproverSync {
         if newChatPicks == nil { picksClearPending = false }
     }
 
-    private func lost(_ line: AcpmuxCheckedLine) {
+    private func lost(_ line: any AcpmuxLineConnecting) {
         guard connection === line else { return }
         connection = nil
         proven = false

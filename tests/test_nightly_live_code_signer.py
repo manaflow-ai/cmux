@@ -25,7 +25,8 @@ class LiveCodeSignerAdmission(unittest.TestCase):
         # success() skipped the final check and the fallback requested a signer.
         guard = "!cancelled() && steps.delta-tools.outcome == 'success' && needs.published-build.outputs.track == 'nightly-next'"
         self.assertEqual(check["if"], guard)
-        self.assertEqual(delay["if"], guard + " && matrix.variant == 'arm64' && (vars.NIGHTLY_NEXT_SIGNERS || '2') == '2'")
+        delay_guard = "!cancelled() && steps.precheck-feed.outputs.superseded != 'true' && steps.delta-tools.outcome == 'success' && needs.published-build.outputs.track == 'nightly-next'"
+        self.assertEqual(delay["if"], delay_guard + " && matrix.variant == 'arm64' && (vars.NIGHTLY_NEXT_SIGNERS || '2') == '2'")
         checkout = next(step for step in prep["steps"] if step.get("id") == "delta-tools")
         self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         self.assertEqual(checkout["with"]["path"], ".publish-tooling")

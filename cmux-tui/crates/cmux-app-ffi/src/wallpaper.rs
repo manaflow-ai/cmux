@@ -323,8 +323,8 @@ impl From<&CmuxWallpaperFrameInput> for FrameInput {
             accent: i.accent,
             params: i.params,
             trail: std::array::from_fn(|r| {
-                let at = |c: usize| i.trail.get(r * 4 + c).copied().unwrap_or(0.0);
-                [at(0), at(1), at(2), at(3)]
+                let base = r.saturating_mul(4);
+                std::array::from_fn(|c| i.trail.get(base.saturating_add(c)).copied().unwrap_or(0.0))
             }),
         }
     }

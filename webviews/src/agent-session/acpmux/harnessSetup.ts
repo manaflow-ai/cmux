@@ -94,10 +94,9 @@ let state: HarnessSetups = { setups: new Map() };
 const listeners = new Set<() => void>();
 
 function publish() {
-  state = {
-    setups: new Map([...slots].map(([id, slot]) => [id, slot.setup])),
-    ...(chatPick && slots.has(chatPick) ? { chatPick } : {}),
-  };
+  const setups = new Map<string, HarnessSetup>();
+  for (const [id, slot] of slots) setups.set(id, slot.setup);
+  state = chatPick && slots.has(chatPick) ? { setups, chatPick } : { setups };
   for (const listener of listeners) listener();
 }
 
@@ -137,14 +136,15 @@ async function notListed(id: string, run: number, looks: number) {
   const checked = (await health(run, slot.deps, id, false)).health;
   const now = slots.get(id);
   if (!now || now.run !== run || now.setup.phase.kind !== "ready") return;
-  const step = resolveNotListedSetupStep({
+  const stepArgs: Parameters<typeof resolveNotListedSetupStep>[0] = {
     id,
     checked,
     looks,
     maxLooks: LIST_SETTLE_LOOKS,
-    ...(now.login ? { slotLogin: now.login } : {}),
-    ...(now.deps.fallbackLogin ? { fallbackLogin: now.deps.fallbackLogin } : {}),
-  });
+  };
+  if (now.login) stepArgs.slotLogin = now.login;
+  if (now.deps.fallbackLogin) stepArgs.fallbackLogin = now.deps.fallbackLogin;
+  const step = resolveNotListedSetupStep(stepArgs);
   if (step.kind === "wait") {
     waitForListing(id, run, looks);
     return;
@@ -166,11 +166,9 @@ async function health(
   rescan: boolean,
 ): Promise<{ health: HarnessHealth | undefined; error?: unknown }> {
   try {
-    const reply = (await setup.native("harness.health", {
-      id,
-      refresh: true,
-      ...(rescan ? { rescan: true } : {}),
-    })) as {
+    const params: Record<string, unknown> = { id, refresh: true };
+    if (rescan) params.rescan = true;
+    const reply = (await setup.native("harness.health", params)) as {
       health?: HarnessHealth | null;
     } | null;
     return { health: reply?.health?.id === id ? reply.health : undefined };
@@ -187,11 +185,12 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
   if (setup.install) {
     phase(id, run, { kind: "installing" });
     try {
-      const ended = await runHostCommand(setup.native, setup.install, {
-        ...(setup.cwd ? { cwd: setup.cwd } : {}),
+      const cmdOpts: Parameters<typeof runHostCommand>[2] = {
         alive: () => alive(id, run),
         onLine: (line) => phase(id, run, { kind: "installing", line }),
-      });
+      };
+      if (setup.cwd) cmdOpts.cwd = setup.cwd;
+      const ended = await runHostCommand(setup.native, setup.install, cmdOpts);
       if (ended === "stopped") return;
     } catch (error) {
       phase(
@@ -227,14 +226,15 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
         return result.health;
       })();
   if (!alive(id, run)) return;
-  const step = resolvePostHealthSetupStep({
+  const postArgs: Parameters<typeof resolvePostHealthSetupStep>[0] = {
     id,
     checked,
     healthError: lastHealthError,
     hadInstall: Boolean(setup.install),
-    ...(setup.login ? { setupLogin: setup.login } : {}),
-    ...(setup.fallbackLogin ? { fallbackLogin: setup.fallbackLogin } : {}),
-  });
+  };
+  if (setup.login) postArgs.setupLogin = setup.login;
+  if (setup.fallbackLogin) postArgs.fallbackLogin = setup.fallbackLogin;
+  const step = resolvePostHealthSetupStep(postArgs);
   if (step.kind === "failed") {
     phase(id, run, step);
     return;
@@ -283,16 +283,14 @@ export function startHarnessSetup(pick: SetupPick, next: SetupDeps): void {
   const old = slots.get(id);
   if (old?.timer) clearTimeout(old.timer);
   const run = ++runs;
-  slots.set(id, {
-    setup: {
-      pick,
-      phase: next.install ? { kind: "installing" } : { kind: "checking" },
-      ...(next.docsUrl ? { docsUrl: next.docsUrl } : {}),
-    },
-    deps: next,
-    ...(next.login ? { login: next.login } : {}),
-    run,
-  });
+  const setupEntry: HarnessSetup = {
+    pick,
+    phase: next.install ? { kind: "installing" } : { kind: "checking" },
+  };
+  if (next.docsUrl) setupEntry.docsUrl = next.docsUrl;
+  const slot: Slot = { setup: setupEntry, deps: next, run };
+  if (next.login) slot.login = next.login;
+  slots.set(id, slot);
   latest = id;
   if (pick.model) chatPick = id;
   else if (chatPick === id) chatPick = undefined;

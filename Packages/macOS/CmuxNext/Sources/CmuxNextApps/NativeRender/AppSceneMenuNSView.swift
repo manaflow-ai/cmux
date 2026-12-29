@@ -11,8 +11,25 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     private let fill = CALayer()
     private var pointerHover: PointerHover?
     private var isHovered = false
+    struct TitleMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    struct FillPaintState: Equatable {
+        let color: CGColor?
+        let hovered: Bool
+    }
+
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
+    private var cachedMenuProp: AppJSON?
+    private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
+    private(set) var appliedAccessibilityLabel: String?
+    private var hasAppliedAccessibilityLabel = false
+    private(set) var appliedInkColor: CGColor?
+    private(set) var appliedFillPaintState: FillPaintState?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -22,7 +39,7 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         title.font = Typography.body
         title.maximumNumberOfLines = 1
         title.lineBreakMode = .byTruncatingTail
-        chevron.image = Self.chevronImage()
+        chevron.image = Self.cachedChevronImage
         chevron.imageScaling = .scaleNone
         addSubview(title)
         addSubview(chevron)
@@ -37,24 +54,34 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     /// AppKit's pull-down chevron: the system `chevron.down` at 10 points in the emphasis weight, so its stroke
     /// covers whole pixels at 1x and it reaches its title's tone (the pack's 9-point glyph stays lighter; a 2x
     /// display hides it).
-    private static func chevronImage() -> NSImage {
+    private static let cachedChevronImage: NSImage = {
         NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: TypeScale.emphasis))
             ?? NSImage.icon(symbol: "chevron.down", size: 9, style: .solid)
-    }
+    }()
 
     /// The chevron's drawn size (its image's, placed on whole points so it stays crisp).
     private var chevronSize: CGSize { chevron.image?.size ?? CGSize(width: 9, height: 9) }
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        title.stringValue = node.string("title") ?? ""
-        setAccessibilityLabel(node.string("title"))
-        let entries = AppSceneContextMenu(items: node.props["menu"]?.arrayValue ?? []) { [weak self] path in
-            self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
+        let rawTitle = node.string("title")
+        let nextTitle = rawTitle ?? ""
+        if title.stringValue != nextTitle { title.stringValue = nextTitle }
+        if !hasAppliedAccessibilityLabel || appliedAccessibilityLabel != rawTitle {
+            setAccessibilityLabel(rawTitle)
+            appliedAccessibilityLabel = rawTitle
+            hasAppliedAccessibilityLabel = true
         }
-        owner = entries
-        menu = entries.menu
+        let nextMenuProp = node.props["menu"]
+        if owner == nil || cachedMenuProp != nextMenuProp {
+            cachedMenuProp = nextMenuProp
+            let entries = AppSceneContextMenu(items: nextMenuProp?.arrayValue ?? []) { [weak self] path in
+                self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
+            }
+            owner = entries
+            menu = entries.menu
+        }
     }
 
     override var isTappable: Bool { false }
@@ -72,28 +99,60 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         return true
     }
 
-    override var contentNaturalWidth: CGFloat? {
-        ceil(title.naturalSize.width) + Metrics.space1 + ceil(chevronSize.width) + 2 * Metrics.space2
+    private func currentTitleSize() -> NSSize {
+        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTitleSize, cached.key == key { return cached.size }
+        let size = title.naturalSize
+        cachedTitleSize = (key, size)
+        return size
     }
 
-    override func contentHeight(width: CGFloat) -> CGFloat { max(ceil(title.naturalSize.height) + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2) }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    override var contentNaturalWidth: CGFloat? {
+        ceil(currentTitleSize().width) + Metrics.space1 + ceil(chevronSize.width) + 2 * Metrics.space2
+    }
+
+    override func contentHeight(width: CGFloat) -> CGFloat { max(ceil(currentTitleSize().height) + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2) }
 
     override func layoutContent(in rect: CGRect) {
-        fill.frame = rect
-        fill.cornerRadius = Metrics.itemCornerRadius
+        if fill.frame != rect { fill.frame = rect }
+        let radius = Metrics.itemCornerRadius
+        if fill.cornerRadius != radius { fill.cornerRadius = radius }
         let inner = rect.insetBy(dx: Metrics.space2, dy: 0)
         let size = chevronSize
-        chevron.frame = CGRect(x: (inner.maxX - size.width).rounded(.down), y: (rect.midY - size.height / 2).rounded(.down),
-                               width: size.width, height: size.height)
-        let height = ceil(title.naturalSize.height)
-        title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: max(0, chevron.frame.minX - Metrics.space1 - inner.minX),
-                             height: height).integral
+        let chevronRect = CGRect(x: (inner.maxX - size.width).rounded(.down), y: (rect.midY - size.height / 2).rounded(.down),
+                                 width: size.width, height: size.height)
+        if chevron.frame != chevronRect { chevron.frame = chevronRect }
+        let height = ceil(currentTitleSize().height)
+        let titleRect = CGRect(x: inner.minX, y: rect.midY - height / 2, width: max(0, chevronRect.minX - Metrics.space1 - inner.minX),
+                               height: height).integral
+        if title.frame != titleRect { title.frame = titleRect }
     }
 
     override func paint() {
-        title.textColor = Palette.textPrimary
-        chevron.contentTintColor = Palette.textPrimary
-        ChromeHover.paint(fill, ChromeHover.fillColor(ChromeHover.State(hovering: isHovered && !node.flag("disabled"), pressed: false)),
-                          animated: window != nil, pressed: false)
+        performWithTheme {
+            let ink = Palette.textPrimary
+            let inkCG = ink.cgColor
+            if appliedInkColor != inkCG || title.textColor == nil || chevron.contentTintColor == nil {
+                title.textColor = ink
+                chevron.contentTintColor = ink
+                appliedInkColor = inkCG
+            }
+            let hovered = isHovered && !node.flag("disabled")
+            let targetFill = ChromeHover.fillColor(ChromeHover.State(hovering: hovered, pressed: false))
+            let targetFillCG = targetFill?.cgColor
+            let fillState = FillPaintState(color: targetFillCG, hovered: hovered)
+            let liveFillMatches = targetFillCG == nil
+                ? (fill.backgroundColor == nil || (fill.backgroundColor?.alpha ?? 0) == 0)
+                : fill.backgroundColor == targetFillCG
+            if appliedFillPaintState != fillState || !liveFillMatches {
+                ChromeHover.paint(fill, targetFill, animated: window != nil, pressed: false)
+                appliedFillPaintState = fillState
+            }
+        }
     }
 }

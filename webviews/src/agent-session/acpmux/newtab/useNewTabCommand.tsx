@@ -46,10 +46,16 @@ export function useNewTabCommand(
   });
   const intercept = (prompt: string, harness?: string, attachmentCount = 0, ownedOnly = false): boolean => {
     // Inline chips mark positions, not command words; pending chips count too.
-    const words = withoutInlineTokens(
-      prompt,
-      (id) => intake.attachments.some((chip) => chip.id === id) || intake.pending.some((chip) => chip.id === id),
-    );
+    const hasChipId = (id: string) => {
+      for (let i = 0; i < intake.attachments.length; i += 1) {
+        if (intake.attachments[i]!.id === id) return true;
+      }
+      for (let i = 0; i < intake.pending.length; i += 1) {
+        if (intake.pending[i]!.id === id) return true;
+      }
+      return false;
+    };
+    const words = withoutInlineTokens(prompt, hasChipId);
     const command = composerCommand(words, harness, attachmentCount);
     if (!command) return false;
     const refuse = (message: string) => setRefusal({ text, message });
@@ -63,8 +69,18 @@ export function useNewTabCommand(
       // This command supersedes any earlier Return still waiting for those files.
       intake.cancelHeldSend();
       // Consume only this dispatch's chips. A later paste survives an asynchronous command.
-      const went = new Set(intake.attachments.map((attachment) => attachment.id));
-      intake.setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+      if (intake.attachments.length > 0) {
+        const went = new Set<string>();
+        for (let i = 0; i < intake.attachments.length; i += 1) went.add(intake.attachments[i]!.id);
+        intake.setAttachments((current) => {
+          const kept: ComposerAttachment[] = [];
+          for (let i = 0; i < current.length; i += 1) {
+            const attachment = current[i]!;
+            if (!went.has(attachment.id)) kept.push(attachment);
+          }
+          return kept.length === current.length ? current : kept;
+        });
+      }
       for (const attachment of intake.pending) intake.cancel(attachment.id);
     };
     const clear = () => {

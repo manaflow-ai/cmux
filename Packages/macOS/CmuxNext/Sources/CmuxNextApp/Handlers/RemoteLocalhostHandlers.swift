@@ -3,16 +3,16 @@ import CmuxNextDaemon
 public import CmuxNextDaemonService
 import CmuxNextRemoteView
 public import CmuxNextRemoteLocalhostService
-/// Set Workspace Localhost (`ActionRegistry.setWorkspaceLocalhost`): the App resolves the
+/// Set Workspace Localhost (`WorkspaceLocalhostAction.run`): the App resolves the
 /// workspace and shows the approval sheet.
 enum RemoteLocalhostHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
         registry.bind("workspace.setRemoteLocalhost", requires: DaemonCapability.personalRemoteLocalhost.rawValue,
                       daemon: services.machines.local, run: { invocation in
-            try services.registry.setWorkspaceLocalhost(invocation, workspace: {
-                let (model, _) = try context.workspace(invocation); return (model.id, model.displayName)
-            }, machines: services.machines, refusals: (RefusalStrings.unknownLocalhostChoice, RefusalStrings.noWorkspaceToActOn, RefusalStrings.localhostChoiceNotApproved)) { workspace, choice in
+            let raw = invocation["localhost"]?.stringValue ?? ""
+            let title = services.registry.descriptor(for: "workspace.setRemoteLocalhost")?.arguments.first(where: { $0.name == "localhost" }).flatMap { if case .enumeration(let cs) = $0.kind { cs.first { $0.value == raw }?.title } else { String?.none } } ?? raw
+            try WorkspaceLocalhostAction.run(raw: raw, isUserOrigin: invocation.origin == .user, workspace: { let (m, _) = try context.workspace(invocation); return (m.id, m.displayName) }, machines: services.machines, choiceTitle: title, refusals: (RefusalStrings.unknownLocalhostChoice, RefusalStrings.noWorkspaceToActOn, RefusalStrings.localhostChoiceNotApproved), resultDeadline: ActionDescriptor.resultDeadline, unavailableFailure: { ActionWorkFailure(refusal: .unavailable, reason: $0) }, write: { req in await services.machines.local.failure("set-personal-workspace") { try await $0.setPersonalWorkspace(req) } }, track: { services.registry.track($0) }) { workspace, choice in
                 await UserOnlySettingConfirmation.ask(.init(title: ConfirmationStrings.remoteLocalhostTitle, body: ConfirmationStrings.remoteLocalhostBody(workspace, choice), button: ConfirmationStrings.userOnlySettingButton), services: services)
             }
         })

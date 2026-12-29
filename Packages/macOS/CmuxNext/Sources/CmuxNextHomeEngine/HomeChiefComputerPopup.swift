@@ -1,3 +1,4 @@
+public import CmuxNextHostedChief
 public import AppKit
 import CmuxNextDesign
 
@@ -8,6 +9,11 @@ import CmuxNextDesign
 /// popup grows and its screen becomes the computer's mouse and keyboard until they give it back.
 @MainActor
 public final class HomeChiefComputerPopup: NSView {
+    private struct InputStateKey: Equatable {
+        let takes: Bool
+        let hasSend: Bool
+    }
+
     static let width: CGFloat = 320
     /// While the person drives: large enough to click in.
     static let drivingWidth: CGFloat = 560
@@ -34,6 +40,8 @@ public final class HomeChiefComputerPopup: NSView {
 
     private var working = false
     private var dismissed = false
+    private var appliedInputState: InputStateKey?
+    var inputApplyCount = 0
     private(set) lazy var dismissButton = HomeChiefCardCloseButton(label: HomeEngineStrings.closeCard, target: self, action: #selector(dismiss), size: 22, symbolSize: 10)
 
     public override init(frame: NSRect) {
@@ -100,7 +108,10 @@ public final class HomeChiefComputerPopup: NSView {
         let key = [agent, machine]
         guard key != controlKey else { return }
         let source = agent == nil && machine == nil ? nil : make(agent, machine)
-        if source != nil || controlBar.source != nil { controlBar.source = source }
+        if source != nil || controlBar.source != nil {
+            controlBar.source = source
+            appliedInputState = nil
+        }
         controlKey = source == nil ? nil : key
     }
 
@@ -124,10 +135,16 @@ public final class HomeChiefComputerPopup: NSView {
 
     /// The screen is the computer's mouse and keyboard only while it shows and the person drives.
     private func followInput() {
-        let takes = !isHidden && controlBar.personDrives && !controlBar.givingBack && controlBar.source?.send != nil
-        widthConstraint.constant = takes ? Self.drivingWidth : Self.width
+        let send = controlBar.source?.send
+        let takes = !isHidden && controlBar.personDrives && !controlBar.givingBack && send != nil
+        let targetWidth = takes ? Self.drivingWidth : Self.width
+        if widthConstraint.constant != targetWidth { widthConstraint.constant = targetWidth }
+        let key = InputStateKey(takes: takes, hasSend: send != nil)
+        guard appliedInputState != key else { return }
+        appliedInputState = key
+        inputApplyCount += 1
         if takes {
-            inputs.send = controlBar.source?.send
+            inputs.send = send
             inputs.resume()
             if section.screen.input == nil { section.screen.input = { [weak self] in self?.inputs.enqueue($0) } }
         } else {
@@ -152,9 +169,9 @@ public final class HomeChiefComputerPopup: NSView {
         followOpen()
         let wanted = controlBar.personDrives ? section.shown != nil : (working || inUse()) && section.shown?.acting == true
         let show = wanted && !dismissed && !isSuppressed()
-        section.watchesScreen = show
+        if section.watchesScreen != show { section.watchesScreen = show }
         let before = widthConstraint.constant, changed = show == isHidden
-        isHidden = !show
+        if isHidden != !show { isHidden = !show }
         followInput()
         if changed || widthConstraint.constant != before { onVisibility() }
     }

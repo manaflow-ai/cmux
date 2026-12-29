@@ -13,6 +13,11 @@ public import CmuxNextHomeModel
 /// Chiefs (the user, 2026-10-27). A click chooses a row; the field moves the
 /// highlight with Up and Down (headers are skipped) and chooses it with Return.
 public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let space4: CGFloat
+    }
+
     /// A suggestion was clicked.
     public var onChoose: (HomeRecipient) -> Void = { _ in }
     /// The New Chief row was picked.
@@ -35,6 +40,10 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     private(set) var emptyText: String?
     /// Each recipient row's look and line under its name, by row (computed once per ``show(rows:empty:highlightFirst:)``).
     private var lines: [Int: (look: HomeRecipientLook, detail: String)] = [:]
+    private var cachedPreferredHeight: CGFloat?
+    private var lastLayoutKey: LayoutKey?
+    var onMeasurePreferredHeight: (@MainActor () -> Void)?
+    var onLayoutFrames: (@MainActor () -> Void)?
 
     let table = NSTableView()
     let scroll = OverlayScrollView()
@@ -98,6 +107,7 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     /// `highlightFirst` off, none until Down), or `empty` when there are none; hidden when both are empty.
     public func show(rows: [HomeRecipientSuggestion], empty: String? = nil, highlightFirst: Bool = true) {
         self.rows = rows
+        cachedPreferredHeight = nil
         lines = Self.lines(for: rows, look: look)
         emptyText = rows.isEmpty ? empty : nil
         highlighted = highlightFirst ? rows.firstIndex(where: \.isSelectable) : nil
@@ -112,9 +122,13 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     /// The height the view wants for its rows (at most ``maxRows`` rows' height).
     /// Rust's `compose.list.preferredHeight`: a row's height is by its kind, so each row goes as one.
     public var preferredHeight: CGFloat {
+        if let cachedPreferredHeight { return cachedPreferredHeight }
         let list = HeightList(rows: rows.map(HeightRow.init), showsEmptyText: emptyText != nil)
         let fallback = Double(min(CGFloat(rows.count), CGFloat(Self.maxRows)) * Self.rowHeight + 8)
-        return CGFloat(HomeComposeRules().call("list.preferredHeight", HeightRequest(list: list), fallback: fallback))
+        let height = CGFloat(HomeComposeRules().call("list.preferredHeight", HeightRequest(list: list), fallback: fallback))
+        cachedPreferredHeight = height
+        onMeasurePreferredHeight?()
+        return height
     }
 
     /// `compose.list.preferredHeight`'s request: the list's rows by kind (a header's own section
@@ -179,9 +193,17 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
 
     public override func layout() {
         super.layout()
-        scroll.frame = bounds.insetBy(dx: 0, dy: 4)
-        table.tableColumns.first?.width = scroll.contentSize.width
-        emptyLabel.frame = bounds.insetBy(dx: Metrics.space4, dy: 12)
+        let space4 = Metrics.space4
+        let key = LayoutKey(bounds: bounds, space4: space4)
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
+        let scrollFrame = bounds.insetBy(dx: 0, dy: 4)
+        if scroll.frame != scrollFrame { scroll.frame = scrollFrame }
+        let colWidth = scroll.contentSize.width
+        if let col = table.tableColumns.first, col.width != colWidth { col.width = colWidth }
+        let emptyFrame = bounds.insetBy(dx: space4, dy: 12)
+        if emptyLabel.frame != emptyFrame { emptyLabel.frame = emptyFrame }
+        onLayoutFrames?()
     }
 
     func applyColors() {

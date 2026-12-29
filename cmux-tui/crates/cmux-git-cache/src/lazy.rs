@@ -85,7 +85,7 @@ impl LazyFetches {
                 .or_insert_with(|| Arc::new(Semaphore::new(self.cap)))
                 .clone();
             let id = i.next;
-            i.next += 1;
+            i.next = i.next.saturating_add(1);
             i.live.insert(
                 id,
                 Entry {
@@ -129,7 +129,7 @@ impl LazyFetches {
     /// queue. Returns how many it surfaced now.
     pub fn surface(&self) -> usize {
         let mut i = lock(&self.inner);
-        let mut n = 0;
+        let mut n = 0usize;
         for e in i.live.values_mut() {
             let Some(started) = e.started else { continue };
             let ran = started.elapsed();
@@ -138,7 +138,7 @@ impl LazyFetches {
             }
             e.surfaced = true;
             e.permit = None;
-            n += 1;
+            n = n.saturating_add(1);
             eprintln!(
                 "git-cache: {} lazy fetch running {} min, past its {} min bound: its slot goes to the queue (a client fetching history it lacks; see the handbook page blobless-mirror-hangs-in-a-lazy-fetch-of-history)",
                 e.key,
@@ -146,7 +146,7 @@ impl LazyFetches {
                 self.bound.as_secs() / 60
             );
         }
-        i.over_bound += n as u64;
+        i.over_bound = i.over_bound.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
         n
     }
 

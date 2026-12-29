@@ -53,7 +53,7 @@ fn int(o: &Map<String, Value>, key: &str) -> Option<i64> {
     let v = o.get(key)?;
     v.as_i64().or_else(|| {
         let f = v.as_f64()?;
-        (f.fract() == 0.0 && f.abs() < 9.0e18).then_some(f as i64)
+        (f.fract() == 0.0 && f.abs() < 9.0e18).then(|| crate::ops::f64_to_i64_saturating(f))
     })
 }
 

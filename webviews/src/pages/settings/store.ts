@@ -177,32 +177,32 @@ function readWorktreeProjectRepo(raw: unknown): WorktreeProjectRepo | undefined 
 }
 
 /** `project.list`'s projects still on disk, paired with any git repository info the host attached. */
+const UNSUPPORTED_CODE_RE = /(^|\.)(unknown_op|unsupported|operation\.unsupported)$/;
+
 export function readWorktreeProjects(value: unknown): WorktreeProject[] {
   const payload = value as { projects?: unknown; repos?: unknown } | null;
   const list = payload?.projects;
   const repos =
     payload?.repos && typeof payload.repos === "object" ? (payload.repos as Record<string, unknown>) : undefined;
   if (!Array.isArray(list)) return [];
-  return list.flatMap((item): WorktreeProject[] => {
-    const project = item as { path?: unknown; name?: unknown; state?: unknown; overlay?: { worktree?: unknown } };
-    if (typeof project.path !== "string" || !project.path || project.state === "missing") return [];
+  const out: WorktreeProject[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const project = list[i] as { path?: unknown; name?: unknown; state?: unknown; overlay?: { worktree?: unknown } };
+    if (!project || typeof project.path !== "string" || !project.path || project.state === "missing") continue;
     const name = typeof project.name === "string" && project.name ? project.name : project.path;
     const saved = project.overlay?.worktree;
     const repo = repos ? readWorktreeProjectRepo(repos[project.path]) : undefined;
-    return [
-      {
-        path: project.path,
-        name,
-        ...(saved && typeof saved === "object" ? { saved: readRecipe(saved) } : {}),
-        ...(repo ? { repo } : {}),
-      },
-    ];
-  });
+    const entry: WorktreeProject = { path: project.path, name };
+    if (saved && typeof saved === "object") entry.saved = readRecipe(saved);
+    if (repo) entry.repo = repo;
+    out.push(entry);
+  }
+  return out;
 }
 
 /** A refusal meaning this build has no route for the op, not that the op failed. */
 export function isUnsupported(error: WireError): boolean {
-  return /(^|\.)(unknown_op|unsupported|operation\.unsupported)$/.test(error.code);
+  return UNSUPPORTED_CODE_RE.test(error.code);
 }
 
 /** A refused write: `message` is a page string; `detail` is the owner's English text. */
@@ -1333,20 +1333,19 @@ export class SettingsStore {
     }
     const value = reply.value as { repos?: unknown; truncated?: unknown; connected?: unknown } | null;
     const raw = Array.isArray(value?.repos) ? value.repos : [];
-    const repos: ConnectedGitHubRepo[] = raw.flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
+    const repos: ConnectedGitHubRepo[] = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const entry = raw[i];
+      if (!entry || typeof entry !== "object") continue;
       const row = entry as { full_name?: unknown; private?: unknown; default_branch?: unknown };
-      if (typeof row.full_name !== "string" || !row.full_name.includes("/")) return [];
-      return [
-        {
-          fullName: row.full_name,
-          isPrivate: row.private !== false,
-          ...(typeof row.default_branch === "string" && row.default_branch
-            ? { defaultBranch: row.default_branch }
-            : {}),
-        },
-      ];
-    });
+      if (typeof row.full_name !== "string" || !row.full_name.includes("/")) continue;
+      const item: ConnectedGitHubRepo = {
+        fullName: row.full_name,
+        isPrivate: row.private !== false,
+      };
+      if (typeof row.default_branch === "string" && row.default_branch) item.defaultBranch = row.default_branch;
+      repos.push(item);
+    }
     return {
       repos,
       truncated: value?.truncated === true,
@@ -1992,15 +1991,26 @@ export class SettingsStore {
   ): Promise<{ first: number | null; ok: boolean; current: DurableEntry[] | null }> {
     // Bookkeeping isn't a look: undo takes these entries back (settings.undo restores the whole file),
     // so write them back as they were, as the page's own stack leaves them.
-    const kept = [...UNTRACKED_KEYS].map((key) => {
-      const row = this.getSnapshot().rows.get(key);
-      return { key, customized: row?.customized ?? false, value: row?.value };
-    });
+    const snapshotRows = this.getSnapshot().rows;
+    const kept: { key: string; customized: boolean; value: unknown }[] = [];
+    for (const key of UNTRACKED_KEYS) {
+      const row = snapshotRows.get(key);
+      kept.push({ key, customized: row?.customized ?? false, value: row?.value });
+    }
     let first: number | null = null;
     let current: DurableEntry[] | null = entries;
     const left = () => {
-      const undone = new Set(current?.flatMap((entry) => (entry.undoes === null ? [] : [entry.undoes])) ?? []);
-      return [...targets].some((revision) => !undone.has(revision));
+      const undone = new Set<number>();
+      if (current) {
+        for (let i = 0; i < current.length; i += 1) {
+          const id = current[i]!.undoes;
+          if (id !== null) undone.add(id);
+        }
+      }
+      for (const revision of targets) {
+        if (!undone.has(revision)) return true;
+      }
+      return false;
     };
     for (let tries = entries.length + 1; tries > 0 && current && left(); tries -= 1) {
       const next = nextDurableUndo(current);

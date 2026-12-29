@@ -36,6 +36,21 @@ export type Waterfall = {
   gapTotal: number;
 };
 
+function compareSpanFrom(a: Pick<WaterfallSpan, "from">, b: Pick<WaterfallSpan, "from">): number {
+  return a.from - b.from;
+}
+
+function orderedByFrom<T extends Pick<WaterfallSpan, "from">>(spans: readonly T[]): readonly T[] {
+  const len = spans.length;
+  if (len <= 1) return spans;
+  for (let i = 1; i < len; i += 1) {
+    if (spans[i - 1]!.from > spans[i]!.from) {
+      return spans.slice().sort(compareSpanFrom);
+    }
+  }
+  return spans;
+}
+
 /// The stretches of [0, total] that no span covers, in order.
 export function waterfallGaps(
   spans: readonly Pick<WaterfallSpan, "from" | "to">[],
@@ -43,12 +58,27 @@ export function waterfallGaps(
 ): { from: number; to: number }[] {
   const gaps: { from: number; to: number }[] = [];
   let covered = 0;
-  for (const span of [...spans].sort((a, b) => a.from - b.from)) {
+  const ordered = orderedByFrom(spans);
+  for (let i = 0; i < ordered.length; i += 1) {
+    const span = ordered[i]!;
     if (span.from > covered) gaps.push({ from: covered, to: span.from });
-    covered = Math.max(covered, span.to);
+    if (span.to > covered) covered = span.to;
   }
   if (covered < total) gaps.push({ from: covered, to: total });
   return gaps;
+}
+
+function waterfallGapTotal(spans: readonly Pick<WaterfallSpan, "from" | "to">[], total: number): number {
+  let covered = 0;
+  let gapTotal = 0;
+  const ordered = orderedByFrom(spans);
+  for (let i = 0; i < ordered.length; i += 1) {
+    const span = ordered[i]!;
+    if (span.from > covered) gapTotal += span.from - covered;
+    if (span.to > covered) covered = span.to;
+  }
+  if (covered < total) gapTotal += total - covered;
+  return gapTotal;
 }
 
 /// How many spans an opened waterfall draws before its "Show N more": a turn of hundreds of calls
@@ -78,10 +108,15 @@ export function waterfallTone(item: AcpmuxActivity): WaterfallTone {
 
 /// When a span began and ended: a shell that went on in the background ran until it ended there
 /// (toolGroups.ts toolDuration); a thought, from its first chunk to its latest.
-function spanTimes(item: AcpmuxActivity): [number | undefined, number | undefined] {
+function spanStart(item: AcpmuxActivity): number | undefined {
   const tool = item.tool;
-  if (!tool) return [item.startedAt, item.endedAt];
-  return [tool.startedAt, tool.background ? tool.background.endedAt : tool.endedAt];
+  return tool ? tool.startedAt : item.startedAt;
+}
+
+function spanEnd(item: AcpmuxActivity): number | undefined {
+  const tool = item.tool;
+  if (!tool) return item.endedAt;
+  return tool.background ? tool.background.endedAt : tool.endedAt;
 }
 
 /// Failed by its status or exit, or in the background by how it ended there.
@@ -98,12 +133,18 @@ export function workEnds(work: readonly AcpmuxActivity[] | undefined): string {
   if (!work) return "";
   let key = endsKeys.get(work);
   if (key === undefined) {
-    key = work
-      .map((item) => {
-        const background = item.tool?.background;
-        return background?.endedAt === undefined ? "" : `${background.endedAt}:${background.state}`;
-      })
-      .join(",");
+    const len = work.length;
+    if (len === 0) {
+      key = "";
+    } else {
+      let out = "";
+      for (let i = 0; i < len; i += 1) {
+        if (i > 0) out += ",";
+        const background = work[i]!.tool?.background;
+        if (background?.endedAt !== undefined) out += `${background.endedAt}:${background.state}`;
+      }
+      key = out;
+    }
     endsKeys.set(work, key);
   }
   return key;
@@ -115,14 +156,15 @@ export const MODEL_CALL = "model";
 /// A model call as a span: from its request to its last token, the model's whole time on it,
 /// "from anthropic and back" (Leo, 2026-11-27, on a Timeline that read "Thinking 3ms").
 function modelCallItem(call: AcpmuxModelCall): AcpmuxActivity {
-  return {
+  const item: AcpmuxActivity = {
     kind: MODEL_CALL,
     text: "",
     startedAt: call.requestAt ?? call.firstTokenAt,
     endedAt: call.lastTokenAt,
     firstTokenAt: call.firstTokenAt,
-    ...(call.thought && { thought: true }),
   };
+  if (call.thought) item.thought = true;
+  return item;
 }
 
 /// The timed work of a turn's rows, in order: its tool calls (not the drafts the transcript hides,
@@ -132,20 +174,48 @@ function modelCallItem(call: AcpmuxModelCall): AcpmuxActivity {
 /// one burst at its call's end, so those measure milliseconds of a call's seconds. Undefined when
 /// nothing was timed, so a footer carries nothing it cannot draw.
 export function turnWork(rows: readonly AcpmuxRow[]): AcpmuxActivity[] | undefined {
-  const timed = rows.some((row) => row.modelCalls?.length);
+  let timed = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const calls = rows[i]!.modelCalls;
+    if (calls && calls.length > 0) {
+      timed = true;
+      break;
+    }
+  }
   const work: AcpmuxActivity[] = [];
-  for (const row of rows) {
-    if (row.kind === "activity")
-      for (const item of row.items ?? []) {
-        const [from, to] = spanTimes(item);
-        if (from === undefined || to === undefined) continue;
-        if (item.tool ? isDraftCall(item.tool) : timed || item.kind !== "thought") continue;
+  let sorted = true;
+  let prevStart = -Infinity;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "activity") {
+      const items = row.items;
+      if (items) {
+        for (let j = 0; j < items.length; j += 1) {
+          const item = items[j]!;
+          const from = spanStart(item);
+          if (from === undefined) continue;
+          const to = spanEnd(item);
+          if (to === undefined) continue;
+          if (item.tool ? isDraftCall(item.tool) : timed || item.kind !== "thought") continue;
+          if (timed && sorted && from < prevStart) sorted = false;
+          prevStart = from;
+          work.push(item);
+        }
+      }
+    }
+    const calls = row.modelCalls;
+    if (calls) {
+      for (let j = 0; j < calls.length; j += 1) {
+        const item = modelCallItem(calls[j]!);
+        const from = item.startedAt!;
+        if (sorted && from < prevStart) sorted = false;
+        prevStart = from;
         work.push(item);
       }
-    for (const call of row.modelCalls ?? []) work.push(modelCallItem(call));
+    }
   }
   // In the order they ran: a row's calls ended after the work it shows began.
-  if (timed) work.sort((a, b) => spanTimes(a)[0]! - spanTimes(b)[0]!);
+  if (timed && !sorted && work.length > 1) work.sort((a, b) => spanStart(a)! - spanStart(b)!);
   return work.length ? work : undefined;
 }
 
@@ -162,11 +232,16 @@ export function wallSpan(
 ): { start: number; end: number } {
   let start = began ?? Infinity;
   let end = ended ?? -Infinity;
-  for (const item of work ?? []) {
-    const [from, to] = spanTimes(item);
-    if (from === undefined || to === undefined) continue;
-    start = Math.min(start, from);
-    end = Math.max(end, to);
+  if (work) {
+    for (let i = 0; i < work.length; i += 1) {
+      const item = work[i]!;
+      const from = spanStart(item);
+      if (from === undefined) continue;
+      const to = spanEnd(item);
+      if (to === undefined) continue;
+      if (from < start) start = from;
+      if (to > end) end = to;
+    }
   }
   return { start, end };
 }
@@ -182,28 +257,54 @@ export function waterfall(
   const ended = row.workEndedAt ?? row.at;
   const timed = row.durationMs !== undefined;
   const { start, end } = wallSpan(timed ? ended - row.durationMs! : undefined, timed ? ended : undefined, work);
-  const spans = work.map((item): WaterfallSpan => {
-    const [began, ended] = spanTimes(item);
-    const from = began! - start;
-    return {
-      item,
-      ...(item.tool?.id && { toolId: item.tool.id }),
-      tone: waterfallTone(item),
-      from,
-      to: Math.max(from, ended! - start),
-      failed: spanFailed(item),
-    };
-  });
-  let slowest: number | undefined;
-  if (spans.filter((span) => span.item.tool).length > 1)
-    spans.forEach((span, at) => {
-      if (!span.item.tool) return;
-      if (slowest === undefined || span.to - span.from > spans[slowest]!.to - spans[slowest]!.from) slowest = at;
-    });
+  const len = work.length;
+  const spans: WaterfallSpan[] = [];
+  let toolCount = 0;
+  let slowestIndex = -1;
+  let slowestDuration = -Infinity;
+  for (let i = 0; i < len; i += 1) {
+    const item = work[i]!;
+    const from = spanStart(item)! - start;
+    const rawTo = spanEnd(item)! - start;
+    const to = rawTo > from ? rawTo : from;
+    const tool = item.tool;
+    const span: WaterfallSpan = tool?.id
+      ? {
+          item,
+          toolId: tool.id,
+          tone: waterfallTone(item),
+          from,
+          to,
+          failed: spanFailed(item),
+        }
+      : {
+          item,
+          tone: waterfallTone(item),
+          from,
+          to,
+          failed: spanFailed(item),
+        };
+    spans.push(span);
+    if (tool) {
+      toolCount += 1;
+      const duration = to - from;
+      if (duration > slowestDuration) {
+        slowestDuration = duration;
+        slowestIndex = i;
+      }
+    }
+  }
+  const slowest = toolCount > 1 ? slowestIndex : undefined;
   const total = Math.max(1, end - start);
   const gaps = waterfallGaps(spans, total);
-  const gapTotal = gaps.reduce((sum, gap) => sum + gap.to - gap.from, 0);
-  return { start, total, spans, ...(slowest !== undefined && { slowest }), gaps, gapTotal };
+  let gapTotal = 0;
+  for (let i = 0; i < gaps.length; i += 1) {
+    const gap = gaps[i]!;
+    gapTotal += gap.to - gap.from;
+  }
+  return slowest !== undefined
+    ? { start, total, spans, slowest, gaps, gapTotal }
+    : { start, total, spans, gaps, gapTotal };
 }
 
 /// A bar under this share of the axis is a tick, not a bar: it shows a call happened, not how long.
@@ -217,9 +318,12 @@ export const WATERFALL_VISIBLE_BAR = 0.02;
 /// that was mostly the model) reads as plain lines instead (`waterfallLines`).
 export function waterfallCharts(chart: Pick<Waterfall, "spans" | "total" | "gapTotal">): boolean {
   if (chart.gapTotal * 2 >= chart.total) return false;
+  const minVisible = chart.total * WATERFALL_VISIBLE_BAR;
   let visible = 0;
-  for (const span of chart.spans)
-    if (span.item.tool && span.to - span.from >= chart.total * WATERFALL_VISIBLE_BAR && ++visible >= 2) return true;
+  for (let i = 0; i < chart.spans.length; i += 1) {
+    const span = chart.spans[i]!;
+    if (span.item.tool && span.to - span.from >= minVisible && ++visible >= 2) return true;
+  }
   return false;
 }
 
@@ -232,12 +336,23 @@ export type WaterfallLine = { span?: WaterfallSpan; ms: number };
 /// the model's time around them, which the chart split into a tick and a striped row). Under 1ms of
 /// thinking is no line.
 export function waterfallLines(chart: Pick<Waterfall, "spans" | "total">): WaterfallLine[] {
-  const calls = chart.spans.filter((span) => span.item.tool);
-  const models = chart.spans.filter((span) => span.item.kind === MODEL_CALL);
-  const thinking = models.length
-    ? models.reduce((sum, span) => sum + span.to - span.from, 0)
-    : waterfallGaps(calls, chart.total).reduce((sum, gap) => sum + gap.to - gap.from, 0);
+  const calls: WaterfallSpan[] = [];
+  let hasModels = false;
+  let modelTotal = 0;
+  const spans = chart.spans;
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
+    if (span.item.tool) calls.push(span);
+    if (span.item.kind === MODEL_CALL) {
+      hasModels = true;
+      modelTotal += span.to - span.from;
+    }
+  }
+  const thinking = hasModels ? modelTotal : waterfallGapTotal(calls, chart.total);
   const lines: WaterfallLine[] = thinking >= 1 ? [{ ms: thinking }] : [];
-  for (const span of calls) lines.push({ span, ms: span.to - span.from });
+  for (let i = 0; i < calls.length; i += 1) {
+    const span = calls[i]!;
+    lines.push({ span, ms: span.to - span.from });
+  }
   return lines;
 }

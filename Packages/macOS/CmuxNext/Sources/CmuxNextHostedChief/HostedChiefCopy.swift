@@ -1,7 +1,6 @@
 import CmuxNextCompat
 import CmuxEgress
 import CmuxNextDaemon
-import CmuxNextHomeEngine
 import Foundation
 
 /// A refusal of the API Worker (`code` is the owner's error code) or a reply that does not parse.

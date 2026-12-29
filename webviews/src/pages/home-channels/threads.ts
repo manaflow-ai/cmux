@@ -31,25 +31,26 @@ export function threadObject(
   const counted = stats && stats.status !== "resolved" ? stats.lastReplySeq : undefined;
   const newest = Math.max(lastLiveSeq ?? 0, counted ?? 0) || undefined;
   const owner = root.thread ? root.thread.owner : stats?.owner;
-  return {
+  const result: ThreadObject = {
     root: root.id,
     title: object?.title || threadTitle(root),
     status: threadStatus(object, newest),
-    ...(owner ? { owner } : {}),
   };
+  if (owner) result.owner = owner;
+  return result;
 }
 
 /** A root copy without its `thread` field (an older event copy): the summary's fields. */
 function summaryObject(stats: HomeThreadStats): HomeMessage["thread"] {
   if (stats.status !== "resolved" && !stats.title && !stats.owner) return undefined;
-  return {
-    ...(stats.title ? { title: stats.title } : {}),
-    ...(stats.owner ? { owner: stats.owner } : {}),
-    // The summary says resolved as of its newest reply.
-    ...(stats.status === "resolved"
-      ? { resolved: { by: stats.resolvedBy ?? "", at: stats.resolvedAt ?? 0, seq: stats.lastReplySeq ?? 0 } }
-      : {}),
-  };
+  const result: NonNullable<HomeMessage["thread"]> = {};
+  if (stats.title) result.title = stats.title;
+  if (stats.owner) result.owner = stats.owner;
+  // The summary says resolved as of its newest reply.
+  if (stats.status === "resolved") {
+    result.resolved = { by: stats.resolvedBy ?? "", at: stats.resolvedAt ?? 0, seq: stats.lastReplySeq ?? 0 };
+  }
+  return result;
 }
 
 /** The newest loaded live reply of each thread root (pending sends and retracted replies excluded). */
