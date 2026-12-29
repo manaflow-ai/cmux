@@ -3,7 +3,8 @@ public import Foundation
 
 /// Shared New Tab URL detection backed by Rust `cmux-browser-rules` (`link_routes.rs`),
 /// decoupled from `CmuxNextBrowserCore` so lower-level modules can classify New Tab URLs directly.
-public nonisolated enum BrowserNewTabURL {
+public nonisolated struct BrowserNewTabURL {
+    public nonisolated init() {}
     public static let chromiumURL = "chrome://newtab/"
     public static let blankURL = "about:blank"
 
