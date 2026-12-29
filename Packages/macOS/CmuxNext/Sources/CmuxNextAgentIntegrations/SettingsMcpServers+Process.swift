@@ -1,4 +1,4 @@
-import CmuxNextProcessEnvironment
+import CmuxNextCompat
 import Darwin
 public import CmuxNextPageContract
 public import Foundation

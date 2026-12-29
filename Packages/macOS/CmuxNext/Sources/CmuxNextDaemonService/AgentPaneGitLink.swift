@@ -58,7 +58,7 @@ public final class AgentPaneGitLink {
     /// ``AgentPaneGitFailure``: the session host's resource error, or why
     /// the read got no answer (no connection, a timeout).
     public func read(_ request: AgentPaneGitRequest) async throws(AgentPaneGitFailure) -> Data {
-        try await read(request.operation, params: request.sessionHostParams)
+        try await read(request.operation, params: request.sessionHostParams, requiring: request.requiredCapability)
     }
 
     /// Session host read `operation` with `params` as sent (the Files page's `git.files.list`).
@@ -278,6 +278,7 @@ extension AgentPaneGitDiffOptions {
         var params: [String: JSONValue] = [:]
         if !paths.isEmpty { params["paths"] = .array(paths.map(JSONValue.string)) }
         if let contextLines { params["context_lines"] = .number(Double(contextLines)) }
+        if let base, !base.isEmpty { params["base"] = .string(base) }
         return params
     }
 }

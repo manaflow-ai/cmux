@@ -4,18 +4,16 @@ import Foundation
 /// Routes `fs-changed`, `fs-watch-ended`, overflow, and disconnect notices from an
 /// ``AgentPaneGitLink`` read connection to active ``RemoteFileChangeWatch`` subscribers.
 final class RemoteFileWatchRegistry {
-    private struct Entry {
+    struct Entry {
         let watchID: String
         let path: String
         let continuation: AsyncThrowingStream<RemoteFileWatchEvent, any Error>.Continuation
     }
 
-    private var entries: [String: Entry] = [:]
-
-    var count: Int { entries.count }
+    var entries: [String: Entry] = [:]
 
     func register(watchID: String, path: String) -> AsyncThrowingStream<RemoteFileWatchEvent, any Error> {
-        let (stream, continuation) = AsyncThrowingStream<RemoteFileWatchEvent, any Error>.makeStream()
+        let (stream, continuation) = AsyncThrowingStream<RemoteFileWatchEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
         if let existing = entries.removeValue(forKey: watchID) {
             existing.continuation.finish()
         }
@@ -74,7 +72,7 @@ final class RemoteFileWatchRegistry {
         let active = entries.values
         entries.removeAll()
         for entry in active {
-            entry.continuation.finish(throwing: DaemonError.connectionClosed("disconnected"))
+            entry.continuation.finish(throwing: DaemonError.connectionClosed(reason: "disconnected"))
         }
     }
 

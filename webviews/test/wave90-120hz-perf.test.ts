@@ -163,15 +163,20 @@ describe("Wave 90 — diff-viewer/git hoisted required ops", () => {
       DIFF_GIT_OPS.diff,
       DIFF_GIT_OPS.commit,
       DIFF_GIT_OPS.push,
-      DIFF_GIT_OPS.stage,
-      DIFF_GIT_OPS.unstage,
     ];
     expect(diffGitSource(null, requiredOps)).toBeUndefined();
-    expect(diffGitSource(fakePage, requiredOps.slice(0, 5))).toBeUndefined();
-    const withoutPr = diffGitSource(fakePage, requiredOps);
-    expect(withoutPr).toBeDefined();
-    expect(withoutPr?.pullRequest).toBeUndefined();
-    const withPr = diffGitSource(fakePage, [...requiredOps, DIFF_GIT_OPS.pullRequest]);
-    expect(withPr?.pullRequest).toBeTypeOf("function");
+    expect(diffGitSource(fakePage, requiredOps.slice(0, 3))).toBeUndefined();
+    const withoutStage = diffGitSource(fakePage, requiredOps);
+    expect(withoutStage).toBeDefined();
+    expect(withoutStage?.stage).toBeUndefined();
+    expect(withoutStage?.pullRequest).toBeUndefined();
+    const withStageAndPr = diffGitSource(fakePage, [
+      ...requiredOps,
+      DIFF_GIT_OPS.stage,
+      DIFF_GIT_OPS.unstage,
+      DIFF_GIT_OPS.pullRequest,
+    ]);
+    expect(withStageAndPr?.stage).toBeTypeOf("function");
+    expect(withStageAndPr?.pullRequest).toBeTypeOf("function");
   });
 });

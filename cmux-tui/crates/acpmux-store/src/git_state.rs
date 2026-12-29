@@ -195,7 +195,7 @@ fn resolve_ref(git_dir: &Path, common: &Path, name: &str, depth: usize) -> Optio
     let loose = read_trimmed(&git_dir.join(name)).or_else(|| read_trimmed(&common.join(name)));
     if let Some(text) = loose {
         return match text.strip_prefix("ref: ") {
-            Some(next) => resolve_ref(git_dir, common, next.trim(), depth + 1),
+            Some(next) => resolve_ref(git_dir, common, next.trim(), depth.saturating_add(1)),
             None => is_object_id(&text).then_some(text),
         };
     }
@@ -243,11 +243,11 @@ fn loose_tip(folder: &Path, head: &str, depth: usize, budget: &mut usize) -> boo
         if *budget == 0 {
             return false;
         }
-        *budget -= 1;
+        *budget = budget.saturating_sub(1);
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         let hit = if kind.is_dir() {
-            loose_tip(&path, head, depth + 1, budget)
+            loose_tip(&path, head, depth.saturating_add(1), budget)
         } else {
             kind.is_file() && read_trimmed(&path).as_deref() == Some(head)
         };

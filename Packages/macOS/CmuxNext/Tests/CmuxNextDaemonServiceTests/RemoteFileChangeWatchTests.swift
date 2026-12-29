@@ -106,7 +106,7 @@ struct RemoteFileChangeWatchTests {
             watchCalls += 1
             if offline { throw DaemonError.notConnected }
             if !supportsWatch { throw DaemonError.missingCapabilities(["fs-watch-v1"]) }
-            let (stream, continuation) = AsyncThrowingStream<RemoteFileWatchEvent, any Error>.makeStream()
+            let (stream, continuation) = AsyncThrowingStream<RemoteFileWatchEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
             activeContinuation = continuation
             return RemoteFileWatchHandle(initialRevision: revision(of: path), events: stream) { [weak self] in
                 self?.cancelCalls += 1
@@ -215,7 +215,7 @@ struct RemoteFileChangeWatchTests {
 
         // Connection drops while watching: reports unavailable once and falls back to polling.
         client.offline = true
-        client.activeContinuation?.finish(throwing: DaemonError.connectionClosed("eof"))
+        client.activeContinuation?.finish(throwing: DaemonError.connectionClosed(reason: "eof"))
         await Self.waitUntil { watch.mode == .polling && clock.waitingCount == 1 }
         #expect(notices.count == 1)
         #expect(notices[0]?.contains(Self.machine) == true)
@@ -243,7 +243,7 @@ struct RemoteFileChangeWatchTests {
     @Test func watchRegistryRoutesEventsAndDisconnectsCleanly() async throws {
         let registry = RemoteFileWatchRegistry()
         let stream = registry.register(watchID: "w-9", path: Self.path)
-        #expect(registry.count == 1)
+        #expect(registry.entries.count == 1)
 
         var received: [RemoteFileWatchEvent] = []
         var caughtDisconnect = false
@@ -273,6 +273,6 @@ struct RemoteFileChangeWatchTests {
         await reader.value
         #expect(received == [.changed(revision: "r5"), .resync])
         #expect(caughtDisconnect)
-        #expect(registry.count == 0)
+        #expect(registry.entries.isEmpty)
     }
 }

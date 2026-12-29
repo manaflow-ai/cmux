@@ -79,9 +79,10 @@ public final class RemoteFileChangeWatch: FilePageWatching {
 
     public func start() {
         guard runTask == nil else { return }
-        // task-owner: owns this tab's remote fs.watch / fallback poll loop; stop() cancels it
-        runTask = Task { [weak self] in
-            await self?.run()
+        if watchUnsupported {
+            schedulePoll()
+        } else {
+            startWatch()
         }
     }
 
@@ -98,30 +99,39 @@ public final class RemoteFileChangeWatch: FilePageWatching {
         _ = await checkAndReportHealth()
     }
 
-    private func run() async {
-        while !Task.isCancelled {
-            if !watchUnsupported {
-                let endedCleanly = await runWatchSession()
-                if Task.isCancelled { break }
-                if endedCleanly { continue }
-            }
-            mode = .polling
+    private func startWatch() {
+        // task-owner: owns this tab's active fs.watch subscription; stop() cancels it
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runWatchSession()
+            guard !Task.isCancelled, self.runTask != nil else { return }
+            self.schedulePoll()
+        }
+    }
+
+    private func schedulePoll() {
+        mode = .polling
+        let clock = clock
+        // task-owner: owns this tab's next fallback poll when fs.watch is unavailable; stop() cancels it
+        runTask = Task { [weak self] in
             do {
                 try await clock.sleep(for: Self.interval) // wakeup-allow: fallback poll when remote daemon lacks fs-watch-v1 or watch stream disconnected
             } catch {
-                break
+                return
             }
-            guard !Task.isCancelled else { break }
-            let healthy = await checkAndReportHealth()
-            if !watchUnsupported && healthy { continue }
+            guard let self, !Task.isCancelled, self.runTask != nil else { return }
+            let healthy = await self.checkAndReportHealth()
+            guard !Task.isCancelled, self.runTask != nil else { return }
+            if !self.watchUnsupported && healthy {
+                self.startWatch()
+            } else {
+                self.schedulePoll()
+            }
         }
-        activeHandle?.cancel()
-        activeHandle = nil
-        mode = .idle
     }
 
-    /// Attempts one `fs.watch` session. Returns false when the caller should run a fallback poll cycle.
-    private func runWatchSession() async -> Bool {
+    /// Runs one `fs.watch` session until the stream ends or fails, then yields back to fallback polling.
+    private func runWatchSession() async {
         let wasUnavailable = unavailable != nil
         let handle: RemoteFileWatchHandle
         do {
@@ -132,11 +142,11 @@ public final class RemoteFileChangeWatch: FilePageWatching {
             } else {
                 reportWatchFailure(error)
             }
-            return false
+            return
         }
         guard !Task.isCancelled else {
             handle.cancel()
-            return false
+            return
         }
         activeHandle = handle
         mode = .watching
@@ -156,18 +166,16 @@ public final class RemoteFileChangeWatch: FilePageWatching {
         }
         do {
             for try await event in handle.events {
-                guard !Task.isCancelled else { return false }
+                guard !Task.isCancelled else { return }
                 await handleWatchEvent(event)
             }
-            return false
         } catch {
-            if Task.isCancelled { return false }
+            if Task.isCancelled { return }
             if Self.isWatchUnsupported(error) {
                 watchUnsupported = true
             } else {
                 reportWatchFailure(error)
             }
-            return false
         }
     }
 

@@ -112,7 +112,7 @@ pub fn now_ms() -> u64 {
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
     #[cfg(any(test, feature = "test-support"))]
     let now = now + test_clock::ahead_ms();
@@ -142,7 +142,7 @@ pub fn newest_window_by_scan<S: Store + ?Sized>(
     let mut seen = 0u64;
     store.scan_back(id, 0, before, &|_, _| false, &mut |rec| {
         window.newest = window.newest.max(rec.seq);
-        seen += 1;
+        seen = seen.saturating_add(1);
         if seen > n {
             window.after = rec.seq;
             return false;
@@ -168,8 +168,8 @@ pub struct LinePos {
 pub use log_line::{HEADS_READ, PARSED_BYTES, PARSED_LINES};
 
 use log_line::{
-    first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_reads, record_seq,
+    first_seq, for_each_line_rev, for_each_line_rev_between, parse_record, record_kind,
+    record_reads, record_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {

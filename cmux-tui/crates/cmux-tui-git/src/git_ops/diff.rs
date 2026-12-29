@@ -190,6 +190,9 @@ pub fn read(repository: &Repository, fields: &Map<String, Value>) -> Result<Valu
     }
     let comparison = match scope {
         "commits" => commits(repository, fields)?,
+        "branch" if fields.get("base").and_then(Value::as_str).is_some() => {
+            branch_base(repository, fields)?
+        }
         scope => comparison(repository, scope)?,
     };
     report(repository, &comparison, OPERATION, fields, json!({"scope":scope}))
@@ -507,6 +510,31 @@ fn page_value(
         "data_base64": base64::engine::general_purpose::STANDARD.encode(bytes),
         "complete": next == window.total_bytes,
     }))
+}
+
+/// `branch` scope against an explicit `base` ref (e.g. from the remote diff branch picker).
+fn branch_base(repository: &Repository, fields: &Map<String, Value>) -> Result<Comparison, GitOpError> {
+    let base = fields
+        .get("base")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty()
+                && !value.starts_with('-')
+                && !value.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        })
+        .ok_or_else(|| {
+            GitOpError::validation_invalid(Some("base"), "base must be a valid git ref name")
+        })?;
+    cmux_git::diff::branch_with_base(repository, base).map_err(|error| match error {
+        ScopeError::NoMergeBase { base } => GitOpError::operation_failed(
+            OPERATION,
+            format!("HEAD and {base} have no common commit"),
+            json!({"code":"no_merge_base","base":base}),
+        ),
+        ScopeError::Git(failure) => git_failed(OPERATION, &failure),
+        other => GitOpError::validation_invalid(Some("base"), other.to_string()),
+    })
 }
 
 /// A scope's comparison, with `git.diff`'s errors.
@@ -852,5 +880,84 @@ mod sha256_buf_writer_tests {
                 "mismatch at pad={pad}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod branch_base_tests {
+    use std::fs;
+    use std::process::Command;
+
+    use serde_json::{Map, json};
+    use super::{Repository, read};
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn branch_scope_with_explicit_base_diffs_against_chosen_ref() {
+        let dir_path = std::env::temp_dir().join(format!("cmux-diff-base-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir_path);
+        fs::create_dir_all(&dir_path).unwrap();
+        let scratch = Scratch(dir_path);
+        let dir = scratch.0.as_path();
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.email", "test@example.com"]);
+        git(dir, &["config", "user.name", "Test"]);
+        fs::write(dir.join("base.txt"), "root\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "root"]);
+
+        // Create release branch with its own file, then advance feature branch from release.
+        git(dir, &["checkout", "-b", "release"]);
+        fs::write(dir.join("release.txt"), "rel\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "release"]);
+
+        git(dir, &["checkout", "-b", "feature"]);
+        fs::write(dir.join("feature.txt"), "feat\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "feature"]);
+
+        let repo = Repository::open(dir).unwrap();
+        // Against default main: both release.txt and feature.txt appear.
+        let mut main_fields = Map::new();
+        main_fields.insert("scope".into(), json!("branch"));
+        let against_main = read(&repo, &main_fields).unwrap();
+        let main_paths: Vec<&str> = against_main["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["path"].as_str())
+            .collect();
+        assert_eq!(main_paths, vec!["feature.txt", "release.txt"]);
+
+        // Against explicit base "release": only feature.txt appears.
+        let mut release_fields = Map::new();
+        release_fields.insert("scope".into(), json!("branch"));
+        release_fields.insert("base".into(), json!("release"));
+        let against_release = read(&repo, &release_fields).unwrap();
+        let release_paths: Vec<&str> = against_release["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["path"].as_str())
+            .collect();
+        assert_eq!(release_paths, vec!["feature.txt"]);
+
+        // Flag-like base ref is rejected.
+        let mut bad_fields = Map::new();
+        bad_fields.insert("scope".into(), json!("branch"));
+        bad_fields.insert("base".into(), json!("--all"));
+        assert!(read(&repo, &bad_fields).is_err());
     }
 }
