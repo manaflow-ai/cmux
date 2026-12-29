@@ -242,7 +242,7 @@ function revealWhenShown(
     };
     const cancel = () => finish(false);
     const check = () => {
-      unsubscribe ??= revealIntent(root)?.subscribe(cancel);
+      if (unsubscribe === undefined) unsubscribe = revealIntent(root)?.subscribe(cancel);
       if (attempt()) finish(true);
     };
     pendingReveal = cancel;

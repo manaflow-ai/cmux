@@ -7,17 +7,20 @@ export type OpenDiagram = {
 export class DiagramLightboxStore {
   private current: OpenDiagram | null = null;
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenersSnapshot = null;
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
     };
   };
 
   readonly getSnapshot = (): OpenDiagram | null => this.current;
 
   open(title: string, svg: SVGSVGElement): void {
+    if (this.current && this.current.title === title && this.current.svg === svg) return;
     this.current = { title, svg };
     this.emit();
   }
@@ -29,6 +32,9 @@ export class DiagramLightboxStore {
   }
 
   private emit(): void {
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

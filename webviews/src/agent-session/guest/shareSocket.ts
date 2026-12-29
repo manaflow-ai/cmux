@@ -58,6 +58,7 @@ export const PROMPT_STATUS_MAX = 16;
 const BACKOFF_FIRST_MS = 500;
 const BACKOFF_MAX_MS = 30_000;
 const END_REASONS = new Set(["revoked", "expired", "closed"]);
+const GUEST_PROMPT_STATES = new Set(["held", "sent", "approved", "declined", "removed", "refused"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -159,62 +160,60 @@ function recordOf(value: unknown): EventRecord | undefined {
     if (!isObject(msg.params) || !sessionUpdateOf(msg.params.update)) return undefined;
   }
   if (value.kind === "permission_request" && !readablePermission(msg)) return undefined;
-  return {
-    seq: value.seq,
-    at: value.at,
-    dir: value.dir,
-    kind: value.kind,
-    msg,
-    ...(typeof value.sessionId === "string" ? { sessionId: value.sessionId } : {}),
-  };
+  const record: EventRecord = { seq: value.seq, at: value.at, dir: value.dir, kind: value.kind, msg };
+  if (typeof value.sessionId === "string") record.sessionId = value.sessionId;
+  return record;
 }
 
-const recordsOf = (value: unknown): EventRecord[] =>
-  Array.isArray(value)
-    ? value.flatMap((entry) => {
-        const record = recordOf(entry);
-        return record ? [record] : [];
-      })
-    : [];
+const recordsOf = (value: unknown): EventRecord[] => {
+  if (!Array.isArray(value)) return [];
+  const out: EventRecord[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const record = recordOf(value[i]);
+    if (record) out.push(record);
+  }
+  return out;
+};
 
 const promptStateOf = (value: unknown): GuestPromptState | undefined => {
   if (
     !isObject(value) ||
     typeof value.client_id !== "string" ||
-    !["held", "sent", "approved", "declined", "removed", "refused"].includes(String(value.state))
+    typeof value.state !== "string" ||
+    !GUEST_PROMPT_STATES.has(value.state)
   )
     return undefined;
-  return {
+  const parsed: GuestPromptState = {
     client_id: value.client_id,
-    ...(typeof value.prompt_id === "string" ? { prompt_id: value.prompt_id } : {}),
     state: value.state as GuestPromptState["state"],
-    ...(typeof value.reason === "string" ? { reason: value.reason } : {}),
   };
+  if (typeof value.prompt_id === "string") parsed.prompt_id = value.prompt_id;
+  if (typeof value.reason === "string") parsed.reason = value.reason;
+  return parsed;
 };
 
-const participantsOf = (value: unknown): GuestParticipant[] =>
-  Array.isArray(value)
-    ? value.flatMap((entry) => {
-        if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") return [];
-        return [
-          {
-            id: entry.id,
-            name: entry.name,
-            ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
-            ...(typeof entry.viewing === "boolean" ? { viewing: entry.viewing } : {}),
-            ...(typeof entry.typing === "boolean" ? { typing: entry.typing } : {}),
-          },
-        ];
-      })
-    : [];
+const participantsOf = (value: unknown): GuestParticipant[] => {
+  if (!Array.isArray(value)) return [];
+  const out: GuestParticipant[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") continue;
+    const participant: GuestParticipant = { id: entry.id, name: entry.name };
+    if (typeof entry.kind === "string") participant.kind = entry.kind;
+    if (typeof entry.viewing === "boolean") participant.viewing = entry.viewing;
+    if (typeof entry.typing === "boolean") participant.typing = entry.typing;
+    out.push(participant);
+  }
+  return out;
+};
 
 const chatOf = (value: unknown): GuestChat => {
   if (!isObject(value)) return {};
-  return {
-    ...(typeof value.title === "string" ? { title: value.title } : {}),
-    ...(typeof value.harness === "string" ? { harness: value.harness } : {}),
-    ...(typeof value.status === "string" ? { status: value.status } : {}),
-  };
+  const chat: GuestChat = {};
+  if (typeof value.title === "string") chat.title = value.title;
+  if (typeof value.harness === "string") chat.harness = value.harness;
+  if (typeof value.status === "string") chat.status = value.status;
+  return chat;
 };
 
 /** The wait before reconnect number `attempt` (0 first): doubling to 30 s, with up to half of jitter. */
@@ -354,12 +353,13 @@ export class ShareSocket {
       : records.reduce((newest, record) => Math.max(newest, record.seq), 0);
     this.synced = true;
     this.attempt = 0;
-    const prompts = Array.isArray(frame.prompts)
-      ? frame.prompts.flatMap((prompt) => {
-          const parsed = promptStateOf(prompt);
-          return parsed ? [parsed] : [];
-        })
-      : [];
+    const prompts: GuestPromptState[] = [];
+    if (Array.isArray(frame.prompts)) {
+      for (let i = 0; i < frame.prompts.length; i += 1) {
+        const parsed = promptStateOf(frame.prompts[i]);
+        if (parsed) prompts.push(parsed);
+      }
+    }
     this.listener.snapshot({
       chat: chatOf(frame.chat),
       records,
@@ -368,8 +368,16 @@ export class ShareSocket {
     });
     this.listener.connection("live");
     // Prompts sent before a drop that the snapshot does not answer: ask the host where they are.
-    const answered = new Set(prompts.map((prompt) => prompt.client_id));
-    const asking = (this.options.unresolved?.() ?? []).filter((id) => !answered.has(id)).slice(0, PROMPT_STATUS_MAX);
-    if (asking.length) this.send({ t: "prompt_status", client_ids: asking });
+    const unresolved = this.options.unresolved?.();
+    if (unresolved && unresolved.length > 0) {
+      const answered = new Set<string>();
+      for (let i = 0; i < prompts.length; i += 1) answered.add(prompts[i]!.client_id);
+      const asking: string[] = [];
+      for (let i = 0; i < unresolved.length && asking.length < PROMPT_STATUS_MAX; i += 1) {
+        const id = unresolved[i]!;
+        if (!answered.has(id)) asking.push(id);
+      }
+      if (asking.length) this.send({ t: "prompt_status", client_ids: asking });
+    }
   }
 }

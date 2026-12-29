@@ -1,6 +1,6 @@
+import CmuxNextCompat
 import CmuxNextErrorCapture
 public import Foundation
-import CmuxNextWakeups
 
 /// One durable, bounded error log for the app: every warning, error, fault and crash from
 /// the app's own log, its pages' consoles, acpmux, the Chief and crash reports, deduplicated

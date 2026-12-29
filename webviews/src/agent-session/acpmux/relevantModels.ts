@@ -177,8 +177,12 @@ function familyKey(model: Model): string {
 const familyOrder = new Map<string, number>();
 {
   let index = 0;
-  for (const list of Object.values(currentFamilies)) {
-    for (const model of list) {
+  const familyMap = currentFamilies as Record<string, readonly Model[]>;
+  for (const vendor in familyMap) {
+    if (!Object.hasOwn(familyMap, vendor)) continue;
+    const list = familyMap[vendor]!;
+    for (let i = 0; i < list.length; i += 1) {
+      const model = list[i]!;
       familyOrder.set(familyKey(model), index);
       familyOrder.set(familyKey({ ...model, family: undefined }), index);
       index += 1;
@@ -426,10 +430,13 @@ export function relevantModelSections<T extends Model>(
         }
       }
     }
-    const ordered = Array.from(families.values()).sort((a, b) => a.order - b.order);
+    const ordered: { model: T; order: number }[] = [];
+    for (const entry of families.values()) ordered.push(entry);
+    if (ordered.length > 1) ordered.sort((a, b) => a.order - b.order);
     for (let i = 0; i < ordered.length; i += 1) chosen.add(ordered[i]!.model);
   }
-  const shown = Array.from(chosen);
+  const shown: T[] = [];
+  for (const model of chosen) shown.push(model);
   const more: T[] = [];
   for (let i = 0; i < models.length; i += 1) {
     const model = models[i]!;

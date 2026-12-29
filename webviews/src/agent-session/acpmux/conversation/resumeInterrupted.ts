@@ -16,11 +16,16 @@ export type InterruptedResumeState = {
 export function interruptedResumeTarget(state: InterruptedResumeState) {
   const { sessionId, selectedSessionId, drawnSessionId, canResume, rows } = state;
   if (!canResume || !sessionId || sessionId !== selectedSessionId || sessionId !== drawnSessionId) return undefined;
-  let index = rows.length - 1;
-  while (index >= 0 && rows[index]?.kind !== "turnSummary") index -= 1;
-  const row = rows[index];
-  if (!row || !row.resumable || !isStopped(row) || rows.slice(index + 1).some((row) => row.kind === "user"))
-    return undefined;
+  let row: AcpmuxRow | undefined;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const candidate = rows[index]!;
+    if (candidate.kind === "user") return undefined;
+    if (candidate.kind === "turnSummary") {
+      row = candidate;
+      break;
+    }
+  }
+  if (!row || !row.resumable || !isStopped(row)) return undefined;
   return { sessionId, rowId: row.id, family: state.family };
 }
 

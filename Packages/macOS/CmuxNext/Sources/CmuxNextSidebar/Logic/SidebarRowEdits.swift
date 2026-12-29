@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextWakeups
 

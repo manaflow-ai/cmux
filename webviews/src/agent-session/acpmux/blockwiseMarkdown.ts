@@ -21,6 +21,15 @@ const breakMarkdownByAttrs = { plain: new WeakMap<object, string>(), inline: new
 /// Stands in for the text beyond a line's breaks while the line is written alone. Escaping reads
 /// only the characters next to the break, which the break itself writes, so the line writes the same.
 const OUTSIDE = "\uE000";
+const TRAILING_NEWLINES_RE = /\n+$/;
+
+function sameNodes(a: readonly ProseNode[], b: readonly ProseNode[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 /** The document's markdown as Milkdown's serializer writes it, from each block's kept markdown
  * when every block allows it, and in a paragraph from each line's. A key into a 200,000-character
@@ -30,22 +39,25 @@ const OUTSIDE = "\uE000";
 export function blockwiseMarkdown(doc: ProseNode, serialize: (doc: ProseNode) => string, inline: boolean): string {
   const write = (node: ProseNode) => serialize(inline ? withTextMarksEscaped(node) : node);
   // The serializer drops an empty paragraph at the end, which alone would write as `<br />`.
+  const childCount = doc.childCount;
   const last = doc.lastChild;
-  let blockwise = doc.childCount > 0 && !(last?.type.name === "paragraph" && !last.content.size);
-  doc.forEach((block) => {
+  if (childCount === 0 || (last?.type.name === "paragraph" && !last.content.size)) return write(doc);
+  for (let i = 0; i < childCount; i += 1) {
+    const block = doc.child(i);
     // A paragraph that ends in a hard break writes its last newline as the break's own.
-    if (!BLOCKWISE.has(block.type.name) || block.lastChild?.type.name === "hardbreak") blockwise = false;
-  });
-  if (!blockwise) return write(doc);
-  if (doc.childCount === 1) {
-    const plain = plainLine(doc.child(0));
+    if (!BLOCKWISE.has(block.type.name) || block.lastChild?.type.name === "hardbreak") return write(doc);
+  }
+  if (childCount === 1) {
+    const first = doc.child(0);
+    const plain = plainLine(first);
     if (plain !== undefined) return `${plain}\n`;
-    const lines = linewiseMarkdown(doc, doc.child(0), write, inline);
+    const lines = linewiseMarkdown(doc, first, write, inline);
     return lines === undefined ? write(doc) : `${lines}\n`;
   }
   const kept = inline ? blockMarkdown.inline : blockMarkdown.plain;
   const parts: string[] = [];
-  doc.forEach((block) => {
+  for (let i = 0; i < childCount; i += 1) {
+    const block = doc.child(i);
     let markdown = kept.get(block);
     if (markdown === undefined) {
       // Alone, an empty paragraph writes nothing; in a document, Milkdown writes it as `<br />`.
@@ -54,11 +66,11 @@ export function blockwiseMarkdown(doc: ProseNode, serialize: (doc: ProseNode) =>
           ? EMPTY_PARAGRAPH
           : (plainLine(block) ??
             linewiseMarkdown(doc, block, write, inline) ??
-            write(doc.copy(Fragment.from(block))).replace(/\n+$/, ""));
+            write(doc.copy(Fragment.from(block))).replace(TRAILING_NEWLINES_RE, ""));
       kept.set(block, markdown);
     }
     parts.push(markdown);
-  });
+  }
   return `${parts.join("\n\n")}\n`;
 }
 
@@ -112,17 +124,22 @@ function linewiseMarkdown(
   inline: boolean,
 ): string | undefined {
   if (paragraph.type.name !== "paragraph") return undefined;
-  const lines: ProseNode[][] = [[]];
+  let currentLine: ProseNode[] = [];
+  const lines: ProseNode[][] = [currentLine];
   const breaks: ProseNode[] = [];
-  let plain = true;
-  paragraph.forEach((child) => {
-    if (child.type.name !== "hardbreak") return void lines.at(-1)!.push(child);
-    if (child.marks.length) plain = false;
+  for (let i = 0; i < paragraph.childCount; i += 1) {
+    const child = paragraph.child(i);
+    if (child.type.name !== "hardbreak") {
+      currentLine.push(child);
+      continue;
+    }
+    if (child.marks.length) return undefined;
     breaks.push(child);
-    lines.push([]);
-  });
+    currentLine = [];
+    lines.push(currentLine);
+  }
   // A break that ends the paragraph is written apart from its lines, so that paragraph is written whole.
-  if (!breaks.length || !plain || !lines.at(-1)!.length) return undefined;
+  if (breaks.length === 0 || currentLine.length === 0) return undefined;
   const kept = inline ? lineMarkdown.inline : lineMarkdown.plain;
   const outside = paragraph.type.schema.text(OUTSIDE);
   const writeParagraph = (nodes: ProseNode[]) =>
@@ -161,13 +178,7 @@ function linewiseMarkdown(
     const key = nodes[0] ?? after;
     const known = key && kept.get(key);
     let line: string;
-    if (
-      known &&
-      known.before === before &&
-      known.after === after &&
-      known.nodes.length === nodes.length &&
-      known.nodes.every((node, i) => node === nodes[i])
-    )
+    if (known && known.before === before && known.after === after && sameNodes(known.nodes, nodes))
       line = known.markdown;
     else {
       const plainFast =
@@ -180,11 +191,11 @@ function linewiseMarkdown(
       } else {
         const prefix = before ? `${OUTSIDE}${separator(before)}` : "";
         const suffix = `${after ? `${separator(after)}${OUTSIDE}` : ""}\n`;
-        const written = writeParagraph([
-          ...(before ? [outside, before] : []),
-          ...nodes,
-          ...(after ? [after, outside] : []),
-        ]);
+        const wrapped: ProseNode[] = [];
+        if (before) wrapped.push(outside, before);
+        for (let i = 0; i < nodes.length; i += 1) wrapped.push(nodes[i]!);
+        if (after) wrapped.push(after, outside);
+        const written = writeParagraph(wrapped);
         // Anything but the breaks written around the line means it did not write apart.
         if (
           (before && !separator(before)) ||

@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 public import Darwin
 import Foundation
 
@@ -106,3 +107,4 @@ public struct ProcessUsage: Sendable, Equatable {
         return ticks.multipliedReportingOverflow(by: UInt64(base.numer)).partialValue / UInt64(base.denom)
     }
 }
+#endif
