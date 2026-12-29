@@ -127,13 +127,21 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   // box's top started under the composer.
   const placed = top;
   const stopMoved = observeElementResize(box, () => {
+    if (isPageHidden(doc)) return;
+    const boxRect = box.getBoundingClientRect();
+    if (boxRect.width <= 0 && boxRect.height <= 0) return;
     const mainTop = main.getBoundingClientRect().top;
-    const now = box.getBoundingClientRect().top - mainTop;
-    under.style.height = `${Math.max(0, now)}px`;
+    const now = boxRect.top - mainTop;
     const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
     const fieldNow = typed?.getBoundingClientRect().top;
     const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
-    for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
+    const nextHeight = `${Math.max(0, now)}px`;
+    const nextTop = `${top + shift}px`;
+    return () => {
+      if (running !== end) return;
+      under.style.height = nextHeight;
+      for (const copy of [ghost, lower]) copy.style.top = nextTop;
+    };
   });
   let stopVisibility: (() => void) | undefined;
   // Stops on the clock's end or cancel, or when the page goes away; every path removes both layers.

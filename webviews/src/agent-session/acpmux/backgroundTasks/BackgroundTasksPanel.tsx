@@ -32,7 +32,9 @@
 // second only while something runs and the pane shows (SubagentGroup.tsx `useNow`), and stops
 // with the panel.
 import { Button } from "../../../ui/Button";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useSplitOpenResize } from "../../../ui/SplitEdge";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   createContext,
   Fragment,
@@ -619,28 +621,62 @@ function VirtualizedFinishedRows({
   // Once the user scrolls, stop re-clamping the virtualized window back to `focusIndex` for this target.
   const releasedFocusRef = useRef<typeof target>(undefined);
 
-  // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
-  useEffect(() => {
+  // Keep the mounted window synced pre-paint, on 120Hz scroll, and on split-pane resize without Phase-1 reflows.
+  useLayoutEffect(() => {
     const scroller = listRef.current;
-    const update = () => {
+    const doc = scroller?.ownerDocument;
+    let active = true;
+    let pending = false;
+    const computeRange = (fromObserver: boolean) => {
+      if (doc && isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      pending = false;
+      if (fromObserver && scroller && scroller.clientWidth <= 0 && scroller.clientHeight <= 0) {
+        return undefined;
+      }
       const { scrollTop, viewport, offsetTop } = readMetrics();
       const activeFocus = target !== undefined && releasedFocusRef.current === target ? undefined : focusIndex;
-      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
+      return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
+    };
+    const commitRange = (next: { start: number; end: number } | undefined) => {
+      if (!active || !next) return;
       setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
-    update();
+    commitRange(computeRange(false));
     if (!scroller) return;
     let raf = 0;
     const onScroll = () => {
       if (target !== undefined) releasedFocusRef.current = target;
+      if (doc && isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
-        update();
+        commitRange(computeRange(false));
       });
     };
+    const stopResize = observeElementResize(scroller, () => {
+      const next = computeRange(true);
+      if (!next) return;
+      return () => commitRange(next);
+    });
+    const stopVisibility = doc
+      ? onPageVisibilityChange((hidden) => {
+          if (!hidden && pending) {
+            pending = false;
+            commitRange(computeRange(false));
+          }
+        }, doc)
+      : () => {};
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
       scroller.removeEventListener("scroll", onScroll);
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };

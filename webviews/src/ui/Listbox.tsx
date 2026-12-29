@@ -16,7 +16,6 @@ import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -142,7 +141,7 @@ export function Listbox<T>({
   const id = useId();
   const current = items.length > 0 ? Math.min(currentHighlight, items.length - 1) : -1;
   const activeId = current >= 0 ? (getItemId?.(items[current], current) ?? `${id}-${current}`) : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (fromHover.current) {
       fromHover.current = false;
       return;
