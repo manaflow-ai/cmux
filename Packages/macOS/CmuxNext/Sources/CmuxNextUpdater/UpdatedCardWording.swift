@@ -84,12 +84,12 @@ nonisolated enum UpdatedCardWording {
     static func cased(_ text: String, _ change: Change, english: Bool) -> String {
         let lower = lowerFirst(text)
         if let raw = change.raw { return raw.contains(lower) ? lower : text }
-        return english && P.plainWordStart.test(text) ? lower : text
+        return english && UpdatedCardWordingFastPath.isPlainWordStart(text) ? lower : text
     }
 
     /// The change in full, cased as its phrase `short`, without a closing period.
     static func fullPhrase(_ change: Change, short: String) -> String {
-        let whole = P.trailingDots.replacingAll(in: trim(change.title))
+        let whole = UpdatedCardWordingFastPath.stripTrailingDots(trim(change.title))
         let s = String(short.prefix(1)), w = String(whole.prefix(1))
         let lowered = s != w && s == w.lowercased()
         return lowered ? lowerFirst(whole) : whole

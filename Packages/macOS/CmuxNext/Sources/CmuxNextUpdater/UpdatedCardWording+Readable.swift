@@ -23,29 +23,29 @@ nonisolated extension UpdatedCardWording {
     static let productWords: Set<String> = ["cmux", "next", "cmux-next", "cmuxnext"]
 
     static func withoutWorkCodes(_ text: String) -> String {
-        let spaced = P.whitespaceRun.replacingAll(in: P.workCodes.replacingAll(in: text, with: " "), with: " ")
-        return trim(P.spaceBeforeStop.replacingAll(in: spaced, with: "$1"))
+        let spaced = UpdatedCardWordingFastPath.collapseWhitespace(P.workCodes.replacingAll(in: text, with: " "))
+        return trim(UpdatedCardWordingFastPath.stripSpaceBeforeStop(spaced))
     }
 
     static func plainLine(_ text: String) -> String {
-        let out = P.edgePunct.replacingAll(in: P.cmuxArea.replacingFirst(in: withoutWorkCodes(text)))
+        let out = UpdatedCardWordingFastPath.stripEdgePunct(P.cmuxArea.replacingFirst(in: withoutWorkCodes(text)))
         return out.isEmpty ? "" : capitalized(out)
     }
 
     /// readableChange.ts `capitalized`: a leading brand ("macOS") keeps its casing.
     static func capitalized(_ text: String) -> String {
-        P.leadingBrand.test(text) ? text : upperFirst(text)
+        UpdatedCardWordingFastPath.isLeadingBrand(text) ? text : upperFirst(text)
     }
 
     static func strip(_ text: String) -> String {
-        P.edgeDots.replacingAll(in: trim(P.refs.replacingAll(in: withoutWorkCodes(text))))
+        UpdatedCardWordingFastPath.stripEdgeDots(trim(P.refs.replacingAll(in: withoutWorkCodes(text))))
     }
 
     /// A machine-made line (a commit subject, or a summary line made from one) as summary_entry reads it.
     static func readableChange(_ subject: String) -> Readable {
         var text = withoutWorkCodes(subject)
         func internalChange(_ title: String) -> Readable { Readable(title: capitalized(strip(title)), isInternal: true, group: .changed) }
-        if text.isEmpty || P.mergeRevertBead.test(text) { return internalChange(text) }
+        if text.isEmpty || UpdatedCardWordingFastPath.isMergeRevertBead(text) { return internalChange(text) }
         var group = ChangeGroup.changed
         while let match = P.conventional.first(text) {
             let kind = (P.conventional.group(match, "type", in: text) ?? "").lowercased()
@@ -96,39 +96,36 @@ nonisolated extension UpdatedCardWording {
 
     /// The subject a `Revert "…"` commit undoes, else nil.
     static func revertedSubject(_ subject: String) -> String? {
-        let text = trim(subject)
-        return P.revert.first(text).flatMap { P.revert.group($0, 1, in: text) }
+        UpdatedCardWordingFastPath.extractRevert(trim(subject))
     }
 
     /// A title of at most `limit` UTF-16 units: the text when it fits, else its first clause when that
     /// fits, has three words and does not end on a joining word, else nil.
     static func shortTitle(_ text: String, limit: Int = 60) -> String? {
-        let clean = P.trailingDots.replacingAll(in: trim(text))
+        let clean = UpdatedCardWordingFastPath.stripTrailingDots(trim(text))
         if length(clean) <= limit { return clean }
-        let ns = clean as NSString
+        let utf16 = clean.utf16
         for match in P.clause.matches(clean) {
-            let before = ns.substring(to: match.range.location)
+            let cutIdx = utf16.index(utf16.startIndex, offsetBy: match.range.location)
+            let before = String(clean[..<cutIdx])
             if openParens(before) > 0 { continue }
-            let head = P.trailingJoinPunct.replacingAll(in: before)
+            let head = UpdatedCardWordingFastPath.stripTrailingJoinPunct(before)
             if length(head) > limit { return nil }
-            if head.components(separatedBy: " ").count >= 3 && !P.dangling.test(head) { return head }
+            if UpdatedCardWordingFastPath.hasAtLeastThreeSpaceParts(head) && !P.dangling.test(head) { return head }
         }
         return nil
     }
 
     static func openParens(_ text: String) -> Int {
-        var depth = 0
-        for char in text {
-            if char == "(" { depth += 1 } else if char == ")" && depth > 0 { depth -= 1 }
-        }
-        return depth
+        UpdatedCardWordingFastPath.openParens(text)
     }
 
     /// What follows `title` in `full`, as a summary.
     static func titleTail(_ full: String, _ title: String) -> String {
-        let ns = full as NSString
-        let after = length(title) <= ns.length ? ns.substring(from: length(title)) : ""
-        return trim(P.wholeParen.replacingAll(in: P.leadingJoinPunct.replacingAll(in: after), with: "$1"))
+        let titleLen = length(title)
+        let utf16 = full.utf16
+        let after = titleLen <= utf16.count ? String(full[utf16.index(utf16.startIndex, offsetBy: titleLen)...]) : ""
+        return trim(UpdatedCardWordingFastPath.unwrapWholeParen(UpdatedCardWordingFastPath.stripLeadingJoinPunct(after)))
     }
 
     /// The area a commit subject names, lowercased ("sidebar" from "cmux-next sidebar: …"), else nil.
@@ -172,7 +169,22 @@ nonisolated extension UpdatedCardWording {
 
     static func pluralNoun(_ noun: String) -> String {
         let word = trim(noun)
-        let plural = P.endsInS.test(word) ? word : P.consonantY.test(word) ? "\(word.dropLast())ies" : "\(word)s"
+        let utf8 = word.utf8
+        let plural: String
+        if let last = utf8.last, (last | 0x20) == 0x73 {
+            plural = word
+        } else if let last = utf8.last, (last | 0x20) == 0x79, utf8.count >= 2 {
+            let prev = utf8[utf8.index(utf8.endIndex, offsetBy: -2)]
+            if prev >= 0x80 {
+                plural = P.consonantY.test(word) ? "\(word.dropLast())ies" : "\(word)s"
+            } else {
+                let p = prev | 0x20
+                let isVowel = p == 0x61 || p == 0x65 || p == 0x69 || p == 0x6F || p == 0x75
+                plural = isVowel ? "\(word)s" : "\(word.dropLast())ies"
+            }
+        } else {
+            plural = "\(word)s"
+        }
         return capitalized(plural)
     }
 
@@ -195,7 +207,7 @@ nonisolated extension UpdatedCardWording {
 
     /// A change's title and detail as the popover says them, or nil when nothing a person sees changed.
     static func plainChange(_ title: String, detail: String?, language: String, past: Bool = true) -> PlainChange? {
-        if !P.englishCode.test(language) { return PlainChange(title: title, detail: detail?.isEmpty == false ? detail : nil) }
+        if !UpdatedCardWordingFastPath.isEnglishCode(language) { return PlainChange(title: title, detail: detail?.isEmpty == false ? detail : nil) }
         let raw = strip(plainLine(P.prParen.replacingAll(in: title)))
         if raw.isEmpty { return nil }
         let plain = rewritten(raw)
@@ -215,17 +227,14 @@ nonisolated extension UpdatedCardWording {
     ]
 
     static func pastTense(_ text: String) -> String {
-        guard let match = P.leadingWord.first(text), let word = P.leadingWord.group(match, 1, in: text),
+        guard let word = UpdatedCardWordingFastPath.leadingWord(text),
               let form = pastForms[word.lowercased()] else { return text }
-        return form + (text as NSString).substring(from: length(word))
+        return form + text[word.endIndex...]
     }
 
     // MARK: Text helpers
 
-    static func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    static func length(_ text: String) -> Int { (text as NSString).length }
-    static func lowerFirst(_ text: String) -> String {
-        guard let first = text.first else { return text }
-        return String(first).lowercased() + text.dropFirst()
-    }
+    static func trim(_ text: String) -> String { UpdatedCardWordingFastPath.trim(text) }
+    static func length(_ text: String) -> Int { text.utf16.count }
+    static func lowerFirst(_ text: String) -> String { UpdatedCardWordingFastPath.lowerFirst(text) }
 }
