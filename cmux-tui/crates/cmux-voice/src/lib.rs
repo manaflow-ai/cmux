@@ -88,6 +88,18 @@ impl Default for VoiceSession {
     }
 }
 
+fn has_non_whitespace(text: &str) -> bool {
+    for &b in text.as_bytes() {
+        if b >= 0x80 {
+            return !text.trim().is_empty();
+        }
+        if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+            return true;
+        }
+    }
+    false
+}
+
 impl VoiceSession {
     pub fn new() -> Self {
         Self {
@@ -109,72 +121,69 @@ impl VoiceSession {
     /// Apply one lifecycle event. Invalid events are ignored, which keeps a
     /// late provider callback from reviving a stopped or failed session.
     pub fn apply(&mut self, event: VoiceEvent) -> Vec<VoiceEffect> {
-        let mut effects = Vec::new();
         match event {
             VoiceEvent::Start if self.state == VoiceState::Idle => {
                 self.error = None;
                 self.state = VoiceState::Connecting;
-                effects.push(VoiceEffect::Connect);
+                vec![VoiceEffect::Connect]
             }
             VoiceEvent::Connected if self.state == VoiceState::Connecting => {
                 self.state = VoiceState::Listening;
+                Vec::new()
             }
             VoiceEvent::UserFinishedSpeaking { transcript }
                 if matches!(self.state, VoiceState::Listening | VoiceState::Interrupted)
-                    && !transcript.trim().is_empty() =>
+                    && has_non_whitespace(&transcript) =>
             {
                 self.response.clear();
                 self.unread_response.clear();
                 self.state = VoiceState::Thinking;
-                effects.push(VoiceEffect::SendPrompt(transcript));
+                vec![VoiceEffect::SendPrompt(transcript)]
             }
             VoiceEvent::AgentText { text } if self.state == VoiceState::Thinking => {
                 self.response.push_str(&text);
                 self.unread_response.push_str(&text);
+                Vec::new()
             }
             VoiceEvent::AgentFinished
                 if self.state == VoiceState::Thinking && !self.response.is_empty() =>
             {
                 self.state = VoiceState::Speaking;
-                effects.push(VoiceEffect::Speak(self.unread_response.clone()));
+                vec![VoiceEffect::Speak(self.unread_response.clone())]
             }
             VoiceEvent::BargeIn { noise } if self.state == VoiceState::Speaking && noise => {
-                effects.push(VoiceEffect::StopSpeaking);
-                effects.push(VoiceEffect::Speak(self.unread_response.clone()));
+                vec![VoiceEffect::StopSpeaking, VoiceEffect::Speak(self.unread_response.clone())]
             }
             VoiceEvent::BargeIn { noise: false } if self.state == VoiceState::Speaking => {
                 self.state = VoiceState::Interrupted;
                 self.unread_response.clear();
-                effects.push(VoiceEffect::StopSpeaking);
+                vec![VoiceEffect::StopSpeaking]
             }
             VoiceEvent::ProviderChanged if self.state != VoiceState::Idle => {
-                self.fail(VoiceError::ProviderChanged, &mut effects);
+                self.fail(VoiceError::ProviderChanged)
             }
-            VoiceEvent::Failed(error) if self.state != VoiceState::Idle => {
-                self.fail(error, &mut effects);
-            }
+            VoiceEvent::Failed(error) if self.state != VoiceState::Idle => self.fail(error),
             VoiceEvent::Retry if self.state == VoiceState::Error => {
                 self.error = None;
                 self.state = VoiceState::Connecting;
-                effects.push(VoiceEffect::Connect);
+                vec![VoiceEffect::Connect]
             }
             VoiceEvent::Stop if self.state != VoiceState::Idle => {
                 self.state = VoiceState::Idle;
                 self.error = None;
                 self.response.clear();
                 self.unread_response.clear();
-                effects.push(VoiceEffect::StopSpeaking);
+                vec![VoiceEffect::StopSpeaking]
             }
-            _ => {}
+            _ => Vec::new(),
         }
-        effects
     }
 
-    fn fail(&mut self, error: VoiceError, effects: &mut Vec<VoiceEffect>) {
+    fn fail(&mut self, error: VoiceError) -> Vec<VoiceEffect> {
         self.state = VoiceState::Error;
         self.error = Some(error);
         self.unread_response.clear();
-        effects.push(VoiceEffect::StopSpeaking);
+        vec![VoiceEffect::StopSpeaking]
     }
 }
 
