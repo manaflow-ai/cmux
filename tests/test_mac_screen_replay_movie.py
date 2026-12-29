@@ -130,5 +130,48 @@ class LaunchEnvTest(unittest.TestCase):
         self.assertEqual(values["CMUX_NEXT_NO_ACTIVATE"], "1")
 
 
+class SparkleSuppressionTest(unittest.TestCase):
+    """Private NIGHTLY launches must disable Sparkle via both CMUX_DISABLE_AUTO_UPDATE and NSUserDefaults args."""
+
+    @staticmethod
+    def _load(name: str, rel: str):
+        spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _assert_suppressed(self, values: dict[str, str], cmd: list[str]) -> None:
+        self.assertEqual(values.get("CMUX_DISABLE_AUTO_UPDATE"), "1")
+        self.assertIn("CMUX_DISABLE_AUTO_UPDATE=1", cmd)
+        self.assertIn("--args", cmd)
+        args = cmd[cmd.index("--args") + 1:]
+        for key in ("-SUEnableAutomaticChecks", "-SUAutomaticallyUpdate"):
+            self.assertIn(key, args)
+            idx = args.index(key)
+            self.assertEqual(args[idx + 1], "NO")
+
+    def test_mac_screen_replay_nightly_suppresses_sparkle(self) -> None:
+        work = Path("/tmp/w")
+        values = replay.launch_values("/tmp/w/control.sock", work / "state", work / "cmux-next.json")
+        cmd = replay.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+
+    def test_accounts_nightly_launch_suppresses_sparkle(self) -> None:
+        mod = self._load("accounts_nightly_launch", "scripts/measure/accounts-nightly-launch.py")
+        work = Path("/tmp/w")
+        values = mod.launch_values("/tmp/w/control.sock", work / "state", work / "cmux-next.json")
+        cmd = mod.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+        args = cmd[cmd.index("--args") + 1:]
+        self.assertEqual(args[:2], ["--cloud-backend", "prod"])
+
+    def test_crash_notice_nightly_suppresses_sparkle(self) -> None:
+        mod = self._load("crash_notice_nightly", "scripts/measure/crash-notice-nightly.py")
+        work = Path("/tmp/w")
+        values = mod.Launch.launch_values("/tmp/w/control.sock", work)
+        cmd = mod.Launch.launch_command(work / "cmux NIGHTLY.app", values)
+        self._assert_suppressed(values, cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

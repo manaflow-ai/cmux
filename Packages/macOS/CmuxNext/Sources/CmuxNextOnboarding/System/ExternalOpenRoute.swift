@@ -73,15 +73,6 @@ public nonisolated struct ExternalOpenRouter: Sendable {
         return path == "/deeplink/screen"
     }
 
-    static func isSharePagePath(_ path: String) -> Bool {
-        var parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        if parts.last == "", parts.count == 4 { parts.removeLast() }
-        guard parts.count == 3, parts[0].isEmpty, parts[1] == "g" || parts[1] == "i" else { return false }
-        let id = parts[2]
-        return (16...128).contains(id.count)
-            && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_") }
-    }
-
     /// The sign-in callback in any form auth accepts: `<scheme>://auth-callback`,
     /// `<scheme>:auth-callback` and `<scheme>:///auth-callback`.
     private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
@@ -228,23 +219,6 @@ public nonisolated struct ExternalOpenRouter: Sendable {
         }
         return .terminal(cwd: nil, command: "man \(ShellQuote.quote(topic))")
     }
-
-    /// ASCII only: a look-alike letter (Cyrillic `а`, the Kelvin sign) would name another host
-    /// than the one the confirmation seems to show.
-    static func isHostName(_ host: String) -> Bool {
-        !host.isEmpty && !host.hasPrefix("-") && host.count <= 253
-            && host.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ".-_:%".unicodeScalars.contains($0)) }
-    }
-
-    static func isLogin(_ user: String) -> Bool {
-        !user.isEmpty && !user.hasPrefix("-") && user.count <= 64
-            && user.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
-    }
-
-    static func isManToken(_ token: String) -> Bool {
-        !token.hasPrefix("-") && token.count <= 128
-            && token.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "._+:-".unicodeScalars.contains($0) }
-    }
 }
 
 /// Where an `ssh://[user@]host[:port]` link connects, as parsed: the host
@@ -277,14 +251,6 @@ public nonisolated struct SSHLinkTarget: Equatable, Sendable {
     /// its config, and DNS names compare without case. Nothing else is folded: `example.com.`
     /// or another spelling of an address is another string to ssh's `Host` patterns, so it asks.
     /// An IPv6 zone (`fe80::1%en0`) keeps its spelling: it names an interface, not a DNS label.
-    public static func trustKey(_ host: String) -> String {
-        var key = host.trimmingCharacters(in: .whitespaces)
-        if key.hasPrefix("["), key.hasSuffix("]") { key = String(key.dropFirst().dropLast()) }
-        let zone = key.firstIndex(of: "%").map { String(key[$0...]) } ?? ""
-        let address = String(key.dropLast(zone.count))
-        // ASCII letters only: Unicode lowercasing folds the Kelvin sign into `k`.
-        return String(decoding: address.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self) + zone
-    }
 
     /// The command typed into the new terminal, as Terminal runs the link.
     public var command: String {
@@ -297,6 +263,32 @@ public nonisolated struct SSHLinkTarget: Equatable, Sendable {
 /// POSIX shell single quoting: `it's` becomes `'it'\''s'`.
 public nonisolated enum ShellQuote {
     public static func quote(_ text: String) -> String {
-        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        var copy = text
+        return copy.withUTF8 { buf in
+            let count = buf.count
+            var quotes = 0
+            for b in buf where b == 0x27 { quotes += 1 }
+            let outLen = count + 2 + quotes * 3
+            return String(unsafeUninitializedCapacity: outLen) { dst in
+                dst[0] = 0x27
+                var w = 1
+                if quotes == 0 {
+                    for i in 0..<count { dst[w] = buf[i]; w += 1 }
+                } else {
+                    for i in 0..<count {
+                        let b = buf[i]
+                        if b == 0x27 {
+                            dst[w] = 0x27; dst[w + 1] = 0x5C; dst[w + 2] = 0x27; dst[w + 3] = 0x27
+                            w += 4
+                        } else {
+                            dst[w] = b
+                            w += 1
+                        }
+                    }
+                }
+                dst[w] = 0x27
+                return w + 1
+            }
+        }
     }
 }

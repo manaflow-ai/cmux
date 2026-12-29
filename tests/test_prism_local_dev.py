@@ -1514,27 +1514,247 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root), "PRISM_DAEMON_SOCKET": sock}
                 cmd_str = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-next --repo "{repo}" -- "{check_sh}"'
 
-                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                r1 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r1.returncode, 0, r1.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 1)
 
-                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
+                r2 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r2.returncode, 0, r2.stderr)
                 self.assertIn("[prismd-cache hit]", r2.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 1)
 
-                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), capture_output=True, text=True, timeout=15)
+                r3 = subprocess.run(["bash", "-c", cmd_str], env=dict(env, CMUX_PRISM_AC_RUN="0"), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 self.assertEqual(r3.returncode, 0, r3.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 2)
 
-                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
-                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, capture_output=True, text=True, timeout=15)
-                self.assertEqual(r4.returncode, 0, r4.stderr)
+                # P1 regression: different cwd subdirectories must not share a cache key
+                (repo / "sub").mkdir(exist_ok=True)
+                r_sub = subprocess.run(["bash", "-c", cmd_str], cwd=repo / "sub", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r_sub.returncode, 0, r_sub.stderr)
+                self.assertNotIn("[prismd-cache hit]", r_sub.stderr)
                 self.assertEqual(len(runs_log.read_text().splitlines()), 3)
+                # P2 regression: piped stdin reaches command intact and bypasses cache
+                cat_cmd = f'set -euo pipefail; source "{PRISM_ENV_SH}"; cmux_prism_ac_run --scope test-w10-pipe --repo "{repo}" -- cat'
+                r_pipe = subprocess.run(["bash", "-c", cat_cmd], env=env, input="hello-pipe\n", capture_output=True, text=True, timeout=15)
+                self.assertEqual(r_pipe.returncode, 0, r_pipe.stderr)
+                self.assertEqual(r_pipe.stdout, "hello-pipe\n")
+                (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
+                r4 = subprocess.run(["bash", "-c", cmd_str], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r4.returncode, 0, r4.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 4)
+            finally:
+                srv.close()
+
+
+    def test_wave11_setup_ac_run_auto_warm_hooks_and_worktree_sync_all(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "v1"],
+                check=True, timeout=10,
+            )
+            sha1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            (repo / "f.txt").write_text("v2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "v2"],
+                check=True, timeout=10,
+            )
+            sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            # 1. install-hooks preserves existing hook lines, is idempotent, and uninstall-hooks cleans only managed block
+            pm = repo / ".git" / "hooks" / "post-merge"
+            pm.parent.mkdir(parents=True, exist_ok=True)
+            pm.write_text("#!/usr/bin/env bash\necho custom-hook\n", encoding="utf-8")
+            os.chmod(pm, 0o755)
+            p_inst1 = subprocess.run(
+                ["bash", str(SETUP_SH), "install-hooks", "--repo", str(repo), "--store", str(root / "store")],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_inst1.returncode, 0, p_inst1.stderr)
+            pm_txt = pm.read_text(encoding="utf-8")
+            self.assertIn("echo custom-hook", pm_txt)
+            self.assertIn("# >>> cmux-prism-local-auto-warm >>>", pm_txt)
+            pc = repo / ".git" / "hooks" / "post-checkout"
+            self.assertTrue(pc.is_file())
+            self.assertIn('[ "${3:-1}" = "1" ]', pc.read_text(encoding="utf-8"))
+
+            # Idempotent re-install
+            p_inst2 = subprocess.run(
+                ["bash", str(SETUP_SH), "install-hooks", "--repo", str(repo), "--store", str(root / "store")],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_inst2.returncode, 0, p_inst2.stderr)
+            self.assertEqual(pm.read_text(encoding="utf-8").count("# >>> cmux-prism-local-auto-warm >>>"), 1)
+
+            # Uninstall preserves custom-hook in post-merge and removes empty post-checkout
+            p_un = subprocess.run(
+                ["bash", str(SETUP_SH), "uninstall-hooks", "--repo", str(repo)],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_un.returncode, 0, p_un.stderr)
+            self.assertIn("echo custom-hook", pm.read_text(encoding="utf-8"))
+            self.assertNotIn("# >>> cmux-prism-local-auto-warm >>>", pm.read_text(encoding="utf-8"))
+            self.assertFalse(pc.exists())
+
+            # 2. prism-local-setup.sh ac-run delegates cleanly to cmux_prism_ac_run
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                runs_log = root / "w11_ac.log"
+                chk = root / "chk.sh"
+                chk.write_text(f"#!/bin/sh\necho hit >> {str(runs_log)!r}\necho w11-ok\n", encoding="utf-8")
+                os.chmod(chk, 0o755)
+                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root), "PRISM_DAEMON_SOCKET": sock}
+                a1 = subprocess.run(
+                    ["bash", str(SETUP_SH), "ac-run", "--scope", "w11-cli", "--repo", str(repo), "--", str(chk)],
+                    env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(a1.returncode, 0, a1.stderr)
+                self.assertIn("w11-ok", a1.stdout)
+                a2 = subprocess.run(
+                    ["bash", str(SETUP_SH), "ac-run", "--scope", "w11-cli", "--repo", str(repo), "--", str(chk)],
+                    env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(a2.returncode, 0, a2.stderr)
+                self.assertIn("[prismd-cache hit]", a2.stderr)
+                self.assertEqual(len(runs_log.read_text().splitlines()), 1)
+            finally:
+                srv.close()
+
+            # 3. cmux_worktree.sync_all_worktrees fast-syncs only clean detached secondary worktrees behind target
+            wt_py = REPO_ROOT / "scripts" / "cmux_worktree.py"
+            if wt_py.is_file():
+                spec = importlib.util.spec_from_file_location("cmux_worktree_w11_mod", wt_py)
+                assert spec and spec.loader
+                wt_mod = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = wt_mod
+                spec.loader.exec_module(wt_mod)
+
+                store = root / "store"
+                (store / "trees-by-commit").mkdir(parents=True, exist_ok=True)
+                (store / "trees-by-commit" / sha1).write_text("a" * 64 + "\n", encoding="utf-8")
+                fake_bench = root / "fake-bench"
+                fake_bench.write_text(
+                    "#!/bin/sh\nset -eu\n"
+                    'if [ "$1" = "workspace" ]; then\n'
+                    '  git -C "$4" checkout -q --detach "$3"\n'
+                    '  if [ -f "$4/.prism-workspace-tree" ]; then echo "' + ("b" * 64) + '" > "$4/.prism-workspace-tree"; fi\n'
+                    "  exit 0\n"
+                    "fi\n"
+                    'if [ "$1" = "git-index" ]; then\n'
+                    '  git -C "$2" read-tree "$3" && git -C "$2" update-index --refresh -q\n'
+                    "  exit 0\n"
+                    "fi\n"
+                    "exit 1\n",
+                    encoding="utf-8",
+                )
+                os.chmod(fake_bench, 0o755)
+
+                wt_clean = root / "wt-clean"
+                wt_dirty = root / "wt-dirty"
+                wt_branch = root / "wt-branch"
+                subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(wt_clean), sha1], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(wt_dirty), sha1], check=True, capture_output=True)
+                (wt_dirty / "untracked.txt").write_text("dirty\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "feat/keep", str(wt_branch), sha1], check=True, capture_output=True)
+
+                rep = wt_mod.sync_all_worktrees(repo, sha2, store=store, prism_bench=str(fake_bench))
+                self.assertTrue(rep["ok"], rep)
+                self.assertEqual(len(rep["synced"]), 1, rep)
+                self.assertEqual(Path(rep["synced"][0]["path"]).resolve(), wt_clean.resolve())
+                self.assertEqual(rep["synced"][0]["method"], "prism")
+                self.assertEqual((wt_clean / "f.txt").read_text(encoding="utf-8"), "v2\n")
+                skipped_reasons = {Path(s["path"]).resolve(): s["reason"] for s in rep["skipped"]}
+                self.assertEqual(skipped_reasons[repo.resolve()], "primary")
+                self.assertEqual(skipped_reasons[wt_dirty.resolve()], "dirty")
+                self.assertEqual(skipped_reasons[wt_branch.resolve()], "on_branch")
+
+
+    def test_wave11_verify_local_caches_swift_syntax_and_invalidates_on_edit_or_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "Sources").mkdir(parents=True)
+            swift_file = repo / "Sources/Sample.swift"
+            swift_file.write_text("let greeting = \"hello\"\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True, timeout=10,
+            )
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            parse_count = root / "swiftc-parses.txt"
+            ver_file = root / "swiftc-version.txt"
+            ver_file.write_text("Apple Swift version 6.1 (swiftlang-6.1.0)\n", encoding="utf-8")
+            fake_swiftc = bin_dir / "swiftc"
+            fake_swiftc.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"--version\" ]; then\n"
+                f"  cat '{ver_file}'\n"
+                "  exit 0\n"
+                "fi\n"
+                f"echo parse >> '{parse_count}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_swiftc, 0o755)
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                cmd = [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "swift-syntax", "--swift", "Sources/Sample.swift", "--receipt", "-"]
+                # Run 1: cold miss -> runs swiftc and caches verdict in prismd
+                p1 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p1.returncode, 0, p1.stderr)
+                e1 = json.loads(p1.stdout)["evidence"]["executions"][0]
+                self.assertEqual(e1["id"], "swift-syntax")
+                self.assertIsNone(e1.get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 1)
+
+                # Run 2: warm hit -> skips swiftc completely
+                p2 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                e2 = json.loads(p2.stdout)["evidence"]["executions"][0]
+                self.assertEqual(e2.get("cache"), "prismd")
+                self.assertEqual(len(parse_count.read_text().splitlines()), 1)
+
+                # Run 3: dirty edit to Sample.swift -> cache miss, then Run 4 hits even while dirty!
+                swift_file.write_text("let greeting = \"updated\"\n", encoding="utf-8")
+                p3 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p3.returncode, 0, p3.stderr)
+                self.assertIsNone(json.loads(p3.stdout)["evidence"]["executions"][0].get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 2)
+
+                p4 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p4.returncode, 0, p4.stderr)
+                self.assertEqual(json.loads(p4.stdout)["evidence"]["executions"][0].get("cache"), "prismd")
+                self.assertEqual(len(parse_count.read_text().splitlines()), 2)
+
+                # Run 5: toolchain version bump -> cache miss (never serves stale Xcode/Swift verdict)
+                ver_file.write_text("Apple Swift version 6.2 (swiftlang-6.2.0)\n", encoding="utf-8")
+                p5 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p5.returncode, 0, p5.stderr)
+                self.assertIsNone(json.loads(p5.stdout)["evidence"]["executions"][0].get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 3)
             finally:
                 srv.close()
 
 
 if __name__ == "__main__":
     unittest.main()
+
 

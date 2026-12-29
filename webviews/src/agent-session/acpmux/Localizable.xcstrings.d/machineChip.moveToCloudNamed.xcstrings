@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "machineChip.moveTo" : {
-      "comment" : "Session Info machine menu: move the chat to a connected remote or Cloud machine named {name}.",
+    "machineChip.moveToCloudNamed" : {
+      "comment" : "Agent pane: machine dropdown menu row that moves a local chat to a named Cloud machine or Cloud Home; {name} is the machine's name",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "نقل إلى {name}"
+            "value" : "النقل إلى Cloud ({name})"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Premjesti na {name}"
+            "value" : "Premjesti u Cloud ({name})"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Flyt til {name}"
+            "value" : "Flyt til Cloud ({name})"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Auf {name} verschieben"
+            "value" : "In die Cloud verschieben ({name})"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Move to {name}"
+            "value" : "Move to Cloud ({name})"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mover a {name}"
+            "value" : "Mover a Cloud ({name})"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Déplacer vers {name}"
+            "value" : "Déplacer vers le Cloud ({name})"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sposta su {name}"
+            "value" : "Sposta su Cloud ({name})"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{name} に移動"
+            "value" : "Cloud に移動 ({name})"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ផ្លាស់ទីទៅ {name}"
+            "value" : "ផ្លាស់ទីទៅ Cloud ({name})"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{name}(으)로 이동"
+            "value" : "Cloud로 이동 ({name})"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Flytt til {name}"
+            "value" : "Flytt til Cloud ({name})"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Przenieś na {name}"
+            "value" : "Przenieś do Cloud ({name})"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mover para {name}"
+            "value" : "Mover para o Cloud ({name})"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Переместить на {name}"
+            "value" : "Перенести в Cloud ({name})"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ย้ายไปยัง {name}"
+            "value" : "ย้ายไปยัง Cloud ({name})"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{name} konumuna taşı"
+            "value" : "Cloud'a taşı ({name})"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Перемістити на {name}"
+            "value" : "Перенести в Cloud ({name})"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Chuyển đến {name}"
+            "value" : "Chuyển lên Cloud ({name})"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "移至 {name}"
+            "value" : "移至 Cloud ({name})"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "移至 {name}"
+            "value" : "移至 Cloud ({name})"
           }
         }
       }

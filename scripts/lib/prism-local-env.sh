@@ -383,20 +383,22 @@ wt_gitdir = Path(raw[len("gitdir: "):])
 if not wt_gitdir.is_absolute():
     wt_gitdir = (dest / wt_gitdir).resolve()
 
+cur_head_proc = subprocess.run(["git", "-C", str(dest), "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, timeout=15, check=False)
+cur_head_sha = cur_head_proc.stdout.strip() if cur_head_proc.returncode == 0 else ""
 marker_wt = dest / ".prism-workspace-tree"
 marker_gd = wt_gitdir / "prism-workspace-tree"
 had_wt_marker = marker_wt.is_file()
 cur_tree = ""
 if had_wt_marker:
     cur_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
-elif marker_gd.is_file():
-    cur_tree = marker_gd.read_text(encoding="utf-8", errors="ignore").strip()
-if len(cur_tree) != 64:
-    cur_head = subprocess.run(["git", "-C", str(dest), "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, timeout=15, check=False)
-    if cur_head.returncode == 0:
-        tbc = store / "trees-by-commit" / cur_head.stdout.strip()
-        if tbc.is_file():
-            cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
+elif marker_gd.is_file() and cur_head_sha:
+    parts = marker_gd.read_text(encoding="utf-8", errors="ignore").strip().split()
+    if len(parts) == 2 and parts[0] == cur_head_sha and len(parts[1]) == 64:
+        cur_tree = parts[1]
+if len(cur_tree) != 64 and cur_head_sha:
+    tbc = store / "trees-by-commit" / cur_head_sha
+    if tbc.is_file():
+        cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
 if len(cur_tree) != 64:
     sys.exit(1)
 
@@ -414,7 +416,7 @@ try:
     if marker_wt.is_file():
         new_tree = marker_wt.read_text(encoding="utf-8", errors="ignore").strip()
         if len(new_tree) == 64:
-            marker_gd.write_text(f"{new_tree}\n", encoding="utf-8")
+            marker_gd.write_text(f"{commit} {new_tree}\n", encoding="utf-8")
         if not had_wt_marker:
             marker_wt.unlink(missing_ok=True)
 finally:
@@ -470,12 +472,20 @@ PY
   [[ "$force" == "1" ]] && fb+=(--force)
   fb+=("$commit")
   "${fb[@]}"
+  if [[ -f "$dest/.git" ]]; then
+    local _gd
+    _gd="$(git -C "$dest" rev-parse --git-dir 2>/dev/null || true)"
+    if [[ -n "$_gd" ]]; then
+      [[ "$_gd" = /* ]] || _gd="$dest/$_gd"
+      rm -f "$_gd/prism-workspace-tree"
+    fi
+  fi
 }
 
 # Run a read-only local check/command with clean-tree prismd L1 Action Cache
 # acceleration (Wave 10). Honors Rule #0 (Yield-If-Set) and opt-out kill
 # switches (`CMUX_PRISM_AC_RUN=0`, `CMUX_PRISMD_DISABLE=1`, `CMUX_PRISM_DAEMON=off`).
-# Never activates in CI or on dirty working trees.
+# Never activates in CI, on dirty working trees, or when stdin is piped/redirected.
 #
 # Usage:
 #   cmux_prism_ac_run --scope SCOPE [--repo REPO] [--extra KEY=VAL]... -- CMD [ARGS...]
@@ -517,16 +527,28 @@ cmux_prism_ac_run() {
     extra_joined="$(printf '%s\n' "${extras[@]}")"
   fi
 
-  python3 -I - "$sock" "$scope" "$repo" "$extra_joined" "$@" <<'PY'
-import hashlib, http.client, json, os, platform, socket, subprocess, sys, time
+  # Pass script via -c (never a heredoc) so caller stdin is preserved untouched.
+  local _py_ac
+  _py_ac='
+import hashlib, http.client, json, os, platform, socket, stat, subprocess, sys, time
 from pathlib import Path
 
 sock, scope, repo_str, extra_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 cmd = sys.argv[5:]
 repo = Path(repo_str).resolve()
+cwd = Path.cwd().resolve()
+
+# Bypass caching when stdin is a pipe/FIFO or non-empty regular file (stdin is not keyed).
+try:
+    st0 = os.fstat(0)
+    has_piped_stdin = stat.S_ISFIFO(st0.st_mode) or (stat.S_ISREG(st0.st_mode) and st0.st_size > 0)
+except OSError:
+    has_piped_stdin = False
+if has_piped_stdin:
+    sys.exit(subprocess.run(cmd).returncode)
 
 def git(*args):
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10, check=False)
+    p = subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=False)
     return p.stdout.strip() if p.returncode == 0 else None
 
 clean = git("status", "--porcelain", "--untracked-files=normal") == ""
@@ -535,11 +557,17 @@ tree = git("rev-parse", "HEAD^{tree}") if clean else None
 if not (clean and head and tree):
     sys.exit(subprocess.run(cmd).returncode)
 
+try:
+    cwd_key = str(cwd.relative_to(repo))
+except ValueError:
+    cwd_key = str(cwd)
+
 key_obj = {
     "schema": "cmux-prism-ac-run/v1",
     "scope": scope,
     "head": head,
     "tree": tree,
+    "cwd": cwd_key,
     "cmd": cmd,
     "extras": [x for x in extra_raw.splitlines() if x],
     "system": platform.system(),
@@ -578,7 +606,8 @@ try:
             out = data.get("stdout") or ""
             if out:
                 sys.stdout.write(out)
-            sys.stderr.write(f"[prismd-cache hit] {scope} ({data.get('elapsed_s', 0.0):.2f}s saved)\n")
+            _el = data.get("elapsed_s", 0.0)
+            sys.stderr.write(f"[prismd-cache hit] {scope} ({_el:.2f}s saved)\n")
             sys.exit(0)
 except Exception:
     pass
@@ -592,7 +621,6 @@ if proc.stderr:
     sys.stderr.write(proc.stderr)
 
 if proc.returncode == 0:
-    # Drift check before storing passing verdict.
     if (
         git("status", "--porcelain", "--untracked-files=normal") == ""
         and git("rev-parse", "HEAD") == head
@@ -620,5 +648,6 @@ if proc.returncode == 0:
             pass
 
 sys.exit(proc.returncode)
-PY
+'
+  python3 -I -c "$_py_ac" "$sock" "$scope" "$repo" "$extra_joined" "$@"
 }
