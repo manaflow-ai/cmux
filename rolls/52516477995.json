@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52516477995",
+  "recorded_at": "2026-12-29T12:15:43Z",
+  "reason": "cmux-tui 7119157554b3 changes the image's cmux-tui (pinned 29dab466a1c1)",
+  "dry_run": false,
+  "cmux_tui": "7119157554b3db419403885af1601481aecd6a30",
+  "fixes": [
+    {
+      "sha": "b357c0b9360da7fec99043f16e9a2f3afd887599",
+      "mergedAt": "2026-12-29T03:21:03-08:00",
+      "subject": "perf(swift): decouple 10 module edges in Wave 30 (-1 layer_hard, -183k regular / -215k all transitive Swift LOC) (#91043)"
+    },
+    {
+      "sha": "f28ef17a77f87a96c549e8678b0c160fa21af900",
+      "mergedAt": "2026-12-29T11:13:06Z",
+      "subject": "perf(cmux-mobile-ffi): zero-alloc mirror mark/origin checks, skip unused view builds, direct install_auth JSON, and panic-ratchet burn-down (#91070)"
+    },
+    {
+      "sha": "8f6471bb941e68fb8b8ef688907a41fce0c0abc8",
+      "mergedAt": "2026-12-29T11:09:47Z",
+      "subject": "perf(rust): optimize hot paths in cmux-wallpaper-signature, cmux-braid-session, and cmux-nat-probe (Wave 45A) (#91069)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T12:15:43Z",
+    "snapshot_id": "sh-d5a1bfa4e3d046479345054f8054384a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52516477995): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7fd9e68add76d5c4d54733b36a903bb74c11d516",
+    "image": "cloud-native-auto-71191575-52516477995-1",
+    "revision": "ci-52516477995-1",
+    "at": "2026-12-29T12:15:43Z"
+  },
+  "rolled_back": false
+}
