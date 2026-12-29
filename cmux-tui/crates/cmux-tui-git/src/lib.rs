@@ -15,6 +15,8 @@ pub mod git_ops;
 pub mod git_seed;
 #[cfg(unix)]
 pub mod live_sync;
+#[cfg(all(test, unix))]
+mod perf_parity_tests;
 #[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
