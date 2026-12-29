@@ -308,42 +308,87 @@ is_shared_registry_dir() {
 
 merge_tree_non_clobber() { # <from> <to>: atomically add missing files without overwriting or bumping existing mtimes
   python3 -I - "$1" "$2" <<'PY_MERGE'
-import errno, os, shutil, sys, tempfile
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import errno
+import os
+import shutil
+import sys
+import tempfile
 
 src_root, dst_root = sys.argv[1], sys.argv[2]
 os.makedirs(dst_root, exist_ok=True)
-for dirpath, dirnames, filenames in os.walk(src_root):
-    rel = os.path.relpath(dirpath, src_root)
-    dst_dir = dst_root if rel == "." else os.path.join(dst_root, rel)
-    os.makedirs(dst_dir, exist_ok=True)
-    for name in filenames:
-        src = os.path.join(dirpath, name)
-        dst = os.path.join(dst_dir, name)
-        if os.path.lexists(dst):
-            continue
+
+
+def _merge_entry(entry: os.DirEntry, dst_dir: str) -> None:
+    src = entry.path
+    dst = os.path.join(dst_dir, entry.name)
+    if entry.is_symlink():
         try:
-            if os.path.islink(src):
-                os.symlink(os.readlink(src), dst)
-            else:
-                os.link(src, dst)
+            os.symlink(os.readlink(src), dst)
         except FileExistsError:
             pass
-        except OSError as exc:
-            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
-                raise
-            fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
-            os.close(fd)
+        return
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
+            raise
+        fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
+        os.close(fd)
+        try:
+            shutil.copy2(src, tmp)
             try:
-                shutil.copy2(src, tmp)
-                try:
-                    os.link(tmp, dst)
-                except FileExistsError:
-                    pass
-            finally:
-                try:
-                    os.unlink(tmp)
-                except FileNotFoundError:
-                    pass
+                os.link(tmp, dst)
+            except FileExistsError:
+                pass
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+
+
+def _merge_subtree(pair: tuple[str, str]) -> None:
+    stack = [pair]
+    while stack:
+        cur_src, cur_dst = stack.pop()
+        os.makedirs(cur_dst, exist_ok=True)
+        with os.scandir(cur_src) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, os.path.join(cur_dst, entry.name)))
+                else:
+                    _merge_entry(entry, cur_dst)
+
+
+# Expand up to 2 levels so Cargo registries (src/index.crates.io-*/<crate>) shard cleanly across workers.
+frontier: list[tuple[str, str]] = [(src_root, dst_root)]
+for _ in range(2):
+    next_frontier: list[tuple[str, str]] = []
+    for cur_src, cur_dst in frontier:
+        os.makedirs(cur_dst, exist_ok=True)
+        with os.scandir(cur_src) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    next_frontier.append((entry.path, os.path.join(cur_dst, entry.name)))
+                else:
+                    _merge_entry(entry, cur_dst)
+    frontier = next_frontier
+    if len(frontier) >= 8:
+        break
+
+if len(frontier) <= 1:
+    for item in frontier:
+        _merge_subtree(item)
+else:
+    workers = min(len(frontier), 8, max(2, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for _ in pool.map(_merge_subtree, frontier):
+            pass
 PY_MERGE
 }
 
@@ -852,8 +897,13 @@ save() {
 
   # One pointer per dash-terminated prefix, so any restore prefix finds the
   # newest key. Pointers go last: a reader never sees one without its object.
-  # Publish all prefixes concurrently (each in its own temp subdir) instead of
-  # paying 2 serial HTTPS round-trips (HEAD + PUT) per dash segment.
+  # Publish all prefixes concurrently (each in its own temp subdir) and overlap
+  # local host_put write-through with the pointer HTTPS round-trips.
+  local host_put_pid=""
+  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
+    host_put "$namespace/objects/$key.$extension" "$work/archive" &
+    host_put_pid=$!
+  fi
   local prefix="" part rest="$key" missed=""
   local -a prefixes=() ptr_pids=()
   local idx=0 ptr_dir
@@ -880,8 +930,8 @@ save() {
       wait "${ptr_pids[$idx]}" || missed="$missed ${prefixes[$idx]}"
     done
   fi
-  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
-    host_put "$namespace/objects/$key.$extension" "$work/archive" || true
+  if [[ -n "$host_put_pid" ]]; then
+    wait "$host_put_pid" || true
   fi
   rm -rf "$work"
   # A reader restores by prefix through these pointers: one left behind hides this save from it.
