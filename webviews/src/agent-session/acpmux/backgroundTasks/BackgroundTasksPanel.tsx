@@ -31,6 +31,7 @@
 // running symbol vs just having the time and a square stop button?"). Its one clock ticks each
 // second only while something runs and the pane shows (SubagentGroup.tsx `useNow`), and stops
 // with the panel.
+import { flushSync } from "react-dom";
 import { Button } from "../../../ui/Button";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useSplitOpenResize } from "../../../ui/SplitEdge";
@@ -659,11 +660,14 @@ function VirtualizedFinishedRows({
         commitRange(computeRange(false));
       });
     };
+    let observing = false;
     const stopResize = observeElementResize(scroller, () => {
       const next = computeRange(true);
       if (!next) return;
-      return () => commitRange(next);
+      const apply = () => commitRange(next);
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
     const stopVisibility = doc
       ? onPageVisibilityChange((hidden) => {
           if (!hidden && pending) {
