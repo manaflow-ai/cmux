@@ -1003,7 +1003,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         }
       }
       if (!stillAttached) {
-        left ??= new Set();
+        if (!left) left = new Set();
         left.add(id);
       }
     }
