@@ -276,6 +276,7 @@ async fn scoped_output_with_budget(
         name_patterns,
         status,
         cwd,
+        query,
         pending,
         tag,
         settled,
@@ -289,6 +290,7 @@ async fn scoped_output_with_budget(
         all,
         wide,
         quiet,
+        count,
         sort,
         reverse,
         leads,
@@ -305,10 +307,12 @@ async fn scoped_output_with_budget(
     let status = if closed { Some("closed".to_owned()) } else { status };
     let statuses = super::ls_filter::parse_status_filters(status.as_deref());
     let cwd = cwd.filter(|s| !s.trim().is_empty());
+    let query = query.filter(|s| !s.is_empty());
     // The leaders need every live row: the sessions that report are read with them.
     // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
     // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
-    let live = live || leads || (quiet && !all && status.is_none() && !closed && !archived);
+    let live =
+        live || leads || ((quiet || count) && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -320,6 +324,7 @@ async fn scoped_output_with_budget(
     let filtered = rows.narrows()
         || !statuses.is_empty()
         || cwd.is_some()
+        || query.is_some()
         || pending
         || tag.is_some()
         || selected
@@ -328,24 +333,27 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && !quiet && fields.is_none() && !filtered && !all;
+    let compact = !json_out && !quiet && !count && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
-    let mut peers = (!json_out && !quiet && fields.is_none() && (budget.is_none() || compact))
-        .then(|| {
-            let client = client.clone();
-            let budget = budget.cloned();
-            tokio::spawn(async move {
-                match budget {
-                    Some(budget) => {
-                        let mut counts = json!({});
-                        counts.set(crate::rpc::LIST_COUNTS, json!(true));
-                        request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+    let mut peers =
+        (!json_out && !quiet && !count && fields.is_none() && (budget.is_none() || compact)).then(
+            || {
+                let client = client.clone();
+                let budget = budget.cloned();
+                tokio::spawn(async move {
+                    match budget {
+                        Some(budget) => {
+                            let mut counts = json!({});
+                            counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                            request_bounded(&client, method::MUX_STATUS, counts, Some(&budget))
+                                .await
+                        }
+                        None => client.request(method::MUX_STATUS, json!({})).await,
                     }
-                    None => client.request(method::MUX_STATUS, json!({})).await,
-                }
-            })
-        });
+                })
+            },
+        );
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
     // old for a filter sends the rows anyway, and `keeps` drops them below. A peer's name is
@@ -357,7 +365,7 @@ async fn scoped_output_with_budget(
     // Only a listing that shows usage has the daemon read it first (`hub/usage_view.rs`); the
     // compact one shows the rows as they are. Every page asks; the daemon reads at most once
     // in 5 s, so the pages after the first take the rows that read left.
-    let usage = shows_usage(wide, json_out, fields.as_deref());
+    let usage = !count && shows_usage(wide, json_out, fields.as_deref());
     if usage {
         params.set("usage", json!(true));
     }
@@ -377,6 +385,7 @@ async fn scoped_output_with_budget(
     let reads_more = named
         || tag.is_some()
         || cwd.is_some()
+        || query.is_some()
         || pending
         || leads
         || with_tools
@@ -392,11 +401,13 @@ async fn scoped_output_with_budget(
         let pend = s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
         let status_ok = super::ls_filter::status_matches(s, &statuses);
         let cwd_ok = super::ls_filter::cwd_matches(s, cwd.as_deref());
+        let query_ok = super::ls_filter::query_matches(s, query.as_deref());
         let tag_ok = tag.as_deref().is_none_or(|t| select::tag_matches(s, t));
         let name_ok = !named || select::name_matches(s, &patterns);
         let archive_ok = !archived || super::ls_archived::archived(s);
         status_ok
             && cwd_ok
+            && query_ok
             && (!pending || pend)
             && tag_ok
             && name_ok
@@ -432,6 +443,7 @@ async fn scoped_output_with_budget(
             && !custom_sort
             && tag.is_none()
             && cwd.is_none()
+            && query.is_none()
             && !pending
             && (statuses.is_empty() || daemon_status.is_some())
             && (host.is_none() || rows.local_only()),
@@ -625,6 +637,20 @@ async fn scoped_output_with_budget(
     }
     // Only JSON and field projections can display links. Keep the text
     // table cheap even when listing thousands of archived chats.
+    if count {
+        let mut out = String::new();
+        if json_out {
+            let mut doc = json!({"count": sessions.len()});
+            if let Some(remote) = remote {
+                doc.set("remote", remote);
+            }
+            out.push_str(&serde_json::to_string_pretty(&doc).unwrap_or_default());
+            out.push('\n');
+        } else {
+            out.push_str(&format!("{}\n", sessions.len()));
+        }
+        return Ok((out, far_line));
+    }
     if json_out || fields.is_some() {
         for session in &mut sessions {
             add_session_links(session);
@@ -635,6 +661,7 @@ async fn scoped_output_with_budget(
         (Some(far), Some(scope)) => Some(format!("{far}\n{scope}")),
         (far, scope) => far.or(scope),
     };
+    let mut out = String::new();
     if let Some(fields) = fields.as_deref() {
         sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
     }
@@ -648,7 +675,6 @@ async fn scoped_output_with_budget(
     if let Some(remote) = remote {
         v.set("remote", remote);
     }
-    let mut out = String::new();
     if json_out {
         out.push_str(&serde_json::to_string_pretty(&v).unwrap_or_default());
         out.push('\n');

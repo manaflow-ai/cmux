@@ -240,3 +240,10 @@ fn format_compact_event_strips_terminal_control_and_escape_sequences() {
     assert!(compact.contains("agent_message_chunk"), "{compact:?}");
     assert!(compact.contains("hello world nextline"), "{compact:?}");
 }
+
+#[test]
+fn sanitize_terminal_text_stops_osc_at_c1_st_without_dropping_reply() {
+    let text = "\x1b]0;title\u{009c}actual reply \u{009d}0;c1-osc\u{009c}kept";
+    let clean = crate::session_tail::sanitize_terminal_text(text);
+    assert_eq!(clean, "actual reply kept");
+}

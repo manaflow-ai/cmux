@@ -65,6 +65,36 @@ pub(super) fn cwd_matches(row: &Value, needle: Option<&str>) -> bool {
         .is_some_and(|cwd| cwd.to_ascii_lowercase().contains(&lower))
 }
 
+/// Case-insensitive substring match across a session row's identity, folder, harness, and tags.
+pub(super) fn query_matches(row: &Value, needle: Option<&str>) -> bool {
+    let Some(raw) = needle.filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let lower = raw.to_ascii_lowercase();
+    for field in ["name", "handle", "sessionId", "peer", "cwd", "harness"] {
+        if row
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.to_ascii_lowercase().contains(&lower))
+        {
+            return true;
+        }
+    }
+    match row.get("tags") {
+        Some(Value::Object(map)) => map.iter().any(|(k, v)| {
+            k.to_ascii_lowercase().contains(&lower)
+                || v.as_str().is_some_and(|s| s.to_ascii_lowercase().contains(&lower))
+                || (!v.is_null()
+                    && !v.is_string()
+                    && v.to_string().to_ascii_lowercase().contains(&lower))
+        }),
+        Some(Value::Array(items)) => items
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.to_ascii_lowercase().contains(&lower))),
+        _ => false,
+    }
+}
+
 /// `acpmux ls`'s flags (`cli/command.rs` `Command::Ls`).
 #[derive(clap::Args, Debug, Clone)]
 pub struct LsArgs {
@@ -85,6 +115,9 @@ pub struct LsArgs {
     /// Only sessions whose working directory contains this substring (case-insensitive).
     #[arg(long, alias = "folder", value_name = "SUBSTR")]
     pub(super) cwd: Option<String>,
+    /// Only sessions whose name, id, peer, cwd, harness, or tags contain this text (case-insensitive).
+    #[arg(long, alias = "grep", value_name = "TEXT", conflicts_with = "leads")]
+    pub(super) query: Option<String>,
     /// Only sessions with a pending permission request.
     #[arg(long)]
     pub(super) pending: bool,
@@ -136,6 +169,14 @@ pub struct LsArgs {
     /// for unambiguous scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
     #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads", "archived"])]
     pub(super) quiet: bool,
+    /// Print only the number of matching sessions (`{"count": N}` with `--json`).
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "quiet", "fields", "wide", "leads", "archived", "cursor", "limit", "sort", "reverse"
+        ]
+    )]
+    pub(super) count: bool,
     /// Sort listed sessions by `updated` (default, newest first), `name` (A-Z), `status`, or
     /// `turns` (most first).
     #[arg(
