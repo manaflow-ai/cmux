@@ -3,6 +3,7 @@
 // bundle): build-pages-web.sh splits it into locales/<locale>.js, and the page's <head> loads
 // English plus the active locale before the app runs (window.__cmuxStrings). Tests and the dev
 // server install the full table with installCatalog().
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { LocalizedText } from "./schema";
 import { appLanguages } from "../shared/appLanguage";
 import { resolveLanguage } from "../shared/i18n";
@@ -13,6 +14,8 @@ declare global {
   // eslint-disable-next-line no-var
   var __cmuxStrings: Catalog | undefined;
 }
+
+const POS_ARG_RE = /%(\d+)\$@/g;
 
 function catalogNow(): Catalog {
   return globalThis.__cmuxStrings ?? {};
@@ -55,13 +58,37 @@ export function appLocale(): string {
  * Returns the unsubscribe function.
  */
 export function subscribeLocale(listener: () => void): () => void {
-  const view = globalThis.document?.defaultView ?? globalThis.window;
+  const doc = globalThis.document;
+  const view = doc?.defaultView ?? globalThis.window;
+  if (!view) return () => {};
   const follow = () => {
     setLocale(appLocale());
     listener();
   };
-  view?.addEventListener("languagechange", follow);
-  return () => view?.removeEventListener("languagechange", follow);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    view.addEventListener("languagechange", follow);
+    attached = true;
+  };
+  const detach = () => {
+    if (!attached) return;
+    view.removeEventListener("languagechange", follow);
+    attached = false;
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      if (appLocale() !== currentLocale) follow();
+    }
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 
 export function locale(): string {
@@ -76,9 +103,10 @@ export function stringsTable(): object {
 /** A page string by key; `%@` placeholders take `args` in order. */
 export function t(key: string, ...args: Array<string | number>): string {
   let text = current[key] ?? catalogNow().en?.[key] ?? key;
+  if (args.length === 0) return text;
   // Positional `%1$@` first (a translation may reorder them), then plain `%@` in order.
-  text = text.replace(/%(\d+)\$@/g, (whole, n) => (Number(n) <= args.length ? String(args[Number(n) - 1]) : whole));
-  for (const arg of args) text = text.replace("%@", String(arg));
+  text = text.replace(POS_ARG_RE, (whole, n) => (Number(n) <= args.length ? String(args[Number(n) - 1]) : whole));
+  for (let i = 0; i < args.length; i += 1) text = text.replace("%@", String(args[i]));
   return text;
 }
 
