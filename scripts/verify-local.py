@@ -1205,7 +1205,15 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                   "check Git responsiveness in this checkout and rerun.", file=stream)
         else:
             print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
-    if status == "passed" and prism_active and prism_pending_writes and "source_drift_observed" not in qualifications:
+    can_cache_verdicts = (
+        status in ("passed", "failed")
+        and not cancelled
+        and before["commit"] is not None
+        and result["source"]["after"]["commit"] is not None
+        and "source_drift_observed" not in qualifications
+        and "affected_input_drift_observed" not in qualifications
+    )
+    if can_cache_verdicts and prism_active and prism_pending_writes:
         for cache_key, ex in prism_pending_writes:
             verdict_payload = {
                 "schema": _PRISM_VERIFY_AC_SCHEMA,

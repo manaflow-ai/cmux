@@ -22,13 +22,16 @@
 //! back is the same value. A file that does not parse is a [`SchemeError`]
 //! naming the file and the line.
 
-use std::fmt;
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
 use crate::config::{THEME_ACCENT_KEY, theme_file_accent, theme_override_value};
+use crate::rgb::{parse_hex_u32, push_hex6_lower, push_hex6_upper};
 use crate::spec::json;
 use crate::{Env, Rgb, ThemeInput, parse_color};
 
+mod iterm2;
 mod vscode;
 
 /// A 16-color terminal scheme.
@@ -86,15 +89,36 @@ impl SchemeFormat {
 
     /// The format a name (or a common alias) names.
     pub fn from_name(name: &str) -> Option<SchemeFormat> {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "base16" | "base16-yaml" | "tinted" | "yaml" | "yml" => Some(SchemeFormat::Base16),
-            "iterm2" | "iterm" | "itermcolors" => Some(SchemeFormat::Iterm2),
-            "windows-terminal" | "wt" | "json" | "windowsterminal" => {
-                Some(SchemeFormat::WindowsTerminal)
-            }
-            "vscode" | "vs-code" | "code" | "vscode-theme" | "jsonc" => Some(SchemeFormat::VsCode),
-            "ghostty" | "conf" => Some(SchemeFormat::Ghostty),
-            _ => None,
+        let t = name.trim();
+        if t.eq_ignore_ascii_case("base16")
+            || t.eq_ignore_ascii_case("base16-yaml")
+            || t.eq_ignore_ascii_case("tinted")
+            || t.eq_ignore_ascii_case("yaml")
+            || t.eq_ignore_ascii_case("yml")
+        {
+            Some(SchemeFormat::Base16)
+        } else if t.eq_ignore_ascii_case("iterm2")
+            || t.eq_ignore_ascii_case("iterm")
+            || t.eq_ignore_ascii_case("itermcolors")
+        {
+            Some(SchemeFormat::Iterm2)
+        } else if t.eq_ignore_ascii_case("windows-terminal")
+            || t.eq_ignore_ascii_case("wt")
+            || t.eq_ignore_ascii_case("json")
+            || t.eq_ignore_ascii_case("windowsterminal")
+        {
+            Some(SchemeFormat::WindowsTerminal)
+        } else if t.eq_ignore_ascii_case("vscode")
+            || t.eq_ignore_ascii_case("vs-code")
+            || t.eq_ignore_ascii_case("code")
+            || t.eq_ignore_ascii_case("vscode-theme")
+            || t.eq_ignore_ascii_case("jsonc")
+        {
+            Some(SchemeFormat::VsCode)
+        } else if t.eq_ignore_ascii_case("ghostty") || t.eq_ignore_ascii_case("conf") {
+            Some(SchemeFormat::Ghostty)
+        } else {
+            None
         }
     }
 
@@ -113,13 +137,19 @@ impl SchemeFormat {
     /// `tokenColors` a VS Code theme, another JSON object Windows Terminal,
     /// `baseXX:` lines base16, anything else a Ghostty theme.
     pub fn detect(file: &str, text: &str) -> SchemeFormat {
-        let extension = file.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase());
-        match extension.as_deref() {
-            Some("yaml" | "yml") => return SchemeFormat::Base16,
-            Some("itermcolors") => return SchemeFormat::Iterm2,
-            Some("jsonc") => return SchemeFormat::VsCode,
-            Some("json") => return SchemeFormat::json_kind(text),
-            _ => {}
+        if let Some((_, ext)) = file.rsplit_once('.') {
+            if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") {
+                return SchemeFormat::Base16;
+            }
+            if ext.eq_ignore_ascii_case("itermcolors") {
+                return SchemeFormat::Iterm2;
+            }
+            if ext.eq_ignore_ascii_case("jsonc") {
+                return SchemeFormat::VsCode;
+            }
+            if ext.eq_ignore_ascii_case("json") {
+                return SchemeFormat::json_kind(text);
+            }
         }
         let body = text.trim_start_matches('\u{FEFF}').trim_start();
         if body.starts_with("<?xml") || body.starts_with("<plist") || body.starts_with("<!DOCTYPE")
@@ -174,12 +204,9 @@ fn error(file: &str, line: usize, message: impl Into<String>) -> SchemeError {
 }
 
 /// Opaque 8-bit sRGB, so every format round-trips to the same value.
+#[inline]
 fn quantized(color: Rgb) -> Rgb {
     Rgb::hex(color.to_hex())
-}
-
-fn hex6(color: Rgb) -> String {
-    format!("{:06x}", color.to_hex())
 }
 
 /// base16-shell's ANSI slots: ANSI index -> base index.
@@ -253,12 +280,40 @@ impl Scheme {
             return Err(error(file, 0, format!("larger than {MAX_SCHEME_BYTES} bytes")));
         }
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-        match format.unwrap_or_else(|| SchemeFormat::detect(file, text)) {
-            SchemeFormat::Base16 => parse_base16(text, file),
-            SchemeFormat::Iterm2 => parse_iterm2(text, file),
-            SchemeFormat::WindowsTerminal => parse_windows_terminal(text, file),
-            SchemeFormat::VsCode => vscode::parse_vscode(text, file),
-            SchemeFormat::Ghostty => parse_ghostty(text, file),
+        if let Some(fmt) = format {
+            return match fmt {
+                SchemeFormat::Base16 => parse_base16(text, file),
+                SchemeFormat::Iterm2 => iterm2::parse_iterm2(text, file),
+                SchemeFormat::WindowsTerminal => parse_windows_terminal(text, file),
+                SchemeFormat::VsCode => vscode::parse_vscode(text, file),
+                SchemeFormat::Ghostty => parse_ghostty(text, file),
+            };
+        }
+        // Auto-detect without parsing JSON twice.
+        if let Some((_, ext)) = file.rsplit_once('.') {
+            if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") {
+                return parse_base16(text, file);
+            }
+            if ext.eq_ignore_ascii_case("itermcolors") {
+                return iterm2::parse_iterm2(text, file);
+            }
+            if ext.eq_ignore_ascii_case("jsonc") {
+                return vscode::parse_vscode(text, file);
+            }
+            if ext.eq_ignore_ascii_case("json") {
+                return parse_json_auto(text, file);
+            }
+        }
+        let body = text.trim_start();
+        if body.starts_with("<?xml") || body.starts_with("<plist") || body.starts_with("<!DOCTYPE")
+        {
+            iterm2::parse_iterm2(text, file)
+        } else if body.starts_with('{') || body.starts_with("//") || body.starts_with("/*") {
+            parse_json_auto(text, file)
+        } else if text.lines().any(|line| base16_slot(line.trim()).is_some()) {
+            parse_base16(text, file)
+        } else {
+            parse_ghostty(text, file)
         }
     }
 
@@ -303,13 +358,15 @@ impl Scheme {
     }
 
     fn to_base16(&self) -> String {
-        let mut out = String::from("system: \"base16\"\n");
-        out.push_str(&format!(
-            "name: {}\n",
-            yaml_string(self.name.as_deref().unwrap_or("Untitled"))
-        ));
+        const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+        let mut out = String::with_capacity(420);
+        out.push_str("system: \"base16\"\nname: ");
+        push_json_string(&mut out, self.name.as_deref().unwrap_or("Untitled"));
+        out.push('\n');
         if let Some(author) = &self.author {
-            out.push_str(&format!("author: {}\n", yaml_string(author)));
+            out.push_str("author: ");
+            push_json_string(&mut out, author);
+            out.push('\n');
         }
         let variant = if self.background.relative_luminance() < self.foreground.relative_luminance()
         {
@@ -317,21 +374,32 @@ impl Scheme {
         } else {
             "light"
         };
-        out.push_str(&format!("variant: \"{variant}\"\npalette:\n"));
-        for (i, color) in self.base16_colors().iter().enumerate() {
-            out.push_str(&format!("  base0{i:X}: \"#{}\"\n", hex6(*color)));
+        out.push_str("variant: \"");
+        out.push_str(variant);
+        out.push_str("\"\npalette:\n");
+        for (i, &color) in self.base16_colors().iter().enumerate() {
+            out.push_str("  base0");
+            out.push(char::from(HEX_UPPER.get(i).copied().unwrap_or(b'0')));
+            out.push_str(": \"#");
+            push_hex6_lower(&mut out, color.to_hex());
+            out.push_str("\"\n");
         }
         out
     }
 
     fn to_ghostty(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(512);
         if let Some(name) = &self.name {
-            out.push_str(&format!("# {}\n", one_line(name)));
+            out.push_str("# ");
+            push_one_line(&mut out, name);
+            out.push('\n');
         }
         let mut line = |key: &str, color: Option<Rgb>| {
             if let Some(color) = color {
-                out.push_str(&format!("{key} = #{}\n", hex6(color)));
+                out.push_str(key);
+                out.push_str(" = #");
+                push_hex6_lower(&mut out, color.to_hex());
+                out.push('\n');
             }
         };
         line("background", Some(self.background));
@@ -340,92 +408,80 @@ impl Scheme {
         line("cursor-text", self.cursor_text);
         line("selection-background", self.selection_background);
         line("selection-foreground", self.selection_foreground);
-        for (i, color) in self.palette.iter().enumerate() {
-            out.push_str(&format!("palette = {i}=#{}\n", hex6(*color)));
+        for (i, &color) in self.palette.iter().enumerate() {
+            let _ = write!(out, "palette = {i}=#");
+            push_hex6_lower(&mut out, color.to_hex());
+            out.push('\n');
         }
         if let Some(accent) = self.accent {
-            out.push_str(&format!("# {THEME_ACCENT_KEY} = #{}\n", hex6(accent)));
+            out.push_str("# ");
+            out.push_str(THEME_ACCENT_KEY);
+            out.push_str(" = #");
+            push_hex6_lower(&mut out, accent.to_hex());
+            out.push('\n');
         }
         out
     }
 
     fn to_windows_terminal(&self) -> String {
-        let mut fields =
-            vec![("name".to_owned(), json_string(self.name.as_deref().unwrap_or("Untitled")))];
+        let mut out = String::with_capacity(640);
+        out.push_str("{\n    \"name\": ");
+        push_json_string(&mut out, self.name.as_deref().unwrap_or("Untitled"));
         let mut color = |key: &str, color: Option<Rgb>| {
             if let Some(color) = color {
-                fields.push((key.to_owned(), format!("\"#{}\"", hex6(color).to_ascii_uppercase())));
+                out.push_str(",\n    \"");
+                out.push_str(key);
+                out.push_str("\": \"#");
+                push_hex6_upper(&mut out, color.to_hex());
+                out.push('"');
             }
         };
         color("background", Some(self.background));
         color("foreground", Some(self.foreground));
         color("cursorColor", self.cursor);
         color("selectionBackground", self.selection_background);
-        for (name, ansi) in WT_NAMES.iter().zip(self.palette) {
+        for (&name, &ansi) in WT_NAMES.iter().zip(&self.palette) {
             color(name, Some(ansi));
         }
-        let body: Vec<String> =
-            fields.iter().map(|(key, value)| format!("    \"{key}\": {value}")).collect();
-        format!("{{\n{}\n}}\n", body.join(",\n"))
-    }
-
-    fn to_iterm2(&self) -> String {
-        let mut out = String::from(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n",
-        );
-        let mut entry = |key: &str, color: Option<Rgb>| {
-            let Some(color) = color else { return };
-            out.push_str(&format!("\t<key>{key}</key>\n\t<dict>\n"));
-            out.push_str("\t\t<key>Alpha Component</key>\n\t\t<real>1</real>\n");
-            out.push_str(&format!(
-                "\t\t<key>Blue Component</key>\n\t\t<real>{:.6}</real>\n",
-                color.b
-            ));
-            out.push_str("\t\t<key>Color Space</key>\n\t\t<string>sRGB</string>\n");
-            out.push_str(&format!(
-                "\t\t<key>Green Component</key>\n\t\t<real>{:.6}</real>\n",
-                color.g
-            ));
-            out.push_str(&format!(
-                "\t\t<key>Red Component</key>\n\t\t<real>{:.6}</real>\n",
-                color.r
-            ));
-            out.push_str("\t</dict>\n");
-        };
-        for (i, color) in self.palette.iter().enumerate() {
-            entry(&format!("Ansi {i} Color"), Some(*color));
-        }
-        entry("Background Color", Some(self.background));
-        entry("Cursor Color", self.cursor);
-        entry("Cursor Text Color", self.cursor_text);
-        entry("Foreground Color", Some(self.foreground));
-        entry("Selected Text Color", self.selection_foreground);
-        entry("Selection Color", self.selection_background);
-        out.push_str("</dict>\n</plist>\n");
+        out.push_str("\n}\n");
         out
     }
 }
 
-fn one_line(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
-}
-
-fn yaml_string(s: &str) -> String {
-    json_string(s)
-}
-
-fn json_string(s: &str) -> String {
-    let mut out = String::from("\"");
+fn push_one_line(out: &mut String, s: &str) {
+    if !s.chars().any(char::is_control) {
+        out.push_str(s);
+        return;
+    }
     for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
+        out.push(if c.is_control() { ' ' } else { c });
+    }
+}
+
+pub(super) fn push_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    let mut start = 0usize;
+    for (i, c) in s.char_indices() {
+        let escaped = match c {
+            '"' => Some("\\\""),
+            '\\' => Some("\\\\"),
+            c if c.is_control() => None,
+            _ => continue,
+        };
+        if let Some(chunk) = s.get(start..i) {
+            out.push_str(chunk);
         }
+        if let Some(repl) = escaped {
+            out.push_str(repl);
+        } else {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        }
+        start = i.saturating_add(c.len_utf8());
+    }
+    if let Some(tail) = s.get(start..) {
+        out.push_str(tail);
     }
     out.push('"');
-    out
 }
 
 // MARK: base16
@@ -468,8 +524,8 @@ fn parse_base16(text: &str, file: &str) -> Result<Scheme, SchemeError> {
         if let Some((slot, value)) = base16_slot(line) {
             let scalar = yaml_scalar(value);
             let digits = scalar.strip_prefix('#').unwrap_or(scalar);
-            let color = (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-                .then(|| u32::from_str_radix(digits, 16).ok().map(Rgb::hex))
+            let color = (digits.len() == 6)
+                .then(|| parse_hex_u32(digits.as_bytes()).map(Rgb::hex))
                 .flatten()
                 .ok_or_else(|| {
                     error(file, number, format!("base0{slot:X} is not a #rrggbb color: {scalar:?}"))
@@ -576,7 +632,7 @@ fn parse_ghostty(text: &str, file: &str) -> Result<Scheme, SchemeError> {
     Ok(scheme)
 }
 
-// MARK: Windows Terminal
+// MARK: Windows Terminal & JSON auto-detect
 
 /// The 1-based line of byte `offset` in `text`.
 fn line_of(text: &str, offset: usize) -> usize {
@@ -590,6 +646,38 @@ fn line_of_key(text: &str, key: &str) -> usize {
     text.find(&quoted).map_or(1, |at| line_of(text, at))
 }
 
+/// Parses JSON/JSONC once and dispatches to VS Code or Windows Terminal without double-parsing.
+fn parse_json_auto(text: &str, file: &str) -> Result<Scheme, SchemeError> {
+    let stripped = vscode::strip_jsonc(text);
+    let stripped_differs = matches!(stripped, Cow::Owned(_));
+    match json::parse(&stripped) {
+        Ok(doc) => {
+            if vscode::doc_looks_like_vscode(&doc) {
+                vscode::parse_vscode_doc(&doc, text, file)
+            } else if stripped_differs {
+                // Windows Terminal rejects JSONC comments/trailing commas; validate strict JSON.
+                parse_windows_terminal(text, file)
+            } else {
+                parse_windows_terminal_doc(&doc, text, file)
+            }
+        }
+        Err(message) => {
+            if !stripped_differs
+                || text.contains("\"tokenColors\"")
+                || text.contains("\"editor.background\"")
+            {
+                let at = message
+                    .rsplit_once("at byte ")
+                    .and_then(|(_, n)| n.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                Err(error(file, line_of(text, at), message))
+            } else {
+                parse_windows_terminal(text, file)
+            }
+        }
+    }
+}
+
 fn parse_windows_terminal(text: &str, file: &str) -> Result<Scheme, SchemeError> {
     let doc = json::parse(text).map_err(|message| {
         let at = message
@@ -598,16 +686,61 @@ fn parse_windows_terminal(text: &str, file: &str) -> Result<Scheme, SchemeError>
             .unwrap_or(0);
         error(file, line_of(text, at), message)
     })?;
+    parse_windows_terminal_doc(&doc, text, file)
+}
+
+fn parse_windows_terminal_doc(
+    doc: &json::Value,
+    text: &str,
+    file: &str,
+) -> Result<Scheme, SchemeError> {
     // A `schemes` array (a whole settings.json) gives its first scheme.
     let scheme = match doc.get("schemes") {
-        Some(json::Value::Array(items)) => items.first().cloned().unwrap_or(json::Value::Null),
+        Some(json::Value::Array(items)) => items.first().unwrap_or(&json::Value::Null),
         _ => doc,
     };
-    if !matches!(scheme, json::Value::Object(_)) {
+    let json::Value::Object(entries) = scheme else {
         return Err(error(file, 1, "not a JSON object"));
+    };
+    let mut palette_raw: [Option<&json::Value>; 16] = [None; 16];
+    let mut name_raw: Option<&json::Value> = None;
+    let mut bg_raw: Option<&json::Value> = None;
+    let mut fg_raw: Option<&json::Value> = None;
+    let mut cursor_raw: Option<&json::Value> = None;
+    let mut sel_raw: Option<&json::Value> = None;
+    for (k, v) in entries {
+        let slot: Option<&mut Option<&json::Value>> = match k.as_str() {
+            "name" => Some(&mut name_raw),
+            "background" => Some(&mut bg_raw),
+            "foreground" => Some(&mut fg_raw),
+            "cursorColor" => Some(&mut cursor_raw),
+            "selectionBackground" => Some(&mut sel_raw),
+            "black" => palette_raw.get_mut(0),
+            "red" => palette_raw.get_mut(1),
+            "green" => palette_raw.get_mut(2),
+            "yellow" => palette_raw.get_mut(3),
+            "blue" => palette_raw.get_mut(4),
+            "purple" => palette_raw.get_mut(5),
+            "cyan" => palette_raw.get_mut(6),
+            "white" => palette_raw.get_mut(7),
+            "brightBlack" => palette_raw.get_mut(8),
+            "brightRed" => palette_raw.get_mut(9),
+            "brightGreen" => palette_raw.get_mut(10),
+            "brightYellow" => palette_raw.get_mut(11),
+            "brightBlue" => palette_raw.get_mut(12),
+            "brightPurple" => palette_raw.get_mut(13),
+            "brightCyan" => palette_raw.get_mut(14),
+            "brightWhite" => palette_raw.get_mut(15),
+            _ => None,
+        };
+        if let Some(entry) = slot
+            && entry.is_none()
+        {
+            *entry = Some(v);
+        }
     }
-    let color = |key: &str| -> Result<Option<Rgb>, SchemeError> {
-        match scheme.get(key) {
+    let color = |key: &str, raw: Option<&json::Value>| -> Result<Option<Rgb>, SchemeError> {
+        match raw {
             None | Some(json::Value::Null) => Ok(None),
             Some(json::Value::String(s)) => {
                 parse_color(s).map(quantized).map(Some).ok_or_else(|| {
@@ -617,265 +750,26 @@ fn parse_windows_terminal(text: &str, file: &str) -> Result<Scheme, SchemeError>
             Some(_) => Err(error(file, line_of_key(text, key), format!("{key} is not a string"))),
         }
     };
-    let required = |key: &str| -> Result<Rgb, SchemeError> {
-        color(key)?.ok_or_else(|| error(file, 1, format!("no {key} color")))
+    let required = |key: &str, raw: Option<&json::Value>| -> Result<Rgb, SchemeError> {
+        color(key, raw)?.ok_or_else(|| error(file, 1, format!("no {key} color")))
     };
     let mut palette = [Rgb::BLACK; 16];
-    for (slot, key) in palette.iter_mut().zip(WT_NAMES) {
-        *slot = required(key)?;
+    for ((slot, &key), raw) in palette.iter_mut().zip(&WT_NAMES).zip(palette_raw) {
+        *slot = required(key, raw)?;
     }
     Ok(Scheme {
-        name: scheme.get("name").and_then(json::Value::as_str).map(str::to_owned),
+        name: name_raw.and_then(json::Value::as_str).map(str::to_owned),
         author: None,
-        background: required("background")?,
-        foreground: required("foreground")?,
-        cursor: color("cursorColor")?,
+        background: required("background", bg_raw)?,
+        foreground: required("foreground", fg_raw)?,
+        cursor: color("cursorColor", cursor_raw)?,
         cursor_text: None,
-        selection_background: color("selectionBackground")?,
+        selection_background: color("selectionBackground", sel_raw)?,
         selection_foreground: None,
         palette,
         accent: None,
         base16: None,
     })
-}
-
-// MARK: iTerm2
-
-/// One XML element or text run of a plist, with its line.
-#[derive(Debug, PartialEq)]
-enum Token<'a> {
-    Open(&'a str),
-    Close(&'a str),
-    /// `<tag/>`.
-    Empty(&'a str),
-    Text(&'a str),
-}
-
-/// The plist's tags and text, skipping the declaration, doctype and comments.
-fn plist_tokens<'a>(text: &'a str, file: &str) -> Result<Vec<(Token<'a>, usize)>, SchemeError> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    let mut line = 1usize;
-    while !rest.is_empty() {
-        let Some(open) = rest.find('<') else {
-            let run = rest.trim();
-            if !run.is_empty() {
-                out.push((Token::Text(run), line));
-            }
-            break;
-        };
-        let (run, tail) = rest.split_at(open);
-        if !run.trim().is_empty() {
-            let skip = run.len().saturating_sub(run.trim_start().len());
-            let at = line.saturating_add(run.get(..skip).map_or(0, |s| s.matches('\n').count()));
-            out.push((Token::Text(run.trim()), at));
-        }
-        line = line.saturating_add(run.matches('\n').count());
-        let (end_marker, skip) = if tail.starts_with("<!--") {
-            ("-->", true)
-        } else if tail.starts_with("<?") || tail.starts_with("<!") {
-            (">", true)
-        } else {
-            (">", false)
-        };
-        let Some(close) = tail.find(end_marker) else {
-            return Err(error(file, line, "unterminated tag"));
-        };
-        let end = close.saturating_add(end_marker.len());
-        let (tag, after) = tail.split_at(end);
-        if !skip {
-            let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
-            let token = if let Some(name) = inner.strip_prefix('/') {
-                Token::Close(name.trim())
-            } else if let Some(name) = inner.strip_suffix('/') {
-                Token::Empty(name.split_whitespace().next().unwrap_or(""))
-            } else {
-                Token::Open(inner.split_whitespace().next().unwrap_or(""))
-            };
-            out.push((token, line));
-        }
-        line = line.saturating_add(tag.matches('\n').count());
-        rest = after;
-    }
-    Ok(out)
-}
-
-/// The value of an iTerm2 color dict: its components and the line it starts on.
-#[derive(Default)]
-struct PlistColor {
-    r: Option<f64>,
-    g: Option<f64>,
-    b: Option<f64>,
-}
-
-fn parse_iterm2(text: &str, file: &str) -> Result<Scheme, SchemeError> {
-    let tokens = plist_tokens(text, file)?;
-    let mut iter = tokens.iter().peekable();
-    // Find the top-level <dict>.
-    loop {
-        match iter.next() {
-            Some((Token::Open("dict"), _)) => break,
-            Some((Token::Open("plist") | Token::Close("plist"), _)) => {}
-            Some((token, line)) => {
-                return Err(error(
-                    file,
-                    *line,
-                    format!("expected the property list's <dict>, found {token:?}"),
-                ));
-            }
-            None => return Err(error(file, line_of(text, text.len()), "no <dict>")),
-        }
-    }
-    let mut colors: Vec<(String, Rgb, usize)> = Vec::new();
-    let expect_text = |token: Option<&&(Token<'_>, usize)>,
-                       what: &str,
-                       at: usize|
-     -> Result<String, SchemeError> {
-        match token {
-            Some((Token::Text(t), _)) => Ok(xml_unescape(t)),
-            Some((_, line)) => Err(error(file, *line, format!("expected {what}"))),
-            None => Err(error(file, at, format!("expected {what}"))),
-        }
-    };
-    loop {
-        let (token, line) = match iter.next() {
-            Some((token, line)) => (token, *line),
-            None => return Err(error(file, line_of(text, text.len()), "unterminated <dict>")),
-        };
-        match token {
-            Token::Close("dict") => break,
-            Token::Open("key") => {}
-            other => return Err(error(file, line, format!("expected <key>, found {other:?}"))),
-        }
-        let key = expect_text(iter.next().as_ref(), "a key name", line)?;
-        match iter.next() {
-            Some((Token::Close("key"), _)) => {}
-            _ => return Err(error(file, line, "expected </key>")),
-        }
-        match iter.next() {
-            Some((Token::Open("dict"), dict_line)) => {
-                let mut color = PlistColor::default();
-                loop {
-                    let (token, line) = match iter.next() {
-                        Some((token, line)) => (token, *line),
-                        None => return Err(error(file, *dict_line, "unterminated color <dict>")),
-                    };
-                    match token {
-                        Token::Close("dict") => break,
-                        Token::Open("key") => {}
-                        other => {
-                            return Err(error(
-                                file,
-                                line,
-                                format!("expected <key>, found {other:?}"),
-                            ));
-                        }
-                    }
-                    let component = expect_text(iter.next().as_ref(), "a key name", line)?;
-                    if !matches!(iter.next(), Some((Token::Close("key"), _))) {
-                        return Err(error(file, line, "expected </key>"));
-                    }
-                    let value = match iter.next() {
-                        Some((Token::Open(tag @ ("real" | "integer" | "string")), value_line)) => {
-                            let value = match iter.peek() {
-                                Some((Token::Text(t), _)) => {
-                                    iter.next();
-                                    xml_unescape(t)
-                                }
-                                _ => String::new(),
-                            };
-                            if !matches!(iter.next(), Some((Token::Close(close), _)) if close == tag)
-                            {
-                                return Err(error(file, *value_line, format!("expected </{tag}>")));
-                            }
-                            Some((value, *tag, *value_line))
-                        }
-                        Some((Token::Empty(_), _)) => None,
-                        Some((_, line)) => {
-                            return Err(error(
-                                file,
-                                *line,
-                                format!("unexpected value for {component}"),
-                            ));
-                        }
-                        None => return Err(error(file, line, "unterminated color <dict>")),
-                    };
-                    let Some((value, tag, value_line)) = value else { continue };
-                    if tag == "string" {
-                        continue;
-                    }
-                    let number: f64 = value.trim().parse().map_err(|_| {
-                        error(file, value_line, format!("{component} is not a number: {value:?}"))
-                    })?;
-                    if !(0.0..=1.0).contains(&number) {
-                        return Err(error(
-                            file,
-                            value_line,
-                            format!("{component} {number} is outside 0...1"),
-                        ));
-                    }
-                    match component.as_str() {
-                        "Red Component" => color.r = Some(number),
-                        "Green Component" => color.g = Some(number),
-                        "Blue Component" => color.b = Some(number),
-                        _ => {}
-                    }
-                }
-                let (Some(r), Some(g), Some(b)) = (color.r, color.g, color.b) else {
-                    return Err(error(
-                        file,
-                        *dict_line,
-                        format!("{key} lacks a red, green or blue component"),
-                    ));
-                };
-                colors.push((key, quantized(Rgb::new(r, g, b, 1.0)), *dict_line));
-            }
-            Some((Token::Open(tag), value_line)) => {
-                // Another value (a string, a number): skip to its close.
-                let tag = *tag;
-                loop {
-                    match iter.next() {
-                        Some((Token::Close(close), _)) if *close == tag => break,
-                        Some(_) => {}
-                        None => {
-                            return Err(error(file, *value_line, format!("unterminated <{tag}>")));
-                        }
-                    }
-                }
-            }
-            Some((Token::Empty(_), _)) => {}
-            Some((_, line)) => return Err(error(file, *line, format!("no value for {key}"))),
-            None => return Err(error(file, line, format!("no value for {key}"))),
-        }
-    }
-    let find = |key: &str| colors.iter().find(|(k, _, _)| k == key).map(|(_, c, _)| *c);
-    let end = line_of(text, text.len());
-    let required = |key: &str| find(key).ok_or_else(|| error(file, end, format!("no {key}")));
-    let mut palette = [Rgb::BLACK; 16];
-    for (i, slot) in palette.iter_mut().enumerate() {
-        *slot = required(&format!("Ansi {i} Color"))?;
-    }
-    Ok(Scheme {
-        name: None,
-        author: None,
-        background: required("Background Color")?,
-        foreground: required("Foreground Color")?,
-        cursor: find("Cursor Color"),
-        cursor_text: find("Cursor Text Color"),
-        selection_background: find("Selection Color"),
-        selection_foreground: find("Selected Text Color"),
-        palette,
-        accent: None,
-        base16: None,
-    })
-}
-
-fn xml_unescape(s: &str) -> String {
-    s.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
 }
 
 // MARK: theme files
@@ -980,6 +874,9 @@ pub fn install_scheme(
         })?;
     Ok(target)
 }
+
+#[cfg(test)]
+use iterm2::{parse_iterm_ansi_slot, xml_unescape};
 
 #[cfg(test)]
 #[path = "scheme_tests.rs"]

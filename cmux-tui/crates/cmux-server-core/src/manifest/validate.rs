@@ -7,17 +7,26 @@ use super::{ChannelManifest, ManifestError, Package, SCHEMA, parse_rfc3339_utc_m
 /// `MAJOR.MINOR.PATCH`, numeric only.
 pub type Version = (u64, u64, u64);
 
-pub fn parse_version(s: &str) -> Option<Version> {
-    let mut parts = s.split('.');
-    let mut next = || -> Option<u64> {
-        let p = parts.next()?;
-        if p.is_empty() || p.len() > 9 || !p.bytes().all(|b| b.is_ascii_digit()) {
+fn parse_u64_part(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() || bytes.len() > 9 {
+        return None;
+    }
+    let mut acc = 0u64;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
             return None;
         }
-        p.parse().ok()
-    };
-    let v = (next()?, next()?, next()?);
-    parts.next().is_none().then_some(v)
+        acc = acc * 10 + u64::from(b - b'0');
+    }
+    Some(acc)
+}
+
+pub fn parse_version(s: &str) -> Option<Version> {
+    let mut parts = s.as_bytes().split(|&b| b == b'.');
+    let major = parse_u64_part(parts.next()?)?;
+    let minor = parse_u64_part(parts.next()?)?;
+    let patch = parse_u64_part(parts.next()?)?;
+    parts.next().is_none().then_some((major, minor, patch))
 }
 
 pub fn valid_sha256(s: &str) -> bool {
@@ -28,9 +37,8 @@ pub fn valid_sha256(s: &str) -> bool {
 /// a directory in a profile.
 fn valid_name(s: &str) -> bool {
     let b = s.as_bytes();
-    !b.is_empty()
+    b.first().is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
         && b.len() <= 64
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
         && b.iter().all(|c| {
             c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-')
         })
@@ -38,9 +46,8 @@ fn valid_name(s: &str) -> bool {
 
 fn valid_role(s: &str) -> bool {
     let b = s.as_bytes();
-    !b.is_empty()
+    b.first().is_some_and(u8::is_ascii_lowercase)
         && b.len() <= 32
-        && b[0].is_ascii_lowercase()
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
