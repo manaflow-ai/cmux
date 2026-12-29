@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -115,9 +116,15 @@ def check_dmg(dmg: Path, length: str, signature: str, public_key: str = NIGHTLY_
         raise Mismatch("the feed's edSignature or the public key is not base64") from None
     if len(public) != 32 or len(raw) != 64:
         raise Mismatch("the feed's edSignature or the public key has the wrong length for Ed25519")
-    if not _ed25519_verify()(public, raw, str(dmg)):
+    verify_fn = _ed25519_verify()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verify_fut = pool.submit(verify_fn, public, raw, str(dmg))
+        sha_fut = pool.submit(file_sha256, dmg)
+        verified = verify_fut.result()
+        digest = sha_fut.result()
+    if not verified:
         raise Mismatch(f"the feed's edSignature does not verify over the downloaded bytes with {public_key}")
-    return file_sha256(dmg)
+    return digest
 
 
 def check_commit(app_commit: str, expected: str) -> str:
@@ -164,13 +171,23 @@ def signed_notes_head(build: str, notes_base: str, fetch, public_key: str | None
     public_key = public_key or CONTENT_PUBLIC_KEY
     nonce = f"?canary={os.environ.get('GITHUB_RUN_ID', '0')}"  # past a cached 404 from an earlier tick
     url = f"{notes_base.rstrip('/')}/{build}.json"
-    try:
-        body = fetch(url + nonce)
-        if body is None:
-            return None
-        signature = fetch(f"{url}.sig{nonce}")
-    except Exception as error:  # noqa: BLE001 - any read error is no answer this tick
-        raise Unknown(f"could not read {url}: {error}") from None
+    def _fetch_one(target: str):
+        try:
+            return fetch(target), None
+        except Exception as error:  # noqa: BLE001 - any read error is no answer this tick
+            return None, error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        body_fut = pool.submit(_fetch_one, url + nonce)
+        sig_fut = pool.submit(_fetch_one, f"{url}.sig{nonce}")
+        body, body_err = body_fut.result()
+        signature, sig_err = sig_fut.result()
+    if body_err is not None:
+        raise Unknown(f"could not read {url}: {body_err}") from None
+    if body is None:
+        return None
+    if sig_err is not None:
+        raise Unknown(f"could not read {url}: {sig_err}") from None
     if signature is None:
         raise Unknown(f"{url} has no signature")
     try:
