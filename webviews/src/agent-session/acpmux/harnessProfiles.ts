@@ -80,10 +80,15 @@ export class HarnessProfiles {
     if (this.profiles) return this.profiles;
     this.profiles = new Map();
     try {
-      const value: unknown = JSON.parse(this.storage()?.getItem(PROFILES_KEY) ?? "[]");
-      if (Array.isArray(value))
-        for (const entry of value as HarnessProfile[])
+      const raw = this.storage()?.getItem(PROFILES_KEY);
+      if (!raw) return this.profiles;
+      const value: unknown = JSON.parse(raw);
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i += 1) {
+          const entry = value[i] as HarnessProfile | null | undefined;
           if (typeof entry?.harness === "string") this.profiles.set(entry.harness, entry);
+        }
+      }
     } catch {
       // A broken entry is dropped; the next observation writes a good one.
     }
@@ -91,7 +96,13 @@ export class HarnessProfiles {
   }
 
   private save(): void {
-    const text = (this.lastSerialized ??= JSON.stringify([...this.load().values()]));
+    let text = this.lastSerialized;
+    if (text === undefined) {
+      const list: HarnessProfile[] = [];
+      for (const entry of this.load().values()) list.push(entry);
+      text = JSON.stringify(list);
+      this.lastSerialized = text;
+    }
     try {
       const store = this.storage();
       if (store && store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
