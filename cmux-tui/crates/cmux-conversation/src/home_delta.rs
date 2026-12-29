@@ -110,7 +110,7 @@ impl HomeChangeLog {
     }
 
     fn push(&mut self, id: &str, kind: ChangeKind) {
-        self.revision += 1;
+        self.revision = self.revision.saturating_add(1);
         if self.ring.len() == self.capacity {
             self.ring.pop_front();
         }
@@ -164,7 +164,7 @@ impl HomeChangeLog {
             {
                 if entry.seen_epoch != epoch {
                     entry.seen_epoch = epoch;
-                    matched += 1;
+                    matched = matched.saturating_add(1);
                 }
                 if entry.print != print {
                     entry.print = print;
@@ -178,7 +178,7 @@ impl HomeChangeLog {
                 if let Some(entry) = self.entries.get_mut(idx) {
                     if entry.seen_epoch != epoch {
                         entry.seen_epoch = epoch;
-                        matched += 1;
+                        matched = matched.saturating_add(1);
                     }
                     if entry.print != print {
                         entry.print = print;
@@ -209,7 +209,7 @@ impl HomeChangeLog {
                     }
                     self.push(&removed.id, ChangeKind::Removed);
                 } else {
-                    idx += 1;
+                    idx = idx.saturating_add(1);
                 }
             }
         }
@@ -226,12 +226,13 @@ impl HomeChangeLog {
         if since == self.revision {
             return HomeDelta::Since { changed: Vec::new(), removed: Vec::new() };
         }
-        let oldest = self.ring.front().map_or(self.revision + 1, |entry| entry.0);
+        let oldest = self.ring.front().map_or(self.revision.saturating_add(1), |entry| entry.0);
         // The ring holds every change after `oldest - 1`.
-        if since + 1 < oldest {
+        let next_rev = since.saturating_add(1);
+        if next_rev < oldest {
             return HomeDelta::Full;
         }
-        let start = usize::try_from(since + 1 - oldest).unwrap_or(usize::MAX);
+        let start = usize::try_from(next_rev.saturating_sub(oldest)).unwrap_or(usize::MAX);
         let count = self.ring.len().saturating_sub(start);
         if count == 0 {
             return HomeDelta::Since { changed: Vec::new(), removed: Vec::new() };

@@ -33,11 +33,10 @@ pub fn valid_link_url(url: &str) -> bool {
     {
         return false;
     }
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &url[8..]
-    } else if lower.starts_with("http://") {
-        &url[7..]
+    let rest = if url.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://")) {
+        url.get(8..).unwrap_or_default()
+    } else if url.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://")) {
+        url.get(7..).unwrap_or_default()
     } else {
         return false;
     };

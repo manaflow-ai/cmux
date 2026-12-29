@@ -30,7 +30,7 @@ fn validate_color(color: Option<u8>) -> Result<u8, Reject> {
 fn validate_prefix(prefix: &str) -> Result<(), Reject> {
     let ok = (1..=8).contains(&prefix.len())
         && prefix.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        && prefix.as_bytes()[0].is_ascii_uppercase();
+        && prefix.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
     if ok {
         Ok(())
     } else {
@@ -139,7 +139,7 @@ impl Tx<'_> {
             return Err(conflict(format!("status name already used: {name}")));
         }
         let position = p.position.unwrap_or_else(|| {
-            self.state.statuses.values().map(|s| s.position).max().unwrap_or(0) + 1
+            self.state.statuses.values().map(|s| s.position).max().unwrap_or(0).saturating_add(1)
         });
         let status = Status {
             id: p.id.clone(),
@@ -198,7 +198,8 @@ impl Tx<'_> {
         if id == replacement {
             return Err(invalid("replacement must be another status"));
         }
-        let category = self.state.statuses[&id].category;
+        let category =
+            self.state.statuses.get(&id).ok_or_else(|| not_found("status", &id))?.category;
         let remaining =
             self.state.statuses.values().filter(|s| s.id != id && s.category == category).count();
         if Category::REQUIRED.contains(&category) && remaining == 0 {
@@ -317,7 +318,7 @@ impl Tx<'_> {
         }
         let status_in = |tx: &Self, r: &str, categories: &[Category]| -> Result<String, Reject> {
             let id = tx.state.resolve_status(r).ok_or_else(|| not_found("status", r))?;
-            if categories.contains(&tx.state.statuses[&id].category) {
+            if tx.state.statuses.get(&id).is_some_and(|s| categories.contains(&s.category)) {
                 Ok(id)
             } else {
                 Err(invalid(format!("status {r} has the wrong category for this setting")))
