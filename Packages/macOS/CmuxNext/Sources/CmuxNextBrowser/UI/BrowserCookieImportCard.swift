@@ -17,6 +17,19 @@ import CmuxNextDesign
 /// its final height. It never takes focus (its window is never key; a click answers) and every answer closes
 /// it. Under Reduce Transparency it is opaque (`OverlaySurfaceView`).
 final class BrowserCookieImportCard: NSView {
+    private struct AnswerWidthKey: Equatable {
+        let count: Int
+        let spacing: CGFloat
+        let userScale: CGFloat
+    }
+
+    private struct OrientationKey: Equatable {
+        let width: CGFloat
+        let padding: CGFloat
+        let spacing: CGFloat
+        let userScale: CGFloat
+    }
+
     var onChoice: ((BrowserCookieImportChoice) -> Void)?
     /// The line wraps to a new height at a new width (a pane resize): the chrome places the card again.
     var onResize: (() -> Void)?
@@ -50,6 +63,9 @@ final class BrowserCookieImportCard: NSView {
     /// The height of the last layout, so a new one tells the chrome.
     private var laidOutHeight: CGFloat = 0
     private var shadowPathCache = ShadowPathCache()
+    private var cachedAnswerRowWidth: (key: AnswerWidthKey, width: CGFloat)?
+    private var appliedOrientationKey: OrientationKey?
+    var measureAnswerButtonWidth: @MainActor (NSView) -> CGFloat = { $0.fittingSize.width }
 
     /// - Parameters:
     ///   - toastCenter: Whose toasts' glass the card draws on (the app's; tests pass their own).
@@ -203,19 +219,33 @@ final class BrowserCookieImportCard: NSView {
         layer?.shadowOffset = elevation.layerOffset()
     }
 
+    private func oneRowAnswerWidth(for answerRow: NSStackView, userScale: CGFloat) -> CGFloat {
+        let key = AnswerWidthKey(count: answerRow.arrangedSubviews.count, spacing: answerRow.spacing, userScale: userScale)
+        if let cached = cachedAnswerRowWidth, cached.key == key { return cached.width }
+        let width = answerRow.arrangedSubviews.reduce(0) { $0 + measureAnswerButtonWidth($1) }
+            + answerRow.spacing * CGFloat(max(answerRow.arrangedSubviews.count - 1, 0))
+        cachedAnswerRowWidth = (key, width)
+        return width
+    }
+
     override func layout() {
         super.layout()
         // The answers stay one row at the trailing edge while it fits; in a narrow pane or with longer labels they
         // stack, trailing, so no title is cut and nothing spills past the glass.
-        if let answerRow {
-            let oneRow = answerRow.arrangedSubviews.reduce(0) { $0 + $1.fittingSize.width }
-                + answerRow.spacing * CGFloat(max(answerRow.arrangedSubviews.count - 1, 0))
-            let orientation: NSUserInterfaceLayoutOrientation = oneRow > bounds.width - Self.padding * 2 ? .vertical : .horizontal
-            if bounds.width > 0, answerRow.orientation != orientation {
-                answerRow.orientation = orientation
-                answerRow.alignment = orientation == .vertical ? .trailing : .centerY
-                answerRow.setHuggingPriority(Self.rowHugging(orientation), for: .horizontal)
-                super.layout()
+        if let answerRow, bounds.width > 0 {
+            let padding = Self.padding
+            let userScale = Typography.userScale
+            let key = OrientationKey(width: bounds.width, padding: padding, spacing: answerRow.spacing, userScale: userScale)
+            if appliedOrientationKey != key {
+                appliedOrientationKey = key
+                let oneRow = oneRowAnswerWidth(for: answerRow, userScale: userScale)
+                let orientation: NSUserInterfaceLayoutOrientation = oneRow > bounds.width - padding * 2 ? .vertical : .horizontal
+                if answerRow.orientation != orientation {
+                    answerRow.orientation = orientation
+                    answerRow.alignment = orientation == .vertical ? .trailing : .centerY
+                    answerRow.setHuggingPriority(Self.rowHugging(orientation), for: .horizontal)
+                    super.layout()
+                }
             }
         }
         // The line wraps at the width it is given (a wrapping `ChromeLabel` follows its width): a new width can take a
