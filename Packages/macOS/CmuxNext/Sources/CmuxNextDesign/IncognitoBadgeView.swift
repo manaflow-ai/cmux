@@ -11,6 +11,32 @@ import CmuxNextIcons
 /// the tooltip in both. A press on it never moves the window. The App passes
 /// its localized word and help (`WindowStrings`).
 public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let ink: ColorKey
+        let fill: ColorKey
+        let scale: CGFloat
+    }
+
     /// The chip: glyph and word, laid out by the stack (its fitting size is the badge's).
     private let chip: NSStackView
     private let chipIcon = NSImageView()
@@ -19,6 +45,11 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
     private let compactIcon = NSImageView()
     /// The chip's fill, resolved with the text colors (`applyColors`); the row's icon has none.
     private var chipFill: CGColor?
+    private var cachedCompactIcon: (side: CGFloat, image: NSImage)?
+    private var appliedColorKey: AppliedColorKey?
+    private var appliedCompactBackground: Bool?
+    var resolveCompactIcon: @MainActor (CGFloat) -> NSImage = { NSImage.icon(.browserIncognito, size: $0) }
+    var onApplyColors: (@MainActor () -> Void)?
 
     /// The glyph the visible state draws (tests).
     public var glyph: NSImage? { isCompact ? compactIcon.image : chipIcon.image }
@@ -90,44 +121,89 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
 
     public func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { .staysPut }
 
+    private func resolvedCompactIcon(side: CGFloat) -> NSImage {
+        if let cached = cachedCompactIcon, cached.side == side { return cached.image }
+        let image = resolveCompactIcon(side)
+        cachedCompactIcon = (side, image)
+        return image
+    }
+
     override public func layout() {
         super.layout()
         let compact = isCompact
         // Alpha, not isHidden (as the word's alpha before): the chip keeps its layout and fitting size, so it
         // returns with the room exactly as it was laid out.
-        chip.alphaValue = compact ? 0 : 1
-        compactIcon.isHidden = !compact
+        let nextAlpha: CGFloat = compact ? 0 : 1
+        if chip.alphaValue != nextAlpha { chip.alphaValue = nextAlpha }
+        if compactIcon.isHidden != !compact { compactIcon.isHidden = !compact }
         if compact {
             let side = Metrics.smallIconSize
-            if compactIcon.image?.size.height != side { compactIcon.image = NSImage.icon(.browserIncognito, size: side) }
-            compactIcon.frame = NSRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(),
-                                       width: side, height: side)
+            let icon = resolvedCompactIcon(side: side)
+            if compactIcon.image !== icon { compactIcon.image = icon }
+            let iconFrame = NSRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(),
+                                   width: side, height: side)
+            if compactIcon.frame != iconFrame { compactIcon.frame = iconFrame }
         }
-        layer?.cornerRadius = compact ? 0 : Metrics.chipCornerRadius(height: bounds.height)
+        let radius = compact ? 0 : Metrics.chipCornerRadius(height: bounds.height)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         // Only the fill follows the state here; the colors resolve at init and on an appearance change, as the
         // chip's always did (a layout-time resolve gave the word a different ink).
-        layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+        if appliedCompactBackground != compact {
+            layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+            appliedCompactBackground = compact
+        }
     }
 
     override public func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
-        needsLayout = true
+        if changed { needsLayout = true }
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+        needsDisplay = true
     }
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
+        needsDisplay = true
     }
 
     /// Theme tokens only: secondary ink; the chip on the hover gray, the icon on nothing.
     public func applyColors() {
+        let compact = isCompact
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            chipIcon.contentTintColor = Palette.textSecondary
-            compactIcon.contentTintColor = Palette.textSecondary
-            label.textColor = Palette.textSecondary
-            chipFill = Palette.hoverFill.cgColor
+            let ink = Palette.textSecondary
+            let fill = Palette.hoverFill
+            let key: AppliedColorKey?
+            if let inkKey = ColorKey(ink, in: effectiveAppearance),
+               let fillKey = ColorKey(fill, in: effectiveAppearance) {
+                key = AppliedColorKey(ink: inkKey, fill: fillKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key {
+                if appliedCompactBackground != compact {
+                    layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+                    appliedCompactBackground = compact
+                }
+                return
+            }
+            chipIcon.contentTintColor = ink
+            compactIcon.contentTintColor = ink
+            label.textColor = ink
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                chipFill = fill.cgColor
+            }
+            layer?.backgroundColor = compact ? NSColor.clear.cgColor : chipFill
+            appliedColorKey = key
+            appliedCompactBackground = compact
+            onApplyColors?()
         }
-        layer?.backgroundColor = isCompact ? NSColor.clear.cgColor : chipFill
     }
 
     override public func hitTest(_ point: NSPoint) -> NSView? { nil }

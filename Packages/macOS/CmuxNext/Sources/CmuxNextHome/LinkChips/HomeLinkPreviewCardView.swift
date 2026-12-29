@@ -24,10 +24,41 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
     /// The content lines' zero height while there are none.
     private var linesCollapsed: NSLayoutConstraint?
     private var thumbnailTop: NSLayoutConstraint?
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let status: ColorKey
+        let fill: ColorKey
+        let scale: CGFloat
+    }
+
     private static let symbolCacheLimit = 32
     private(set) var preview: HomeLinkPreview?
     private var cachedSymbols: [String: NSImage] = [:]
+    private var appliedColorKey: AppliedColorKey?
     var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+    var onConfigureBody: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     private func cachedSymbol(_ name: String) -> NSImage? {
         if let cached = cachedSymbols[name] { return cached }
@@ -97,21 +128,30 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func configure(_ preview: HomeLinkPreview) {
+        let nextLinesFont = preview.monospaced
+            ? Typography.system(.monospaced, size: Typography.caption.pointSize, weight: .regular)
+            : HoverCardStyle.shared.secondaryFont
+        if self.preview == preview, icon.image != nil, linesLabel.font == nextLinesFont {
+            applyColors()
+            return
+        }
         self.preview = preview
         let symbolImage = cachedSymbol(preview.kind.symbolName)
         if icon.image !== symbolImage { icon.image = symbolImage }
-        titleLabel.stringValue = preview.title
-        statusLabel.stringValue = preview.status ?? ""
-        statusLabel.isHidden = (preview.status ?? "").isEmpty
+        if titleLabel.stringValue != preview.title { titleLabel.stringValue = preview.title }
+        let nextStatus = preview.status ?? ""
+        if statusLabel.stringValue != nextStatus { statusLabel.stringValue = nextStatus }
+        if statusLabel.isHidden != nextStatus.isEmpty { statusLabel.isHidden = nextStatus.isEmpty }
         if let place = preview.place, !place.isEmpty {
             placeRow.configure(HoverCardRowContent(text: place), image: nil, truncation: .byTruncatingMiddle)
-            placeRow.isHidden = false
-        } else {
+            if placeRow.isHidden { placeRow.isHidden = false }
+        } else if !placeRow.isHidden {
             placeRow.isHidden = true
         }
-        linesLabel.font = preview.monospaced ? Typography.system(.monospaced, size: Typography.caption.pointSize, weight: .regular) : HoverCardStyle.shared.secondaryFont
-        linesLabel.stringValue = preview.lines.joined(separator: "\n")
-        linesLabel.isHidden = preview.lines.isEmpty
+        if linesLabel.font != nextLinesFont { linesLabel.font = nextLinesFont }
+        let nextLines = preview.lines.joined(separator: "\n")
+        if linesLabel.stringValue != nextLines { linesLabel.stringValue = nextLines }
+        if linesLabel.isHidden != preview.lines.isEmpty { linesLabel.isHidden = preview.lines.isEmpty }
         linesCollapsed?.isActive = preview.lines.isEmpty
         // Deactivate before activating, so the two tops never both hold.
         let style = HoverCardStyle.shared
@@ -121,21 +161,54 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
         linesUnderPlace?.isActive = !placeRow.isHidden
         linesUnderTitle?.isActive = placeRow.isHidden
         thumbnail.layer?.contents = preview.thumbnail
-        thumbnail.isHidden = preview.thumbnail == nil
-        thumbnailHeight?.constant = preview.thumbnail == nil ? 0 : Self.thumbnailHeight
-        thumbnailTop?.constant = preview.thumbnail == nil ? 0 : HoverCardStyle.shared.mediaGap
+        let nextThumbHidden = preview.thumbnail == nil
+        if thumbnail.isHidden != nextThumbHidden { thumbnail.isHidden = nextThumbHidden }
+        thumbnailHeight?.constant = nextThumbHidden ? 0 : Self.thumbnailHeight
+        thumbnailTop?.constant = nextThumbHidden ? 0 : HoverCardStyle.shared.mediaGap
+        onConfigureBody?()
         applyColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+        needsDisplay = true
     }
 
     /// Colors in the card's theme scope (the transcript's); the panel runs it on adopt and on
     /// every theme change.
     func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            icon.contentTintColor = Palette.textSecondary
-            titleLabel.textColor = Palette.textPrimary
-            statusLabel.textColor = (preview?.statusTone ?? .secondary).color
-            linesLabel.textColor = Palette.textSecondary
-            thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let status = (preview?.statusTone ?? .secondary).color
+            let fill = Palette.hoverFill
+            let key: AppliedColorKey?
+            if let pKey = ColorKey(primary, in: effectiveAppearance),
+               let sKey = ColorKey(secondary, in: effectiveAppearance),
+               let stKey = ColorKey(status, in: effectiveAppearance),
+               let fKey = ColorKey(fill, in: effectiveAppearance) {
+                key = AppliedColorKey(primary: pKey, secondary: sKey, status: stKey, fill: fKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key { return }
+            icon.contentTintColor = secondary
+            titleLabel.textColor = primary
+            statusLabel.textColor = status
+            linesLabel.textColor = secondary
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
+            }
+            appliedColorKey = key
+            onApplyColors?()
         }
         placeRow.applyColors()
     }
