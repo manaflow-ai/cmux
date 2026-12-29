@@ -66,7 +66,10 @@ export function MessageCard({
       preview={messagePreview(message.text) || t("message.noText")}
       // The route reads as a sentence; the message itself is in the card, outside the button, so
       // it stays selectable.
-      label={[t("message.label", { from, to }), status].filter(Boolean).join(". ")}
+      label={(() => {
+        const baseLabel = t("message.label", { from, to });
+        return baseLabel ? (status ? `${baseLabel}. ${status}` : baseLabel) : (status ?? "");
+      })()}
       open={open}
       onToggle={() => setOpen((value) => !value)}
       failed={failed}
