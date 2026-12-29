@@ -73,13 +73,19 @@ export function holdOpensSetup(hold: ComputerUseHold): boolean {
   return hold === "setup" || hold === "unavailable";
 }
 
+const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
+
 /// What a send's Computer Use check reads: the words and every pasted-text chip, which goes as text the
 /// agent (and acpmux's note) reads as the person's too (CMUX-682).
-export function sentWords(text: string, attachments: readonly ComposerAttachment[] = []): string {
-  const pasted = attachments.flatMap((attachment) =>
-    attachment.kind === "pasted" && attachment.text ? [attachment.text] : [],
-  );
-  return pasted.length ? [text, ...pasted].join("\n\n") : text;
+export function sentWords(text: string, attachments: readonly ComposerAttachment[] = EMPTY_ATTACHMENTS): string {
+  let out = text;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "pasted" && attachment.text) {
+      out += `\n\n${attachment.text}`;
+    }
+  }
+  return out;
 }
 
 /// The notice's words for `hold` (ComputerUseSetupNotice.tsx; New Tab's toast is the title alone).
@@ -100,13 +106,23 @@ export function computerUseHoldText(hold: ComputerUseHold): { title: StringKey; 
 
 let current: ComputerUseState | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The app's push (pageHost.ts `computerUseState`); anything else reads as unknown.
 export function setComputerUseState(value: unknown): void {
   const next = readComputerUseState(value);
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The state now, for a send's handler (read at the moment it decides).
@@ -116,7 +132,11 @@ export function computerUseState(): ComputerUseState | undefined {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 /// The state, for a render (the "not set up" notice clears once it is ready).
