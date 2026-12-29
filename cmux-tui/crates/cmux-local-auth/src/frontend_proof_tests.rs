@@ -77,3 +77,34 @@ fn hex_unhex_and_policy_check_differential_parity() {
     assert_eq!(port80.check(&["localhost"], &["http://localhost:80"]), Ok(()));
     assert_eq!(port80.check(&["localhost"], &["http://localhost"]), Ok(()));
 }
+
+#[test]
+fn hmac_sha256_matches_rfc4231_and_hmac_crate_across_key_lengths() {
+    use hmac::{Hmac, Mac};
+
+    // RFC 4231 Test Case 1 (20-byte key)
+    assert_eq!(
+        hex(&hmac_sha256(&[0x0b; 20], b"Hi There")),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+    // RFC 4231 Test Case 2 (short ASCII key)
+    assert_eq!(
+        hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+    // RFC 4231 Test Case 6 (131-byte key > 64-byte SHA-256 block size)
+    assert_eq!(
+        hex(&hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First")),
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    );
+
+    // Differential parity against RustCrypto `hmac::Hmac<Sha256>` around block boundaries.
+    let msg = b"cmux-local-auth differential parity payload";
+    for key_len in [0usize, 1, 16, 31, 32, 33, 63, 64, 65, 96, 128, 131, 200] {
+        let k: Vec<u8> = (0..key_len).map(|i| u8::try_from(i % 251).unwrap_or(0)).collect();
+        let mut ref_mac = <Hmac<Sha256> as Mac>::new_from_slice(&k).expect("valid key");
+        ref_mac.update(msg);
+        let expected: [u8; 32] = ref_mac.finalize().into_bytes().into();
+        assert_eq!(hmac_sha256(&k, msg), expected, "key_len={key_len}");
+    }
+}
