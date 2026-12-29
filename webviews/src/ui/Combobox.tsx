@@ -406,6 +406,7 @@ export function Combobox({
     if (revealedCurrent.current || !isItemCurrent || autoHighlight === "always") return;
     const index = enabledSuggestions.findIndex((item) => isItemCurrent(item));
     if (index < 0) return;
+    let stopReveal = () => {};
     const runReveal = () => {
       if (revealedCurrent.current) return;
       if (virtualized) {
@@ -417,12 +418,12 @@ export function Combobox({
       const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
       if (!list || !row) return;
       revealedCurrent.current = true;
-      revealRow(row, list);
+      stopReveal = revealRow(row, list);
     };
     const doc = listRef.current?.ownerDocument ?? document;
     if (!isPageHidden(doc)) {
       runReveal();
-      return;
+      return () => stopReveal();
     }
     let done = false;
     let stop = () => {};
@@ -439,6 +440,7 @@ export function Combobox({
     return () => {
       done = true;
       stop();
+      stopReveal();
     };
   }, [enabledSuggestions, isItemCurrent, autoHighlight, virtualized, scrollingRows]);
   const update = (next: string) => {
@@ -743,9 +745,13 @@ export function Combobox({
 /// retry on the next frames.
 const pendingRevealRowCancel = new WeakMap<HTMLElement, () => void>();
 
-export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): void {
+export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): () => void {
   pendingRevealRowCancel.get(list)?.();
   pendingRevealRowCancel.delete(list);
+  const cancelCurrent = () => {
+    pendingRevealRowCancel.get(list)?.();
+    pendingRevealRowCancel.delete(list);
+  };
   const doc = row.ownerDocument;
   if (isPageHidden(doc)) {
     let done = false;
@@ -766,13 +772,13 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
       if (!hidden) replay();
     }, doc);
     if (!isPageHidden(doc)) replay();
-    return;
+    return cancelCurrent;
   }
   let scroller: HTMLElement | null = row.parentElement;
   while (scroller && scroller !== list && scroller.scrollHeight <= scroller.clientHeight) {
     scroller = scroller.parentElement;
   }
-  if (!scroller) return;
+  if (!scroller) return cancelCurrent;
   if (scroller.clientHeight === 0) {
     if (framesLeft > 0) {
       const view = doc?.defaultView;
@@ -808,12 +814,13 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
         });
       }
     }
-    return;
+    return cancelCurrent;
   }
   const view = scroller.getBoundingClientRect();
   const box = row.getBoundingClientRect();
-  if (box.top >= view.top && box.bottom <= view.bottom) return;
+  if (box.top >= view.top && box.bottom <= view.bottom) return cancelCurrent;
   scroller.scrollTop += box.top - view.top - (scroller.clientHeight - box.height) / 2;
+  return cancelCurrent;
 }
 
 /// Scrolling rows of a virtualized list: only rows near the scroller's viewport mount, each at its

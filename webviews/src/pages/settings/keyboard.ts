@@ -51,9 +51,16 @@ export function focusControl(row: Element, options?: FocusOptions): boolean {
 
 const pendingRevealRow = new WeakMap<Document, () => void>();
 
-/** Callback-ref target for the row named by `?focus=`: scroll to it and focus its control. */
-export function revealRow(row: HTMLElement | null): void {
-  if (!row) return;
+/** Callback-ref target for the row named by `?focus=`: scroll to it and focus its control.
+ *  Returns a cleanup function when the scroll is deferred while the page is hidden. */
+export function revealRow(row: HTMLElement | null): (() => void) | void {
+  if (!row) {
+    if (typeof document !== "undefined") {
+      pendingRevealRow.get(document)?.();
+      pendingRevealRow.delete(document);
+    }
+    return;
+  }
   const doc = row.ownerDocument;
   pendingRevealRow.get(doc)?.();
   pendingRevealRow.delete(doc);
@@ -81,6 +88,7 @@ export function revealRow(row: HTMLElement | null): void {
     if (!hidden) replay();
   }, doc);
   if (!isPageHidden(doc)) replay();
+  return clear;
 }
 
 function isTextField(element: Element): boolean {

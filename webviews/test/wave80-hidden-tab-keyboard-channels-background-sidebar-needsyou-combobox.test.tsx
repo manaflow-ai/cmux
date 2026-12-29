@@ -82,6 +82,20 @@ describe("Wave 80: hidden-tab layout and reveal guards", () => {
 
     dispatchVisibility(document, false);
     expect(scrolls).toEqual(["row2"]);
+
+    // Returned cleanup cancels a pending hidden reveal
+    dispatchVisibility(document, true);
+    const stop1 = revealSettingsRow(row1);
+    stop1?.();
+    dispatchVisibility(document, false);
+    expect(scrolls).toEqual(["row2"]);
+
+    // revealRow(null) also cancels any pending hidden reveal on the document
+    dispatchVisibility(document, true);
+    revealSettingsRow(row1);
+    revealSettingsRow(null);
+    dispatchVisibility(document, false);
+    expect(scrolls).toEqual(["row2"]);
   });
 
   test("ChannelsCard defers scrollIntoView while hidden and replays on repeat focus keys", async () => {
@@ -366,6 +380,18 @@ describe("Wave 80: hidden-tab layout and reveal guards", () => {
       dispatchVisibility(document, false);
       expect(rectReads).toBe(2);
       expect(list.scrollTop).toBe(320);
+
+      // Case 3: cancelling the returned handle after hiding mid-retry prevents replay on visible return
+      list.scrollTop = 0;
+      rectReads = 0;
+      clientHeight = 0;
+      const stopRetry = revealComboboxRow(row, list, 1);
+      dispatchVisibility(document, true);
+      stopRetry();
+      clientHeight = 200;
+      dispatchVisibility(document, false);
+      expect(rectReads).toBe(0);
+      expect(list.scrollTop).toBe(0);
     } finally {
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
