@@ -222,7 +222,49 @@ _BATCH_CHUNK = 512
 
 
 def _has_include_macro(data: bytes) -> bool:
-    return b"include!(" in data or b"include_str!(" in data or b"include_bytes!(" in data
+    return b"include" in data and (
+        b"include!(" in data or b"include_str!(" in data or b"include_bytes!(" in data
+    )
+
+
+class _BinaryBlob:
+    pass
+
+
+_BINARY_BLOB = _BinaryBlob()
+# Content-addressed caches keyed by git blob OID, shared across GitTrees in the same process
+# (e.g. affected_jobs.py route inspecting both base and head trees where >99% of blobs are identical).
+# Only consulted after verifying the OID is not missing in the current tree (preserving NeedsFullTree).
+# Value: (inc_rels, path_rels, rel_refs, concat_text_or_None) or _BINARY_BLOB
+_SOURCE_OID_CACHE: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | _BinaryBlob] = {}
+_MANIFEST_OID_CACHE: dict[str, dict] = {}
+_EMPTY_SOURCE_FACTS: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] = ((), (), (), None)
+
+
+def _extract_source_facts_from_bytes(
+    data: bytes,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | _BinaryBlob:
+    """Extract raw include/path/relative-ref literals from Rust source bytes in one pass.
+
+    All trigger tokens ("include", "../", "#[path", "# [path") are pure 7-bit ASCII, so scanning raw
+    bytes before UTF-8 decoding is 100% equivalent to scanning data.decode("utf-8", "replace") while
+    skipping UTF-8 decoding and regexes on the ~70% of Rust files that contain none of them.
+    """
+    if b"\0" in data[:git_tree.BINARY_PROBE]:
+        return _BINARY_BLOB
+    has_inc = _has_include_macro(data)
+    has_path = b"#[path" in data or b"# [path" in data
+    has_rel = b"../" in data
+    if not has_inc and not has_path and not has_rel:
+        return _EMPTY_SOURCE_FACTS
+    text = data.decode("utf-8", "replace")
+    inc_rels = tuple(m.group(1) for m in INCLUDE.finditer(text)) if has_inc else ()
+    concat_text = text if (has_inc and "concat!" in text) else None
+    path_rels = tuple(m.group(1) for m in PATH_ATTR.finditer(text)) if has_path else ()
+    rel_refs = tuple(RELATIVE_REF.findall(text)) if has_rel else ()
+    if not inc_rels and not path_rels and not rel_refs and concat_text is None:
+        return _EMPTY_SOURCE_FACTS
+    return (inc_rels, path_rels, rel_refs, concat_text)
 
 
 def _root_package_dirs(tree, manifest: dict) -> set[str]:
@@ -293,6 +335,17 @@ def crate_inputs(repo: Path, crate_dir: str, tree=None) -> tuple[list[str], list
         for crate in uncached:
             crate_files: set[str] = set()
             for source in index.rust_under(crate):
+                facts = index.source_facts(source)
+                if facts is not None:
+                    inc_rels = facts[0]
+                    if not inc_rels:
+                        continue
+                    here = posixpath.dirname(source)
+                    for rel in inc_rels:
+                        included = _follow(tree, here, rel)
+                        if included is not None:
+                            crate_files.add(included)
+                    continue
                 text = index.read_source_for_include(source)
                 if text is None:
                     continue
@@ -408,46 +461,14 @@ class _Index:
         return self.tree.is_file(path)
 
     def _missing_cargo_oids(self) -> set[str]:
-        """Missing OIDs among all .rs and Cargo.toml blobs in the tree, probed ONCE via rev-list --missing=print
-        (never fetching, and 6x fewer OIDs than probing every blob in the repository)."""
+        """Missing OIDs among all .rs and Cargo.toml blobs in the tree, probed ONCE via GitTree
+        (skipping rev-list on non-promisor clones and reusing proven-present OIDs across trees)."""
         tree = self.tree
         if tree._missing is not None:
             return tree._missing
         if self._cargo_missing is not None:
             return self._cargo_missing
-        oids = sorted(self._cargo_oids)
-        if not oids:
-            self._cargo_missing = set()
-            return self._cargo_missing
-        try:
-            proc = subprocess.Popen(
-                ["git", "-C", str(tree.root), *git_tree.MISSING_ARGS],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env=git_tree._env(), start_new_session=True,
-            )
-        except OSError as why:
-            raise git_tree.Unreadable(f"git rev-list failed in {tree.root}: {why}") from None
-        try:
-            out, err = proc.communicate("".join(f"{oid}\n" for oid in oids).encode(), timeout=git_tree.GIT_SECONDS)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-            proc.communicate()
-            raise git_tree.Unreadable(
-                f"git rev-list in {tree.root} could not say within {git_tree.GIT_SECONDS} s which of "
-                f"{len(oids)} blobs this clone holds"
-            ) from None
-        if proc.returncode:
-            raise git_tree.Unreadable(
-                f"git rev-list failed in {tree.root}: " + err.decode(errors="replace").strip()[:500]
-            )
-        present = {
-            line.split()[0] for line in out.decode(errors="replace").splitlines()
-            if line and not line.startswith("?")
-        }
-        self._cargo_missing = {oid for oid in oids if oid not in present}
+        self._cargo_missing = tree.check_missing_oids(self._cargo_oids)
         return self._cargo_missing
 
     def _ensure_batch(self) -> subprocess.Popen:
@@ -482,11 +503,27 @@ class _Index:
                         raise git_tree.Unreadable(f"{self.tree.ref}: {path} is not UTF-8 text ({why})") from None
         return self.tree.text(path)
 
+    def _manifest_oid(self, path: str) -> str | None:
+        if self._complete_dirs and self._no_symlink(path):
+            entry = self.entries.get(path)
+            if entry is not None and entry[0] in git_tree.REGULAR and entry[1] in self._cargo_oids:
+                return entry[1]
+        return None
+
     def workspace_shared(self) -> dict:
         if self._shared is None:
-            self._shared = tomllib.loads(self._text_strict(f"{WORKSPACE}/Cargo.toml")).get("workspace", {}).get(
-                "dependencies", {}
-            )
+            path = f"{WORKSPACE}/Cargo.toml"
+            oid = self._manifest_oid(path)
+            manifest = None
+            if oid is not None:
+                if oid in self._missing_cargo_oids():
+                    raise self.tree._needs_full_tree(path, oid)
+                manifest = _MANIFEST_OID_CACHE.get(oid)
+            if manifest is None:
+                manifest = tomllib.loads(self._text_strict(path))
+                if oid is not None:
+                    _MANIFEST_OID_CACHE[oid] = manifest
+            self._shared = manifest.get("workspace", {}).get("dependencies", {})
         return self._shared
 
     def manifest(self, crate: str, *, wrap_toml_error: bool = True) -> dict | None:
@@ -501,6 +538,14 @@ class _Index:
         if not self.is_file(manifest_path):
             self.manifests[crate] = None
             return None
+        oid = self._manifest_oid(manifest_path)
+        if oid is not None:
+            if oid in self._missing_cargo_oids():
+                raise self.tree._needs_full_tree(manifest_path, oid)
+            cached = _MANIFEST_OID_CACHE.get(oid)
+            if cached is not None:
+                self.manifests[crate] = cached
+                return cached
         try:
             parsed = tomllib.loads(self._text_strict(manifest_path))
         except tomllib.TOMLDecodeError as why:
@@ -508,6 +553,8 @@ class _Index:
             if wrap_toml_error:
                 raise ValueError(f"{manifest_path} does not parse: {why}") from why
             raise
+        if oid is not None:
+            _MANIFEST_OID_CACHE[oid] = parsed
         self.manifests[crate] = parsed
         return parsed
 
@@ -525,9 +572,11 @@ class _Index:
 
     def prefetch_blobs(self, paths) -> None:
         """Pipeline a batch of regular-file blobs through tree._batch in bounded chunks (zero extra processes,
-        zero pipe deadlocks, 128x fewer pipe flushes than reading one blob at a time)."""
+        zero pipe deadlocks, 128x fewer pipe flushes than reading one blob at a time), skipping OIDs already
+        parsed in process-wide content-addressed caches."""
         if not self._complete_dirs:
             return
+        check_oids: dict[str, str] = {}
         oid_to_path: dict[str, str] = {}
         for path in paths:
             if path in self.texts or not self._no_symlink(path):
@@ -538,15 +587,25 @@ class _Index:
             oid = entry[1]
             if oid not in self._cargo_oids:
                 continue
+            if oid not in check_oids:
+                check_oids[oid] = path
+            if path.endswith(".rs"):
+                if oid in _SOURCE_OID_CACHE:
+                    continue
+            elif oid in _MANIFEST_OID_CACHE:
+                continue
             if oid not in self.raw_blobs and oid not in oid_to_path:
                 oid_to_path[oid] = path
-        if not oid_to_path:
+        if not check_oids:
             return
         missing = self._missing_cargo_oids()
         tree = self.tree
-        for oid, path in oid_to_path.items():
-            if oid in missing:
-                raise tree._needs_full_tree(path, oid)
+        if missing:
+            for oid, path in check_oids.items():
+                if oid in missing:
+                    raise tree._needs_full_tree(path, oid)
+        if not oid_to_path:
+            return
         batch = self._ensure_batch()
         stdin = batch.stdin
         stdout = batch.stdout
@@ -591,13 +650,34 @@ class _Index:
                 size = int(header[2])
                 data = stdout.read(size)
                 stdout.read(1)
-                # For .rs files containing no directives/relative refs and no binary NUL, retain empty bytes
-                # instead of ~150 MB of source text across the whole workspace.
-                if path.endswith(".rs") and b"\0" not in data[:git_tree.BINARY_PROBE] and not _has_include_macro(data) \
-                        and b"../" not in data and b"#[path" not in data and b"# [path" not in data:
-                    raw_blobs[oid] = b""
+                if path.endswith(".rs"):
+                    _SOURCE_OID_CACHE[oid] = _extract_source_facts_from_bytes(data)
                 else:
                     raw_blobs[oid] = data
+
+    def source_facts(
+        self, source: str,
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str | None] | None:
+        """Return content-addressed source facts for regular `.rs` files in a complete GitTree, or None
+        to fall back to the general tree.text() path."""
+        if not (self._complete_dirs and self._no_symlink(source) and source.endswith(".rs")):
+            return None
+        entry = self.entries.get(source)
+        if entry is None or entry[0] not in git_tree.REGULAR or entry[1] not in self._cargo_oids:
+            return None
+        oid = entry[1]
+        missing = self._missing_cargo_oids()
+        if oid in missing:
+            raise self.tree._needs_full_tree(source, oid)
+        facts = _SOURCE_OID_CACHE.get(oid)
+        if facts is None:
+            self.prefetch_blobs((source,))
+            facts = _SOURCE_OID_CACHE.get(oid)
+            if facts is None:
+                return None
+        if facts is _BINARY_BLOB:
+            raise git_tree.Unreadable(f"{self.tree.ref}: {source} is binary, not text")
+        return facts
 
     def _raw_bytes(self, source: str) -> bytes | None:
         if self._complete_dirs and self._no_symlink(source):
@@ -682,12 +762,38 @@ def _source_compiled(tree, index: "_Index", crate: str, source: str) -> frozense
     if cached is not None:
         return cached
     is_build_rs = source == f"{crate}/build.rs"
+    facts = index.source_facts(source)
+    if facts is not None:
+        if facts is _EMPTY_SOURCE_FACTS:
+            index.compiled_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        inc_rels, path_rels, rel_refs, concat_text = facts
+        if not inc_rels and not path_rels and concat_text is None and not (is_build_rs and rel_refs):
+            index.compiled_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        here = posixpath.dirname(source)
+        compiled: set[str] = set()
+        for rel in inc_rels:
+            included = _follow(tree, here, rel)
+            if included is not None:
+                compiled.add(included)
+        if concat_text is not None:
+            compiled.update(_concat_includes(tree, crate, source, concat_text))
+        for rel in path_rels:
+            named = _follow(tree, here, rel)
+            if named is not None:
+                compiled.add(named)
+        if is_build_rs and rel_refs:
+            compiled |= _source_runtime(tree, index, crate, source)
+        result = frozenset(compiled) if compiled else _EMPTY_FS
+        index.compiled_named[key] = result
+        return result
     text = index.read_source_for_compile(source, is_build_rs)
     if text is None:
         index.compiled_named[key] = _EMPTY_FS
         return _EMPTY_FS
     here = posixpath.dirname(source)
-    compiled: set[str] = set()
+    compiled = set()
     if "include" in text:  # most sources include nothing: skip the regexes, which dominate a route's time
         for match in INCLUDE.finditer(text):
             included = _follow(tree, here, match.group(1))
@@ -713,12 +819,29 @@ def _source_runtime(tree, index: "_Index", crate: str, source: str) -> frozenset
     cached = index.runtime_named.get(key)
     if cached is not None:
         return cached
+    facts = index.source_facts(source)
+    if facts is not None:
+        rel_refs = facts[2]
+        if not rel_refs:
+            index.runtime_named[key] = _EMPTY_FS
+            return _EMPTY_FS
+        here = posixpath.dirname(source)
+        at_run_time: set[str] = set()
+        for literal in rel_refs:
+            stripped = literal.lstrip("/")
+            for anchor in (here, crate):
+                named = _follow(tree, anchor, stripped)
+                if named and not crate.startswith(f"{named}/") and index.exists(named):
+                    at_run_time.add(named)
+        result = frozenset(at_run_time) if at_run_time else _EMPTY_FS
+        index.runtime_named[key] = result
+        return result
     text = index.read_source_for_runtime(source)
     if text is None:
         index.runtime_named[key] = _EMPTY_FS
         return _EMPTY_FS
     here = posixpath.dirname(source)
-    at_run_time: set[str] = set()
+    at_run_time = set()
     for literal in RELATIVE_REF.findall(text):
         for anchor in (here, crate):
             named = _follow(tree, anchor, literal.lstrip("/"))
