@@ -139,5 +139,11 @@ class MobileReuseTests(unittest.TestCase):
         self.assertFalse(reuse.reusable(cache, key))
 
 
+def setUpModule():
+    patcher = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 if __name__ == "__main__":
     unittest.main()
