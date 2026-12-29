@@ -206,16 +206,22 @@ export function closedStatus(item: ViewItem, strings: Pick<Strings, "t" | "forma
 
 /** "Claude Code · api-server › Fix login · Expired · ×2 · 3 items" (FeedRowCell's meta line). */
 export function metaLine(item: ViewItem, threadCount: number, strings: Pick<Strings, "t" | "format">): string {
-  const parts: string[] = [];
+  let out = "";
   const who = item.row.who;
-  if (who && who.trim() !== "") parts.push(who);
+  if (who && who.trim() !== "") out = who;
   const where = item.row.where;
-  if (where && where.trim() !== "") parts.push(where);
+  if (where && where.trim() !== "") out = out ? `${out} · ${where}` : where;
   const closed = closedStatus(item, strings);
-  if (closed && closed.trim() !== "") parts.push(closed);
-  if ((item.count ?? 1) > 1) parts.push(`×${item.count}`);
-  if (threadCount > 1) parts.push(strings.format("item.threadCount", String(threadCount)));
-  return parts.join(" · ");
+  if (closed && closed.trim() !== "") out = out ? `${out} · ${closed}` : closed;
+  if ((item.count ?? 1) > 1) {
+    const badge = `×${item.count}`;
+    out = out ? `${out} · ${badge}` : badge;
+  }
+  if (threadCount > 1) {
+    const thread = strings.format("item.threadCount", String(threadCount));
+    out = out ? `${out} · ${thread}` : thread;
+  }
+  return out;
 }
 
 // MARK: - Times (they advance only on events and actions: nothing ticks while the page is idle)
@@ -265,17 +271,39 @@ export function relativeTime(at: number, now: number, language: string): string 
   return format.format(Math.floor(seconds / size));
 }
 
+const FULL_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const SHORT_TIME_OPTS: Intl.DateTimeFormatOptions = { timeStyle: "short" };
+const LONG_DATE_TIME_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "long", timeStyle: "short" };
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimeFormat(kind: string, language: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${kind}:${language}`;
+  let format = dateTimeFormats.get(key);
+  if (format) {
+    dateTimeFormats.delete(key);
+    dateTimeFormats.set(key, format);
+    return format;
+  }
+  format = intl.DateTimeFormat(language, options);
+  if (dateTimeFormats.size >= MAX_RELATIVE_FORMATS) {
+    const oldest = dateTimeFormats.keys().next().value;
+    if (oldest !== undefined) dateTimeFormats.delete(oldest);
+  }
+  dateTimeFormats.set(key, format);
+  return format;
+}
+
 /** "Oct 26, 2026 at 9:12 AM": a row time's tooltip. */
 export function fullDate(at: number, language: string): string {
-  return intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  return getDateTimeFormat("full", language, FULL_DATE_OPTS).format(at);
 }
 
 export function shortTime(at: number, language: string): string {
-  return intl.DateTimeFormat(language, { timeStyle: "short" }).format(at);
+  return getDateTimeFormat("short", language, SHORT_TIME_OPTS).format(at);
 }
 
 export function longDateTime(at: number, language: string): string {
-  return intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }).format(at);
+  return getDateTimeFormat("long", language, LONG_DATE_TIME_OPTS).format(at);
 }
 
 // MARK: - Lines (what a list draws, top to bottom)
@@ -519,10 +547,25 @@ export function setScope(drafts: Drafts, item: string, scope: FeedApproveScope):
 }
 
 export function clearDrafts(drafts: Drafts, item: string): Drafts {
-  if (!(item in drafts.choices) && !(item in drafts.replies) && !(item in drafts.scopes)) return drafts;
-  const { [item]: _choice, ...choices } = drafts.choices;
-  const { [item]: _reply, ...replies } = drafts.replies;
-  const { [item]: _scope, ...scopes } = drafts.scopes;
+  const hasChoice = Object.hasOwn(drafts.choices, item);
+  const hasReply = Object.hasOwn(drafts.replies, item);
+  const hasScope = Object.hasOwn(drafts.scopes, item);
+  if (!hasChoice && !hasReply && !hasScope) return drafts;
+  let choices = drafts.choices;
+  if (hasChoice) {
+    const { [item]: _choice, ...rest } = drafts.choices;
+    choices = rest;
+  }
+  let replies = drafts.replies;
+  if (hasReply) {
+    const { [item]: _reply, ...rest } = drafts.replies;
+    replies = rest;
+  }
+  let scopes = drafts.scopes;
+  if (hasScope) {
+    const { [item]: _scope, ...rest } = drafts.scopes;
+    scopes = rest;
+  }
   return { choices, replies, scopes };
 }
 

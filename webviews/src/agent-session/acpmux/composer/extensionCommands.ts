@@ -17,18 +17,20 @@ export function extensionCommandsFrom(reply: unknown): SlashCommand[] {
   const commands = (reply as { commands?: unknown } | null)?.commands;
   if (!Array.isArray(commands)) return [];
   const out: SlashCommand[] = [];
-  for (const entry of commands) {
+  for (let i = 0; i < commands.length; i += 1) {
+    const entry = commands[i];
     if (!entry || typeof entry !== "object") continue;
     const { name, insert, description, hint, extension } = entry as Record<string, unknown>;
     if (typeof name !== "string" || !name || typeof insert !== "string" || !insert) continue;
-    out.push({
+    const cmd: SlashCommand = {
       name,
       insert,
       description: typeof description === "string" ? description : "",
-      ...(typeof hint === "string" && hint && { hint }),
-      ...(typeof extension === "string" && extension && { extension }),
       source: "extension",
-    });
+    };
+    if (typeof hint === "string" && hint) cmd.hint = hint;
+    if (typeof extension === "string" && extension) cmd.extension = extension;
+    out.push(cmd);
   }
   return out;
 }
@@ -64,6 +66,7 @@ export function withToolCommands(commands: readonly SlashCommand[], tools: reado
 export class ComposerContributions {
   private reply: unknown = null;
   private readonly listeners = new Set<() => void>();
+  private listenerSnapshot: readonly (() => void)[] | null = null;
   private reading = 0;
   private watch = 0;
   private active = false;
@@ -75,9 +78,10 @@ export class ComposerContributions {
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.listenerSnapshot = null;
     this.start();
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenerSnapshot = null;
       if (!this.listeners.size) this.stop();
     };
   };
@@ -113,7 +117,12 @@ export class ComposerContributions {
     const next = await this.client.call("cmux.apps.panels.composer", {}).catch(() => null);
     if (!this.active || reading !== this.reading || sameJson(next, this.reply)) return;
     this.reply = next;
-    for (const listener of this.listeners) listener();
+    let snap = this.listenerSnapshot;
+    if (snap === null) {
+      snap = Array.from(this.listeners);
+      this.listenerSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   }
 }
 
