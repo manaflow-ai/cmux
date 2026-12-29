@@ -79,15 +79,26 @@ export function filteredFileTreeSource(
   if (source == null || !isDiffFileFilterActive(filter)) {
     return source;
   }
-  const visibleIds = new Set(visibleItems.map((item) => item.id));
-  const paths = source.paths.filter((path) => {
+  const visibleIds = new Set<string>();
+  for (let i = 0; i < visibleItems.length; i += 1) visibleIds.add(visibleItems[i]!.id);
+  const paths: string[] = [];
+  const pathSet = new Set<string>();
+  for (let i = 0; i < source.paths.length; i += 1) {
+    const path = source.paths[i]!;
     const itemId = source.pathToItemId.get(path);
-    return itemId != null && visibleIds.has(itemId);
-  });
-  const pathSet = new Set(paths);
+    if (itemId != null && visibleIds.has(itemId)) {
+      paths.push(path);
+      pathSet.add(path);
+    }
+  }
+  const gitStatus: FileTreeSource["gitStatus"] = [];
+  for (let i = 0; i < source.gitStatus.length; i += 1) {
+    const entry = source.gitStatus[i]!;
+    if (pathSet.has(entry.path)) gitStatus.push(entry);
+  }
   return {
     ...source,
-    gitStatus: source.gitStatus.filter((entry) => pathSet.has(entry.path)),
+    gitStatus,
     gitStatusPatch: undefined,
     pathCount: paths.length,
     paths,
@@ -147,13 +158,19 @@ export function FilesSidebar({
   const itemHeight = diffChromeRows(useDiffDensityScale()).treeItem;
   useFileFilterFocus(state.fileSearchOpen, state.fileSearchRequest);
   // Viewed marks by tree path so the tree row decorations can look them up.
-  const viewedStateByPath = new Map<string, ViewedFileState>();
-  for (const item of state.items) {
-    const treePath = state.treeSource?.treePathByItemId.get(item.id);
-    if (treePath != null) {
-      viewedStateByPath.set(treePath, viewedStateOf(item));
+  const viewedStateByPath = useMemo(() => {
+    const map = new Map<string, ViewedFileState>();
+    const treePaths = state.treeSource?.treePathByItemId;
+    if (!treePaths) return map;
+    for (let i = 0; i < state.items.length; i += 1) {
+      const item = state.items[i]!;
+      const treePath = treePaths.get(item.id);
+      if (treePath != null) {
+        map.set(treePath, viewedStateOf(item));
+      }
     }
-  }
+    return map;
+  }, [state.items, state.treeSource, viewedStateOf]);
   const dragStart = useRef<{ startWidth: number; startX: number } | null>(null);
   // The resize's press (pressRelease.ts): it ends also where the page never hears the release.
   const stopResize = useRef<() => void>(undefined);
@@ -538,7 +555,9 @@ function usePierreFileTreeSource(
     if (plan.kind === "append") {
       if (plan.addedPaths.length > 0) {
         try {
-          model.batch(plan.addedPaths.map((path) => ({ type: "add", path })));
+          const ops: Array<{ type: "add"; path: string }> = [];
+          for (let i = 0; i < plan.addedPaths.length; i += 1) ops.push({ type: "add", path: plan.addedPaths[i]! });
+          model.batch(ops);
           useFullGitStatus = !plan.sourceFollowsPrevious;
         } catch {
           resetPierreFileTreePaths(model, source.paths);
@@ -640,7 +659,11 @@ const changesBySource = new WeakMap<FileTreeSource, Map<string, string>>();
 function changeByPath(source: FileTreeSource): Map<string, string> {
   let changes = changesBySource.get(source);
   if (!changes) {
-    changes = new Map(source.gitStatus.map((entry) => [entry.path, entry.status]));
+    changes = new Map<string, string>();
+    for (let i = 0; i < source.gitStatus.length; i += 1) {
+      const entry = source.gitStatus[i]!;
+      changes.set(entry.path, entry.status);
+    }
     changesBySource.set(source, changes);
   }
   return changes;
@@ -651,10 +674,15 @@ function changeByPath(source: FileTreeSource): Map<string, string> {
  * caret, and one symbol per change and count pair.
  */
 function fileTreeIcons(source: FileTreeSource, measure: MeasureText) {
-  const files = source.paths.map((path) => ({
-    change: fileChangeOf(source, path),
-    stats: source.statsByPath.get(path),
-  }));
+  const changes = changeByPath(source);
+  const files: Array<{ change: DiffFileChange; stats: { added: number; deleted: number } | undefined }> = [];
+  for (let i = 0; i < source.paths.length; i += 1) {
+    const path = source.paths[i]!;
+    files.push({
+      change: diffFileChangeOf(changes.get(path)),
+      stats: source.statsByPath.get(path),
+    });
+  }
   return {
     set: "complete" as const,
     remap: {

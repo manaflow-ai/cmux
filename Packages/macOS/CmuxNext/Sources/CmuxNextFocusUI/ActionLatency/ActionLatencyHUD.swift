@@ -12,6 +12,43 @@ import CmuxNextDesign
 /// the app.
 @MainActor
 package final class ActionLatencyHUD {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct TextPalette {
+        let secondary: NSColor
+        let tertiary: NSColor
+        let primary: NSColor
+        let danger: NSColor
+        let key: Key
+
+        struct Key: Equatable {
+            let secondary: ColorKey
+            let tertiary: ColorKey
+            let primary: ColorKey
+            let danger: ColorKey
+        }
+    }
+
+    private struct TextCacheKey: Equatable {
+        let rows: [ActionTimingSample]
+        let budgetNanos: UInt64
+        let font: NSFont
+        let palette: TextPalette.Key
+    }
+
     /// Rows shown, newest first.
     package static let rowCount = 16
 
@@ -19,6 +56,10 @@ package final class ActionLatencyHUD {
     private var panel: NSPanel?
     private var label: NSTextField?
     private var watch: Task<Void, Never>?
+    private var cachedText: (key: TextCacheKey, value: NSAttributedString)?
+    private var renderedKey: TextCacheKey?
+    package var textBuildCount = 0
+    package var renderApplyCount = 0
     /// The runs shown, newest first (at most ``rowCount``).
     package private(set) var rows: [ActionTimingSample] = []
 
@@ -66,6 +107,7 @@ package final class ActionLatencyHUD {
         panel?.close()
         panel = nil
         label = nil
+        renderedKey = nil
     }
 
     /// Puts `run` first (the stream, or a test).
@@ -75,30 +117,68 @@ package final class ActionLatencyHUD {
         render()
     }
 
-    /// The panel's text: the header, then one line per run.
-    package var text: NSAttributedString {
+    private func readPalette() -> TextPalette { // theme-scoped
+        let secondary = Palette.textSecondary
+        let tertiary = Palette.textTertiary
+        let primary = Palette.textPrimary
+        let danger = Palette.danger
+        return TextPalette(
+            secondary: secondary,
+            tertiary: tertiary,
+            primary: primary,
+            danger: danger,
+            key: TextPalette.Key(
+                secondary: ColorKey(secondary),
+                tertiary: ColorKey(tertiary),
+                primary: ColorKey(primary),
+                danger: ColorKey(danger)
+            )
+        )
+    }
+
+    private func resolvePalette() -> TextPalette {
+        if let label { return label.performWithTheme { readPalette() } }
+        return ThemeScope.app.perform { readPalette() }
+    }
+
+    private func resolvedText() -> (key: TextCacheKey, value: NSAttributedString) {
         let font = Typography.system(.monospacedDigit, size: TypeScale.caption)
+        let palette = resolvePalette()
+        let key = TextCacheKey(rows: rows, budgetNanos: monitor.budgetNanos, font: font, palette: palette.key)
+        if let cached = cachedText, cached.key == key { return cached }
+        textBuildCount += 1
         let budget = Int(monitor.budgetNanos / 1_000_000)
         let out = NSMutableAttributedString(string: Self.header(budget) + "\n",
-                                            attributes: [.font: font, .foregroundColor: Palette.textSecondary])
+                                            attributes: [.font: font, .foregroundColor: palette.secondary])
         if rows.isEmpty {
-            out.append(NSAttributedString(string: Self.empty, attributes: [.font: font, .foregroundColor: Palette.textTertiary]))
+            out.append(NSAttributedString(string: Self.empty, attributes: [.font: font, .foregroundColor: palette.tertiary]))
         }
         for run in rows {
             let over = run.isOver(budgetNanos: monitor.budgetNanos)
-            let color: NSColor = over ? Palette.danger : run.outcome == .committed ? Palette.textPrimary : Palette.textTertiary
+            let color: NSColor = over ? palette.danger : run.outcome == .committed ? palette.primary : palette.tertiary
             let line = Self.row(String(format: "%6.1f", run.milliseconds), run.entrypoint.rawValue, run.id.rawValue)
             out.append(NSAttributedString(string: line + "\n", attributes: [.font: font, .foregroundColor: color]))
         }
-        return out
+        let result = (key: key, value: out as NSAttributedString)
+        cachedText = result
+        return result
     }
 
+    /// The panel's text: the header, then one line per run.
+    package var text: NSAttributedString { resolvedText().value }
+
     private func render() {
-        label?.attributedStringValue = text
-        label?.sizeToFit()
         guard let panel, let label else { return }
-        panel.setContentSize(NSSize(width: max(label.frame.width + 24, 320), height: label.frame.height + 16))
-        label.setFrameOrigin(NSPoint(x: 12, y: 8))
+        let resolved = resolvedText()
+        guard renderedKey != resolved.key else { return }
+        renderedKey = resolved.key
+        renderApplyCount += 1
+        label.attributedStringValue = resolved.value
+        label.sizeToFit()
+        let nextSize = NSSize(width: max(label.frame.width + 24, 320), height: label.frame.height + 16)
+        if panel.contentLayoutRect.size != nextSize { panel.setContentSize(nextSize) }
+        let nextOrigin = NSPoint(x: 12, y: 8)
+        if label.frame.origin != nextOrigin { label.setFrameOrigin(nextOrigin) }
     }
 
     private func makePanel() -> NSPanel {

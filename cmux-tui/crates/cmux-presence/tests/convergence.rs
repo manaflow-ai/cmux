@@ -212,3 +212,78 @@ fn seeded_fleet_drops_reorders_duplicates_expires_and_resyncs() {
         }
     }
 }
+
+#[test]
+fn delta_between_all_fields_preserves_order_and_shared_redacts_consistently() {
+    let mut old = Presence::new(PresenceId("u-1".into()), Kind::Person, "Alice", 5);
+    old.color = Some("#112233".into());
+    old.avatar_ref = Some("avatar-a".into());
+    old.status = Status::Live;
+    old.location.space = Some("space-a".into());
+    old.location.workspace = Some("ws-a".into());
+    old.location.chat = Some("chat-a".into());
+    old.location.file = Some(FileTarget { path: "a.rs".into(), line: Some(1) });
+    old.doing = Doing::Reading;
+    old.following = Some(PresenceId("f-1".into()));
+    old.lease_ms = DEFAULT_LEASE_MS;
+
+    // Equal or older epoch returns None before cloning.
+    assert!(Delta::between(&old, &old).is_none());
+
+    let mut new = Presence::new(PresenceId("u-1".into()), Kind::Agent, "Bob", 6);
+    new.color = Some("#445566".into());
+    new.avatar_ref = Some("avatar-b".into());
+    new.status = Status::Away;
+    new.location.space = Some("space-b".into());
+    new.location.workspace = Some("ws-b".into());
+    new.location.chat = Some("chat-b".into());
+    new.location.file = Some(FileTarget { path: "b.rs".into(), line: Some(42) });
+    new.doing = Doing::Editing;
+    new.following = Some(PresenceId("f-2".into()));
+    new.lease_ms = TYPING_LEASE_MS;
+
+    let delta = Delta::between(&old, &new).expect("newer epoch yields delta");
+    let wire = serde_json::to_value(&delta).expect("delta serializes");
+    let keys: Vec<_> = wire["changes"]
+        .as_array()
+        .expect("changes array")
+        .iter()
+        .map(|entry| entry.as_object().expect("change object").keys().next().unwrap().as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            "kind",
+            "name",
+            "color",
+            "avatarRef",
+            "status",
+            "space",
+            "workspace",
+            "chat",
+            "file",
+            "doing",
+            "following",
+            "leaseMs",
+        ]
+    );
+    let mut lease = Lease::new(OWNER, old.clone(), 0);
+    assert_eq!(lease.apply(OWNER, delta, 10), Merge::Applied);
+    assert_eq!(lease.get(10), Some(&new));
+
+    // Empty delta (pure renewal) when only epoch advances.
+    let mut renewed = new.clone();
+    renewed.epoch = 7;
+    let empty_delta = Delta::between(&new, &renewed).expect("renewal delta");
+    assert_eq!(lease.apply(OWNER, empty_delta, 20), Merge::Applied);
+    assert_eq!(lease.get(20), Some(&renewed));
+
+    // Person live sharing always strips location.file even with share_agent_files=true.
+    let live_files = Sharing { live: true, private_chat: false, share_agent_files: true };
+    let person_shared = old.shared(live_files).expect("person live shared");
+    assert_eq!(person_shared.location.space, old.location.space);
+    assert_eq!(person_shared.location.workspace, old.location.workspace);
+    assert_eq!(person_shared.location.chat, old.location.chat);
+    assert_eq!(person_shared.location.file, None);
+    assert_eq!(person_shared.following, old.following);
+}

@@ -1,9 +1,9 @@
 public import CmuxNextDaemon
 import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// The daemon's capabilities and its socket, for callers that open their own connection.
-extension DaemonService: DaemonServiceEndpoint, DaemonRecoveryTarget, DaemonHealthTarget, AgentUpdateDaemonTarget {
+extension DaemonService: DaemonServiceEndpoint, StashDaemonEndpoint, DaemonRecoveryTarget, DaemonHealthTarget, AgentUpdateDaemonTarget {
     public var daemonConnectingMessage: String { RefusalStrings.daemonConnecting }
     public func describeFailure(_ error: any Error) -> String { RefusalStrings.describe(error) }
     public var recoveryTarget: any DaemonRecovering { recovery }

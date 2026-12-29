@@ -51,6 +51,7 @@ import sys
 # DerivedData lives inside the workspace on every runner pool.
 SKIPPED_DIRECTORIES = frozenset({".git", "DerivedData"})
 GIT_LOCATION_VARIABLES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"})
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
 
 
 def git_environment() -> dict[str, str]:
@@ -61,12 +62,43 @@ def git_environment() -> dict[str, str]:
     }
 
 
-def digest(path: Path) -> str:
+def _digest_path(path: str | os.PathLike[str], buf: bytearray | None = None) -> str:
+    if _HAS_FILE_DIGEST:
+        with open(path, "rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
     checksum = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            checksum.update(block)
+    if buf is None:
+        buf = bytearray(256 * 1024)
+    view = memoryview(buf)
+    with open(path, "rb") as stream:
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            checksum.update(view[:n])
     return checksum.hexdigest()
+
+
+def digest(path: Path) -> str:
+    return _digest_path(path)
+
+
+def _scan_regular_files(base: str, prefix: str, out: set[str]) -> None:
+    stack = [(base, prefix)]
+    while stack:
+        current, rel_prefix = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    rel = f"{rel_prefix}{entry.name}"
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel + "/"))
+                    elif entry.is_file(follow_symlinks=False):
+                        out.add(rel)
+        except OSError:
+            continue
 
 
 def tracked_paths(workspace: Path) -> set[str] | None:
@@ -90,16 +122,75 @@ def tracked_paths(workspace: Path) -> set[str] | None:
     paths = {os.fsdecode(path) for path in output.split(b"\0") if path}
     packages = workspace / ".ci-source-packages"
     if packages.is_dir():
-        paths.update(
-            path.relative_to(workspace).as_posix()
-            for path in packages.rglob("*")
-            if path.is_file() and not path.is_symlink()
-        )
-    for relative in tuple(paths):
-        parts = relative.split("/")
-        paths.update("/".join(parts[:index]) + "/" for index in range(1, len(parts)))
+        _scan_regular_files(str(packages), ".ci-source-packages/", paths)
+    parents: set[str] = set()
+    for relative in paths:
+        slash = relative.find("/")
+        while slash != -1:
+            parents.add(relative[: slash + 1])
+            slash = relative.find("/", slash + 1)
+    paths.update(parents)
     paths.add("./")
     return paths
+
+
+def _scan_tree(
+    workspace: Path,
+    included_paths: set[str] | None,
+    *,
+    need_mtimes: bool,
+) -> tuple[list[tuple[str, str, int]], list[tuple[str, str, str, int]]]:
+    """Single-pass os.scandir traversal collecting both build input files and directories.
+
+    Avoids double os.walk, per-directory os.listdir, Path.relative_to allocations, and redundant
+    lstat/stat syscalls while preserving exact inclusion, symlink-skipping, and directory-listing
+    digest semantics.
+    """
+    files_out: list[tuple[str, str, int]] = []
+    dirs_out: list[tuple[str, str, str, int]] = []
+    root_str = str(workspace)
+    if os.path.islink(root_str):
+        return files_out, dirs_out
+    if included_paths is not None and "./" not in included_paths:
+        return files_out, dirs_out
+
+    # Stack items: (abs_dir_path, rel_prefix_without_trailing_slash, dir_key)
+    stack: list[tuple[str, str, str]] = [(root_str, "", "./")]
+    while stack:
+        cur_path, rel_prefix, dir_key = stack.pop()
+        try:
+            with os.scandir(cur_path) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        entries.sort(key=lambda e: e.name)
+        dir_names: list[str] = []
+        subdirs: list[tuple[str, str, str]] = []
+        for entry in entries:
+            name = entry.name
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if included_paths is None or rel in included_paths or (rel + "/") in included_paths:
+                dir_names.append(name)
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if name in SKIPPED_DIRECTORIES:
+                    continue
+                sub_key = rel + "/"
+                if included_paths is not None and sub_key not in included_paths:
+                    continue
+                subdirs.append((entry.path, rel, sub_key))
+            elif entry.is_file(follow_symlinks=False):
+                if included_paths is not None and rel not in included_paths:
+                    continue
+                mtime = entry.stat(follow_symlinks=False).st_mtime_ns if need_mtimes else 0
+                files_out.append((rel, entry.path, mtime))
+        dir_digest = hashlib.sha256("\n".join(dir_names).encode()).hexdigest()
+        dir_mtime = os.stat(cur_path).st_mtime_ns if need_mtimes else 0
+        dirs_out.append((dir_key, cur_path, dir_digest, dir_mtime))
+        for item in reversed(subdirs):
+            stack.append(item)
+    return files_out, dirs_out
 
 
 def inputs(workspace: Path, included_paths: set[str] | None = None):
@@ -160,12 +251,13 @@ def listing(path: Path, workspace: Path | None = None, included_paths: set[str] 
 
 def record(workspace: Path) -> dict[str, list]:
     included_paths = tracked_paths(workspace)
-    recorded = {
-        relative: [digest(path), path.stat().st_mtime_ns]
-        for relative, path in inputs(workspace, included_paths)
-    }
-    for key, path in directories(workspace, included_paths):
-        recorded[key] = [listing(path, workspace, included_paths), path.stat().st_mtime_ns]
+    files, dirs = _scan_tree(workspace, included_paths, need_mtimes=True)
+    recorded: dict[str, list] = {}
+    buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+    for rel, full, mtime in files:
+        recorded[rel] = [_digest_path(full, buf), mtime]
+    for key, _full, dir_digest, dir_mtime in dirs:
+        recorded[key] = [dir_digest, dir_mtime]
     return recorded
 
 
@@ -177,19 +269,21 @@ def replay(workspace: Path, recorded: dict[str, list]) -> tuple[int, int]:
     """
     restored = changed = 0
     included_paths = tracked_paths(workspace)
-    for relative, path in inputs(workspace, included_paths):
-        entry = recorded.get(relative)
-        if entry is None or entry[0] != digest(path):
-            os.utime(path)
+    files, dirs = _scan_tree(workspace, included_paths, need_mtimes=False)
+    buf = None if _HAS_FILE_DIGEST else bytearray(256 * 1024)
+    for rel, full, _mtime in files:
+        entry = recorded.get(rel)
+        if entry is None or entry[0] != _digest_path(full, buf):
+            os.utime(full)
             changed += 1
             continue
-        os.utime(path, ns=(entry[1], entry[1]))
+        os.utime(full, ns=(entry[1], entry[1]))
         restored += 1
     # Setting a file's time never moves its directory's, so order is free.
-    for key, path in directories(workspace, included_paths):
+    for key, full, dir_digest, _dir_mtime in dirs:
         entry = recorded.get(key)
-        if entry is not None and entry[0] == listing(path, workspace, included_paths):
-            os.utime(path, ns=(entry[1], entry[1]))
+        if entry is not None and entry[0] == dir_digest:
+            os.utime(full, ns=(entry[1], entry[1]))
     return restored, changed
 
 

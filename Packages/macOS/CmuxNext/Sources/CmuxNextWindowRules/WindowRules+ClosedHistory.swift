@@ -1,26 +1,31 @@
-public import CmuxNextDaemon
-
 /// The daemon's closed history as the app reads it and the undo toast's expected closes
 /// (cmux-window-rules `closed`).
 extension WindowRules {
     /// A closed item's facts as the history rules read them, with its machine.
     public nonisolated struct ClosedFacts: Encodable, Equatable, Sendable {
-        struct Tab: Encodable, Equatable, Sendable {
-            var kind: String
-            var empty: Bool
-            var page: Bool
-            var url: String?
+        public struct Tab: Encodable, Equatable, Sendable {
+            public var kind: String
+            public var empty: Bool
+            public var page: Bool
+            public var url: String?
+
+            public init(kind: String, empty: Bool, page: Bool, url: String?) {
+                self.kind = kind
+                self.empty = empty
+                self.page = page
+                self.url = url
+            }
         }
 
-        var kind: String
-        var grouped: Bool
-        var tabs: [Tab]
-        var machine: String
+        public var kind: String
+        public var grouped: Bool
+        public var tabs: [Tab]
+        public var machine: String
 
-        public init(_ item: ClosedItem, machine: String) {
-            kind = item.kind.rawValue
-            grouped = item.group != nil
-            tabs = item.tabs.map { Tab(kind: $0.kind, empty: $0.empty, page: $0.page != nil, url: $0.url) }
+        public init(kind: String, grouped: Bool, tabs: [Tab], machine: String) {
+            self.kind = kind
+            self.grouped = grouped
+            self.tabs = tabs
             self.machine = machine
         }
     }
@@ -72,9 +77,9 @@ extension WindowRules.OwnerFacts {
     /// `recordedWindow`: this app's window the item's record names; `recordedOpen`: whether the
     /// registry knows it open (nil: unknown); `workspaceWindow`: the window listing its workspace;
     /// `shownHere`: the window Cmd-Shift-T is pressed in shows its live workspace.
-    public init(kind: ClosedItem.Kind, local: Bool, recordedWindow: String?, recordedOpen: Bool?, workspaceWindow: String?,
-                shownHere: Bool = false) {
-        self.kind = kind.rawValue
+    public nonisolated init(kindRawValue: String, local: Bool, recordedWindow: String?, recordedOpen: Bool?, workspaceWindow: String?,
+                            shownHere: Bool = false) {
+        self.kind = kindRawValue
         self.local = local
         self.recordedWindow = recordedWindow
         self.recordedOpen = recordedOpen
@@ -103,9 +108,9 @@ extension WindowRules.UndoState {
 }
 
 extension WindowRules.RecordedItem {
-    public init(id: String, kind: ClosedItem.Kind?, pane: String?, tabs: Int) {
+    public nonisolated init(id: String, kindRawValue: String?, pane: String?, tabs: Int) {
         self.id = id
-        self.kind = kind?.rawValue ?? "other"
+        self.kind = kindRawValue ?? "other"
         self.pane = pane
         self.tabs = tabs
     }

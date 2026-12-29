@@ -185,9 +185,10 @@ pub fn closer(rng: &mut Rng) -> &'static str {
 
 /// A long markdown answer: `sections` headed sections, for long transcripts.
 pub fn long_answer(rng: &mut Rng, sections: usize) -> String {
-    let mut out = String::new();
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(sections.saturating_mul(260));
     for i in 0..sections {
-        out.push_str(&format!("## Part {}\n\n{}\n\n", i + 1, closer(rng)));
+        let _ = write!(out, "## Part {}\n\n{}\n\n", i + 1, closer(rng));
     }
     out
 }
@@ -209,6 +210,7 @@ pub fn plan_steps(rng: &mut Rng) -> Vec<String> {
 /// One file edit: (before, after, unified diff of one hunk). The before text is a small source
 /// file; the after text changes two lines and adds one.
 pub fn edit(rng: &mut Rng, path: &str) -> (String, String, String) {
+    use std::fmt::Write as _;
     let n = rng.range(8, 18) as usize;
     let lang_comment = if path.ends_with(".rs")
         || path.ends_with(".swift")
@@ -219,25 +221,40 @@ pub fn edit(rng: &mut Rng, path: &str) -> (String, String, String) {
     } else {
         "#"
     };
-    let before: Vec<String> =
-        (0..n).map(|i| format!("{lang_comment} line {} of {path}", i + 1)).collect();
     let at = rng.range(2, (n - 3) as u64) as usize;
-    let changed = format!("{lang_comment} changed: keep the budget per host (line {})", at + 1);
-    let added = format!("{lang_comment} added: cap the delay at backoff.max_ms");
-    let mut after = before.clone();
-    if let Some(line) = after.get_mut(at) {
-        line.clone_from(&changed);
-    }
-    after.insert(at + 1, added.clone());
     let lo = at.saturating_sub(2);
     let hi_old = (at + 3).min(n);
-    let mut diff = format!("@@ -{},{} +{},{} @@\n", lo + 1, hi_old - lo, lo + 1, hi_old - lo + 1);
-    for (i, line) in before.iter().enumerate().take(hi_old).skip(lo) {
+
+    let line_est = lang_comment.len() + path.len() + 14;
+    let mut before = String::with_capacity(n * line_est);
+    let mut after = String::with_capacity((n + 1) * (line_est + 32));
+    let mut diff = String::with_capacity(32 + (hi_old - lo + 2) * (line_est + 32));
+    let _ = writeln!(diff, "@@ -{},{} +{},{} @@", lo + 1, hi_old - lo, lo + 1, hi_old - lo + 1);
+
+    for i in 0..n {
+        let line_no = i + 1;
+        let _ = writeln!(before, "{lang_comment} line {line_no} of {path}");
         if i == at {
-            diff.push_str(&format!("-{line}\n+{changed}\n+{added}\n"));
+            let _ = writeln!(
+                after,
+                "{lang_comment} changed: keep the budget per host (line {line_no})"
+            );
+            let _ = writeln!(after, "{lang_comment} added: cap the delay at backoff.max_ms");
         } else {
-            diff.push_str(&format!(" {line}\n"));
+            let _ = writeln!(after, "{lang_comment} line {line_no} of {path}");
+        }
+        if i >= lo && i < hi_old {
+            if i == at {
+                let _ = writeln!(diff, "-{lang_comment} line {line_no} of {path}");
+                let _ = writeln!(
+                    diff,
+                    "+{lang_comment} changed: keep the budget per host (line {line_no})"
+                );
+                let _ = writeln!(diff, "+{lang_comment} added: cap the delay at backoff.max_ms");
+            } else {
+                let _ = writeln!(diff, " {lang_comment} line {line_no} of {path}");
+            }
         }
     }
-    (before.join("\n") + "\n", after.join("\n") + "\n", diff)
+    (before, after, diff)
 }

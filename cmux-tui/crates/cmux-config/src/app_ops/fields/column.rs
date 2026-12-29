@@ -40,7 +40,11 @@ impl Ctx<'_> {
             None => {
                 self.diags.push(invalid(
                     key,
-                    format!("expected points from {} to {}", lo as i64, hi as i64),
+                    format!(
+                        "expected points from {} to {}",
+                        crate::value::f64_to_i64_saturating(lo),
+                        crate::value::f64_to_i64_saturating(hi),
+                    ),
                 ));
                 default
             }

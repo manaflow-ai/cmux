@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// `value`, changing at most once per `dwellMs`: a change inside the dwell waits for its end, and
-/// only the newest waiting value then shows, so a burst collapses to one change. Hibernates its
-/// dwell timer while the page is hidden and flushes on visibility restore once the dwell elapsed.
+/// only the newest waiting value then shows, so a burst collapses to one change.
 export function useDwell<T>(value: T, dwellMs: number): T {
   const [shown, setShown] = useState(value);
   // The first value is held too: a part that mounts mid-burst (a new kind in the hat's header) shows
@@ -12,47 +11,53 @@ export function useDwell<T>(value: T, dwellMs: number): T {
   const shownAt = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (Object.is(value, shown)) return;
-    const start = Date.now();
+    const now = Date.now();
     const dueAt = (shownAt.current ?? mountedAt) + dwellMs;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let active = true;
-    const clear = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    const show = (at: number) => {
-      timer = undefined;
-      if (!active) return;
-      active = false;
-      shownAt.current = at;
+    const show = () => {
+      shownAt.current = Date.now();
       setShown(value);
     };
-    if (dueAt <= start) {
-      show(start);
+    if (dueAt - now <= 0) {
+      show();
       return;
     }
-    const arm = (at: number) => {
-      if (!active || timer !== undefined) return;
-      const left = dueAt - at;
-      if (left <= 0) {
-        show(at);
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      show();
+    };
+    const arm = (at = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - at);
+      if (remaining === 0) {
+        finish();
         return;
       }
-      // timeout: dwell timer collapsing rapid bursts; hibernates while hidden.
-      timer = setTimeout(() => show(Date.now()), left);
+      // timeout: coalesce rapid subagent state transitions within dwell window (hibernates while hidden)
+      timer = setTimeout(finish, remaining);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
-    if (!isPageHidden()) arm(start);
+    arm(now);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
     return () => {
-      active = false;
-      clear();
+      done = true;
       unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [value, shown, dwellMs, mountedAt]);
   return shown;

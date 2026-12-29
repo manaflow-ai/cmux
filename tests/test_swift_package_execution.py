@@ -153,6 +153,8 @@ class SwiftPackageExecutionTests(unittest.TestCase):
                 "FAKE_SWIFT_STATUS": str(status),
                 "SELECTED_PACKAGES": str(selected),
                 "SELECTED_COUNT": str(len(selected_packages)),
+                "HOME": str(root),
+                "GIT_CONFIG_GLOBAL": str(root / ".gitconfig"),
                 "RUNNER_TEMP": str(root),
                 "TMPDIR": str(root),
             }

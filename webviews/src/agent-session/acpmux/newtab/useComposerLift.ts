@@ -8,6 +8,7 @@
 // field height, below-composer siblings and portaled suggestions popover move as one rigid motion
 // with zero overshoot, zero bottom bounce on single-line wraps, and zero ResizeObserver loops.
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { declareMove } from "../../../layout/motionContract";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { motionMode } from "../../../ui/motion/motionMode";
@@ -431,9 +432,30 @@ export function useComposerLift(
       }
     };
 
+    let stopVisibleSync: (() => void) | null = null;
+    const deferUntilVisible = () => {
+      if (disposed || stopVisibleSync) return;
+      stopVisibleSync = onPageVisibilityChange((hidden) => {
+        if (hidden || disposed) return;
+        const stop = stopVisibleSync;
+        stopVisibleSync = null;
+        stop?.();
+        applyFromLayout(true);
+      }, screen.ownerDocument);
+    };
+    const clearVisibleSync = () => {
+      if (!stopVisibleSync) return;
+      stopVisibleSync();
+      stopVisibleSync = null;
+    };
+
     /** Handles `FIELD_GROWTH_EVENT` so the upward lift rides the field's exact spring and clock. */
     const onFieldGrowth = (event: Event) => {
       if (disposed) return;
+      if (isPageHidden(screen.ownerDocument)) {
+        deferUntilVisible();
+        return;
+      }
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof view.HTMLElement)) return;
       // Outside value changes (e.g. send clear) land immediately unless claimed; resize observer handles them.
@@ -453,6 +475,10 @@ export function useComposerLift(
         if (seq === growthSeq) growthQueued = false;
         if (pendingGrowthRef.current === pending) pendingGrowthRef.current = null;
         if (disposed || seq !== growthSeq || !target.isConnected || !composer.isConnected) return;
+        if (isPageHidden(screen.ownerDocument)) {
+          deferUntilVisible();
+          return;
+        }
 
         const currentFieldHeight = target.getBoundingClientRect().height;
         const remainingFieldGrowth = detail.to - currentFieldHeight;
@@ -511,6 +537,11 @@ export function useComposerLift(
     /** Applies lift from ResizeObserver or anchor sync (mount, window resize, reduced motion, non-field edits). */
     const applyFromLayout = (fromSync = false) => {
       if (disposed) return;
+      if (isPageHidden(screen.ownerDocument)) {
+        deferUntilVisible();
+        return;
+      }
+      clearVisibleSync();
       const screenWidth = screen.clientWidth;
       const screenHeight = screen.clientHeight;
       const composerRect = composer.getBoundingClientRect();
@@ -662,6 +693,7 @@ export function useComposerLift(
 
     return () => {
       disposed = true;
+      clearVisibleSync();
       growthQueued = false;
       pendingGrowthRef.current = null;
       composer.removeEventListener(FIELD_GROWTH_EVENT, onFieldGrowth);

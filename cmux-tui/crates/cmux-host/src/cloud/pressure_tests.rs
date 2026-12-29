@@ -134,3 +134,21 @@ fn a_pause_starts_the_tracker_over() {
         "a gap at the bound is no pause"
     );
 }
+
+#[test]
+fn parse_handles_oom_kill_at_start_and_recovers_after_malformed_line() {
+    let mem = "MemAvailable: 2048 kB\nMemTotal: 4096 kB\n";
+    let stat = "cpu0 1 2 3 4\nprocs_running 2\ncpu1 1 2 3 4\n";
+    // oom_kill on very first line of vmstat.
+    let r1 = parse(mem, "oom_kill 7\nother 1\n", stat).expect("first-line oom_kill");
+    assert_eq!(r1.oom_kills, 7);
+    assert_eq!(r1.cpus, 2);
+    assert_eq!(r1.run_queue, 1);
+
+    // Malformed first oom_kill followed by valid second oom_kill.
+    let r2 = parse(mem, "other 1\noom_kill bad\noom_kill 11\n", stat).expect("second oom_kill");
+    assert_eq!(r2.oom_kills, 11);
+
+    // Quiet pressure returns None without building an object.
+    assert!(Pressure::default().to_json().is_none());
+}

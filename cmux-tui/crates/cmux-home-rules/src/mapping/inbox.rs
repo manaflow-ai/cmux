@@ -289,7 +289,7 @@ pub fn map_rows(
 /// `HomeInboxMapping.merged`: two newest-first lists as one, the owner's order kept; another row
 /// goes before an owned row only when it is newer.
 fn merged<T>(owned: Vec<(T, f64)>, others: Vec<(T, f64)>) -> Vec<T> {
-    let mut result = Vec::with_capacity(owned.len() + others.len());
+    let mut result = Vec::with_capacity(owned.len().saturating_add(others.len()));
     let mut owned = owned.into_iter().peekable();
     let mut others = others.into_iter().peekable();
     loop {
@@ -307,6 +307,82 @@ fn merged<T>(owned: Vec<(T, f64)>, others: Vec<(T, f64)>) -> Vec<T> {
     result
 }
 
+/// Normalized `(head, [f0, f1, f2])` pieces of `time_key` without allocating a `String`.
+#[inline]
+fn time_key_parts(time: &str) -> (&str, [char; 3]) {
+    let plain = time.strip_suffix('Z').unwrap_or(time);
+    let trimmed = plain.trim_start_matches('.');
+    let (head, frac) = match trimmed.split_once('.') {
+        Some((head, frac)) => (head, frac),
+        None => (trimmed, ""),
+    };
+    let mut chars = frac.chars();
+    let frac3 =
+        [chars.next().unwrap_or('0'), chars.next().unwrap_or('0'), chars.next().unwrap_or('0')];
+    (head, frac3)
+}
+
+/// Exact lexicographical comparison of `time_key(a)` vs `time_key(b)` without allocation.
+#[inline]
+fn cmp_time_key(a: &str, b: &str) -> std::cmp::Ordering {
+    let (ha, fa) = time_key_parts(a);
+    let (hb, fb) = time_key_parts(b);
+    let common = ha.len().min(hb.len());
+    let cmp_prefix = ha.as_bytes().get(..common).cmp(&hb.as_bytes().get(..common));
+    if cmp_prefix != std::cmp::Ordering::Equal {
+        return cmp_prefix;
+    }
+    if ha.len() == hb.len() {
+        return fa.cmp(&fb);
+    }
+    // When one `head` is a proper prefix of the other, `time_key` puts `'.'` right after the
+    // shorter `head`, so compare `'.'` against the next byte of the longer `head` (and if equal,
+    // fall back to full string compare).
+    let (longer_tail, flip) = if ha.len() < hb.len() {
+        (hb.get(common..).unwrap_or_default(), false)
+    } else {
+        (ha.get(common..).unwrap_or_default(), true)
+    };
+    let ord = match longer_tail.as_bytes().first().copied() {
+        Some(next) if next != b'.' => b'.'.cmp(&next),
+        _ => time_key(a).cmp(&time_key(b)),
+    };
+    if flip { ord.reverse() } else { ord }
+}
+
+fn sort_ordered_rows(mut pinned: Vec<Row>, mut rest: Vec<Row>) -> Vec<Row> {
+    pinned.sort_by(|a, b| {
+        (a.pin_position.unwrap_or(u64::MAX), &a.id)
+            .cmp(&(b.pin_position.unwrap_or(u64::MAX), &b.id))
+    });
+    rest.sort_by(|a, b| cmp_time_key(&b.activity_at, &a.activity_at).then_with(|| a.id.cmp(&b.id)));
+    pinned.reserve(rest.len());
+    pinned.extend(rest);
+    pinned
+}
+
+/// Owned version of [`ordered`]: moves rows without cloning.
+fn ordered_owned(lists: Vec<Vec<Row>>) -> Vec<Row> {
+    let non_empty_count = lists.iter().filter(|list| !list.is_empty()).count();
+    if non_empty_count == 0 {
+        return Vec::new();
+    }
+    if non_empty_count == 1 {
+        return lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default();
+    }
+    let total: usize = lists.iter().map(Vec::len).sum();
+    let mut pinned: Vec<Row> = Vec::new();
+    let mut rest: Vec<Row> = Vec::with_capacity(total);
+    for row in lists.into_iter().flatten() {
+        if row.pinned {
+            pinned.push(row);
+        } else {
+            rest.push(row);
+        }
+    }
+    sort_ordered_rows(pinned, rest)
+}
+
 /// `HomeInboxMapping.ordered`: several owners' rows as one list. With one non-empty list, its own
 /// order; else pinned rows by pin position (none last, then id), then the rest newest first (id).
 pub fn ordered(lists: &[Vec<Row>]) -> Vec<Row> {
@@ -319,22 +395,15 @@ pub fn ordered(lists: &[Vec<Row>]) -> Vec<Row> {
     }
     let total: usize = lists.iter().map(Vec::len).sum();
     let mut pinned: Vec<Row> = Vec::new();
-    let mut rest: Vec<(String, Row)> = Vec::with_capacity(total);
+    let mut rest: Vec<Row> = Vec::with_capacity(total);
     for row in lists.iter().flatten() {
         if row.pinned {
             pinned.push(row.clone());
         } else {
-            rest.push((time_key(&row.activity_at), row.clone()));
+            rest.push(row.clone());
         }
     }
-    pinned.sort_by(|a, b| {
-        (a.pin_position.unwrap_or(u64::MAX), &a.id)
-            .cmp(&(b.pin_position.unwrap_or(u64::MAX), &b.id))
-    });
-    rest.sort_by(|(ka, a), (kb, b)| kb.cmp(ka).then_with(|| a.id.cmp(&b.id)));
-    pinned.reserve(rest.len());
-    pinned.extend(rest.into_iter().map(|(_, row)| row));
-    pinned
+    sort_ordered_rows(pinned, rest)
 }
 
 /// `HomeInboxMapping.timeKey`: an RFC 3339 UTC time with exactly three fraction digits, so two
@@ -347,7 +416,7 @@ pub fn time_key(time: &str) -> String {
         Some((head, frac)) => (head, frac),
         None => (trimmed, ""),
     };
-    let mut out = String::with_capacity(head.len() + 4);
+    let mut out = String::with_capacity(head.len().saturating_add(4));
     out.push_str(head);
     out.push('.');
     let mut frac_chars = frac.chars();
@@ -544,7 +613,10 @@ pub fn edit(reply: Option<Response>, is_cloud: bool, now: u64, edit: &Edit) -> E
             let positions: Vec<Placed> = ids
                 .iter()
                 .enumerate()
-                .map(|(offset, id)| Placed { id: id.clone(), position: now + offset as u64 })
+                .map(|(offset, id)| Placed {
+                    id: id.clone(),
+                    position: now.saturating_add(offset as u64),
+                })
                 .collect();
             place(&mut reply, &positions)
         }
@@ -690,4 +762,42 @@ struct EditRequest {
 pub fn edit_op(request: &Value) -> Result<Value, OpError> {
     let request: EditRequest = ops::parse(request)?;
     ops::reply(&edit(request.reply, request.is_cloud, request.now, &request.edit))
+}
+
+/// Runs `mapping` inbox ops directly from request bytes to reply bytes without `Value` trees.
+pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
+    match name {
+        "inboxRows" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: RowsRequest| {
+                map_rows(&r.owned, &r.listed, &r.pins, &r.unread_marks)
+            })
+        }
+        "inboxOrdered" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 2 << 20),
+            |r: OrderedRequest| RowsReply { rows: ordered_owned(r.lists) },
+        ),
+        "timeKey" => {
+            ops::typed_bytes_ok(bytes, |r: TimeKeyRequest| KeyReply { key: time_key(&r.time) })
+        }
+        "inboxNote" => ops::typed_bytes_ok(bytes, |r: NoteRequest| NoteReply {
+            refresh: note(&r.event, r.is_cloud),
+        }),
+        "inboxAccept" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: AcceptRequest| {
+                accept(r.current.as_ref(), r.next, r.pending_writes)
+            })
+        }
+        "inboxSeed" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: SeedRequest| {
+                SeedReply { reply: seed(r.answered, r.current.as_ref(), r.last) }
+            })
+        }
+        "inboxEdit" => {
+            ops::typed_bytes_ok_sized(bytes, bytes.len().clamp(256, 1 << 20), |r: EditRequest| {
+                edit(r.reply, r.is_cloud, r.now, &r.edit)
+            })
+        }
+        _ => None,
+    }
 }

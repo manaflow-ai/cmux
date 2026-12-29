@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextWakeups
 
@@ -31,17 +30,7 @@ enum DaemonRecoveryStrings {
                 .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
             return "Restoring sessions… \(waited)"
         },
-        describe: { error in
-            if case DaemonError.sessionRestoreTimedOut = error {
-                return "cmux is still restoring your terminals. This is taking longer than 2 minutes; cmux keeps trying."
-            }
-            if case DaemonError.missingCapabilities(let names) = error {
-                return DaemonCapability.isServedByBundledDaemon(names.first ?? "")
-                    ? "cmux’s background service is out of date. Quit and reopen cmux to update it."
-                    : "Not available in this version of cmux yet."
-            }
-            return String(describing: error)
-        })
+        describe: { String(describing: $0) })
     static var diskFull: String { diskFull(using: defaultRefusals) }
     static func diskFull(using refusals: DaemonRecoveryRefusalCopy) -> String {
         String(format: String(localized: "daemon.recovery.diskFull",
@@ -66,14 +55,14 @@ enum DaemonRecoveryStrings {
 /// is lost, and the automatic restart already runs the same replace without asking.
 enum DaemonRestart {
     /// Runs Restart cmux-tui.
-    static func restart(_ recovery: any DaemonRecovering) {
+    static func restart(_ recovery: any DaemonRecoveryControlling) {
         // task-owner: one restart per click; DaemonRecovery ignores another while one runs
         Task { await recovery.restart(automatic: false) }
     }
 
     /// What the restart shows while it runs or after it failed, or that the start failed on a
     /// full disk (restore fuzz h2); nil otherwise.
-    static func status(_ recovery: any DaemonRecovering) -> String? {
+    static func status(_ recovery: any DaemonRecoveryControlling) -> String? {
         if recovery.isRestarting { return DaemonRecoveryStrings.restarting }
         if recovery.restartFailure != nil { return DaemonRecoveryStrings.failed }
         return recovery.startFailure?.isDiskFull == true ? DaemonRecoveryStrings.diskFull(using: recovery.refusalCopy) : nil
@@ -88,7 +77,7 @@ enum DaemonRestart {
 /// 2026-11-22: "i dont know what kind of decision a "try again" would be other than "ok i guess
 /// ill click this."" The window becoming key (the person came to look) tries at once instead.
 final class DaemonRecoveryControls: NSStackView {
-    private let recovery: any DaemonRecovering
+    private let recovery: any DaemonRecoveryControlling
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let restartButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private var observation: Task<Void, Never>?
@@ -96,7 +85,7 @@ final class DaemonRecoveryControls: NSStackView {
     /// The window shows a failure: the controls show only then.
     var isOffered = false { didSet { refresh() } }
 
-    init(recovery: any DaemonRecovering) {
+    init(recovery: any DaemonRecoveryControlling) {
         self.recovery = recovery
         super.init(frame: .zero)
         orientation = .vertical

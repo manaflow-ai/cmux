@@ -99,6 +99,49 @@ const CODEX: HarnessModeMenu = {
   remoteStart: { id: "ask", name: "Ask" },
 };
 
+type MenuMeta = {
+  readonly rowIds: ReadonlySet<string>;
+  readonly hiddenIds: ReadonlySet<string>;
+  readonly rowById: ReadonlyMap<string, HarnessModeRow>;
+  readonly highestRow: HarnessModeRow | undefined;
+  readonly remoteStartId: string;
+  readonly remoteStartName: string;
+  readonly pickableIds: readonly string[];
+};
+
+function buildMenuMeta(menu: HarnessModeMenu): MenuMeta {
+  const rowIds = new Set<string>();
+  const rowById = new Map<string, HarnessModeRow>();
+  for (let i = 0; i < menu.rows.length; i += 1) {
+    const row = menu.rows[i]!;
+    rowIds.add(row.id);
+    if (!rowById.has(row.id)) rowById.set(row.id, row);
+  }
+  const hiddenIds = new Set<string>(menu.hidden);
+  const highestRow = rowById.get(menu.highest);
+  const remoteStartId = menu.remoteStart.id;
+  const remoteStartName = rowById.get(remoteStartId)?.name ?? menu.remoteStart.name ?? remoteStartId;
+  const pickableIds: string[] = [remoteStartId];
+  if (menu.cloudPickable !== undefined) pickableIds.push(menu.cloudPickable);
+  pickableIds.push(menu.highest);
+  return { rowIds, hiddenIds, rowById, highestRow, remoteStartId, remoteStartName, pickableIds };
+}
+
+const CLAUDE_META = buildMenuMeta(CLAUDE);
+const CODEX_META = buildMenuMeta(CODEX);
+const customMenuMeta = new WeakMap<HarnessModeMenu, MenuMeta>();
+
+function menuMeta(menu: HarnessModeMenu): MenuMeta {
+  if (menu === CLAUDE) return CLAUDE_META;
+  if (menu === CODEX) return CODEX_META;
+  let meta = customMenuMeta.get(menu);
+  if (meta === undefined) {
+    meta = buildMenuMeta(menu);
+    customMenuMeta.set(menu, meta);
+  }
+  return meta;
+}
+
 /** The family's own menu (by acpmux family, else harness id: a second Claude account's profile is `claude-…`), when the harness reports at least one of its modes. Adapters reporting other ids show what they report. */
 export function harnessModeMenu(
   family: string | undefined,
@@ -106,13 +149,18 @@ export function harnessModeMenu(
   reported: readonly string[],
 ): HarnessModeMenu | undefined {
   const menu = familyMenu(family, harness);
-  return menu?.rows.some((row) => reported.includes(row.id)) ? menu : undefined;
+  if (!menu) return undefined;
+  const { rowIds } = menuMeta(menu);
+  for (let i = 0; i < reported.length; i += 1) {
+    if (rowIds.has(reported[i]!)) return menu;
+  }
+  return undefined;
 }
 
 /** Family's highest permission level (Claude's Bypass permissions, Codex's Full access): the mode to show and start in when nothing chose one (Leo 2026-10-23: "if you don't know what to switch to, typically just switch to the highest permission level"). None for unlisted harnesses. */
 export function highestMode(family: string | undefined, harness: string | undefined): HarnessModeRow | undefined {
   const menu = familyMenu(family, harness);
-  return menu?.rows.find((row) => row.id === menu.highest);
+  return menu ? menuMeta(menu).highestRow : undefined;
 }
 
 /** Asking mode a new chat starts in on a Cloud machine when it asks (`remoteStart`), named as the harness's menu names it. None for unlisted harnesses: the machine decides and the chip shows its generic label. */
@@ -122,8 +170,8 @@ export function remoteStartMode(
 ): { id: string; name: string } | undefined {
   const menu = familyMenu(family, harness);
   if (!menu) return undefined;
-  const { id, name } = menu.remoteStart;
-  return { id, name: menu.rows.find((row) => row.id === id)?.name ?? name ?? id };
+  const meta = menuMeta(menu);
+  return { id: meta.remoteStartId, name: meta.remoteStartName };
 }
 
 /** acpmux's full-access mode ids (`FULL_ACCESS_MODES`, hub/start_mode.rs): a start-mode answer in one means new chats start in full access. */
@@ -141,18 +189,20 @@ export function cloudStartMode(
   harness: string | undefined,
   level: { modeId: string } | null | undefined,
 ): { id: string; name: string } | undefined {
-  const asking = remoteStartMode(family, harness);
-  const highest = highestMode(family, harness);
-  if (!asking || !highest) return asking;
-  if (level?.modeId && !FULL_ACCESS_MODE_IDS.has(level.modeId)) return asking;
+  const menu = familyMenu(family, harness);
+  if (!menu) return undefined;
+  const meta = menuMeta(menu);
+  const highest = meta.highestRow;
+  if (!highest || (level?.modeId && !FULL_ACCESS_MODE_IDS.has(level.modeId))) {
+    return { id: meta.remoteStartId, name: meta.remoteStartName };
+  }
   return { id: highest.id, name: highest.name };
 }
 
 /** Modes a Cloud start can be picked into: asking mode, `cloudPickable` (Claude's Auto) and highest level. Other non-asking modes (Accept edits) need the person's own proof, which a Cloud start does not carry. None for unlisted harnesses. */
 export function cloudPickableModes(family: string | undefined, harness: string | undefined): string[] | undefined {
   const menu = familyMenu(family, harness);
-  if (!menu) return undefined;
-  return [menu.remoteStart.id, menu.cloudPickable, menu.highest].filter((id): id is string => id !== undefined);
+  return menu ? menuMeta(menu).pickableIds.slice() : undefined;
 }
 
 /** Agent a Cloud machine starts when the send names none: acpmux's default, Claude (default_harness.rs). */
@@ -166,9 +216,11 @@ export function cloudStartAgent(
   family: string | undefined,
   harness: string | undefined,
 ): { family: string | undefined; harness: string | undefined; named: boolean } {
-  const id = (family ?? harness ?? "").toLowerCase();
+  const primary = family ?? harness;
+  if (!primary) return { family: CLOUD_DEFAULT_AGENT, harness: CLOUD_DEFAULT_AGENT, named: false };
+  const primaryLower = primary.toLowerCase();
   // No harness yet (none installed, or still listing): the send names none.
-  if (!id || id === UNII || (harness ?? "").toLowerCase() === UNII)
+  if (primaryLower === UNII || (harness !== undefined && harness.toLowerCase() === UNII))
     return { family: CLOUD_DEFAULT_AGENT, harness: CLOUD_DEFAULT_AGENT, named: false };
   // A Mac-only profile routing Claude Code or Codex (claude-sr2, claude-cr, codex-acp: harness file in ~/.config/cmux/harnesses or discovered launcher) isn't on a Cloud machine, which carries the agents themselves (web/services/vms/images/agents.ts): run the base agent, since naming the profile was refused as `agent_session.harness_missing` (cmux#51731).
   const base = cloudMachineAgent(harness) ?? cloudMachineAgent(family);
@@ -182,9 +234,11 @@ export const CLOUD_MACHINE_AGENTS: ReadonlySet<string> = new Set(["claude", "cod
 
 /** Cloud machine's agent for a harness id: itself if supported, the base agent for a Claude/Codex profile (`claude-sr2` → `claude`), else none. */
 function cloudMachineAgent(value: string | undefined): string | undefined {
-  const id = (value ?? "").toLowerCase();
+  if (!value) return undefined;
+  const id = value.toLowerCase();
   if (CLOUD_MACHINE_AGENTS.has(id) || id === "gemini" || id === "grok") return id;
-  for (const base of ["claude", "codex"]) if (id.startsWith(`${base}-`) || id.startsWith(`${base}_`)) return base;
+  if (id.startsWith("claude-") || id.startsWith("claude_")) return "claude";
+  if (id.startsWith("codex-") || id.startsWith("codex_")) return "codex";
   return undefined;
 }
 
@@ -198,25 +252,40 @@ export function harnessFamilyMenu(
 
 /** Native label for a reported mode id, with a safe Full access fallback for older adapters. */
 export function harnessModeName(family: string | undefined, harness: string | undefined, modeId: string): string {
-  const row = familyMenu(family, harness)?.rows.find((candidate) => candidate.id === modeId);
-  if (row) return row.name;
+  const menu = familyMenu(family, harness);
+  if (menu) {
+    const row = menuMeta(menu).rowById.get(modeId);
+    if (row) return row.name;
+  }
   if (modeId === "bypassPermissions") return "Bypass permissions";
   if (modeId === "agent-full-access") return "Full access";
   return "Full access";
 }
 
+function familyMenuOf(value: string | undefined): HarnessModeMenu | undefined {
+  if (!value) return undefined;
+  const first = value.charCodeAt(0);
+  // Fast exit when first char is neither 'c' (99) nor 'C' (67).
+  if (first !== 99 && first !== 67) return undefined;
+  const id = value.toLowerCase();
+  if (id === "claude" || id.startsWith("claude-") || id.startsWith("claude_")) return CLAUDE;
+  if (id === "codex" || id.startsWith("codex-") || id.startsWith("codex_")) return CODEX;
+  return undefined;
+}
+
 function familyMenu(family: string | undefined, harness: string | undefined): HarnessModeMenu | undefined {
-  const of = (value: string | undefined) => {
-    const id = (value ?? "").toLowerCase();
-    if (id === "claude" || id.startsWith("claude-") || id.startsWith("claude_")) return CLAUDE;
-    if (id === "codex" || id.startsWith("codex-") || id.startsWith("codex_")) return CODEX;
-    return undefined;
-  };
-  return of(family) ?? of(harness);
+  return familyMenuOf(family) ?? familyMenuOf(harness);
 }
 
 export type ReportedMode = { id: string; name: string; description?: string };
 export type ShownMode = ReportedMode & { recommended?: boolean; icon?: ModeIconName };
+
+function hasReportedId(reported: readonly ReportedMode[], id: string): boolean {
+  for (let i = 0; i < reported.length; i += 1) {
+    if (reported[i]!.id === id) return true;
+  }
+  return false;
+}
 
 /** Rows to show for what the harness reported: the family's own rows in its order and labels, then other reported modes as reported (`hidden` ones only while `current`, so the button can name them). */
 export function shownModes(
@@ -224,22 +293,38 @@ export function shownModes(
   reported: readonly ReportedMode[],
   current?: string,
 ): ShownMode[] {
-  if (!menu) return [...reported];
-  const ids = new Set(reported.map((mode) => mode.id));
-  const own: ShownMode[] = menu.rows
-    .filter((row) => ids.has(row.id))
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      ...(row.recommended ? { recommended: true } : {}),
-      ...(row.icon ? { icon: row.icon } : {}),
-    }));
-  const known = new Set(menu.rows.map((row) => row.id));
-  const rest = reported.filter(
-    (mode) => !known.has(mode.id) && (!menu.hidden.includes(mode.id) || mode.id === current),
-  );
-  return [...own, ...rest];
+  if (!menu) return reported.slice();
+  const count = reported.length;
+  if (count === 0) return [];
+  const meta = menuMeta(menu);
+  let reportedIds: Set<string> | undefined;
+  if (count > 8) {
+    reportedIds = new Set<string>();
+    for (let i = 0; i < count; i += 1) reportedIds.add(reported[i]!.id);
+  }
+  const out: ShownMode[] = [];
+  const rows = menu.rows;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (reportedIds !== undefined ? reportedIds.has(row.id) : hasReportedId(reported, row.id)) {
+      const shown: ShownMode = {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+      };
+      if (row.recommended) shown.recommended = true;
+      if (row.icon) shown.icon = row.icon;
+      out.push(shown);
+    }
+  }
+  const { rowIds, hiddenIds } = meta;
+  for (let i = 0; i < count; i += 1) {
+    const mode = reported[i]!;
+    if (!rowIds.has(mode.id) && (!hiddenIds.has(mode.id) || mode.id === current)) {
+      out.push(mode);
+    }
+  }
+  return out;
 }
 
 /** Badge on the mode the harness recommends, as Claude Code's menu labels Auto. */

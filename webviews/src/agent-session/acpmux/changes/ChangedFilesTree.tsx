@@ -52,7 +52,14 @@ export function ChangedFilesTree({
     },
     [disclosure, fadeWidth],
   );
-  const byDisplay = useMemo(() => new Map(files.map((file) => [file.displayPath, file])), [files]);
+  const byDisplay = useMemo(() => {
+    const map = new Map<string, TurnFile>();
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      map.set(file.displayPath, file);
+    }
+    return map;
+  }, [files]);
   // The tree keeps the renderer it was built with; it reads the current files through a ref.
   const filesRef = useRef(byDisplay);
   useLayoutEffect(() => {
@@ -76,7 +83,16 @@ export function ChangedFilesTree({
       measureStats,
     );
   };
-  const selectedDisplay = files.find((file) => file.path === selected)?.displayPath;
+  let selectedDisplay: string | undefined;
+  if (selected !== undefined) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      if (file.path === selected) {
+        selectedDisplay = file.displayPath;
+        break;
+      }
+    }
+  }
   const modelRef = useRef<Parameters<typeof selectOnlyPierreFileTreePath>[0] | null>(null);
   // Pierre reports selection from clicks and keys; only file rows map to a diff. A folder row's
   // click toggles the folder and selects it too: the highlight goes back to the shown file, so a
@@ -107,7 +123,16 @@ export function ChangedFilesTree({
   const [filter, setFilter] = useState("");
   const displayPaths = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    return files.map((file) => file.displayPath).filter((path) => !query || path.toLowerCase().includes(query));
+    const out: string[] = [];
+    if (!query) {
+      for (let i = 0; i < files.length; i += 1) out.push(files[i]!.displayPath);
+      return out;
+    }
+    for (let i = 0; i < files.length; i += 1) {
+      const path = files[i]!.displayPath;
+      if (path.toLowerCase().includes(query)) out.push(path);
+    }
+    return out;
   }, [files, filter]);
   // useFileTree builds its model once; later changes go through the model.
   const { model } = useFileTree({
