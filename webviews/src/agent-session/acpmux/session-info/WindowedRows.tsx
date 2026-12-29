@@ -143,6 +143,8 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
   const settled = useRef(false);
   // The window the boxes were last sized for (its start, end, length and kept row).
   const sized = useRef("");
+  const pendingSize = useRef(false);
+  const syncLayoutRef = useRef<() => void>(() => {});
   // The last committed ARIA layout so unchanged parent re-renders skip walking mounted rows.
   const aria = useRef<{ shape: string; before: number; after: number; keys: Map<number, Key | null> } | null>(null);
   // The keys of the mounted rows by place, for the row focus comes to.
@@ -196,6 +198,8 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     if (!windowed) {
       settled.current = false;
       sized.current = "";
+      pendingSize.current = false;
+      syncLayoutRef.current = () => {};
       aria.current = null;
       // Folded back to fit: every row is mounted again, in its own place.
       if (list.current) {
@@ -214,12 +218,6 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     const tail = last?.previousElementSibling;
     const shape = `${start} ${end} ${total} ${kept?.index ?? ""}`;
     const moved = shape !== sized.current;
-    sized.current = shape;
-    if (moved && lead && tail && lead !== last && end > start) {
-      const measured = (tail.getBoundingClientRect().bottom - lead.getBoundingClientRect().top) / (end - start);
-      // jsdom draws no boxes: the least row height stands in.
-      if (measured > 1) pitch.current = measured;
-    }
     const size = (element: HTMLLIElement | null, rows: number) => {
       if (!element) return;
       const nextHeight = `${Math.max(0, rows) * pitch.current}px`;
@@ -227,8 +225,14 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       if (element.style.height !== nextHeight) element.style.height = nextHeight;
       if (element.style.display !== nextDisplay) element.style.display = nextDisplay;
     };
-    // The same window: the boxes keep their heights.
-    if (moved) {
+    const applyPitchAndSpacers = () => {
+      sized.current = shape;
+      pendingSize.current = false;
+      if (lead && tail && lead !== last && end > start) {
+        const measured = (tail.getBoundingClientRect().bottom - lead.getBoundingClientRect().top) / (end - start);
+        // jsdom draws no boxes: the least row height stands in.
+        if (measured > 1) pitch.current = measured;
+      }
       if (kept && kept.index < start) {
         size(top.current, kept.index);
         size(gap.current, start - kept.index - 1);
@@ -240,6 +244,15 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       } else {
         size(top.current, start);
         size(bottom.current, total - end);
+      }
+    };
+    syncLayoutRef.current = applyPitchAndSpacers;
+    // The same window: the boxes keep their heights; hidden tabs defer layout reads until visible.
+    if (moved) {
+      if (isPageHidden(list.current?.ownerDocument)) {
+        pendingSize.current = true;
+      } else {
+        applyPitchAndSpacers();
       }
     }
     // The list's whole length and each mounted row's place in it, the same list's rows drawn before
@@ -301,20 +314,24 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
   useLayoutEffect(() => {
     const host = top.current?.parentElement;
     if (!windowed || !host) return;
-    const scrollers = scrollersOf(host);
+    const doc = host.ownerDocument;
+    let active = true;
+    let pendingVisibility = false;
+    let scrollers: HTMLElement[] | undefined;
     /// The window for the view now: the rows it shows and the overscan either side. Reads one row's
     /// box and each scroller's, never the rows'.
     const readRange = (fromObserver: boolean): Range | undefined => {
+      const listScrollers = scrollers ?? [];
       const at = now.current;
       const lead = windowLead();
       if (!lead || lead === bottom.current || lead === gap.current) return undefined;
-      if (fromObserver && scrollers[0]) {
-        const primary = scrollers[0].getBoundingClientRect();
+      if (fromObserver && listScrollers[0]) {
+        const primary = listScrollers[0].getBoundingClientRect();
         if (primary.height <= 0 && primary.width <= 0) return undefined;
       }
       let viewTop = 0;
       let viewBottom = viewHeight();
-      for (const scroller of scrollers) {
+      for (const scroller of listScrollers) {
         const box = scroller.getBoundingClientRect();
         // jsdom draws no boxes: a scroller with no height bounds nothing.
         if (box.height <= 0) continue;
@@ -335,18 +352,10 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       const next = { start: clamp(first - over), end: clamp(last + over) };
       return next.end > next.start && (next.start !== at.start || next.end !== at.end) ? next : undefined;
     };
-    const doc = host.ownerDocument;
-    let active = true;
-    let pendingVisibility = false;
     const measure = () => {
       const next = readRange(false);
       if (next) setRange(next);
     };
-    if (isPageHidden(doc)) {
-      pendingVisibility = true;
-    } else {
-      measure();
-    }
     /// A scroll or a resize: from now the window holds the viewports of overscan.
     const moved = () => {
       settled.current = true;
@@ -437,47 +446,67 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
         reach(index - 1, "last");
       }
     };
-    const scrolled: EventTarget[] = [...scrollers, window];
-    for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
-    window.addEventListener("resize", moved, { passive: true });
-    // A panel that changes height without the window: one observer, on the nearest scroller.
-    let observing = false;
-    const stopResize = scrollers[0]
-      ? observeElementResize(scrollers[0], () => {
-          if (!active) return;
-          if (isPageHidden(doc)) {
-            pendingVisibility = true;
-            return;
-          }
-          pendingVisibility = false;
-          const next = readRange(true);
-          if (!next) return;
-          const commit = () => {
+    let cleanupScroll: (() => void) | undefined;
+    const attachScrollers = () => {
+      if (!active || scrollers) return;
+      const found = scrollersOf(host);
+      scrollers = found;
+      const scrolled: EventTarget[] = [...found, window];
+      for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
+      window.addEventListener("resize", moved, { passive: true });
+      // A panel that changes height without the window: one observer, on the nearest scroller.
+      let observing = false;
+      const stopResize = found[0]
+        ? observeElementResize(found[0], () => {
             if (!active) return;
-            setRange(next);
-          };
-          return observing ? () => flushSync(commit) : commit;
-        })
-      : undefined;
+            if (isPageHidden(doc)) {
+              pendingVisibility = true;
+              return;
+            }
+            pendingVisibility = false;
+            if (pendingSize.current) syncLayoutRef.current();
+            const next = readRange(true);
+            if (!next) return;
+            const commit = () => {
+              if (!active) return;
+              setRange(next);
+            };
+            return observing ? () => flushSync(commit) : commit;
+          })
+        : undefined;
+      observing = true;
+      cleanupScroll = () => {
+        for (const target of scrolled) target.removeEventListener("scroll", moved);
+        window.removeEventListener("resize", moved);
+        stopResize?.();
+      };
+    };
+    if (isPageHidden(doc)) {
+      pendingVisibility = true;
+    } else {
+      attachScrollers();
+      measure();
+    }
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!active || hidden || !pendingVisibility) return;
+      if (!active || hidden) return;
+      if (pendingSize.current) syncLayoutRef.current();
+      const firstAttach = !scrollers;
+      if (firstAttach) attachScrollers();
+      if (!pendingVisibility && !firstAttach) return;
       pendingVisibility = false;
-      const next = readRange(true);
+      const next = readRange(!firstAttach);
       if (!next) return;
       flushSync(() => {
         if (active) setRange(next);
       });
     }, doc);
-    observing = true;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);
     return () => {
       active = false;
       stopVisibility();
-      for (const target of scrolled) target.removeEventListener("scroll", moved);
-      window.removeEventListener("resize", moved);
-      stopResize?.();
+      cleanupScroll?.();
       host.removeEventListener("focusin", focusIn);
       host.removeEventListener("focusout", focusOut);
       host.removeEventListener("keydown", keyDown);

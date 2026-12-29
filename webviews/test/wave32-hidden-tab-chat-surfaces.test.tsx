@@ -246,6 +246,76 @@ describe("Wave 32 hidden-tab resize flushSync guards", () => {
     });
   });
 
+  test("WindowedRows defers pitch/spacer geometry reads and scrollersOf computed style on hidden mount until visible", async () => {
+    hiddenFlag = true;
+    let computedStyleReads = 0;
+    let rectReads = 0;
+    const origGetCS = dom!.window.getComputedStyle.bind(dom!.window);
+    const origGetBCR = dom!.window.HTMLElement.prototype.getBoundingClientRect;
+    dom!.window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+      computedStyleReads += 1;
+      return origGetCS(el, pseudo);
+    }) as typeof dom.window.getComputedStyle;
+    scope.getComputedStyle = dom!.window.getComputedStyle;
+    dom!.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      rectReads += 1;
+      if (this.hasAttribute("data-row")) {
+        const idx = Number(this.getAttribute("data-row"));
+        return rectOf(320, 30, idx * 30, 0);
+      }
+      if (this.classList.contains("hidden-mount-scroller")) {
+        return rectOf(320, 600, 0, 0);
+      }
+      return origGetBCR.call(this);
+    };
+
+    try {
+      const scroller = dom!.window.document.createElement("div");
+      scroller.className = "hidden-mount-scroller";
+      scroller.style.overflowY = "auto";
+      container!.appendChild(scroller);
+      const listRoot = createRoot(scroller);
+      const items = Array.from({ length: 120 }, (_, i) => i);
+
+      await act(async () => {
+        listRoot.render(
+          <ul>
+            <WindowedRows
+              items={items}
+              render={(index) => (
+                <li key={index} data-row={index}>
+                  Row {index}
+                </li>
+              )}
+            />
+          </ul>,
+        );
+      });
+
+      // Mounted while hidden: zero computed-style scroller walks and zero row rect measurements.
+      expect(computedStyleReads).toBe(0);
+      expect(rectReads).toBe(0);
+      const bottomSpacer = scroller.querySelector("li[aria-hidden='true']:last-child") as HTMLElement;
+      expect(bottomSpacer.style.height).toBe("");
+
+      // Becoming visible refreshes row pitch, spacer heights, and scroller observation.
+      await act(async () => {
+        setDocumentHidden(dom!.window.document, false);
+      });
+      expect(computedStyleReads).toBeGreaterThan(0);
+      expect(rectReads).toBeGreaterThan(0);
+      expect(bottomSpacer.style.height).not.toBe("");
+
+      await act(async () => {
+        listRoot.unmount();
+      });
+    } finally {
+      dom!.window.getComputedStyle = origGetCS;
+      scope.getComputedStyle = origGetCS;
+      dom!.window.HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
   test("StatusIsland defers hidden-tab content and pane resizes and reconciles when visible", async () => {
     const pane = dom!.window.document.createElement("div");
     let paneHeight = 500;
