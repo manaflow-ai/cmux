@@ -194,8 +194,13 @@ impl Folders {
     /// is no look at all. A path with no kind is no candidate and no result.
     pub fn kind(&mut self, path: &str) -> Option<Kind> {
         #[cfg(test)]
-        LOOKS.with(|looks| looks.set(looks.get() + 1));
-        self.tree.as_mut()?.entry(&self.below.join(path)).ok()?.kind()
+        LOOKS.with(|looks| looks.set(looks.get().saturating_add(1)));
+        let tree = self.tree.as_mut()?;
+        if self.below.as_os_str().is_empty() {
+            tree.entry(Path::new(path)).ok()?.kind()
+        } else {
+            tree.entry(&self.below.join(path)).ok()?.kind()
+        }
     }
 
     /// True when `path`, relative to the listed folder, can be a search
@@ -276,8 +281,12 @@ pub enum Scored {
 /// stopping when a whole search has filled its budget of table cells.
 pub struct Scorer {
     wanted: Vec<char>,
+    /// Lowercase ASCII bytes when every query character is ASCII (the common case).
+    wanted_ascii: Option<Vec<u8>>,
     original: Vec<char>,
     lower: Vec<char>,
+    lower_ascii: Vec<u8>,
+    bonuses: Vec<i32>,
     /// Row-major `wanted.len()` x columns: the best score of query[..=i]
     /// with query[i] at path[j].
     scores: Vec<i32>,
@@ -297,10 +306,24 @@ const NONE: i32 = i32::MIN / 2;
 
 impl Scorer {
     pub fn new(query: &[char], budget: usize) -> Self {
+        let wanted: Vec<char> = query.iter().map(|character| fold(*character)).collect();
+        let wanted_ascii = if query.iter().all(char::is_ascii) {
+            Some(
+                query
+                    .iter()
+                    .map(|c| u8::try_from(u32::from(*c)).unwrap_or(0).to_ascii_lowercase())
+                    .collect(),
+            )
+        } else {
+            None
+        };
         Self {
-            wanted: query.iter().map(|character| fold(*character)).collect(),
+            wanted,
+            wanted_ascii,
             original: Vec::new(),
             lower: Vec::new(),
+            lower_ascii: Vec::new(),
+            bonuses: Vec::new(),
             scores: Vec::new(),
             from: Vec::new(),
             cells_left: budget,
@@ -310,6 +333,153 @@ impl Scorer {
     /// The best alignment of the query in `path`, or `NoMatch` when `path`
     /// does not contain every query character in order (case-insensitively).
     pub fn score(&mut self, path: &str) -> Scored {
+        if self.wanted_ascii.is_some() && path.is_ascii() {
+            return self.score_ascii(path.as_bytes());
+        }
+        self.score_unicode(path)
+    }
+
+    fn score_ascii(&mut self, bytes: &[u8]) -> Scored {
+        let Some(wanted) = self.wanted_ascii.as_deref() else {
+            return Scored::NoMatch;
+        };
+        let rows = wanted.len();
+        let columns = bytes.len();
+        if rows == 0 || columns > MAX_RANKED_PATH_CHARS || rows > columns {
+            return Scored::NoMatch;
+        }
+        // Cheap zero-allocation byte rejection with early exit.
+        let mut next = 0usize;
+        let Some(mut cur_w) = wanted.first().copied() else {
+            return Scored::NoMatch;
+        };
+        for &b in bytes {
+            if b.to_ascii_lowercase() == cur_w {
+                next = next.saturating_add(1);
+                if next == rows {
+                    break;
+                }
+                if let Some(&w) = wanted.get(next) {
+                    cur_w = w;
+                }
+            }
+        }
+        if next < rows {
+            return Scored::NoMatch;
+        }
+        let cells = rows.saturating_mul(columns);
+        if cells > self.cells_left {
+            return Scored::OutOfBudget;
+        }
+        self.cells_left = self.cells_left.saturating_sub(cells);
+
+        let name_start =
+            bytes.iter().rposition(|&b| b == b'/').map_or(0, |at| at.saturating_add(1));
+        self.lower_ascii.clear();
+        self.bonuses.clear();
+        self.lower_ascii.reserve(columns);
+        self.bonuses.reserve(columns);
+        let mut prev_byte: Option<u8> = None;
+        for (j, &b) in bytes.iter().enumerate() {
+            self.lower_ascii.push(b.to_ascii_lowercase());
+            let mut bonus = MATCH;
+            if j >= name_start {
+                bonus = bonus.saturating_add(IN_NAME);
+            }
+            let boundary = match prev_byte {
+                None | Some(b'/') => AFTER_SLASH,
+                Some(b'_' | b'-' | b'.' | b' ') => BOUNDARY,
+                Some(before) if before.is_ascii_lowercase() && b.is_ascii_uppercase() => BOUNDARY,
+                Some(before) if !before.is_ascii_alphanumeric() => BOUNDARY,
+                _ => 0,
+            };
+            self.bonuses.push(bonus.saturating_add(boundary));
+            prev_byte = Some(b);
+        }
+
+        if self.scores.len() < cells {
+            self.scores.resize(cells, NONE);
+        }
+        if self.from.len() < cells {
+            self.from.resize(cells, usize::MAX);
+        }
+
+        let lower = &self.lower_ascii;
+        let bonuses = &self.bonuses;
+        let scores = &mut self.scores;
+        let from = &mut self.from;
+
+        if let (Some(first_w), Some(row0)) = (wanted.first().copied(), scores.get_mut(..columns)) {
+            for ((&ch, &b), slot) in lower.iter().zip(bonuses.iter()).zip(row0.iter_mut()) {
+                *slot = if ch == first_w { b } else { NONE };
+            }
+        }
+        for i in 1..rows {
+            let Some(&w_i) = wanted.get(i) else { break };
+            let split_at = i.saturating_mul(columns);
+            let Some((prev_all, rest_scores)) = scores.split_at_mut_checked(split_at) else {
+                break;
+            };
+            let Some(prev_row) = prev_all.get(split_at.saturating_sub(columns)..) else { break };
+            let Some(cur_row) = rest_scores.get_mut(..columns) else { break };
+            let Some(cur_from) = from.get_mut(split_at..split_at.saturating_add(columns)) else {
+                break;
+            };
+            if let Some(first_slot) = cur_row.first_mut() {
+                *first_slot = NONE;
+            }
+            let mut gap_best = NONE;
+            let mut gap_from = usize::MAX;
+            let mut prev_j2 = NONE;
+            let mut prev_j1 = prev_row.first().copied().unwrap_or(NONE);
+            let mut j = 1usize;
+            for ((((&ch, &b), &prev_cur), cur_slot), from_slot) in lower
+                .get(1..)
+                .unwrap_or_default()
+                .iter()
+                .zip(bonuses.get(1..).unwrap_or_default().iter())
+                .zip(prev_row.get(1..).unwrap_or_default().iter())
+                .zip(cur_row.get_mut(1..).unwrap_or_default().iter_mut())
+                .zip(cur_from.get_mut(1..).unwrap_or_default().iter_mut())
+            {
+                if prev_j2 > NONE {
+                    let opened = prev_j2.saturating_sub(GAP_START);
+                    let extended = gap_best.saturating_sub(GAP_EXTEND);
+                    if opened >= extended {
+                        gap_best = opened;
+                        gap_from = j.saturating_sub(2);
+                    } else {
+                        gap_best = extended;
+                    }
+                } else if gap_best > NONE {
+                    gap_best = gap_best.saturating_sub(GAP_EXTEND);
+                }
+                if ch == w_i {
+                    let run =
+                        if prev_j1 > NONE { prev_j1.saturating_add(CONSECUTIVE) } else { NONE };
+                    let (best, previous) = if run >= gap_best {
+                        (run, j.saturating_sub(1))
+                    } else {
+                        (gap_best, gap_from)
+                    };
+                    if best > NONE {
+                        *cur_slot = best.saturating_add(b);
+                        *from_slot = previous;
+                    } else {
+                        *cur_slot = NONE;
+                    }
+                } else {
+                    *cur_slot = NONE;
+                }
+                prev_j2 = prev_j1;
+                prev_j1 = prev_cur;
+                j = j.saturating_add(1);
+            }
+        }
+        Self::extract_result(rows, columns, scores, from)
+    }
+
+    fn score_unicode(&mut self, path: &str) -> Scored {
         let rows = self.wanted.len();
         self.original.clear();
         self.original.extend(path.chars());
@@ -319,93 +489,138 @@ impl Scorer {
         }
         self.lower.clear();
         self.lower.extend(self.original.iter().map(|character| fold(*character)));
-        // Cheap rejection before the table.
-        let mut next = 0;
-        for character in &self.lower {
-            if next < rows && *character == self.wanted[next] {
-                next += 1;
+        // Cheap rejection before the table, with early exit.
+        let mut next = 0usize;
+        for &character in &self.lower {
+            if self.wanted.get(next) == Some(&character) {
+                next = next.saturating_add(1);
+                if next == rows {
+                    break;
+                }
             }
         }
         if next < rows {
             return Scored::NoMatch;
         }
-        let cells = rows * columns;
+        let cells = rows.saturating_mul(columns);
         if cells > self.cells_left {
             return Scored::OutOfBudget;
         }
-        self.cells_left -= cells;
+        self.cells_left = self.cells_left.saturating_sub(cells);
+
+        let name_start = self
+            .original
+            .iter()
+            .rposition(|character| *character == '/')
+            .map_or(0, |at| at.saturating_add(1));
+        self.bonuses.clear();
+        self.bonuses.reserve(columns);
+        for j in 0..columns {
+            let cur = self.original.get(j).copied().unwrap_or('\0');
+            let mut bonus = MATCH;
+            if j >= name_start {
+                bonus = bonus.saturating_add(IN_NAME);
+            }
+            let boundary =
+                match j.checked_sub(1).and_then(|before| self.original.get(before).copied()) {
+                    None | Some('/') => AFTER_SLASH,
+                    Some('_' | '-' | '.' | ' ') => BOUNDARY,
+                    Some(before) if before.is_lowercase() && cur.is_uppercase() => BOUNDARY,
+                    Some(before) if !before.is_alphanumeric() => BOUNDARY,
+                    _ => 0,
+                };
+            self.bonuses.push(bonus.saturating_add(boundary));
+        }
+
         self.scores.clear();
         self.scores.resize(cells, NONE);
         self.from.clear();
         self.from.resize(cells, usize::MAX);
-        let (original, lower, wanted) = (&self.original, &self.lower, &self.wanted);
+        let (lower, wanted, bonuses) = (&self.lower, &self.wanted, &self.bonuses);
         let (scores, from) = (&mut self.scores, &mut self.from);
-        let name_start =
-            original.iter().rposition(|character| *character == '/').map_or(0, |at| at + 1);
-        let bonus = |at: usize| -> i32 {
-            let mut bonus = MATCH;
-            if at >= name_start {
-                bonus += IN_NAME;
-            }
-            bonus += match at.checked_sub(1).map(|before| original[before]) {
-                None | Some('/') => AFTER_SLASH,
-                Some('_' | '-' | '.' | ' ') => BOUNDARY,
-                Some(before) if before.is_lowercase() && original[at].is_uppercase() => BOUNDARY,
-                Some(before) if !before.is_alphanumeric() => BOUNDARY,
-                _ => 0,
-            };
-            bonus
-        };
-        let at = |row: usize, column: usize| row * columns + column;
-        for (j, character) in lower.iter().enumerate() {
-            if *character == wanted[0] {
-                scores[at(0, j)] = bonus(j);
+
+        if let (Some(&first_w), Some(row0)) = (wanted.first(), scores.get_mut(..columns)) {
+            for ((&ch, &b), slot) in lower.iter().zip(bonuses.iter()).zip(row0.iter_mut()) {
+                if ch == first_w {
+                    *slot = b;
+                }
             }
         }
         for i in 1..rows {
-            // The best previous-row score that leaves a gap before column j,
-            // with its gap penalty already taken, and its column.
+            let Some(&w_i) = wanted.get(i) else { break };
+            let split_at = i.saturating_mul(columns);
+            let Some((prev_all, rest_scores)) = scores.split_at_mut_checked(split_at) else {
+                break;
+            };
+            let Some(prev_row) = prev_all.get(split_at.saturating_sub(columns)..) else { break };
+            let Some(cur_row) = rest_scores.get_mut(..columns) else { break };
+            let Some(cur_from) = from.get_mut(split_at..split_at.saturating_add(columns)) else {
+                break;
+            };
             let mut gap_best = NONE;
             let mut gap_from = usize::MAX;
             for j in 1..columns {
-                if j >= 2 && scores[at(i - 1, j - 2)] > NONE {
-                    let opened = scores[at(i - 1, j - 2)] - GAP_START;
-                    let extended = gap_best - GAP_EXTEND;
-                    if opened >= extended {
-                        gap_best = opened;
-                        gap_from = j - 2;
-                    } else {
-                        gap_best = extended;
+                if j >= 2 {
+                    let prev_gap = prev_row.get(j.saturating_sub(2)).copied().unwrap_or(NONE);
+                    if prev_gap > NONE {
+                        let opened = prev_gap.saturating_sub(GAP_START);
+                        let extended = gap_best.saturating_sub(GAP_EXTEND);
+                        if opened >= extended {
+                            gap_best = opened;
+                            gap_from = j.saturating_sub(2);
+                        } else {
+                            gap_best = extended;
+                        }
+                    } else if gap_best > NONE {
+                        gap_best = gap_best.saturating_sub(GAP_EXTEND);
                     }
                 } else if gap_best > NONE {
-                    gap_best -= GAP_EXTEND;
+                    gap_best = gap_best.saturating_sub(GAP_EXTEND);
                 }
-                if lower[j] != wanted[i] {
+                if lower.get(j).copied() != Some(w_i) {
                     continue;
                 }
-                let diagonal = scores[at(i - 1, j - 1)];
-                let run = if diagonal > NONE { diagonal + CONSECUTIVE } else { NONE };
+                let diagonal = prev_row.get(j.saturating_sub(1)).copied().unwrap_or(NONE);
+                let run = if diagonal > NONE { diagonal.saturating_add(CONSECUTIVE) } else { NONE };
                 let (best, previous) =
-                    if run >= gap_best { (run, j - 1) } else { (gap_best, gap_from) };
+                    if run >= gap_best { (run, j.saturating_sub(1)) } else { (gap_best, gap_from) };
                 if best > NONE {
-                    scores[at(i, j)] = best + bonus(j);
-                    from[at(i, j)] = previous;
+                    let b = bonuses.get(j).copied().unwrap_or(0);
+                    if let Some(slot) = cur_row.get_mut(j) {
+                        *slot = best.saturating_add(b);
+                    }
+                    if let Some(slot) = cur_from.get_mut(j) {
+                        *slot = previous;
+                    }
                 }
             }
         }
-        let last = rows - 1;
-        let Some((mut column, best)) = (0..columns)
-            .map(|j| (j, scores[at(last, j)]))
+        Self::extract_result(rows, columns, scores, from)
+    }
+
+    fn extract_result(rows: usize, columns: usize, scores: &[i32], from: &[usize]) -> Scored {
+        let last = rows.saturating_sub(1);
+        let last_start = last.saturating_mul(columns);
+        let Some(last_row) = scores.get(last_start..last_start.saturating_add(columns)) else {
+            return Scored::NoMatch;
+        };
+        let Some((mut column, best)) = last_row
+            .iter()
+            .copied()
+            .enumerate()
             .filter(|(_, score)| *score > NONE)
             .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(&left.0)))
         else {
             return Scored::NoMatch;
         };
-        let mut matches = vec![0; rows];
+        let mut matches = vec![0usize; rows];
         for i in (0..rows).rev() {
-            matches[i] = column;
+            if let Some(slot) = matches.get_mut(i) {
+                *slot = column;
+            }
             if i > 0 {
-                column = from[at(i, column)];
+                let idx = i.saturating_mul(columns).saturating_add(column);
+                column = from.get(idx).copied().unwrap_or(0);
             }
         }
         Scored::Match(best, matches)
@@ -418,15 +633,18 @@ fn fold(character: char) -> char {
 
 /// Character indexes as UTF-16 offsets, the way the page indexes a string.
 fn utf16_offsets(path: &str, matches: &[usize]) -> Vec<usize> {
+    if path.is_ascii() {
+        return matches.to_vec();
+    }
     let mut offsets = Vec::with_capacity(matches.len());
     let mut wanted = matches.iter().peekable();
-    let mut offset = 0;
+    let mut offset = 0usize;
     for (index, character) in path.chars().enumerate() {
         while wanted.peek() == Some(&&index) {
             offsets.push(offset);
             wanted.next();
         }
-        offset += character.len_utf16();
+        offset = offset.saturating_add(character.len_utf16());
     }
     offsets
 }
@@ -483,5 +701,38 @@ mod tests {
         assert!(!below_nothing, "a path below a folder that is not there");
         assert!(!no_name, "a name that is not there");
         assert!(!no_work_tree, "a work tree that did not open");
+    }
+
+    #[test]
+    fn ascii_fast_path_matches_unicode_scorer_bit_for_bit() {
+        let paths = [
+            "a",
+            "src/git_ops/files.rs",
+            "Packages/CmuxCore/Sources/CamelCaseFile.swift",
+            "webviews/src/my-component_v2.test.tsx",
+            "a/b/c/foo bar/baz+qux.rs",
+            "CMUX_TUI/GIT/DIFF.RS",
+            "no-match-here.txt",
+        ];
+        let queries = ["a", "frs", "ccf", "mcv2", "diff", "gitopsfiles", "zzz", "bq"];
+        for q in queries {
+            let qchars: Vec<char> = q.chars().collect();
+            let mut ascii = Scorer::new(&qchars, 1_000_000);
+            let mut unicode = Scorer::new(&qchars, 1_000_000);
+            for path in paths {
+                let got = ascii.score(path);
+                let want = unicode.score_unicode(path);
+                match (got, want) {
+                    (Scored::Match(s1, m1), Scored::Match(s2, m2)) => {
+                        assert_eq!((s1, m1), (s2, m2), "mismatch for q={q:?} path={path:?}");
+                    }
+                    (Scored::NoMatch, Scored::NoMatch)
+                    | (Scored::OutOfBudget, Scored::OutOfBudget) => {}
+                    _ => panic!("variant mismatch for q={q:?} path={path:?}"),
+                }
+            }
+        }
+        assert_eq!(utf16_offsets("src/main.rs", &[0, 4, 10]), vec![0, 4, 10]);
+        assert_eq!(utf16_offsets("🚀/a.rs", &[0, 1, 2]), vec![0, 2, 3]);
     }
 }

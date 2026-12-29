@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useStore } from "../context";
-import type { SchemaRow } from "../schema";
 import { t, text } from "../strings";
 import { durationLabel } from "./DurationEditor";
 import { NumberField } from "./NumberField";
@@ -10,17 +9,38 @@ import type { EditorProps } from "./types";
 const custom = "__custom__";
 const NUM_PREFIX = "__num__:";
 
-const UNIT_SECONDS: Partial<Record<string, number>> = { seconds: 1, minutes: 60 };
 const TIME_PRESETS_SECONDS = [15, 30, 60, 5 * 60, 15 * 60, 30 * 60] as const;
+const EMPTY_PRESETS: readonly number[] = [];
 
-function durationPresetsFor(row: SchemaRow): number[] {
-  const range = row.range;
-  const factor = range ? UNIT_SECONDS[range.unit] : undefined;
-  if (!range || factor === undefined || typeof row.default !== "number") return [];
-  const inBounds = TIME_PRESETS_SECONDS.map((s) => s / factor).filter(
-    (v) => Number.isInteger(v) && v >= range.min && v <= range.max,
-  );
-  return [...new Set([...inBounds, row.default])].sort((a, b) => a - b);
+function unitSeconds(unit: string | undefined): number | undefined {
+  if (unit === "seconds") return 1;
+  if (unit === "minutes") return 60;
+  return undefined;
+}
+
+function durationPresetsFor(
+  unit: string | undefined,
+  min: number | undefined,
+  max: number | undefined,
+  defaultValue: unknown,
+): readonly number[] {
+  const factor = unitSeconds(unit);
+  if (factor === undefined || min === undefined || max === undefined || typeof defaultValue !== "number") {
+    return EMPTY_PRESETS;
+  }
+  const out: number[] = [];
+  let insertedDefault = false;
+  for (let i = 0; i < TIME_PRESETS_SECONDS.length; i += 1) {
+    const v = TIME_PRESETS_SECONDS[i]! / factor;
+    if (!Number.isInteger(v) || v < min || v > max) continue;
+    if (!insertedDefault && defaultValue <= v) {
+      if (defaultValue < v) out.push(defaultValue);
+      insertedDefault = true;
+    }
+    out.push(v);
+  }
+  if (!insertedDefault) out.push(defaultValue);
+  return out;
 }
 
 /**
@@ -40,8 +60,14 @@ export function ChoiceOrNumberEditor({ row, value, disabled, labelId }: EditorPr
     setSeenValue(value);
     if (customPicked) setCustomPicked(false);
   }
-  const presets = durationPresetsFor(row);
-  const factor = row.range ? (UNIT_SECONDS[row.range.unit] ?? 1) : 1;
+  const rangeUnit = row.range?.unit;
+  const rangeMin = row.range?.min;
+  const rangeMax = row.range?.max;
+  const presets = useMemo(
+    () => durationPresetsFor(rangeUnit, rangeMin, rangeMax, row.default),
+    [rangeUnit, rangeMin, rangeMax, row.default],
+  );
+  const factor = unitSeconds(rangeUnit) ?? 1;
   const isNumber = typeof value === "number";
   const isPresetNumber = isNumber && presets.includes(value);
   const showCustom = (isNumber && !isPresetNumber) || customPicked;

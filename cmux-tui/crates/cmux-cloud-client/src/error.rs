@@ -5,9 +5,46 @@
 //! keeps the status, the tag, the code and the message, whatever came back.
 
 use cmux_cloud_machine::refusals;
+
+fn fallback_message(status: u16, body: &[u8], trimmed_bytes: &[u8]) -> String {
+    match trimmed_bytes.first() {
+        None | Some(b'<') => format!("the Cloud API answered HTTP {status}"),
+        Some(&b) if b < 0x80 => {
+            if let Ok(text) = std::str::from_utf8(trimmed_bytes) {
+                let text = text.trim();
+                if text.is_empty() || text.starts_with('<') {
+                    format!("the Cloud API answered HTTP {status}")
+                } else {
+                    match text.char_indices().nth(500) {
+                        Some((idx, _)) => text.get(..idx).unwrap_or(text).to_owned(),
+                        None => text.to_owned(),
+                    }
+                }
+            } else {
+                let text = String::from_utf8_lossy(body);
+                let text = text.trim();
+                if text.is_empty() || text.starts_with('<') {
+                    format!("the Cloud API answered HTTP {status}")
+                } else {
+                    text.chars().take(500).collect()
+                }
+            }
+        }
+        _ => {
+            let text = String::from_utf8_lossy(body);
+            let text = text.trim();
+            if text.is_empty() || text.starts_with('<') {
+                format!("the Cloud API answered HTTP {status}")
+            } else {
+                text.chars().take(500).collect()
+            }
+        }
+    }
+}
+
+use crate::error_decode::DecodedErrorBody;
 #[cfg(feature = "http")]
 use futures::StreamExt;
-use serde_json::Value;
 
 #[cfg(feature = "http")]
 use crate::{ByteStream, Error};
@@ -58,35 +95,37 @@ impl ApiError {
 
     /// Reads an answer with `status`, its Retry-After header and `body`.
     pub fn from_answer(status: u16, retry_after: Option<&str>, body: &[u8]) -> Self {
-        let parsed: Option<Value> = serde_json::from_slice(body).ok();
-        let field = |name: &str| {
-            parsed
-                .as_ref()
-                .and_then(|v| v.get(name).or_else(|| v.pointer(&format!("/error/{name}"))))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
+        let trimmed_bytes = body.trim_ascii();
+        let first_json_byte = body.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+        let parsed =
+            if first_json_byte == Some(&b'{') { DecodedErrorBody::decode(body) } else { None };
+        let (tag, code, message, retryable_hint, retry_after_s) = if let Some(decoded) = parsed {
+            let retryable_hint = decoded.retryable();
+            let retry_after_s = decoded.retry_after_s(retry_after);
+            let DecodedErrorBody { top, nested_error } = decoded;
+            let (nested_msg, nested_code, nested_tag) = match nested_error {
+                Some(n) => (n.message, n.code, n.tag),
+                None => (None, None, None),
+            };
+            let message = DecodedErrorBody::pick_str(top.message, nested_msg);
+            let code = DecodedErrorBody::pick_str(top.code, nested_code);
+            let tag = DecodedErrorBody::pick_str(top.tag, nested_tag);
+            (tag, code, message, retryable_hint, retry_after_s)
+        } else {
+            let header = retry_after.and_then(|text| text.trim().parse::<u64>().ok());
+            (None, None, None, None, header)
         };
-        let message = field("message").unwrap_or_else(|| {
-            let text = String::from_utf8_lossy(body);
-            let text = text.trim();
-            if text.is_empty() || text.starts_with('<') {
-                format!("the Cloud API answered HTTP {status}")
-            } else {
-                text.chars().take(500).collect()
-            }
-        });
-        let code = field("code");
-        let facts = refusals::Facts::read(parsed.as_ref(), retry_after);
-        let handling = refusals::handling(status, code.as_deref(), facts.retryable);
+        let message = message.unwrap_or_else(|| fallback_message(status, body, trimmed_bytes));
+        let handling = refusals::handling(status, code.as_deref(), retryable_hint);
+        let wait_s = retry_after_s.unwrap_or(refusals::DEFAULT_RETRY_AFTER_SECONDS);
         Self {
             status: Some(status),
-            tag: field("_tag"),
+            tag,
             code,
             message,
             retryable: handling != refusals::Handling::Final,
             retry_after: (handling == refusals::Handling::RetryAfter)
-                .then(|| std::time::Duration::from_secs(facts.wait_s())),
+                .then(|| std::time::Duration::from_secs(wait_s)),
         }
     }
 
@@ -261,5 +300,34 @@ mod tests {
         assert_eq!(e.message, "the Cloud API answered HTTP 502");
         assert!(e.retryable);
         assert_eq!(e.code, None);
+    }
+
+    #[test]
+    fn from_answer_handles_precedence_non_string_fields_and_invalid_json() {
+        // Top-level null/empty field blocks fallback to nested error, matching Value::get().or_else().
+        let body = br#"{"code":null,"message":"","error":{"code":"nested.code","message":"nested msg","retryable":true,"details":{"retry_after_ms":2500}}}"#;
+        let e = ApiError::from_answer(429, None, body);
+        assert_eq!(e.code, None);
+        assert_eq!(e.message, std::str::from_utf8(body).expect("utf8"));
+        assert!(e.retryable);
+        assert_eq!(e.retry_after, Some(std::time::Duration::from_secs(3)));
+
+        // Nested error supplies fields when top-level keys are absent, and skips unknown fields.
+        let nested = br#"{"error":{"_tag":"RateLimited","code":"cloud.rate_limited","message":"slow down","retryable":true,"retryAfterSeconds":9},"extra":[1,{"k":"v"}]}"#;
+        let e2 = ApiError::from_answer(429, Some("4"), nested);
+        assert_eq!(e2.tag.as_deref(), Some("RateLimited"));
+        assert_eq!(e2.code.as_deref(), Some("cloud.rate_limited"));
+        assert_eq!(e2.message, "slow down");
+        assert_eq!(e2.retry_after, Some(std::time::Duration::from_secs(9)));
+
+        // Non-RFC-8259 whitespace before JSON fails JSON parse and falls back cleanly.
+        let bad_ws = b"\x0c{\"code\":\"x\",\"message\":\"hi\"}";
+        let e3 = ApiError::from_answer(500, None, bad_ws);
+        assert_eq!(e3.code, None);
+
+        // Plain-text body over 500 chars is truncated at 500 Unicode scalar values.
+        let long_txt = "é".repeat(600);
+        let e4 = ApiError::from_answer(500, None, long_txt.as_bytes());
+        assert_eq!(e4.message.chars().count(), 500);
     }
 }

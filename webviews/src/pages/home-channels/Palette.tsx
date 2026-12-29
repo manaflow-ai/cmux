@@ -33,15 +33,27 @@ export interface PaletteItem {
   run(): void;
 }
 
-const GROUPS: readonly PaletteGroup[] = ["conversations", "threads", "actions"];
+const GROUP_INDEX: Record<PaletteGroup, number> = { conversations: 0, threads: 1, actions: 2 };
 const LIMIT = 40;
 
 /** The ranked rows, each group in its fixed place and cut to LIMIT. */
 function grouped(items: readonly PaletteItem[], reply: PaletteRankReply): PaletteItem[] {
-  const order = reply.sections.flatMap((section) =>
-    section.rows.flatMap((row) => (items[row.index] ? [items[row.index]!] : [])),
-  );
-  return GROUPS.flatMap((group) => order.filter((item) => item.group === group).slice(0, LIMIT));
+  const buckets: [PaletteItem[], PaletteItem[], PaletteItem[]] = [[], [], []];
+  for (let s = 0; s < reply.sections.length; s += 1) {
+    const rows = reply.sections[s]!.rows;
+    for (let r = 0; r < rows.length; r += 1) {
+      const item = items[rows[r]!.index];
+      if (!item) continue;
+      const bucket = buckets[GROUP_INDEX[item.group]];
+      if (bucket.length < LIMIT) bucket.push(item);
+    }
+  }
+  const out: PaletteItem[] = [];
+  for (let b = 0; b < buckets.length; b += 1) {
+    const bucket = buckets[b]!;
+    for (let i = 0; i < bucket.length; i += 1) out.push(bucket[i]!);
+  }
+  return out;
 }
 
 export function Palette({
@@ -63,7 +75,7 @@ export function Palette({
       items.map((item) => ({
         title: item.title,
         keywords: item.keywords,
-        sectionIndex: GROUPS.indexOf(item.group),
+        sectionIndex: GROUP_INDEX[item.group],
         isVisibleWhenQueryEmpty: true,
       })),
     [items],
@@ -80,8 +92,17 @@ export function Palette({
     ids: grouped(items, fixtureRank({ entries, query: "", keepsSectionOrder: true })).map((item) => item.id),
   }));
   const results = useMemo(() => {
-    const rows = new Map(items.map((item) => [item.id, item]));
-    return ranked.ids.flatMap((id) => rows.get(id) ?? []);
+    const rows = new Map<string, PaletteItem>();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      rows.set(item.id, item);
+    }
+    const out: PaletteItem[] = [];
+    for (let i = 0; i < ranked.ids.length; i += 1) {
+      const item = rows.get(ranked.ids[i]!);
+      if (item) out.push(item);
+    }
+    return out;
   }, [items, ranked]);
   // Enter came before the current query's answer: the query it was pressed for, whose answer's top
   // row runs when it lands. An edit to the field before then cancels it.
@@ -122,10 +143,21 @@ export function Palette({
     onClose();
     top.run();
   }, [onClose, query, ranked, results]);
-  const byId = useMemo(() => new Map(results.map((item) => [item.id, item])), [results]);
-  const firsts = useMemo(() => {
+  const { byId, firsts, suggestions } = useMemo(() => {
+    const map = new Map<string, PaletteItem>();
     const seen = new Set<PaletteGroup>();
-    return new Set(results.filter((item) => !seen.has(item.group) && seen.add(item.group)).map((item) => item.id));
+    const heads = new Set<string>();
+    const ids: string[] = [];
+    for (let i = 0; i < results.length; i += 1) {
+      const item = results[i]!;
+      map.set(item.id, item);
+      ids.push(item.id);
+      if (!seen.has(item.group)) {
+        seen.add(item.group);
+        heads.add(item.id);
+      }
+    }
+    return { byId: map, firsts: heads, suggestions: ids };
   }, [results]);
   const submit = (value: string) => {
     const fromEnter = enterSubmits.current;
@@ -160,7 +192,7 @@ export function Palette({
       backdropClassName="lg-scrim"
     >
       <Combobox
-        suggestions={results.map((item) => item.id)}
+        suggestions={suggestions}
         onQuery={setQuery}
         onSubmit={submit}
         onCancel={onClose}

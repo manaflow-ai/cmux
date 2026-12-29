@@ -80,7 +80,10 @@ function parseMap(raw: string | null | undefined, empty: Record<string, string>)
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
     const clean: Record<string, string> = {};
     let hasEntries = false;
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const record = parsed as Record<string, unknown>;
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key) || key === "__proto__") continue;
+      const value = record[key];
       if (typeof value !== "string") continue;
       const trimmed = value.trim().slice(0, MAX_LABEL_LENGTH);
       if (!trimmed) continue;
@@ -116,14 +119,15 @@ export function setAccountLabel(id: string, label: string | null): void {
   if (!key) return;
   const trimmed = label?.trim().slice(0, MAX_LABEL_LENGTH) ?? "";
   const current = getAccountLabels();
-  const next: Record<string, string> = { ...current };
+  const hasOwn = Object.prototype.hasOwnProperty.call(current, key);
   if (trimmed) {
-    if (next[key] === trimmed) return;
-    next[key] = trimmed;
-  } else {
-    if (!(key in next)) return;
-    delete next[key];
+    if (hasOwn && current[key] === trimmed) return;
+  } else if (!hasOwn) {
+    return;
   }
+  const next: Record<string, string> = { ...current };
+  if (trimmed) next[key] = trimmed;
+  else delete next[key];
   const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_LABELS;
   const serialized = frozen === EMPTY_LABELS ? null : JSON.stringify(frozen);
   cachedSnapshot = frozen;
@@ -166,23 +170,26 @@ export function getAccountEmails(): Record<string, string> {
  * can default labels to the account's email address instead of "CLI login". */
 export function rememberAccountEmails(entries: Readonly<Record<string, string | null | undefined>>): void {
   const current = getAccountEmails();
-  let changed = false;
-  const next: Record<string, string> = { ...current };
-  for (const [rawKey, rawEmail] of Object.entries(entries)) {
+  let next: Record<string, string> | undefined;
+  for (const rawKey in entries) {
+    if (!Object.prototype.hasOwnProperty.call(entries, rawKey)) continue;
     const key = rawKey.trim();
-    if (!key) continue;
+    if (!key || key === "__proto__") continue;
+    const rawEmail = entries[rawKey];
     const email = rawEmail?.trim().slice(0, MAX_LABEL_LENGTH) ?? "";
+    const target = next ?? current;
+    const hasOwn = Object.prototype.hasOwnProperty.call(target, key);
     if (email) {
-      if (next[key] !== email) {
+      if (!hasOwn || target[key] !== email) {
+        if (!next) next = { ...current };
         next[key] = email;
-        changed = true;
       }
-    } else if (rawEmail === null && key in next) {
+    } else if (rawEmail === null && hasOwn) {
+      if (!next) next = { ...current };
       delete next[key];
-      changed = true;
     }
   }
-  if (!changed) return;
+  if (!next) return;
   const frozen = Object.keys(next).length > 0 ? Object.freeze(next) : EMPTY_EMAILS;
   const serialized = frozen === EMPTY_EMAILS ? null : JSON.stringify(frozen);
   cachedEmailsSnapshot = frozen;

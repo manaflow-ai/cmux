@@ -29,22 +29,36 @@ let recency = new FolderRecency(localFolder);
 
 const recentFoldersCache = new WeakMap<object, { raw: string | null; list: readonly string[] }>();
 
+function sameFolderList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /// Keeps the newest chat folders of `snapshot`, a list this Mac's daemon sent (`origin` local).
 /// An empty list keeps the last one: a connection lists nothing before its first answer.
 export function rememberRecentFolders(snapshot: Pick<AcpmuxSnapshot, "origin" | "sessions">): void {
   if (snapshot.origin !== "local" || snapshot.sessions === lastSessions) return;
   lastSessions = snapshot.sessions;
-  const folders = recency.of(snapshot.sessions).slice(0, KEPT);
+  const allFolders = recency.of(snapshot.sessions);
+  const folders = allFolders.length > KEPT ? allFolders.slice(0, KEPT) : allFolders;
   if (folders.length === 0) return;
-  const text = JSON.stringify(folders);
   try {
     const store = storage();
     if (!store) return;
-    if (store.getItem(KEY) !== text) store.setItem(KEY, text);
-    recentFoldersCache.set(store, {
-      raw: text,
-      list: folders.filter((cwd) => typeof cwd === "string" && cwd !== ""),
-    });
+    const cached = recentFoldersCache.get(store);
+    const currentRaw = store.getItem(KEY);
+    if (cached && cached.raw === currentRaw && sameFolderList(cached.list, folders)) return;
+    const text = JSON.stringify(folders);
+    if (currentRaw !== text) store.setItem(KEY, text);
+    const cleaned: string[] = [];
+    for (let i = 0; i < folders.length; i += 1) {
+      const cwd = folders[i];
+      if (typeof cwd === "string" && cwd !== "") cleaned.push(cwd);
+    }
+    recentFoldersCache.set(store, { raw: text, list: cleaned });
   } catch {
     // A full or blocked store: the next page waits for its own list.
   }

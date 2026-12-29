@@ -13,6 +13,7 @@
 // The frame shares the pane's origin (allow-same-origin without allow-scripts), only so the card can
 // read the picture's height and grow to it, up to a cap past which it scrolls.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { renderFrameCSS } from "../conversation/renderBase";
@@ -51,7 +52,14 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
       const next = clampHeight(measured);
       return next === heightRef.current ? null : next;
     };
+    const doc = element.ownerDocument;
+    let pending = false;
     const onLoad = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readNext();
       if (next !== null) {
         heightRef.current = next;
@@ -60,6 +68,11 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
     };
     element.addEventListener("load", onLoad);
     const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readNext();
       if (next === null) return;
       return () => {
@@ -69,9 +82,16 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
         });
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        onLoad();
+      }
+    }, doc);
     return () => {
       element.removeEventListener("load", onLoad);
       stopResize();
+      stopVisibility();
     };
   }, [srcDoc]);
   return (

@@ -14,6 +14,9 @@ export type ArtifactSourceRow = {
   streaming?: boolean;
 };
 
+const DIGITS_RE = /^\d+$/;
+const LIST_ITEM_BRANCH_RE = /^i\d+$/;
+
 /// The row and parser block key identify one fence across streamed snapshots.
 export function artifactIdentity(rowId: string, blockKey: string): string {
   return `${rowId}\u0000${blockKey}`;
@@ -32,16 +35,16 @@ export function artifactForIdentity(
   const blockKey = identity.slice(separator + 1);
   const path = blockKey.split(".");
   const index = Number(path[0]);
-  if (!/^\d+$/.test(path[0]!) || !Number.isSafeInteger(index)) return undefined;
+  if (!DIGITS_RE.test(path[0]!) || !Number.isSafeInteger(index)) return undefined;
   const row = rows.find((candidate) => candidate.id === rowId && candidate.kind === "assistant");
   if (!row || row.version <= afterRevision || !row.text) return undefined;
   let block = parseMarkdown(row.text)[index];
   for (let at = 1; block && at < path.length; at += 2) {
     const branch = path[at]!;
     const child = path[at + 1];
-    if (child === undefined || !/^\d+$/.test(child)) return undefined;
+    if (child === undefined || !DIGITS_RE.test(child)) return undefined;
     if (branch === "q" && block.type === "blockquote") block = block.children[Number(child)];
-    else if (/^i\d+$/.test(branch) && block.type === "list")
+    else if (LIST_ITEM_BRANCH_RE.test(branch) && block.type === "list")
       block = block.items[Number(branch.slice(1))]?.children[Number(child)];
     else return undefined;
   }
@@ -120,7 +123,12 @@ export function replyDocuments(reply: Reply): readonly Artifact[] {
   const text = reply.text ?? "";
   const known = parsed.get(reply);
   if (known?.text === text) return known.documents;
-  const found = text ? [...documents(parseMarkdown(text))] : NO_DOCUMENTS;
+  let found: readonly Artifact[] = NO_DOCUMENTS;
+  if (text) {
+    const collected: Artifact[] = [];
+    collectDocuments(parseMarkdown(text), collected);
+    found = collected;
+  }
   parsed.set(reply, { text, documents: found });
   return found;
 }
@@ -138,13 +146,17 @@ export function finishedReplyDocuments(rows: readonly ArtifactSourceRow[]): read
 }
 
 /// The fences in `blocks` the panel can draw, in reading order (quotes and list items hold fences too).
-function* documents(blocks: readonly MdBlock[]): Generator<Artifact> {
-  for (const block of blocks)
+function collectDocuments(blocks: readonly MdBlock[], out: Artifact[]): void {
+  for (const block of blocks) {
     if (block.type === "code") {
       const kind = artifactKind(block.lang, block.code);
-      if (kind) yield { kind, lang: block.lang, code: block.code };
-    } else if (block.type === "blockquote") yield* documents(block.children);
-    else if (block.type === "list") for (const item of block.items) yield* documents(item.children);
+      if (kind) out.push({ kind, lang: block.lang, code: block.code });
+    } else if (block.type === "blockquote") {
+      collectDocuments(block.children, out);
+    } else if (block.type === "list") {
+      for (const item of block.items) collectDocuments(item.children, out);
+    }
+  }
 }
 
 /// The documents the chat's finished replies drew as fences the panel can open, oldest first, each

@@ -1452,7 +1452,7 @@ class IPhoneSimStepTests(unittest.TestCase):
         block = text.split('if [[ "$mode" == clips ]]; then\n  t0=$SECONDS', 1)[1].split("\nfi\n", 1)[0]
         self.assertIn("whats-new-clips.py record-iphone", block)
         self.assertIn('[[ "$role" == after ]] || side_app="$base_app"', block)
-        self.assertIn("zip -qr whats-new-clips.zip whats-new-clips", block)
+        self.assertRegex(block, r"zip -qr (?:-1 -n \S+ )?whats-new-clips\.zip whats-new-clips")
         # A before whose app does not build leaves the after to record: the base builds in a subshell.
         self.assertIn('if ( build_base_app ) >"$work/base-app.log" 2>&1; then', text)
         self.assertIn('if [[ -z "$side_app" ]]; then', block)

@@ -57,6 +57,8 @@ export function folderChipState({
 
 /// `<home>/chats/<chat>`: a Cloud chat's fresh folder, as acpmux makes it.
 const CLOUD_CHAT_FOLDER = /^((?:\/home\/[^/]+)|\/root)\/chats\/[^/]+\/*$/;
+const CLOUD_MIRROR_FOLDER_RE = /\/chats\/folders\/[^/]+\//;
+const TRAILING_SLASHES_RE = /\/+$/;
 
 /// Whether `cwd` is the fresh folder of a folderless Cloud chat, so the chip reads `cloudFresh`, not
 /// the generated name. Path shape only: callers ask only for Cloud machines (an SSH machine's
@@ -70,7 +72,7 @@ export function isCloudChatFolder(cwd: string | undefined): boolean {
 /// project of the machine: the Mac's own folder is the pick (cmux#76192: a failed start listed one under
 /// its lease machine's raw name).
 export function isCloudMirrorFolder(cwd: string | undefined): boolean {
-  return cwd !== undefined && /\/chats\/folders\/[^/]+\//.test(`${cwd}/`);
+  return cwd !== undefined && CLOUD_MIRROR_FOLDER_RE.test(`${cwd}/`);
 }
 
 /// The machine's home from a folderless Cloud chat's folder (`/home/cmux/chats/x` -> `/home/cmux`);
@@ -84,7 +86,7 @@ export function cloudChatHome(cwd: string | undefined): string | undefined {
 /// machine is Cloud (an SSH machine's `~/chats/api` is a project).
 export function chatOwnFolder(cwd: string | undefined, cloud: boolean): string | undefined {
   if (!cwd || isAgentHome(cwd) || (cloud && isCloudChatFolder(cwd))) return undefined;
-  return cwd.replace(/\/+$/, "") || "/";
+  return cwd.replace(TRAILING_SLASHES_RE, "") || "/";
 }
 
 /// The folder the composer names from its summary while `computer` (`chatComputerId`) is the chat's:
@@ -116,7 +118,7 @@ export function startedCloudFolderName(
   { cloud, started }: { cloud: boolean; started: boolean },
 ): string | undefined {
   if (!started || !cloud || !isCloudChatFolder(cwd)) return undefined;
-  return projectLabel(cwd!.replace(/\/+$/, ""));
+  return projectLabel(cwd!.replace(TRAILING_SLASHES_RE, ""));
 }
 
 /// What the folder chip opens:
@@ -173,14 +175,22 @@ export function chatFolderChoices<F extends { id: string }>({
   listed: readonly F[] | undefined;
   cloudMachine: boolean;
 }): F[] {
-  const merged = listed
-    ? (() => {
-        const seen = new Set(listed.map((folder) => folder.id));
-        return [...listed, ...known.filter((folder) => !seen.has(folder.id))];
-      })()
-    : [...known];
-  return merged.filter(
-    (folder) =>
-      !isAgentHome(folder.id) && !(cloudMachine && (isCloudChatFolder(folder.id) || isCloudMirrorFolder(folder.id))),
-  );
+  const out: F[] = [];
+  const keep = (folder: F) =>
+    !isAgentHome(folder.id) && !(cloudMachine && (isCloudChatFolder(folder.id) || isCloudMirrorFolder(folder.id)));
+  if (listed) {
+    const seen = new Set<string>();
+    for (const folder of listed) {
+      seen.add(folder.id);
+      if (keep(folder)) out.push(folder);
+    }
+    for (const folder of known) {
+      if (!seen.has(folder.id) && keep(folder)) out.push(folder);
+    }
+  } else {
+    for (const folder of known) {
+      if (keep(folder)) out.push(folder);
+    }
+  }
+  return out;
 }

@@ -8,10 +8,12 @@ version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-build-id",
+ "acpmux-claude-stdio",
  "acpmux-client",
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-rpc",
  "acpmux-sandbox",
  "aho-corasick",
  "anyhow",
@@ -195,6 +197,33 @@ name = "acpmux-build-id"
 version = "2.0.0"
 
 [[package]]
+name = "acpmux-claude-stdio"
+version = "2.0.0"
+dependencies = [
+ "acpmux-rpc",
+ "cmux-deadline",
+ "cmux-file-lock",
+ "cmux-git",
+ "cmux-json",
+ "cmux-local-auth",
+ "cmux-redact",
+ "cmux-scope",
+ "cmux-tui-util",
+ "getrandom 0.3.4",
+ "glob",
+ "ignore",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "acpmux-client"
 version = "2.0.0"
 dependencies = [
@@ -241,6 +270,16 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-rpc"
+version = "2.0.0"
+dependencies = [
+ "cmux-json",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

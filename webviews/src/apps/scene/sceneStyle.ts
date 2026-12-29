@@ -8,8 +8,9 @@ export const sceneText = (value: unknown): string =>
   typeof value === "string" || typeof value === "number" ? String(value) : "";
 export const sceneNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
-export const sceneRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+export const sceneRecord = (value: unknown): Record<string, unknown> => asRecord(value) ?? {};
 
 const COLORS: Record<string, string> = {
   primary: "var(--agent-text)",
@@ -33,15 +34,20 @@ const COLORS: Record<string, string> = {
 export const SCENE_GLASS_LEVELS = ["chrome", "popover", "menu", "chip"] as const;
 export type SceneGlassLevel = (typeof SCENE_GLASS_LEVELS)[number];
 
+const HEX_COLOR_RE = /^#[\da-f]{6}([\da-f]{2})?$/i;
+const FRAME_KEYS = ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
+
 /** A node's `glass` level, or undefined for none or an unknown one (which draws no glass). */
 export function sceneGlass(value: unknown): SceneGlassLevel | undefined {
-  return SCENE_GLASS_LEVELS.find((level) => level === value);
+  if (value === "chrome" || value === "popover" || value === "menu" || value === "chip") return value;
+  return undefined;
 }
 
 /** App colors are semantic tokens or hex, never arbitrary CSS. */
 export function sceneColor(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  return COLORS[value] ?? (/^#[\da-f]{6}([\da-f]{2})?$/i.test(value) ? value : undefined);
+  if (Object.hasOwn(COLORS, value)) return COLORS[value];
+  return HEX_COLOR_RE.test(value) ? value : undefined;
 }
 
 /** A gradient fill (`background`, a shape's `fill`) as a CSS image: `{linear: {colors, angle?}}` or
@@ -49,21 +55,33 @@ export function sceneColor(value: unknown): string | undefined {
  * in degrees the CSS way (0 up, 90 right, 180 down, the default). Anything else is undefined, so a
  * bad value draws no gradient rather than arbitrary CSS. */
 export function sceneGradient(value: unknown): string | undefined {
-  const record = sceneRecord(value);
-  const keys = Object.keys(record);
-  const kind = keys[0];
-  if (keys.length !== 1 || (kind !== "linear" && kind !== "radial")) return undefined;
-  const spec = sceneRecord(record[kind]);
-  const allowed = kind === "linear" ? ["colors", "angle"] : ["colors"];
-  if (Object.keys(spec).some((key) => !allowed.includes(key))) return undefined;
+  const record = asRecord(value);
+  if (!record) return undefined;
+  let kind: string | undefined;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    if (kind !== undefined) return undefined;
+    kind = key;
+  }
+  if (kind !== "linear" && kind !== "radial") return undefined;
+  const spec = asRecord(record[kind]);
+  if (!spec) return undefined;
+  for (const key in spec) {
+    if (!Object.hasOwn(spec, key)) continue;
+    if (key !== "colors" && !(kind === "linear" && key === "angle")) return undefined;
+  }
   const stops: unknown = spec.colors;
   if (!Array.isArray(stops) || stops.length < 2 || stops.length > 8) return undefined;
-  const colors = stops.map(sceneColor);
-  if (colors.some((color) => color === undefined)) return undefined;
-  if (kind === "radial") return `radial-gradient(closest-side, ${colors.join(", ")})`;
+  let colorList = "";
+  for (let i = 0; i < stops.length; i += 1) {
+    const color = sceneColor(stops[i]);
+    if (color === undefined) return undefined;
+    colorList = i === 0 ? color : `${colorList}, ${color}`;
+  }
+  if (kind === "radial") return `radial-gradient(closest-side, ${colorList})`;
   const angle = spec.angle === undefined ? 180 : sceneNumber(spec.angle);
   if (angle === undefined) return undefined;
-  return `linear-gradient(${((angle % 360) + 360) % 360}deg, ${colors.join(", ")})`;
+  return `linear-gradient(${((angle % 360) + 360) % 360}deg, ${colorList})`;
 }
 
 export type SceneStyle = CSSProperties & { "--app-hover"?: string; "--app-x"?: string; "--app-y"?: string };
@@ -71,14 +89,16 @@ export type SceneStyle = CSSProperties & { "--app-hover"?: string; "--app-x"?: s
 /** A ZStack child's `position`: its center at `{x, y}` points, or with `unit: "fraction"` at 0...1 of
  * the stack (SwiftUI's `.position`); an axis left out centers. Undefined without one. */
 export function scenePosition(props: SceneProps): { x: string; y: string } | undefined {
-  const position = sceneRecord(props.position);
+  const position = asRecord(props.position);
+  if (!position) return undefined;
   const x = sceneNumber(position.x);
   const y = sceneNumber(position.y);
   if (x === undefined && y === undefined) return undefined;
   const fraction = position.unit === "fraction";
-  const place = (value: number | undefined) =>
-    value === undefined ? "50%" : fraction ? `${value * 100}%` : `${value}px`;
-  return { x: place(x), y: place(y) };
+  return {
+    x: x === undefined ? "50%" : fraction ? `${x * 100}%` : `${x}px`,
+    y: y === undefined ? "50%" : fraction ? `${y * 100}%` : `${y}px`,
+  };
 }
 /** The scene's type, one table for both renderers (RFD 0009): every name a node's `font` may take, a
  * cmux type role (`numeral` ... `footnote`) or an Apple text style name, at one size and weight. AppKit
@@ -111,26 +131,35 @@ const WEIGHTS: Record<string, number> = {
 export function sceneStyle(props: SceneProps): SceneStyle {
   const style: SceneStyle = {};
   const padding = sceneNumber(props.padding);
-  const edges = sceneRecord(props.padding);
   if (padding !== undefined) style.padding = padding;
   else {
-    style.paddingTop = sceneNumber(edges.top);
-    style.paddingInlineStart = sceneNumber(edges.leading);
-    style.paddingBottom = sceneNumber(edges.bottom);
-    style.paddingInlineEnd = sceneNumber(edges.trailing);
+    const edges = asRecord(props.padding);
+    if (edges) {
+      const top = sceneNumber(edges.top);
+      const leading = sceneNumber(edges.leading);
+      const bottom = sceneNumber(edges.bottom);
+      const trailing = sceneNumber(edges.trailing);
+      if (top !== undefined) style.paddingTop = top;
+      if (leading !== undefined) style.paddingInlineStart = leading;
+      if (bottom !== undefined) style.paddingBottom = bottom;
+      if (trailing !== undefined) style.paddingInlineEnd = trailing;
+    }
   }
   const horizontal = sceneNumber(props.paddingHorizontal);
   const vertical = sceneNumber(props.paddingVertical);
   if (horizontal !== undefined) style.paddingInline = horizontal;
   if (vertical !== undefined) style.paddingBlock = vertical;
-  const frame = sceneRecord(props.frame);
-  for (const key of ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight"] as const) {
-    const value = sceneNumber(frame[key]);
-    if (value !== undefined) style[key] = Math.max(0, value);
-    else if (frame[key] === "infinity") style[key] = key.startsWith("max") ? "none" : "100%";
+  const frame = asRecord(props.frame);
+  if (frame) {
+    for (let i = 0; i < FRAME_KEYS.length; i += 1) {
+      const key = FRAME_KEYS[i]!;
+      const value = sceneNumber(frame[key]);
+      if (value !== undefined) style[key] = Math.max(0, value);
+      else if (frame[key] === "infinity") style[key] = key.startsWith("max") ? "none" : "100%";
+    }
   }
-  style.opacity =
-    sceneNumber(props.opacity) === undefined ? undefined : Math.max(0, Math.min(1, props.opacity as number));
+  const opacity = sceneNumber(props.opacity);
+  if (opacity !== undefined) style.opacity = Math.max(0, Math.min(1, opacity));
   // The node's own transform as the individual properties, so a value animation (`rotate` 350 to
   // 370 degrees turns 20, not back 340) and a loop or transition (`transform`) compose.
   // `offset` moves the drawing, then `rotation` turns it clockwise about the node's own center, so a
@@ -138,18 +167,16 @@ export function sceneStyle(props: SceneProps): SceneStyle {
   const rotation = sceneNumber(props.rotation);
   const scale = sceneNumber(props.scale);
   if (scale !== undefined) style.scale = String(Math.max(0, scale));
+  const position = scenePosition(props);
   const offset = offsetTranslate(props.offset);
-  if (offsetInTransform(props)) {
+  if (offset !== undefined && (rotation !== undefined || position !== undefined)) {
     // A rotated offset (a clock hand) or a positioned child (whose `translate` centers it on its
     // point) carries both in `transform`, offset first, so the rotation turns the offset too.
-    const transforms = [
-      rotation !== undefined ? `rotate(${rotation}deg)` : "",
-      offset ? `translate(${offset.replace(" ", ", ")})` : "",
-    ].filter(Boolean);
-    if (transforms.length) style.transform = transforms.join(" ");
+    const translatePart = `translate(${offset.replace(" ", ", ")})`;
+    style.transform = rotation !== undefined ? `rotate(${rotation}deg) ${translatePart}` : translatePart;
   } else {
     if (rotation !== undefined) style.rotate = `${rotation}deg`;
-    style.translate = offset;
+    if (offset !== undefined) style.translate = offset;
   }
   const blur = sceneNumber(props.blur);
   const glow = glowFilter(props.glow);
@@ -157,30 +184,37 @@ export function sceneStyle(props: SceneProps): SceneStyle {
   if (props.animation !== undefined && (blur !== undefined || props.glow !== undefined)) {
     style.filter = `blur(${Math.max(0, blur ?? 0)}px) ${glow ?? "drop-shadow(0 0 0px transparent)"}`;
   } else if (blur !== undefined || glow) {
-    style.filter = [blur !== undefined ? `blur(${Math.max(0, blur)}px)` : "", glow ?? ""].filter(Boolean).join(" ");
+    const blurPart = blur !== undefined ? `blur(${Math.max(0, blur)}px)` : "";
+    style.filter = blurPart && glow ? `${blurPart} ${glow}` : blurPart || glow || "";
   }
   // A `gradient` (the motion modifier) draws over a color `background`; a gradient `background` replaces the color.
   // Glass replaces the fill, a gradient one too, as it does in the native renderer.
   const glass = sceneGlass(props.glass) !== undefined;
   const backgroundGradient = glass ? undefined : sceneGradient(props.background);
-  style.backgroundImage = gradientImage(props.gradient) ?? backgroundGradient;
-  style.backgroundColor = glass || backgroundGradient ? undefined : sceneColor(props.background);
-  style.color = sceneColor(props.color);
-  style.borderRadius = sceneNumber(props.cornerRadius);
+  const backgroundImage = gradientImage(props.gradient) ?? backgroundGradient;
+  if (backgroundImage !== undefined) style.backgroundImage = backgroundImage;
+  const backgroundColor = glass || backgroundGradient ? undefined : sceneColor(props.background);
+  if (backgroundColor !== undefined) style.backgroundColor = backgroundColor;
+  const color = sceneColor(props.color);
+  if (color !== undefined) style.color = color;
+  const cornerRadius = sceneNumber(props.cornerRadius);
+  if (cornerRadius !== undefined) style.borderRadius = cornerRadius;
   // `.clipped()`: the node's content (a child's slide or glow) stays inside its frame and corners.
   if (props.clipped === true) style.overflow = "hidden";
-  if (sceneColor(props.borderColor)) {
-    style.borderColor = sceneColor(props.borderColor);
+  const borderColor = sceneColor(props.borderColor);
+  if (borderColor) {
+    style.borderColor = borderColor;
     style.borderStyle = "solid";
     style.borderWidth = Math.max(0, sceneNumber(props.borderWidth) ?? 1);
   }
-  style["--app-hover"] = sceneColor(props.hoverBackground);
-  const position = scenePosition(props);
+  const hoverBackground = sceneColor(props.hoverBackground);
+  if (hoverBackground !== undefined) style["--app-hover"] = hoverBackground;
   if (position) {
     style["--app-x"] = position.x;
     style["--app-y"] = position.y;
   }
-  style.gap = sceneNumber(props.spacing);
+  const gap = sceneNumber(props.spacing);
+  if (gap !== undefined) style.gap = gap;
   if (props.fixedSize === "both" || props.fixedSize === "horizontal") style.flexShrink = 0;
   // App controls follow the host's default cursor even when a cross-platform scene requests a hand.
   if (props.cursor === "pointer" || props.cursor === "default") style.cursor = "default";
@@ -200,31 +234,40 @@ export function textStyle(props: SceneProps): CSSProperties {
   const lines = sceneNumber(props.lineLimit);
   // A name draws its table size, grown with Interface Size like the chrome's `--text-*` steps.
   const named = typeof props.font === "string" ? sceneTypeStyle(props.font) : undefined;
-  return {
+  const weightKey = sceneText(props.weight);
+  const designKey = sceneText(props.fontDesign);
+  const style: CSSProperties = {
     fontSize:
       size !== undefined
         ? Math.min(64, Math.max(6, size))
         : named && `calc(${named.size}px * var(--cmux-interface-scale, 1))`,
-    fontWeight: WEIGHTS[sceneText(props.weight)] ?? (named && WEIGHTS[named.weight]),
+    fontWeight:
+      (Object.hasOwn(WEIGHTS, weightKey) ? WEIGHTS[weightKey] : undefined) ?? (named && WEIGHTS[named.weight]),
     fontStyle: props.italic === true ? "italic" : undefined,
     textDecorationLine: props.strikethrough === true ? "line-through" : undefined,
-    fontFamily: DESIGNS[sceneText(props.fontDesign)] ?? (props.monospaced === true ? "var(--font-mono)" : undefined),
-    ...(lines === undefined
-      ? {}
-      : lines > 1
-        ? {
-            display: "-webkit-box",
-            WebkitLineClamp: Math.max(1, Math.floor(lines)),
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }
-        : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
+    fontFamily:
+      (Object.hasOwn(DESIGNS, designKey) ? DESIGNS[designKey] : undefined) ??
+      (props.monospaced === true ? "var(--font-mono)" : undefined),
   };
+  if (lines !== undefined) {
+    if (lines > 1) {
+      style.display = "-webkit-box";
+      style.WebkitLineClamp = Math.max(1, Math.floor(lines));
+      style.WebkitBoxOrient = "vertical";
+      style.overflow = "hidden";
+    } else {
+      style.overflow = "hidden";
+      style.textOverflow = "ellipsis";
+      style.whiteSpace = "nowrap";
+    }
+  }
+  return style;
 }
 
 /** `glow` as a CSS `drop-shadow()`, which follows the node's own shape (text, a circle, a capsule). */
 export function glowFilter(value: unknown): string | undefined {
-  const glow = sceneRecord(value);
+  const glow = asRecord(value);
+  if (!glow) return undefined;
   const color = sceneColor(glow.color);
   const radius = sceneNumber(glow.radius);
   if (!color || radius === undefined) return undefined;
@@ -235,12 +278,27 @@ export function glowFilter(value: unknown): string | undefined {
 
 /** `gradient` as a CSS `linear-gradient()`: the contract's 0 degrees runs left to right, 90 top to bottom. */
 export function gradientImage(value: unknown): string | undefined {
-  const gradient = sceneRecord(value);
-  const colors = Array.isArray(gradient.colors) ? gradient.colors.map(sceneColor).filter((c): c is string => !!c) : [];
-  if (colors.length === 0) return undefined;
-  const stops = colors.length === 1 ? [colors[0], colors[0]] : colors.slice(0, 16);
+  const gradient = asRecord(value);
+  if (!gradient || !Array.isArray(gradient.colors)) return undefined;
+  const raw = gradient.colors;
+  let count = 0;
+  let first = "";
+  let stopList = "";
+  for (let i = 0; i < raw.length && count < 16; i += 1) {
+    const color = sceneColor(raw[i]);
+    if (!color) continue;
+    if (count === 0) {
+      first = color;
+      stopList = color;
+    } else {
+      stopList += `, ${color}`;
+    }
+    count += 1;
+  }
+  if (count === 0) return undefined;
+  const stops = count === 1 ? `${first}, ${first}` : stopList;
   const angle = (sceneNumber(gradient.angle) ?? 90) + 90;
-  return `linear-gradient(${angle}deg, ${stops.join(", ")})`;
+  return `linear-gradient(${angle}deg, ${stops})`;
 }
 
 /** Whether the node's `offset` goes in `transform` (after its rotation, or beside a ZStack `position`)
@@ -254,7 +312,8 @@ export function offsetInTransform(props: SceneProps): boolean {
 
 /** The `offset` prop as a CSS `translate`. */
 export function offsetTranslate(value: unknown): string | undefined {
-  const offset = sceneRecord(value);
+  const offset = asRecord(value);
+  if (!offset) return undefined;
   const x = sceneNumber(offset.x) ?? 0;
   const y = sceneNumber(offset.y) ?? 0;
   return x === 0 && y === 0 && !("x" in offset || "y" in offset) ? undefined : `${x}px ${y}px`;

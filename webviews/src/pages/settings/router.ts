@@ -41,36 +41,44 @@ export type SettingsSearch = {
   fromSend?: true;
 };
 
+const MACHINE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const ENV_ID_RE = /^(?:env|denv)_[a-f0-9]{24}$/i;
+const RECOVERY_SESSION_RE = /^[A-Za-z0-9_.:@-]{1,128}$/;
+
+function searchText(value: unknown): string | undefined {
+  return value === undefined || value === null || value === "" ? undefined : String(value);
+}
+
 export function validateSettingsSearch(raw: Record<string, unknown>): SettingsSearch {
-  const text = (value: unknown) => (value === undefined || value === null || value === "" ? undefined : String(value));
   const out: SettingsSearch = {};
-  const focus = text(raw.focus);
-  const workspace = text(raw.workspace);
-  const q = text(raw.q);
-  const part = text(raw.part);
-  const provider = text(raw.provider);
-  const open = text(raw.open);
+  const focus = searchText(raw.focus);
+  const workspace = searchText(raw.workspace);
+  const q = searchText(raw.q);
+  const part = searchText(raw.part);
+  const provider = searchText(raw.provider);
+  const open = searchText(raw.open);
   if (focus) out.focus = focus;
   // `?part=` was Personalization's (#/settings/personalization?part=background): its focus now.
   else if (part) out.focus = `personalization.${part}`;
   if (workspace) out.workspace = workspace;
   if (q) out.q = q;
   if (provider) out.provider = provider;
-  if (typeof raw.machine === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(raw.machine)) out.machine = raw.machine;
-  if (typeof raw.environment === "string" && /^(?:env|denv)_[a-f0-9]{24}$/i.test(raw.environment)) {
+  if (typeof raw.machine === "string" && MACHINE_ID_RE.test(raw.machine)) out.machine = raw.machine;
+  if (typeof raw.environment === "string" && ENV_ID_RE.test(raw.environment)) {
     out.environment = raw.environment;
   }
-  if (typeof raw.recoverySession === "string" && /^[A-Za-z0-9_.:@-]{1,128}$/.test(raw.recoverySession)) {
+  if (typeof raw.recoverySession === "string" && RECOVERY_SESSION_RE.test(raw.recoverySession)) {
     out.recoverySession = raw.recoverySession;
   }
-  if (typeof raw.machineName === "string" && raw.machineName.length <= 128 && raw.machineName.trim()) {
-    out.machineName = raw.machineName.trim();
+  if (typeof raw.machineName === "string" && raw.machineName.length <= 128) {
+    const trimmedName = raw.machineName.trim();
+    if (trimmedName) out.machineName = trimmedName;
   }
   if (open) out.open = open;
   if (raw.fromSend === true || raw.fromSend === "1") out.fromSend = true;
-  if ((raw.slack === "connect" || raw.slack === "connected") && text(raw.open)) {
+  if ((raw.slack === "connect" || raw.slack === "connected") && open) {
     out.slack = raw.slack;
-    out.open = text(raw.open);
+    out.open = open;
   }
   if (raw.changed === true || raw.changed === "1" || raw.changed === 1) out.changed = true;
   return out;
@@ -83,7 +91,9 @@ export function parseSettingsSearch(search: string): Record<string, unknown> {
 
 export function stringifySettingsSearch(search: Record<string, unknown>): string {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(search)) {
+  for (const key in search) {
+    if (!Object.prototype.hasOwnProperty.call(search, key)) continue;
+    const value = search[key];
     if (value === undefined || value === null || value === "" || value === false) continue;
     query.set(key, value === true ? "1" : String(value));
   }

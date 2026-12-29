@@ -19,15 +19,26 @@ export function sceneDateStyle(props: Readonly<Record<string, unknown>>): SceneD
     : "time";
 }
 
+const VALID_ZONE_CACHE_CAP = 64;
+const validZoneCache = new Map<string, boolean>();
+
 /** The zone a Text asks for, when the engine knows it; else the page's. */
 function zone(timeZone: unknown): string | undefined {
   if (typeof timeZone !== "string" || !timeZone) return undefined;
+  const cached = validZoneCache.get(timeZone);
+  if (cached !== undefined) return cached ? timeZone : undefined;
+  let valid = false;
   try {
     intl.DateTimeFormat(undefined, { timeZone });
-    return timeZone;
+    valid = true;
   } catch {
-    return undefined;
+    valid = false;
   }
+  if (validZoneCache.size >= VALID_ZONE_CACHE_CAP) {
+    validZoneCache.delete(validZoneCache.keys().next().value!);
+  }
+  validZoneCache.set(timeZone, valid);
+  return valid ? timeZone : undefined;
 }
 
 const SECOND = 1000;
@@ -80,20 +91,32 @@ export function formatSceneDate(
     }
     case "relative": {
       let left = Math.floor(Math.abs(date - now) / SECOND);
-      const parts: string[] = [];
-      for (const [name, size] of UNITS) {
-        if (parts.length === 2) break;
+      let first: string | undefined;
+      for (let i = 0; i < UNITS.length; i += 1) {
+        const [name, size] = UNITS[i]!;
         const count = Math.floor(left / size);
-        if (count === 0 && (parts.length === 0 ? name !== "second" : true)) continue;
-        parts.push(unit(count, name, "short", locale));
+        if (count === 0 && (first !== undefined || name !== "second")) continue;
+        const formatted = unit(count, name, "short", locale);
+        if (first === undefined) first = formatted;
+        else return `${first}, ${formatted}`;
         left -= count * size;
       }
-      return parts.join(", ");
+      return first ?? "";
     }
     case "offset": {
       const seconds = Math.trunc((date - now) / SECOND);
-      const [name, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? ["second", 1];
-      return unit(Math.trunc(seconds / size), name, "long", locale, true);
+      const absSeconds = Math.abs(seconds);
+      let matchedName: Intl.RelativeTimeFormatUnit = "second";
+      let matchedSize = 1;
+      for (let i = 0; i < UNITS.length; i += 1) {
+        const [name, size] = UNITS[i]!;
+        if (absSeconds >= size) {
+          matchedName = name;
+          matchedSize = size;
+          break;
+        }
+      }
+      return unit(Math.trunc(seconds / matchedSize), matchedName, "long", locale, true);
     }
   }
 }
@@ -119,7 +142,12 @@ function tick() {
   timer = undefined;
   now = Date.now();
   // A snapshot: a listener may subscribe or unsubscribe while the tick runs.
-  for (const listener of Array.from(listeners)) listener();
+  const size = listeners.size;
+  if (size === 1) {
+    listeners.values().next().value!();
+  } else if (size > 1) {
+    for (const listener of Array.from(listeners)) listener();
+  }
   schedule();
 }
 
