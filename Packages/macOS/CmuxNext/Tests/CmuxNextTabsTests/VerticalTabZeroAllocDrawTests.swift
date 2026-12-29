@@ -7,16 +7,12 @@ import Testing
 /// and narrow/collapsed rows cleanly via CoreGraphics draw paths without trapping on small rects.
 @MainActor @Suite struct VerticalTabZeroAllocDrawTests {
     @Test func drawsGroupedColoredDormantAndCollapsedRows() throws {
-        let model = TabStripModel()
-        let first = TabItem(title: "Active Tab", icon: .icon(.search), isUnread: true)
-        var dormant = TabItem(title: "Dormant Tab", icon: .icon(.search), status: .needsInput)
+        let group = TabGroupItem(id: TabGroupID("g1"), name: "Docs", colorToken: .green)
+        let first = TabItem(id: TabID("t1"), title: "Active Tab", icon: .icon(.search), isUnread: true)
+        var dormant = TabItem(id: TabID("t2"), title: "Dormant Tab", icon: .icon(.search), status: .needsInput, tint: .blue)
         dormant.isDormant = true
-        dormant.tint = .blue
-        let third = TabItem(title: "Grouped Tab", icon: .none)
-        model.tabs = [first, dormant, third]
-        model.selectedID = first.id
-        let group = TabGroupItem(name: "Docs", tint: .green, tabIDs: [third.id])
-        model.groups = [group]
+        let third = TabItem(id: TabID("t3"), title: "Grouped Tab", icon: .none, groupID: group.id)
+        let model = TabStripModel(tabs: [first, dormant, third], groups: [group], selectedID: first.id)
 
         let view = VerticalTabListView(model: model)
         view.frame = NSRect(x: 0, y: 0, width: 220, height: 260)
