@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52509328378",
+  "recorded_at": "2026-12-29T11:32:38Z",
+  "reason": "cmux-tui 405d73ee56f2 changes the image's cmux-tui (pinned d1ed879f872f)",
+  "dry_run": false,
+  "cmux_tui": "405d73ee56f2edb30d4f75e0faadb43b2cfa1293",
+  "fixes": [
+    {
+      "sha": "405d73ee56f2edb30d4f75e0faadb43b2cfa1293",
+      "mergedAt": "2026-12-29T10:53:52Z",
+      "subject": "perf(cmux-computer-use-ffi): cache tools list, direct JSON encoding, zero-clone call parsing, and panic-ratchet burn-down (#91061)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T11:32:38Z",
+    "snapshot_id": "sh-81e60daab8314e50aa26f50bdb5a4fd6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52509328378): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d51273f25010ee04f6e6f23b0a102d5b71191d91",
+    "image": "cloud-native-auto-405d73ee-52509328378-1",
+    "revision": "ci-52509328378-1",
+    "at": "2026-12-29T11:32:38Z"
+  },
+  "rolled_back": false
+}
