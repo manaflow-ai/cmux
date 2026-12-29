@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SchemaRow } from "../src/pages/settings/schema";
 import type { SettingsStore } from "../src/pages/settings/store";
+import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const [
@@ -34,20 +35,19 @@ const [
   ]),
 );
 
-function withGlobals(overrides: Record<string, unknown>, run: () => Promise<void> | void): Promise<void> {
+async function withGlobals(overrides: Record<string, unknown>, run: () => Promise<void> | void): Promise<void> {
   const scope = globalThis as Record<string, unknown>;
-  const prior = new Map<string, { existed: boolean; value: unknown }>();
-  for (const key of Object.keys(overrides)) {
-    prior.set(key, { existed: key in scope, value: scope[key] });
-    scope[key] = overrides[key];
+  const entries: Record<string, unknown> = { IS_REACT_ACT_ENVIRONMENT: true, ...overrides };
+  const saved: [string, boolean, unknown][] = [];
+  for (const key of Object.keys(entries)) {
+    saved.push([key, key in scope, scope[key]]);
+    scope[key] = entries[key];
   }
-  const restore = () => {
-    for (const [key, entry] of prior) {
-      if (entry.existed) scope[key] = entry.value;
-      else delete scope[key];
-    }
-  };
-  return Promise.resolve().then(run).finally(restore);
+  try {
+    await run();
+  } finally {
+    await teardownDom(saved);
+  }
 }
 
 let activeDom: JSDOM | null = null;

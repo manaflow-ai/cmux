@@ -74,9 +74,26 @@ export function writeBootChromeCache(
     if (localMachine) merged.localMachine = localMachine;
     const cloudMachine = next.cloudMachine || prev.cloudMachine;
     if (cloudMachine) merged.cloudMachine = cloudMachine;
-    if (prev.modelLabels || next.modelLabels) merged.modelLabels = { ...prev.modelLabels, ...next.modelLabels };
+    const mergeDefined = (a?: Record<string, string>, b?: Record<string, string>): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (a) {
+        for (const k in a) {
+          if (Object.prototype.hasOwnProperty.call(a, k) && a[k] !== undefined) out[k] = a[k];
+        }
+      }
+      if (b) {
+        for (const k in b) {
+          if (Object.prototype.hasOwnProperty.call(b, k)) {
+            if (b[k] !== undefined) out[k] = b[k];
+            else delete out[k];
+          }
+        }
+      }
+      return out;
+    };
+    if (prev.modelLabels || next.modelLabels) merged.modelLabels = mergeDefined(prev.modelLabels, next.modelLabels);
     if (prev.harnessLabels || next.harnessLabels) {
-      merged.harnessLabels = { ...prev.harnessLabels, ...next.harnessLabels };
+      merged.harnessLabels = mergeDefined(prev.harnessLabels, next.harnessLabels);
     }
     if (typeof next.showDictation === "boolean") merged.showDictation = next.showDictation;
     else if (typeof prev.showDictation === "boolean") merged.showDictation = prev.showDictation;
