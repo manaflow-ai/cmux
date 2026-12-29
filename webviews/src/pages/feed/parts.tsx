@@ -7,6 +7,7 @@ import { ConnectionChip } from "../../ui/ConnectionChip";
 import { cx } from "../../ui/cx";
 import type { Strings } from "../shared/i18n";
 import { VirtualList } from "../../ui/VirtualList";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AnswerControls } from "./AnswerControls";
 import { DiffLines, shownLine } from "./DiffLines";
 import { FeedIcon, type FeedIconSize } from "./icons";
@@ -96,7 +97,31 @@ export interface RowProps {
   compact?: boolean;
 }
 
-const revealOnSelect = (node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: "nearest" });
+const revealOnSelect = (node: HTMLDivElement | null) => {
+  if (!node) return;
+  const doc = node.ownerDocument;
+  if (!isPageHidden(doc)) {
+    node.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  let done = false;
+  let stop = () => {};
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    stop();
+  };
+  const replay = () => {
+    if (done || isPageHidden(doc)) return;
+    cleanup();
+    if (node.isConnected) node.scrollIntoView?.({ block: "nearest" });
+  };
+  stop = onPageVisibilityChange((hidden) => {
+    if (!hidden) replay();
+  }, doc);
+  if (!isPageHidden(doc)) replay();
+  return cleanup;
+};
 
 /**
  *     ● ⌘ Finished: updated FeedModel.swift and 3 tests                 3m

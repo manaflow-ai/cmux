@@ -211,7 +211,7 @@ public final class BackdropAdjustOverlay: NSView {
     }
 
     func show(_ next: BackdropPlacement) {
-        guard !finished else { return }
+        guard !finished, next != placement else { return }
         placement = next
         backdrop?.previewPlacement = next
     }

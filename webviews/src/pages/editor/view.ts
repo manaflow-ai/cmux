@@ -129,12 +129,29 @@ const LINE_COMMENT: Record<string, string> = {
   viml: '"',
 };
 
-const canonicalId: ReadonlyMap<string, string> = new Map(
-  bundledLanguagesInfo.flatMap((info) => [
-    [info.id, info.id] as const,
-    ...(info.aliases ?? []).map((alias) => [alias, info.id] as const),
-  ]),
-);
+const HEX_COLOR_RE = /^#[0-9a-f]{3,8}$/i;
+
+function firstLineWithin(body: string, limit: number): string {
+  const max = Math.min(body.length, limit);
+  for (let i = 0; i < max; i += 1) {
+    const code = body.charCodeAt(i);
+    if (code === 10 || code === 13) return body.slice(0, i);
+  }
+  return max === body.length ? body : body.slice(0, max);
+}
+
+const canonicalId: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (let i = 0; i < bundledLanguagesInfo.length; i += 1) {
+    const info = bundledLanguagesInfo[i]!;
+    map.set(info.id, info.id);
+    const aliases = info.aliases;
+    if (aliases) {
+      for (let j = 0; j < aliases.length; j += 1) map.set(aliases[j]!, info.id);
+    }
+  }
+  return map;
+})();
 
 async function languageConfiguration(id: string): Promise<monaco.languages.LanguageConfiguration> {
   const canonical = canonicalId.get(id) ?? id;
@@ -540,7 +557,10 @@ export class MonacoView implements CodeView {
   private patch(theme: monaco.editor.IStandaloneThemeData): monaco.editor.IStandaloneThemeData {
     const colors: Record<string, string> = {};
     // Shiki's colors may be CSS keywords (`transparent`) Monaco cannot parse; keep hex colors only.
-    for (const [key, value] of Object.entries(theme.colors)) if (/^#[0-9a-f]{3,8}$/i.test(value)) colors[key] = value;
+    for (const key in theme.colors) {
+      const value = theme.colors[key];
+      if (value !== undefined && HEX_COLOR_RE.test(value)) colors[key] = value;
+    }
     return { ...theme, colors: { ...colors, ...this.chrome } };
   }
 
@@ -602,7 +622,7 @@ export class MonacoView implements CodeView {
     const sameFile = Boolean(previous && !previous.isDisposed() && prevPath === document.path);
     this.eolLabel = lineEndingLabel(shape);
     this.documentInfo = { path: document.path, size: document.size, readOnly: document.readOnly };
-    const firstLine = shape.body.slice(0, Math.min(shape.body.length, 512)).split(/\r\n|\r|\n/, 1)[0];
+    const firstLine = firstLineWithin(shape.body, 512);
     const detected = this.syntax.detect(document.path, firstLine);
     this.language = detected.id;
     const large = this.large();

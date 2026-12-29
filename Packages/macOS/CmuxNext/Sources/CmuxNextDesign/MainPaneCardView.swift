@@ -26,13 +26,15 @@ public final class MainPaneCardView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override public func setFrameOrigin(_ newOrigin: NSPoint) {
+        let changed = frame.origin != newOrigin
         super.setFrameOrigin(newOrigin)
-        onFrameChange?()
+        if changed { onFrameChange?() }
     }
 
     override public func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
-        onFrameChange?()
+        if changed { onFrameChange?() }
     }
 
     /// Places the workspaces a window shows side by side in these bounds (`WindowController.arrangeOnScreen`, Debug
@@ -53,7 +55,9 @@ public final class MainPaneCardView: NSView {
     private var clips: Bool { clipsSlidingDock || (layer?.cornerRadius ?? 0) > 0 }
 
     /// Keep a sliding Dock inside the content area even when the card has square corners.
-    public var clipsSlidingDock = false { didSet { applyClip() } }
+    public var clipsSlidingDock = false {
+        didSet { if clipsSlidingDock != oldValue { applyClip() } }
+    }
 
     /// Applies `clips`; returns whether it changed. A clip that comes or goes moves no page, so
     /// Chromium pages are told to re-read their clip shape.
@@ -73,14 +77,16 @@ public final class MainPaneCardView: NSView {
     @discardableResult
     public func setCornerRadius(_ radius: CGFloat) -> Bool {
         guard let layer else { return false }
-        var changed = false
-        if layer.cornerRadius != radius {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.cornerRadius = radius
-            CATransaction.commit()
-            changed = true
-        }
-        return applyClip() || changed
+        let radiusChanged = layer.cornerRadius != radius
+        let targetClips = clipsSlidingDock || radius > 0
+        let clipChanged = layer.masksToBounds != targetClips
+        guard radiusChanged || clipChanged else { return false }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if radiusChanged { layer.cornerRadius = radius }
+        if clipChanged { layer.masksToBounds = targetClips }
+        CATransaction.commit()
+        if clipChanged { onClipChange?() }
+        return true
     }
 }

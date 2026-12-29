@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { DismissButton } from "../../../ui/DismissButton";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useStore } from "../context";
 import {
   DOCTOR_FOCUS,
@@ -136,7 +137,30 @@ export function CustomizeDoctorView({
 }) {
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (reveal) card.current?.scrollIntoView?.({ block: "start" });
+    if (!reveal) return;
+    const el = card.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    if (!isPageHidden(doc)) {
+      el.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const show = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (el.isConnected) el.scrollIntoView?.({ block: "start" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) show();
+    }, doc);
+    if (!isPageHidden(doc)) show();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [reveal]);
   if (!doctorShown(report)) return null;
   const recover = report.recover ?? null;
@@ -307,12 +331,38 @@ function DoctorConfirm({
 }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    box.current?.scrollIntoView?.({ block: "nearest" });
-    focusRoute(
-      box.current?.querySelector<HTMLButtonElement>('[data-doctor-action="cancel"]'),
-      "person",
-      "the person's Remove, Restore or Recover opened its question: Cancel",
-    );
+    const el = box.current;
+    if (!el) return;
+    const focusCancel = () => {
+      if (!el.isConnected) return;
+      el.scrollIntoView?.({ block: "nearest" });
+      focusRoute(
+        el.querySelector<HTMLButtonElement>('[data-doctor-action="cancel"]'),
+        "person",
+        "the person's Remove, Restore or Recover opened its question: Cancel",
+      );
+    };
+    const doc = el.ownerDocument;
+    if (!isPageHidden(doc)) {
+      focusCancel();
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const show = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      focusCancel();
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) show();
+    }, doc);
+    if (!isPageHidden(doc)) show();
+    return () => {
+      done = true;
+      stop();
+    };
   }, []);
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
