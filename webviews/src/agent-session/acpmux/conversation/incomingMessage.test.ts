@@ -1268,3 +1268,23 @@ test("a sender whose harness has no mark draws its model's maker's logo, never a
   expect(senderMarkHarness("some-custom", "gpt-6")).toBe("openai");
   expect(senderMarkHarness(undefined, undefined)).toBeUndefined();
 });
+
+/// acpmux's chat store budget notice (hub/session_budget_watch.rs before it stopped sending one):
+/// an older chat's log still holds them, steered into a turn or as a turn of their own. The row
+/// draws nothing: it was housekeeping (Leo, 2026-12-15: "it feels pointless to keep warning too").
+test("a retired chat store budget notice draws nothing, by provenance or by its head alone", () => {
+  const title = "Chat store budget passed: 3201 MiB of 256 MiB";
+  const text = `[notice from acpmux · WARN] ${title}\nThis chat's event log and background task output in acpmux's store hold 3201 MiB.`;
+  const provenance = { kind: "notice", notice: { sender: "acpmux", severity: "warn", title } };
+  expect(incomingPrompt(text, { client: "acpmux", _meta: { provenance } })).toEqual({ kind: "hidden" });
+  expect(incomingPrompt(text, { client: "acpmux-cli#1" })).toEqual({ kind: "hidden" });
+  // Another acpmux notice still draws its row.
+  const bg = {
+    kind: "notice",
+    notice: { sender: "acpmux", severity: "warn", title: "Disk budget passed: 9.1 GiB of 8.0 GiB" },
+  };
+  expect(
+    incomingPrompt("[notice from acpmux · WARN] Disk budget passed", { client: "acpmux", _meta: { provenance: bg } })
+      ?.kind,
+  ).toBe("message");
+});
