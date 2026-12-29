@@ -9,7 +9,7 @@
 use super::*;
 
 /// The directory of every placed surface of the session.
-pub(super) fn surface_directories_in_state(state: &State) -> Vec<(SurfaceId, String)> {
+pub(super) fn placed_directories(mux: &Mux, state: &State) -> Vec<(SurfaceId, String)> {
     #[cfg(test)]
     crate::walk_counters::decoration_walk_visited(state.surfaces.len());
     state
@@ -17,7 +17,7 @@ pub(super) fn surface_directories_in_state(state: &State) -> Vec<(SurfaceId, Str
         .iter()
         .filter(|(surface, _)| state.pane_of(**surface).is_some())
         .filter_map(|(surface, runtime)| {
-            runtime.presented_directory().map(|directory| (*surface, directory))
+            mux.tab_directory(runtime).map(|directory| (*surface, directory))
         })
         .collect()
 }
@@ -27,7 +27,7 @@ impl Mux {
     /// filesystem read), for an in-process frontend's tree snapshot. The
     /// caller holds the state lock, as [`Self::tree_decorations_in_state`].
     pub fn tab_git_branches_in_state(&self, state: &State) -> HashMap<SurfaceId, String> {
-        self.resolve_tab_directories(surface_directories_in_state(state), false)
+        self.resolve_tab_directories(placed_directories(self, state), false)
             .into_iter()
             .filter_map(|(surface, directory)| Some((surface, directory.git_branch?)))
             .collect()
@@ -144,7 +144,7 @@ impl Mux {
             let directories = surfaces
                 .iter()
                 .filter_map(|surface| {
-                    let directory = state.surfaces.get(surface)?.presented_directory()?;
+                    let directory = self.tab_directory(state.surfaces.get(surface)?)?;
                     Some((*surface, directory))
                 })
                 .collect::<Vec<_>>();
@@ -197,7 +197,7 @@ impl Mux {
         let presentation = self.presentation_snapshot();
         let state = State::clone(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let notifications = self.surface_notifications_in_state(&state);
-        let directories = self.resolve_tab_directories(surface_directories_in_state(&state), true);
+        let directories = self.resolve_tab_directories(placed_directories(self, &state), true);
         let pending_terminals = self.pending_terminals_snapshot();
         let terminal_ends = self.terminal_ends_snapshot();
         let decorations = TreeDecorations {

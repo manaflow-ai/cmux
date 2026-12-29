@@ -20,7 +20,7 @@ impl Mux {
         // The lifecycle fence alone cannot order side effects of an unprojected Stop:
         // a later prompt must first learn which children outlived that Stop. Serialize
         // catch-up with live projection; the inner projector never reacquires this lock.
-        let _projection = self.agent_hook_projection.lock().unwrap_or_else(|e| e.into_inner());
+        let projection = self.agent_hook_projection.lock().unwrap_or_else(|e| e.into_inner());
         // Catch-up accounts for the earlier row's failure. The current receipt
         // only waits for it and must retain its own permanent-failure budget.
         self.reconcile_preceding_agent_hooks(&terminal_id, sequence).map_err(|error| {
@@ -28,6 +28,8 @@ impl Mux {
         })?;
         self.project_agent_hook_record(ingress, sequence)?;
         self.note_terminal_warm_compact(ingress, &terminal_id);
+        drop(projection);
+        self.follow_agent_checkout(&terminal_id, ingress, sequence);
         Ok(())
     }
 
