@@ -9,12 +9,43 @@ import QuartzCore
 /// sits behind terminal text and strip content never shows through a
 /// translucent pane. Takes no mouse.
 final class DockBackdropView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let fill: ColorKey
+        let shadow: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct PlaceKey: Equatable {
+        let cover: CGRect
+        let column: CGRect
+        let radius: CGFloat
+        let outerRadius: CGFloat
+    }
+
     private let shadowView = NSView()
     private let surface = OverlaySurfaceView()
     private let fill = CALayer()
     private let rimMask = CAShapeLayer()
     private var column: CGRect = .zero
-    private var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat)?
+    private var lastPlaced: PlaceKey?
+    private var appliedThemeKey: ThemeKey?
+    var onPlace: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -39,27 +70,27 @@ final class DockBackdropView: NSView {
     /// `cover` is the backdrop's frame in the superview; `column` the
     /// docked column inside it (superview coordinates).
     func place(cover: CGRect, column: CGRect, paneCornerRadius: CGFloat) {
-        if let last = lastPlaced, last.cover == cover, last.column == column, last.radius == paneCornerRadius,
-           frame == cover, shadowView.layer?.shadowPath != nil { return }
-        lastPlaced = (cover, column, paneCornerRadius)
-        if frame != cover { frame = cover }
-        let inner = column.offsetBy(dx: -cover.minX, dy: -cover.minY)
         let rim = max(0, (cover.width - column.width) / 2)
         // The rim is the dock's padding outside the column: its corner is concentric with the column's.
         let outerRadius = Metrics.corners.nested(in: paneCornerRadius, inset: -rim)
+        let key = PlaceKey(cover: cover, column: column, radius: paneCornerRadius, outerRadius: outerRadius)
+        if lastPlaced == key, frame == cover, shadowView.layer?.shadowPath != nil { return }
+        lastPlaced = key
+        if frame != cover { frame = cover }
+        let inner = column.offsetBy(dx: -cover.minX, dy: -cover.minY)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shadowView.frame = bounds
-        surface.frame = bounds
-        surface.cornerRadius = outerRadius
+        if shadowView.frame != bounds { shadowView.frame = bounds }
+        if surface.frame != bounds { surface.frame = bounds }
+        if surface.cornerRadius != outerRadius { surface.cornerRadius = outerRadius }
         let outer = CGPath(roundedRect: bounds, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
         let path = CGMutablePath()
         path.addPath(outer)
         path.addPath(CGPath(roundedRect: inner, cornerWidth: paneCornerRadius, cornerHeight: paneCornerRadius, transform: nil))
-        rimMask.frame = bounds
+        if rimMask.frame != bounds { rimMask.frame = bounds }
         rimMask.path = path
-        fill.frame = inner
-        fill.cornerRadius = paneCornerRadius
+        if fill.frame != inner { fill.frame = inner }
+        if fill.cornerRadius != paneCornerRadius { fill.cornerRadius = paneCornerRadius }
         if let layer = shadowView.layer {
             layer.shadowPath = outer
             // The raised elevation step (PopupStyle.elevation2), not an opaque halo.
@@ -69,6 +100,7 @@ final class DockBackdropView: NSView {
         }
         CATransaction.commit()
         self.column = column
+        onPlace?()
         applyColors()
     }
 
@@ -82,12 +114,32 @@ final class DockBackdropView: NSView {
         applyColors()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
+    }
+
     private func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
+        var changed = false
         performWithTheme {
             // Opaque: the user's docks background laid over it (R55).
-            fill.backgroundColor = Palette.opaqueFill(for: .docks, base: Palette.windowBackground.withAlphaComponent(1)).cgColor
-            shadowView.layer?.shadowColor = Palette.shadow.cgColor
+            let fillColor = Palette.opaqueFill(for: .docks, base: Palette.windowBackground.withAlphaComponent(1))
+            let shadowColor = Palette.shadow
+            let key: ThemeKey?
+            if let fillKey = ColorKey(fillColor), let shadowKey = ColorKey(shadowColor) {
+                key = ThemeKey(fill: fillKey, shadow: shadowKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            fill.backgroundColor = fillColor.cgColor
+            shadowView.layer?.shadowColor = shadowColor.cgColor
+            appliedThemeKey = key
+            changed = true
         }
+        guard changed else { return }
         surface.applyTheme()
+        onApplyColors?()
     }
 }
