@@ -44,6 +44,7 @@ tests/test_ci_affected_jobs.py.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -164,6 +165,24 @@ def under(path: str, entry: str) -> bool:
     return path == entry or path.startswith(entry + "/")
 
 
+def _make_under_matcher(entries: Iterable[str]):
+    norm = frozenset(e.rstrip("/") for e in entries)
+    if not norm:
+        return lambda _path: False
+
+    def matches(path: str) -> bool:
+        if path in norm:
+            return True
+        idx = path.find("/")
+        while idx >= 0:
+            if path[:idx] in norm:
+                return True
+            idx = path.find("/", idx + 1)
+        return False
+
+    return matches
+
+
 class Graph:
     """Each job's inputs at one commit, read once per crate set."""
 
@@ -176,6 +195,10 @@ class Graph:
         self._inputs: dict[tuple[str, str], list[str]] = {}
         self._packages: list[str] | None = None
         self._crates: dict[tuple[str, tuple[str, ...], bool, bool], set[str]] = {}
+        self._submodules: frozenset[str] | None = None
+        self._submodule_prefixes: tuple[str, ...] = ()
+        self._named_by_rust: set[str] | None = None
+        self._all_inputs: set[str] | None = None
 
     def inputs(self, job: Job) -> list[str]:
         key = (job.workflow, job.id)
@@ -196,11 +219,16 @@ class Graph:
 
     def outside_submodule(self, path: str) -> str:
         """PATH, or the submodule it is inside: a change to a submodule's files shows as its gitlink path."""
+        if self._submodules is None:
+            subs = frozenset(p for p, (mode, _) in self.tree.entries().items() if mode == git_tree.SUBMODULE)
+            self._submodules = subs
+            self._submodule_prefixes = tuple(f"{p}/" for p in subs)
+        if not self._submodules or not path.startswith(self._submodule_prefixes):
+            return path
         parts = path.rstrip("/").split("/")
-        entries = self.tree.entries()
         for at in range(1, len(parts)):
             prefix = "/".join(parts[:at])
-            if entries.get(prefix, ("",))[0] == git_tree.SUBMODULE:
+            if prefix in self._submodules:
                 return prefix
         return path
 
@@ -217,8 +245,17 @@ class Graph:
             self._packages = sorted(found)
         return self._packages
 
+    def _iter_all_inputs(self) -> Iterable[str]:
+        if self._all_inputs is None:
+            self._all_inputs = {entry for job in self.jobs for entry in self.inputs(job)}
+        return self._all_inputs
+
     def unknown(self, path: str) -> bool:
-        return unplaced(path, self.packages(), (entry for job in self.jobs for entry in self.inputs(job)))
+        if not under(path, WORKSPACE) or path.endswith(DOC_SUFFIXES):
+            return False
+        if any(under(path, d) for d in self.packages() if d != WORKSPACE):
+            return False
+        return not any(under(path, entry) for entry in self._iter_all_inputs())
 
 
 def unplaced(path: str, packages, entries) -> bool:
@@ -280,7 +317,8 @@ def route(tree: git_tree.GitTree | None, changed: list[str] | None, *, event: st
             return everything(f"{unknown[0]} is in no cmux-tui package and no job's input")
         for job in jobs_here:
             inputs = graph.inputs(job) + (base_graph.inputs(job) if base_graph is not None else [])
-            hits = [path for path in changed if any(under(path, entry) for entry in inputs)]
+            under_inputs = _make_under_matcher(inputs)
+            hits = [path for path in changed if under_inputs(path)]
             result.run[job.workflow, job.id] = bool(hits)
             result.why[job.workflow, job.id] = (
                 f"{hits[0]}" + (f" and {len(hits) - 1} more" if len(hits) > 1 else "") + " is an input"
@@ -377,7 +415,8 @@ def gate(root: Path, changed: list[str] | None, workflow: str, *, event: str = "
     globs = gate_globs(root, workflow, map_text if map_text is not None else (root / MAP).read_text(encoding="utf-8"))
     if globs is None:
         return True, f"{workflow} has no push paths: filter"
-    hits = [path for path in changed if any(glob_matches(glob, path) for glob in globs)]
+    matches = _make_globs_matcher(tuple(globs))
+    hits = [path for path in changed if matches(path)]
     if hits:
         return True, f"{hits[0]}" + (f" and {len(hits) - 1} more" if len(hits) > 1 else "") + " is on a routed path"
     return False, f"none of {len(changed)} changed path(s) is on {workflow}'s paths, a crate's sources or what check reads"
@@ -405,11 +444,61 @@ def workflow_paths(text: str, event: str) -> list[str] | None:
     return found
 
 
+_GLOB_SPLIT_RE = re.compile(r"(\*\*|\*)")
+
+
+def _glob_to_regex_source(glob: str) -> str:
+    return "".join(
+        ".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
+        for part in _GLOB_SPLIT_RE.split(glob)
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _compile_glob(glob: str) -> re.Pattern[str]:
+    return re.compile(_glob_to_regex_source(glob))
+
+
+@functools.lru_cache(maxsize=256)
+def _make_globs_matcher(globs: tuple[str, ...]):
+    exact: set[str] = set()
+    dir_prefixes: list[str] = []
+    wild_pats: list[str] = []
+    for glob in globs:
+        if "*" not in glob:
+            exact.add(glob)
+        elif glob.endswith("/**") and "*" not in glob[:-3]:
+            dir_prefixes.append(glob[:-2])
+        else:
+            wild_pats.append(_glob_to_regex_source(glob))
+    exact_f = frozenset(exact)
+    prefixes_t = tuple(dict.fromkeys(dir_prefixes))
+    wild_re = re.compile("|".join(f"(?:{p})" for p in wild_pats)) if wild_pats else None
+
+    def matches(path: str) -> bool:
+        if path in exact_f:
+            return True
+        if prefixes_t:
+            if "\n" not in path:
+                if path.startswith(prefixes_t):
+                    return True
+            else:
+                for pref in prefixes_t:
+                    if path.startswith(pref) and "\n" not in path[len(pref):]:
+                        return True
+        return wild_re is not None and wild_re.fullmatch(path) is not None
+
+    return matches
+
+
 def glob_matches(glob: str, path: str) -> bool:
     """GitHub's `paths:` glob: `**` crosses folders, `*` does not."""
-    pattern = "".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
-                      for part in re.split(r"(\*\*|\*)", glob))
-    return re.fullmatch(pattern, path) is not None
+    if "*" not in glob:
+        return glob == path
+    if glob.endswith("/**") and "*" not in glob[:-3]:
+        prefix = glob[:-2]
+        return path.startswith(prefix) and "\n" not in path[len(prefix):]
+    return _compile_glob(glob).fullmatch(path) is not None
 
 
 def output_key(job_id: str) -> str:
@@ -421,6 +510,8 @@ def output_key(job_id: str) -> str:
 # downloads cmux-infra's scripts/ci into `path: scripts/ci`): neither is a file the job runs, so neither may make a
 # tree path an input. Reading them as references made every job that lays the overlay red at once (#78543).
 NOT_A_RUN_LINE = re.compile(r"^\s*(?:-\s+)?(?:name|path):")
+_JOBS_HEADER_RE = re.compile(r"(?m)^jobs:\n")
+_JOB_ID_EXACT_RE = re.compile(r"^  ([A-Za-z0-9_-]+):$")
 
 
 def command_lines(block: str) -> str:
@@ -428,12 +519,70 @@ def command_lines(block: str) -> str:
     return "\n".join(line for line in block.splitlines() if not NOT_A_RUN_LINE.match(line))
 
 
+def _strip_comment_lines(body_lines: list[str]) -> str:
+    if not body_lines:
+        return ""
+    body_text = "\n".join(body_lines) + "\n"
+    return "\n".join(line for line in body_text.splitlines() if not line.lstrip().startswith("#"))
+
+
 def job_block(text: str, job_id: str) -> str | None:
     """The lines of JOB_ID's block under `jobs:` in a workflow, without its comment lines; None when it has none."""
-    match = re.search(rf"(?m)^jobs:\n(?:.*\n)*?  {re.escape(job_id)}:\n((?:(?:    .*|\s*)\n)*)", text + "\n")
-    if match is None:
+    full = text + "\n"
+    jm = _JOBS_HEADER_RE.search(full)
+    if jm is None:
         return None
-    return "\n".join(line for line in match.group(1).splitlines() if not line.lstrip().startswith("#"))
+    hdr = f"  {job_id}:\n"
+    pos = jm.end()
+    if full.startswith(hdr, pos):
+        body_start = pos + len(hdr)
+    else:
+        idx = full.find("\n" + hdr, pos - 1)
+        if idx < 0:
+            return None
+        body_start = idx + 1 + len(hdr)
+    body_lines: list[str] = []
+    i = body_start
+    n = len(full)
+    while i < n:
+        nl = full.find("\n", i)
+        if nl < 0:
+            break
+        line = full[i:nl]
+        if line.startswith("    ") or not line or line.isspace():
+            body_lines.append(line)
+            i = nl + 1
+        else:
+            break
+    return _strip_comment_lines(body_lines)
+
+
+def _all_job_blocks(text: str) -> dict[str, str]:
+    """Single-pass parse of every `  <job_id>:` block under `jobs:` (first occurrence wins, matching job_block)."""
+    full = text + "\n"
+    jm = _JOBS_HEADER_RE.search(full)
+    if jm is None:
+        return {}
+    blocks: dict[str, str] = {}
+    cur_id: str | None = None
+    cur_lines: list[str] = []
+    for line in full[jm.end():].split("\n")[:-1]:
+        if cur_id is not None:
+            if line.startswith("    ") or not line or line.isspace():
+                cur_lines.append(line)
+                continue
+            blocks[cur_id] = _strip_comment_lines(cur_lines)
+            cur_id = None
+            cur_lines = []
+        m = _JOB_ID_EXACT_RE.match(line)
+        if m is not None:
+            jid = m.group(1)
+            if jid not in blocks:
+                cur_id = jid
+                cur_lines = []
+    if cur_id is not None:
+        blocks[cur_id] = _strip_comment_lines(cur_lines)
+    return blocks
 
 
 @dataclass
@@ -483,15 +632,17 @@ V1_ONLY_KEY_INPUTS = frozenset({("gitlink", "ghostty")})
 
 def named_by_rust(graph: Graph) -> set[str]:
     """Every file outside its crate that some cmux-tui package's sources name (include_str!, a "../" fixture)."""
-    found: set[str] = set()
-    for package in graph.packages():
-        if package == WORKSPACE:
-            continue
-        try:
-            found |= {entry for entry in graph.crate(package, (), True) if not under(entry, WORKSPACE)}
-        except git_tree.Unreadable:
-            continue
-    return found
+    if graph._named_by_rust is None:
+        found: set[str] = set()
+        for package in graph.packages():
+            if package == WORKSPACE:
+                continue
+            try:
+                found |= {entry for entry in graph.crate(package, (), True) if entry != WORKSPACE and not entry.startswith(WORKSPACE + "/")}
+            except git_tree.Unreadable:
+                continue
+        graph._named_by_rust = found
+    return set(graph._named_by_rust)
 
 
 def check_binaries_key(graph: Graph, job: Job) -> list[str]:
@@ -501,10 +652,11 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
     only for the crates that name it)."""
     entries = key_entries(graph.tree.text(job.binaries_key))
     inputs = graph.inputs(job)
+    under_inputs = _make_under_matcher(inputs + job.key_only)
     named = None
     problems = []
     for entry in entries:
-        if under(entry, WORKSPACE) or any(under(entry.rstrip("/"), i) for i in inputs + job.key_only):
+        if under(entry, WORKSPACE) or under_inputs(entry.rstrip("/")):
             continue
         if any(under(crate, entry.rstrip("/")) for crate in job.crates):
             continue  # a crate of the job (first-party-apps/cloud/server): the graph reads what of it is built
@@ -539,9 +691,13 @@ def is_directory(tree: git_tree.GitTree, entry: str) -> bool:
 def paths_for(graph: Graph, jobs: list[Job]) -> list[str]:
     """The `paths:` globs a workflow needs so that its trigger starts on every input of JOBS: a directory as DIR/**."""
     globs = set()
+    is_dir_cache: dict[str, bool] = {}
     for job in jobs:
         for entry in graph.inputs(job):
-            globs.add(entry.rstrip("/") + "/**" if is_directory(graph.tree, entry) else entry)
+            is_dir = is_dir_cache.get(entry)
+            if is_dir is None:
+                is_dir = is_dir_cache[entry] = is_directory(graph.tree, entry)
+            globs.add(entry.rstrip("/") + "/**" if is_dir else entry)
     return sorted(globs)
 
 
@@ -651,15 +807,27 @@ def fix(root: Path, tree: git_tree.GitTree) -> list[str]:
     workspace_inputs, jobs = load_map((root / MAP).read_text(encoding="utf-8"))
     graph = Graph(tree, workspace_inputs, jobs)
     missing: dict[str, dict[str, list[str]]] = {}
+    wf_texts: dict[str, str] = {}
+    wf_matchers: dict[tuple[str, str], object] = {}
+    is_dir_cache: dict[str, bool] = {}
     for job in jobs:
-        text = (root / job.workflow).read_text(encoding="utf-8")
+        text = wf_texts.get(job.workflow)
+        if text is None:
+            text = wf_texts[job.workflow] = (root / job.workflow).read_text(encoding="utf-8")
         for event in ("pull_request", "push"):
-            globs = workflow_paths(text, event)
-            if globs is None:
+            key = (job.workflow, event)
+            if key not in wf_matchers:
+                globs = workflow_paths(text, event)
+                wf_matchers[key] = None if globs is None else _make_globs_matcher(tuple(globs))
+            matches = wf_matchers[key]
+            if matches is None:
                 continue
             for entry in graph.inputs(job):
-                probe = entry.rstrip("/") + "/x" if is_directory(tree, entry) else entry
-                if not any(glob_matches(glob, probe) for glob in globs):
+                is_dir = is_dir_cache.get(entry)
+                if is_dir is None:
+                    is_dir = is_dir_cache[entry] = is_directory(tree, entry)
+                probe = entry.rstrip("/") + "/x" if is_dir else entry
+                if not matches(probe):
                     glob = entry.rstrip("/") + ("/**" if probe != entry else "")
                     wanted = missing.setdefault(job.workflow, {}).setdefault(event, [])
                     if glob not in wanted:
@@ -700,11 +868,19 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
       rule (`routed_elsewhere`);
     - a job that fetches binaries built under a reuse key (`binaries_key`) holds every key input outside the crate
       graph (check_binaries_key)."""
-    workspace_inputs, jobs = load_map((root / MAP).read_text(encoding="utf-8"))
+    map_text = (root / MAP).read_text(encoding="utf-8")
+    workspace_inputs, jobs = load_map(map_text)
     graph = Graph(tree, workspace_inputs, jobs)
     problems = []
+    wf_texts: dict[str, str] = {}
+    wf_matchers: dict[tuple[str, str], object] = {}
+    wf_blocks: dict[str, dict[str, str]] = {}
+    is_dir_cache: dict[str, bool] = {}
+    probe_ok_cache: dict[tuple[str, str, str], bool] = {}
     for job in jobs:
-        text = (root / job.workflow).read_text(encoding="utf-8")
+        text = wf_texts.get(job.workflow)
+        if text is None:
+            text = wf_texts[job.workflow] = (root / job.workflow).read_text(encoding="utf-8")
         try:
             inputs = graph.inputs(job)
         except (git_tree.Unreadable, ValueError, KeyError) as why:  # tomllib.TOMLDecodeError is a ValueError
@@ -713,16 +889,32 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
             problems.append(f"{job.workflow}: the inputs of {job.name} could not be read: {why}")
             continue
         for event in ("pull_request", "push"):
-            globs = workflow_paths(text, event)
-            if globs is None:
+            mkey = (job.workflow, event)
+            if mkey not in wf_matchers:
+                globs = workflow_paths(text, event)
+                wf_matchers[mkey] = None if globs is None else _make_globs_matcher(tuple(globs))
+            matches = wf_matchers[mkey]
+            if matches is None:
                 continue
             for entry in inputs:
-                probe = entry.rstrip("/") + "/x" if is_directory(tree, entry) else entry
-                if not any(glob_matches(glob, probe) for glob in globs):
+                is_dir = is_dir_cache.get(entry)
+                if is_dir is None:
+                    is_dir = is_dir_cache[entry] = is_directory(tree, entry)
+                probe = entry.rstrip("/") + "/x" if is_dir else entry
+                pkey = (job.workflow, event, probe)
+                ok = probe_ok_cache.get(pkey)
+                if ok is None:
+                    ok = probe_ok_cache[pkey] = matches(probe)
+                if not ok:
                     problems.append(f'{job.workflow}: the {event} paths miss "{entry.rstrip("/")}'
                                     f'{"/**" if probe != entry else ""}", an input of {job.name} '
                                     f'(`python3 scripts/ci/affected_jobs.py fix` adds it)')
-        block = job_block(text, job.id)
+        blocks = wf_blocks.get(job.workflow)
+        if blocks is None:
+            blocks = wf_blocks[job.workflow] = _all_job_blocks(text)
+        block = blocks.get(job.id)
+        if block is None and not _JOB_ID_EXACT_RE.match(f"  {job.id}:"):
+            block = job_block(text, job.id)
         if block is None:
             problems.append(f"{job.workflow} has no job {job.id} ({MAP} routes it)")
             continue
@@ -737,17 +929,21 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(job_references(block)):
+        refs = sorted(job_references(block))
+        if refs:
+            under_inputs = _make_under_matcher(inputs)
+            under_elsewhere = _make_under_matcher(job.routed_elsewhere)
+        for named in refs:
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
-            if any(under(named, step) for step in job.routed_elsewhere):
+            if under_elsewhere(named):
                 continue
-            if not any(under(named, entry) for entry in inputs):
+            if not under_inputs(named):
                 problems.append(f"{job.workflow}: job {job.id} runs {named}, which is not among its inputs: add it to "
                                 f"the job's inputs in {MAP}")
-    problems += check_pr_skip(root, load_pr_skip((root / MAP).read_text(encoding="utf-8")),
+    problems += check_pr_skip(root, load_pr_skip(map_text),
                               {(job.workflow, job.id) for job in jobs})
-    problems += check_follows(root, (root / MAP).read_text(encoding="utf-8"))
+    problems += check_follows(root, map_text)
     return sorted(set(problems))
 
 
@@ -865,13 +1061,69 @@ def check_pr_skip(root: Path, skipped: list[tuple[str, str]], routed: set[tuple[
     failure(): the default success() would skip it too), never runs on a pull request, or is skipped with it."""
     problems = []
     names = set(skipped)
+    wf_texts: dict[str, str | None] = {}
+    wf_blocks: dict[str, dict[str, str]] = {}
+    wf_ids: dict[str, list[str]] = {}
+    wf_pushes: dict[str, bool] = {}
+    wf_paths: dict[tuple[str, str], list[str] | None] = {}
+    wf_batch: dict[str, list[str] | None] = {}
+    wf_router: dict[str, list[str] | None] = {}
+    batch_file = root / ".github/post-merge-batch.json"
+    batch_suites = (
+        json.loads(batch_file.read_text(encoding="utf-8")).get("suites", {})
+        if batch_file.exists()
+        else None
+    )
+    router_file = root / "scripts/ci/pr_router.json"
+    router_callees = (
+        json.loads(router_file.read_text(encoding="utf-8")).get("callees", {})
+        if router_file.exists()
+        else None
+    )
+
+    def _batch_paths(wf: str) -> list[str] | None:
+        if wf not in wf_batch:
+            found = None
+            if batch_suites is not None:
+                wf_name = Path(wf).name
+                for suite in batch_suites.values():
+                    if suite.get("workflow") == wf_name:
+                        found = list(suite.get("paths") or [])
+                        break
+            wf_batch[wf] = found
+        return wf_batch[wf]
+
+    def _router_affects(wf: str) -> list[str] | None:
+        if wf not in wf_router:
+            found = None
+            if router_callees is not None:
+                callee = router_callees.get(Path(wf).name)
+                if callee and "affects" in callee:
+                    found = list(callee["affects"])
+            wf_router[wf] = found
+        return wf_router[wf]
+
+    def _wf_paths(wf: str, text: str, event: str) -> list[str] | None:
+        key = (wf, event)
+        if key not in wf_paths:
+            wf_paths[key] = workflow_paths(text, event)
+        return wf_paths[key]
+
     for workflow, job_id in skipped:
-        path = root / workflow
-        if not path.exists():
+        if workflow not in wf_texts:
+            path = root / workflow
+            wf_texts[workflow] = path.read_text(encoding="utf-8") if path.exists() else None
+        text = wf_texts[workflow]
+        if text is None:
             problems.append(f"{MAP} pull_request_skip names {workflow}, which does not exist")
             continue
-        text = path.read_text(encoding="utf-8")
-        block = job_block(text, job_id)
+        blocks = wf_blocks.get(workflow)
+        if blocks is None:
+            blocks = wf_blocks[workflow] = _all_job_blocks(text)
+            wf_ids[workflow] = job_ids(text)
+        block = blocks.get(job_id)
+        if block is None and not _JOB_ID_EXACT_RE.match(f"  {job_id}:"):
+            block = job_block(text, job_id)
         if block is None:
             problems.append(f"{workflow} has no job {job_id} ({MAP} pull_request_skip lists it)")
             continue
@@ -879,33 +1131,36 @@ def check_pr_skip(root: Path, skipped: list[tuple[str, str]], routed: set[tuple[
         if PR_SKIP_IF not in if_line:
             problems.append(f"{workflow}: job {job_id}'s `if:` does not carry {PR_SKIP_IF}, so a pull request still "
                             f"runs it ({MAP} pull_request_skip)")
-        batch_paths = post_merge_batch_paths(root, workflow)
+        batch_paths = _batch_paths(workflow)
         if batch_paths is not None:
             # The post-merge batch tier calls it after merges into feat-cmux-next: that is its safety net. A suite
             # with no paths runs on every batch; one with paths must start on every path its pull request does.
-            pulled = workflow_paths(text, "pull_request")
+            pulled = _wf_paths(workflow, text, "pull_request")
             if pulled is None:
-                pulled = router_affects(root, workflow)
+                pulled = _router_affects(workflow)
             if batch_paths and (pulled is None or uncovered_by_push(pulled, batch_paths)) \
                     and (workflow, job_id) not in routed:
                 problems.append(f"{workflow}: {BATCH_SHORT} start "
                                 f"on fewer paths than its pull_request paths, so a change the batch skips would run "
                                 f"{job_id} nowhere ({MAP} pull_request_skip)")
-        elif not pushes_feat(text):
-            problems.append(f"{workflow}: no push to feat-cmux-next starts it, so nothing would run {job_id} once "
-                            f"a pull request skips it ({MAP} pull_request_skip)")
         else:
-            pushed, pulled = workflow_paths(text, "push"), workflow_paths(text, "pull_request")
-            if pulled is None:
-                # A pr-router callee has no pull_request trigger: its pull request paths are the router's `affects`.
-                pulled = router_affects(root, workflow)
-            narrower = pushed is not None and (pulled is None or bool(uncovered_by_push(pulled, pushed)))
-            gated = PUSH_PATHS_GATE in if_line and "needs: changes" in block and PUSH_PATHS_ROUTER in text
-            if narrower and (workflow, job_id) not in routed and not gated:
-                problems.append(f"{workflow}: its push paths start on fewer paths than its pull_request paths, so a "
-                                f"change the push skips would run {job_id} nowhere ({MAP} pull_request_skip)")
-        for other in job_ids(text):
-            other_block = job_block(text, other) or ""
+            if workflow not in wf_pushes:
+                wf_pushes[workflow] = pushes_feat(text)
+            if not wf_pushes[workflow]:
+                problems.append(f"{workflow}: no push to feat-cmux-next starts it, so nothing would run {job_id} once "
+                                f"a pull request skips it ({MAP} pull_request_skip)")
+            else:
+                pushed, pulled = _wf_paths(workflow, text, "push"), _wf_paths(workflow, text, "pull_request")
+                if pulled is None:
+                    # A pr-router callee has no pull_request trigger: its pull request paths are the router's `affects`.
+                    pulled = _router_affects(workflow)
+                narrower = pushed is not None and (pulled is None or bool(uncovered_by_push(pulled, pushed)))
+                gated = PUSH_PATHS_GATE in if_line and "needs: changes" in block and PUSH_PATHS_ROUTER in text
+                if narrower and (workflow, job_id) not in routed and not gated:
+                    problems.append(f"{workflow}: its push paths start on fewer paths than its pull_request paths, so a "
+                                    f"change the push skips would run {job_id} nowhere ({MAP} pull_request_skip)")
+        for other in wf_ids[workflow]:
+            other_block = blocks.get(other, "")
             if job_id not in job_needs(other_block) or (workflow, other) in names:
                 continue
             other_if = job_if(other_block)

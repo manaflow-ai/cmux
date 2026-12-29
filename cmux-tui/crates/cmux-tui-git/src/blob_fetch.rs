@@ -394,7 +394,7 @@ impl BlobFetchService {
         // An earlier job under the same folder may still write: it stops
         // before this one starts, whatever its plan.
         self.cancel_overlapping(&jobs, &target);
-        jobs.next += 1;
+        jobs.next = jobs.next.saturating_add(1);
         let id = format!("fetch_{}_{}", std::process::id(), jobs.next);
         let job = Arc::new(Job {
             id: id.clone(),
@@ -470,7 +470,7 @@ impl BlobFetchService {
     /// running, once the caller has recorded what it wrote.
     fn forget(&self, request: &Value) -> Value {
         let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut forgotten = 0;
+        let mut forgotten = 0usize;
         for id in request.get("jobs").and_then(Value::as_array).into_iter().flatten() {
             let Some(id) = id.as_str() else { continue };
             let running = jobs.by_id.get(id).is_some_and(|job| {
@@ -478,7 +478,7 @@ impl BlobFetchService {
             });
             if !running && jobs.by_id.remove(id).is_some() {
                 jobs.finished.retain(|kept| kept != id);
-                forgotten += 1;
+                forgotten = forgotten.saturating_add(1);
             }
         }
         json!({ "forgotten": forgotten })
@@ -489,7 +489,7 @@ impl BlobFetchService {
     /// many it stopped, and every job kept there (stopped, failed or done
     /// and not yet forgotten).
     fn cancel_overlapping(&self, jobs: &Jobs, target: &str) -> (usize, Vec<String>) {
-        let mut cancelled = 0;
+        let mut cancelled = 0usize;
         let mut kept = Vec::new();
         for job in jobs.by_id.values() {
             if !overlaps(&job.target, target) {
@@ -510,7 +510,7 @@ impl BlobFetchService {
                     status.state = State::Failed;
                     status.error =
                         Some(("blob.superseded", "a newer push to this folder took over".into()));
-                    cancelled += 1;
+                    cancelled = cancelled.saturating_add(1);
                 }
             }
             kept.push(job.id.clone());
@@ -803,7 +803,7 @@ async fn fetch_blob(
         loop {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
-                    if (bytes.len() + chunk.len()) as u64 > size {
+                    if (bytes.len().saturating_add(chunk.len())) as u64 > size {
                         return Err((
                             "blob.digest_mismatch",
                             format!("blob {sha256} is larger than its size"),

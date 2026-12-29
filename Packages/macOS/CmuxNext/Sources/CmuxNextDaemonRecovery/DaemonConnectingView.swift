@@ -25,7 +25,37 @@ public final class DaemonConnectingView: NSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedContentKey: Equatable {
+        let title: String
+        let titleAlpha: CGFloat
+        let detail: String
+        let detailHidden: Bool
+        let failureDetails: String
+        let copyHidden: Bool
+        let controlsOffered: Bool
+        let shouldRevealMark: Bool
+    }
+
     private(set) var currentState: (any DaemonRecoveryStartupState)?
+    private var appliedColorKey: ColorKey?
+    private var appliedContentKey: AppliedContentKey?
+    var onApplyThemeColors: (@MainActor () -> Void)?
+    var onApplyContent: (@MainActor () -> Void)?
 
     public convenience override init(frame: NSRect) {
         self.init(frame: frame, clock: ContinuousClock())
@@ -88,15 +118,24 @@ public final class DaemonConnectingView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        performWithTheme {
-            titleLabel.textColor = Palette.textSecondary
-            detailLabel.textColor = Palette.textSecondary
-        }
+        applyThemeColors()
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        viewDidChangeEffectiveAppearance()
+        applyThemeColors()
+    }
+
+    private func applyThemeColors() {
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            if let key, appliedColorKey == key { return }
+            titleLabel.textColor = secondary
+            detailLabel.textColor = secondary
+            appliedColorKey = key
+            onApplyThemeColors?()
+        }
     }
 
     public func apply(_ state: any DaemonRecoveryStartupState) {
@@ -105,37 +144,46 @@ public final class DaemonConnectingView: NSView {
     }
 
     private func applyUnavailable(_ unavailable: DaemonRecoveryUnavailable?) {
+        let key: AppliedContentKey
         if let unavailable {
-            titleLabel.alphaValue = 1
-            if !mark.isRevealed { mark.reveal() }
             let refusals = recovery?.refusalCopy ?? DaemonRecoveryStrings.defaultRefusals
+            let baseTitle: String
+            let detail: String
             if case .sessionRestoreTimedOut = unavailable.reason {
                 // The service started; it is still restoring terminals.
-                titleLabel.stringValue = refusals.daemonRestoreTimedOut()
-                detailLabel.stringValue = ""
+                baseTitle = refusals.daemonRestoreTimedOut()
+                detail = ""
             } else {
-                titleLabel.stringValue = DaemonRecoveryStrings.serviceUnavailable
-                detailLabel.stringValue = Self.plainReason(unavailable, hasCustomRefusals: recovery != nil, refusals: refusals) ?? ""
+                baseTitle = DaemonRecoveryStrings.serviceUnavailable
+                detail = Self.plainReason(unavailable, hasCustomRefusals: recovery != nil, refusals: refusals) ?? ""
             }
-            detailLabel.isHidden = detailLabel.stringValue.isEmpty
-            failureDetails = unavailable.details
-            copyDetailsButton.isHidden = false
-            recoveryControls?.isOffered = true
-            if let restoring = recovery?.restoring {
+            let title = if let restoring = recovery?.restoring {
                 // After the failure deadline, explain a restore that still needs recovery.
-                titleLabel.stringValue = refusals.restoringSessions(restoring.waitedMs)
-                titleLabel.alphaValue = 1
+                refusals.restoringSessions(restoring.waitedMs)
+            } else {
+                baseTitle
             }
+            key = AppliedContentKey(title: title, titleAlpha: 1, detail: detail, detailHidden: detail.isEmpty,
+                                    failureDetails: unavailable.details, copyHidden: false, controlsOffered: true,
+                                    shouldRevealMark: true)
         } else {
             // Connected or connecting: no status line (cx-r650e).
-            titleLabel.stringValue = ""
-            titleLabel.alphaValue = 0
-            detailLabel.stringValue = ""
-            detailLabel.isHidden = true
-            copyDetailsButton.isHidden = true
-            recoveryControls?.isOffered = false
+            key = AppliedContentKey(title: "", titleAlpha: 0, detail: "", detailHidden: true,
+                                    failureDetails: failureDetails, copyHidden: true, controlsOffered: false,
+                                    shouldRevealMark: false)
         }
-        setAccessibilityLabel([titleLabel.stringValue, detailLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ". "))
+        if appliedContentKey == key, !key.shouldRevealMark || mark.isRevealed { return }
+        if key.shouldRevealMark, !mark.isRevealed { mark.reveal() }
+        titleLabel.stringValue = key.title
+        titleLabel.alphaValue = key.titleAlpha
+        detailLabel.stringValue = key.detail
+        detailLabel.isHidden = key.detailHidden
+        failureDetails = key.failureDetails
+        copyDetailsButton.isHidden = key.copyHidden
+        recoveryControls?.isOffered = key.controlsOffered
+        setAccessibilityLabel([key.title, key.detail].filter { !$0.isEmpty }.joined(separator: ". "))
+        appliedContentKey = key
+        onApplyContent?()
     }
 
     var titleText: String { titleLabel.stringValue }

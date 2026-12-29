@@ -215,7 +215,8 @@ fn a_stopped_copy_leaves_nothing_behind() {
         checks.set(checks.get() + 1);
         checks.get() > 1
     };
-    let error = to.copy_from(&from, std::ffi::OsStr::new("big"), &cancelled).unwrap_err();
+    let error =
+        to.copy_from(&from, std::ffi::OsStr::new("big"), &cancelled, &mut Vec::new()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(checks.get(), 2);
     assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);

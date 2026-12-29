@@ -16,7 +16,22 @@ pub struct Chief {
 }
 
 fn name_key(text: &str) -> String {
-    text.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    let mut need_space = false;
+    for word in text.split_whitespace() {
+        if need_space {
+            out.push(' ');
+        }
+        need_space = true;
+        if word.is_ascii() {
+            for b in word.bytes() {
+                out.push(b.to_ascii_lowercase() as char);
+            }
+        } else {
+            out.push_str(&word.to_lowercase());
+        }
+    }
+    out
 }
 
 /// `chief(named:)`: an id first, else the one Chief whose name matches but for case and spacing.
@@ -29,11 +44,16 @@ pub fn chief_named<'a>(chiefs: &'a [Chief], id_or_name: &str) -> Option<&'a str>
         return Some(&chief.id);
     }
     let key = name_key(wanted);
-    let matches: Vec<&Chief> = chiefs.iter().filter(|c| name_key(&c.name) == key).collect();
-    match matches.as_slice() {
-        [only] => Some(&only.id),
-        _ => None,
+    let mut found: Option<&'a str> = None;
+    for chief in chiefs {
+        if name_key(&chief.name) == key {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(&chief.id);
+        }
     }
+    found
 }
 
 /// One teammate (`HomeTeamMember`).

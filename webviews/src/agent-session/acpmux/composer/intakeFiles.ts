@@ -279,22 +279,102 @@ export async function droppedPaths(
 /// component names one of the files (a folder's too, which WebKit names `<name>.zip`), and only the
 /// rest go without one: a mismatch never drops the paths the host did give. It is logged, with
 /// counts only (the names are the person's files).
+function normalizeNfcFast(text: string): string {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    if (text.charCodeAt(i) >= 128) return text.normalize("NFC");
+  }
+  return text;
+}
+
+function lastPathName(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47 /* / */) end -= 1;
+  if (end === 0) return "";
+  const slash = path.lastIndexOf("/", end - 1);
+  const start = slash + 1;
+  return normalizeNfcFast(start === 0 && end === path.length ? path : path.slice(start, end));
+}
+
+function hasZipSuffix(name: string): boolean {
+  const len = name.length;
+  return (
+    len >= 4 &&
+    name.charCodeAt(len - 4) === 46 /* . */ &&
+    name.charCodeAt(len - 3) === 122 /* z */ &&
+    name.charCodeAt(len - 2) === 105 /* i */ &&
+    name.charCodeAt(len - 1) === 112 /* p */
+  );
+}
+
+type PathQueue = { indices: number[]; head: number };
+
 export function alignPaths(files: readonly File[], items: readonly (LinkItem | undefined)[]): KnownPaths {
   if (items.length === files.length) return items;
-  const left = items.filter((item): item is LinkItem => Boolean(item));
-  const aligned = files.map((file) => {
-    const at = left.findIndex((item) => namesFile(item.path, file.name));
-    return at < 0 ? undefined : left.splice(at, 1)[0];
-  });
-  console.warn(
-    `agent pane: the host gave ${items.length} paths for ${files.length} files; kept ${aligned.filter(Boolean).length} by name`,
-  );
+  const byName = new Map<string, number | PathQueue>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!item) continue;
+    const key = lastPathName(item.path);
+    const existing = byName.get(key);
+    if (existing === undefined) {
+      byName.set(key, i);
+    } else if (typeof existing === "number") {
+      byName.set(key, { indices: [existing, i], head: 0 });
+    } else {
+      existing.indices.push(i);
+    }
+  }
+  const aligned: (LinkItem | undefined)[] = [];
+  let kept = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    const asked = normalizeNfcFast(files[i]!.name);
+    const exactEntry = byName.get(asked);
+    const exactIdx =
+      exactEntry === undefined
+        ? -1
+        : typeof exactEntry === "number"
+          ? exactEntry
+          : exactEntry.head < exactEntry.indices.length
+            ? exactEntry.indices[exactEntry.head]!
+            : -1;
+    let zipKey = "";
+    let zipEntry: number | PathQueue | undefined;
+    let zipIdx = -1;
+    if (hasZipSuffix(asked)) {
+      zipKey = asked.slice(0, asked.length - 4);
+      zipEntry = byName.get(zipKey);
+      if (zipEntry !== undefined) {
+        zipIdx =
+          typeof zipEntry === "number"
+            ? zipEntry
+            : zipEntry.head < zipEntry.indices.length
+              ? zipEntry.indices[zipEntry.head]!
+              : -1;
+      }
+    }
+    let chosen: LinkItem | undefined;
+    if (exactIdx >= 0 && (zipIdx < 0 || exactIdx < zipIdx)) {
+      chosen = items[exactIdx];
+      if (typeof exactEntry === "number") byName.delete(asked);
+      else exactEntry!.head += 1;
+      kept += 1;
+    } else if (zipIdx >= 0) {
+      chosen = items[zipIdx];
+      if (typeof zipEntry === "number") byName.delete(zipKey);
+      else zipEntry!.head += 1;
+      kept += 1;
+    }
+    aligned.push(chosen);
+  }
+  console.warn(`agent pane: the host gave ${items.length} paths for ${files.length} files; kept ${kept} by name`);
   return aligned;
 }
 
 /// Whether the page's file `name` is the file or folder at `path` (as AgentPaneDroppedPaths.named).
 export function namesFile(path: string, name: string): boolean {
-  const last = path.replace(/\/+$/, "").split("/").pop()?.normalize("NFC") ?? "";
-  const asked = name.normalize("NFC");
-  return asked === last || asked === `${last}.zip`;
+  const last = lastPathName(path);
+  const asked = normalizeNfcFast(name);
+  if (asked === last) return true;
+  return asked.length === last.length + 4 && hasZipSuffix(asked) && asked.startsWith(last);
 }

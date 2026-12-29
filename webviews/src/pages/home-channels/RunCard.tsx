@@ -3,7 +3,7 @@
 // step count, the tokens) opens the run's last steps below; "Open" shows the whole run in the run
 // sheet. Tool calls and thoughts draw with the agent pane's own rows (ToolRows), so a run reads the
 // same here as in the agent pane.
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactElement } from "react";
 import { RunTranscript } from "./RunTranscript";
 import { usePageNow } from "../../ui/pageClock";
 import { runBlocks } from "./runBlocks";
@@ -261,10 +261,17 @@ export function MessageRuns({
         agentNames={names}
       />
     );
+  const afterCards: ReactElement[] = [];
+  if (placement === "after") {
+    for (let i = 0; i < live.length; i += 1) {
+      const entry = live[i]!;
+      if (entry !== reply) afterCards.push(card(entry));
+    }
+  }
   return (
     <>
       {reply && (transcript ? placement === "before" : placement === "after") && card(reply)}
-      {placement === "after" && live.filter((entry) => entry !== reply).map(card)}
+      {afterCards.length > 0 && afterCards}
     </>
   );
 }

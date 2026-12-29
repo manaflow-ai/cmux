@@ -29,8 +29,8 @@ pub fn list_time(time: f64, now: f64, utc_offset: f64) -> ListTime {
     if time <= DISTANT_PAST {
         return ListTime::None;
     }
-    let day = |t: f64| ((t + utc_offset) / 86_400.0).floor() as i64;
-    match day(now) - day(time) {
+    let day = |t: f64| crate::ops::f64_to_i64_saturating(((t + utc_offset) / 86_400.0).floor());
+    match day(now).saturating_sub(day(time)) {
         0 => ListTime::Time,
         1 => ListTime::Yesterday,
         2..=6 => ListTime::Weekday,
@@ -177,28 +177,28 @@ pub fn shortlist(statuses: &[GlanceStatus], limit: usize) -> Vec<usize> {
     let (mut c0, mut c1, mut c2, mut c3, mut c4) = (0usize, 0usize, 0usize, 0usize, 0usize);
     for &status in statuses {
         match status {
-            GlanceStatus::NeedsYou => c0 += 1,
-            GlanceStatus::Failed => c1 += 1,
-            GlanceStatus::Done => c2 += 1,
-            GlanceStatus::Idle => c3 += 1,
-            GlanceStatus::Working => c4 += 1,
+            GlanceStatus::NeedsYou => c0 = c0.saturating_add(1),
+            GlanceStatus::Failed => c1 = c1.saturating_add(1),
+            GlanceStatus::Done => c2 = c2.saturating_add(1),
+            GlanceStatus::Idle => c3 = c3.saturating_add(1),
+            GlanceStatus::Working => c4 = c4.saturating_add(1),
         }
     }
     let mut rem = total;
     let mut take0 = c0.min(rem);
-    rem -= take0;
+    rem = rem.saturating_sub(take0);
     let mut take1 = c1.min(rem);
-    rem -= take1;
+    rem = rem.saturating_sub(take1);
     let mut take2 = c2.min(rem);
-    rem -= take2;
+    rem = rem.saturating_sub(take2);
     let mut take3 = c3.min(rem);
-    rem -= take3;
+    rem = rem.saturating_sub(take3);
     let mut take4 = c4.min(rem);
     let mut off0 = 0usize;
     let mut off1 = take0;
-    let mut off2 = off1 + take1;
-    let mut off3 = off2 + take2;
-    let mut off4 = off3 + take3;
+    let mut off2 = off1.saturating_add(take1);
+    let mut off3 = off2.saturating_add(take2);
+    let mut off4 = off3.saturating_add(take3);
     let mut out = vec![0usize; total];
     let mut left = total;
     for (i, &status) in statuses.iter().enumerate() {
@@ -213,9 +213,9 @@ pub fn shortlist(statuses: &[GlanceStatus], limit: usize) -> Vec<usize> {
             if let Some(slot) = out.get_mut(*off) {
                 *slot = i;
             }
-            *off += 1;
-            *take -= 1;
-            left -= 1;
+            *off = off.saturating_add(1);
+            *take = take.saturating_sub(1);
+            left = left.saturating_sub(1);
             if left == 0 {
                 break;
             }

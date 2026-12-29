@@ -34,7 +34,21 @@ else
   echo "nothing accepted to publish" >&2
   exit 1
 fi
-[[ "$build" =~ ^[0-9]+$ && "$build_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $build at $build_sha" >&2; exit 1; }
+# Keep the publication record tied to the exact source receipt that the signing and verification jobs handed over.
+# These fields are consumed by the lineage, feed and release-metadata steps, so accepting a malformed value here
+# would turn a successful build into an untraceable publication.
+[[ "$build" =~ ^[0-9]+$ ]] || { echo "invalid build number $build" >&2; exit 1; }
+[[ "$build_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build source SHA $build_sha" >&2; exit 1; }
+[[ "$tip_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid tip SHA $tip_sha for build $build" >&2; exit 1; }
+[[ "$behind" =~ ^[0-9]+$ ]] || { echo "invalid source distance $behind for build $build" >&2; exit 1; }
+[[ "$behind_hours" =~ ^[0-9]+(\.[0-9]+)?$ ]] || {
+  echo "invalid source age $behind_hours for build $build" >&2
+  exit 1
+}
+if [ "$source" = recovered ] && ! [[ "$run_id" =~ ^[0-9]+$ ]]; then
+  echo "recovered build $build has no source run receipt" >&2
+  exit 1
+fi
 {
   echo "source=$source"
   echo "build=$build"
