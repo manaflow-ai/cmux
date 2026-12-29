@@ -5,6 +5,8 @@ use super::*;
 // npm's `npx`, as npm renames it (`npm_title.rs`).
 #[path = "npm_title.rs"]
 mod npm_title;
+#[path = "tool_pack.rs"]
+mod tool_pack;
 
 /// Whether `who` is server `s` (`runs`), or an `npx` server npm renamed (`npm_title.rs`).
 fn is_server(who: &crate::agent_host::tree::Identity, s: &Sidecar) -> bool {
@@ -140,6 +142,13 @@ pub(super) fn unaccounted<'a>(
                 && relaunches(who, leader_who, l)
             {
                 // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
+                harness.push(p.pid);
+            } else if p.ppid == leader
+                && let Some(leader_who) = &leader_identity
+                && tool_pack::relay(who, leader_who, path)
+            {
+                // A bundled `cmux` tool-pack stub (`cmux-cloud-v2-bridge`) running its cached
+                // tool-pack binary as a child (`cmux_tui_runtime::tool_packs::run_as`).
                 harness.push(p.pid);
             } else if let Some(w) =
                 wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w, path))

@@ -115,8 +115,16 @@ fn bounded_git(args: &[&OsStr], input: &str, bound: std::time::Duration) -> Ran 
     cmd.args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_ASKPASS")
-        .env_remove("SSH_ASKPASS")
-        .stdin(Stdio::piped())
+        .env_remove("SSH_ASKPASS");
+    // If a caller cleared global config (`/dev/null`) without setting GIT_CONFIG_NOSYSTEM, git
+    // skips `~/.gitconfig`'s `[credential] helper =` while still reading `/opt/homebrew/etc/gitconfig`
+    // (`helper = osxkeychain`), popping a macOS Keychain modal. Suppress system config in that case.
+    if std::env::var_os("GIT_CONFIG_GLOBAL").is_some_and(|v| v == "/dev/null")
+        && std::env::var_os("GIT_CONFIG_NOSYSTEM").is_none()
+    {
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Its own group: `git credential` starts the helpers (`gh auth git-credential`), and a
