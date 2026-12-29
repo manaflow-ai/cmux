@@ -14,6 +14,7 @@ import CmuxNextDesign
 final class CEFDevToolsWindow: NSPanel, WindowKeyClosing {
     /// The title bar's close button: the tab closes DevTools.
     var onClose: (() -> Void)?
+    private(set) var reparentCount = 0
 
     /// `owner` is the cmux window the page shows in: DevTools takes its
     /// theme scope (room) for the title bar's light or dark appearance.
@@ -40,10 +41,13 @@ final class CEFDevToolsWindow: NSPanel, WindowKeyClosing {
     /// Puts `host` in the window, filling it.
     func adopt(_ host: NSView) {
         guard let content = installedContent else { return }
-        host.removeFromSuperview()
-        host.frame = content.bounds
-        host.autoresizingMask = [.width, .height]
-        content.addSubview(host)
+        if host.superview !== content {
+            host.removeFromSuperview()
+            content.addSubview(host)
+            reparentCount += 1
+        }
+        if host.frame != content.bounds { host.frame = content.bounds }
+        if host.autoresizingMask != [.width, .height] { host.autoresizingMask = [.width, .height] }
     }
 
     override func performClose(_ sender: Any?) {
@@ -52,9 +56,9 @@ final class CEFDevToolsWindow: NSPanel, WindowKeyClosing {
 
     /// Orders this window out without fade and hides any attached page/bubble child windows (never sheets or AppKit chrome).
     func orderOutWithChildren() {
-        animationBehavior = .none
+        if animationBehavior != .none { animationBehavior = .none }
         for child in childWindows ?? [] where child.sheetParent == nil && (WindowOverlayHost.isPageWindow(child) || child.isChromiumBubbleWindow) {
-            child.animationBehavior = .none
+            if child.animationBehavior != .none { child.animationBehavior = .none }
             child.orderOut(nil)
         }
         orderOut(nil)
