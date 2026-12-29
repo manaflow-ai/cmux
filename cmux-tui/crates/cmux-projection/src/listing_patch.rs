@@ -9,13 +9,17 @@
 //! the new listing, and [`Patch::paths`] names what a mount must drop from the kernel's cache.
 //! One day of commits in cmux is a 244 KB patch against a 1.98 MB listing (RFD 0065).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{Item, Kind, Manifest, ROOT};
+use crate::manifest::{
+    Entry, Kind, MAX_ENTRIES, MAX_REASON_BYTES, Manifest, ROOT, check_name, fold_cow,
+    has_upper_or_non_ascii,
+};
 
 /// The most changes a patch decodes to (a decode refuses more); a Mac past it sends the listing.
 pub const MAX_CHANGES: usize = 4_000_000;
@@ -105,16 +109,19 @@ impl Manifest {
                 match oe.name.as_str().cmp(ne.name.as_str()) {
                     Ordering::Less => {
                         removes.push(Change::Remove { path: join_path(&prefix, &oe.name) });
-                        i += 1;
+                        i = i.saturating_add(1);
                     }
                     Ordering::Greater => {
-                        let new_idx = new_first + j as u32;
+                        let new_idx =
+                            new_first.saturating_add(u32::try_from(j).unwrap_or(u32::MAX));
                         emit_put_subtree(newer, new_idx, ne, &prefix, &mut puts);
-                        j += 1;
+                        j = j.saturating_add(1);
                     }
                     Ordering::Equal => {
-                        let old_idx = old_first + i as u32;
-                        let new_idx = new_first + j as u32;
+                        let old_idx =
+                            old_first.saturating_add(u32::try_from(i).unwrap_or(u32::MAX));
+                        let new_idx =
+                            new_first.saturating_add(u32::try_from(j).unwrap_or(u32::MAX));
                         let same = oe.kind == ne.kind
                             && oe.mode == ne.mode
                             && oe.size == ne.size
@@ -140,13 +147,13 @@ impl Manifest {
                                     }
                                 }
                                 (_, Kind::Dir) => {
-                                    emit_put_children(newer, new_idx, &child_path, &mut puts);
+                                    emit_put_children(newer, new_idx, child_path, &mut puts);
                                 }
                                 _ => {}
                             }
                         }
-                        i += 1;
-                        j += 1;
+                        i = i.saturating_add(1);
+                        j = j.saturating_add(1);
                     }
                 }
             }
@@ -154,7 +161,8 @@ impl Manifest {
                 removes.push(Change::Remove { path: join_path(&prefix, &oe.name) });
             }
             for (offset, ne) in new_children.get(j..).unwrap_or(&[]).iter().enumerate() {
-                let new_idx = new_first + (j + offset) as u32;
+                let new_idx = new_first
+                    .saturating_add(u32::try_from(j.saturating_add(offset)).unwrap_or(u32::MAX));
                 emit_put_subtree(newer, new_idx, ne, &prefix, &mut puts);
             }
         }
@@ -182,92 +190,513 @@ impl Manifest {
         Patch { from, to, changes }
     }
 
+    /// Fast path for patches that only update existing entries in place without changing any
+    /// entry's kind or tree structure: clones the flat entry vector once and updates each touched
+    /// entry in O(P log N) instead of rebuilding the entire manifest.
+    fn try_patched_in_place(&self, patch: &Patch) -> Option<anyhow::Result<Manifest>> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut targets: Vec<(u32, usize)> = Vec::with_capacity(patch.changes.len());
+        for (ci, change) in patch.changes.iter().enumerate() {
+            let Change::Put { path, kind, kept, .. } = change else {
+                return None;
+            };
+            if path.is_empty() {
+                return None;
+            }
+            for comp in path.split('/') {
+                if check_name(comp).is_err() {
+                    return None;
+                }
+            }
+            let idx = self.resolve(path)?;
+            let existing = self.entry(idx)?;
+            if existing.kind != *kind {
+                return None;
+            }
+            if *kind == Kind::File
+                && let Some(why) = kept
+                && (why.is_empty() || why.len() > MAX_REASON_BYTES)
+            {
+                return None;
+            }
+            targets.push((idx, ci));
+        }
+        let mut next = self.clone();
+        for (idx, ci) in targets {
+            let Some(Change::Put { kind, mode, size, mtime_ns, link, hash, kept, .. }) =
+                patch.changes.get(ci)
+            else {
+                continue;
+            };
+            if let Some(entry) = next.entry_mut(idx) {
+                entry.mode = mode & 0o7777;
+                entry.size = match kind {
+                    Kind::File => *size,
+                    Kind::Dir => 0,
+                    Kind::Link => link.as_ref().map_or(0, |text| text.len() as u64),
+                };
+                entry.mtime_ns = *mtime_ns;
+                entry.link = if *kind == Kind::Link { link.clone() } else { None };
+            }
+            if *kind == Kind::File {
+                match hash {
+                    Some(h) => {
+                        if let Err(err) = next.set_hash(idx, *h) {
+                            return Some(Err(err));
+                        }
+                    }
+                    None => next.remove_hash(idx),
+                }
+                match kept {
+                    Some(why) => {
+                        if let Err(err) = next.keep_home(idx, why) {
+                            return Some(Err(err));
+                        }
+                    }
+                    None => next.remove_kept(idx),
+                }
+            } else {
+                next.remove_hash(idx);
+                next.remove_kept(idx);
+            }
+        }
+        Some(Ok(next))
+    }
+
     /// The listing with `patch` applied. Refuses a bad path, and a put below a file.
     pub fn patched(&self, patch: &Patch) -> anyhow::Result<Manifest> {
-        let entries = self.entries();
-        let mut paths = Vec::with_capacity(entries.len());
-        if !entries.is_empty() {
-            paths.push(String::new());
+        if let Some(res) = self.try_patched_in_place(patch) {
+            return res;
         }
-        let mut items: BTreeMap<String, Item> = BTreeMap::new();
-        for entry in entries.iter().skip(1) {
-            let parent_path = paths.get(entry.parent as usize).map_or("", String::as_str);
-            let path = join_path(parent_path, &entry.name);
-            items.insert(
-                path.clone(),
-                Item {
-                    path: path.clone(),
-                    kind: entry.kind,
-                    mode: entry.mode,
-                    size: entry.size,
-                    mtime_ns: entry.mtime_ns,
-                    link: entry.link.clone(),
-                },
-            );
-            paths.push(path);
-        }
-        let mut hashes: BTreeMap<String, [u8; 32]> = BTreeMap::new();
-        for (&index, &hash) in self.hashes_map() {
-            if let Some(path) = paths.get(index as usize) {
-                hashes.insert(path.clone(), hash);
-            }
-        }
-        let mut kept: BTreeMap<String, String> = BTreeMap::new();
-        for (&index, why) in self.kept_map() {
-            if let Some(path) = paths.get(index as usize) {
-                kept.insert(path.clone(), why.clone());
-            }
-        }
-        drop(paths);
+        let root_mtime_ns = self.entry(ROOT).map_or(0, |root| root.mtime_ns);
+        let has_old_root = !self.is_empty();
+        let mut nodes: Vec<PatchNode> =
+            Vec::with_capacity(patch.changes.len().saturating_mul(2).saturating_add(1));
+        nodes.push(PatchNode {
+            old_idx: has_old_root.then_some(ROOT),
+            override_meta: None,
+            removed: false,
+            implicit_dir: false,
+            children: HashMap::new(),
+        });
+
         for change in &patch.changes {
             match change {
-                Change::Remove { path } => remove_tree(&mut items, path),
-                Change::Put { path, kind, mode, size, mtime_ns, link, hash, kept: why } => {
-                    if *kind != Kind::Dir {
-                        remove_below(&mut items, path);
+                Change::Remove { path } => {
+                    if path.is_empty() {
+                        continue;
                     }
-                    items.insert(
-                        path.clone(),
-                        Item {
-                            path: path.clone(),
-                            kind: *kind,
-                            mode: *mode,
-                            size: *size,
-                            mtime_ns: *mtime_ns,
-                            link: link.clone(),
-                        },
+                    let mut cur = 0usize;
+                    let mut found = true;
+                    for comp in path.split('/') {
+                        if comp.is_empty() {
+                            found = false;
+                            break;
+                        }
+                        let existing_patch =
+                            nodes.get(cur).and_then(|n| n.children.get(comp).copied());
+                        if let Some(child_idx) = existing_patch {
+                            if nodes.get(child_idx).is_none_or(|n| n.removed) {
+                                found = false;
+                                break;
+                            }
+                            cur = child_idx;
+                        } else {
+                            let old_child = nodes
+                                .get(cur)
+                                .and_then(|n| n.old_idx)
+                                .and_then(|old_dir| self.lookup(old_dir, comp));
+                            let Some(old_child) = old_child else {
+                                found = false;
+                                break;
+                            };
+                            let child_idx = nodes.len();
+                            nodes.push(PatchNode {
+                                old_idx: Some(old_child),
+                                override_meta: None,
+                                removed: false,
+                                implicit_dir: false,
+                                children: HashMap::new(),
+                            });
+                            if let Some(parent) = nodes.get_mut(cur) {
+                                parent.children.insert(comp.to_owned(), child_idx);
+                            }
+                            cur = child_idx;
+                        }
+                    }
+                    if found && let Some(target) = nodes.get_mut(cur) {
+                        target.removed = true;
+                        target.old_idx = None;
+                        target.override_meta = None;
+                        target.implicit_dir = false;
+                        target.children.clear();
+                    }
+                }
+                Change::Put { path, kind, mode, size, mtime_ns, link, hash, kept: why } => {
+                    let (above, last) = match path.rsplit_once('/') {
+                        Some((above, last)) => (Some(above), last),
+                        None => (None, path.as_str()),
+                    };
+                    check_name(last).map_err(|error| anyhow::anyhow!("{path}: {error}"))?;
+                    let mut cur = 0usize;
+                    if let Some(above) = above {
+                        for comp in above.split('/') {
+                            check_name(comp).map_err(|error| anyhow::anyhow!("{path}: {error}"))?;
+                            let cur_kind = node_kind(self, &nodes, cur);
+                            anyhow::ensure!(
+                                matches!(cur_kind, None | Some(Kind::Dir)),
+                                "{path} is below a file"
+                            );
+                            let existing_patch =
+                                nodes.get(cur).and_then(|n| n.children.get(comp).copied());
+                            cur = if let Some(child_idx) = existing_patch {
+                                if let Some(child) = nodes.get_mut(child_idx)
+                                    && child.removed
+                                {
+                                    child.removed = false;
+                                    child.implicit_dir = true;
+                                    child.override_meta =
+                                        Some(PutMeta::synthetic_dir(root_mtime_ns));
+                                }
+                                child_idx
+                            } else {
+                                let old_child = nodes
+                                    .get(cur)
+                                    .and_then(|n| n.old_idx)
+                                    .and_then(|old_dir| self.lookup(old_dir, comp));
+                                let child_idx = nodes.len();
+                                let node = match old_child {
+                                    Some(old_idx) => PatchNode {
+                                        old_idx: Some(old_idx),
+                                        override_meta: None,
+                                        removed: false,
+                                        implicit_dir: false,
+                                        children: HashMap::new(),
+                                    },
+                                    None => PatchNode {
+                                        old_idx: None,
+                                        override_meta: Some(PutMeta::synthetic_dir(root_mtime_ns)),
+                                        removed: false,
+                                        implicit_dir: true,
+                                        children: HashMap::new(),
+                                    },
+                                };
+                                nodes.push(node);
+                                if let Some(parent) = nodes.get_mut(cur) {
+                                    parent.children.insert(comp.to_owned(), child_idx);
+                                }
+                                child_idx
+                            };
+                        }
+                    }
+                    let parent_kind = node_kind(self, &nodes, cur);
+                    anyhow::ensure!(
+                        matches!(parent_kind, None | Some(Kind::Dir)),
+                        "{path} is below a file"
                     );
-                    match hash {
-                        Some(hash) => hashes.insert(path.clone(), *hash),
-                        None => hashes.remove(path),
+                    let existing_patch = nodes.get(cur).and_then(|n| n.children.get(last).copied());
+                    let target_idx = if let Some(child_idx) = existing_patch {
+                        child_idx
+                    } else {
+                        let old_child = nodes
+                            .get(cur)
+                            .and_then(|n| n.old_idx)
+                            .and_then(|old_dir| self.lookup(old_dir, last));
+                        let child_idx = nodes.len();
+                        nodes.push(PatchNode {
+                            old_idx: old_child,
+                            override_meta: None,
+                            removed: false,
+                            implicit_dir: false,
+                            children: HashMap::new(),
+                        });
+                        if let Some(parent) = nodes.get_mut(cur) {
+                            parent.children.insert(last.to_owned(), child_idx);
+                        }
+                        child_idx
                     };
-                    match why {
-                        Some(why) => kept.insert(path.clone(), why.clone()),
-                        None => kept.remove(path),
-                    };
+                    if let Some(target) = nodes.get_mut(target_idx) {
+                        if *kind != Kind::Dir {
+                            target.old_idx = None;
+                            target.children.clear();
+                        } else if target.removed
+                            || target
+                                .old_idx
+                                .and_then(|oi| self.entry(oi))
+                                .is_some_and(|e| e.kind != Kind::Dir)
+                        {
+                            target.old_idx = None;
+                        }
+                        target.removed = false;
+                        target.implicit_dir = false;
+                        target.override_meta = Some(PutMeta {
+                            kind: *kind,
+                            mode: mode & 0o7777,
+                            size: match kind {
+                                Kind::File => *size,
+                                Kind::Dir => 0,
+                                Kind::Link => link.as_ref().map_or(0, |t| t.len() as u64),
+                            },
+                            mtime_ns: *mtime_ns,
+                            link: if *kind == Kind::Link { link.clone() } else { None },
+                            hash: *hash,
+                            kept: why.clone(),
+                        });
+                    }
                 }
             }
         }
-        let root = self.entry(ROOT).map_or(0, |root| root.mtime_ns);
-        let mut next = Manifest::build(root, items.into_values().collect())?;
-        for (path, hash) in hashes {
-            if let Some(index) = next
-                .resolve(&path)
-                .filter(|index| next.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
-            {
-                next.set_hash(index, hash)?;
+
+        // Prune any synthesized implicit parent directories that ended up with zero live children
+        // (e.g. a Put followed by a Remove of every descendant under a brand-new folder).
+        for idx in (1..nodes.len()).rev() {
+            let is_empty_implicit = nodes.get(idx).is_some_and(|n| {
+                !n.removed
+                    && n.implicit_dir
+                    && n.old_idx.is_none()
+                    && n.children.values().all(|&c| nodes.get(c).is_none_or(|cn| cn.removed))
+            });
+            if is_empty_implicit && let Some(n) = nodes.get_mut(idx) {
+                n.removed = true;
+                n.override_meta = None;
+                n.children.clear();
             }
         }
-        for (path, why) in kept {
-            if let Some(index) = next
-                .resolve(&path)
-                .filter(|index| next.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
-            {
-                next.keep_home(index, &why)?;
+
+        let has_hashes = self.hashed_count() > 0;
+        let has_kept = self.kept_count() > 0;
+        let old_hashes = self.hashes_map();
+        let old_kept = self.kept_map();
+
+        let mut entries: Vec<Entry> = Vec::with_capacity(self.len());
+        let mut new_hashes: BTreeMap<u32, [u8; 32]> = BTreeMap::new();
+        let mut new_kept: BTreeMap<u32, String> = BTreeMap::new();
+        entries.push(Entry {
+            name: String::new(),
+            parent: ROOT,
+            kind: Kind::Dir,
+            mode: 0o755,
+            size: 0,
+            mtime_ns: root_mtime_ns,
+            first_child: 0,
+            children: 0,
+            link: None,
+        });
+
+        enum EmitNode {
+            Untouched(u32),
+            Patched(usize),
+        }
+
+        let mut queue: VecDeque<(u32, EmitNode)> = VecDeque::new();
+        queue.push_back((ROOT, EmitNode::Patched(0)));
+        let mut merged_buf: Vec<(&str, EmitNode)> = Vec::new();
+
+        while let Some((dir_new_idx, emit)) = queue.pop_front() {
+            match emit {
+                EmitNode::Untouched(old_dir) => {
+                    let (old_first, old_children) = self.children(old_dir);
+                    let first = u32::try_from(entries.len())?;
+                    let count = u32::try_from(old_children.len())?;
+                    if let Some(folder) = entries.get_mut(dir_new_idx as usize) {
+                        folder.first_child = first;
+                        folder.children = count;
+                    }
+                    for (offset, child) in old_children.iter().enumerate() {
+                        let new_idx = u32::try_from(entries.len())?;
+                        let old_child_idx = old_first.saturating_add(u32::try_from(offset)?);
+                        entries.push(Entry {
+                            name: child.name.clone(),
+                            parent: dir_new_idx,
+                            kind: child.kind,
+                            mode: child.mode,
+                            size: child.size,
+                            mtime_ns: child.mtime_ns,
+                            first_child: 0,
+                            children: 0,
+                            link: child.link.clone(),
+                        });
+                        if child.kind == Kind::File {
+                            if has_hashes && let Some(&h) = old_hashes.get(&old_child_idx) {
+                                new_hashes.insert(new_idx, h);
+                            }
+                            if has_kept && let Some(w) = old_kept.get(&old_child_idx) {
+                                new_kept.insert(new_idx, w.clone());
+                            }
+                        } else if child.kind == Kind::Dir && child.children > 0 {
+                            queue.push_back((new_idx, EmitNode::Untouched(old_child_idx)));
+                        }
+                    }
+                    anyhow::ensure!(entries.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");
+                }
+                EmitNode::Patched(p_idx) => {
+                    let Some(pnode) = nodes.get(p_idx) else { continue };
+                    merged_buf.clear();
+                    if let Some(old_dir) = pnode.old_idx {
+                        let (old_first, old_children) = self.children(old_dir);
+                        for (offset, child) in old_children.iter().enumerate() {
+                            if !pnode.children.contains_key(child.name.as_str()) {
+                                let old_child_idx =
+                                    old_first.saturating_add(u32::try_from(offset)?);
+                                merged_buf.push((
+                                    child.name.as_str(),
+                                    EmitNode::Untouched(old_child_idx),
+                                ));
+                            }
+                        }
+                    }
+                    for (name, &child_p_idx) in &pnode.children {
+                        if nodes.get(child_p_idx).is_some_and(|cn| !cn.removed) {
+                            merged_buf.push((name.as_str(), EmitNode::Patched(child_p_idx)));
+                        }
+                    }
+                    merged_buf.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                    if merged_buf.len() > 1
+                        && merged_buf.iter().any(|(name, _)| has_upper_or_non_ascii(name))
+                    {
+                        let mut folded: HashSet<Cow<'_, str>> =
+                            HashSet::with_capacity(merged_buf.len());
+                        for (name, _) in &merged_buf {
+                            anyhow::ensure!(
+                                folded.insert(fold_cow(name)),
+                                "{name} collides by case with another path"
+                            );
+                        }
+                    }
+                    let first = u32::try_from(entries.len())?;
+                    let count = u32::try_from(merged_buf.len())?;
+                    if let Some(folder) = entries.get_mut(dir_new_idx as usize) {
+                        folder.first_child = first;
+                        folder.children = count;
+                    }
+                    for (name, child_emit) in merged_buf.drain(..) {
+                        let new_idx = u32::try_from(entries.len())?;
+                        match child_emit {
+                            EmitNode::Untouched(old_child_idx) => {
+                                let Some(child) = self.entry(old_child_idx) else { continue };
+                                entries.push(Entry {
+                                    name: child.name.clone(),
+                                    parent: dir_new_idx,
+                                    kind: child.kind,
+                                    mode: child.mode,
+                                    size: child.size,
+                                    mtime_ns: child.mtime_ns,
+                                    first_child: 0,
+                                    children: 0,
+                                    link: child.link.clone(),
+                                });
+                                if child.kind == Kind::File {
+                                    if has_hashes && let Some(&h) = old_hashes.get(&old_child_idx) {
+                                        new_hashes.insert(new_idx, h);
+                                    }
+                                    if has_kept && let Some(w) = old_kept.get(&old_child_idx) {
+                                        new_kept.insert(new_idx, w.clone());
+                                    }
+                                } else if child.kind == Kind::Dir && child.children > 0 {
+                                    queue.push_back((new_idx, EmitNode::Untouched(old_child_idx)));
+                                }
+                            }
+                            EmitNode::Patched(child_p_idx) => {
+                                let Some(cn) = nodes.get(child_p_idx) else { continue };
+                                if let Some(meta) = &cn.override_meta {
+                                    entries.push(Entry {
+                                        name: name.to_owned(),
+                                        parent: dir_new_idx,
+                                        kind: meta.kind,
+                                        mode: meta.mode,
+                                        size: meta.size,
+                                        mtime_ns: meta.mtime_ns,
+                                        first_child: 0,
+                                        children: 0,
+                                        link: meta.link.clone(),
+                                    });
+                                    if meta.kind == Kind::File {
+                                        if let Some(h) = meta.hash {
+                                            new_hashes.insert(new_idx, h);
+                                        }
+                                        if let Some(why) = &meta.kept {
+                                            anyhow::ensure!(
+                                                !why.is_empty() && why.len() <= MAX_REASON_BYTES,
+                                                "empty or overlong reason"
+                                            );
+                                            new_kept.insert(new_idx, why.clone());
+                                        }
+                                    } else if meta.kind == Kind::Dir {
+                                        queue.push_back((new_idx, EmitNode::Patched(child_p_idx)));
+                                    }
+                                } else if let Some(old_child_idx) = cn.old_idx
+                                    && let Some(child) = self.entry(old_child_idx)
+                                {
+                                    entries.push(Entry {
+                                        name: child.name.clone(),
+                                        parent: dir_new_idx,
+                                        kind: child.kind,
+                                        mode: child.mode,
+                                        size: child.size,
+                                        mtime_ns: child.mtime_ns,
+                                        first_child: 0,
+                                        children: 0,
+                                        link: child.link.clone(),
+                                    });
+                                    if child.kind == Kind::File {
+                                        if has_hashes
+                                            && let Some(&h) = old_hashes.get(&old_child_idx)
+                                        {
+                                            new_hashes.insert(new_idx, h);
+                                        }
+                                        if has_kept && let Some(w) = old_kept.get(&old_child_idx) {
+                                            new_kept.insert(new_idx, w.clone());
+                                        }
+                                    } else if child.kind == Kind::Dir {
+                                        queue.push_back((new_idx, EmitNode::Patched(child_p_idx)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    anyhow::ensure!(entries.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");
+                }
             }
         }
-        Ok(next)
+        Ok(Manifest::from_parts(entries, new_kept, new_hashes))
     }
+}
+
+struct PutMeta {
+    kind: Kind,
+    mode: u32,
+    size: u64,
+    mtime_ns: i64,
+    link: Option<String>,
+    hash: Option<[u8; 32]>,
+    kept: Option<String>,
+}
+
+impl PutMeta {
+    fn synthetic_dir(mtime_ns: i64) -> Self {
+        Self { kind: Kind::Dir, mode: 0o755, size: 0, mtime_ns, link: None, hash: None, kept: None }
+    }
+}
+
+struct PatchNode {
+    old_idx: Option<u32>,
+    override_meta: Option<PutMeta>,
+    removed: bool,
+    implicit_dir: bool,
+    children: HashMap<String, usize>,
+}
+
+fn node_kind(manifest: &Manifest, nodes: &[PatchNode], idx: usize) -> Option<Kind> {
+    let n = nodes.get(idx)?;
+    if n.removed {
+        return None;
+    }
+    if let Some(meta) = &n.override_meta {
+        return Some(meta.kind);
+    }
+    n.old_idx.and_then(|oi| manifest.entry(oi)).map(|e| e.kind)
 }
 
 #[inline]
@@ -275,7 +704,8 @@ fn join_path(prefix: &str, name: &str) -> String {
     if prefix.is_empty() {
         name.to_owned()
     } else {
-        let mut out = String::with_capacity(prefix.len() + 1 + name.len());
+        let mut out =
+            String::with_capacity(prefix.len().saturating_add(1).saturating_add(name.len()));
         out.push_str(prefix);
         out.push('/');
         out.push_str(name);
@@ -283,12 +713,7 @@ fn join_path(prefix: &str, name: &str) -> String {
     }
 }
 
-fn put_entry(
-    listing: &Manifest,
-    path: String,
-    index: u32,
-    entry: &crate::manifest::Entry,
-) -> Change {
+fn put_entry(listing: &Manifest, path: String, index: u32, entry: &Entry) -> Change {
     Change::Put {
         path,
         kind: entry.kind,
@@ -304,50 +729,34 @@ fn put_entry(
 fn emit_put_subtree(
     listing: &Manifest,
     index: u32,
-    entry: &crate::manifest::Entry,
+    entry: &Entry,
     prefix: &str,
     out: &mut Vec<Change>,
 ) {
     let path = join_path(prefix, &entry.name);
-    out.push(put_entry(listing, path.clone(), index, entry));
     if entry.kind == Kind::Dir {
-        emit_put_children(listing, index, &path, out);
+        out.push(put_entry(listing, path.clone(), index, entry));
+        emit_put_children(listing, index, path, out);
+    } else {
+        out.push(put_entry(listing, path, index, entry));
     }
 }
 
-fn emit_put_children(listing: &Manifest, dir: u32, dir_path: &str, out: &mut Vec<Change>) {
-    let mut stack = vec![(dir, dir_path.to_owned())];
+fn emit_put_children(listing: &Manifest, dir: u32, dir_path: String, out: &mut Vec<Change>) {
+    let mut stack = vec![(dir, dir_path)];
     while let Some((cur, prefix)) = stack.pop() {
         let (first, children) = listing.children(cur);
         for (offset, child) in children.iter().enumerate() {
-            let idx = first + offset as u32;
+            let idx = first.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX));
             let path = join_path(&prefix, &child.name);
-            out.push(put_entry(listing, path.clone(), idx, child));
             if child.kind == Kind::Dir {
+                out.push(put_entry(listing, path.clone(), idx, child));
                 stack.push((idx, path));
+            } else {
+                out.push(put_entry(listing, path, idx, child));
             }
         }
     }
-}
-
-fn remove_below(items: &mut BTreeMap<String, Item>, path: &str) {
-    let mut prefix = String::with_capacity(path.len() + 1);
-    prefix.push_str(path);
-    prefix.push('/');
-    let stale: Vec<String> = items
-        .range::<str, _>((std::ops::Bound::Included(prefix.as_str()), std::ops::Bound::Unbounded))
-        .map(|(key, _)| key)
-        .take_while(|key| key.starts_with(&prefix))
-        .cloned()
-        .collect();
-    for key in stale {
-        items.remove(&key);
-    }
-}
-
-fn remove_tree(items: &mut BTreeMap<String, Item>, path: &str) {
-    items.remove(path);
-    remove_below(items, path);
 }
 
 #[cfg(test)]
