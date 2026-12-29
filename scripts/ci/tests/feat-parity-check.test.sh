@@ -881,6 +881,75 @@ STUB
   grep -q '^clippy-kache seed=1 poison=0 --repo --base$' "$TMP/calls" || fail "healed clippy retry did not keep seed with poison removed: $(calls)"
   grep -q '^clippy-kache seed=0 poison=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "ratchet did not run after healed clippy: $(calls)"
   [[ ! -e "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee" && ! -e "$hc_target/debug/.fingerprint/aws-lc-rs-9b8604254911bbee" ]] || fail "clippy-changed did not remove poisoned dirs"
+
+  # 6. Cloud host identity tests use --profile fast-test + debug=0 and fail-open prismd L1 AC.
+  HI="$TMP/host-id"
+  mkdir -p "$HI/.github/scripts" "$HI/ghostty-next" "$HI/cmux-tui/crates/cmux-host/src" "$HI/cmux-tui/crates/cmux-tailnet" "$HI/scripts/ci"
+  printf '[workspace]\nmembers = ["crates/cmux-host"]\n[profile.fast-test]\ninherits = "dev"\nopt-level = 0\ndebug = 0\n' >"$HI/cmux-tui/Cargo.toml"
+  printf '[package]\nname = "cmux-host"\nversion = "0.1.0"\n' >"$HI/cmux-tui/crates/cmux-host/Cargo.toml"
+  printf 'pub fn id() {}\n' >"$HI/cmux-tui/crates/cmux-host/src/lib.rs"
+  : >"$HI/ghostty-next/build.zig"
+  echo 1.24.0 >"$HI/cmux-tui/crates/cmux-tailnet/go-version"
+  for f in cargo-mem-jobs.sh; do cp "$ROOT/scripts/ci/$f" "$HI/scripts/ci/"; done
+  printf 'import sys\nsys.exit(0)\n' >"$HI/.github/scripts/test_cmux_tui_clippy_changed.py"
+  : >"$HI/.github/scripts/cmux-tui-fmt-changed.py"
+  printf 'import sys\nsys.exit(0)\n' >"$HI/.github/scripts/cmux-tui-clippy-changed.py"
+  cat >"$HI/scripts/ci/clippy-base-seed.sh" <<'HISEED'
+#!/bin/bash
+if [[ "$1" == cargo-home-prepare ]]; then
+  want="$PWD/.build/clippy-seed-cargo-home"
+  mkdir -p "$want"
+  echo "$want"
+fi
+HISEED
+  chmod +x "$HI/scripts/ci/clippy-base-seed.sh"
+  cat >"$HI/scripts/ci/cargo_test_verdict.py" <<HIPY
+import os, pathlib, sys
+cmd = sys.argv[1]
+open("$TMP/hi-calls", "a").write("verdict " + " ".join(sys.argv[1:]) + f" dev={os.environ.get('CARGO_PROFILE_DEV_DEBUG','')} fast={os.environ.get('CARGO_PROFILE_FAST_TEST_DEBUG','')}\n")
+if cmd == "touches":
+    sys.exit(0)
+if cmd == "prism-check":
+    mode = sys.argv[sys.argv.index("--mode") + 1]
+    state = sys.argv[sys.argv.index("--state") + 1]
+    pathlib.Path(state).write_text('{"mode":"' + mode + '"}\n')
+    if mode == "host-identity" and os.environ.get("HI_PRISM_HIT") == "1":
+        sys.exit(0)
+    sys.exit(1)
+sys.exit(0)
+HIPY
+  git_fixture_init "$HI" && git -C "$HI" add -A && git -C "$HI" -c user.email=t@t -c user.name=t commit -qm base
+  hibase=$(git -C "$HI" rev-parse HEAD)
+  printf 'pub fn id() { /* edit */ }\n' >"$HI/cmux-tui/crates/cmux-host/src/lib.rs"
+  git -C "$HI" add -A && git -C "$HI" -c user.email=t@t -c user.name=t commit -qm head
+  mkdir -p "$TMP/hibin"
+  cat >"$TMP/hibin/rustup" <<HIRUSTUP
+#!/bin/bash
+if [[ "\$1" == component ]]; then echo "clippy-x86_64"; exit 0; fi
+if [[ "\$1" == which ]]; then echo "$TMP/hibin/cargo"; exit 0; fi
+exit 0
+HIRUSTUP
+  chmod +x "$TMP/hibin/rustup"
+  printf '#!/bin/bash\necho "go version go1.24.0 linux/amd64"\n' >"$TMP/hibin/go"
+  printf '#!/bin/bash\n' >"$TMP/hibin/zig"
+  cat >"$TMP/hibin/cargo" <<HICARGO
+#!/bin/bash
+echo "cargo \$* dev=\${CARGO_PROFILE_DEV_DEBUG:-} fast=\${CARGO_PROFILE_FAST_TEST_DEBUG:-}" >> "$TMP/hi-calls"
+echo "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+HICARGO
+  chmod +x "$TMP/hibin/go" "$TMP/hibin/zig" "$TMP/hibin/cargo"
+
+  # 6a. Cold miss runs cargo test with --profile fast-test + debug=0 and records via prism-record.
+  : >"$TMP/hi-calls"
+  out=$( (cd "$HI" && env -i PATH="$TMP/hibin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CMUX_CI_STEP_KEY=k HI_PRISM_HIT=0 /bin/bash "$SCRIPT" clippy-changed "$hibase") 2>&1) || fail "host_identity cold run failed: $out"
+  grep -q '^cargo test --profile fast-test --locked -p cmux-host --lib identity dev=0 fast=0$' "$TMP/hi-calls" || fail "host_identity did not use fast-test + debug=0: $(cat "$TMP/hi-calls")"
+  grep -q '^verdict prism-record .*host-identity-prism-state' "$TMP/hi-calls" || fail "host_identity did not record pass: $(cat "$TMP/hi-calls")"
+
+  # 6b. Warm prismd hit skips cargo test completely.
+  : >"$TMP/hi-calls"
+  out=$( (cd "$HI" && env -i PATH="$TMP/hibin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CMUX_CI_STEP_KEY=k HI_PRISM_HIT=1 /bin/bash "$SCRIPT" clippy-changed "$hibase") 2>&1) || fail "host_identity warm hit failed: $out"
+  ! grep -q '^cargo test ' "$TMP/hi-calls" || fail "host_identity warm hit still ran cargo test: $(cat "$TMP/hi-calls")"
+  grep -q 'reused verified pass from prismd L1 AC' < <(printf '%s\n' "$out") || fail "host_identity warm hit missing log: $out"
 ) >"$BASE_TMP/g6.log" 2>&1 &
 pid_g6=$!
 

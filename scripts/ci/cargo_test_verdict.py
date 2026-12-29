@@ -1029,6 +1029,14 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         "scripts/cmux-next/tests/run-v2-gates.test.sh",
         "scripts/cmux-next/v2-gates.d",
     ),
+    "host-identity": (
+        "cmux-tui/crates/cmux-host",
+        "cmux-tui/Cargo.toml",
+        "cmux-tui/Cargo.lock",
+        ".cargo/config.toml",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
 }
 
 
@@ -1313,7 +1321,16 @@ def _prism_parity_key(
     inputs = _PRISM_PARITY_INPUTS.get(mode)
     if not inputs:
         return None
-    needs_base = mode not in ("member-tests", "daemon-tests")
+    needs_base = mode not in ("member-tests", "daemon-tests", "host-identity")
+    extra_closure_paths: list[str] = []
+    if mode == "host-identity":
+        try:
+            c_dirs, c_files = crate_inputs(repo, "cmux-tui/crates/cmux-host")
+        except Exception:  # noqa: BLE001 - fail-closed if crate graph cannot be read
+            return None
+        extra_closure_paths = sorted(set(c_dirs) | set(c_files))
+        if not extra_closure_paths:
+            return None
     if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
         return None
     specs = ["HEAD^{commit}"]
@@ -1322,6 +1339,8 @@ def _prism_parity_key(
     specs.extend(f"HEAD:{p}" for p in inputs)
     if needs_base:
         specs.extend(f"{base_sha}:{p}" for p in inputs)
+    elif extra_closure_paths:
+        specs.extend(f"HEAD:{p}" for p in extra_closure_paths)
     resolved = _prism_resolve_git_specs(repo, specs)
     if resolved is None:
         return None
@@ -1364,6 +1383,8 @@ def _prism_parity_key(
             "dev_debug": (e.get("CARGO_PROFILE_DEV_DEBUG") or "").strip(),
             "fast_test_debug": (e.get("CARGO_PROFILE_FAST_TEST_DEBUG") or "").strip(),
         }
+        if extra_closure_paths:
+            doc["crate_closure"] = [[p, oid] for p, oid in zip(extra_closure_paths, resolved[1 + n :])]
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 

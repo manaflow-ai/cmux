@@ -944,16 +944,65 @@ if [[ "$mode" == clippy-changed ]]; then
     export CARGO_BUILD_JOBS=1
   fi
   host_identity() {
-    local changed log rc=0
+    local changed log rc=0 host_prism_state="" host_dev_debug host_fast_debug host_rustflags
+    local -a host_profile_args=()
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
         && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi
-    log="$(mktemp)"
-    (cd cmux-tui && cargo test --locked -p cmux-host --lib identity) 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-    [[ "$rc" -eq 0 ]] || return "$rc"
-    grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" || { echo "error: identity selected no test" >&2; return 1; }
+    host_dev_debug="${CARGO_PROFILE_DEV_DEBUG:-0}"
+    host_fast_debug="${CARGO_PROFILE_FAST_TEST_DEBUG:-$host_dev_debug}"
+    if [[ -f cmux-tui/Cargo.toml ]] && grep -q '^\[profile\.fast-test\]' cmux-tui/Cargo.toml 2>/dev/null; then
+      host_profile_args=(--profile fast-test)
+    fi
+    if [[ -f scripts/ci/cargo_test_verdict.py ]]; then
+      host_prism_state="$(mktemp "${TMPDIR:-/tmp}/host-identity-prism-state.XXXXXX")"
+      if env \
+          CARGO_PROFILE_DEV_DEBUG="$host_dev_debug" \
+          CARGO_PROFILE_FAST_TEST_DEBUG="$host_fast_debug" \
+          python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+            --repo "$root" --mode host-identity --state "$host_prism_state"; then
+        echo "Cloud host identity tests: reused verified pass from prismd L1 AC"
+        rm -f "$host_prism_state"
+        return 0
+      fi
+    fi
+    host_rustflags="${RUSTFLAGS:-}"
+    if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+        && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "$host_rustflags" != *-fuse-ld* && "$host_rustflags" != *linker=* ]]; then
+      local has_linker_override=0 var=""
+      while IFS= read -r var; do
+        [[ -n "$var" ]] || continue
+        if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
+        if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
+      done < <(compgen -v CARGO_TARGET_ || true)
+      if (( has_linker_override == 0 )); then
+        host_rustflags="${host_rustflags:+${host_rustflags} }-C link-arg=-fuse-ld=lld"
+      fi
+    fi
+    log="$(mktemp "${TMPDIR:-/tmp}/host-identity-test.XXXXXX")"
+    (
+      cd cmux-tui
+      export CARGO_PROFILE_DEV_DEBUG="$host_dev_debug"
+      export CARGO_PROFILE_FAST_TEST_DEBUG="$host_fast_debug"
+      if [[ -n "$host_rustflags" ]]; then export RUSTFLAGS="$host_rustflags"; fi
+      cargo test ${host_profile_args[@]+"${host_profile_args[@]}"} --locked -p cmux-host --lib identity
+    ) 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    if [[ "$rc" -ne 0 ]]; then
+      rm -f "$log" "$host_prism_state"
+      return "$rc"
+    fi
+    if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+      echo "error: identity selected no test" >&2
+      rm -f "$log" "$host_prism_state"
+      return 1
+    fi
+    rm -f "$log"
+    if [[ -n "$host_prism_state" && -s "$host_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$host_prism_state" >/dev/null 2>&1 || true
+    fi
+    rm -f "$host_prism_state"
   }
   step "Cloud host identity tests" host_identity
   # A red clippy step is a compile or manifest red (lints never fail it), so the check is already red. The ratchet
