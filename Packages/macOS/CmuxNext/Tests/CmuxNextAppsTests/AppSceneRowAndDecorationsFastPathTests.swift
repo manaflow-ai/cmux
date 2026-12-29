@@ -10,6 +10,8 @@ import Testing
             "unread": .bool(true),
         ])
         let row = AppSceneRowNSView(id: "row-paint-1", node: baseNode)
+        row.configure(baseNode)
+        row.paint()
         let initial = try #require(row.appliedContentPaintState)
         #expect(row.unreadDot.backgroundColor == initial.primaryColor)
 
@@ -32,17 +34,19 @@ import Testing
             "selected": .bool(true),
         ])
         row.configure(selectedNode)
+        row.paint()
         let selected = try #require(row.appliedContentPaintState)
         #expect(selected != initial)
     }
 
     @Test func nodeDecorationsPreserveIdentityFastPathAndNonIdentityTransforms() throws {
-        let plain = AppSceneNode(type: .box, props: [
+        let plain = AppSceneNode(type: .roundedRectangle, props: [
             "cornerRadius": .number(8),
             "borderColor": .string("separator"),
             "borderWidth": .number(1),
         ])
         let view = AppSceneNodeNSView(id: "box-1", node: plain)
+        view.configure(plain)
         view.frame = NSRect(x: 0, y: 0, width: 120, height: 48)
         view.layoutDecorations()
         #expect(view.layer?.cornerRadius == 8)
@@ -54,7 +58,7 @@ import Testing
         #expect(CATransform3DIsIdentity(try #require(view.layer?.transform)))
 
         // Applying a non-identity rotation updates layer transform.
-        let rotated = AppSceneNode(type: .box, props: [
+        let rotated = AppSceneNode(type: .roundedRectangle, props: [
             "cornerRadius": .number(8),
             "rotation": .number(45),
         ])
