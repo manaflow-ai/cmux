@@ -21,7 +21,7 @@ import { readLocalViewerPrefs, sanitizeViewerPrefs, type ViewerPrefs } from "../
 import type { DiffViewerStatus } from "../status";
 import type { DiffViewerConfig, DiffViewerPayload } from "../types";
 import { canApplyDeferredHydration } from "./deferredHydration";
-import { diffItemPreloadLanguages, mergeLanguages, relanguagedItems, resolveDiffItemLanguage } from "./item-languages";
+import { relanguagedItems, resolveDiffItemLanguage, mergeItemPreloadLanguages } from "./item-languages";
 
 export type AppState = {
   activeItemId: string;
@@ -464,17 +464,13 @@ export function reducer(state: AppState, action: AppAction): AppState {
       }
       const generatedPaths = generatedPathSet(state.generatedPaths);
       const nextItems: DiffItem[] = [];
-      const preloadLangs: string[] = [];
       for (let i = 0; i < sourceItems.length; i += 1) {
         const item = sourceItems[i]!;
         resolveDiffItemLanguage(item);
         const annotated = withCommentAnnotations(item, state.comments, state.draft);
-        const prepared = prepareAppendedItem(annotated, state, generatedPaths);
-        nextItems.push(prepared);
-        const langs = diffItemPreloadLanguages(prepared);
-        for (let j = 0; j < langs.length; j += 1) preloadLangs.push(langs[j]!);
+        nextItems.push(prepareAppendedItem(annotated, state, generatedPaths));
       }
-      const languages = mergeLanguages(state.languages, preloadLangs);
+      const languages = mergeItemPreloadLanguages(state.languages, nextItems);
       return {
         ...state,
         activeItemId: state.activeItemId || nextItems[0]?.id || "",
@@ -496,12 +492,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
         }
       }
       if (!changed) return state;
-      const preloadLangs: string[] = [];
-      for (let i = 0; i < items.length; i += 1) {
-        const langs = diffItemPreloadLanguages(items[i]!);
-        for (let j = 0; j < langs.length; j += 1) preloadLangs.push(langs[j]!);
-      }
-      return { ...state, items, languages: mergeLanguages(state.languages, preloadLangs) };
+      return { ...state, items, languages: mergeItemPreloadLanguages(state.languages, items) };
     }
     case "reset-diff":
       return {

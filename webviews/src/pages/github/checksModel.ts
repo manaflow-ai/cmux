@@ -422,3 +422,83 @@ export function failedRuns(jobs: readonly DashboardJob[]): number[] {
   }
   return [...runs];
 }
+
+/** Counts non-empty space-separated CSS grid track tokens without allocating a split array. */
+export function countGridTracks(template: string): number {
+  let count = 0;
+  let inToken = false;
+  for (let i = 0; i < template.length; i += 1) {
+    if (template.charCodeAt(i) === 32) {
+      inToken = false;
+    } else if (!inToken) {
+      inToken = true;
+      count += 1;
+    }
+  }
+  return count > 0 ? count : 1;
+}
+
+function sortedHas(sorted: readonly number[], value: number): boolean {
+  const len = sorted.length;
+  if (len === 0) return false;
+  const first = sorted[0]!;
+  const last = sorted[len - 1]!;
+  if (value < first || value > last) return false;
+  // Fast O(1) check when `near` is a contiguous range (defaultRangeExtractor).
+  if (last - first === len - 1) return true;
+  let lo = 0;
+  let hi = len - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const midVal = sorted[mid]!;
+    if (midVal === value) return true;
+    if (midVal < value) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return false;
+}
+
+/** Merges a handful of held tab-stop indices into the sorted `near` window without rebuilding or sorting `near`. */
+export function mergeHeldIndices(near: number[], held: readonly number[], count: number): number[] {
+  let far: number[] | null = null;
+  for (let i = 0; i < held.length; i += 1) {
+    const index = held[i]!;
+    if (index < 0 || index >= count || sortedHas(near, index)) continue;
+    if (far === null) {
+      far = [index];
+    } else {
+      let dup = false;
+      let insertAt = far.length;
+      for (let j = 0; j < far.length; j += 1) {
+        const cur = far[j]!;
+        if (cur === index) {
+          dup = true;
+          break;
+        }
+        if (cur > index) {
+          insertAt = j;
+          break;
+        }
+      }
+      if (!dup) far.splice(insertAt, 0, index);
+    }
+  }
+  if (far === null) return near;
+  const out: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < near.length && j < far.length) {
+    const a = near[i]!;
+    const b = far[j]!;
+    if (a < b) {
+      out.push(a);
+      i += 1;
+    } else {
+      out.push(b);
+      j += 1;
+    }
+  }
+  while (i < near.length) out.push(near[i++]!);
+  while (j < far.length) out.push(far[j++]!);
+  return out;
+}
