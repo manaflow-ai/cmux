@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useUiDirection } from "./UiProvider";
 import { resolvePointerMenuPosition, scaleFor } from "./anchor";
 import { observeElementsResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 export function pointerAnchor(x: number, y: number, width = 0) {
   return {
@@ -42,8 +43,10 @@ export function usePointerMenuPosition(
       setPlace(null);
       return;
     }
-    const view = popup.ownerDocument.defaultView ?? window;
+    const doc = popup.ownerDocument;
+    const view = doc.defaultView ?? window;
     let raf = 0;
+    let pending = false;
     let lastLeft = Number.NaN;
     let lastTop = Number.NaN;
     let lastSide: "top" | "bottom" | undefined;
@@ -94,10 +97,18 @@ export function usePointerMenuPosition(
       };
     };
     const update = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const next = readPlace();
       if (next) setPlace(next);
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (raf) return;
       if (typeof view.requestAnimationFrame !== "function") {
         update();
@@ -114,16 +125,33 @@ export function usePointerMenuPosition(
         view.cancelAnimationFrame(raf);
         raf = 0;
       }
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const next = readPlace();
       if (!next) return;
       return () => {
         flushSync(() => setPlace(next));
       };
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (raf) {
+          if (typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
+          raf = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     update();
     const stopResize = observeElementsResize([popup, container], onResize);
     view.addEventListener("resize", schedule, { passive: true });
     return () => {
+      stopVisibility();
       if (raf && typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
       stopResize();
       view.removeEventListener("resize", schedule);

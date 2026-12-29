@@ -9,6 +9,7 @@ use super::{
     Class, Counts, DAY_MS, Key, LIVE_QUIET_MS, Models, Prices, Source, Subagent, Tail, Tokens,
     Tracker, contains, field, flag, later, modified_ms, quick_timestamp, read_new, timestamp,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ pub(super) fn models_from_catalog(catalog: &crate::catalog::Catalog) -> Models {
         !(k.starts_with("anthropic/") || k.starts_with("openai/") || k.starts_with("google/"))
     };
     let mut keys: Vec<&String> = catalog.models.keys().collect();
-    keys.sort_by_key(resold);
+    keys.sort_by_key_erased(resold);
     for key in keys {
         let Some(info) = catalog.models.get(key.as_str()) else { continue };
         let Some((_, id)) = key.split_once('/') else { continue };

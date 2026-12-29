@@ -34,7 +34,7 @@ pub fn main() -> Result<()> {
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(run())
+    crate::block_on::run(&runtime, run())
 }
 
 async fn run() -> Result<()> {

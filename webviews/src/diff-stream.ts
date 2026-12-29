@@ -910,7 +910,8 @@ const PARSE_SLICE_MS = 12;
  * never collected, so a channel per yield would keep hundreds alive after a big patch.
  */
 let yieldChannel: MessageChannel | null = null;
-const yieldWaiters: (() => void)[] = [];
+const yieldWaiters: ((() => void) | undefined)[] = [];
+let yieldHead = 0;
 
 function yieldToTask(): Promise<void> {
   if (typeof MessageChannel === "undefined") {
@@ -918,7 +919,21 @@ function yieldToTask(): Promise<void> {
   }
   if (yieldChannel == null) {
     yieldChannel = new MessageChannel();
-    yieldChannel.port1.onmessage = () => yieldWaiters.shift()?.();
+    yieldChannel.port1.onmessage = () => {
+      if (yieldHead >= yieldWaiters.length) return;
+      const waiter = yieldWaiters[yieldHead];
+      yieldWaiters[yieldHead] = undefined;
+      yieldHead += 1;
+      if (yieldHead === yieldWaiters.length) {
+        yieldWaiters.length = 0;
+        yieldHead = 0;
+      } else if (yieldHead >= 64 && yieldHead * 2 >= yieldWaiters.length) {
+        yieldWaiters.copyWithin(0, yieldHead);
+        yieldWaiters.length -= yieldHead;
+        yieldHead = 0;
+      }
+      waiter?.();
+    };
   }
   const channel = yieldChannel;
   return new Promise((resolve) => {

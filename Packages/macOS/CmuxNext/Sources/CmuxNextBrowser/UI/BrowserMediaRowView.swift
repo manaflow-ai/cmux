@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons

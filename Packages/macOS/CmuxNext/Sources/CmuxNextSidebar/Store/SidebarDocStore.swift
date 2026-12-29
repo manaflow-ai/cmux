@@ -1,4 +1,4 @@
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextCompat
 public import Foundation
 public import Observation
 import os
@@ -404,13 +404,12 @@ public final class SidebarDocStore {
     /// `group.update` with the value, not a toggle, so fast clicks each send what they show, and it
     /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
     public func setGroupCollapsed(_ group: String, _ collapsed: Bool, refused: @escaping @MainActor () -> Void) {
-        let ops: [[String: Any]] = [["op": "group.update", "id": Self.item(group: GroupID(group), in: records), "patch": ["collapsed": collapsed]]]
-        guard let data = try? JSONSerialization.data(withJSONObject: ops) else { return refused() }
-        let intent = SidebarMirrorIntent.apply(data, key: Self.newKey())
+        let intent = SidebarMirrorIntent.groupCollapsed(itemID: Self.item(group: GroupID(group), in: records),
+                                                        collapsed: collapsed, key: Self.newKey())
         folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused)
         do {
             try submit(intent, title: Self.moveTitle, undoable: false, redraws: false) { remote, key, stamped in
-                try await remote.apply(ops: stamped ?? data, key: key)
+                try await remote.apply(ops: stamped ?? intent.ops, key: key)
             }
         } catch {
             // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does (#26382).
@@ -422,7 +421,7 @@ public final class SidebarDocStore {
     /// Sends reducer ops (`[{op: ...}]`, JSON objects) as one `sidebar.apply`:
     /// group edits, adopt-then-move. `undoable` false (a collapse) puts no undo step.
     public func send(ops: [[String: Any]], title: String, undoable: Bool = true) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         send(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }
@@ -440,7 +439,7 @@ public final class SidebarDocStore {
     /// its message instead of showing it, so an automation caller gets the
     /// error. A later daemon refusal still shows in the refusal HUD.
     public func sendChecked(ops: [[String: Any]], title: String, undoable: Bool = true) throws(SidebarDocSendRefusal) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         try submit(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }

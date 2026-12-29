@@ -144,26 +144,10 @@ final class BookmarkChromiumSync {
     }
 
     /// {"nodes": [...]} in the tree's preorder.
-    static func json(_ tree: BookmarkTree) -> String {
-        let nodes: [[String: Any]] = tree.ordered.map { node in
-            var object: [String: Any] = [
-                "id": chromiumID(node.id), "parent": chromiumID(node.parent),
-                "kind": node.isFolder ? "folder" : "url", "title": node.title,
-                "added_ms": BookmarkTime.ms(node.created),
-            ]
-            if let url = node.url { object["url"] = url.absoluteString }
-            return object
-        }
-        let data = (try? JSONSerialization.data(withJSONObject: ["nodes": nodes])) ?? Data("{\"nodes\":[]}".utf8)
-        return String(decoding: data, as: UTF8.self)
-    }
+    static func json(_ tree: BookmarkTree) -> String { tree.chromiumSyncJSON() }
 
     /// `bm_<32 hex>` as a lowercase UUID; roots unchanged.
-    static func chromiumID(_ id: String) -> String {
-        guard BookmarkID.isValid(id) else { return id }
-        let hex = Array(id.dropFirst(3))
-        return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(hex[$0]) }.joined(separator: "-")
-    }
+    static func chromiumID(_ id: String) -> String { BookmarkTree.chromiumID(id) }
 
     /// A Chromium UUID as `bm_<32 hex>`; roots unchanged.
     static func cmuxID(_ id: String) -> String {

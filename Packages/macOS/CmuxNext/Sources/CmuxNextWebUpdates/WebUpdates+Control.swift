@@ -1,6 +1,5 @@
 public import CmuxNextControl
-import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextUpdater
 import Foundation
 
@@ -77,13 +76,13 @@ extension WebUpdates {
             "phase": .string(json(updater.phase)),
             "active": updater.state.active.map(json) ?? .null,
             "previous": updater.state.previous.map(json) ?? .null,
-            "served": WebBundleOverlay.shared.activeTree.map { .string($0.lastPathComponent) } ?? .string("bundled"),
+            "served": web.hostBridge?.activeTree.map { .string($0.lastPathComponent) } ?? .string("bundled"),
             "pending": pending,
             // What held the pending update at the last safe point look (WebSwapGate): app input,
             // a sheet, or a page's own reason (`composer.sending`, `selection`, `page.no-answer`).
             "waiting_for": web.pending == nil ? .null : web.heldBy.map { .string($0) } ?? .null,
             // Open pages that still read an older update than `pending` (each reloads at its own safe point).
-            "pages_behind": JSONValue(web.pending.map { WebBundleServedViews.shared.behind(web.target($0)).count } ?? 0),
+            "pages_behind": JSONValue(web.pending.map { (web.hostBridge?.behind(web.target($0)).count ?? 0) } ?? 0),
             // What the channel's signed switch file switched out of the active update (each piece:
             // `bundled` or `last-good`, and why), its serial, and why the newest file was refused.
             "pieces": pieces,

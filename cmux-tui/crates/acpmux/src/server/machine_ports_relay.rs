@@ -76,7 +76,7 @@ async fn forward(hub: &Arc<Hub>, machine: &str) -> Result<Value, RpcError> {
     if let Some(peer) = hub.peer_by_name(machine) {
         let request =
             super::peer_targeted::request(&peer, method::MUX_MACHINE_PORTS_CALL, json!({}));
-        return tokio::time::timeout(CALL_WAIT, request)
+        return crate::timeout(CALL_WAIT, request)
             .await
             .map_err(|_| refused("unreachable", "the machine did not answer the call"))?
             .map_err(link_error);

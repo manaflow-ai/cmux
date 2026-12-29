@@ -2,7 +2,6 @@ import {
   createSharedResizeBatchObserver,
   hasResizeObserver,
   observeElementResize,
-  observeElementsResize,
 } from "../../ui/sharedResizeObserver";
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
@@ -92,6 +91,7 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
+import { useClearTop } from "./list/useListView";
 import { heightLook } from "./list/listEstimate";
 import { TanStackTranscript } from "./list/TanStackTranscript";
 import { pageLanes } from "./schedule";
@@ -702,42 +702,100 @@ export type VirtualTranscriptProps = Omit<React.ComponentProps<typeof Transcript
 
 /// The bare `#N` scopes of `source` (referenceScopes), kept as the last value while every scope is
 /// unchanged: same reading of every earlier row, same scope for the last row's turn.
-function useTranscriptReferences(
-  source: readonly AcpmuxRow[],
-  chat: string | undefined,
-  folder: string | undefined,
-): TranscriptReferences {
-  const cache = useRef<ReferenceScopeCache>(undefined as unknown as ReferenceScopeCache);
-  cache.current ??= newReferenceScopeCache();
-  // The chat whose evidence its rows are read into, and its folder's remote (githubRefsStore.ts).
-  setReferenceChat(cache.current, chat, folder);
-  const held = useRef<
+class ReferenceScopeTracker {
+  private readonly cache: ReferenceScopeCache = newReferenceScopeCache();
+  private held:
     | {
         source: readonly AcpmuxRow[];
         value: TranscriptReferences;
         lastTurn?: string;
         lastScope?: ReferenceScope;
       }
-    | undefined
-  >(undefined);
-  const before = held.current;
-  if (before?.source === source) return before.value;
-  const kept = cache.current;
-  const { generation, prefixLength, evidence } = kept;
-  const scopeOf = referenceScopes(source, kept);
-  const lastId = source.at(-1)?.id;
-  const lastTurn = lastId === undefined ? undefined : kept.rowTurn.get(lastId);
-  const lastScope = lastTurn === undefined ? undefined : scopeOf(lastTurn);
-  const same =
-    before !== undefined &&
-    generation === kept.generation &&
-    prefixLength === kept.prefixLength &&
-    evidence === kept.evidence &&
-    before.lastTurn === lastTurn &&
-    before.lastScope === lastScope;
-  const value = same ? before.value : { cache: kept, scopeOf };
-  held.current = { source, value, lastTurn, lastScope };
-  return value;
+    | undefined = undefined;
+
+  read(source: readonly AcpmuxRow[], chat: string | undefined, folder: string | undefined): TranscriptReferences {
+    // The chat whose evidence its rows are read into, and its folder's remote (githubRefsStore.ts).
+    setReferenceChat(this.cache, chat, folder);
+    const before = this.held;
+    if (before?.source === source) return before.value;
+    const kept = this.cache;
+    const { generation, prefixLength, evidence } = kept;
+    const scopeOf = referenceScopes(source, kept);
+    const lastId = source.at(-1)?.id;
+    const lastTurn = lastId === undefined ? undefined : kept.rowTurn.get(lastId);
+    const lastScope = lastTurn === undefined ? undefined : scopeOf(lastTurn);
+    const same =
+      before !== undefined &&
+      generation === kept.generation &&
+      prefixLength === kept.prefixLength &&
+      evidence === kept.evidence &&
+      before.lastTurn === lastTurn &&
+      before.lastScope === lastScope;
+    const value = same ? before.value : { cache: kept, scopeOf };
+    this.held = { source, value, lastTurn, lastScope };
+    return value;
+  }
+}
+
+function useTranscriptReferences(
+  source: readonly AcpmuxRow[],
+  chat: string | undefined,
+  folder: string | undefined,
+): TranscriptReferences {
+  const [tracker] = useState(() => new ReferenceScopeTracker());
+  return tracker.read(source, chat, folder);
+}
+
+class TranscriptPropStabilizer {
+  private latest: VirtualTranscriptProps | undefined = undefined;
+  private readonly calls = new Map<string, (...args: unknown[]) => unknown>();
+  private readonly lists = new Map<string, readonly unknown[]>();
+
+  stabilize(props: VirtualTranscriptProps): {
+    stable: VirtualTranscriptProps;
+    source: readonly AcpmuxRow[];
+    sessionId: string | undefined;
+    githubRepository: string | undefined;
+    renderer: "tanstack" | "anchored" | "legacy";
+  } {
+    // Newest props for the stable callbacks below, written during render so callbacks run in the
+    // transcript's layout effects use this render's function.
+    this.latest = props;
+    const stable: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(props)) {
+      if (typeof value === "function") {
+        let call = this.calls.get(key);
+        if (!call) {
+          call = (...args: unknown[]) =>
+            (this.latest as unknown as Record<string, ((...args: unknown[]) => unknown) | undefined> | undefined)?.[
+              key
+            ]?.(...args);
+          this.calls.set(key, call);
+        }
+        stable[key] = call;
+      } else if (Array.isArray(value) && LIST_PROPS.has(key)) {
+        const before = this.lists.get(key);
+        const kept = before && sameList(before, value) ? before : value;
+        this.lists.set(key, kept);
+        stable[key] = kept;
+      } else stable[key] = value;
+    }
+    const extraTopInset = stable.extraTopInset as number | undefined;
+    if (extraTopInset) {
+      stable.topInset = ((stable.topInset as number | undefined) ?? 0) + extraTopInset;
+    }
+    delete stable.extraTopInset;
+    const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
+    delete stable.sourceRows;
+    const renderer = tanStackVirtualEnabled() ? "tanstack" : anchoredListEnabled() ? "anchored" : "legacy";
+    return {
+      stable: stable as VirtualTranscriptProps,
+      source,
+      sessionId: stable.sessionId as string | undefined,
+      githubRepository: stable.githubRepository as string | undefined,
+      renderer,
+    };
+  }
 }
 
 /// The transcript, redrawn only when what it is handed changes. The pane renders on every snapshot,
@@ -747,50 +805,16 @@ function useTranscriptReferences(
 /// (presence still counts), same-row lists keep identity, and `sourceRows` (read only for bare `#N`)
 /// reach the transcript as scopes. Streamed reply text reaches its row via streamingRow.ts.
 export function VirtualTranscript(props: VirtualTranscriptProps) {
-  // Newest props for the stable callbacks below, written during render so callbacks run in the
-  // transcript's layout effects use this render's function.
-  const latest = useRef(props);
-  latest.current = props;
-  const calls = useRef(new Map<string, (...args: unknown[]) => unknown>());
-  const lists = useRef(new Map<string, readonly unknown[]>());
-  const stable: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(props)) {
-    if (typeof value === "function") {
-      let call = calls.current.get(key);
-      if (!call) {
-        call = (...args: unknown[]) =>
-          (latest.current as unknown as Record<string, ((...args: unknown[]) => unknown) | undefined>)[key]?.(...args);
-        calls.current.set(key, call);
-      }
-      stable[key] = call;
-    } else if (Array.isArray(value) && LIST_PROPS.has(key)) {
-      const before = lists.current.get(key);
-      const kept = before && sameList(before, value) ? before : value;
-      lists.current.set(key, kept);
-      stable[key] = kept;
-    } else stable[key] = value;
-  }
-  const extraTopInset = stable.extraTopInset as number | undefined;
-  if (extraTopInset) {
-    stable.topInset = ((stable.topInset as number | undefined) ?? 0) + extraTopInset;
-  }
-  delete stable.extraTopInset;
-  const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
-  delete stable.sourceRows;
-  const references = useTranscriptReferences(
-    source,
-    stable.sessionId as string | undefined,
-    stable.githubRepository as string | undefined,
-  );
+  const [stabilizer] = useState(() => new TranscriptPropStabilizer());
+  const { stable, source, sessionId, githubRepository, renderer } = stabilizer.stabilize(props);
+  const references = useTranscriptReferences(source, sessionId, githubRepository);
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
   // Native TanStack Virtual chat scroller (list/TanStackTranscript.tsx) is the default.
-  if (tanStackVirtualEnabled())
-    return <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />;
-  if (anchoredListEnabled())
-    return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
-  return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
+  if (renderer === "tanstack") return <TanStackTranscriptMemo {...stable} references={references} />;
+  if (renderer === "anchored") return <AnchoredListMemo {...stable} references={references} />;
+  return <TranscriptViewMemo {...stable} references={references} />;
 }
 
 /// A cold open at the chat's end (layoutConversation `roughAbove`): px above the end measured whole,
@@ -3620,20 +3644,7 @@ function TranscriptView({
   // (https://github.com/manaflow-ai/cmux/issues/40021). A resizing header or scroller moves the
   // line before paint.
   const overTop = corner !== undefined || (sinceKey !== undefined && onJumpToSince !== undefined);
-  const [clearTop, setClearTop] = useState(topInset);
-  useLayoutEffect(() => {
-    const scroller = ref.current;
-    if (!overTop || !scroller) return;
-    const header = scroller.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-header") ?? null;
-    const measure = () => {
-      const below = header ? header.offsetTop + header.offsetHeight : 0;
-      const line = Math.max(scroller.offsetTop + topInset, below);
-      setClearTop((now) => (now === line ? now : line));
-    };
-    const stopResize = observeElementsResize([scroller, header], () => flushSync(measure));
-    measure();
-    return stopResize;
-  }, [overTop, topInset]);
+  const clearTop = useClearTop(ref, overTop, topInset);
   /// Footer of the turn the pointer is over (a turnSummary row's id).
   const pointedTurn = useRef<string | undefined>(undefined);
   /// Pointerover bubbles from every markdown descendant: moving between spans in the same row does

@@ -54,9 +54,13 @@ export type WhoAmI = { signedIn: false } | { signedIn: true; name: string; avata
 export type WhoAmIFetch = (shareId: string) => Promise<WhoAmI>;
 
 const ANONYMOUS: WhoAmI = { signedIn: false };
+const FAST_HTTPS_URL_RE =
+  /^https:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*(?:[/?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
+
 /** A profile picture the page may load: an https URL of at most 1024 bytes, as the daemon bounds it. */
 export function avatarUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || utf8ExceedsBytes(value, 1024)) return undefined;
+  if (FAST_HTTPS_URL_RE.test(value)) return value;
   try {
     return new URL(value).protocol === "https:" ? value : undefined;
   } catch {

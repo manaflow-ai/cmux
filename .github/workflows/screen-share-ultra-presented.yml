@@ -187,12 +187,45 @@ jobs:
           # picture from the commit's cmux-rd (the NIGHTLY's helper has no synthetic source); the presented leg: the
           # host's NIGHTLY sharing its display to the viewer's NIGHTLY pane. The viewer's copy asks for ultra
           # too: remote.screenSharingProfile is what the viewing Mac asks for, so the presented pane is ultra.
+          cancel_half() {
+            local log="$out/$1/step.log" step
+            [[ -f "$log" ]] || return 0
+            step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
+            [[ -n "$step" ]] && "$client" cancel "$step" --reason "ultra presented: sibling half exited ($2)" >/dev/null 2>&1 || true
+          }
           half viewer "$VIEWER_WORKER" --arg=role=viewer --arg=profile=ultra &
           vpid=$!
           half host "$HOST_WORKER" --arg=mode=run "--arg=partner=$VIEWER_WORKER" "--arg=partner-ip=$VIEWER_IP" \
             --arg=profile=ultra --arg=host=commit --arg=source=synthetic --arg=scene=churn --arg=stats-ms=100 \
-            --arg=marker-log=1 --arg=fps-trials=3
-          wait "$vpid"
+            --arg=marker-log=1 --arg=fps-trials=3 &
+          hpid=$!
+          vdone=0 vrc=0
+          while kill -0 "$hpid" 2>/dev/null; do
+            if [[ "$vdone" == 0 ]] && ! kill -0 "$vpid" 2>/dev/null; then
+              wait "$vpid" || vrc=$?
+              vdone=1
+              vstatus="$(cut -d' ' -f2 "$out/viewer/status" 2>/dev/null || echo "$vrc")"
+              if [[ "$vstatus" != 0 ]]; then
+                echo "viewer half exited $vstatus while host still active; cancelling host half" | tee -a "$GITHUB_STEP_SUMMARY"
+                cancel_half host "viewer exit $vstatus"
+                kill "$hpid" 2>/dev/null || true
+                break
+              fi
+            fi
+            sleep 1
+          done
+          wait "$hpid" || true
+          if [[ "$vdone" == 0 ]]; then
+            for _ in $(seq 1 15); do
+              kill -0 "$vpid" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$vpid" 2>/dev/null; then
+              cancel_half viewer "host finished"
+              kill "$vpid" 2>/dev/null || true
+            fi
+            wait "$vpid" || true
+          fi
           for n in viewer host; do echo "$n step/exit: $(cat "$out/$n/status")" | tee -a "$GITHUB_STEP_SUMMARY"; done
           cat "$out/host/step.log"
           grep -hE '^SSVP ' "$out/viewer/step.log" "$out/host/step.log" >> "$GITHUB_STEP_SUMMARY" || true

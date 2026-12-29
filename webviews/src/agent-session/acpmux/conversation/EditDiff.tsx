@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { editPatch, type TurnFile } from "../diff";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { copyTextResult } from "./clipboard";
 import { Check, Copy } from "./icons";
 import { COPIED_MS } from "./copyButtonModel";
@@ -47,17 +48,30 @@ function runCopyDiff(text: string): Promise<boolean> {
   }
 }
 
+function fileFindText(file: TurnFile): string {
+  const lines: string[] = [];
+  for (const edit of file.edits) {
+    for (const hunk of edit.hunks) {
+      for (const line of hunk.lines) lines.push(line.text);
+    }
+  }
+  return foldFind(lines.join("\n"));
+}
+
+function countFileLines(file: TurnFile): number {
+  let total = 0;
+  for (const edit of file.edits) {
+    for (const hunk of edit.hunks) total += hunk.lines.length;
+  }
+  return total;
+}
+
 /// Bumps each time Find in Chat's current match is in `file` (its text, or the call that made it),
 /// so a cut diff opens wherever it is drawn: a call's row, an edits group, the edited-files card.
 function useFindInFile(file: TurnFile) {
   const reveal = useContext(FindReveal);
-  const text = useMemo(
-    () =>
-      foldFind(
-        file.edits.flatMap((edit) => edit.hunks.flatMap((hunk) => hunk.lines.map((line) => line.text))).join("\n"),
-      ),
-    [file],
-  );
+  const needsText = Boolean(reveal && reveal.toolId === undefined && reveal.needle);
+  const text = useMemo(() => (needsText ? fileFindText(file) : ""), [file, needsText]);
   const hit = Boolean(
     reveal &&
     (reveal.toolId !== undefined
@@ -113,12 +127,13 @@ export function EditDiffFrame({
   hunks: ComponentType<{ file: TurnFile; patches: string[]; wrap: boolean }>;
 }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
+  const patchText = useMemo(() => patches.join(""), [patches]);
+  const copyScopeKey = `${file.path}\0${patchText}`;
+  const [copied, setCopied] = useSessionScopedState(copyScopeKey, false);
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
-  const patchText = useMemo(() => patches.join(""), [patches]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -132,9 +147,9 @@ export function EditDiffFrame({
     copyGeneration.current += 1;
     clearTimeout(copyTimer.current);
     copyTimer.current = undefined;
-    setCopied(false);
   }, [file.path, patchText]);
-  const name = label || file.path.split("/").pop() || file.path;
+  const slash = label ? -1 : file.path.lastIndexOf("/");
+  const name = label || (slash >= 0 ? file.path.slice(slash + 1) : file.path) || file.path;
   const kind = fileBlockKind(file.path);
   const [wrap] = useBlockWrap(kind);
   const found = useFindInFile(file);
@@ -162,12 +177,7 @@ export function EditDiffFrame({
   // A file folds with the transcript's fold (fold.ts), as the card that holds it opens: its lines' height
   // and opacity on the shared token, the chevron turning with them (EditedFilesCard.css).
   const { present: drawn, ref: foldRef } = useFold(!folded, foldPlays);
-  const preview = usePreview(
-    whole
-      ? 0
-      : file.edits.reduce((sum, edit) => sum + edit.hunks.reduce((lines, hunk) => lines + hunk.lines.length, 0), 0),
-    reveal + found,
-  );
+  const preview = usePreview(whole ? 0 : countFileLines(file), reveal + found);
   const body = useSidewaysRef<HTMLDivElement>();
   const hunks = useRef<HTMLDivElement>(null);
   const painted = useDiffPainted(hunks);

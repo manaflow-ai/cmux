@@ -19,7 +19,7 @@ on:
   pull_request:
     branches: [feat-cmux-next]
     # closed: cancel the PR's still-queued fleet steps (SUPERSEDE below); a merged or closed head measures nothing.
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/**"
@@ -46,7 +46,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cmux-next-scale-fixture-${{ github.event.pull_request.number || inputs.ref }}
+  group: cmux-next-scale-fixture-${{ github.event.pull_request.number || inputs.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
   cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
@@ -80,11 +80,12 @@ jobs:
   measure-fleet:
     needs: harness
     # Same-repo pull requests only: a fork's head never reaches a fleet Mac.
-    if: ${{ !cancelled() && (needs.harness.result == 'success' || needs.harness.result == 'skipped') && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && (needs.harness.result == 'success' || needs.harness.result == 'skipped') && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || github.event.action == 'closed'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     timeout-minutes: 120
     permissions:
+      contents: read
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
@@ -96,6 +97,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             /.gitmodules
+            .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
             .github/actions/ci-infra-lay
@@ -104,6 +106,9 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       # No checkout: the gateway runner takes only thin cmux-ci clients. The Mac checks the sha out itself.
       - name: Scale fixture on a fleet GUI Mac
         env:

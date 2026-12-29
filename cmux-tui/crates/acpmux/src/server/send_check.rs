@@ -46,7 +46,7 @@ pub(crate) async fn read_book(hub: &Hub, mesh: &Arc<dyn MeshHub>) -> Result<Addr
     {
         return Err("the mesh hub's address book did not answer a moment ago".into());
     }
-    let read = match tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await {
+    let read = match crate::timeout(BOOK_WAIT, mesh.sessions()).await {
         Ok(Ok(book)) => Ok(book),
         Ok(Err(e)) => Err(format!("the mesh hub's address book: {e}")),
         Err(_) => Err(format!(

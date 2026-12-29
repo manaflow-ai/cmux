@@ -132,8 +132,11 @@ impl Ledger {
 
     /// Every blob the ledger names, for the GC root.
     pub fn blobs(&self) -> Vec<String> {
-        let mut blobs: Vec<String> = self.files.values().map(|e| e.stub.blob.clone()).collect();
-        blobs.sort();
+        let mut blobs = Vec::with_capacity(self.files.len());
+        for entry in self.files.values() {
+            blobs.push(entry.stub.blob.clone());
+        }
+        blobs.sort_unstable();
         blobs.dedup();
         blobs
     }
@@ -195,13 +198,12 @@ fn walk(home: &Path, dir: &Path, depth: usize, agent: &'static str, out: &mut Ve
         let Ok(meta) = entry.metadata() else { continue };
         let Ok(rel) = path.strip_prefix(home) else { continue };
         let Some(rel) = rel.to_str() else { continue };
-        out.push(Found {
-            agent,
-            rel: rel.replace(std::path::MAIN_SEPARATOR, "/"),
-            path: path.clone(),
-            size: meta.len(),
-            mtime_ms: mtime_ms(&meta),
-        });
+        let rel = if std::path::MAIN_SEPARATOR == '/' {
+            rel.to_owned()
+        } else {
+            rel.replace(std::path::MAIN_SEPARATOR, "/")
+        };
+        out.push(Found { agent, rel, path, size: meta.len(), mtime_ms: mtime_ms(&meta) });
     }
 }
 
@@ -224,29 +226,33 @@ pub fn belongs_to(rel: &str, sid: &str) -> bool {
     }
     let name = rel.rsplit('/').next().unwrap_or(rel);
     if rel.starts_with(".codex/") {
-        return name.starts_with("rollout-") && name.ends_with(&format!("-{sid}.jsonl"));
+        return name.starts_with("rollout-")
+            && name
+                .strip_suffix(".jsonl")
+                .and_then(|stem| stem.strip_suffix(sid))
+                .is_some_and(|prefix| prefix.ends_with('-'));
     }
-    name == format!("{sid}.jsonl") || rel.split('/').any(|part| part == sid)
+    name.strip_suffix(".jsonl") == Some(sid) || rel.split('/').any(|part| part == sid)
+}
+
+/// Borrowed session id a transcript's path names, when it names one.
+pub(crate) fn session_of_str(rel: &str) -> Option<&str> {
+    let name = rel.rsplit('/').next()?.strip_suffix(".jsonl")?;
+    if rel.starts_with(".codex/") {
+        // rollout-2026-01-01T00-00-00-<uuid>: a uuid is the last 5 dash-separated groups.
+        let (dash_idx, _) = name.rmatch_indices('-').nth(4)?;
+        return name.get(dash_idx + 1..);
+    }
+    // ~/.claude/projects/<cwd>/<sid>.jsonl or <cwd>/<sid>/subagents/agent-*.jsonl
+    let mut parts = rel.split('/');
+    let _ = (parts.next()?, parts.next()?, parts.next()?);
+    let fourth = parts.next()?;
+    if parts.next().is_none() { Some(name) } else { Some(fourth) }
 }
 
 /// The session id a transcript's path names, when it names one.
 pub fn session_of(rel: &str) -> Option<String> {
-    let name = rel.rsplit('/').next()?.strip_suffix(".jsonl")?;
-    if rel.starts_with(".codex/") {
-        // rollout-2026-01-01T00-00-00-<uuid>: a uuid is the last 5 dash-separated groups.
-        let parts: Vec<&str> = name.split('-').collect();
-        return parts
-            .get(parts.len().checked_sub(5)?..)
-            .filter(|_| parts.len() >= 6)
-            .map(|tail| tail.join("-"));
-    }
-    // ~/.claude/projects/<cwd>/<sid>.jsonl or <cwd>/<sid>/subagents/agent-*.jsonl
-    let parts: Vec<&str> = rel.split('/').collect();
-    match parts.len() {
-        4 => Some(name.to_string()),
-        n if n > 4 => parts.get(3).map(|part| (*part).to_string()),
-        _ => None,
-    }
+    session_of_str(rel).map(str::to_owned)
 }
 
 /// What a pass did, or with `dry_run` would do.
@@ -285,7 +291,20 @@ pub struct Report {
 
 impl Report {
     fn skip(&mut self, why: &str) {
-        *self.skipped.entry(why.to_string()).or_default() += 1;
+        if let Some(count) = self.skipped.get_mut(why) {
+            *count += 1;
+        } else {
+            self.skipped.insert(why.to_owned(), 1);
+        }
+    }
+
+    fn record_agent(&mut self, agent: &str, bytes: u64) {
+        if let Some(slot) = self.by_agent.get_mut(agent) {
+            slot.0 += 1;
+            slot.1 += bytes;
+        } else {
+            self.by_agent.insert(agent.to_owned(), (1, bytes));
+        }
     }
 
     fn error(&mut self, rel: &str, step: &str, e: &anyhow::Error) {
@@ -354,9 +373,7 @@ pub fn pass(
     for found in scan(home) {
         report.files += 1;
         report.bytes += found.size;
-        let agent = report.by_agent.entry(found.agent.to_string()).or_default();
-        agent.0 += 1;
-        agent.1 += found.size;
+        report.record_agent(found.agent, found.size);
         if stop() {
             report.skip("stopped");
             continue;
@@ -368,9 +385,9 @@ pub fn pass(
         let current = ledger
             .files
             .get(&found.rel)
-            .filter(|e| e.size == found.size && e.mtime_ms == found.mtime_ms)
-            .cloned();
-        let kept = session_of(&found.rel).is_some_and(|sid| policy.keep.contains(&sid));
+            .filter(|e| e.size == found.size && e.mtime_ms == found.mtime_ms);
+        let sid_str = session_of_str(&found.rel);
+        let kept = sid_str.is_some_and(|sid| policy.keep.contains(sid));
         let remove = policy.delete_local && !kept;
         if dry_run {
             if current.is_some() {
@@ -400,7 +417,13 @@ pub fn pass(
         let entry = match current {
             Some(entry) => {
                 report.unchanged += 1;
-                entry
+                if !remove {
+                    if kept && policy.delete_local {
+                        report.skip("kept");
+                    }
+                    continue;
+                }
+                entry.clone()
             }
             None => match crate::offload::upload(&found.path, cloud) {
                 Ok(record) => {
@@ -414,8 +437,16 @@ pub fn pass(
                     report.copied_bytes += entry.stub.plain_bytes;
                     report.stored_bytes += entry.stub.stored_bytes;
                     report.list(&found.rel, found.size, "copied");
-                    changes.insert(found.rel.clone(), entry.clone());
-                    entry
+                    if remove {
+                        changes.insert(found.rel.clone(), entry.clone());
+                        entry
+                    } else {
+                        changes.insert(found.rel.clone(), entry);
+                        if kept && policy.delete_local {
+                            report.skip("kept");
+                        }
+                        continue;
+                    }
                 }
                 Err(e) if e.to_string().contains("64 MiB") => {
                     report.skip("over 64 MiB");
@@ -428,13 +459,7 @@ pub fn pass(
                 }
             },
         };
-        if !remove {
-            if kept && policy.delete_local {
-                report.skip("kept");
-            }
-            continue;
-        }
-        let sid = session_of(&found.rel);
+        let sid = sid_str.map(str::to_owned);
         to_remove.push((found, entry, sid));
     }
     if dry_run {
@@ -540,6 +565,7 @@ fn restore_where(
     let _held = lock(state)?;
     let mut ledger = Ledger::load(state)?;
     let mut back = 0;
+    let mut dirty = false;
     let mut first_error = None;
     for (rel, entry) in ledger.files.iter_mut() {
         if !want(rel) || (entry.removed_at_ms.is_none() && !removed(home, rel, entry)) {
@@ -569,13 +595,16 @@ fn restore_where(
                 if let Ok(meta) = std::fs::metadata(&file) {
                     entry.mtime_ms = mtime_ms(&meta);
                 }
+                dirty = true;
             }
             Err(e) => {
                 first_error.get_or_insert(e.context(format!("cannot restore {rel}")));
             }
         }
     }
-    ledger.save(state)?;
+    if dirty {
+        ledger.save(state)?;
+    }
     match first_error {
         Some(e) if back == 0 => Err(e),
         _ => Ok(back),

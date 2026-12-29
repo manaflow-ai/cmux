@@ -58,6 +58,75 @@ const SIGN_IN_WAIT_MS = 3 * 60 * 1000;
 /// run offers one fix (cx-apoko). Custom harness… starts the chat that wires your own CLI in with
 /// `cmux harness guide`, in this tab and folder. Coming back from a terminal tab checks the
 /// harnesses again.
+async function rescanHarnessHealth(
+  id: string,
+  installedNow: boolean,
+  callNative: Native,
+  alive: () => boolean,
+  remember: (harness: string, reply: unknown) => HarnessHealth,
+  refreshCatalog?: () => Promise<void>,
+): Promise<void> {
+  try {
+    const read = async () => {
+      const reply = await callNative("harness.health", { id, refresh: true, rescan: true }).catch(() => undefined);
+      const found = (reply as { health?: HarnessHealth } | undefined)?.health;
+      return found?.id === id ? found : undefined;
+    };
+    const result = installedNow ? await discoverAfterInstall(read, alive) : await read();
+    if (!alive()) return;
+    remember(id, { health: result });
+    await refreshCatalog?.();
+  } catch {
+    // The row shows what the catalog says.
+  }
+}
+
+async function runHarnessInstall(
+  row: HarnessRow,
+  command: string,
+  ctx: {
+    callNative: Native;
+    inFolder: { cwd?: string };
+    alive: () => boolean;
+    t: ReturnType<typeof useT>;
+    mark: (harness: string, next: Progress | undefined) => void;
+    onLine: (line: string) => void;
+    rescan: (row: HarnessRow, installedNow?: boolean) => Promise<void>;
+  },
+): Promise<void> {
+  try {
+    // Straight from the click: the host runs a command only on the user's gesture. The page
+    // closing stops the command with it (another open offers Install again).
+    const ended = await runHostCommand(ctx.callNative, command, {
+      ...ctx.inFolder,
+      alive: ctx.alive,
+      onLine: ctx.onLine,
+    });
+    if (ended === "stopped" || !ctx.alive()) return;
+    await ctx.rescan(row, row.status === "notInstalled");
+    ctx.mark(row.harness, { kind: "done" });
+  } catch (error) {
+    // The installer's last line becomes plain words (a dropped network, a terminal-only hint
+    // such as "--force"); the line itself stays in the tooltip. retry-prompt-ok: Retry runs the install again.
+    const line = error instanceof HostCommandFailed ? error.line : undefined;
+    const reason =
+      error instanceof HostCommandFailed
+        ? (error.line ?? ctx.t("harnesses.commandFailed"))
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    ctx.mark(row.harness, {
+      kind: "failed",
+      reason,
+      shown:
+        error instanceof HostCommandFailed
+          ? installFailure(line, ctx.t)
+          : ctx.t("harnesses.commandFailedBecause", { reason }),
+      retryInstall: command,
+    });
+  }
+}
+
 export function HarnessesScreen({
   catalog,
   acpmux,
@@ -217,19 +286,7 @@ export function HarnessesScreen({
   const rescan = useCallback(
     async (row: HarnessRow, installedNow = false) => {
       const id = target(row);
-      try {
-        const read = async () => {
-          const reply = await callNative("harness.health", { id, refresh: true, rescan: true }).catch(() => undefined);
-          const found = (reply as { health?: HarnessHealth } | undefined)?.health;
-          return found?.id === id ? found : undefined;
-        };
-        const result = installedNow ? await discoverAfterInstall(read, () => live.current) : await read();
-        if (!live.current) return;
-        remember(id, { health: result });
-        await refreshCatalog?.();
-      } catch {
-        // The row shows what the catalog says.
-      }
+      await rescanHarnessHealth(id, installedNow, callNative, () => live.current, remember, refreshCatalog);
     },
     [callNative, refreshCatalog, remember, target],
   );
@@ -237,42 +294,18 @@ export function HarnessesScreen({
   /// ends well acpmux looks for the harness again; otherwise the row says why.
   const runInPlace = (row: HarnessRow, command: string) => {
     mark(row.harness, { kind: "installing" });
-    void (async () => {
-      try {
-        // Straight from the click: the host runs a command only on the user's gesture. The page
-        // closing stops the command with it (another open offers Install again).
-        const ended = await runHostCommand(callNative, command, {
-          ...inFolder,
-          alive: () => live.current,
-          onLine: (line) => {
-            const shown = installProgress(line, t);
-            mark(row.harness, { kind: "installing", line: shown, plain: shown !== line });
-          },
-        });
-        if (ended === "stopped" || !live.current) return;
-        await rescan(row, row.status === "notInstalled");
-        mark(row.harness, { kind: "done" });
-      } catch (error) {
-        // The installer's last line becomes plain words (a dropped network, a terminal-only hint
-        // such as "--force"); the line itself stays in the tooltip. retry-prompt-ok: Retry runs the install again.
-        const line = error instanceof HostCommandFailed ? error.line : undefined;
-        const reason =
-          error instanceof HostCommandFailed
-            ? (error.line ?? t("harnesses.commandFailed"))
-            : error instanceof Error
-              ? error.message
-              : String(error);
-        mark(row.harness, {
-          kind: "failed",
-          reason,
-          shown:
-            error instanceof HostCommandFailed
-              ? installFailure(line, t)
-              : t("harnesses.commandFailedBecause", { reason }),
-          retryInstall: command,
-        });
-      }
-    })();
+    void runHarnessInstall(row, command, {
+      callNative,
+      inFolder,
+      alive: () => live.current,
+      t,
+      mark,
+      onLine: (line) => {
+        const shown = installProgress(line, t);
+        mark(row.harness, { kind: "installing", line: shown, plain: shown !== line });
+      },
+      rescan,
+    });
   };
   const checkAgain = useCallback(
     (row: HarnessRow) => {
@@ -292,12 +325,17 @@ export function HarnessesScreen({
   }, [checkAgain, stuckRows]);
   /// The one fix a row acpmux cannot run offers: its update when acpmux has one that needs no
   /// admin rights (through the channel it was installed with), its setup page, or another look.
-  const fix = (row: HarnessRow): { label: string; run(): void } => {
+  const fixLabel = (row: HarnessRow): string => {
     const update = health[target(row)]?.update;
-    if (update?.command && !update.elevated)
-      return { label: t("harnesses.update"), run: () => runInPlace(row, update.command) };
-    if (row.docsUrl) return { label: t("harnesses.setupGuide"), run: () => openDocs(row) };
-    return { label: t("harnesses.checkAgain"), run: () => checkAgain(row) };
+    if (update?.command && !update.elevated) return t("harnesses.update");
+    if (row.docsUrl) return t("harnesses.setupGuide");
+    return t("harnesses.checkAgain");
+  };
+  const runFix = (row: HarnessRow): void => {
+    const update = health[target(row)]?.update;
+    if (update?.command && !update.elevated) return runInPlace(row, update.command);
+    if (row.docsUrl) return openDocs(row);
+    checkAgain(row);
   };
   /// Opens a terminal or chat on the host: the row spins (its action disabled) until the host
   /// answers, a second click while it does is ignored, and a rejection stays on the row with its
@@ -341,7 +379,7 @@ export function HarnessesScreen({
       retrySignIn(row, row.login);
     } else if (row.status === "signIn") {
       // Signed-out evidence without a command must never fall through to Start Chat.
-      fix(row).run();
+      runFix(row);
     } else if (row.status === "notInstalled" && row.harness === "vercel-ai-gateway") {
       openModelSettings();
     } else if (row.status === "notInstalled" && row.install) {
@@ -349,7 +387,7 @@ export function HarnessesScreen({
     } else if (row.status === "notInstalled" && row.docsUrl) {
       openDocs(row);
     } else if (row.status === "unavailable") {
-      fix(row).run();
+      runFix(row);
     } else if (row.status === "ready") {
       if (onStartChat) return onStartChat(row.harness);
       launch(
@@ -377,7 +415,7 @@ export function HarnessesScreen({
       : row.status === "signIn" && row.login
         ? t("harnesses.signIn")
         : row.status === "signIn"
-          ? fix(row).label
+          ? fixLabel(row)
           : row.status === "notInstalled" && row.harness === "vercel-ai-gateway"
             ? t("permission.external.openSettings")
             : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
@@ -387,7 +425,7 @@ export function HarnessesScreen({
                   ? t("harnesses.install")
                   : t("harnesses.setupGuide")
                 : row.status === "unavailable"
-                  ? fix(row).label
+                  ? fixLabel(row)
                   : undefined;
   return (
     <section className="acpmux-harnesses" aria-label={t("harnesses.title")}>
@@ -423,36 +461,49 @@ export function HarnessesScreen({
               : finished;
           // retry-prompt-ok: a failed login launch retries the login; a failed install offers Retry, then its setup
           // page or another look; one that finished but still cannot run offers setup or a look.
-          const otherFix =
-            doing?.kind === "failed"
-              ? row.docsUrl
-                ? { label: t("harnesses.setupGuide"), run: () => openDocs(row) }
-                : { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
-              : undefined;
-          const failedFix =
+          const otherFixKind = doing?.kind === "failed" ? (row.docsUrl ? "docs" : "check") : undefined;
+          const otherFixLabel =
+            otherFixKind === "docs"
+              ? t("harnesses.setupGuide")
+              : otherFixKind === "check"
+                ? t("harnesses.checkAgain")
+                : undefined;
+          const failedFixKind =
             doing?.kind === "failed"
               ? doing.retrySignIn && doing.login
-                ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, doing.login!) }
+                ? "signIn"
                 : doing.retryLaunch && action(row)
-                  ? { label: action(row)!, run: () => act(row) }
+                  ? "act"
                   : doing.retryInstall
-                    ? // retry-prompt-ok: runs the install or update command again, a command with side effects.
-                      { label: t("harnesses.retry"), run: () => runInPlace(row, doing.retryInstall!) }
+                    ? "retryInstall"
                     : stuck
-                      ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
-                      : otherFix
+                      ? "check"
+                      : otherFixKind
               : undefined;
-          const setup =
+          const failedFixLabel =
+            failedFixKind === "signIn"
+              ? t("harnesses.signIn")
+              : failedFixKind === "act"
+                ? action(row)!
+                : failedFixKind === "retryInstall"
+                  ? t("harnesses.retry")
+                  : failedFixKind === "check"
+                    ? t("harnesses.checkAgain")
+                    : failedFixKind === "docs"
+                      ? t("harnesses.setupGuide")
+                      : undefined;
+          const hasSetup =
             (!doing || stuck) &&
-            row.login &&
+            Boolean(row.login) &&
             setupHarnesses.has(row.harness) &&
             (row.status === "ready" || row.status === "unavailable") &&
-            health[row.harness]?.auth !== "signedIn"
-              ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, row.login!) }
-              : undefined;
-          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : setup;
+            health[row.harness]?.auth !== "signedIn";
+          const secondFixKind =
+            doing?.kind === "failed" && doing.retryInstall ? otherFixKind : hasSetup ? "setup" : undefined;
+          const secondFixLabel =
+            secondFixKind === "setup" ? t("harnesses.signIn") : secondFixKind ? otherFixLabel : undefined;
           const label =
-            doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFix?.label ?? action(row));
+            doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFixLabel ?? action(row));
           const spinning =
             doing?.kind === "installing" ||
             doing?.kind === "waiting" ||
@@ -504,7 +555,7 @@ export function HarnessesScreen({
                 </span>
               </span>
               {/* One group: when the words need the row's width, the actions move under them together. */}
-              {(spinning || label || secondFix) && (
+              {(spinning || label || secondFixLabel) && (
                 <span className="acpmux-harness-actions">
                   {/* Busy takes the action button's place at its size, so starting an install moves
                       nothing (Leo: "wimpy and layout shifted spinner"). */}
@@ -518,14 +569,31 @@ export function HarnessesScreen({
                       type="button"
                       className={row.status === "ready" ? "acpmux-harness-action" : "acpmux-harness-action is-primary"}
                       disabled={doing?.kind === "launching"}
-                      onClick={() => (failedFix ? failedFix.run() : act(row))}
+                      onClick={() => {
+                        if (failedFixKind === "signIn" && doing?.kind === "failed" && doing.login)
+                          retrySignIn(row, doing.login);
+                        else if (failedFixKind === "retryInstall" && doing?.kind === "failed" && doing.retryInstall)
+                          // retry-prompt-ok: runs the install or update command again, a command with side effects.
+                          runInPlace(row, doing.retryInstall);
+                        else if (failedFixKind === "check") checkAgain(row);
+                        else if (failedFixKind === "docs") openDocs(row);
+                        else act(row);
+                      }}
                     >
                       {label}
                     </button>
                   )}
-                  {secondFix && (
-                    <button type="button" className="acpmux-harness-action" onClick={secondFix.run}>
-                      {secondFix.label}
+                  {secondFixLabel && (
+                    <button
+                      type="button"
+                      className="acpmux-harness-action"
+                      onClick={() => {
+                        if (secondFixKind === "setup" && row.login) retrySignIn(row, row.login);
+                        else if (secondFixKind === "docs") openDocs(row);
+                        else if (secondFixKind === "check") checkAgain(row);
+                      }}
+                    >
+                      {secondFixLabel}
                     </button>
                   )}
                 </span>

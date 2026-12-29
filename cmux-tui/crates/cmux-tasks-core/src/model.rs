@@ -320,7 +320,48 @@ pub struct State {
 }
 
 pub fn ledger_key(actor: &str, key: &str) -> String {
-    format!("{actor}\u{1f}{key}")
+    let mut out = String::with_capacity(actor.len().saturating_add(key.len()).saturating_add(1));
+    out.push_str(actor);
+    out.push('\u{1f}');
+    out.push_str(key);
+    out
+}
+
+impl TeamSettings {
+    pub(crate) fn defaults(team: &str, key_prefix: &str) -> Self {
+        Self {
+            team: team.to_owned(),
+            key_prefix: key_prefix.to_owned(),
+            next_number: 1,
+            default_status: "st_backlog".to_owned(),
+            started_status: "st_in_progress".to_owned(),
+            review_status: Some("st_in_review".to_owned()),
+            agent_flow: AgentFlow::Forward,
+        }
+    }
+}
+
+pub(crate) fn format_task_key(key_prefix: &str, number: u64) -> String {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    let mut n = number;
+    loop {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.wrapping_add((n % 10) as u8);
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let digits = buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
+    let mut out =
+        String::with_capacity(key_prefix.len().saturating_add(1).saturating_add(digits.len()));
+    out.push_str(key_prefix);
+    out.push('-');
+    out.push_str(digits);
+    out
 }
 
 impl State {
@@ -374,25 +415,7 @@ impl State {
     }
 
     pub fn task_key(&self, task: &Task) -> String {
-        let mut buf = [0u8; 20];
-        let mut pos = buf.len();
-        let mut n = task.number;
-        loop {
-            pos -= 1;
-            if let Some(slot) = buf.get_mut(pos) {
-                *slot = b'0' + (n % 10) as u8;
-            }
-            n /= 10;
-            if n == 0 {
-                break;
-            }
-        }
-        let digits = buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
-        let mut out = String::with_capacity(self.settings.key_prefix.len() + 1 + digits.len());
-        out.push_str(&self.settings.key_prefix);
-        out.push('-');
-        out.push_str(digits);
-        out
+        format_task_key(&self.settings.key_prefix, task.number)
     }
 
     pub fn category_of(&self, task: &Task) -> Option<Category> {

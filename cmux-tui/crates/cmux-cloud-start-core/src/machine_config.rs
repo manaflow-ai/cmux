@@ -35,6 +35,8 @@
 //! source, `config_sha`, env names, `secrets.missing`, `setup` with `failing_index`, `checks`) and
 //! ends when the last command does.
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 use crate::machine_bootstrap::{HOME_OF_USER, Plan, ROOT_HELPER, Step, USER, USER_HELPER};
@@ -67,8 +69,18 @@ pub fn log_path() -> String {
 /// A request's name: unix ms, zero-padded so names sort by time, and the first 8 characters of a
 /// random `nonce` (the app's UUID), lowercased.
 pub fn request_id(now_ms: i64, nonce: &str) -> String {
-    let random: String = nonce.chars().take(8).collect::<String>().to_lowercase();
-    format!("{now_ms:013}-{random}")
+    let mut out = String::with_capacity(22);
+    let _ = write!(out, "{now_ms:013}-");
+    for ch in nonce.chars().take(8) {
+        if ch.is_ascii() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
 }
 
 const NO_SYMLINKS: &str = r#"for p in "$h/.cmux" "$d" "$d/requests"; do [ -L "$p" ] && { echo "$p is a symlink" >&2; exit 1; }; done"#;

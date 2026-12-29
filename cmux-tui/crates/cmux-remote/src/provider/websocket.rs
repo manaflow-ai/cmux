@@ -205,7 +205,7 @@ pub async fn connect_websocket_within(
         ))
     };
     let secure = endpoint.scheme() == "wss";
-    let stream = tokio::time::timeout_at(deadline, dialer.dial_secure(host, port, secure))
+    let stream = crate::timeout_at(deadline, dialer.dial_secure(host, port, secure))
         .await
         .map_err(|_| stage_timed_out(&format!("{} connect to", dialer.name())))??;
     let upgrade_stage = if endpoint.scheme() == "wss" {
@@ -213,7 +213,7 @@ pub async fn connect_websocket_within(
     } else {
         "websocket upgrade to"
     };
-    let (socket, _) = tokio::time::timeout_at(
+    let (socket, _) = crate::timeout_at(
         deadline,
         client_async_tls_with_config(request, stream, Some(config), native_tls()),
     )
@@ -292,7 +292,7 @@ impl AxumWebSocketLink {
     async fn ping(&self) -> Result<(), LinkError> {
         let Ok(mut sender) = self.sender.try_lock() else { return Ok(()) };
         let Some(sender) = sender.as_mut() else { return Err(LinkError::Closed) };
-        match tokio::time::timeout(
+        match crate::timeout(
             self.keepalive.ping_interval,
             sender.send(AxumMessage::Ping(Bytes::new())),
         )
@@ -351,8 +351,7 @@ impl FrameLink for AxumWebSocketLink {
         // reading (ingress backpressure) is not a dead peer.
         let mut idle_since = tokio::time::Instant::now();
         loop {
-            let next = match tokio::time::timeout(self.keepalive.ping_interval, stream.next()).await
-            {
+            let next = match crate::timeout(self.keepalive.ping_interval, stream.next()).await {
                 Ok(next) => next,
                 Err(_) => {
                     if idle_since.elapsed() >= self.keepalive.dead_peer_timeout {
@@ -396,7 +395,7 @@ impl FrameLink for AxumWebSocketLink {
             Some(sink) => tokio::select! {
                 biased;
                 _ = dead.wait_for(|dead| *dead) => Ok(()),
-                closed = tokio::time::timeout(self.keepalive.ping_interval, sink.close()) => {
+                closed = crate::timeout(self.keepalive.ping_interval, sink.close()) => {
                     match closed {
                         Ok(result) => {
                             result.map_err(|error| LinkError::Transport(error.to_string()))

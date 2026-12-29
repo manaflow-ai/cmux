@@ -41,6 +41,7 @@ use crate::place_mode::PlaceMode;
 use crate::place_move::{self as pm, LeftBehind, State, Target};
 use crate::rpc::RpcError;
 use crate::store::SessionStatus;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -291,7 +292,7 @@ fn last_move_from(hub: &Hub, id: &str) -> Option<(String, Option<PlaceMode>)> {
         let page = hub.events_page(id, 0, before, 500, None, true, &filter).ok()?;
         let mut lines: Vec<_> =
             page.events.iter().filter(|r| r.dir == "mux" && r.kind == "moved").collect();
-        lines.sort_by_key(|r| std::cmp::Reverse(r.seq));
+        lines.sort_by_key_erased(|r| std::cmp::Reverse(r.seq));
         for r in lines {
             let move_id = r.msg.get("moveId").and_then(Value::as_str);
             if r.msg["failed"] == json!(true) {

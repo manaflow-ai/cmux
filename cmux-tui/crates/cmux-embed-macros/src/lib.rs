@@ -10,6 +10,8 @@
 //! Nothing reads that constant, so its raw bytes are omitted from the binary.
 
 mod json;
+mod packed_files;
+mod packed_struct;
 
 use std::path::PathBuf;
 
@@ -40,6 +42,28 @@ pub fn packed_str(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn minified_json_str(input: TokenStream) -> TokenStream {
     match expand_minified_json(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+/// `packed_struct!({ ... })`: compresses every string literal (normal, raw,
+/// `concat!(...)`, and `include_str` calls) inside a struct initializer into
+/// one zstd-19 string pool decoded lazily via `cmux_embed::StrCursor`.
+#[proc_macro]
+pub fn packed_struct(input: TokenStream) -> TokenStream {
+    match packed_struct::expand_packed_struct(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+/// `packed_files!([("key", include_str_call), ...])`: compresses a table of embedded
+/// UTF-8 files into one solid zstd-19 `cmux_embed::PackedFiles` bundle sorted by
+/// extension/path for cross-file dictionary sharing while preserving entry order.
+#[proc_macro]
+pub fn packed_files(input: TokenStream) -> TokenStream {
+    match packed_files::expand_packed_files(input) {
         Ok(tokens) => tokens,
         Err(message) => error(&message),
     }

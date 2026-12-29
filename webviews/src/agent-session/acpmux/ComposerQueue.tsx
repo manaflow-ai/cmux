@@ -90,7 +90,9 @@ import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
+import { Button } from "../../ui/Button";
 import { Tooltip } from "../../ui/Tooltip";
+import { tooltipProps } from "./shortcuts";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** Asks and modals that own keyboard shortcuts while open (Stop & send ⌘↩ yields to them). */
 const OPEN_ASK_SELECTOR =
@@ -168,13 +170,28 @@ function offsets(list: HTMLElement, el: Element) {
   return { top: rect.top - origin, bottom: rect.bottom - origin };
 }
 
-/** Sizes the list to whole rows under its cap. */
-function fitList(list: HTMLElement) {
+/** Computes the whole-row maxHeight for `list` without mutating styles; returns undefined when hidden or unchanged. */
+function planFitList(list: HTMLElement): string | undefined {
   // The list's own window (a test's DOM has no global one).
   const style = list.ownerDocument.defaultView?.getComputedStyle(list);
-  if (!style) return;
-  const pad = parseFloat(style.paddingBottom) || 0;
+  if (!style) return undefined;
   const items = [...list.children].filter((el) => !el.hasAttribute("hidden"));
+  // Ignore hidden-tab 0x0 collapse so the queue keeps its fitted maxHeight across tab switches
+  // without breaking unit tests that stub only row rects without clientWidth/clientHeight.
+  if (list.style.maxHeight && list.clientWidth <= 0 && list.clientHeight <= 0) {
+    const listRect = list.getBoundingClientRect();
+    if (
+      listRect.width <= 0 &&
+      listRect.height <= 0 &&
+      items.every((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width <= 0 && rect.height <= 0;
+      })
+    ) {
+      return undefined;
+    }
+  }
+  const pad = parseFloat(style.paddingBottom) || 0;
   const rows = items.filter((el) => el.classList.contains("acpmux-queued"));
   const opened = list.hasAttribute("data-unfolded") && rows.length > 3;
   // Where the list would end after each part: its bottom, or for the last, below the padding (padding under a cut row would show the next row's top).
@@ -184,7 +201,13 @@ function fitList(list: HTMLElement) {
   if (rows[0]) cap = Math.max(cap, ends[items.indexOf(rows[0])]);
   const fit = ends.filter((end) => end <= cap + 0.5).at(-1) ?? cap;
   const height = `${fit}px`;
-  if (list.style.maxHeight !== height) list.style.maxHeight = height;
+  return list.style.maxHeight !== height ? height : undefined;
+}
+
+/** Sizes the list to whole rows under its cap. */
+function fitList(list: HTMLElement) {
+  const height = planFitList(list);
+  if (height !== undefined) list.style.maxHeight = height;
 }
 
 /// The fit-ready marker is a paint boundary, but a gallery/test DOM may lack requestAnimationFrame; keep marker and cleanup deterministic there.
@@ -317,6 +340,483 @@ export type ComposerQueueHandle = {
 const restoredWireText = (original: string, clean: string, skills: SkillWords) =>
   withRequest(original, withSkillDollars(clean, skills, pickedSkillsOf(original, skills)));
 
+class TranscriptSeenCache {
+  chat: string | undefined;
+  readonly ids: Set<string>;
+
+  constructor(chat: string | undefined, queue: AcpmuxSnapshot["queue"]) {
+    this.chat = chat;
+    this.ids = new Set(queue.map((entry) => entry.id));
+  }
+
+  commit(chat: string | undefined, queue: AcpmuxSnapshot["queue"]): void {
+    if (this.chat !== chat) {
+      this.chat = chat;
+      this.ids.clear();
+    }
+    for (const entry of queue) this.ids.add(entry.id);
+  }
+}
+
+function resetScrollTop(element: HTMLElement): void {
+  element.scrollTop = 0;
+}
+
+function runWithCleanup(work: () => Promise<void>, onDone: () => void): void {
+  void work()
+    .catch(() => {
+      // Handled per-step inside work; keep pullAllToComposer from rejecting unhandled.
+    })
+    .finally(onDone);
+}
+
+async function tryAsync<T>(work: () => Promise<T>, onError: () => T): Promise<T> {
+  try {
+    return await work();
+  } catch {
+    return onError();
+  }
+}
+
+// The row's menu names each action's key on the row.
+function menuShortcutItem(id: string, label: string, key: string, onSelect: () => void): ContextMenuItem {
+  return {
+    id,
+    ariaLabel: label,
+    label: (
+      <>
+        {label}
+        <span className="ui-menu-shortcut">
+          <KeyHint keys={key} />
+        </span>
+      </>
+    ),
+    onSelect,
+  };
+}
+
+// The menu keeps its items while open: the pick asks the row as it is then, so a prompt edited
+// meanwhile goes with its new text, or stays if it gained images.
+function QueuedRowMenu({
+  canAct,
+  canSend,
+  canEdit,
+  canSideChat,
+  willStopTurn,
+  sendNowLabel,
+  queueing,
+  canMove,
+  canMoveUp,
+  canMoveDown,
+  canRemove,
+  openedOwners,
+  t,
+  onGuardedSelect,
+  onSendNow,
+  onEdit,
+  onSideChat,
+  onToggleQueueing,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+  children,
+}: {
+  canAct: boolean;
+  canSend: boolean;
+  canEdit: boolean;
+  canSideChat: boolean;
+  willStopTurn: boolean;
+  sendNowLabel: string;
+  queueing: boolean;
+  canMove: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  canRemove: boolean;
+  openedOwners: string;
+  t: Translate;
+  onGuardedSelect: (opened: string, action: () => void) => void;
+  onSendNow: () => void;
+  onEdit: () => void;
+  onSideChat: () => void;
+  onToggleQueueing: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) {
+  const guard = (action: () => void) => () => onGuardedSelect(openedOwners, action);
+  const items: ContextMenuItem[] = !canAct
+    ? []
+    : [
+        ...(canSend
+          ? [
+              willStopTurn
+                ? menuShortcutItem("steer", sendNowLabel, "⌘↩", guard(onSendNow))
+                : {
+                    id: "steer",
+                    ariaLabel: sendNowLabel,
+                    label: sendNowLabel,
+                    onSelect: guard(onSendNow),
+                  },
+            ]
+          : []),
+        ...(canEdit ? [menuShortcutItem("edit", t("composer.queueEditMessage"), "↩", guard(onEdit))] : []),
+        ...(canSideChat
+          ? [
+              {
+                id: "side-chat",
+                ariaLabel: t("composer.queueSideChat"),
+                label: t("composer.queueSideChat"),
+                onSelect: guard(onSideChat),
+              },
+            ]
+          : []),
+        {
+          id: "queueing",
+          ariaLabel: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
+          label: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
+          onSelect: guard(onToggleQueueing),
+        },
+        ...(canMove
+          ? [
+              {
+                ...menuShortcutItem("up", t("composer.queueMoveUp"), "⌥↑", guard(onMoveUp)),
+                disabled: !canMoveUp,
+                separatorBefore: true,
+              },
+              {
+                ...menuShortcutItem("down", t("composer.queueMoveDown"), "⌥↓", guard(onMoveDown)),
+                disabled: !canMoveDown,
+              },
+            ]
+          : []),
+        ...(canRemove
+          ? [
+              {
+                ...menuShortcutItem("delete", t("composer.queueDelete"), "⌫", guard(onRemove)),
+                destructive: true,
+                separatorBefore: true,
+              },
+            ]
+          : []),
+      ];
+  return (
+    <ContextMenu className="acpmux-queued-menu" items={items}>
+      {children}
+    </ContextMenu>
+  );
+}
+
+// A row's text (or edit) and actions. A prompt sent now but not yet taken is an ordinary queued
+// row, first in line: no "Steering" state (Leo, 2026-11-27: "this just shouldnt exist tho ... it
+// should just be steered if steered").
+function QueuedRowCells({
+  entry,
+  inTranscript,
+  isEditing,
+  entering,
+  isOpen,
+  mine,
+  busy,
+  canSend,
+  willStopTurn,
+  sendNowLabel,
+  sendNowTitle,
+  hasCancelEdit,
+  hasRemove,
+  skills,
+  editInitial,
+  dropped,
+  t,
+  readImage,
+  onSendNow,
+  onCancelEdit,
+  onRemove,
+  readDraft,
+  onDraftInput,
+  onDoneEdit,
+  onPointerPress,
+  onClickRow,
+  onDropImage,
+  onLeaveImages,
+  onCancelImages,
+}: {
+  entry: QueuedEntry;
+  inTranscript: boolean;
+  isEditing: boolean;
+  entering: boolean;
+  isOpen: boolean;
+  mine: boolean;
+  busy: boolean;
+  canSend: boolean;
+  willStopTurn: boolean;
+  sendNowLabel: string;
+  sendNowTitle: string | undefined;
+  hasCancelEdit: boolean;
+  hasRemove: boolean;
+  skills: SkillWords;
+  editInitial: { id: string; text: string } | undefined;
+  dropped: ReadonlySet<string>;
+  t: Translate;
+  readImage?: (id: string) => Promise<string | undefined>;
+  onSendNow: () => void;
+  onCancelEdit: () => void;
+  onRemove: () => void;
+  readDraft: () => string | undefined;
+  onDraftInput: (text: string) => void;
+  onDoneEdit: (text: string | undefined) => void;
+  onPointerPress: (pointerType: string) => void;
+  onClickRow: (detail: number) => void;
+  onDropImage: (id: string) => void;
+  onLeaveImages: (fallbackText: string) => void;
+  onCancelImages: () => void;
+}) {
+  const annotated = entry.retry ? undefined : parseAnnotatedPrompt(entry.prompt);
+  const prompt = withoutAttachedFileNotes(annotated?.request ?? entry.prompt);
+  const held = heldReason(entry);
+  const label = busy ? t("steerQueue.state.sending") : sendNowLabel;
+  // In the transcript, a queued prompt draws as a normal right-aligned UserBubble (exact same
+  // bubble, inline/strip attachments, videos, files and annotations as sent messages), never as a
+  // left-aligned "Queued" card.
+  if (inTranscript && !isEditing && !entry.retry) {
+    const copyText = withoutSkillDollars(prompt, skills).trim();
+    const hasHover = Boolean(copyText || (mine && (hasCancelEdit || hasRemove)));
+    const offersSend = mine && canSend;
+    // Pending footer under a transcript-rendered UserBubble: shares PendingActionsRow with
+    // PendingSteer so bubble-edge alignment, hover reveal, busy/sending state and sentNowState
+    // follow one UI path.
+    const footer =
+      !hasHover && !offersSend ? null : (
+        <PendingActionsRow
+          copyText={copyText || undefined}
+          hoverActions={
+            mine ? (
+              <>
+                {hasCancelEdit && (
+                  <Button
+                    bare
+                    type="button"
+                    className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                    data-action="cancel-edit"
+                    disabled={busy || entry.previewOnly}
+                    aria-label={t("message.edit")}
+                    {...tooltipProps(t("message.edit"), undefined)}
+                    onClick={onCancelEdit}
+                  >
+                    <Icon name="action.edit" size={ROW_ICON} />
+                  </Button>
+                )}
+                {hasRemove && (
+                  <Button
+                    bare
+                    type="button"
+                    className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                    data-action="delete"
+                    disabled={busy}
+                    aria-label={t("composer.queueDelete")}
+                    {...tooltipProps(t("composer.queueDelete"), undefined)}
+                    onClick={onRemove}
+                  >
+                    <Icon name="action.delete" size={ROW_ICON} />
+                  </Button>
+                )}
+              </>
+            ) : undefined
+          }
+          action={
+            offersSend ? (
+              // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+              <Tooltip
+                className="ui-card"
+                label={sendNowLabel}
+                detail={sendNowTitle}
+                side="top"
+                disabled={sendNowTitle === undefined}
+              >
+                <Button
+                  bare
+                  type="button"
+                  className="cv-user__send-now cv-user__stop-send"
+                  data-action="steer"
+                  data-interrupt={willStopTurn || undefined}
+                  data-pending-state={busy ? "sending" : "queued"}
+                  disabled={busy}
+                  aria-busy={busy || undefined}
+                  aria-label={label}
+                  aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
+                  onClick={onSendNow}
+                >
+                  <span>{label}</span>
+                </Button>
+              </Tooltip>
+            ) : undefined
+          }
+        />
+      );
+    return (
+      <>
+        <span className="acpmux-hidden-label">
+          {t(held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued")}
+        </span>
+        <QueuedTranscriptBubble promptId={entry.id} entering={entering}>
+          {entry.author && <AuthorChip author={entry.author} />}
+          <UserBubble row={queuedUserRow(entry)} text={entry.prompt} pending={() => footer} />
+        </QueuedTranscriptBubble>
+      </>
+    );
+  }
+  const words = (
+    <>
+      {entry.author && <AuthorChip author={entry.author} inline />}
+      {entry.retry ? (
+        <>
+          <span className="acpmux-queued-kind" data-kind="retry">
+            {t("composer.queuedSubagentRetry")}
+          </span>
+          {entry.retry.name ?? entry.retry.agentId}
+          {(inTranscript || isOpen) && entry.retry.error && (
+            <span className="acpmux-queued-detail">{entry.retry.error}</span>
+          )}
+        </>
+      ) : (
+        <QueuedPromptWords prompt={prompt} skills={skills} />
+      )}
+    </>
+  );
+  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
+  // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
+  // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
+  const rowActions = !mine ? null : (
+    <span className="acpmux-queued-actions" ref={revealControls}>
+      {canSend && (
+        // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
+        // dropped, so the button stays mounted as a turn starts or ends under the pointer.
+        // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+        <Tooltip
+          className="ui-card"
+          label={sendNowLabel}
+          detail={sendNowTitle}
+          side="top"
+          disabled={sendNowTitle === undefined}
+        >
+          <Button
+            bare
+            type="button"
+            className="acpmux-queued-action acpmux-queued-steer"
+            data-action="steer"
+            data-interrupt={willStopTurn || undefined}
+            data-pending-state={busy ? "sending" : "queued"}
+            disabled={busy}
+            aria-busy={busy || undefined}
+            aria-label={label}
+            aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
+            onClick={onSendNow}
+          >
+            {!willStopTurn && <Icon name="composer.steer" size={14} />}
+            <span>{label}</span>
+          </Button>
+        </Tooltip>
+      )}
+      {hasCancelEdit && (
+        <Button
+          bare
+          type="button"
+          className="acpmux-queued-action"
+          data-action="cancel-edit"
+          disabled={busy || entry.previewOnly}
+          aria-label={t("message.edit")}
+          {...tooltipProps(t("message.edit"), undefined)}
+          onClick={onCancelEdit}
+        >
+          <Icon name="action.edit" size={14} />
+        </Button>
+      )}
+      {hasRemove && (
+        <Button
+          bare
+          type="button"
+          className="acpmux-queued-action"
+          data-action="delete"
+          disabled={busy}
+          aria-label={t("composer.queueDelete")}
+          {...tooltipProps(t("composer.queueDelete"), undefined)}
+          onClick={onRemove}
+        >
+          <Icon name="action.delete" size={14} />
+        </Button>
+      )}
+    </span>
+  );
+  return (
+    <>
+      {!entry.next && (
+        <span className="acpmux-hidden-label">
+          {t(held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued")}
+        </span>
+      )}
+      {isEditing ? (
+        <QueuedEdit
+          entry={entry}
+          label={t("composer.queueEdit")}
+          initial={editInitial?.id === entry.id ? editInitial.text : withoutSkillDollars(prompt, skills)}
+          readDraft={readDraft}
+          onInput={onDraftInput}
+          onDone={onDoneEdit}
+        />
+      ) : inTranscript ? (
+        (prompt.trim() || entry.author || entry.retry) && <div className="acpmux-queued-text">{words}</div>
+      ) : (
+        <Button
+          bare
+          type="button"
+          className="acpmux-queued-text"
+          data-open={isOpen ? "" : undefined}
+          aria-expanded={isOpen}
+          onPointerEnter={(event) => titleWhenTruncated(event, shownText(entry, t, skills))}
+          onPointerDown={(event) => onPointerPress(event.pointerType)}
+          onClick={(event) => onClickRow(event.detail)}
+        >
+          <span className="acpmux-queued-clamp ui-reveal-text">{words}</span>
+        </Button>
+      )}
+      {!isEditing && rowActions}
+      {!isEditing && annotated && annotated.annotations.length > 0 && (
+        <div className="acpmux-queued-annotations">
+          <AnnotationChip annotations={annotated.annotations} readOnly />
+        </div>
+      )}
+      <QueuedImages
+        videos={promptVideos(entry)}
+        images={entry.images ?? []}
+        inlineParts={entry.inlineParts}
+        dropped={isEditing ? dropped : undefined}
+        t={t}
+        read={readImage}
+        onRemove={isEditing ? onDropImage : undefined}
+        onLeave={isEditing ? () => onLeaveImages(withoutSkillDollars(prompt, skills)) : undefined}
+        onCancel={isEditing ? onCancelImages : undefined}
+      />
+    </>
+  );
+}
+
+function useAttachList(
+  listRef: React.RefObject<HTMLOListElement | null>,
+  onList: ((list: HTMLOListElement | null) => void) | undefined,
+) {
+  const listHeard = useRef(onList);
+  useLayoutEffect(() => {
+    listHeard.current = onList;
+  });
+  return useCallback(
+    (node: HTMLOListElement | null) => {
+      listRef.current = node;
+      listHeard.current?.(node);
+    },
+    [listRef],
+  );
+}
+
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
@@ -341,7 +841,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onRestoreUnavailable,
   onSideChat,
   commands,
-  handle,
+  handle: handleRef,
   wakeNoteDelayMs = RESUME_NOTE_DELAY_MS,
 }: {
   /// How long a prompt held for a waking Cloud machine waits before its note says so (afterDelay.ts); gallery settled variants pass 0.
@@ -401,28 +901,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   handle?: React.RefObject<ComposerQueueHandle | null>;
 }) {
   acpmuxPerf.render("composer:queue");
+  const listRef = useRef<HTMLOListElement>(null);
   const inTranscript = transcriptTarget !== undefined;
-  const seenTranscript = useRef<{ chat: string | undefined; ids: Set<string> }>({
-    chat,
-    ids: new Set(queue.map((entry) => entry.id)),
-  });
-  if (seenTranscript.current.chat !== chat) {
-    seenTranscript.current = { chat, ids: new Set(queue.map((entry) => entry.id)) };
-  }
+  const [seenTranscript] = useState(() => new TranscriptSeenCache(chat, queue));
   useLayoutEffect(() => {
-    for (const entry of queue) seenTranscript.current.ids.add(entry.id);
-  }, [queue]);
+    seenTranscript.commit(chat, queue);
+  }, [seenTranscript, chat, queue]);
   const skills = useSkillWords(commands);
   // A row leaves once removed; it returns only if acpmux kept it waiting.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const leavingNow = useRef(leaving);
-  leavingNow.current = leaving;
+  useLayoutEffect(() => {
+    leavingNow.current = leaving;
+  });
   const { ids: sentNow, sending: sendingNow } = useSentNow();
   const queueing = useQueueing();
   const [editing, setEditingId] = useState<string>();
   // The open edit as the latest render saw it, for calls settling later.
   const editingNow = useRef<string | undefined>(undefined);
-  editingNow.current = editing;
+  useLayoutEffect(() => {
+    editingNow.current = editing;
+  });
   // Prevents a second ArrowUp from double-pulling rows while an earlier pull is awaiting removal.
   const pullingAll = useRef(false);
   // Guards async pull-all continuations if this chat's queue unmounts on a chat switch.
@@ -444,7 +943,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   // The authoritative queue and rows hidden pending removal, for calls settling later.
   const queueNow = useRef(queue);
-  queueNow.current = queue;
+  useLayoutEffect(() => {
+    queueNow.current = queue;
+  });
   // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
   const recovered = useRef(new Map<string, { text: string; original: string; initial?: string; generation: number }>());
   // The images the open edit drops from its prompt.
@@ -501,7 +1002,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // Only a hovering pointer's click holds: a key or touch has no pointer to leave, and must never block fitting.
     held.current = hovered;
     heldId.current = hovered ? id : undefined;
-    const current = list.current;
+    const current = listRef.current;
     const row = rowOf(current, id);
     resized.current =
       hovered && current && row
@@ -520,7 +1021,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // The list follows the pointer-toggled row by exactly its change, before paint.
   useLayoutEffect(() => {
     const was = resized.current;
-    const current = list.current;
+    const current = listRef.current;
     if (!was || !current) return;
     resized.current = undefined;
     const row = rowOf(current, was.id);
@@ -540,7 +1041,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // A hold ends when its row leaves the queue (deleted, sent, steered, run) or the held height exceeds
   // what the remaining rows need: the list fits at once, no blank band until pointerleave.
   useLayoutEffect(() => {
-    const current = list.current;
+    const current = listRef.current;
     if (!held.current || !current) return;
     const rows = [...current.querySelectorAll<HTMLElement>(":scope > .acpmux-queued")];
     if (!heldId.current || !rows.some((row) => row.dataset.promptId === heldId.current)) return release(current);
@@ -571,7 +1072,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // watches the dock, pane, parts above and their contents, and a MutationObserver watches arrivals;
   // both disconnect when the hold or list ends.
   useLayoutEffect(() => {
-    const current = list.current;
+    const current = listRef.current;
     if (inTranscript || !held.current || !current) {
       holding.current?.disconnect();
       holding.current = undefined;
@@ -599,18 +1100,29 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // What each part had given up when the hold began: only later shrinkage is handed back, so the
     // hold never moves the list under the pointer.
     const before = new WeakMap(above().map((part) => [part, squeezed(part)]));
-    const shrinkToRoom = () => {
-      if (!held.current || !current.isConnected) return;
+    const planShrinkToRoom = (): string | undefined => {
+      if (!held.current || !current.isConnected) return undefined;
       const box = current.getBoundingClientRect();
+      // Ignore hidden-tab 0x0 collapse so held height is not crushed to row-min across tab switches.
+      if (box.width <= 0 && box.height <= 0 && current.clientWidth <= 0 && current.clientHeight <= 0) {
+        return undefined;
+      }
       let room = heldCap(current, box.height);
       for (const part of above()) room = Math.min(room, box.height - (squeezed(part) - (before.get(part) ?? 0)));
-      if (room >= box.height - 0.5) return;
+      if (room >= box.height - 0.5) return undefined;
       const min = parseFloat(view?.getComputedStyle(current).getPropertyValue("--acpmux-stack-row-min") ?? "") || 34;
-      const height = `${Math.max(min, room)}px`;
+      return `${Math.max(min, room)}px`;
+    };
+    const applyShrinkToRoom = (height: string | undefined) => {
+      if (height === undefined || !held.current || !current.isConnected) return;
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = createSharedResizeObserver(shrinkToRoom);
+    const observer = createSharedResizeObserver(() => {
+      const height = planShrinkToRoom();
+      if (height === undefined) return;
+      return () => applyShrinkToRoom(height);
+    });
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);
@@ -619,7 +1131,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // Later-arriving parts, or a card a part gains, are watched too and measured at once.
     const arrivals = new (view?.MutationObserver ?? MutationObserver)(() => {
       watch();
-      shrinkToRoom();
+      applyShrinkToRoom(planShrinkToRoom());
     });
     if (dock) arrivals.observe(dock, { childList: true, subtree: true });
     holding.current = {
@@ -642,6 +1154,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   // The open edit; a prompt starting mid-edit hands it to the prompt.
   const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
+  const [editInitial, setEditInitial] = useState<{ id: string; text: string } | undefined>(undefined);
   // A refreshed listing can replace a row while its editor still has focus.
   // Hold the text the editor opened on, including before the first keystroke.
   const editableText = (prompt: string) =>
@@ -650,6 +1163,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (entry.previewOnly || entry.author !== undefined) return;
     const initial = editableText(entry.prompt);
     draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
+    setEditInitial({ id: entry.id, text: initial });
     setEditing(entry.id);
   };
   // Reopens the next waiting recovery once the editor is free; a row gone by then hands its text to
@@ -665,6 +1179,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       else if (saveGeneration.current.get(id) === waiting.generation) {
         editingNow.current = id;
         draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
+        setEditInitial({ id, text: waiting.text });
         setEditing(id);
         return;
       }
@@ -672,7 +1187,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   // The layout effect below runs only on queue changes and calls the latest closure.
   const reopenRecoveredRef = useRef(reopenRecovered);
-  reopenRecoveredRef.current = reopenRecovered;
+  useLayoutEffect(() => {
+    reopenRecoveredRef.current = reopenRecovered;
+  });
   // Revisit a waiting recovery when the queue, the pending-removal rows, or the editor change: a
   // refused removal restores the row and text, an accepted one hands the text to the composer.
   useLayoutEffect(() => {
@@ -680,15 +1197,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, [queue, leaving, editing]);
   // The row a move keeps focus on, once the new order draws.
   const refocus = useRef<string>(undefined);
-  const list = useRef<HTMLOListElement>(null);
-  const listHeard = useRef(onList);
-  useLayoutEffect(() => {
-    listHeard.current = onList;
-  });
-  const attachList = useCallback((node: HTMLOListElement | null) => {
-    list.current = node;
-    listHeard.current?.(node);
-  }, []);
+  const refocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refocusSeq = useRef(0);
+  const attachList = useAttachList(listRef, onList);
   const unfold = (next: boolean) => {
     setUnfolded(next);
     if (chat === undefined) return;
@@ -697,12 +1208,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   // Row to focus once drawn: the next after a leaving row when folded.
   const focusNext = useRef<string>(undefined);
+  const focusNextTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusNextSeq = useRef(0);
+  const focusTimersMounted = useRef(true);
   const foldButton = useRef<HTMLButtonElement>(null);
   // A press in the list until release: the focus it gives a row does not scroll the list.
   const pressing = useRef(false);
   // The press's watch (pressRelease.ts); a queue gone mid-press leaves no listener.
   const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  useEffect(() => {
+    focusTimersMounted.current = true;
+    return () => {
+      focusTimersMounted.current = false;
+      refocusSeq.current += 1;
+      focusNextSeq.current += 1;
+      clearTimeout(refocusTimer.current);
+      refocusTimer.current = undefined;
+      clearTimeout(focusNextTimer.current);
+      focusNextTimer.current = undefined;
+      stopPress.current?.();
+    };
+  }, []);
   useEffect(() => {
     setLeaving((current) => {
       const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
@@ -715,6 +1241,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
         onLost?.(restoredWireText(open.original, open.text.trim(), skills), editing);
       draft.current = undefined;
+      setEditInitial(undefined);
+      setEditInitial(undefined);
       setDropped(new Set());
       setEditingId(undefined);
       editingNow.current = undefined;
@@ -726,7 +1254,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const watched = useRef<{
     list: HTMLElement;
     stopList: () => void;
-    onRowResize: () => void;
+    onRowResize: () => (() => void) | void;
     rows: Map<Element, () => void>;
   }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
@@ -737,7 +1265,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const drawnIds = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (inTranscript) return;
-    const current = list.current;
+    const current = listRef.current;
     // A hold belongs to the list the pointer was on: if it leaves (queue emptied) no pointerleave
     // comes, so a later list starts unheld.
     if (watched.current?.list !== current) {
@@ -749,7 +1277,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // scroll anchoring while the list grows; a stale offset would survive the max-height transition
       // and put a row above the list's top edge (short-pane queue stack regression).
       const opening = unfolded && !wasOpen.current;
-      if (opening) current.scrollTop = 0;
+      if (opening) resetScrollTop(current);
       const firstFit = !current.hasAttribute("data-fit-ready");
       const ids = [...current.querySelectorAll<HTMLElement>(":scope > .acpmux-queued")]
         .map((row) => row.dataset.promptId)
@@ -777,12 +1305,25 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       watched.current = undefined;
       if (current) {
         let width = current.clientWidth;
+        const planObserverFit = (): (() => void) | void => {
+          if (held.current) return;
+          const height = planFitList(current);
+          if (height === undefined) return;
+          return () => {
+            if (!held.current && current.isConnected && current.style.maxHeight !== height) {
+              current.style.maxHeight = height;
+            }
+          };
+        };
         const stopList = observeElementResize(current, () => {
-          if (current.clientWidth === width) return;
-          width = current.clientWidth;
-          fit(current);
+          const nextWidth = current.clientWidth;
+          // Ignore hidden-tab collapse to 0x0 so cached width and fitted maxHeight stay intact.
+          if (nextWidth <= 0 && current.clientHeight <= 0 && width > 0) return;
+          if (nextWidth === width) return;
+          width = nextWidth;
+          return planObserverFit();
         });
-        const onRowResize = () => fit(current);
+        const onRowResize = () => planObserverFit();
         watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
@@ -818,7 +1359,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   ]);
   useEffect(
     () => () => {
-      const document = list.current?.ownerDocument;
+      const document = listRef.current?.ownerDocument;
       if (fitReadyFrame.current !== undefined && document) cancelFitFrame(document, fitReadyFrame.current);
       fitReadyFrame.current = undefined;
       watched.current?.stopList();
@@ -831,14 +1372,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   );
   useLayoutEffect(() => {
     const id = refocus.current;
-    const row = id ? list.current?.querySelector<HTMLElement>(`[data-prompt-id="${id}"]`) : null;
+    const row = id ? listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${id}"]`) : null;
     if (row && document.activeElement !== row) focusRoute(row, "system", "the queue changed: its row");
     // Only while focus is still in the queue (or dropped with the leaving row).
     const next = focusNext.current;
-    const into = next ? list.current?.querySelector<HTMLElement>(`[data-prompt-id="${next}"]`) : null;
+    const into = next ? listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${next}"]`) : null;
     const active = document.activeElement;
-    if (into && (!active || active === document.body || list.current?.contains(active))) {
+    if (into && (!active || active === document.body || listRef.current?.contains(active))) {
       focusNext.current = undefined;
+      clearTimeout(focusNextTimer.current);
+      focusNextTimer.current = undefined;
       focusRoute(into, "system", "the queue changed: the composer");
     }
   }, [
@@ -902,29 +1445,31 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     stopAndSend: () => false,
     pullAllToComposer: () => false,
   });
-  queueActions.current = { stopAndSend: () => false, pullAllToComposer: () => false };
   useEffect(() => {
-    if (!handle) return;
-    handle.current = {
+    if (!handleRef) return;
+    handleRef.current = {
       stopAndSend: () => queueActions.current.stopAndSend(),
       pullAllToComposer: (restoreAll) => queueActions.current.pullAllToComposer(restoreAll),
     };
     return () => {
-      handle.current = null;
+      handleRef.current = null;
     };
-  }, [handle]);
+  }, [handleRef]);
   const canShortcutStopAndSend = willStopTurn && firstSendable !== undefined;
   useEffect(() => {
     if (!canShortcutStopAndSend) return;
-    const view = list.current?.ownerDocument.defaultView ?? window;
+    const view = listRef.current?.ownerDocument.defaultView ?? window;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if (event.key !== "Enter" || !event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
       const target = event.target as Element | null;
       if (isEditableTarget(target)) return;
-      if (target?.closest(`[role="dialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)) return;
+      if (
+        target?.closest(`[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)
+      )
+        return;
       const doc = target?.ownerDocument ?? view.document;
-      if (hasOpenAsk(list.current, doc)) return;
+      if (hasOpenAsk(listRef.current, doc)) return;
       if (queueActions.current.stopAndSend()) event.preventDefault();
     };
     // ui-allow: ⌘↩ triggers Stop & send on the next queued prompt while focus is outside an editor; no src/ui widget watches pane-level keys.
@@ -940,7 +1485,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
 
   // The rows, then the fold, in the order ↑ and ↓ walk them.
   const rows = () => [
-    ...(list.current?.querySelectorAll<HTMLElement>(".acpmux-queued") ?? []),
+    ...(listRef.current?.querySelectorAll<HTMLElement>(".acpmux-queued") ?? []),
     ...(foldButton.current ? [foldButton.current] : []),
   ];
   const focusRow = (index: number) => {
@@ -953,11 +1498,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const focusAfter = (index: number) => {
     const next = shown[index + 1];
     if (!next) return onLeave?.();
-    const row = list.current?.querySelector<HTMLElement>(`[data-prompt-id="${next.id}"]`);
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-prompt-id="${next.id}"]`);
     if (row) return row.focus();
     focusNext.current = next.id;
-    setTimeout(() => {
-      if (focusNext.current === next.id) focusNext.current = undefined;
+    const seq = ++focusNextSeq.current;
+    clearTimeout(focusNextTimer.current);
+    focusNextTimer.current = setTimeout(() => {
+      focusNextTimer.current = undefined;
+      if (focusTimersMounted.current && focusNextSeq.current === seq && focusNext.current === next.id) {
+        focusNext.current = undefined;
+      }
     }, 1000);
   };
   const remove = onRemove && ((entry: QueuedEntry) => act(entry.id, () => onRemove(entry.id)));
@@ -965,14 +1515,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const theirs = (entry: QueuedEntry) => entry.author !== undefined;
   // While the daemon takes the prompt, its menu and shortcuts must respect the same lock as its buttons.
   const canActOnRow = (entry: QueuedEntry) => !theirs(entry) && !sendingNow.has(entry.id);
-  const whileOwnersHold = (items: ContextMenuItem[]): ContextMenuItem[] => {
-    const opened = owners(shown);
-    return items.map((entry) => ({
-      ...entry,
-      onSelect: () => {
-        if (drawnOwners.current === opened) entry.onSelect();
-      },
-    }));
+  const runIfOwnersHold = (opened: string, action: () => void) => {
+    if (drawnOwners.current === opened) action();
   };
   // Use the original draft when the pane still holds it. For a daemon-owned
   // row, a missing attachment must leave the entire prompt queued.
@@ -981,16 +1525,17 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (local) return local;
     // A queue listing collapses whitespace even when the prompt fits on one line.
     if (entry.previewOnly) return undefined;
-    try {
-      const restored = await queuedPromptRestore(entry, readImage);
-      if (restored.unavailable !== undefined) {
-        if (mounted.current) onRestoreUnavailable?.(t("attachment.unavailable", { name: restored.unavailable }));
-        return undefined;
-      }
-      return lacksImageBytes(restored.attachments) ? undefined : restored;
-    } catch {
-      return undefined;
-    }
+    return tryAsync(
+      async () => {
+        const restored = await queuedPromptRestore(entry, readImage);
+        if (restored.unavailable !== undefined) {
+          if (mounted.current) onRestoreUnavailable?.(t("attachment.unavailable", { name: restored.unavailable }));
+          return undefined;
+        }
+        return lacksImageBytes(restored.attachments) ? undefined : restored;
+      },
+      () => undefined,
+    );
   };
   // A refresh can replace just the attachments while images load. Compare their contents in
   // order, as mergeQueue does, so a fresh copy of an unchanged row still comes back.
@@ -1014,7 +1559,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (!now || theirs(now) || !sameRestorablePrompt(now, entry) || saveGeneration.current.get(entry.id) !== began)
         return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
-      noteUnpopOrigin(rowOf(list.current, entry.id));
+      noteUnpopOrigin(rowOf(listRef.current, entry.id));
       await act(entry.id, () => onCancelEdit(entry.id, restored.text, restored.attachments));
     });
   const hasAttachments = (entry: QueuedEntry) => {
@@ -1046,121 +1591,130 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       ).catch(() => undefined);
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
-  queueActions.current = {
-    stopAndSend: () => {
-      if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current, document))
-        return false;
-      sendNow?.(firstSendable);
-      return true;
-    },
-    pullAllToComposer: (restoreAll) => {
-      if (!(onPullAll || (onRemove && restoreAll) || onCancelEdit) || pullingAll.current) return false;
-      const targets = shown.filter(
-        (entry) => !theirs(entry) && !leavingNow.current.has(entry.id) && !savesPending.current.has(entry.id),
-      );
-      if (targets.length === 0) return false;
-      pullingAll.current = true;
-      void (async () => {
-        try {
-          const began = new Map(targets.map((entry) => [entry.id, saveGeneration.current.get(entry.id)]));
-          const loaded = await Promise.all(
-            targets.map(async (entry) => {
-              try {
-                const restored = await restoreEntry(entry);
-                return restored ? { entry, text: restored.text, attachments: restored.attachments } : undefined;
-              } catch {
-                return undefined;
-              }
-            }),
-          );
-          if (!mounted.current) return;
-          const ready = loaded.filter(
-            (item): item is { entry: QueuedEntry; text: string; attachments: ComposerAttachment[] } => {
-              if (!item) return false;
-              const { entry } = item;
-              const now = drawnRows.current.find((row) => row.id === entry.id);
-              return Boolean(
-                now &&
-                !theirs(now) &&
-                sameRestorablePrompt(now, entry) &&
-                !leavingNow.current.has(entry.id) &&
-                saveGeneration.current.get(entry.id) === began.get(entry.id),
-              );
-            },
-          );
-          if (ready.length === 0) return;
-          // Pick the last visible row in the DOM as the unpop origin (folded queues hide tail rows).
-          let origin: HTMLElement | undefined;
-          for (let index = ready.length - 1; index >= 0; index -= 1) {
-            origin = rowOf(list.current, ready[index]!.entry.id);
-            if (origin) break;
-          }
-          noteUnpopOrigin(origin);
-          setLeaving((current) => {
-            const next = new Set(current);
-            for (const { entry } of ready) next.add(entry.id);
-            return next;
-          });
-          const restoreIds = (ids: readonly string[]) => {
-            if (!ids.length || !mounted.current) return;
+  const emptyQueue = shown.length === 0 && !(note && queue.length > 0);
+  const hiddenQueue = transcriptTarget === null || emptyQueue;
+  useLayoutEffect(() => {
+    if (emptyQueue) {
+      queueActions.current = { stopAndSend: () => false, pullAllToComposer: () => false };
+      return;
+    }
+    queueActions.current = {
+      stopAndSend: () => {
+        if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(listRef.current, document))
+          return false;
+        sendNow?.(firstSendable);
+        return true;
+      },
+      pullAllToComposer: (restoreAll) => {
+        if (!(onPullAll || (onRemove && restoreAll) || onCancelEdit) || pullingAll.current) return false;
+        const targets = shown.filter(
+          (entry) => !theirs(entry) && !leavingNow.current.has(entry.id) && !savesPending.current.has(entry.id),
+        );
+        if (targets.length === 0) return false;
+        pullingAll.current = true;
+        runWithCleanup(
+          async () => {
+            const began = new Map(targets.map((entry) => [entry.id, saveGeneration.current.get(entry.id)]));
+            const loaded = await Promise.all(
+              targets.map((entry) =>
+                tryAsync(
+                  async () => {
+                    const restored = await restoreEntry(entry);
+                    return restored ? { entry, text: restored.text, attachments: restored.attachments } : undefined;
+                  },
+                  () => undefined,
+                ),
+              ),
+            );
+            if (!mounted.current) return;
+            const ready = loaded.filter(
+              (item): item is { entry: QueuedEntry; text: string; attachments: ComposerAttachment[] } => {
+                if (!item) return false;
+                const { entry } = item;
+                const now = drawnRows.current.find((row) => row.id === entry.id);
+                return Boolean(
+                  now &&
+                  !theirs(now) &&
+                  sameRestorablePrompt(now, entry) &&
+                  !leavingNow.current.has(entry.id) &&
+                  saveGeneration.current.get(entry.id) === began.get(entry.id),
+                );
+              },
+            );
+            if (ready.length === 0) return;
+            // Pick the last visible row in the DOM as the unpop origin (folded queues hide tail rows).
+            let origin: HTMLElement | undefined;
+            for (let index = ready.length - 1; index >= 0; index -= 1) {
+              origin = rowOf(listRef.current, ready[index]!.entry.id);
+              if (origin) break;
+            }
+            noteUnpopOrigin(origin);
             setLeaving((current) => {
               const next = new Set(current);
-              for (const id of ids) next.delete(id);
+              for (const { entry } of ready) next.add(entry.id);
               return next;
             });
-          };
-          if (onPullAll) {
-            try {
-              const removed = await onPullAll(
-                ready.map(({ entry, text, attachments }) => ({ id: entry.id, text, attachments })),
+            const restoreIds = (ids: readonly string[]) => {
+              if (!ids.length || !mounted.current) return;
+              setLeaving((current) => {
+                const next = new Set(current);
+                for (const id of ids) next.delete(id);
+                return next;
+              });
+            };
+            if (onPullAll) {
+              await tryAsync(
+                async () => {
+                  const removed = await onPullAll(
+                    ready.map(({ entry, text, attachments }) => ({ id: entry.id, text, attachments })),
+                  );
+                  restoreIds(ready.filter((_, index) => !removed[index]).map(({ entry }) => entry.id));
+                },
+                () => {
+                  restoreIds(ready.map(({ entry }) => entry.id));
+                },
               );
-              restoreIds(ready.filter((_, index) => !removed[index]).map(({ entry }) => entry.id));
-            } catch {
-              restoreIds(ready.map(({ entry }) => entry.id));
+              return;
             }
-            return;
-          }
-          if (onRemove && restoreAll) {
-            const outcomes = await Promise.all(
-              ready.map(async ({ entry, text, attachments }) => {
-                try {
-                  return (await onRemove(entry.id)) ? { entry, text, attachments } : undefined;
-                } catch {
-                  return undefined;
-                }
-              }),
-            );
-            const failed: string[] = [];
-            const pulled: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
-            outcomes.forEach((outcome, index) => {
-              if (outcome) pulled.push({ text: outcome.text, attachments: outcome.attachments });
-              else failed.push(ready[index]!.entry.id);
-            });
-            restoreIds(failed);
-            if (mounted.current && pulled.length > 0) restoreAll(pulled);
-            return;
-          }
-          if (onCancelEdit) {
-            for (const { entry, text, attachments } of [...ready].reverse()) {
-              if (!mounted.current) return;
-              try {
-                const done = await onCancelEdit(entry.id, text, attachments);
+            if (onRemove && restoreAll) {
+              const outcomes = await Promise.all(
+                ready.map(({ entry, text, attachments }) =>
+                  tryAsync(
+                    async () => ((await onRemove(entry.id)) ? { entry, text, attachments } : undefined),
+                    () => undefined,
+                  ),
+                ),
+              );
+              const failed: string[] = [];
+              const pulled: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
+              outcomes.forEach((outcome, index) => {
+                if (outcome) pulled.push({ text: outcome.text, attachments: outcome.attachments });
+                else failed.push(ready[index]!.entry.id);
+              });
+              restoreIds(failed);
+              if (mounted.current && pulled.length > 0) restoreAll(pulled);
+              return;
+            }
+            if (onCancelEdit) {
+              for (const { entry, text, attachments } of [...ready].reverse()) {
+                if (!mounted.current) return;
+                const done = await tryAsync(
+                  () => onCancelEdit(entry.id, text, attachments),
+                  () => false,
+                );
                 if (!done) restoreIds([entry.id]);
-              } catch {
-                restoreIds([entry.id]);
               }
             }
-          }
-        } catch {
-          // Handled per-step above; keep pullAllToComposer from rejecting unhandled.
-        } finally {
-          pullingAll.current = false;
-        }
-      })();
-      return true;
-    },
-  };
-  if (transcriptTarget === null || (shown.length === 0 && !(note && queue.length > 0))) return null;
+          },
+          () => {
+            pullingAll.current = false;
+          },
+        );
+        return true;
+      },
+    };
+  });
+  if (hiddenQueue) return null;
   // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
   // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
   // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
@@ -1184,17 +1738,26 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // A move into the folded part opens the queue so the row stays in sight.
       if (folded && index >= visible.length) unfold(true);
       refocus.current = entry.id;
+      const seq = ++refocusSeq.current;
+      clearTimeout(refocusTimer.current);
+      refocusTimer.current = undefined;
       void onChange(entry.id, { op: "move", index: to })
-        .finally(() =>
-          setTimeout(() => {
-            if (refocus.current === entry.id) refocus.current = undefined;
-          }, 500),
-        )
+        .finally(() => {
+          if (!focusTimersMounted.current || refocusSeq.current !== seq) return;
+          clearTimeout(refocusTimer.current);
+          refocusTimer.current = setTimeout(() => {
+            refocusTimer.current = undefined;
+            if (focusTimersMounted.current && refocusSeq.current === seq && refocus.current === entry.id) {
+              refocus.current = undefined;
+            }
+          }, 500);
+        })
         .catch(() => undefined);
     });
   // The open edit ends unsaved, images kept; focus returns to its row.
   const cancel = (index: number) => {
     draft.current = undefined;
+    setEditInitial(undefined);
     setEditing(undefined);
     editingNow.current = undefined;
     reopenRecovered();
@@ -1211,6 +1774,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const images = entry.images ?? [];
     const kept = images.filter((image) => !dropped.has(image.id));
     draft.current = undefined;
+    setEditInitial(undefined);
     setEditing(undefined);
     editingNow.current = undefined;
     // A save supersedes this row's own waiting text; the others get the editor next.
@@ -1259,6 +1823,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         }
         editingNow.current = entry.id;
         draft.current = { id: entry.id, original: entry.prompt, initial, text: clean };
+        setEditInitial({ id: entry.id, text: clean });
         setEditing(entry.id);
       },
     );
@@ -1283,7 +1848,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         !event.repeat &&
         mine &&
         canSendNow(entry) &&
-        !hasOpenAsk(list.current)
+        !hasOpenAsk(listRef.current)
       )
         sendNow?.(entry);
       return;
@@ -1337,346 +1902,191 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (event.key === "ArrowUp") focusRow(visible.length - 1);
     else onLeave?.();
   };
-  // The row's menu names each action's key on the row.
-  const item = (id: string, label: string, key: string, onSelect: () => void): ContextMenuItem => ({
-    id,
-    ariaLabel: label,
-    label: (
-      <>
-        {label}
-        <span className="ui-menu-shortcut">
-          <KeyHint keys={key} />
-        </span>
-      </>
-    ),
-    onSelect,
-  });
-  // The menu keeps its items while open: the pick asks the row as it is then, so a prompt edited
-  // meanwhile goes with its new text, or stays if it gained images.
-  const sideChatItem = (entry: QueuedEntry): ContextMenuItem[] =>
-    sideChat?.(entry)
-      ? [
-          {
-            id: "side-chat",
-            ariaLabel: t("composer.queueSideChat"),
-            label: t("composer.queueSideChat"),
-            onSelect: () => {
-              const now = drawnRows.current.find((row) => row.id === entry.id);
-              if (now && !theirs(now)) sideChat?.(now)?.();
-            },
-          },
-        ]
-      : [];
   const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
   const sendNowTitle = willStopTurn
     ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
     : undefined;
-  const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
-    !canActOnRow(entry)
-      ? []
-      : whileOwnersHold([
-          ...(canSendNow(entry)
-            ? [
-                willStopTurn
-                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry))
-                  : {
-                      id: "steer",
-                      ariaLabel: sendNowLabel,
-                      label: sendNowLabel,
-                      onSelect: () => sendNow?.(entry),
-                    },
-              ]
-            : []),
-          ...(onChange && !entry.previewOnly
-            ? [
-                item("edit", t("composer.queueEditMessage"), "↩", () => {
-                  const row = drawnRows.current.find((row) => row.id === entry.id);
-                  if (row && canActOnRow(row)) beginEdit(row);
-                }),
-              ]
-            : []),
-          ...sideChatItem(entry),
-          {
-            id: "queueing",
-            ariaLabel: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
-            label: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
-            onSelect: () => setQueueing(!queueing),
-          },
-          ...(move
-            ? [
-                {
-                  ...item("up", t("composer.queueMoveUp"), "⌥↑", () => move(entry, index - 1)),
-                  disabled: moveTarget(entry, index - 1) === undefined,
-                  separatorBefore: true,
-                },
-                {
-                  ...item("down", t("composer.queueMoveDown"), "⌥↓", () => move(entry, index + 1)),
-                  disabled: moveTarget(entry, index + 1) === undefined,
-                },
-              ]
-            : []),
-          ...(remove
-            ? [
-                {
-                  ...item("delete", t("composer.queueDelete"), "⌫", () => remove(entry)),
-                  destructive: true,
-                  separatorBefore: true,
-                },
-              ]
-            : []),
-        ]);
-  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
-  // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
-  // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
-  const actions = (entry: QueuedEntry) => {
-    if (theirs(entry)) return null;
-    const busy = sendingNow.has(entry.id);
-    const label = busy ? t("steerQueue.state.sending") : sendNowLabel;
-    return (
-      <span className="acpmux-queued-actions" ref={revealControls}>
-        {canSendNow(entry) && (
-          // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
-          // dropped, so the button stays mounted as a turn starts or ends under the pointer.
-          // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
-          <Tooltip
-            className="ui-card"
-            label={sendNowLabel}
-            detail={sendNowTitle}
-            side="top"
-            disabled={sendNowTitle === undefined}
-          >
-            <button
-              type="button"
-              className="acpmux-queued-action acpmux-queued-steer"
-              data-action="steer"
-              data-interrupt={willStopTurn || undefined}
-              data-pending-state={busy ? "sending" : "queued"}
-              disabled={busy}
-              aria-busy={busy || undefined}
-              aria-label={label}
-              aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
-              onClick={() => sendNow?.(entry)}
-            >
-              {!willStopTurn && <Icon name="composer.steer" size={14} />}
-              <span>{label}</span>
-            </button>
-          </Tooltip>
-        )}
-        {cancelEdit && (
-          <button
-            type="button"
-            className="acpmux-queued-action"
-            data-action="cancel-edit"
-            disabled={busy || entry.previewOnly}
-            aria-label={t("message.edit")}
-            title={t("message.edit")}
-            onClick={() => void cancelEdit(entry)}
-          >
-            <Icon name="action.edit" size={14} />
-          </button>
-        )}
-        {remove && (
-          <button
-            type="button"
-            className="acpmux-queued-action"
-            data-action="delete"
-            disabled={busy}
-            aria-label={t("composer.queueDelete")}
-            title={t("composer.queueDelete")}
-            onClick={() => remove(entry)}
-          >
-            <Icon name="action.delete" size={14} />
-          </button>
-        )}
-      </span>
-    );
-  };
-  // Pending footer under a transcript-rendered UserBubble: shares PendingActionsRow with
-  // PendingSteer so bubble-edge alignment, hover reveal, busy/sending state and sentNowState
-  // follow one UI path.
-  const transcriptFooter = (entry: QueuedEntry, copyText: string) => {
-    const mine = !theirs(entry);
-    const hasHover = Boolean(copyText || (mine && (cancelEdit || remove)));
-    const offersSend = mine && canSendNow(entry);
-    if (!hasHover && !offersSend) return null;
-    const busy = sendingNow.has(entry.id);
-    const label = busy ? t("steerQueue.state.sending") : sendNowLabel;
-    return (
-      <PendingActionsRow
-        copyText={copyText || undefined}
-        hoverActions={
-          mine ? (
-            <>
-              {cancelEdit && (
-                <button
-                  type="button"
-                  className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
-                  data-action="cancel-edit"
-                  disabled={busy || entry.previewOnly}
-                  aria-label={t("message.edit")}
-                  title={t("message.edit")}
-                  onClick={() => void cancelEdit(entry)}
-                >
-                  <Icon name="action.edit" size={ROW_ICON} />
-                </button>
-              )}
-              {remove && (
-                <button
-                  type="button"
-                  className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
-                  data-action="delete"
-                  disabled={busy}
-                  aria-label={t("composer.queueDelete")}
-                  title={t("composer.queueDelete")}
-                  onClick={() => remove(entry)}
-                >
-                  <Icon name="action.delete" size={ROW_ICON} />
-                </button>
-              )}
-            </>
-          ) : undefined
+  const openedOwners = owners(shown);
+  // One flat keyed list: a row keeps its element (and focus) when a row before it leaves.
+  const rowElements: React.ReactNode[] = [];
+  for (const [index, entry] of visible.entries()) {
+    rowElements.push(
+      // Prompts held by folder trust follow one note saying so (trustHeld.ts); those held by a waking
+      // Cloud machine, one saying it wakes (cloudWake.ts).
+      heldReason(entry) && heldReason(entry) !== heldReason(visible[index - 1] ?? {}) && (
+        <li
+          key={heldReason(entry) === "wait" ? "held-for-wake" : "held-for-trust"}
+          className="acpmux-queue-paused acpmux-queue-held"
+          data-held-for={heldReason(entry) === "wait" ? "wake" : "trust"}
+          aria-hidden="true"
+        >
+          {heldReason(entry) === "wait" ? (
+            wakeNoteShown && <span data-enter="fade">{t("composer.heldForWake")}</span>
+          ) : (
+            <span>{t("composer.heldForTrust")}</span>
+          )}
+        </li>
+      ),
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- A row takes focus from ↑ on the prompt and has its keys (edit, move, send now, remove); its buttons do the same by pointer.
+      <li
+        className="acpmux-queued"
+        data-reveal-host=""
+        data-editing={editing === entry.id ? "" : undefined}
+        data-annotation-only={
+          !inTranscript &&
+          editing !== entry.id &&
+          !entry.author &&
+          !entry.retry &&
+          !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+          Boolean(parseAnnotatedPrompt(entry.prompt)?.annotations.length)
+            ? ""
+            : undefined
         }
-        action={
-          offersSend ? (
-            // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
-            <Tooltip
-              className="ui-card"
-              label={sendNowLabel}
-              detail={sendNowTitle}
-              side="top"
-              disabled={sendNowTitle === undefined}
-            >
-              <button
-                type="button"
-                className="cv-user__send-now cv-user__stop-send"
-                data-action="steer"
-                data-interrupt={willStopTurn || undefined}
-                data-pending-state={busy ? "sending" : "queued"}
-                disabled={busy}
-                aria-busy={busy || undefined}
-                aria-label={label}
-                aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
-                onClick={() => sendNow?.(entry)}
-              >
-                <span>{label}</span>
-              </button>
-            </Tooltip>
-          ) : undefined
+        data-media-only={
+          !inTranscript &&
+          editing !== entry.id &&
+          !entry.author &&
+          !entry.retry &&
+          !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+          !parseAnnotatedPrompt(entry.prompt)?.annotations.length &&
+          hasAttachments(entry)
+            ? ""
+            : undefined
         }
-      />
-    );
-  };
-  // A row's text (or edit) and actions. A prompt sent now but not yet taken is an ordinary queued
-  // row, first in line: no "Steering" state (Leo, 2026-11-27: "this just shouldnt exist tho ... it
-  // should just be steered if steered").
-  const cells = (entry: QueuedEntry, index: number) => {
-    const annotated = entry.retry ? undefined : parseAnnotatedPrompt(entry.prompt);
-    const prompt = withoutAttachedFileNotes(annotated?.request ?? entry.prompt);
-    const held = heldReason(entry);
-    // In the transcript, a queued prompt draws as a normal right-aligned UserBubble (exact same
-    // bubble, inline/strip attachments, videos, files and annotations as sent messages), never as a
-    // left-aligned "Queued" card.
-    if (inTranscript && editing !== entry.id && !entry.retry) {
-      const copyText = withoutSkillDollars(prompt, skills).trim();
-      return (
-        <>
-          <span className="acpmux-hidden-label">
-            {t(
-              held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
-            )}
-          </span>
-          <QueuedTranscriptBubble promptId={entry.id} entering={!seenTranscript.current.ids.has(entry.id)}>
-            {entry.author && <AuthorChip author={entry.author} />}
-            <UserBubble
-              row={queuedUserRow(entry)}
-              text={entry.prompt}
-              pending={() => transcriptFooter(entry, copyText)}
-            />
-          </QueuedTranscriptBubble>
-        </>
-      );
-    }
-    const words = (
-      <>
-        {entry.author && <AuthorChip author={entry.author} inline />}
-        {entry.retry ? (
-          <>
-            <span className="acpmux-queued-kind" data-kind="retry">
-              {t("composer.queuedSubagentRetry")}
-            </span>
-            {entry.retry.name ?? entry.retry.agentId}
-            {(inTranscript || open.has(entry.id)) && entry.retry.error && (
-              <span className="acpmux-queued-detail">{entry.retry.error}</span>
-            )}
-          </>
-        ) : (
-          <QueuedPromptWords prompt={prompt} skills={skills} />
-        )}
-      </>
-    );
-    return (
-      <>
-        {!entry.next && (
-          <span className="acpmux-hidden-label">
-            {t(
-              held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
-            )}
-          </span>
-        )}
+        key={entry.id}
+        data-prompt-id={entry.id}
+        aria-keyshortcuts={
+          !canActOnRow(entry)
+            ? undefined
+            : [
+                willStopTurn && canSendNow(entry) && "Meta+Enter",
+                !entry.previewOnly && "Enter",
+                "Alt+ArrowUp Alt+ArrowDown Delete",
+              ]
+                .filter(Boolean)
+                .join(" ")
+        }
+        {...rovingTabStopProps(false)}
+        onKeyDown={(event) => rowKeyDown(event, entry, index)}
+      >
         {editing === entry.id ? (
-          <QueuedEdit
+          <QueuedRowCells
             entry={entry}
-            label={t("composer.queueEdit")}
-            initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills)}
-            onInput={(text) => {
+            inTranscript={inTranscript}
+            isEditing
+            entering={seenTranscript.chat === chat && !seenTranscript.ids.has(entry.id)}
+            isOpen={open.has(entry.id)}
+            mine={!theirs(entry)}
+            busy={sendingNow.has(entry.id)}
+            canSend={canSendNow(entry)}
+            willStopTurn={willStopTurn}
+            sendNowLabel={sendNowLabel}
+            sendNowTitle={sendNowTitle}
+            hasCancelEdit={Boolean(onCancelEdit)}
+            hasRemove={Boolean(onRemove)}
+            skills={skills}
+            editInitial={editInitial}
+            dropped={dropped}
+            t={t}
+            readImage={readImage}
+            onSendNow={() => sendNow?.(entry)}
+            onCancelEdit={() => void cancelEdit?.(entry)}
+            onRemove={() => remove?.(entry)}
+            readDraft={() => (draft.current?.id === entry.id ? draft.current.text : undefined)}
+            onDraftInput={(text) => {
               if (draft.current?.id === entry.id) draft.current.text = text;
             }}
-            onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
-          />
-        ) : inTranscript ? (
-          (prompt.trim() || entry.author || entry.retry) && <div className="acpmux-queued-text">{words}</div>
-        ) : (
-          <button
-            type="button"
-            className="acpmux-queued-text"
-            data-open={open.has(entry.id) ? "" : undefined}
-            aria-expanded={open.has(entry.id)}
-            onPointerEnter={(event) => titleWhenTruncated(event, shownText(entry, t, skills))}
-            onPointerDown={(event) => (pressedBy.current = event.pointerType)}
-            onClick={(event) => {
+            onDoneEdit={(text) => (text === undefined ? cancel(index) : save(entry, text))}
+            onPointerPress={(pointerType) => {
+              pressedBy.current = pointerType;
+            }}
+            onClickRow={(detail) => {
               const by = pressedBy.current;
               pressedBy.current = undefined;
-              toggle(entry.id, event.detail > 0 && (by === "mouse" || by === "pen"));
+              toggle(entry.id, detail > 0 && (by === "mouse" || by === "pen"));
             }}
+            onDropImage={(id) => setDropped((current) => new Set(current).add(id))}
+            onLeaveImages={(fallbackText) =>
+              save(entry, draft.current?.id === entry.id ? draft.current.text : fallbackText)
+            }
+            onCancelImages={() => cancel(index)}
+          />
+        ) : (
+          <QueuedRowMenu
+            canAct={canActOnRow(entry)}
+            canSend={canSendNow(entry)}
+            canEdit={Boolean(onChange && !entry.previewOnly)}
+            canSideChat={Boolean(sideChat?.(entry))}
+            willStopTurn={willStopTurn}
+            sendNowLabel={sendNowLabel}
+            queueing={queueing}
+            canMove={Boolean(onChange)}
+            canMoveUp={moveTarget(entry, index - 1) !== undefined}
+            canMoveDown={moveTarget(entry, index + 1) !== undefined}
+            canRemove={Boolean(onRemove)}
+            openedOwners={openedOwners}
+            t={t}
+            onGuardedSelect={runIfOwnersHold}
+            onSendNow={() => sendNow?.(entry)}
+            onEdit={() => {
+              const row = drawnRows.current.find((r) => r.id === entry.id);
+              if (row && canActOnRow(row)) beginEdit(row);
+            }}
+            onSideChat={() => {
+              const now = drawnRows.current.find((row) => row.id === entry.id);
+              if (now && !theirs(now)) sideChat?.(now)?.();
+            }}
+            onToggleQueueing={() => setQueueing(!queueing)}
+            onMoveUp={() => move?.(entry, index - 1)}
+            onMoveDown={() => move?.(entry, index + 1)}
+            onRemove={() => remove?.(entry)}
           >
-            <span className="acpmux-queued-clamp ui-reveal-text">{words}</span>
-          </button>
+            <QueuedRowCells
+              entry={entry}
+              inTranscript={inTranscript}
+              isEditing={false}
+              entering={seenTranscript.chat === chat && !seenTranscript.ids.has(entry.id)}
+              isOpen={open.has(entry.id)}
+              mine={!theirs(entry)}
+              busy={sendingNow.has(entry.id)}
+              canSend={canSendNow(entry)}
+              willStopTurn={willStopTurn}
+              sendNowLabel={sendNowLabel}
+              sendNowTitle={sendNowTitle}
+              hasCancelEdit={Boolean(onCancelEdit)}
+              hasRemove={Boolean(onRemove)}
+              skills={skills}
+              editInitial={editInitial}
+              dropped={dropped}
+              t={t}
+              readImage={readImage}
+              onSendNow={() => sendNow?.(entry)}
+              onCancelEdit={() => void cancelEdit?.(entry)}
+              onRemove={() => remove?.(entry)}
+              readDraft={() => (draft.current?.id === entry.id ? draft.current.text : undefined)}
+              onDraftInput={(text) => {
+                if (draft.current?.id === entry.id) draft.current.text = text;
+              }}
+              onDoneEdit={(text) => (text === undefined ? cancel(index) : save(entry, text))}
+              onPointerPress={(pointerType) => {
+                pressedBy.current = pointerType;
+              }}
+              onClickRow={(detail) => {
+                const by = pressedBy.current;
+                pressedBy.current = undefined;
+                toggle(entry.id, detail > 0 && (by === "mouse" || by === "pen"));
+              }}
+              onDropImage={(id) => setDropped((current) => new Set(current).add(id))}
+              onLeaveImages={(fallbackText) =>
+                save(entry, draft.current?.id === entry.id ? draft.current.text : fallbackText)
+              }
+              onCancelImages={() => cancel(index)}
+            />
+          </QueuedRowMenu>
         )}
-        {editing !== entry.id && actions(entry)}
-        {editing !== entry.id && annotated && annotated.annotations.length > 0 && (
-          <div className="acpmux-queued-annotations">
-            <AnnotationChip annotations={annotated.annotations} readOnly />
-          </div>
-        )}
-        <QueuedImages
-          videos={promptVideos(entry)}
-          images={entry.images ?? []}
-          inlineParts={entry.inlineParts}
-          dropped={editing === entry.id ? dropped : undefined}
-          t={t}
-          read={readImage}
-          onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
-          onLeave={
-            editing === entry.id
-              ? () =>
-                  save(entry, draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills))
-              : undefined
-          }
-          onCancel={editing === entry.id ? () => cancel(index) : undefined}
-        />
-      </>
+      </li>,
     );
-  };
+  }
   const content = (
     <>
       <ol
@@ -1696,7 +2106,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // A row focused from the keyboard (keys, move, ↑ from the prompt) scrolls in whole.
         onFocus={(event) => {
           const row = (event.target as HTMLElement).closest("li");
-          if (!inTranscript && row && list.current && !pressing.current) reveal(list.current, row);
+          if (!inTranscript && row && listRef.current && !pressing.current) reveal(listRef.current, row);
         }}
         onPointerLeave={(event) => {
           if (held.current) release(event.currentTarget);
@@ -1730,106 +2140,39 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         )}
         {note && (
           <li className="acpmux-queue-paused">
-            <span
-              // tooltip-allow: a long error is cut to the row; its whole text is the tooltip
-              title={pauseReason}
-            >
+            <span {...(pauseReason ? tooltipProps(pauseReason, undefined) : {})}>
               {pauseReason ? t("composer.queuePausedWhy", { error: pauseReason }) : t("composer.queuePaused")}
             </span>
             {onChange && (
-              <button
+              <Button
+                bare
                 type="button"
                 className="acpmux-queue-resume"
                 // acpmux's first prompt: a held one (trustHeld.ts) isn't acpmux's to resume.
                 onClick={() => resumePausedQueue(queue, onChange)}
               >
                 {t("composer.queueResume")}
-              </button>
+              </Button>
             )}
           </li>
         )}
-        {/* One flat keyed list: a row keeps its element (and focus) when a row before it leaves. */}
-        {visible.flatMap((entry, index) => [
-          // Prompts held by folder trust follow one note saying so (trustHeld.ts); those held by a waking
-          // Cloud machine, one saying it wakes (cloudWake.ts).
-          heldReason(entry) && heldReason(entry) !== heldReason(visible[index - 1] ?? {}) && (
-            <li
-              key={heldReason(entry) === "wait" ? "held-for-wake" : "held-for-trust"}
-              className="acpmux-queue-paused acpmux-queue-held"
-              data-held-for={heldReason(entry) === "wait" ? "wake" : "trust"}
-              aria-hidden="true"
-            >
-              {heldReason(entry) === "wait" ? (
-                wakeNoteShown && <span data-enter="fade">{t("composer.heldForWake")}</span>
-              ) : (
-                <span>{t("composer.heldForTrust")}</span>
-              )}
-            </li>
-          ),
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- A row takes focus from ↑ on the prompt and has its keys (edit, move, send now, remove); its buttons do the same by pointer.
-          <li
-            className="acpmux-queued"
-            data-reveal-host=""
-            data-editing={editing === entry.id ? "" : undefined}
-            data-annotation-only={
-              !inTranscript &&
-              editing !== entry.id &&
-              !entry.author &&
-              !entry.retry &&
-              !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
-              Boolean(parseAnnotatedPrompt(entry.prompt)?.annotations.length)
-                ? ""
-                : undefined
-            }
-            data-media-only={
-              !inTranscript &&
-              editing !== entry.id &&
-              !entry.author &&
-              !entry.retry &&
-              !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
-              !parseAnnotatedPrompt(entry.prompt)?.annotations.length &&
-              hasAttachments(entry)
-                ? ""
-                : undefined
-            }
-            key={entry.id}
-            data-prompt-id={entry.id}
-            aria-keyshortcuts={
-              !canActOnRow(entry)
-                ? undefined
-                : [
-                    willStopTurn && canSendNow(entry) && "Meta+Enter",
-                    !entry.previewOnly && "Enter",
-                    "Alt+ArrowUp Alt+ArrowDown Delete",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")
-            }
-            {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
-          >
-            {editing === entry.id ? (
-              cells(entry, index)
-            ) : (
-              <ContextMenu className="acpmux-queued-menu" items={menu(entry, index)}>
-                {cells(entry, index)}
-              </ContextMenu>
-            )}
-          </li>,
-        ])}
+        {rowElements}
       </ol>
       {/* The fold sits under the list, outside its scrolling, so no row ever runs under it. */}
       {foldable && (
         <div className="ui-glass ui-glass-floats acpmux-queue-foldbar">
-          <button
+          <Button
+            bare
             ref={foldButton}
             type="button"
             className="acpmux-queue-fold"
             aria-expanded={!folded}
-            {...rovingTabStopProps(true, foldKeyDown)}
+            {...rovingTabStopProps(true)}
+            onKeyDown={foldKeyDown}
             onClick={() => unfold(folded)}
           >
             {folded ? t("composer.queueMore", { n: shown.length - visible.length }) : t("composer.queueLess")}
-          </button>
+          </Button>
         </div>
       )}
     </>
@@ -1850,6 +2193,7 @@ function QueuedEdit({
   entry,
   label,
   initial,
+  readDraft,
   onInput,
   onDone,
 }: {
@@ -1857,17 +2201,25 @@ function QueuedEdit({
   label: string;
   /// Text the editor opens with after a failed save; the row's own otherwise.
   initial?: string;
+  /// Latest in-progress draft when an open editor remounts (e.g. transcript row scrolled away and back).
+  readDraft?: () => string | undefined;
   onInput(text: string): void;
   /// The new text, or undefined when cancelled.
   onDone(text: string | undefined): void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
+  const readLatestDraft = useEffectEvent(() => readDraft?.());
   const finish = (text: string | undefined) => {
     if (finished.current) return;
     finished.current = true;
     onDone(text);
   };
+  // Restore any in-progress draft synchronously on mount/remount before paint and before select().
+  useLayoutEffect(() => {
+    const latest = readLatestDraft();
+    if (input.current && latest !== undefined) input.current.value = latest;
+  }, []);
   // Sized to its lines by CSS (`field-sizing: content`, composerStates.css): no per-key height write
   // or forced-layout scrollHeight read.
   useEffect(() => {

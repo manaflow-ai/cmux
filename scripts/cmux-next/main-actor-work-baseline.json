@@ -5,27 +5,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHistoryPage.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 3
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityHostView.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityRequests.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentLaneStore+DebugChiefSubagents.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentCursor/AgentCursorInputBridge.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneBridge.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneChatRows.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneDictation.swift": {
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitBranchPullRequest.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
@@ -33,97 +14,20 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel+Replies.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneNewTabText.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSandboxRuns.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTheme.swift": {
-  "JSON / property-list encode": 1,
-  "JSON encode with sorted keys": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+EnrollRetry.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+Frames.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+QuestionKeys.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ContextMenu.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+Popup.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ProjectPalette.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+Transport.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Approvals/AcpmuxApprovalAnswerer.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RemoteAcpmuxWire.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentActivity/AgentActivityPageProvider.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkChromiumSync.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHost.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1,
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAXFrame.swift": {
-  "Accessibility IPC (waits up to 6 s on an app that does not answer)": 8
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/AppRunMarker.swift": {
   "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AcpmuxPermissionFeedBridge.swift": {
-  "JSON / property-list decode": 2,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AgentDialogDesk.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/FeedApproveProofCheck.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Hibernation/BrowserHibernation.swift": {
-  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/AppControl+Input.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TerminalHostDelegate.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFBookmarkBridge.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFDesignModeBridge.swift": {
-  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+BrowsingData.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1,
@@ -141,52 +45,17 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPaneHost.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPasswordPrompts.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserEmulation+Wire.swift": {
-  "JSON / property-list decode": 3,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserRestoredSession.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/MockBrowserEngine.swift": {
-  "string scan inside a loop": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/WebKit/WebKitDesignModeHandler.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserDownloadPlacement.swift": {
   "synchronous file write or file-system change": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserExtensionMenuSource+Manifest.swift": {
-  "JSON / property-list decode": 2
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 3
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Hands/HandsEngine.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Hands/HandsService.swift": {
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/DeclarativePopupHost.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupModel+Validation.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelParityProbe.swift": {
-  "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
@@ -198,9 +67,6 @@
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefBrainKeeper.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefSettleNotice.swift": {
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputer.swift": {
@@ -215,27 +81,11 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ImportCardJSON.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/MobileHostApproverSync.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageInputReadiness.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+Chromium.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+Evaluate.swift": {
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FolderPicker/PickerSession.swift": {
   "synchronous file write or file-system change": 1
@@ -245,23 +95,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore+PendingChief.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore.swift": {
-  "JSON / property-list encode": 3
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarMirror.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": {
-  "window-server list query (CGWindowList*)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalLaunchFrames.swift": {
-  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+CommentAnchor.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1

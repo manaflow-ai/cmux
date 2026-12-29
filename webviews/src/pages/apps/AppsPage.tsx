@@ -131,7 +131,16 @@ export function AppsPage({
   };
   const direction = useUiDirection() === "rtl" ? -1 : 1;
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, tab: ToolbarTab) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     const step = event.key === "ArrowRight" ? direction : event.key === "ArrowLeft" ? -direction : null;
     if (event.key !== "Home" && event.key !== "End" && step === null) return;
     const index = tabs.indexOf(tab);
@@ -175,8 +184,18 @@ export function AppsPage({
             onCommunity ? community!.setQuery(event.target.value) : store.setQuery(event.target.value)
           }
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            )
+              return;
             const query = onCommunity ? communitySnap!.query : snap.query;
-            if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && query) {
+            if (event.key === "Escape" && query) {
               if (onCommunity) community!.setQuery("");
               else store.setQuery("");
               event.preventDefault();
@@ -379,37 +398,54 @@ function CatalogList({
   // the new rows at the held row's new scroll, in one draw, before the frame paints: a frame of the
   // old rows at the new width shows other listings, and a draw at the old scroll mounts listings the
   // held row's scroll would unmount again.
-  const place = useCallback(
-    (resized = false) => {
+  const lastBoxRef = useRef({ width: 0, margin: 0 });
+  const preparePlace = useCallback(
+    (resized: boolean, sync: boolean): (() => void) | undefined => {
       const element = space.current;
       const scroll = scrollElement();
       if (!element || !scroll) return;
       const width = element.offsetWidth;
+      if (resized && width <= 0) return;
       const margin = Math.round(
         element.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
       );
-      const update = () => setBox((old) => (old.width === width && old.margin === margin ? old : { width, margin }));
+      if (resized && width === lastBoxRef.current.width && margin === lastBoxRef.current.margin) return;
       const target = resized ? anchor.current.hold(width, margin) : undefined;
-      if (target === undefined) return update();
-      flushSync(() => {
-        update();
-        anchor.current.remeasure();
-        // TanStack reads the new scroll in this same draw (its scroll handler draws it, with the
-        // new width, at once).
-        scroll.scrollTop = target;
-        scroll.dispatchEvent(new Event("scroll"));
-      });
-      anchor.current.restore();
+      return () => {
+        lastBoxRef.current = { width, margin };
+        const update = () => setBox((old) => (old.width === width && old.margin === margin ? old : { width, margin }));
+        if (target === undefined) {
+          if (sync) flushSync(update);
+          else update();
+          return;
+        }
+        const commit = () => {
+          update();
+          anchor.current.remeasure();
+          // TanStack reads the new scroll in this same draw (its scroll handler draws it, with the
+          // new width, at once).
+          scroll.scrollTop = target;
+          scroll.dispatchEvent(new Event("scroll"));
+        };
+        if (sync) flushSync(commit);
+        else commit();
+        anchor.current.restore();
+      };
     },
     [scrollElement],
   );
-  const placeLayout = useCallback(() => place(), [place]);
+  const placeLayout = useCallback(() => {
+    preparePlace(false, false)?.();
+  }, [preparePlace]);
   useLayoutEffect(placeLayout, [placeLayout, apps.length === 0, layout, card]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const listing = space.current?.closest(".apps-discover-list");
     if (!listing) return;
-    return observeElementResize(listing, () => place(true));
-  }, [place]);
+    let observing = false;
+    const stop = observeElementResize(listing, () => preparePlace(true, observing));
+    observing = true;
+    return stop;
+  }, [preparePlace]);
   const columns = grid ? gridColumns(box.width) : 1;
   const previous = useRef<CatalogRows | undefined>(undefined);
   const model = useMemo(() => catalogRows(apps, columns, previous.current), [apps, columns]);

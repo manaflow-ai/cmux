@@ -69,15 +69,21 @@ final class TerminalSizeHatchView: NSView {
         applyThemeColors()
     }
 
+    private(set) var lastLaidOut: (grid: CGRect, bounds: CGRect)?
+
     /// Hatches this view outside `grid` (in this view, y up); nil hides it.
     func show(grid: CGRect?) {
         gridRect = grid
         guard let grid else {
+            lastLaidOut = nil
             isHidden = true
             return
         }
-        isHidden = false
         let bounds = self.bounds
+        if !isHidden, let last = lastLaidOut, last.grid == grid, last.bounds == bounds {
+            return
+        }
+        isHidden = false
         let needed = CGSize(width: Self.quantized(bounds.width), height: Self.quantized(bounds.height))
         if needed.width > linesSize.width || needed.height > linesSize.height {
             linesSize = CGSize(width: max(needed.width, linesSize.width), height: max(needed.height, linesSize.height))
@@ -91,6 +97,7 @@ final class TerminalSizeHatchView: NSView {
         hole.path = mask
         border.frame = bounds
         border.path = Self.borderPath(grid: grid, in: bounds)
+        lastLaidOut = (grid, bounds)
     }
 
     private func applyThemeColors() {

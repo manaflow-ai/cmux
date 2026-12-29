@@ -36,8 +36,9 @@ pub(super) fn descriptors() -> Vec<Value> {
                 and Antigravity/Gemini (`cmux agent accounts` / `acpmux accounts`) with routeId, \
                 family, label, email, default/active status, live chat count, quota-blocked chat \
                 count, and optional cached/current 5h + weekly usage % and reset time (usage: \
-                true). Pass session (including HOST/SESSION for peer / Cloud V3 chats) to inspect \
-                accounts available to that chat. Read-only; never switches accounts.",
+                true). Pass peer to inspect accounts and usage on a connected peer / Cloud V3 \
+                machine, or session (including HOST/SESSION) to inspect accounts available to a \
+                specific chat. Read-only; never switches accounts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -54,6 +55,11 @@ pub(super) fn descriptors() -> Vec<Value> {
                         "type": "boolean",
                         "default": false,
                         "description": "With usage: true, return cached/kept usage numbers only without running live probes.",
+                    },
+                    "peer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional connected peer / Cloud V3 machine name to inspect accounts and usage on that peer (read-only).",
                     },
                     "session": {
                         "type": "string",
@@ -100,6 +106,11 @@ pub(super) fn descriptors() -> Vec<Value> {
                         "type": "string",
                         "minLength": 1,
                         "description": "Target account routeId, email, or label (or \"default\" to clear a chat override).",
+                    },
+                    "peer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional connected peer / Cloud V3 machine name to scope batch selection or target account lookup.",
                     },
                     "from": {
                         "type": "string",
@@ -161,12 +172,14 @@ pub(super) struct ParsedAccountsArgs {
     pub usage: bool,
     pub cached: bool,
     pub session: Option<String>,
+    pub peer: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ParsedSwitchArgs {
     pub sessions: Vec<String>,
     pub to: String,
+    pub peer: Option<String>,
     pub from: Option<String>,
     pub pane: Option<String>,
     pub only_quota_blocked: bool,
@@ -213,7 +226,7 @@ fn opt_bool(arguments: &Map<String, Value>, key: &str) -> Result<bool, String> {
 pub(super) fn parse_accounts_args(
     arguments: &Map<String, Value>,
 ) -> Result<ParsedAccountsArgs, String> {
-    check_allowed(ACCOUNTS, arguments, &["family", "usage", "cached", "session"])?;
+    check_allowed(ACCOUNTS, arguments, &["family", "usage", "cached", "session", "peer"])?;
     let family = opt_string(arguments, "family")?;
     let usage = opt_bool(arguments, "usage")?;
     let cached = opt_bool(arguments, "cached")?;
@@ -221,7 +234,8 @@ pub(super) fn parse_accounts_args(
         return Err("cached requires usage: true".to_owned());
     }
     let session = opt_string(arguments, "session")?;
-    Ok(ParsedAccountsArgs { family, usage, cached, session })
+    let peer = opt_string(arguments, "peer")?;
+    Ok(ParsedAccountsArgs { family, usage, cached, session, peer })
 }
 
 pub(super) fn parse_switch_args(
@@ -234,6 +248,7 @@ pub(super) fn parse_switch_args(
             "session",
             "sessions",
             "to",
+            "peer",
             "from",
             "pane",
             "only_quota_blocked",
@@ -245,6 +260,7 @@ pub(super) fn parse_switch_args(
         ],
     )?;
     let to = opt_string(arguments, "to")?.ok_or_else(|| "to is required".to_owned())?;
+    let peer = opt_string(arguments, "peer")?;
     let mut sessions = Vec::new();
     if let Some(single) = opt_string(arguments, "session")? {
         sessions.push(single);
@@ -277,6 +293,7 @@ pub(super) fn parse_switch_args(
     Ok(ParsedSwitchArgs {
         sessions,
         to,
+        peer,
         from,
         pane,
         only_quota_blocked,
@@ -320,8 +337,9 @@ fn call_accounts(arguments: &Map<String, Value>) -> Value {
             usage: parsed.usage,
             cached: parsed.cached,
             session: parsed.session,
+            peer: parsed.peer,
         };
-        let result = runtime.block_on(async {
+        let result = crate::block_on::run(&runtime, async {
             let client = acpmux::daemon::connect(true).await?;
             tokio::time::timeout(ACCOUNTS_TIMEOUT, acpmux::cli::accounts::execute(&client, &args))
                 .await
@@ -329,10 +347,7 @@ fn call_accounts(arguments: &Map<String, Value>) -> Value {
                     anyhow::anyhow!("accounts timed out after {}s", ACCOUNTS_TIMEOUT.as_secs())
                 })?
         });
-        match result {
-            Ok(value) => success(value, false),
-            Err(error) => failed("acpmux.accounts_failed", &error.to_string(), "rejected"),
-        }
+        accounts_response(result)
     }
     #[cfg(not(unix))]
     {
@@ -425,9 +440,10 @@ fn call_switch_account(backend: &dyn Backend, arguments: &Map<String, Value>) ->
             pane: parsed.pane,
             only_quota_blocked: parsed.only_quota_blocked,
             after_turn: parsed.after_turn,
+            peer: parsed.peer,
         };
         let tab_ops = BackendTabOps { backend };
-        let result = runtime.block_on(async {
+        let result = crate::block_on::run(&runtime, async {
             let client = acpmux::daemon::connect(true).await?;
             let transport = acpmux::cli::switch_account::DaemonSwitchTransport { client };
             tokio::time::timeout(
@@ -471,6 +487,45 @@ fn call_switch_account(backend: &dyn Backend, arguments: &Map<String, Value>) ->
             "not_run",
         )
     }
+}
+
+#[cfg(unix)]
+pub(super) fn accounts_response(result: anyhow::Result<Value>) -> Value {
+    match result {
+        Ok(value) => success(value, false),
+        Err(error) => failed("acpmux.accounts_failed", &error.to_string(), "rejected"),
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn call_accounts_with_transport(
+    transport: &dyn acpmux::cli::accounts::AccountsTransport,
+    arguments: &Map<String, Value>,
+) -> Value {
+    let parsed = match parse_accounts_args(arguments) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            return tool_error(envelope(v2_tools::invalid(message), "not_run", None));
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(error) => {
+            return failed("acpmux.unavailable", &error.to_string(), "not_run");
+        }
+    };
+    let args = acpmux::cli::accounts::AccountsArgs {
+        family: parsed.family,
+        usage: parsed.usage,
+        cached: parsed.cached,
+        session: parsed.session,
+        peer: parsed.peer,
+    };
+    let result = crate::block_on::run(
+        &runtime,
+        acpmux::cli::accounts::execute_with_transport(transport, &args),
+    );
+    accounts_response(result)
 }
 
 fn failed(code: &str, message: &str, state: &str) -> Value {

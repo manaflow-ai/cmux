@@ -8,10 +8,11 @@
 # 2026-11-19 trade); the base was red 37 min until #80006. Leo, 2026-12-11: "these need to be guarded and caught super
 # fast".
 #
-# usage: swift-isolation-typecheck.sh [BASE]   (BASE defaults to HEAD^1: the merge commit's base)
+# usage: swift-isolation-typecheck.sh [BASE]   (BASE defaults to PR merge base or HEAD^1)
 # env:   TYPECHECK_TARGETS="PackageDir:Target ..."  skip the diff and build exactly these (a timing sample)
 #        TYPECHECK_PACKAGE_COLLAPSE_THRESHOLD=4     collapse >=N independent targets in one package into one swift build
 set -uo pipefail
+# cmux-ci-warm-contract: swiftpm-v1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/../.." && pwd -P)"
 root="${CMUX_MAC_ROOT:-$PWD}"
@@ -43,11 +44,75 @@ if [ "$has_index_store_flag" -eq 0 ]; then
       ;;
   esac
 fi
+
 base="${1:-}"
+base_reason="explicit"
+resolve_base() {
+  local head_sha p_line p1="" p2="" extra="" subj="" ref ref_sha mb best="" best_dist="" dist
+  local gh_merge_re='^Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$'
+  head_sha="$(git rev-parse -q --verify HEAD 2>/dev/null || true)"
+  [ -n "$head_sha" ] || return 0
+
+  # GitHub's synthetic PR merge commit ("Merge <head> into <base>") has HEAD^1 = exact base tip
+  # and HEAD^2 = PR head. Use HEAD^1 directly so a stale origin/feat-cmux-next ref in a reused
+  # warm checkout slot never inflates a small PR diff into days of unrelated merged commits.
+  p_line="$(git rev-list --parents -n 1 HEAD 2>/dev/null || true)"
+  set -f
+  # shellcheck disable=SC2086
+  set -- $p_line
+  set +f
+  p1="${2:-}"
+  p2="${3:-}"
+  extra="${4:-}"
+  if [ -n "$p1" ] && [ -n "$p2" ] && [ -z "$extra" ]; then
+    subj="$(git log -1 --format=%s HEAD 2>/dev/null || true)"
+    if [[ "$subj" =~ $gh_merge_re ]] && [ "${BASH_REMATCH[1]}" = "$p2" ] && [ "${BASH_REMATCH[2]}" = "$p1" ]; then
+      base="$p1"
+      base_reason="github-pr-merge-parent1"
+      return 0
+    fi
+  fi
+
+  # Non-synthetic commit: pick the descendant-most (closest to HEAD) merge-base across local
+  # and remote base branch refs so a stale remote-tracking ref never overrides a fresher ref.
+  for ref in origin/feat-cmux-next feat-cmux-next refs/remotes/origin/feat-cmux-next refs/heads/feat-cmux-next; do
+    ref_sha="$(git rev-parse -q --verify "${ref}^{commit}" 2>/dev/null || true)"
+    [ -n "$ref_sha" ] || continue
+    mb="$(git merge-base HEAD "$ref_sha" 2>/dev/null || true)"
+    [ -n "$mb" ] && [ "$mb" != "$head_sha" ] || continue
+    if [ -z "$best" ]; then
+      best="$mb"
+      best_dist="$(git rev-list --count "$mb..HEAD" 2>/dev/null || echo 999999)"
+      base_reason="merge-base:$ref"
+    elif [ "$mb" != "$best" ]; then
+      if git merge-base --is-ancestor "$best" "$mb" 2>/dev/null; then
+        best="$mb"
+        best_dist="$(git rev-list --count "$mb..HEAD" 2>/dev/null || echo 999999)"
+        base_reason="merge-base:$ref"
+      elif ! git merge-base --is-ancestor "$mb" "$best" 2>/dev/null; then
+        dist="$(git rev-list --count "$mb..HEAD" 2>/dev/null || echo 999999)"
+        if [ "$dist" -lt "$best_dist" ]; then
+          best="$mb"
+          best_dist="$dist"
+          base_reason="merge-base:$ref"
+        fi
+      fi
+    fi
+  done
+
+  if [ -n "$best" ]; then
+    base="$best"
+    return 0
+  fi
+
+  if [ -n "$p1" ]; then
+    base="$p1"
+    base_reason="HEAD^1"
+  fi
+}
+
 if [ -z "$base" ] && [ -z "${TYPECHECK_TARGETS:-}" ]; then
-  # the pull request's own change: its merge base with the base branch when the checkout has it, else the head's parent
-  base="$(git merge-base HEAD origin/feat-cmux-next 2>/dev/null || true)"
-  [ -n "$base" ] || base="$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null || true)"
+  resolve_base
 fi
 
 target_pairs() {
@@ -70,9 +135,8 @@ target_pairs() {
 # 1. When a package has ci-target-graph.json, drop any changed target A that is already a transitive
 #    dependency of another changed target B in the same package (building B compiles and typechecks A).
 # 2. When >= THRESHOLD independent changed targets remain in one package, collapse them into a single
-#    `swift build` invocation (either the smallest non-test target in ci-target-graph.json that covers
-#    all of them, or package-wide `swift build --package-path <pkg>`), avoiding N repeated 12-20 s
-#    SwiftPM planning passes that can exceed the 900 s step budget on multi-module refactors.
+#    `swift build` invocation ONLY when a non-test covering target (or package build) does not massively
+#    bloat the transitive build closure compared to the changed targets' union closure.
 plan_builds() {
   if [ -n "${TYPECHECK_TARGETS:-}" ]; then
     cat
@@ -81,6 +145,7 @@ plan_builds() {
   python3 -c '
 import json, os, sys
 
+NONTEST_KINDS = ("regular", "library", "executable")
 threshold = max(2, int(sys.argv[1]))
 by_pkg = {}
 pkg_order = []
@@ -145,12 +210,17 @@ for pkg in pkg_order:
         if graph is not None:
             targets_meta, closures = graph
             req = set(reduced)
+            union_cov = set()
+            for t in reduced:
+                union_cov.add(t)
+                union_cov.update(closures.get(t, ()))
+            max_umbrella = len(union_cov) + max(8, len(union_cov) // 4)
             best = None
             best_size = None
             for name, meta in targets_meta.items():
                 if not isinstance(meta, dict):
                     continue
-                if meta.get("kind") not in ("library", "executable"):
+                if meta.get("kind") not in NONTEST_KINDS:
                     continue
                 cov = closures.get(name, frozenset()) | {name}
                 if req.issubset(cov):
@@ -158,9 +228,20 @@ for pkg in pkg_order:
                     if best_size is None or sz < best_size or (sz == best_size and name < best):
                         best = name
                         best_size = sz
-            if best is not None:
+            if best is not None and best_size <= max_umbrella:
                 print(f"{pkg}:{best}")
                 continue
+            nontest_total = sum(
+                1 for meta in targets_meta.values()
+                if isinstance(meta, dict) and meta.get("kind") in NONTEST_KINDS
+            )
+            max_pkg = len(union_cov) + max(16, len(union_cov) // 2)
+            if nontest_total <= max_pkg:
+                print(f"{pkg}:*")
+                continue
+            for t in reduced:
+                print(f"{pkg}:{t}")
+            continue
         print(f"{pkg}:*")
     else:
         for t in reduced:
@@ -176,12 +257,129 @@ if [ -z "$raw_targets" ]; then
   echo "the change reaches no SwiftPM source target: nothing to typecheck"
   exit 0
 fi
+if [ -n "$base" ] && [ -z "${TYPECHECK_TARGETS:-}" ]; then
+  echo "swift-isolation-typecheck: base ${base:0:12} ($base_reason)"
+fi
 
 raw_count="$(printf '%s\n' "$raw_targets" | wc -l | tr -d ' ')"
 if ! targets="$(printf '%s\n' "$raw_targets" | plan_builds)"; then
   echo "swift-isolation-typecheck: failed to plan target builds" >&2
   exit 2
 fi
+
+# Align DEVELOPER_DIR and SDKROOT with package-test-lane.sh / warm-swiftpm.sh so shared warm
+# .build slots do not invalidate Swift Build's module caches between suite and typecheck steps.
+select_xcode_env() {
+  [ "$(uname -s)" = Darwin ] || return 0
+  [ "${CMUX_SWIFT_TYPECHECK_SKIP_XCODE_SELECT:-0}" != 1 ] || return 0
+  [ -f "$root/scripts/select-ci-xcode.sh" ] || return 0
+  if [ -z "${DEVELOPER_DIR:-}" ]; then
+    local xcode_env status
+    xcode_env="$(mktemp)" || return $?
+    if GITHUB_ENV="$xcode_env" CMUX_CI_SKIP_XCODE_SELECT=1 \
+        bash "$root/scripts/select-ci-xcode.sh"; then
+      DEVELOPER_DIR="$(sed -n 's/^DEVELOPER_DIR=//p' "$xcode_env" | tail -n 1)"
+      rm -f "$xcode_env"
+      [ -n "$DEVELOPER_DIR" ] || return 2
+      export DEVELOPER_DIR
+    else
+      status=$?
+      rm -f "$xcode_env"
+      return "$status"
+    fi
+  fi
+  local sdk
+  sdk="$(env -u SDKROOT DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  if [ -n "$sdk" ] && [ -d "$sdk" ]; then
+    SDKROOT="$sdk"
+    export SDKROOT
+  fi
+  echo "swift-isolation-typecheck: Xcode=${DEVELOPER_DIR:-unset} SDK=${SDKROOT:-unset}"
+}
+select_xcode_env || exit $?
+
+warm_guard_ready=0
+if [ -f "$root/scripts/ci/swiftpm-binary-module-guard.sh" ]; then
+  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+  source "$root/scripts/ci/swiftpm-binary-module-guard.sh" || exit $?
+  warm_guard_ready=1
+  if [ -z "${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}" ] && declare -F swiftpm_capture_swift_version_b64 >/dev/null 2>&1; then
+    CMUX_SWIFTPM__SWIFT_VERSION_B64="$(swiftpm_capture_swift_version_b64)"
+    [ -z "$CMUX_SWIFTPM__SWIFT_VERSION_B64" ] || export CMUX_SWIFTPM__SWIFT_VERSION_B64
+  fi
+fi
+guarded_pkgs=" "
+guard_package() {
+  local pkg="$1"
+  [ "$warm_guard_ready" -eq 1 ] || return 0
+  case "$guarded_pkgs" in
+    *" $pkg "*) return 0 ;;
+  esac
+  swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+  guarded_pkgs="${guarded_pkgs}${pkg} "
+}
+has_prior_unverified_build() {
+  local scratch="$1" entry
+  [ -d "$scratch" ] || return 1
+  if declare -F swiftpm_unverified_build >/dev/null 2>&1 && swiftpm_unverified_build "$scratch"; then
+    return 0
+  fi
+  if [ ! -s "$scratch/.cmux-ci-built-ref" ]; then
+    for entry in "$scratch"/out "$scratch"/*-apple-* "$scratch"/debug "$scratch"/release; do
+      [ ! -e "$entry" ] || return 0
+    done
+  fi
+  return 1
+}
+record_built_ref() {
+  local pkg="$1"
+  [ -d "$pkg/.build" ] || return 0
+  git -C "$pkg" rev-parse HEAD > "$pkg/.build/.cmux-ci-built-ref" 2>/dev/null || true
+  rm -f "$pkg/.build/.cmux-ci-unverified" 2>/dev/null || true
+}
+invoke_swift_build() {
+  local pkg="$1" log="$2"
+  shift 2
+  local extra_args=()
+  if [ "$warm_guard_ready" -eq 1 ] && [ -f "$pkg/.build/workspace-state.json" ]; then
+    extra_args+=(--skip-update)
+  fi
+  swift build --package-path "$pkg" "$@" ${extra_args[@]+"${extra_args[@]}"} ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1
+}
+run_swift_build() {
+  local pkg="$1" log="$2" status=0 prior_unverified=0
+  shift 2
+  guard_package "$pkg"
+  if [ "$warm_guard_ready" -eq 1 ] && has_prior_unverified_build "$pkg/.build"; then
+    prior_unverified=1
+  fi
+  invoke_swift_build "$pkg" "$log" "$@" || status=$?
+  if [ "$status" -ne 0 ] && [ "$warm_guard_ready" -eq 1 ]; then
+    if [ "$prior_unverified" -eq 1 ]; then
+      if declare -F swiftpm_manifest_missing_dep_failure >/dev/null 2>&1 \
+          && swiftpm_manifest_missing_dep_failure "$log" \
+          && ! swiftpm_stale_module_failure "$log"; then
+        echo "::error title=Missing Package.swift dependency::$pkg: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift"
+      else
+        echo "::warning title=Unfinished warm build::$pkg: build failed on an unverified .build; retrying from clean outputs"
+        swiftpm_purge_build_outputs "$pkg/.build"
+        swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+        status=0
+        invoke_swift_build "$pkg" "$log" "$@" || status=$?
+      fi
+    elif swiftpm_stale_module_failure "$log"; then
+      echo "::warning title=Stale precompiled module::$pkg: build hit a stale explicit module; retrying from clean outputs"
+      swiftpm_purge_build_outputs "$pkg/.build"
+      swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+      status=0
+      invoke_swift_build "$pkg" "$log" "$@" || status=$?
+    fi
+  fi
+  if [ "$status" -eq 0 ]; then
+    record_built_ref "$pkg"
+  fi
+  return "$status"
+}
 
 fail=0
 count=0
@@ -195,7 +393,7 @@ while IFS= read -r pair; do
   if [ "$tgt" = "*" ]; then
     echo "::group::swift build ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
-    if swift build --package-path "$pkg" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
+    if run_swift_build "$pkg" "$log"; then
       echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
     else
       fail=1
@@ -205,7 +403,7 @@ while IFS= read -r pair; do
   else
     echo "::group::swift build --target $tgt ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
-    if swift build --package-path "$pkg" --target "$tgt" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
+    if run_swift_build "$pkg" "$log" --target "$tgt"; then
       echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
     else
       fail=1

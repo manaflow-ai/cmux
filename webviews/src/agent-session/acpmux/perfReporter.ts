@@ -475,6 +475,43 @@ function browserEnv(): PerfReporterEnv {
 type Switch = { visible: number; firstFrame?: number; quiet: number; frames: number; handle?: unknown };
 
 /** The page's reporter; one per page (`perfReporter`). */
+/// Fixed-capacity FIFO circular ring buffer (O(1) push with overwrite, oldest-first drain, 0 Array.shift()).
+class BoundedRing<T> {
+  private items: (T | undefined)[] = [];
+  private head = 0;
+  private count = 0;
+
+  constructor(private readonly cap: number) {}
+
+  push(item: T): void {
+    if (this.cap <= 0) return;
+    this.items[this.head] = item;
+    this.head = (this.head + 1) % this.cap;
+    if (this.count < this.cap) this.count += 1;
+  }
+
+  drain(): T[] {
+    if (this.count === 0) return [];
+    const out: T[] = [];
+    const start = (this.head - this.count + this.cap) % this.cap;
+    for (let i = 0; i < this.count; i += 1) {
+      const idx = (start + i) % this.cap;
+      out.push(this.items[idx] as T);
+      this.items[idx] = undefined;
+    }
+    this.head = 0;
+    this.count = 0;
+    return out;
+  }
+
+  clear(): void {
+    if (this.count === 0 && this.items.length === 0) return;
+    this.items.length = 0;
+    this.head = 0;
+    this.count = 0;
+  }
+}
+
 export class PerfReporter {
   /** Whether the daemon said the watch is on. */
   on = false;
@@ -493,9 +530,9 @@ export class PerfReporter {
   private lastWireSeq = 0;
   private lastTyping = 0;
   private lastReportAt = 0;
-  private frames: number[] = [];
-  private shifts: LayoutShiftReport[] = [];
-  private spans: PerfSpan[] = [];
+  private readonly frames = new BoundedRing<number>(HELD_CAP);
+  private readonly shifts = new BoundedRing<LayoutShiftReport>(HELD_CAP);
+  private readonly spans = new BoundedRing<PerfSpan>(HELD_CAP);
   private ownFrames = false;
   private sending = false;
   private failures = 0;
@@ -503,7 +540,8 @@ export class PerfReporter {
   private chatSpanFor: number | undefined;
   private switching: Switch | undefined;
   private disturbed = false;
-  private sends: SendTiming[] = [];
+  private sends: (SendTiming | undefined)[] = [];
+  private sendsHead = 0;
   private sendFrame: unknown;
   private frameCount = 0;
   private shiftsObserved = false;
@@ -573,15 +611,12 @@ export class PerfReporter {
       op: "report",
       page: this.page,
       windowMs,
-      spans: this.spans,
+      spans: this.spans.drain(),
       renders,
-      frames: this.frames,
-      layoutShifts: this.shifts,
+      frames: this.frames.drain(),
+      layoutShifts: this.shifts.drain(),
       bytes,
     };
-    this.spans = [];
-    this.frames = [];
-    this.shifts = [];
     const empty =
       !report.spans.length &&
       !report.frames.length &&
@@ -672,15 +707,14 @@ export class PerfReporter {
     perf.tokenListener = undefined;
     perf.switchListener = undefined;
     if (!this.wasEnabled) perf.disable();
-    this.frames = [];
-    this.shifts = [];
-    this.spans = [];
+    this.frames.clear();
+    this.shifts.clear();
+    this.spans.clear();
     this.disturbed = false;
   }
 
-  private hold<T>(list: T[], item: T): void {
-    list.push(item);
-    if (list.length > HELD_CAP) list.shift();
+  private hold<T>(ring: BoundedRing<T>, item: T): void {
+    ring.push(item);
   }
 
   private agentMarked(stage: AgentMark): void {
@@ -792,7 +826,17 @@ export class PerfReporter {
   /// A send started (perf.ts `markSend`): time its rows' first paint per frame, first token and shifts.
   sendStarted(mark: PerfSendMark): void {
     if (!this.on) return;
-    if (this.sends.length >= SENDS_CAP) this.emitSend(this.sends.shift()!);
+    if (this.sends.length - this.sendsHead >= SENDS_CAP) {
+      const evicted = this.sends[this.sendsHead]!;
+      this.sends[this.sendsHead] = undefined;
+      this.sendsHead += 1;
+      if (this.sendsHead >= SENDS_CAP && this.sendsHead * 2 >= this.sends.length) {
+        this.sends.copyWithin(0, this.sendsHead);
+        this.sends.length -= this.sendsHead;
+        this.sendsHead = 0;
+      }
+      this.emitSend(evicted);
+    }
     this.sends.push({
       ...mark,
       shifts: 0,
@@ -806,14 +850,21 @@ export class PerfReporter {
 
   /// Agent text came (perf.ts `markToken`): each send awaiting a first token gets it, as painted.
   tokenCame(at: number): void {
-    const waiting = this.sends.filter((send) => !send.tokenSeen && send.start <= at);
-    if (!waiting.length) return;
-    for (const send of waiting) send.tokenSeen = true;
+    let waiting: SendTiming[] | undefined;
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
+      if (!send.tokenSeen && send.start <= at) {
+        send.tokenSeen = true;
+        (waiting ??= []).push(send);
+      }
+    }
+    if (!waiting) return;
+    const pending = waiting;
     const afterPaint = this.env.afterPaint ?? ((run: () => void) => run());
     this.env.frame(() =>
       afterPaint(() => {
         const painted = this.env.now();
-        for (const send of waiting) send.tokenAt ??= painted;
+        for (const send of pending) send.tokenAt ??= painted;
       }),
     );
   }
@@ -829,7 +880,8 @@ export class PerfReporter {
       const now = this.env.now();
       const afterPaint = this.env.afterPaint ?? ((run: () => void) => run());
       let pending = false;
-      for (const send of this.sends) {
+      for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+        const send = this.sends[i]!;
         if (send.userFrame !== undefined && send.reservedFrame !== undefined) continue;
         if (now - send.start > SEND_PAINT_MAX_MS) continue;
         const drawn = probe.sendRows(send.rowId);
@@ -849,7 +901,8 @@ export class PerfReporter {
   }
 
   private sendShift(at: number, value: number, input: boolean, node: unknown): void {
-    for (const send of this.sends) {
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
       if (at < send.start) continue;
       const until = Math.max(
         send.start + SEND_SHIFT_MIN_MS,
@@ -869,16 +922,32 @@ export class PerfReporter {
 
   /// Sends with a whole span (first token painted and shift window past, or past SEND_TOKEN_MAX_MS) go out.
   flushSends(): void {
-    if (!this.sends.length) return;
+    if (this.sendsHead >= this.sends.length) return;
     const now = this.env.now();
-    this.sends = this.sends.filter((send) => {
+    let write = this.sendsHead;
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
       const settled =
         send.tokenAt !== undefined &&
         now >= Math.max(send.start + SEND_SHIFT_MIN_MS, send.tokenAt + SEND_SHIFT_AFTER_TOKEN_MS);
-      if (!settled && now - send.start < SEND_TOKEN_MAX_MS) return true;
-      this.emitSend(send);
-      return false;
-    });
+      if (!settled && now - send.start < SEND_TOKEN_MAX_MS) {
+        if (write !== i) this.sends[write] = send;
+        write += 1;
+      } else {
+        this.emitSend(send);
+      }
+    }
+    if (write === this.sendsHead) {
+      this.sends.length = 0;
+      this.sendsHead = 0;
+    } else if (write < this.sends.length) {
+      this.sends.length = write;
+      if (this.sendsHead > 0) {
+        this.sends.copyWithin(0, this.sendsHead);
+        this.sends.length -= this.sendsHead;
+        this.sendsHead = 0;
+      }
+    }
   }
 
   private emitSend(send: SendTiming): void {
@@ -888,7 +957,8 @@ export class PerfReporter {
   private cancelSends(): void {
     if (this.sendFrame !== undefined) this.env.cancelFrame(this.sendFrame);
     this.sendFrame = undefined;
-    this.sends = [];
+    this.sends.length = 0;
+    this.sendsHead = 0;
   }
 
   /// Another chat picked in this page (perf.ts `markChatSwitch`): time it to the first frame after

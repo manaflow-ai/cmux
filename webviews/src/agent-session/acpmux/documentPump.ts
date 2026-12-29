@@ -20,7 +20,8 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
   const hosts = new Set<Host>();
   let takenPost: DocumentPumpPost | undefined;
   let documentLanes: Lanes | undefined;
-  const pending: Batch[] = [];
+  let pending: (Batch | undefined)[] = [];
+  let pendingHead = 0;
   let current:
     | { batch: Batch; key: unknown; changes: readonly unknown[]; next: number; parts: Map<Host, Part> }
     | undefined;
@@ -54,6 +55,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
     takenPost = undefined;
     documentLanes = undefined;
     pending.length = 0;
+    pendingHead = 0;
     current = undefined;
     draining = false;
     failed = undefined;
@@ -66,7 +68,11 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
       // Applied already: only its `taken` was lost.
       if (key === lastTaken) return options.take(takenPost, event);
       // Waiting already (a hidden page has no frame): the first copy is applied and taken.
-      if (current?.key === key || pending.some((batch) => options.key?.(batch) === key)) return;
+      if (current?.key === key) return;
+      for (let i = pendingHead; i < pending.length; i += 1) {
+        const queued = pending[i];
+        if (queued !== undefined && options.key?.(queued) === key) return;
+      }
     }
     pending.push(event);
     if (draining) return;
@@ -77,8 +83,17 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
   function drain(lanes: Lanes, slice: Slice, applied: number): void | Promise<void> {
     for (;;) {
       if (!current) {
-        const batch = pending.shift();
-        if (!batch) break;
+        if (pendingHead >= pending.length) break;
+        const batch = pending[pendingHead]!;
+        pending[pendingHead] = undefined;
+        pendingHead += 1;
+        if (pendingHead === pending.length) {
+          pending.length = 0;
+          pendingHead = 0;
+        } else if (pendingHead >= 32 && pendingHead * 2 >= pending.length) {
+          pending = pending.slice(pendingHead);
+          pendingHead = 0;
+        }
         const changes = (batch as { changes?: readonly unknown[] }).changes ?? [];
         current = { batch, key: options.key?.(batch), changes, next: 0, parts: new Map() };
       }

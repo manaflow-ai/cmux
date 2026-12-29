@@ -372,7 +372,7 @@ impl FarRead {
                 peers.retain(|peer| named_peer(peer, only.as_ref()));
                 crate::ls_ssh::rows(&socket, &peers, false, deadline).await
             };
-            tokio::time::timeout_at(until, read).await.unwrap_or_default()
+            crate::timeout_at(until, read).await.unwrap_or_default()
         };
         let relay = async move {
             let (source, cache, mut task) = match relay? {
@@ -398,8 +398,7 @@ impl FarRead {
                     });
                 }
                 RelayPart::Racing { cache, mut task, kept, until } => {
-                    if let Ok(Ok(Ok(Some(rows)))) = tokio::time::timeout_at(until, &mut task).await
-                    {
+                    if let Ok(Ok(Ok(Some(rows)))) = crate::timeout_at(until, &mut task).await {
                         write_cache(&cache, &kept.source, &rows, crate::store::now_ms());
                         let _ = crate::home_fs::remove_file(cache.with_file_name(REFRESH_MARK));
                         return Some(RelayRead {
@@ -415,7 +414,7 @@ impl FarRead {
                 }
                 RelayPart::Reading(source, cache, task) => (source, cache, task),
             };
-            let read = tokio::time::timeout_at(until, &mut task).await;
+            let read = crate::timeout_at(until, &mut task).await;
             let missed = match read {
                 Ok(Ok(Ok(Some(rows)))) => {
                     write_cache(&cache, &source, &rows, crate::store::now_ms());

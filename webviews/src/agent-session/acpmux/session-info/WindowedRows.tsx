@@ -16,6 +16,7 @@
 // in one commit, and keeps them while they hold the view; the viewports of overscan apply from its
 // first scroll. So the open's frame mounts no row only to remove it before paint, and no more rows
 // than the grow-only list it replaced.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Key, type ReactElement, type RefObject } from "react";
 import {
@@ -302,10 +303,14 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     const scrollers = scrollersOf(host);
     /// The window for the view now: the rows it shows and the overscan either side. Reads one row's
     /// box and each scroller's, never the rows'.
-    const measure = () => {
+    const readRange = (fromObserver: boolean): Range | undefined => {
       const at = now.current;
       const lead = windowLead();
-      if (!lead || lead === bottom.current || lead === gap.current) return;
+      if (!lead || lead === bottom.current || lead === gap.current) return undefined;
+      if (fromObserver && scrollers[0]) {
+        const primary = scrollers[0].getBoundingClientRect();
+        if (primary.height <= 0 && primary.width <= 0) return undefined;
+      }
       let viewTop = 0;
       let viewBottom = viewHeight();
       for (const scroller of scrollers) {
@@ -315,19 +320,23 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
         viewTop = Math.max(viewTop, box.top);
         viewBottom = Math.min(viewBottom, box.bottom);
       }
-      if (viewBottom <= viewTop) return;
+      if (viewBottom <= viewTop) return undefined;
       const origin = lead.getBoundingClientRect().top - at.start * pitch.current;
       const clamp = (value: number) => Math.max(0, Math.min(at.total, value));
       const first = clamp(Math.floor((viewTop - origin) / pitch.current));
       const last = clamp(Math.ceil((viewBottom - origin) / pitch.current));
       // Until the first scroll, a window that holds the rows in view stays as it is: the open's frame
       // mounts no row only to remove it again.
-      if (!settled.current && at.start <= first && at.end >= last) return;
+      if (!settled.current && at.start <= first && at.end >= last) return undefined;
       const over = settled.current
         ? Math.ceil((at.views * (viewBottom - viewTop)) / pitch.current)
         : FIRST_PAINT_OVERSCAN_ROWS;
       const next = { start: clamp(first - over), end: clamp(last + over) };
-      if (next.end > next.start && (next.start !== at.start || next.end !== at.end)) setRange(next);
+      return next.end > next.start && (next.start !== at.start || next.end !== at.end) ? next : undefined;
+    };
+    const measure = () => {
+      const next = readRange(false);
+      if (next) setRange(next);
     };
     measure();
     /// A scroll or a resize: from now the window holds the viewports of overscan.
@@ -388,7 +397,16 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       if (!to || !withinRows(to)) setPin(null);
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (
+        event.key !== "Tab" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
       const target = event.target as HTMLElement | null;
       const row = target?.closest?.("li");
       if (!target || !row || row.parentElement !== host) return;
@@ -410,7 +428,16 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
     window.addEventListener("resize", moved, { passive: true });
     // A panel that changes height without the window: one observer, on the nearest scroller.
-    const stopResize = scrollers[0] ? observeElementResize(scrollers[0], measure) : undefined;
+    let observing = false;
+    const stopResize = scrollers[0]
+      ? observeElementResize(scrollers[0], () => {
+          const next = readRange(true);
+          if (!next) return;
+          const commit = () => setRange(next);
+          return observing ? () => flushSync(commit) : commit;
+        })
+      : undefined;
+    observing = true;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);

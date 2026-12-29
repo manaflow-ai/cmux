@@ -87,7 +87,7 @@ impl Drop for Active {
 }
 
 async fn drain<T>(task: &mut JoinHandle<T>, bound: Duration) {
-    if tokio::time::timeout(bound, &mut *task).await.is_err() {
+    if crate::timeout(bound, &mut *task).await.is_err() {
         task.abort();
         let _ = task.await;
     }
@@ -231,7 +231,7 @@ async fn run(hub: Arc<Hub>, mut stopping: watch::Receiver<bool>, fenced: Fence) 
                 // spin against a port or certificate configuration failure.
                 if let Some(failed) = active.take() {
                     let failed_node = failed.node.as_ref().cloned();
-                    let _ = tokio::time::timeout(NODE_CLOSE_BOUND, async {
+                    let _ = crate::timeout(NODE_CLOSE_BOUND, async {
                         if let Some(node) = failed_node
                             && controller.listener_is_current(&node)
                         {

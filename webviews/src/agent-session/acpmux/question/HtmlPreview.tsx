@@ -13,7 +13,9 @@
 // The frame shares the pane's origin (allow-same-origin without allow-scripts), only so the card can
 // read the picture's height and grow to it, up to a cap past which it scrolls.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { renderFrameCSS } from "../conversation/renderBase";
 import {
   HtmlPreviewLookContext,
@@ -29,6 +31,7 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
   const look = useContext(HtmlPreviewLookContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(HTML_PREVIEW_MIN_HEIGHT);
+  const heightRef = useRef(HTML_PREVIEW_MIN_HEIGHT);
   // Built once per fragment: the theme is read when that fragment first shows.
   // The canvas look is an artboard with the picture inset on it; the others have no edge to clear.
   const srcDoc = useMemo(() => previewDocument(html, renderFrameCSS(), look === "canvas" ? 12 : 0), [html, look]);
@@ -37,18 +40,58 @@ export function HtmlPreview({ html, title }: { html: string; title: string }) {
   // document's scroll height, which never drops below the frame's current height, so a shorter
   // picture shrinks the frame. Stops with the preview: the observer is disconnected and the load
   // listener removed on unmount or a new fragment.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
-    const measure = () => {
+    const readNext = (): number | null => {
+      if (element.clientWidth <= 0) return null;
       const root = element.contentDocument?.documentElement;
-      if (root) setHeight(clampHeight(root.getBoundingClientRect().height));
+      if (!root) return null;
+      const measured = root.getBoundingClientRect().height;
+      if (measured <= 0) return null;
+      const next = clampHeight(measured);
+      return next === heightRef.current ? null : next;
     };
-    element.addEventListener("load", measure);
-    const stopResize = observeElementResize(element, measure);
+    const doc = element.ownerDocument;
+    let pending = false;
+    const onLoad = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readNext();
+      if (next !== null) {
+        heightRef.current = next;
+        setHeight(next);
+      }
+    };
+    element.addEventListener("load", onLoad);
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const next = readNext();
+      if (next === null) return;
+      return () => {
+        flushSync(() => {
+          heightRef.current = next;
+          setHeight(next);
+        });
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        onLoad();
+      }
+    }, doc);
     return () => {
-      element.removeEventListener("load", measure);
+      element.removeEventListener("load", onLoad);
       stopResize();
+      stopVisibility();
     };
   }, [srcDoc]);
   return (

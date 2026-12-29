@@ -58,58 +58,77 @@ impl Environment {
         if value.contains("://") {
             return Self::from_origin(value);
         }
-        let normalized = value.to_ascii_lowercase();
-        match normalized.as_str() {
-            "local" => Ok(Self::Local),
-            "dev" | "development" => Ok(Self::Dev),
-            "staging" => Ok(Self::Staging),
-            "prod" | "production" => Ok(Self::Prod),
-            _ => {
-                let Some(number) = normalized.strip_prefix("preview-") else {
-                    return Err(format!("unknown cloud environment: {value}"));
-                };
-                if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return Err(format!("invalid preview environment: {value}"));
-                }
-                let number = number
-                    .parse::<u32>()
-                    .map_err(|_| format!("invalid preview environment: {value}"))?;
-                if number == 0 {
-                    return Err("preview number must be greater than zero".into());
-                }
-                Ok(Self::Preview(number))
-            }
+        if value.eq_ignore_ascii_case("local") {
+            return Ok(Self::Local);
         }
+        if value.eq_ignore_ascii_case("dev") || value.eq_ignore_ascii_case("development") {
+            return Ok(Self::Dev);
+        }
+        if value.eq_ignore_ascii_case("staging") {
+            return Ok(Self::Staging);
+        }
+        if value.eq_ignore_ascii_case("prod") || value.eq_ignore_ascii_case("production") {
+            return Ok(Self::Prod);
+        }
+        if let Some(number) = value
+            .get(..8)
+            .filter(|prefix| prefix.eq_ignore_ascii_case("preview-"))
+            .and_then(|_| value.get(8..))
+        {
+            return Self::parse_preview_number(number, Some(value));
+        }
+        Err(format!("unknown cloud environment: {value}"))
+    }
+
+    fn parse_preview_number(number: &str, original: Option<&str>) -> Result<Self, String> {
+        let invalid = || match original {
+            Some(value) => format!("invalid preview environment: {value}"),
+            None => format!("invalid preview environment: preview-{number}"),
+        };
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let number = number.parse::<u32>().map_err(|_| invalid())?;
+        if number == 0 {
+            return Err("preview number must be greater than zero".into());
+        }
+        Ok(Self::Preview(number))
     }
 
     /// Accept only declared API deployments or explicit HTTP loopback.
     fn from_origin(value: &str) -> Result<Self, String> {
-        let origin = client_config::bare_origin(value)?;
+        match value {
+            DEVELOPMENT_API => return Ok(Self::Dev),
+            STAGING_API => return Ok(Self::Staging),
+            PRODUCTION_API => return Ok(Self::Prod),
+            "http://localhost:8787" => return Ok(Self::Local),
+            _ => {}
+        }
+        let (url, origin) = client_config::parse_bare_origin(value)?;
+        Self::from_parsed_origin(&url, origin, value)
+    }
+
+    fn from_parsed_origin(url: &url::Url, origin: String, value: &str) -> Result<Self, String> {
         match origin.as_str() {
             DEVELOPMENT_API => Ok(Self::Dev),
             STAGING_API => Ok(Self::Staging),
             PRODUCTION_API => Ok(Self::Prod),
             "http://localhost:8787" => Ok(Self::Local),
-            _ if client_config::is_loopback_origin(&origin) => Ok(Self::LocalOrigin(origin)),
-            _ if client_config::is_tailnet_origin(&origin)
-                || client_config::is_public_stack_origin(&origin) =>
-            {
+            _ if client_config::is_loopback_url(url) => Ok(Self::LocalOrigin(origin)),
+            _ if client_config::is_tailnet_url(url) || client_config::is_public_stack_url(url) => {
                 Ok(Self::Tailnet(origin))
             }
             _ => {
-                let host = url::Url::parse(&origin)
-                    .map_err(|error| error.to_string())?
-                    .host_str()
-                    .unwrap_or("")
-                    .to_owned();
-                let number = host
-                    .strip_prefix("cmux-api-preview-")
-                    .and_then(|tail| tail.strip_suffix(".debussy.workers.dev"));
-                match number {
-                    Some(number) if origin == format!("https://{host}") => {
-                        Self::parse(&format!("preview-{number}"))
-                    }
-                    _ => Err(format!("cloud backend origin is not allowlisted: {value}")),
+                if url.scheme() == "https"
+                    && url.port().is_none()
+                    && let Some(number) = url
+                        .host_str()
+                        .and_then(|host| host.strip_prefix("cmux-api-preview-"))
+                        .and_then(|tail| tail.strip_suffix(".debussy.workers.dev"))
+                {
+                    Self::parse_preview_number(number, None)
+                } else {
+                    Err(format!("cloud backend origin is not allowlisted: {value}"))
                 }
             }
         }
@@ -236,14 +255,27 @@ pub const LOCAL_DEPLOYMENT: Deployment = Deployment {
 /// service of the development and staging deployments. An address not known here is not one, so a
 /// new production address needs no entry anywhere to be left alone.
 pub fn is_development_or_staging_origin(value: &str) -> bool {
-    let Ok(origin) = client_config::bare_origin(value) else {
+    if value == DEVELOPMENT_API
+        || value == STAGING_API
+        || value == "http://localhost:8787"
+        || value == DEVELOPMENT_DEPLOYMENT.vm_origin
+        || value == DEVELOPMENT_PLATFORM
+        || value == STAGING_DEPLOYMENT.vm_origin
+        || value == STAGING_PLATFORM
+    {
+        return true;
+    }
+    if value == PRODUCTION_API {
+        return false;
+    }
+    let Ok((url, origin)) = client_config::parse_bare_origin(value) else {
         return false;
     };
-    let service = [DEVELOPMENT_DEPLOYMENT, STAGING_DEPLOYMENT]
-        .iter()
-        .any(|deployment| [deployment.vm_origin, deployment.platform_origin].contains(&&*origin));
+    let service = [DEVELOPMENT_DEPLOYMENT, STAGING_DEPLOYMENT].iter().any(|deployment| {
+        [deployment.vm_origin, deployment.platform_origin].contains(&origin.as_str())
+    });
     service
-        || Environment::from_origin(&origin)
+        || Environment::from_parsed_origin(&url, origin, value)
             .is_ok_and(|environment| environment != Environment::Prod)
 }
 
@@ -501,11 +533,12 @@ impl Resolver {
     #[cfg(feature = "fetch")]
     pub async fn client_config_cache_first(
         &self,
-        selection: Selection,
+        mut selection: Selection,
     ) -> Result<Selection, String> {
-        match self.client_config_local(selection.clone()) {
-            Some(selection) => Ok(selection),
-            None => client_config::resolve(self, selection).await,
+        if client_config::apply_without_fetch(self, &mut selection) {
+            Ok(selection)
+        } else {
+            client_config::resolve(self, selection).await
         }
     }
 
@@ -618,11 +651,18 @@ impl Resolver {
                 }
                 _ => false,
             };
-        let mut auth_namespace = format!("{}-{revision}", namespace(&configuration.api_origin));
+        let mut auth_namespace = String::with_capacity(
+            configuration.api_origin.len().saturating_mul(2)
+                + 21
+                + self.run.as_ref().map_or(0, |run| run.len() + 1),
+        );
+        push_namespace(&mut auth_namespace, &configuration.api_origin);
+        auth_namespace.push('-');
+        let _ = std::fmt::Write::write_fmt(&mut auth_namespace, format_args!("{revision}"));
         // A state root's run signs in on its own: never the account's earlier, unscoped storage.
         let legacy_storage = legacy_storage && self.run.is_none();
         if let Some(run) = &self.run {
-            auth_namespace = state_root::scoped_namespace(&auth_namespace, run);
+            state_root::push_scoped_namespace(&mut auth_namespace, run);
         }
         let auth_storage_namespace = if legacy_storage {
             (self.bundle_id == "com.cmuxterm.app.debug.next")
@@ -720,9 +760,25 @@ impl Resolver {
     }
 }
 
+pub(crate) fn hex_nibble(nibble: u8) -> char {
+    let byte = if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) };
+    byte as char
+}
+
+pub(crate) fn push_namespace(out: &mut String, origin: &str) {
+    out.reserve(origin.len().saturating_mul(2));
+    for byte in origin.bytes() {
+        out.push(hex_nibble(byte >> 4));
+        out.push(hex_nibble(byte & 0x0f));
+    }
+}
+
 /// Deterministic, path-safe and collision-free for canonical origins.
+#[cfg(test)]
 fn namespace(origin: &str) -> String {
-    origin.bytes().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(origin.len().saturating_mul(2));
+    push_namespace(&mut out, origin);
+    out
 }
 
 fn sync_directory(path: &Path) -> Result<(), String> {

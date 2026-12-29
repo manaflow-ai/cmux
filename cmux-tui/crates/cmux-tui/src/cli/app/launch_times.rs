@@ -8,6 +8,7 @@
 //! `LaunchTimesFile`, at most 50 lines), and this reads it: no app connection, so it works with the
 //! app quit, in every build. The bundle id is the one around this CLI, or `CMUX_BUNDLE_ID`.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -96,7 +97,7 @@ pub(super) fn phase_line(record: &Value) -> Option<String> {
     if phases.is_empty() {
         return None;
     }
-    phases.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(b.0)));
+    phases.sort_by_erased(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(b.0)));
     let shown = |ms: f64| {
         let ms = (ms * 10.0).round() / 10.0;
         if ms.fract() == 0.0 { format!("{ms:.0}") } else { format!("{ms:.1}") }

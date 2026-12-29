@@ -712,102 +712,14 @@ fn follow(
     }
 }
 
-/// The `initialize` capability of an acpmux that stamps each list change with a position
-/// (`listSeq`) and answers `_acpmux/watch {afterSeq}` with what changed since (acpmux
-/// `hub/row_log.rs`). acpmux's capability, read from its reply: cmux-tui's `identify` does not
-/// advertise it, so it is not named as one of cmux-tui's `*_CAPABILITY` constants.
-const ACPMUX_LIST_FOLLOW: &str = "session-list-follow-v1";
-
-/// The highest list position the watch applied, and the acpmux run it counts in. Kept across
-/// reconnects: a reconnect, or a watch acpmux says lagged, reads the rows changed since it
-/// instead of the whole list. Leo, 2026-11-12: "it's unacceptable to be having so many of these
-/// connectivity issues".
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ListCursor {
-    epoch: String,
-    seq: u64,
-}
-
-/// The watch request with `id`: the list's first page, or the rows changed after `cursor`.
-fn watch_request(id: u64, cursor: Option<&ListCursor>) -> Value {
-    let params = match cursor {
-        Some(cursor) => json!({"enabled": true, "limit": PAGE_SESSIONS,
-            "afterSeq": cursor.seq, "listEpoch": cursor.epoch}),
-        None => json!({"enabled": true, "limit": PAGE_SESSIONS}),
-    };
-    json!({"jsonrpc": "2.0", "id": id, "method": "_acpmux/watch", "params": params})
-}
-
-/// Asks for the rows changed after `at` with the next request id; answers that id.
-fn ask_follow(writer: &mut UnixStream, last_id: &mut u64, at: &ListCursor) -> std::io::Result<u64> {
-    *last_id += 1;
-    writer.write_all(format!("{}\n", watch_request(*last_id, Some(at))).as_bytes())?;
-    Ok(*last_id)
-}
-
-/// Whether acpmux's `initialize` reply names [`ACPMUX_LIST_FOLLOW`].
-fn follows(initialized: &Value) -> bool {
-    initialized
-        .pointer("/result/_meta/acpmux/capabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id == ACPMUX_LIST_FOLLOW))
-}
-
-/// The rows of the peer batches (`_acpmux/peer_rows_changed`, acpmux `hub/list_guard.rs`
-/// `send_remote_batch`) no list or follow read on this connection holds yet: the position before
-/// the first of them (`after`) and the last (`through`). acpmux sends a batch only to a client
-/// that asked in its `initialize` (`peerRowBatches`), in place of a `session_changed` per row: a
-/// peer's list of 400 rows was 400 notices ahead of every reply on the connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OwedRows {
-    after: u64,
-    through: u64,
-}
-
-impl OwedRows {
-    /// The rows owed once the batch `params` came too.
-    fn with(owed: Option<Self>, params: &Value) -> Option<Self> {
-        let (Some(after), Some(through)) = (
-            params.get("afterSeq").and_then(Value::as_u64),
-            params.get("listSeq").and_then(Value::as_u64),
-        ) else {
-            return owed;
-        };
-        Some(match owed {
-            Some(o) => Self { after: o.after.min(after), through: o.through.max(through) },
-            None => Self { after, through },
-        })
-    }
-
-    /// The rows owed after a reply current to `seq` came in, for a read of the rows changed after
-    /// `from` (0 for a whole list): it holds the owed rows up to `seq` as they are now when it
-    /// started at or below them, and none are owed once that reaches the last.
-    fn after_read(owed: Option<Self>, from: u64, seq: u64) -> Option<Self> {
-        match owed {
-            Some(o) if from <= o.after => {
-                let after = o.after.max(seq);
-                (after < o.through).then_some(Self { after, through: o.through })
-            }
-            other => other,
-        }
-    }
-
-    /// A cursor position kept below the rows owed, so a follow from it reads them.
-    fn cap(owed: Option<Self>, seq: u64) -> u64 {
-        owed.map_or(seq, |o| seq.min(o.after))
-    }
-}
-
-/// Whether a `session_changed` is older than what the watch holds: its list position is lower
-/// than the one the row came with, or than `floor`, the position of the list or follow last read
-/// on this connection. That reply holds every change up to it, a chat's removal too, so a late
-/// push from before it brings back no chat the reply left out.
-fn older_than_held(held: Option<&Chat>, floor: u64, params: &Value) -> bool {
-    params
-        .get("listSeq")
-        .and_then(Value::as_u64)
-        .is_some_and(|seq| held.map_or(floor, |chat| chat.list_seq.max(floor)) > seq)
-}
+#[path = "agent_chat_notices_protocol.rs"]
+mod protocol;
+use protocol::{
+    ACPMUX_LIST_FILTERS, ListCursor, OwedRows, ask_follow, follows, has_capability,
+    older_than_held, sessions_page_params, watch_request,
+};
+#[cfg(test)]
+use protocol::{ACPMUX_LIST_FOLLOW, NOTICE_SESSION_FIELDS};
 
 /// Reads one connection to its end; when the watch's list came whole. The
 /// list comes [`PAGE_SESSIONS`] at a time (the watch's first page, then
@@ -868,6 +780,8 @@ fn read_watch(
     let mut listed = HashSet::new();
     // This acpmux follows a cursor ([`ACPMUX_LIST_FOLLOW`]).
     let mut capable = false;
+    // This acpmux filters `_acpmux/sessions` server-side ([`ACPMUX_LIST_FILTERS`]).
+    let mut can_filter = false;
     // The position of the list being read: its rows come with it, and the cursor is it once the
     // list is whole (a list cut short leaves no cursor, so the next connection reads it whole).
     let mut list_seq = 0_u64;
@@ -893,6 +807,7 @@ fn read_watch(
         let Some(mux) = mux.upgrade() else { return Ok(None) };
         if message.get("id").and_then(Value::as_u64) == Some(1) {
             capable |= follows(&message);
+            can_filter |= has_capability(&message, ACPMUX_LIST_FILTERS);
             if !capable {
                 *cursor = None;
             }
@@ -1020,8 +935,12 @@ fn read_watch(
                 page = match next {
                     Value::String(list_cursor) => {
                         last_id += 1;
-                        let more = json!({"jsonrpc": "2.0", "id": last_id, "method": "_acpmux/sessions",
-                            "params": {"limit": PAGE_SESSIONS, "cursor": list_cursor}});
+                        let more = json!({
+                            "jsonrpc": "2.0",
+                            "id": last_id,
+                            "method": "_acpmux/sessions",
+                            "params": sessions_page_params(list_cursor, can_filter),
+                        });
                         writer.write_all(format!("{more}\n").as_bytes())?;
                         page_is_watch = false;
                         Some(last_id)

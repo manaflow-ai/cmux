@@ -55,19 +55,31 @@ function thisPage(): object {
 /// out: typed arrays do not survive JSON, and a reload reads it again.
 function savedCopy(snapshot: AcpmuxSnapshot, count: number): string {
   const cut = snapshot.rows.length > count;
-  return JSON.stringify({
+  const copy: AcpmuxSnapshot = {
     ...snapshot,
     // slice(-0) is the whole array: the smallest copy keeps no rows.
     rows: count === 0 ? [] : cut ? snapshot.rows.slice(-count) : snapshot.rows,
     earlierPrompts: undefined,
     sessions: savedSessions(snapshot),
-    ...(cut ? { canLoadOlder: true, historyFrom: undefined } : {}),
-  });
+  };
+  if (cut) {
+    copy.canLoadOlder = true;
+    copy.historyFrom = undefined;
+  }
+  return JSON.stringify(copy);
 }
 /// Writes every pending snapshot now (the page hiding does this; tests call it instead of waiting the debounce).
 export function writeSnapshot(): void {
   clearTimeout(snapshotSave.timer);
   snapshotSave.timer = undefined;
+  const size = snapshotSave.next.size;
+  if (size === 0) return;
+  if (size === 1) {
+    const first = snapshotSave.next.entries().next().value!;
+    snapshotSave.next.clear();
+    writeOne(snapshotKey(first[0]), first[1]);
+    return;
+  }
   const pending = [...snapshotSave.next];
   snapshotSave.next.clear();
   for (const [view, next] of pending) writeOne(snapshotKey(view), next);
@@ -141,32 +153,92 @@ export function savedSessions(snapshot: AcpmuxSnapshot): AcpmuxSessionEntry[] {
   // A streaming reply writes with the list unchanged: it is chosen again only when it changes. Each
   // snapshot maps the list into a new array of the same cached entries (direct.ts `sessionEntries`),
   // so the entries are compared, not the array.
+  const n = sessions.length;
   const last = savedList.sessions;
-  if (
-    savedList.shown === shown &&
-    last?.length === sessions.length &&
-    (last === sessions || sessions.every((entry, index) => entry === last[index]))
-  )
-    return savedList.saved;
-  const at = (entry: AcpmuxSessionEntry) => entry.activityAt ?? entry.updatedAt ?? 0;
-  const newest = new Set(
-    sessions
-      .map((entry, index) => ({ at: at(entry), index }))
-      .sort((a, b) => b.at - a.at)
-      .slice(0, SAVED_SESSIONS)
-      .map(({ index }) => index),
-  );
-  const own = sessions.find((entry) => entry.sessionId === shown);
-  const kin = new Set([own?.parentId, own?.spawnedBy, own?.startedBy]);
-  const related = (entry: AcpmuxSessionEntry) =>
-    shown !== undefined &&
-    (entry.sessionId === shown ||
-      kin.has(entry.sessionId) ||
-      entry.parentId === shown ||
-      entry.spawnedBy === shown ||
-      entry.startedBy === shown);
-  const saved = sessions.filter((entry, index) => newest.has(index) || related(entry));
-  Object.assign(savedList, { sessions, shown, saved });
+  if (savedList.shown === shown && last !== undefined && last.length === n) {
+    let same = last === sessions;
+    if (!same) {
+      same = true;
+      for (let i = 0; i < n; i += 1) {
+        if (sessions[i] !== last[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) return savedList.saved;
+  }
+  // O(N log K) typed-array min-heap keeping the K newest entries with exact stable-sort tie-breaking:
+  // root holds the smallest timestamp (and on ties, the largest index) so smaller indices survive.
+  const heapAt = new Float64Array(SAVED_SESSIONS);
+  const heapIdx = new Uint32Array(SAVED_SESSIONS);
+  let own: AcpmuxSessionEntry | undefined;
+  for (let i = 0; i < SAVED_SESSIONS; i += 1) {
+    const entry = sessions[i]!;
+    heapAt[i] = entry.activityAt ?? entry.updatedAt ?? 0;
+    heapIdx[i] = i;
+    if (shown !== undefined && own === undefined && entry.sessionId === shown) own = entry;
+  }
+  const siftDown = (start: number) => {
+    let pos = start;
+    const itemAt = heapAt[pos]!;
+    const itemIdx = heapIdx[pos]!;
+    const half = SAVED_SESSIONS >> 1;
+    while (pos < half) {
+      let child = (pos << 1) + 1;
+      const right = child + 1;
+      if (right < SAVED_SESSIONS) {
+        const lAt = heapAt[child]!;
+        const rAt = heapAt[right]!;
+        if (rAt < lAt || (rAt === lAt && heapIdx[right]! > heapIdx[child]!)) child = right;
+      }
+      const cAt = heapAt[child]!;
+      const cIdx = heapIdx[child]!;
+      if (itemAt < cAt || (itemAt === cAt && itemIdx > cIdx)) break;
+      heapAt[pos] = cAt;
+      heapIdx[pos] = cIdx;
+      pos = child;
+    }
+    heapAt[pos] = itemAt;
+    heapIdx[pos] = itemIdx;
+  };
+  for (let i = (SAVED_SESSIONS >> 1) - 1; i >= 0; i -= 1) siftDown(i);
+  for (let i = SAVED_SESSIONS; i < n; i += 1) {
+    const entry = sessions[i]!;
+    if (shown !== undefined && own === undefined && entry.sessionId === shown) own = entry;
+    const t = entry.activityAt ?? entry.updatedAt ?? 0;
+    // Every heap element has index < i, so ties never displace an earlier index.
+    if (t > heapAt[0]!) {
+      heapAt[0] = t;
+      heapIdx[0] = i;
+      siftDown(0);
+    }
+  }
+  const kept = new Uint8Array(n);
+  for (let i = 0; i < SAVED_SESSIONS; i += 1) kept[heapIdx[i]!] = 1;
+  const kinParent = own?.parentId;
+  const kinSpawned = own?.spawnedBy;
+  const kinStarted = own?.startedBy;
+  const saved: AcpmuxSessionEntry[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const entry = sessions[i]!;
+    if (
+      kept[i] === 1 ||
+      (shown !== undefined &&
+        (entry.sessionId === shown ||
+          (kinParent !== undefined && entry.sessionId === kinParent) ||
+          (kinSpawned !== undefined && entry.sessionId === kinSpawned) ||
+          (kinStarted !== undefined && entry.sessionId === kinStarted) ||
+          entry.parentId === shown ||
+          entry.spawnedBy === shown ||
+          entry.startedBy === shown))
+    ) {
+      saved.push(entry);
+    }
+  }
+  savedList.sessions = sessions;
+  savedList.shown = shown;
+  savedList.saved = saved;
   return saved;
 }
 export function saveSnapshot(next: AcpmuxSnapshot, view: string | null = null): void {

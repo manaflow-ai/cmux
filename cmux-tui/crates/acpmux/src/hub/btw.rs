@@ -112,7 +112,7 @@ where
     F: Future<Output = T>,
 {
     match deadline {
-        Some(deadline) => tokio::time::timeout_at(deadline, future)
+        Some(deadline) => crate::timeout_at(deadline, future)
             .await
             .map_err(|_| RpcError::internal("the inline side question timed out")),
         None => Ok(future.await),
@@ -145,7 +145,7 @@ async fn with_inline_creation(
             .collect()
     };
     let mut task = tokio::spawn(future);
-    match tokio::time::timeout_at(deadline, &mut task).await {
+    match crate::timeout_at(deadline, &mut task).await {
         Ok(Ok(Ok(side))) => Ok(side),
         Ok(result) => {
             // A creation that failed after publishing still owns its transcript: remove it with

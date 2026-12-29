@@ -17,6 +17,7 @@
 //!   makes the grant. A call the hand's policy keeps for the owner (credentials, startup files)
 //!   records an owner ask the same way; its Allow lets that one call run once ([`Approval`]).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -360,7 +361,7 @@ impl Store {
         let id = ask.id.clone();
         self.asks.push(ask);
         if self.asks.len() > MAX_ASKS {
-            self.asks.sort_by_key(|a| a.at);
+            self.asks.sort_by_key_erased(|a| a.at);
             let extra = self.asks.len() - MAX_ASKS;
             self.asks.drain(..extra);
         }

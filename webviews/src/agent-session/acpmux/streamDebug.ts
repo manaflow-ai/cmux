@@ -116,7 +116,10 @@ export async function runStream(
       max: round2(sorted.at(-1) ?? 0),
     },
     growing_frames: growth.filter((value) => value > 0).length,
-    gap_px: { p50: round2(median(gaps)), max: round2(Math.max(0, ...gaps)) },
+    gap_px: {
+      p50: round2(median(gaps)),
+      max: round2(gaps.reduce((max, gap) => (gap > max ? gap : max), 0)),
+    },
     text_frames: steps.filter((value) => value > 0).length,
     text_step: (() => {
       const moving = steps.filter((value) => value > 0).sort((a, b) => a - b);

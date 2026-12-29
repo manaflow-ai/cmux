@@ -175,9 +175,8 @@ final class AppControl {
             .mainActor("debug.main_cpu") { [probe = mainCPUProbe] call in .value(probe.handle(call.params)) },
             // Main-thread time in Ghostty's display passes, and whether each shown terminal changes size with its pane in
             // every frame (bench-terminal-resize.py).
-            .mainActor("debug.terminal_display") { [probe = terminalDisplayProbe] call in
-                let report = probe.handle(action: call.params["action"]?.stringValue)
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))) ?? .null)
+            .async("debug.terminal_display") { [probe = terminalDisplayProbe] call in
+                await CmuxNextSettings.JSONValue.encodeOffMain(probe.handle(action: call.params["action"]?.stringValue))
             },
             // Measured animation spans (plans/cmux-next/motion.md).
             .mainActor("debug.motion") { [weak services, probe = motionCommitProbe] call in
@@ -677,10 +676,10 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugCloudMachineFixture.show(call.params, services: services))
             },
-            .mainActor("debug.native_row_tools_fixture") { [weak services] call in
-                guard let services else { return .value(.null) }
+            .async("debug.native_row_tools_fixture") { @MainActor [weak services] call in
+                guard let services else { return .null }
                 let window = DebugWindowSnapshot.window(call.params.merging(["kind": .string("main")]) { current, _ in current }, services: services)
-                return .value(DebugNativeRowToolsFixture(overlay: DebugNativeRowToolsFixtureView.self).show(call.params, in: window))
+                return await DebugNativeRowToolsFixture(overlay: DebugNativeRowToolsFixtureView.self).show(call.params, in: window)
             },
             // Captures of the workspace, tab and pane right-click menus and their folders (tour:object-menu-*).
             .mainActor("debug.object_menu") { [weak services] call in

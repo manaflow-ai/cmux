@@ -265,3 +265,207 @@ async fn app_assets_rejects_symlinked_chunks_pack_escape() -> Result<(), Box<dyn
     assert_eq!(read(dir.path(), "chunks/secret.js", "text/javascript").await.0, "404 Not Found");
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn app_assets_serve_xz_siblings_and_archive_entries() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir()?;
+    tokio::fs::create_dir(dir.path().join("chunks")).await?;
+    let css_xz: &[u8] = &[
+        0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x02, 0x00, 0x21,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x37, 0x27, 0x97, 0xd6, 0x01, 0x00, 0x11, 0x2e, 0x70, 0x61,
+        0x6e, 0x65, 0x7b, 0x63, 0x6f, 0x6c, 0x6f, 0x72, 0x3a, 0x67, 0x72, 0x65, 0x65, 0x6e, 0x7d,
+        0x00, 0x00, 0x00, 0xaf, 0xef, 0x16, 0x89, 0x52, 0x0a, 0xd0, 0x0c, 0x00, 0x01, 0x2a, 0x12,
+        0x4b, 0x08, 0x54, 0xbc, 0x1f, 0xb6, 0xf3, 0x7d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x04, 0x59,
+        0x5a,
+    ];
+    let js_xz: &[u8] = &[
+        0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x02, 0x00, 0x21,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x37, 0x27, 0x97, 0xd6, 0x01, 0x00, 0x21, 0x65, 0x78, 0x70,
+        0x6f, 0x72, 0x74, 0x20, 0x63, 0x6f, 0x6e, 0x73, 0x74, 0x20, 0x66, 0x72, 0x6f, 0x6d, 0x41,
+        0x72, 0x63, 0x68, 0x69, 0x76, 0x65, 0x58, 0x7a, 0x20, 0x3d, 0x20, 0x74, 0x72, 0x75, 0x65,
+        0x3b, 0x00, 0x00, 0x00, 0x99, 0x65, 0xe2, 0x57, 0x46, 0x36, 0x58, 0x36, 0x00, 0x01, 0x3a,
+        0x22, 0xb6, 0x2a, 0x4f, 0xd0, 0x1f, 0xb6, 0xf3, 0x7d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x04,
+        0x59, 0x5a,
+    ];
+
+    tokio::fs::write(dir.path().join("pane.css.xz"), css_xz).await?;
+    let archive = make_chunks_pack(&[
+        ("chunk-xz.js.xz", js_xz),
+        ("corrupt-xz.js.xz", &[0xfd, 0x37, 0x7a, 0x58, 0xff]),
+    ]);
+    tokio::fs::write(dir.path().join("chunks/chunks.pack"), archive).await?;
+
+    let (status, body, kind) = read(dir.path(), "pane.css", "text/css; charset=utf-8").await;
+    assert_eq!((status, kind), ("200 OK", "text/css; charset=utf-8"));
+    assert_eq!(body, b".pane{color:green}");
+
+    let (status, body, kind) =
+        read(dir.path(), "chunks/chunk-xz.js", "text/javascript; charset=utf-8").await;
+    assert_eq!((status, kind), ("200 OK", "text/javascript; charset=utf-8"));
+    assert_eq!(body, b"export const fromArchiveXz = true;");
+
+    assert_eq!(
+        read(dir.path(), "chunks/corrupt-xz.js", "text/javascript; charset=utf-8").await.0,
+        "404 Not Found"
+    );
+    assert!(asset("/app/pane.css.xz").is_none());
+    Ok(())
+}
+
+#[test]
+fn app_assets_serve_from_solid_shipped_bundle_index() {
+    let html = "<meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'none'\">";
+    let js = "export const solidBundle = true;";
+    let bundle = format!("{js}{html}");
+    let index = [
+        ("chunks/a.js", 0, js.len()),
+        ("index.html", js.len(), html.len()),
+        ("locales/bad.js", bundle.len(), 10),
+    ];
+
+    let (status, body, kind) = shipped_from(&index, &bundle, "chunks/a.js", "text/javascript");
+    assert_eq!((status, kind), ("200 OK", "text/javascript"));
+    assert_eq!(body, js.as_bytes());
+
+    let (status, body, kind) = shipped_from(&index, &bundle, "index.html", "text/html");
+    assert_eq!((status, kind), ("200 OK", "text/html"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'self'\">"
+    );
+
+    assert_eq!(shipped_from(&index, &bundle, "missing.js", "text/javascript").0, "404 Not Found");
+    assert_eq!(
+        shipped_from(&index, &bundle, "locales/bad.js", "text/javascript").0,
+        "404 Not Found"
+    );
+}
+
+fn make_chunks_pack_v2(
+    entries: &[(&str, u32, u32, u32)],
+    blocks: &[&[u8]],
+    standalone: &[(&str, u32, &[u8])],
+) -> Vec<u8> {
+    let mut all_names: Vec<(&str, bool, u32, u32, u32, &[u8])> = Vec::new();
+    for &(name, bidx, off, len) in entries {
+        all_names.push((name, false, bidx, off, len, &[]));
+    }
+    for &(name, marker, payload) in standalone {
+        all_names.push((name, true, marker, 0, payload.len() as u32, payload));
+    }
+    all_names.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+
+    let mut out = Vec::from(*b"CMUXPK02");
+    out.extend_from_slice(&(all_names.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+    let mut cursor = 16usize + all_names.len() * 20 + blocks.len() * 8;
+    let mut name_offs = Vec::with_capacity(all_names.len());
+    for &(name, ..) in &all_names {
+        name_offs.push(cursor as u32);
+        cursor += name.len();
+    }
+    let mut block_offs = Vec::with_capacity(blocks.len());
+    for &comp in blocks {
+        block_offs.push(cursor as u32);
+        cursor += comp.len();
+    }
+    let mut standalone_offs = Vec::with_capacity(all_names.len());
+    for &(_, is_standalone, _, _, _, payload) in &all_names {
+        if is_standalone {
+            standalone_offs.push(cursor as u32);
+            cursor += payload.len();
+        } else {
+            standalone_offs.push(0);
+        }
+    }
+    for (idx, &(name, is_standalone, bidx, off, len, _)) in all_names.iter().enumerate() {
+        out.extend_from_slice(&name_offs[idx].to_le_bytes());
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(&bidx.to_le_bytes());
+        let val_off = if is_standalone { standalone_offs[idx] } else { off };
+        out.extend_from_slice(&val_off.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+    }
+    for (idx, &comp) in blocks.iter().enumerate() {
+        out.extend_from_slice(&block_offs[idx].to_le_bytes());
+        out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+    }
+    for &(name, ..) in &all_names {
+        out.extend_from_slice(name.as_bytes());
+    }
+    for &comp in blocks {
+        out.extend_from_slice(comp);
+    }
+    for &(_, is_standalone, _, _, _, payload) in &all_names {
+        if is_standalone {
+            out.extend_from_slice(payload);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn app_assets_serve_solid_v2_archive_entries() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    tokio::fs::create_dir(dir.path().join("chunks")).await?;
+    let standalone_deflate = deflate_bytes(b"export const hot = true;\n")?;
+    let solid_xz: &[u8] = &[
+        0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x02, 0x00, 0x21,
+        0x01, 0x16, 0x00, 0x00, 0x00, 0x74, 0x2f, 0xe5, 0xa3, 0x01, 0x00, 0x2b, 0x65, 0x78, 0x70,
+        0x6f, 0x72, 0x74, 0x20, 0x63, 0x6f, 0x6e, 0x73, 0x74, 0x20, 0x73, 0x6f, 0x6c, 0x69, 0x64,
+        0x41, 0x20, 0x3d, 0x20, 0x31, 0x3b, 0x0a, 0x2e, 0x73, 0x6f, 0x6c, 0x69, 0x64, 0x7b, 0x63,
+        0x6f, 0x6c, 0x6f, 0x72, 0x3a, 0x62, 0x6c, 0x75, 0x65, 0x7d, 0x0a, 0x00, 0xdb, 0x62, 0x34,
+        0x48, 0xfc, 0xc4, 0x64, 0xc6, 0x00, 0x01, 0x44, 0x2c, 0xc9, 0x53, 0x4b, 0x86, 0x1f, 0xb6,
+        0xf3, 0x7d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x04, 0x59, 0x5a,
+    ];
+    let archive = make_chunks_pack_v2(
+        &[
+            ("solid-a.js", 0, 0, 25),
+            ("solid-b.css", 0, 25, 19),
+            ("bad-range.js", 0, 10, 999),
+            ("corrupt-blk.js", 1, 0, 4),
+        ],
+        &[solid_xz, &[0xfd, 0x37, 0x7a, 0x58, 0xff]],
+        &[("hot.js", u32::MAX, &standalone_deflate), ("solo-xz.js", u32::MAX - 1, solid_xz)],
+    );
+    tokio::fs::write(dir.path().join("chunks/chunks.pack"), archive).await?;
+
+    let (status, body, kind) =
+        read(dir.path(), "chunks/hot.js", "text/javascript; charset=utf-8").await;
+    assert_eq!((status, kind), ("200 OK", "text/javascript; charset=utf-8"));
+    assert_eq!(body, b"export const hot = true;\n");
+
+    #[cfg(target_os = "macos")]
+    {
+        let (status, body, kind) =
+            read(dir.path(), "chunks/solid-a.js", "text/javascript; charset=utf-8").await;
+        assert_eq!((status, kind), ("200 OK", "text/javascript; charset=utf-8"));
+        assert_eq!(body, b"export const solidA = 1;\n");
+
+        let (status, body, kind) =
+            read(dir.path(), "chunks/solid-b.css", "text/css; charset=utf-8").await;
+        assert_eq!((status, kind), ("200 OK", "text/css; charset=utf-8"));
+        assert_eq!(body, b".solid{color:blue}\n");
+
+        let (status, body, kind) =
+            read(dir.path(), "chunks/solo-xz.js", "text/javascript; charset=utf-8").await;
+        assert_eq!((status, kind), ("200 OK", "text/javascript; charset=utf-8"));
+        assert_eq!(body, b"export const solidA = 1;\n.solid{color:blue}\n");
+    }
+
+    assert_eq!(
+        read(dir.path(), "chunks/bad-range.js", "text/javascript; charset=utf-8").await.0,
+        "404 Not Found"
+    );
+    assert_eq!(
+        read(dir.path(), "chunks/corrupt-blk.js", "text/javascript; charset=utf-8").await.0,
+        "404 Not Found"
+    );
+    assert_eq!(
+        read(dir.path(), "chunks/missing.js", "text/javascript; charset=utf-8").await.0,
+        "404 Not Found"
+    );
+    Ok(())
+}

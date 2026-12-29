@@ -77,7 +77,7 @@ pub(super) async fn hub_with(text_bytes: usize) -> Arc<crate::hub::Hub> {
         for notice in [PeerNotice::sessions_from_values(rows), Listed, Connected] {
             hub.peer_notices.send((name.to_owned(), peer.generation, notice)).await.unwrap();
         }
-        tokio::time::timeout(Duration::from_secs(30), settled.wait_for(|n| *n >= 1))
+        crate::timeout(Duration::from_secs(30), settled.wait_for(|n| *n >= 1))
             .await
             .expect("the hub applies the notices")
             .unwrap();
@@ -134,7 +134,7 @@ impl Client {
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
         self.input.send(Message::request(id, m, params).to_line()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(120), rx)
+        crate::timeout(Duration::from_secs(120), rx)
             .await
             .unwrap_or_else(|_| panic!("{m}: the reply comes"))
             .unwrap()

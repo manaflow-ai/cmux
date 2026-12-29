@@ -344,7 +344,7 @@ async fn run_git(
         }
         Ok(stdout)
     };
-    tokio::time::timeout(GIT_TIMEOUT, execution)
+    crate::timeout(GIT_TIMEOUT, execution)
         .await
         .map_err(|_| RpcError::new("deadline-exceeded", "git command timed out"))?
 }

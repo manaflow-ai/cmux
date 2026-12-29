@@ -344,18 +344,36 @@ pub fn enroll_with_invite(
     }
 }
 
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
 fn verification_uri(response: &Value, begun: &Begun) -> Option<String> {
     let text = response.get("verification_uri")?.as_str()?;
-    if text.len() > 2048
-        || text.to_ascii_lowercase().contains(&begun.collect_secret().to_ascii_lowercase())
-    {
+    if text.len() > 2048 || contains_ignore_ascii_case(text, begun.collect_secret()) {
         return None;
     }
     let uri = url::Url::parse(text).ok()?;
-    let query = uri.query_pairs().collect::<Vec<_>>();
-    (uri.scheme()=="https" && uri.host_str().is_some() && uri.username().is_empty()
-        && uri.password().is_none() && uri.path()=="/pair" && uri.fragment().is_none()
-        && matches!(query.as_slice(),[(key,value)] if key.as_ref()=="c" && value.as_ref()==begun.code.as_str()))
+    let mut pairs = uri.query_pairs();
+    let single_code_pair = pairs
+        .next()
+        .is_some_and(|(key, value)| key.as_ref() == "c" && value.as_ref() == begun.code.as_str())
+        && pairs.next().is_none();
+    (uri.scheme() == "https"
+        && uri.host_str().is_some()
+        && uri.username().is_empty()
+        && uri.password().is_none()
+        && uri.path() == "/pair"
+        && uri.fragment().is_none()
+        && single_code_pair)
         .then(|| uri.to_string())
 }
 

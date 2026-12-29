@@ -945,7 +945,7 @@ impl WorkspaceService {
             if !active {
                 return;
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            if crate::timeout_at(deadline, notified).await.is_err() {
                 return;
             }
         }

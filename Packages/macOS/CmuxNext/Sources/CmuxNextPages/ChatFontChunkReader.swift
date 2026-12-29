@@ -38,6 +38,9 @@ public nonisolated struct ChatFontChunkReader: Sendable {
             if resolved.lastPathComponent.hasSuffix(PagePackedFile.suffix) {
                 let logical = URL(fileURLWithPath: String(resolved.path.dropLast(PagePackedFile.suffix.count)))
                 raw = PagePackedFile.read(logical)
+            } else if resolved.lastPathComponent.hasSuffix(PagePackedFile.xzSuffix) {
+                let logical = URL(fileURLWithPath: String(resolved.path.dropLast(PagePackedFile.xzSuffix.count)))
+                raw = PagePackedFile.read(logical)
             } else {
                 raw = try? Data(blockingContentsOf: resolved, options: .mappedIfSafe)
             }
@@ -73,8 +76,11 @@ public nonisolated struct ChatFontChunkReader: Sendable {
         guard filename.hasPrefix(prefix) else { return false }
         var tail = filename.dropFirst(prefix.count)
         let packedSuffix = ".js" + PagePackedFile.suffix
+        let xzPackedSuffix = ".js" + PagePackedFile.xzSuffix
         if tail.hasSuffix(packedSuffix) {
             tail = tail.dropLast(packedSuffix.count)
+        } else if tail.hasSuffix(xzPackedSuffix) {
+            tail = tail.dropLast(xzPackedSuffix.count)
         } else if tail.hasSuffix(".js") {
             tail = tail.dropLast(".js".count)
         } else {
@@ -90,19 +96,23 @@ public nonisolated struct ChatFontChunkReader: Sendable {
     }
 
     private func archivedChunkNames(in resolvedDirectory: URL) -> [String] {
-        let archiveMagic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
-        let headerSize = 12
-        let entrySize = 16
+        let archiveV1Magic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
+        let archiveV2Magic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x32] // "CMUXPK02"
         let archive = resolvedDirectory.appendingPathComponent(PagePackedFile.archiveName)
             .standardizedFileURL.resolvingSymlinksInPath()
         guard archive.deletingLastPathComponent().path == resolvedDirectory.path,
               let mapped = try? Data(blockingContentsOf: archive, options: .mappedIfSafe) else { return [] }
         return mapped.withUnsafeBytes { raw -> [String] in
             let total = raw.count
-            guard total >= headerSize, let base = raw.baseAddress else { return [] }
-            for i in 0..<archiveMagic.count where raw[i] != archiveMagic[i] { return [] }
+            guard total >= 12, let base = raw.baseAddress else { return [] }
+            let isV1 = (0..<8).allSatisfy { raw[$0] == archiveV1Magic[$0] }
+            let isV2 = !isV1 && total >= 16 && (0..<8).allSatisfy { raw[$0] == archiveV2Magic[$0] }
+            guard isV1 || isV2 else { return [] }
+            let headerSize = isV2 ? 16 : 12
+            let entrySize = isV2 ? 20 : 16
             let count = UInt64(readLE32(raw, at: 8))
-            let tableEnd = UInt64(headerSize) + count * UInt64(entrySize)
+            let blockCount = isV2 ? UInt64(readLE32(raw, at: 12)) : 0
+            let tableEnd = UInt64(headerSize) + count * UInt64(entrySize) + blockCount * 8
             guard count > 0, tableEnd <= UInt64(total) else { return [] }
             var names: [String] = []
             names.reserveCapacity(Int(count))
@@ -112,7 +122,12 @@ public nonisolated struct ChatFontChunkReader: Sendable {
                 let nameLen = UInt64(readLE32(raw, at: rec + 4))
                 guard nameOff >= tableEnd, nameOff + nameLen <= UInt64(total) else { return [] }
                 let bytes = UnsafeRawBufferPointer(start: base.advanced(by: Int(nameOff)), count: Int(nameLen))
-                names.append(String(decoding: bytes, as: UTF8.self))
+                let decoded = String(decoding: bytes, as: UTF8.self)
+                if decoded.hasSuffix(PagePackedFile.xzSuffix) {
+                    names.append(String(decoded.dropLast(PagePackedFile.xzSuffix.count)))
+                } else {
+                    names.append(decoded)
+                }
             }
             return names
         }

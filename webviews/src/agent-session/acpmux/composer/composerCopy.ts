@@ -41,8 +41,10 @@ export function composerCopy(
   whole: boolean,
   staged: readonly ComposerAttachment[],
 ): ComposerCopy | undefined {
-  const byId = new Map(staged.map((attachment) => [attachment.id, attachment]));
-  const inText = new Set(parts.flatMap((part) => ("id" in part ? [part.id] : [])));
+  const byId = new Map<string, ComposerAttachment>();
+  for (const attachment of staged) byId.set(attachment.id, attachment);
+  const inText = new Set<string>();
+  for (const part of parts) if ("id" in part) inText.add(part.id);
   const copy: ComposerCopy = { text: "", items: [], parts: [] };
   const add = (attachment: ComposerAttachment | undefined) => {
     const item = attachment && copyItem(attachment);
@@ -64,7 +66,11 @@ export function composerCopy(
 /// Pictures larger than this together stay the host's to write (base64 characters, about 24 MB).
 const IMMEDIATE_IMAGE_CHARS = 32 << 20;
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => HTML_ESCAPES[char]!);
+const HTML_ESCAPE_RE = /[&<>"]/g;
+const IMAGE_MIME_RE = /^image\/[a-z0-9.+-]+$/i;
+const SVG_RE = /svg/i;
+const CRLF_RE = /\r\n?/g;
+const escapeHtml = (text: string) => text.replace(HTML_ESCAPE_RE, (char) => HTML_ESCAPES[char]!);
 
 /// The copy as HTML the copy event itself puts on the pasteboard, at once: the text and each image
 /// whose bytes the page holds, in order, as `data:` pictures. The host's write (`writeComposerCopy`:
@@ -75,18 +81,20 @@ const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => HTML_ESCA
 export function immediateCopyHtml(copy: ComposerCopy): string | undefined {
   let budget = IMMEDIATE_IMAGE_CHARS;
   let pictures = 0;
-  const body = copy.parts
-    .map((part) => {
-      if ("text" in part) return escapeHtml(part.text);
-      const item = copy.items[part.item];
-      if (!item || !("data" in item) || !/^image\/[a-z0-9.+-]+$/i.test(item.mimeType)) return "";
-      if (/svg/i.test(item.mimeType) || item.data.length > budget) return "";
-      budget -= item.data.length;
-      pictures++;
-      // l10n-allow: clipboard HTML markup, not words a person reads
-      return `<img src="data:${item.mimeType.toLowerCase()};base64,${item.data}" alt="${escapeHtml(item.name)}">`;
-    })
-    .join("");
+  let body = "";
+  for (const part of copy.parts) {
+    if ("text" in part) {
+      body += escapeHtml(part.text);
+      continue;
+    }
+    const item = copy.items[part.item];
+    if (!item || !("data" in item) || !IMAGE_MIME_RE.test(item.mimeType)) continue;
+    if (SVG_RE.test(item.mimeType) || item.data.length > budget) continue;
+    budget -= item.data.length;
+    pictures++;
+    // l10n-allow: clipboard HTML markup, not words a person reads
+    body += `<img src="data:${item.mimeType.toLowerCase()};base64,${item.data}" alt="${escapeHtml(item.name)}">`;
+  }
   return pictures ? `<span style="white-space: pre-wrap">${body}</span>` : undefined;
 }
 
@@ -229,7 +237,7 @@ function clipboardCopy(rawHTML: string, copyID: string): Remembered | undefined 
 /// was copied from), or a file from the pasteboard.
 export type PastePart = { text: string } | { id: string } | { file: File };
 
-const lines = (text: string) => text.replace(/\r\n?/g, "\n");
+const lines = (text: string) => text.replace(CRLF_RE, "\n");
 
 /// How a paste of a copy made here goes back in, in its order; none for any other paste (the field's
 /// and the intake's own paste take it). The host puts a unique marker in the clipboard's HTML:
@@ -251,27 +259,44 @@ export function pastePlan(
   if (!copyID) return undefined;
   if (copy?.copyID !== copyID) copy = clipboardCopy(rawHTML, copyID);
   if (!copy) return undefined;
-  const files = [...data.files];
+  const files = data.files;
   const text = lines(data.getData("text/plain"));
   /// Each item's file in the paste, by item.
   const fileOf = new Map<number, File>();
   if (files.length) {
     if (!copy.files) return undefined;
-    const kept = copy.files.flatMap((name, item) => (name === null ? [] : [{ item, name }]));
-    if (kept.length !== files.length || kept.some((each, index) => files[index]!.name !== each.name)) return undefined;
+    let fileIndex = 0;
+    for (let item = 0; item < copy.files.length; item++) {
+      const name = copy.files[item];
+      if (name === null) continue;
+      const file = files[fileIndex];
+      if (!file || file.name !== name) return undefined;
+      fileOf.set(item, file);
+      fileIndex += 1;
+    }
+    if (fileIndex !== files.length) return undefined;
     // A text WebKit does give is the copy's own.
     if (text && text !== lines(copy.text)) return undefined;
-    kept.forEach((each, index) => fileOf.set(each.item, files[index]!));
   } else if (!copy.text || text !== lines(copy.text)) return undefined;
-  const ids = copy.parts.flatMap((part) => ("id" in part ? [part.id] : []));
-  const byId = ids.length > 0 && ids.every(known);
+  let idCount = 0;
+  let allKnown = true;
+  for (const part of copy.parts) {
+    if (!("id" in part)) continue;
+    idCount += 1;
+    if (allKnown && !known(part.id)) allKnown = false;
+  }
+  const byId = idCount > 0 && allKnown;
   if (!byId && !files.length) return undefined;
-  return copy.parts.flatMap((part): PastePart[] => {
-    if ("text" in part) return [{ text: part.text }];
-    if (byId) return [{ id: part.id }];
-    const file = fileOf.get(part.item);
-    return file ? [{ file }] : [];
-  });
+  const out: PastePart[] = [];
+  for (const part of copy.parts) {
+    if ("text" in part) out.push({ text: part.text });
+    else if (byId) out.push({ id: part.id });
+    else {
+      const file = fileOf.get(part.item);
+      if (file) out.push({ file });
+    }
+  }
+  return out;
 }
 
 /// Pastes a composer put in itself (`pastePlan`): the intake's own paste listener leaves them.

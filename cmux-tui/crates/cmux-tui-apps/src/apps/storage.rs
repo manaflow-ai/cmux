@@ -64,7 +64,17 @@ fn invalid(message: &str) -> StorageError {
 /// `<prefix>_<first 16 hex of sha256(app id)>`: app ids never reach SQL text.
 fn hashed(prefix: &str, app: &str) -> String {
     let digest = Sha256::digest(app.as_bytes());
-    format!("{prefix}_{}", digest.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
+    let mut out = String::with_capacity(prefix.len() + 1 + 16);
+    out.push_str(prefix);
+    out.push('_');
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &b in digest.get(..8).unwrap_or_default() {
+        let hi = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        out.push(char::from(hi));
+        out.push(char::from(lo));
+    }
+    out
 }
 
 fn table(app: &str) -> String {
@@ -80,14 +90,17 @@ fn replica(app: &str) -> String {
 /// unpadded; a row that comes without one (an `appkv.list` page) gets it here.
 pub fn row_key(app: &str, key: &str) -> String {
     use base64::Engine as _;
-    let digest = Sha256::digest(format!("{app}\0{key}").as_bytes());
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    let mut hasher = Sha256::new();
+    hasher.update(app.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(key.as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
 fn mint_key() -> String {
     let mut bytes = [0u8; 12];
     let _ = getrandom::fill(&mut bytes);
-    format!("appkv-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    super::hex_lower_prefixed("appkv-", &bytes)
 }
 
 fn mark(changed: &mut Changed, app: &str, key: &str) {

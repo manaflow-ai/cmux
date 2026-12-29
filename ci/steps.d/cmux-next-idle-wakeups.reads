@@ -9,6 +9,7 @@
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
 .github/workflows/nightly.yml
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
@@ -43,6 +44,8 @@ cmux-tui/crates/acpmux-book/src/**
 cmux-tui/crates/acpmux-build-id/Cargo.toml
 cmux-tui/crates/acpmux-build-id/build.rs
 cmux-tui/crates/acpmux-build-id/src/**
+cmux-tui/crates/acpmux-claude-stdio/Cargo.toml
+cmux-tui/crates/acpmux-claude-stdio/src/**
 cmux-tui/crates/acpmux-client/Cargo.toml
 cmux-tui/crates/acpmux-client/cbindgen.toml
 cmux-tui/crates/acpmux-client/include/**
@@ -57,6 +60,8 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-rpc/Cargo.toml
+cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
@@ -439,6 +444,8 @@ cmux-tui/crates/cmux-tui-cloud-conversations/Cargo.toml
 cmux-tui/crates/cmux-tui-cloud-conversations/src/**
 cmux-tui/crates/cmux-tui-core/**
 cmux-tui/crates/cmux-tui-hooks/**
+cmux-tui/crates/cmux-tui-hosts/Cargo.toml
+cmux-tui/crates/cmux-tui-hosts/src/**
 cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
 cmux-tui/crates/cmux-tui-lib/**
@@ -449,6 +456,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-remote-access/Cargo.toml
 cmux-tui/crates/cmux-tui-remote-access/src/**
+cmux-tui/crates/cmux-tui-stores/Cargo.toml
+cmux-tui/crates/cmux-tui-stores/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml
 cmux-tui/crates/cmux-tui-util/src/**
 cmux-tui/crates/cmux-tui/**

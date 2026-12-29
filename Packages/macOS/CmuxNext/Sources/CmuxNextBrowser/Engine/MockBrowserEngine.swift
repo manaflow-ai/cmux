@@ -1,4 +1,4 @@
-public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextWakeups
+public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextCompat; public import CmuxNextWakeups
 import CmuxNextDesign
 public import Foundation
 public import Observation
@@ -268,13 +268,9 @@ public final class MockBrowserTab: BrowserTab {
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
         commands.append(.find(text, direction))
         guard !text.isEmpty else { return .none }
-        let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-        var count = 0
-        var range = pageText.startIndex..<pageText.endIndex
-        while let found = pageText.range(of: text, options: options, range: range) {
-            count += 1
-            range = found.upperBound..<pageText.endIndex
-        }
+        let haystack = caseSensitive ? pageText : pageText.folding(options: .caseInsensitive, locale: nil)
+        let needle = caseSensitive ? text : text.folding(options: .caseInsensitive, locale: nil)
+        let count = haystack.ranges(of: needle).count
         return BrowserFindResult(matchFound: count > 0, matchCount: count)
     }
 

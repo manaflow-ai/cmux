@@ -425,6 +425,115 @@ def test_drops_tracing_named_resources_and_chrome_internal_webui_pages():
             assert kept_id in after, (kept_id, sorted(after))
 
 
+
+def test_keeps_web_distiller_and_shopping_while_dropping_histograms_and_chrome_only_webui_pages():
+    # Verifies histograms and Chrome-only WebUI maps (whats_new, app_home, data_sharing, etc.)
+    # and cr_components/page_image_service/ are dropped, while keeping IDR_WEB_DISTILLER_*
+    # (Chromium 159's ReadAnythingOmniboxController CHECK-crashes with SIGTRAP when
+    # IDR_WEB_DISTILLER_TRIGGERING_JS is missing), IDR_QUERY_SHOPPING_META_JS, batch_upload,
+    # help_bubble, d3, and IDR_LONG_PAGE_SERIALIZED_MODEL.
+    whats_new = [("whats_new.html", 61001), ("whats_new.js", 61002)]
+    app_home = [("app_home.html", 61010), ("app_home.js", 61011)]
+    data_sharing = [("data_sharing.html", 61020), ("data_sharing_api.html", 61021), ("api.js", 61022)]
+    shared_res = [
+        ("cr_components/page_image_service/browser_proxy.js", 61030),
+        ("cr_components/help_bubble/help_bubble.css.js", 61031),
+        ("d3/d3.min.js", 61032),
+    ]
+    kept_batch = [("batch_upload.html", 61040), ("batch_upload.js", 61041)]
+    named_rows = [
+        (61050, "IDR_QUERY_SHOPPING_META_JS"),
+        (61051, "IDR_WEB_DISTILLER_VIEWER_HTML"),
+        (61052, "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS"),
+        (61053, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+        (61054, "IDR_WEB_DISTILLER_VIEWER_JS"),
+        (61055, "IDR_WEB_DISTILLER_JS"),
+        (61056, "IDR_WEB_DISTILLER_TRIGGERING_JS"),
+    ]
+    maps = [whats_new, app_home, data_sharing, shared_res, kept_batch]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (61001, b"<whats-new>"), (61002, b"whatsNew()"),
+        (61010, b"<apps>"), (61011, b"apps()"),
+        (61020, b"<ds>"), (61021, b"<ds-api>"), (61022, b"ds()"),
+        (61030, b"imgSvc()"), (61031, b"helpBubble()"), (61032, b"d3()"),
+        (61040, b"<batch>"), (61041, b"batch()"),
+        (61050, b"shoppingMeta()"), (61051, b"<html>distiller</html>"),
+        (61052, b"histograms()"), (61053, b"model-bytes"),
+        (61054, b"viewerJs()"), (61055, b"distillerJs()"),
+        (61056, b"$$MIN_SCORE_PLACEHOLDER $$MIN_CONTENT_LENGTH_PLACEHOLDER"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (61001, 61002, 61010, 61011, 61020, 61021, 61022, 61030, 61052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (61031, 61032, 61040, 61041, 61050, 61051, 61053, 61054, 61055, 61056):
+            assert kept_id in after, (kept_id, sorted(after))
+
+
+def test_drops_dead_index_html_webui_maps_small_pages_history_component_and_extra_strings():
+    # Verifies WEBUI_INDEX_PAGES drops Chrome-only index.html maps matched by unique marker
+    # (sync_internals, access_code_cast) while keeping unrelated index.html maps (net-internals),
+    # drops cr_components/history/ and small Chrome-only pages (gcm_internals, profile_internals),
+    # and empties new Chrome-only STRING_PREFIXES in --strings mode.
+    sync_int = [("index.html", 62001), ("sync_node_browser.css", 62002), ("about.js", 62003)]
+    net_int = [("index.html", 62010), ("dns_view.js", 62011), ("main.js", 62012)]
+    gcm_int = [("gcm_internals.html", 62020), ("gcm.js", 62021)]
+    shared_res = [
+        ("cr_components/history/history.mojom-webui.js", 62030),
+        ("cr_components/localized_link/localized_link.js", 62031),
+    ]
+    maps = [sync_int, net_int, gcm_int, shared_res]
+    strings = sorted({p for run in maps for p, _ in run})
+    fw = macho_with_named_table(strings, maps, [])
+    source = pak([
+        (62001, b"<sync>"), (62002, b".sync{}"), (62003, b"sync()"),
+        (62010, b"<net>"), (62011, b"dns()"), (62012, b"net()"),
+        (62020, b"<gcm>"), (62021, b"gcm()"),
+        (62030, b"hist()"), (62031, b"link()"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (62001, 62002, 62003, 62020, 62021, 62030):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (62010, 62011, 62012, 62031):
+            assert kept_id in after, (kept_id, sorted(after))
+
+        # Verify new Chrome-only STRING_PREFIXES in --strings mode.
+        str_hdr = os.path.join(tmp, "cef_pack_strings.h")
+        lpak_path = os.path.join(tmp, "locale.pak")
+        Path(str_hdr).write_text(
+            "#define IDS_MEDIA_ROUTER_CAST_BUTTON 63001\n"
+            "#define IDS_UPDATER_STATUS_TEXT 63002\n"
+            "#define IDS_ASH_SHELF_TOOLTIP 63003\n"
+            "#define IDS_SETTINGS_PRIVACY_TITLE 63004\n"
+        )
+        Path(lpak_path).write_bytes(pak([
+            (63001, b"Cast"), (63002, b"Checking for updates"),
+            (63003, b"Shelf"), (63004, b"Privacy and security"),
+        ]))
+        done_s = subprocess.run([sys.executable, "-I", str(SCRIPT), "--strings", str_hdr, lpak_path],
+                                capture_output=True, text=True)
+        assert done_s.returncode == 0, done_s
+        after_s = read(Path(lpak_path).read_bytes())
+        assert after_s[63001] == b"" and after_s[63002] == b"" and after_s[63003] == b""
+        assert after_s[63004] == b"Privacy and security"
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

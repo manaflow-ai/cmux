@@ -3,7 +3,7 @@
 // size from a menu (or the corner, or size chips, per the edit look), takes a drag along the grid and
 // Option-Left or Option-Right, and closes with its minus or Delete. Every edit is the daemon's
 // (`apps.widgets.layout.edit`); this only reads the gesture.
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { WidgetSize } from "../../../apps/scene/widgetsClient";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
@@ -12,6 +12,7 @@ import { useNt } from "./strings";
 import { useSizeName } from "./useSizeName";
 import { droppedCell, movedCell } from "./widgetEditingModel";
 import { cssEscape } from "../../../cssEscape";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How edit mode offers a resize: Apple's size menu (badge), a corner that steps to the next size
 /// (corner), or the sizes as chips under the tile (chips).
@@ -52,26 +53,77 @@ export function GridWidgetFrame({
   const sizeName = useSizeName();
   const [drop, setDrop] = useState<"before" | "after">();
   const [dragging, setDragging] = useState(false);
+  const focusFrameRef = useRef<number | null>(null);
+  const stopFocusVisibilityRef = useRef<(() => void) | null>(null);
+  const cancelFocusFrame = () => {
+    if (focusFrameRef.current !== null) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = null;
+    }
+    stopFocusVisibilityRef.current?.();
+    stopFocusVisibilityRef.current = null;
+  };
+  useEffect(() => cancelFocusFrame, []);
   const move = (instance: string, next: string[]) => {
-    if (next.join("\n") !== order.join("\n")) onMove(instance, next);
+    if (next.length === order.length) {
+      let same = true;
+      for (let i = 0; i < next.length; i++) {
+        if (next[i] !== order[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return false;
+    }
+    onMove(instance, next);
+    return true;
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Delete" || event.key === "Backspace") {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       onRemove();
-    } else if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    } else if (
+      event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
       event.preventDefault();
-      move(id, movedCell(order, id, event.key === "ArrowLeft" ? -1 : 1));
+      if (!move(id, movedCell(order, id, event.key === "ArrowLeft" ? -1 : 1))) return;
       // The move draws the tile in a new place: keep the keyboard on it.
       const page = event.currentTarget.ownerDocument;
-      requestAnimationFrame(() =>
-        focusRoute(
-          page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
-          "person",
-          "the widget the person moved with Option-arrow keeps the keyboard",
-        ),
-      );
+      cancelFocusFrame();
+      const arm = () => {
+        if (isPageHidden(page) || focusFrameRef.current !== null) return;
+        focusFrameRef.current = requestAnimationFrame(() => {
+          focusFrameRef.current = null;
+          if (isPageHidden(page)) return;
+          stopFocusVisibilityRef.current?.();
+          stopFocusVisibilityRef.current = null;
+          focusRoute(
+            page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
+            "person",
+            "the widget the person moved with Option-arrow keeps the keyboard",
+          );
+        });
+      };
+      if (typeof page.addEventListener === "function") {
+        stopFocusVisibilityRef.current = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (focusFrameRef.current !== null) {
+              cancelAnimationFrame(focusFrameRef.current);
+              focusFrameRef.current = null;
+            }
+          } else {
+            arm();
+          }
+        }, page);
+      }
+      arm();
     }
   };
   const next = sizes[(sizes.indexOf(size) + 1) % sizes.length] ?? size;

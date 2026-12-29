@@ -6,7 +6,8 @@
 // Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
 // loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { artifactGallery } from "./artifactSandbox";
@@ -22,6 +23,28 @@ import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
 
+class RenderRunningHolder {
+  scope: string;
+  running: boolean;
+
+  constructor(scope: string, running: boolean) {
+    this.scope = scope;
+    this.running = running;
+  }
+
+  commit(scope: string, running: boolean): void {
+    this.scope = scope;
+    this.running = running;
+  }
+
+  start(scope: string): boolean {
+    if (this.scope === scope && this.running) return false;
+    this.scope = scope;
+    this.running = true;
+    return true;
+  }
+}
+
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
   const t = useT();
@@ -30,48 +53,78 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const { sessionId, onAction } = useContext(RenderActionContext);
   const contentKey = call.path ? `path:${call.path}` : call.html;
   const runKey = renderRunKey(sessionId, contentKey);
-  const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
+  const renderScopeKey = `${runKey}\0${call.html ?? ""}`;
+  const [loadedHtml, setLoadedHtml] = useSessionScopedState<string | undefined>(renderScopeKey, undefined);
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
-  const [expanded, setExpanded] = useState(false);
-  const [running, setRunning] = useState(() => ranRenders.has(runKey));
-  const [left, setLeft] = useState(false);
+  const [expanded, setExpanded] = useSessionScopedState(renderScopeKey, false);
+  // Snapshot `ranRenders.has(runKey)` per scope and hold it while mounted so 256-entry cache
+  // eviction never tears down an already-running preview on a later re-render.
+  const [runningHolder] = useState(() => new RenderRunningHolder(renderScopeKey, ranRenders.has(runKey)));
+  const [, setRunTick] = useState(0);
+  const running = runningHolder.scope === renderScopeKey ? runningHolder.running : ranRenders.has(runKey);
+  useLayoutEffect(() => {
+    runningHolder.commit(renderScopeKey, running);
+  }, [runningHolder, renderScopeKey, running]);
+  const [left, setLeft] = useSessionScopedState(renderScopeKey, false);
   const loads = useRef(0);
+  const mountedRef = useRef(true);
+  const openingRef = useRef(false);
+  const openSeqRef = useRef(0);
   useEffect(() => {
-    setRunning(ranRenders.has(runKey));
-    setLoadedHtml(call.html ? call.html : undefined);
-    setLeft(false);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      openSeqRef.current += 1;
+      openingRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    openSeqRef.current += 1;
+    openingRef.current = false;
     loads.current = 0;
   }, [runKey, call.html]);
   useEffect(() => {
     if (!endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
-    void readRenderPage(call.path).then((html) => {
-      if (!cancelled && html) setLoadedHtml(html);
-    });
+    void readRenderPage(call.path).then(
+      (html) => {
+        if (!cancelled && html) setLoadedHtml(html);
+      },
+      () => {},
+    );
     return () => {
       cancelled = true;
     };
-  }, [endpoint, running, effectiveHtml, call.path]);
+  }, [endpoint, running, effectiveHtml, call.path, setLoadedHtml]);
   const openArtifact = () => {
     if (!open) return;
     if (effectiveHtml) {
       open({ kind: "html", lang: "html", code: effectiveHtml, ...(card && { render: card }) });
       return;
     }
-    if (!endpoint || !call.path) return;
-    void readRenderPage(call.path).then((html) => {
-      if (!html) return;
-      setLoadedHtml(html);
-      open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
-    });
+    if (!endpoint || !call.path || openingRef.current) return;
+    openingRef.current = true;
+    const seq = ++openSeqRef.current;
+    void readRenderPage(call.path)
+      .then(
+        (html) => {
+          if (!mountedRef.current || openSeqRef.current !== seq || !html) return;
+          setLoadedHtml(html);
+          open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
+        },
+        () => {},
+      )
+      .finally(() => {
+        if (openSeqRef.current === seq) openingRef.current = false;
+      });
   };
   const run = () => {
     if (!endpoint) return;
     rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
-    setRunning(true);
+    if (runningHolder.start(renderScopeKey)) setRunTick((tick) => tick + 1);
   };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;

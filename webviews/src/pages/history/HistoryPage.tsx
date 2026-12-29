@@ -70,7 +70,8 @@ const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
-  return !event.metaKey && !event.ctrlKey && !event.altKey;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
+  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }
 
 export function HistoryPage({
@@ -512,7 +513,7 @@ const HistoryRow = memo(function HistoryRow({
       }}
       onDoubleClick={() => onOpen(entry)}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key !== "Enter" || !plain(event)) return;
         event.preventDefault();
         event.stopPropagation();
         onOpen(entry);

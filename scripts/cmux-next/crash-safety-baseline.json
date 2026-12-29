@@ -18,10 +18,12 @@
    "cmux-terminal-client": 1,
    "cmux-tui": 71,
    "cmux-tui-apps": 21,
-   "cmux-tui-core": 157,
+   "cmux-tui-core": 154,
    "cmux-tui-hooks": 10,
+   "cmux-tui-hosts": 1,
    "cmux-tui-platform": 1,
    "cmux-tui-remote-access": 1,
+   "cmux-tui-stores": 1,
    "cmux-tui-util": 1,
    "cmux-wg": 3
   },
@@ -39,7 +41,7 @@
    "cmux-terminal-client": 30,
    "cmux-tui": 429,
    "cmux-tui-apps": 44,
-   "cmux-tui-core": 1035,
+   "cmux-tui-core": 1024,
    "cmux-tui-platform": 16,
    "cmux-tui-remote-access": 5,
    "cmux-tui-util": 12
@@ -109,7 +111,8 @@
     "cmux-scope": 1,
     "cmux-server": 1,
     "cmux-tui": 1,
-    "cmux-tui-core": 3
+    "cmux-tui-core": 2,
+    "cmux-tui-hosts": 1
    },
    "unwrap": {
     "acpmux": 7

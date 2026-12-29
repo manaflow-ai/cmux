@@ -254,9 +254,21 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
-    const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
-    measure();
-    return observeElementResize(node, measure);
+    const readLong = () => node.scrollHeight - node.clientHeight > 1;
+    let lastLong: boolean | undefined;
+    if (node.clientHeight > 0) {
+      lastLong = readLong();
+      setLong(lastLong);
+    }
+    return observeElementResize(node, () => {
+      if (node.clientHeight <= 0) return;
+      const next = readLong();
+      if (next === lastLong) return;
+      lastLong = next;
+      return () => {
+        setLong(next);
+      };
+    });
   }, [text, open]);
   return (
     <div className="cv-subsession__cut">

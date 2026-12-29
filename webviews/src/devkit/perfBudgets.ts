@@ -279,15 +279,16 @@ export function startPerfBudgets(win: Window = window, options: PerfBudgetsOptio
   // still-surface: one observer on every marked surface the breadth walk finds as it is added, counting
   // its node and attribute changes per second while no key or pointer input explains them.
   const stillSeen = new WeakSet<Element>();
-  /** Each surface's seconds (page time / 1000, floored) with a redraw, the last ten at most. */
-  const stillRedrawn = new WeakMap<Element, number[]>();
+  /** Each surface's seconds (page time / 1000, floored) with a redraw, in an O(1) circular ring. */
+  const stillRedrawn = new WeakMap<Element, { items: number[]; head: number; count: number; last: number }>();
   let lastInput = Number.NEGATIVE_INFINITY;
   // One call is one batch of changes, one React commit: each surface it touched counts one redraw.
   const stillChanged = (records: MutationRecord[]) => {
     const at = now();
     if (at - lastInput < 1000 || settling() || isPageHidden(doc)) return;
     const touched = new Set<Element>();
-    for (const record of records) {
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!;
       // A text node that changes in place (a running time) is the leaf doing its job.
       if (record.type === "characterData") continue;
       const target = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
@@ -295,13 +296,28 @@ export function startPerfBudgets(win: Window = window, options: PerfBudgetsOptio
       if (surface) touched.add(surface);
     }
     const second = Math.floor(at / 1000);
+    const cutoff = second - STILL_WINDOW_S;
     for (const surface of touched) {
-      const seconds = stillRedrawn.get(surface) ?? [];
-      if (seconds.at(-1) !== second) seconds.push(second);
-      while (seconds.length > 0 && seconds[0]! <= second - STILL_WINDOW_S) seconds.shift();
-      stillRedrawn.set(surface, seconds);
-      if (seconds.length > budgets.stillSeconds)
-        violate("still-surface", describeNode(surface), seconds.length, budgets.stillSeconds, " of 10 s redrawn");
+      let winRing = stillRedrawn.get(surface);
+      if (!winRing) {
+        winRing = { items: [], head: 0, count: 0, last: Number.NaN };
+        stillRedrawn.set(surface, winRing);
+      }
+      while (winRing.count > 0 && winRing.items[winRing.head]! <= cutoff) {
+        winRing.head = (winRing.head + 1) % STILL_WINDOW_S;
+        winRing.count -= 1;
+      }
+      if (winRing.count === 0 || winRing.last !== second) {
+        if (winRing.count >= STILL_WINDOW_S) {
+          winRing.head = (winRing.head + 1) % STILL_WINDOW_S;
+          winRing.count -= 1;
+        }
+        winRing.items[(winRing.head + winRing.count) % STILL_WINDOW_S] = second;
+        winRing.count += 1;
+        winRing.last = second;
+      }
+      if (winRing.count > budgets.stillSeconds)
+        violate("still-surface", describeNode(surface), winRing.count, budgets.stillSeconds, " of 10 s redrawn");
     }
   };
   const stillObserver = new (win as unknown as { MutationObserver: typeof MutationObserver }).MutationObserver(

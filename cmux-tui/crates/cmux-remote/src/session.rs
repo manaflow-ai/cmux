@@ -102,7 +102,7 @@ impl Drop for CloseUncommittedLink {
         let Some(link) = self.0.take() else { return };
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         runtime.spawn(async move {
-            let _ = tokio::time::timeout(RECONNECT_CLEANUP_TIMEOUT, link.close()).await;
+            let _ = crate::timeout(RECONNECT_CLEANUP_TIMEOUT, link.close()).await;
         });
     }
 }

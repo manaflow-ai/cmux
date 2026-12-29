@@ -134,7 +134,7 @@ pub async fn connect(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     request.headers_mut().insert(HEADER, value);
     let (ws, _) =
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::client_async(request, stream))
+        crate::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::client_async(request, stream))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "acpmux upgrade timed out"))?
             .map_err(io::Error::other)?;

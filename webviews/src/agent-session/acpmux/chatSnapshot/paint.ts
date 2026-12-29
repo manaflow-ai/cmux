@@ -141,16 +141,26 @@ function inertCopy(root: ParentNode): void {
 
 /// Declarative shadow roots of the copy (an edit card's diff) get their adopted sheets.
 function adoptShadowSheets(root: ParentNode, sheets: CSSStyleSheet[]): void {
-  for (const element of Array.from(root.querySelectorAll(`[${SNAPSHOT_SHEETS_ATTRIBUTE}]`))) {
+  const elements = root.querySelectorAll(`[${SNAPSHOT_SHEETS_ATTRIBUTE}]`);
+  for (let i = 0; i < elements.length; i += 1) {
+    const element = elements[i]!;
     const shadow = element.shadowRoot;
-    if (shadow) {
-      const picked = (element.getAttribute(SNAPSHOT_SHEETS_ATTRIBUTE) ?? "")
-        .split(",")
-        .map((index) => sheets[Number(index)])
-        .filter((sheet): sheet is CSSStyleSheet => !!sheet);
-      shadow.adoptedStyleSheets = picked;
-      adoptShadowSheets(shadow, sheets);
+    if (!shadow) continue;
+    const raw = element.getAttribute(SNAPSHOT_SHEETS_ATTRIBUTE) ?? "";
+    const picked: CSSStyleSheet[] = [];
+    if (raw) {
+      let start = 0;
+      while (start <= raw.length) {
+        const comma = raw.indexOf(",", start);
+        const end = comma < 0 ? raw.length : comma;
+        const sheet = sheets[Number(raw.slice(start, end))];
+        if (sheet) picked.push(sheet);
+        if (comma < 0) break;
+        start = comma + 1;
+      }
     }
+    shadow.adoptedStyleSheets = picked;
+    adoptShadowSheets(shadow, sheets);
   }
 }
 
@@ -285,7 +295,11 @@ export function paintSnapshot(
   host.style.cssText =
     "position:fixed;inset:0;display:block;z-index:var(--layer-debug);pointer-events:none;contain:strict;margin:0;padding:0;border:0;opacity:0";
   const shadow = host.attachShadow({ mode: "open" });
-  const sheets = snapshot.sheets.map((text) => sheetOf(view, text)).filter((s): s is CSSStyleSheet => !!s);
+  const sheets: CSSStyleSheet[] = [];
+  for (let i = 0; i < snapshot.sheets.length; i += 1) {
+    const sheet = sheetOf(view, snapshot.sheets[i]!);
+    if (sheet) sheets.push(sheet);
+  }
   // The shadow root's own sheets cascade before its adopted ones: the page's rules (with its root
   // rules rewritten), then the copy's other sheets, then the still rule, as the page had them.
   const pageHref = (pageSheet as HTMLLinkElement).href;

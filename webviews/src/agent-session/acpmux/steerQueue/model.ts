@@ -70,17 +70,21 @@ export function steerQueue({ sessions, now, log = [] }: SteerQueueInput): SteerI
 
 /// A queue row of `session`, in the queue for `reason`.
 export function steerItem(session: AcpmuxSessionEntry, reason: SteerReason, last: SteerAct | undefined): SteerItem {
-  return {
+  const item: SteerItem = {
     sessionId: session.sessionId,
     title: session.displayTitle || sessionTitle(session),
     reason,
-    ...optional("line", steerLine(session, reason)),
-    ...optional("host", session.hostKind === "cloud" || session.peer ? session.host : undefined),
-    ...optional("harness", session.harness),
-    ...optional("at", activityTime(session)),
     running: reason === "running" || reason === "stalled",
-    ...(last ? { last } : {}),
   };
+  const line = steerLine(session, reason);
+  if (line !== undefined && line !== "") item.line = line;
+  const host = session.hostKind === "cloud" || session.peer ? session.host : undefined;
+  if (host !== undefined && host !== "") item.host = host;
+  if (session.harness !== undefined && session.harness !== "") item.harness = session.harness;
+  const at = activityTime(session);
+  if (at !== undefined) item.at = at;
+  if (last) item.last = last;
+  return item;
 }
 
 /// `steerReason` before the clock: a working chat is `working`, stalled or running by its age.
@@ -136,5 +140,18 @@ export function nextFocus(count: number, index: number): number {
   return index + 1 < count ? index + 1 : index - 1;
 }
 
-const optional = <K extends string, V>(key: K, value: V | undefined) =>
-  (value === undefined || value === "" ? {} : { [key]: value }) as Partial<Record<K, V>>;
+/// Whether a keydown toggles the Steer queue overlay (`⌘⇧J` without extra modifiers, repeats, or IME).
+export function isSteerQueueToggleKey(event: {
+  key: string;
+  repeat?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+}): boolean {
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return false;
+  return Boolean(event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "j");
+}

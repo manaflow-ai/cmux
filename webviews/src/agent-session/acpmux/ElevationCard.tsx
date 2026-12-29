@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { Input } from "../../ui/Input";
 import { Surface } from "../../ui/surface/Surface";
 import { toolIcon } from "./conversation/toolRowModel";
 import { usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
 import { commandWords, limitText } from "./elevationCommand";
+import { useSessionScopedState } from "./useSessionScopedState";
 
 /// An agent's ask to run one command as root (acpmux `hub/elevation.rs`, `request_elevation`),
 /// among the chat's asks above the composer. It is an ask card like the permission card (the `ask`
@@ -26,9 +27,9 @@ export function ElevationCard({
 }) {
   const t = useT();
   const language = usePaneLanguage();
-  const [value, setValue] = useState("");
-  const [refused, setRefused] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [value, setValue] = useSessionScopedState(ask.secretId, "");
+  const [refused, setRefused] = useSessionScopedState(ask.secretId, false);
+  const [sending, setSending] = useSessionScopedState(ask.secretId, false);
   const mounted = useRef(true);
   const request = useRef(0);
   const inFlight = useRef(false);
@@ -41,9 +42,6 @@ export function ElevationCard({
   useEffect(() => {
     request.current += 1;
     inFlight.current = false;
-    setValue("");
-    setRefused(false);
-    setSending(false);
   }, [ask.secretId]);
   const elevation = ask.elevation;
   if (!elevation) return null;

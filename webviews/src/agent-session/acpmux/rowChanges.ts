@@ -52,3 +52,40 @@ export function oneRowChange(
 ): { readonly from: number; readonly index: number } | undefined {
   return oneRowChanges.get(rows);
 }
+
+/// Zero-retention chain recording verified pure text appends (`next.text.startsWith(from.text)`),
+/// keyed by row serial so earlier row objects are never retained.
+const rowSerials = new WeakMap<AcpmuxRow, number>();
+let rowSerial = 0;
+const appendFromBySerial = new Map<number, number>();
+
+function rowSerialOf(row: AcpmuxRow): number {
+  let found = rowSerials.get(row);
+  if (found === undefined) rowSerials.set(row, (found = rowSerial += 1));
+  return found;
+}
+
+/// Records that `next.text` is a verified pure append of `from.text`.
+export function markPureTextAppend(next: AcpmuxRow, from: AcpmuxRow): void {
+  if (next === from) return;
+  const nextId = rowSerialOf(next);
+  const fromId = rowSerialOf(from);
+  appendFromBySerial.set(nextId, fromId);
+  if (appendFromBySerial.size > CHAIN) appendFromBySerial.delete(appendFromBySerial.keys().next().value!);
+}
+
+/// Whether `next` is a verified pure text append of `previous` (directly or across up to `CHAIN`
+/// consecutive streaming appends), in O(hops) without scanning the full string prefix.
+export function isPureTextAppend(next: AcpmuxRow, previous: AcpmuxRow): boolean {
+  if (next === previous) return true;
+  const want = rowSerials.get(previous);
+  if (want === undefined) return false;
+  let cur = rowSerials.get(next);
+  for (let hops = 0; cur !== undefined && hops < CHAIN; hops += 1) {
+    const parent = appendFromBySerial.get(cur);
+    if (parent === undefined) return false;
+    if (parent === want) return true;
+    cur = parent;
+  }
+  return false;
+}

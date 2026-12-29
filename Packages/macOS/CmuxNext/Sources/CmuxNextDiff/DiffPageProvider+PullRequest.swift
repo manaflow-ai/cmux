@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// An optional local git capability: push through Rust and open the branch's pull request.

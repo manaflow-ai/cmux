@@ -1,5 +1,6 @@
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 // A typed key's caret scroll runs in the frame that draws the key, not in the key's own task.
 // ProseMirror scrolls the caret into view inside every dispatch that asks for it (each typed
@@ -15,12 +16,28 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 /** The plugin: defers ProseMirror's scroll-to-selection for a collapsed caret to the next frame. */
 export function frameCaretScroll(): Plugin {
   let frame: number | undefined;
+  let pending = false;
   let through = false;
   let target: EditorView | undefined;
+  const docOf = (view: EditorView | undefined) => view?.dom?.ownerDocument;
+  const schedule = () => {
+    const doc = docOf(target);
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    if (typeof requestAnimationFrame !== "function") return;
+    frame ??= requestAnimationFrame(run);
+  };
   const run = () => {
     frame = undefined;
     const view = target;
     if (!view || view.isDestroyed) return;
+    if (isPageHidden(docOf(view))) {
+      pending = true;
+      return;
+    }
+    pending = false;
     through = true;
     try {
       // ProseMirror's own scroll (the other handleScrollToSelection props still asked, a
@@ -41,16 +58,36 @@ export function frameCaretScroll(): Plugin {
       handleScrollToSelection(view) {
         if (through || typeof requestAnimationFrame !== "function" || !view.state.selection.empty) return false;
         target = view;
-        frame ??= requestAnimationFrame(run);
+        schedule();
         return true;
       },
     },
-    view: () => ({
-      destroy() {
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = undefined;
-        target = undefined;
-      },
-    }),
+    view: (editorView) => {
+      const doc = docOf(editorView);
+      const stopVisibility =
+        doc && typeof doc.addEventListener === "function"
+          ? onPageVisibilityChange((hidden) => {
+              if (hidden) {
+                if (frame !== undefined) {
+                  cancelAnimationFrame(frame);
+                  frame = undefined;
+                  pending = true;
+                }
+              } else if (pending && target && !target.isDestroyed) {
+                pending = false;
+                schedule();
+              }
+            }, doc)
+          : () => {};
+      return {
+        destroy() {
+          stopVisibility();
+          if (frame !== undefined) cancelAnimationFrame(frame);
+          frame = undefined;
+          pending = false;
+          target = undefined;
+        },
+      };
+    },
   });
 }

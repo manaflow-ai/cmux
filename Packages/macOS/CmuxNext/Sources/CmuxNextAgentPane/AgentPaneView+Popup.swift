@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 
@@ -126,9 +127,8 @@ extension AgentPaneView {
         // link (Change default size…, `cmux://settings/…`) then had no gesture to spend (AgentPaneNavigation.openOutside)
         // and nothing happened. Renew the credit as a context menu choice does; a posted click grants nothing.
         if event["type"] as? String == "pick" { Self.recordPick(model.transport.gestures, sources: eventSources) }
-        guard JSONSerialization.isValidJSONObject(event),
-              let data = try? JSONSerialization.data(withJSONObject: event) else { return }
-        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-popup', {detail: \(String(decoding: data, as: UTF8.self))}))")
+        guard let value = JSONValue(foundation: event) else { return }
+        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-popup', {detail: \(value.compactText)}))")
     }
 }
 

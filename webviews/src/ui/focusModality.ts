@@ -52,7 +52,22 @@ const NAVIGATION_KEYS = new Set([
 ]);
 
 /** Keys that only modify the next one; pressed alone they leave the ring as it is. */
-const MODIFIER_KEYS = new Set(["Shift", "Meta", "Control", "Alt", "CapsLock", "Fn", "FnLock", "Hyper", "Super", "OS"]);
+const MODIFIER_KEYS = new Set([
+  "Shift",
+  "Meta",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "CapsLock",
+  "Fn",
+  "FnLock",
+  "Hyper",
+  "Super",
+  "OS",
+  "Dead",
+  "Process",
+  "Unidentified",
+]);
 
 /** How long after a navigation key a focus change still counts as that key's: the browser's own
  * Tab move and a handler's `focus()` both land within the key's own task, well inside this. */
@@ -106,6 +121,7 @@ export function earnFocusRing(doc: Document = document): void {
 }
 
 function isNavigationKey(event: KeyboardEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
   return NAVIGATION_KEYS.has(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -135,25 +151,46 @@ export function installFocusModality(doc: Document = document): () => void {
     else view.removeEventListener("pointermove", onPointerMove, true);
   };
 
+  let keyToken = 0;
+  let frame1: number | undefined;
+  let frame2: number | undefined;
+  const cancelFrames = () => {
+    if (frame1 !== undefined) {
+      view.cancelAnimationFrame?.(frame1);
+      frame1 = undefined;
+    }
+    if (frame2 !== undefined) {
+      view.cancelAnimationFrame?.(frame2);
+      frame2 = undefined;
+    }
+  };
   // Taking the ring away also forgets the last navigation key, so a focus move that follows (a
   // click's, or an Escape handler's within the key's window) cannot earn it back.
   const clear = () => {
+    keyToken += 1;
+    cancelFrames();
     navigationKeyAt = Number.NEGATIVE_INFINITY;
     set("pointer");
   };
   // A navigation key's focus moves happen in its own task and the frame after (a focus guard, a
   // handler, an effect, a list focusing its row once drawn). After the second frame the key is
   // spent, so a later focus from code, or from a key the app's router took, cannot borrow it.
-  let keyToken = 0;
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (isNavigationKey(event)) {
       navigationKeyAt = now();
       const token = (keyToken += 1);
-      view.requestAnimationFrame?.(() =>
-        view.requestAnimationFrame(() => {
-          if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
-        }),
-      );
+      cancelFrames();
+      if (view.requestAnimationFrame) {
+        frame1 = view.requestAnimationFrame(() => {
+          frame1 = undefined;
+          if (token !== keyToken) return;
+          frame2 = view.requestAnimationFrame(() => {
+            frame2 = undefined;
+            if (token === keyToken) navigationKeyAt = Number.NEGATIVE_INFINITY;
+          });
+        });
+      }
     } else if (!MODIFIER_KEYS.has(event.key)) clear();
   };
   // Every focus change decides afresh: a navigation key just before it earns the ring; anything
@@ -178,6 +215,8 @@ export function installFocusModality(doc: Document = document): () => void {
   view.addEventListener("wheel", clear, { capture: true, passive: true });
   view.addEventListener("blur", clear);
   return () => {
+    keyToken += 1;
+    cancelFrames();
     view.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("focusin", onFocusIn, true);
     view.removeEventListener("pointerdown", clear, true);

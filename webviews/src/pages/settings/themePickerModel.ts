@@ -27,12 +27,32 @@ export function matchesQuery(name: string, query: string): boolean {
 /** The picker's rows in order. The null choice shows only while nothing is typed; the starred group
  * holds the starred themes that match, then every matching theme follows. */
 export function pickerRows({ names, query, nullChoice, favorites = [] }: PickerRowsInput): string[] {
-  const matched = names.filter((name) => matchesQuery(name, query));
+  const typed = query.trim().toLowerCase();
+  const hasFavorites = favorites.length > 0;
+  const shown = hasFavorites ? new Set<string>() : undefined;
+  const matched: string[] = [];
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i]!;
+    if (typed === "" || name.toLowerCase().includes(typed)) {
+      matched.push(name);
+      shown?.add(name);
+    }
+  }
+  const rows: string[] = [];
+  if (nullChoice && typed === "") rows.push(CONFIG_ROW);
   // The order they were starred, as launch rotation turns through them; a star with no theme drops.
-  const shown = new Set(matched);
-  const group = [...new Set(favorites)].filter((name) => shown.has(name)).map((name) => STARRED_ROW + name);
-  const rows = [...group, ...matched];
-  return nullChoice && query.trim() === "" ? [CONFIG_ROW, ...rows] : rows;
+  if (shown && shown.size > 0) {
+    const seenFav = new Set<string>();
+    for (let i = 0; i < favorites.length; i += 1) {
+      const name = favorites[i]!;
+      if (shown.has(name) && !seenFav.has(name)) {
+        seenFav.add(name);
+        rows.push(STARRED_ROW + name);
+      }
+    }
+  }
+  for (let i = 0; i < matched.length; i += 1) rows.push(matched[i]!);
+  return rows;
 }
 
 /** Whether a row is in the starred group. */

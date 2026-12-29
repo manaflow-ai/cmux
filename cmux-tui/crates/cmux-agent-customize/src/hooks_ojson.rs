@@ -7,13 +7,14 @@
 //! members in file order and leaves every member it is not asked to change
 //! exactly as parsed.
 
-use std::fmt;
+use std::collections::HashMap;
+use std::fmt::{self, Write as _};
 
 use indexmap::IndexMap;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
-use serde_json::value::RawValue;
 
+use crate::ojson::{push_spaces, write_json_str};
 use crate::ordered_json::Members;
 
 /// One JSON value whose objects keep their members in file order.
@@ -100,9 +101,10 @@ impl OJson {
     /// Two-space pretty JSON with a trailing newline, the shape Claude Code
     /// and Codex write themselves.
     pub fn to_pretty(&self) -> String {
-        let mut text = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into());
-        text.push('\n');
-        text
+        let mut out = String::with_capacity(256);
+        write_ojson_pretty(&mut out, self, 0);
+        out.push('\n');
+        out
     }
 
     /// The text to write over `old`, a file this object was read from and then edited: each
@@ -119,27 +121,115 @@ impl OJson {
         if old.trim().is_empty() {
             return None;
         }
-        let mut members = Members::parse(old).ok()?;
-        members.0.retain(|(key, _)| new.contains_key(key));
-        for (key, value) in new {
-            let unchanged = members
-                .get(key)
-                .and_then(|raw| Self::parse(raw.get()).ok())
-                .is_some_and(|before| before == *value);
-            if unchanged {
-                continue;
+        let members = Members::parse(old).ok()?;
+        let mut old_map: HashMap<&str, &str> = HashMap::with_capacity(members.0.len());
+        let mut retained_count = 0usize;
+        // Retained keys from `old` stay in place and any new keys append in `new`'s order, so the
+        // spliced order equals `new.keys()` iff retained old keys form an exact prefix of `new`.
+        let mut new_keys = new.keys();
+        for (key, raw) in &members.0 {
+            if new.contains_key(key) {
+                if new_keys.next() != Some(key) {
+                    return None;
+                }
+                old_map.insert(key.as_str(), raw.get());
+                retained_count = retained_count.saturating_add(1);
             }
-            let text = serde_json::to_string_pretty(value).ok()?.replace('\n', "\n  ");
-            members.set(key, Some(RawValue::from_string(text).ok()?));
         }
-        if !members.0.iter().map(|(key, _)| key).eq(new.keys()) {
+        if retained_count > new.len() {
             return None;
         }
-        let mut text = members.render(0);
-        if old.ends_with('\n') {
-            text.push('\n');
+
+        if new.is_empty() {
+            let mut text = String::with_capacity(3);
+            text.push_str("{}");
+            if old.ends_with('\n') {
+                text.push('\n');
+            }
+            return Some(text);
         }
-        Some(text)
+
+        let mut out = String::with_capacity(old.len().saturating_add(64));
+        out.push_str("{\n");
+        for (idx, (key, value)) in new.iter().enumerate() {
+            if idx > 0 {
+                out.push_str(",\n");
+            }
+            out.push_str("  ");
+            write_json_str(&mut out, key);
+            out.push_str(": ");
+            if let Some(&raw) = old_map.get(key.as_str())
+                && raw_equals_ojson(raw, value)
+            {
+                out.push_str(raw);
+            } else {
+                write_ojson_pretty(&mut out, value, 1);
+            }
+        }
+        out.push_str("\n}");
+        if old.ends_with('\n') {
+            out.push('\n');
+        }
+        Some(out)
+    }
+}
+
+fn raw_equals_ojson(raw: &str, value: &OJson) -> bool {
+    let trimmed = raw.trim();
+    match value {
+        OJson::Null => trimmed == "null",
+        OJson::Bool(true) => trimmed == "true",
+        OJson::Bool(false) => trimmed == "false",
+        OJson::String(s)
+            if trimmed.len() == s.len().saturating_add(2)
+                && trimmed.starts_with('"')
+                && trimmed.ends_with('"')
+                && !trimmed.contains('\\') =>
+        {
+            trimmed.get(1..trimmed.len().saturating_sub(1)) == Some(s.as_str())
+        }
+        _ => OJson::parse(raw).ok().is_some_and(|before| before == *value),
+    }
+}
+
+/// Writes `value` in two-space pretty JSON (matching `serde_json::to_string_pretty`) starting at
+/// nesting depth `depth` (indents subsequent lines by `depth * 2` spaces).
+fn write_ojson_pretty(out: &mut String, value: &OJson, depth: usize) {
+    match value {
+        OJson::Null => out.push_str("null"),
+        OJson::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        OJson::Number(number) => {
+            let _ = write!(out, "{number}");
+        }
+        OJson::String(text) => write_json_str(out, text),
+        OJson::Array(items) if items.is_empty() => out.push_str("[]"),
+        OJson::Object(members) if members.is_empty() => out.push_str("{}"),
+        OJson::Array(items) => {
+            out.push('[');
+            let next = depth.saturating_add(1);
+            for (idx, item) in items.iter().enumerate() {
+                out.push_str(if idx == 0 { "\n" } else { ",\n" });
+                push_spaces(out, next.saturating_mul(2));
+                write_ojson_pretty(out, item, next);
+            }
+            out.push('\n');
+            push_spaces(out, depth.saturating_mul(2));
+            out.push(']');
+        }
+        OJson::Object(members) => {
+            out.push('{');
+            let next = depth.saturating_add(1);
+            for (idx, (key, val)) in members.iter().enumerate() {
+                out.push_str(if idx == 0 { "\n" } else { ",\n" });
+                push_spaces(out, next.saturating_mul(2));
+                write_json_str(out, key);
+                out.push_str(": ");
+                write_ojson_pretty(out, val, next);
+            }
+            out.push('\n');
+            push_spaces(out, depth.saturating_mul(2));
+            out.push('}');
+        }
     }
 }
 
@@ -234,7 +324,7 @@ impl<'de> Visitor<'de> for OJsonVisitor {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<OJson, A::Error> {
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(access.size_hint().unwrap_or(0));
         while let Some(item) = access.next_element()? {
             items.push(item);
         }
@@ -242,7 +332,7 @@ impl<'de> Visitor<'de> for OJsonVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<OJson, A::Error> {
-        let mut members = IndexMap::new();
+        let mut members = IndexMap::with_capacity(access.size_hint().unwrap_or(0));
         while let Some((key, value)) = access.next_entry::<String, OJson>()? {
             members.insert(key, value);
         }

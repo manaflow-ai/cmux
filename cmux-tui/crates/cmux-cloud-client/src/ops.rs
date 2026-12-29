@@ -85,12 +85,10 @@ pub async fn call_with_options<O: Op>(
     if status == 200 && O::CLASS == WireClass::Mutation {
         // A success for another intent cannot complete this capability. Keep
         // the wire envelope intact until its operation and key are checked.
-        let envelope: serde_json::Value =
+        let envelope: MutationEnvelope<'_> =
             serde_json::from_slice(&body).map_err(ApiError::unreadable)?;
-        if envelope.get("op").and_then(serde_json::Value::as_str) != Some(O::NAME)
-            || key.is_some_and(|key| {
-                envelope.get("idempotency_key").and_then(serde_json::Value::as_str) != Some(key)
-            })
+        if envelope.op.as_deref() != Some(O::NAME)
+            || key.is_some_and(|key| envelope.idempotency_key.as_deref() != Some(key))
         {
             return Err(ApiError::unreadable("mutation answer named another operation or key"));
         }
@@ -147,15 +145,20 @@ impl<T, E: WireError> Answer<T, E> {
             Self::Value { value, .. } => Ok(value),
             Self::Refused(error) => {
                 let code = error.code.code().to_owned();
-                let facts = refusals::Facts::read(
-                    Some(&serde_json::json!({"details": error.details})),
-                    None,
-                );
+                let retry_after_s = error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("retry_after_ms"))
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|ms| ms.div_ceil(1000).max(1));
                 let rate_limit = refusals::platform(&code)
                     .is_some_and(|row| row.handling() == refusals::Handling::RetryAfter);
-                let retry_after = (error.retryable
-                    && (rate_limit || facts.retry_after_s.is_some()))
-                .then(|| std::time::Duration::from_secs(facts.wait_s()));
+                let retry_after = (error.retryable && (rate_limit || retry_after_s.is_some()))
+                    .then(|| {
+                        std::time::Duration::from_secs(
+                            retry_after_s.unwrap_or(refusals::DEFAULT_RETRY_AFTER_SECONDS),
+                        )
+                    });
                 Err(ApiError {
                     status: Some(200),
                     tag: None,
@@ -167,6 +170,14 @@ impl<T, E: WireError> Answer<T, E> {
             }
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct MutationEnvelope<'a> {
+    #[serde(default, borrow)]
+    op: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    idempotency_key: Option<std::borrow::Cow<'a, str>>,
 }
 
 fn local(message: String) -> ApiError {

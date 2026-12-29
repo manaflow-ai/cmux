@@ -73,7 +73,7 @@ sim = []
 # Dev only: builds the pause-replay bin above. Never in a shipped build.
 pause-replay = []
 # Dev only: builds the acpmux-protocol-ir bin above. Never in a shipped build.
-protocol-ir = []
+protocol-ir = ["dep:schemars", "cmux-wallpaper-signature/schema"]
 # Another crate's tests' in-process daemon that serves the v2 list (src/test_support.rs; row 7c,
 # cmux-tui-core's list callers). Never in a shipped build: only a crate's dev-dependencies turn it
 # on. Its gates print and compare their rounds through `acpmux_book::gate_rounds`.
@@ -192,7 +192,7 @@ cmux-json.workspace = true
 cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-netwatch.workspace = true
 # The agent dot signature (`session/signature`, src/server/requests/signature.rs).
-cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
+cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature" }
 # The settings file's path and JSONC reader (src/user_settings.rs), the settings owner's.
 cmux-config.workspace = true
 # Auto mode's shared core (src/auto_session/): the Cloud API's types, the holder's state machine
@@ -323,6 +323,8 @@ cmux-image-linear.workspace = true
 unicode-normalization.workspace = true
 wait-timeout.workspace = true
 # The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
+acpmux-rpc = { path = "../acpmux-rpc" }
+acpmux-claude-stdio = { path = "../acpmux-claude-stdio" }
 acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
@@ -334,7 +336,7 @@ memchr.workspace = true
 # The chats page's search by what was said: case-blind word search over held text (src/chats/text.rs).
 aho-corasick = "1"
 # The typed protocol registry (src/protocol): JSON Schema for spec/acpmux-protocol.json.
-schemars = "1"
+schemars = { version = "1", optional = true }
 # The model catalog fetch (src/catalog/fetch.rs): HTTPS only, through the
 # workspace's reqwest and ring rustls provider.
 reqwest.workspace = true
@@ -385,6 +387,9 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+acpmux-claude-stdio = { path = "../acpmux-claude-stdio", features = ["test-support"] }
+cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
+schemars = "1"
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
 futures-util = { version = "0.3", default-features = false, features = ["async-await", "sink", "std"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).

@@ -6,8 +6,8 @@
 
 mod open;
 mod schema;
-mod session_guard;
-mod session_reset;
+use cmux_tui_stores::session_guard;
+use cmux_tui_stores::session_reset;
 
 #[cfg(any(windows, test))]
 pub(crate) use session_guard::session_guard_component;
@@ -51,12 +51,11 @@ pub(crate) use open::{
     open_registry_database, open_registry_database_read_only, open_registry_database_with_flags,
     truncate_wal_after_delete,
 };
-use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 pub(crate) use terminal_snapshot_read::{SessionRows, read_session_rows};
 
@@ -117,10 +116,10 @@ mod public_projection_store;
 mod receipt_env;
 pub(crate) mod registry_connection;
 mod root_identity;
+pub(crate) use cmux_tui_stores::segment_codec;
 use identity_load::{load_or_create_machine_id, load_or_create_resource_effect_pepper};
-pub(crate) mod segment_codec;
 pub(crate) mod terminal_end_prefetch;
-pub(crate) mod wal_durability;
+pub(crate) use cmux_tui_stores::wal_durability;
 pub(crate) use registry_connection::RegistryConnection;
 mod registry_intent;
 pub(crate) use registry_intent::{OwnedTransactionWrite, RegistryIntent, RegistryReceipt};
@@ -167,6 +166,7 @@ use effect_store::{
     create_resource_effect_schema, delete_legacy_sensitive_effect_receipts,
     initialize_resource_input_receipt_retention, recover_resource_effects,
 };
+#[cfg(test)]
 pub(crate) use journal_extensions::JOURNAL_CHECKPOINTS_KEPT;
 use journal_extensions::create_journal_extensions_schema;
 pub use journal_extensions::{
@@ -250,7 +250,8 @@ pub(crate) use topology_close_store::TopologyCloseCommit;
 // binary content to journal rows. Version 14 gives resource API frontend
 // projections one owned envelope instead of storing anonymous projection JSON.
 // Version 15 normalizes legacy terminal exits to the exact public receipt shape.
-pub(crate) const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 =
+    cmux_tui_stores::sqlite_open::WORKSPACE_REGISTRY_SCHEMA_VERSION;
 pub(crate) const RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION: u32 = 2;
 /// The registry runs with `synchronous=NORMAL` in WAL mode
 /// (`wal_durability.rs`): a commit is in the WAL when it returns, which a
@@ -274,20 +275,6 @@ const RESOURCE_EFFECT_PEPPER_SCHEMA_VERSION: i64 = 7;
 const MAX_ID_LEN: usize = 128;
 const MAX_WORKSPACE_KEY_LEN: usize = 256;
 const MAX_LAUNCH_SPEC_BYTES: usize = 1024 * 1024;
-#[cfg(not(test))]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 100_000;
-#[cfg(test)]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 64;
-#[cfg(not(test))]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 512 * 1024 * 1024;
-// A fresh test registry is already close to 1 MiB (one page per table and
-// index); the test bound leaves room for new tables.
-#[cfg(test)]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 2 * 1024 * 1024;
-#[cfg(not(test))]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
-#[cfg(test)]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 1024;
 const RESOURCE_EFFECT_PEPPER_BYTES: usize = 32;
 const RESOURCE_EFFECT_PEPPER_FILE: &str = "resource-effect-pepper";
 const RESOURCE_EFFECT_PEPPER_LOCK_FILE: &str = "resource-effect-pepper.lock";
@@ -297,13 +284,11 @@ const JOURNAL_PLUGIN_GENERATION_META_KEY: &str = "journal_plugin_generation";
 const JOURNAL_AUTO_VACUUM_META_KEY: &str = "journal_auto_vacuum_migrated";
 const RESOURCE_EFFECT_PEPPER_ID_DOMAIN: &[u8] = b"cmux.resource-effect-pepper-id.v1";
 const RESOURCE_INPUT_RECEIPT_DOMAIN: &[u8] = b"cmux.resource-input-receipt.v2";
-pub(crate) const WORKSPACE_REGISTRY_FILE: &str = "workspace-registry.sqlite3";
+pub(crate) use cmux_tui_stores::sqlite_open::WORKSPACE_REGISTRY_FILE;
 /// The first part and the last part of the name that a reset gives a session
 /// folder before it deletes it: `.reset-NAME-KIND-UUID.deleting`, a direct
 /// child of the state root (session_reset.rs). The rollback check reads each
 /// folder with such a name (store_schemas.rs).
-pub(crate) const RESET_DIR_HEAD: &str = ".reset-";
-pub(crate) const RESET_DIR_TAIL: &str = ".deleting";
 
 /// An extra write that runs inside a workspace-registry commit transaction.
 pub(crate) type RegistryTransactionWrite<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
@@ -2192,27 +2177,9 @@ fn transaction_terminal_revision(transaction: &Transaction<'_>) -> anyhow::Resul
 
 const MACHINE_ID_FILE: &str = "machine-id";
 const MACHINE_ID_LOCK_FILE: &str = "machine-id.lock";
-const SESSION_WRITER_LOCK_FILE: &str = "writer.lock";
-const TERMINAL_HOST_PUBLICATION_LOCK_FILE: &str = ".publication.lock";
-#[cfg(test)]
-static RESET_RENAME_SYNC_FAILURE_ROOT: std::sync::Mutex<Option<PathBuf>> =
-    std::sync::Mutex::new(None);
-#[cfg(test)]
-static RESET_DELETE_AFTER_MANIFEST_FILE: std::sync::Mutex<Option<(PathBuf, PathBuf)>> =
-    std::sync::Mutex::new(None);
-
-#[cfg(test)]
-static RESET_DELETE_AFTER_CHILD_VERIFY_FILE: std::sync::Mutex<Option<PathBuf>> =
-    std::sync::Mutex::new(None);
-
+use cmux_tui_stores::sqlite_open::SESSION_WRITER_LOCK_FILE;
 #[cfg(test)]
 static RESET_REMOVE_LEGACY_HOST_RECORD_BEFORE_LIVENESS: std::sync::Mutex<Option<PathBuf>> =
-    std::sync::Mutex::new(None);
-#[cfg(test)]
-static RESET_UNSUPPORTED_CHECKED_DELETION_ROOT: std::sync::Mutex<Option<PathBuf>> =
-    std::sync::Mutex::new(None);
-#[cfg(test)]
-static RESET_RECREATE_SESSION_DIR_AFTER_STAGING: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
 
 #[cfg(test)]
@@ -2454,27 +2421,9 @@ fn ensure_no_registry_at(root: &Path, pepper_path: &Path, schema_floor: i64) -> 
     Ok(())
 }
 
-fn session_storage_component(session: &str) -> String {
-    let mut readable = String::new();
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in session.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-        if readable.len() < 48 && (byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
-            readable.push(char::from(byte));
-        } else if readable.len() < 48 {
-            readable.push('_');
-        }
-    }
-    if readable.is_empty() {
-        readable.push_str("session");
-    }
-    format!("{readable}-{hash:016x}")
-}
+use cmux_tui_stores::sqlite_open::session_storage_component;
 
-pub(crate) fn new_uuid_v4() -> String {
-    try_new_uuid_v4().expect("operating system randomness unavailable")
-}
+pub(crate) use cmux_tui_stores::sqlite_open::new_uuid_v4;
 
 pub(crate) fn try_new_uuid_v4() -> anyhow::Result<String> {
     let mut bytes = [0u8; 16];

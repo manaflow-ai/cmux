@@ -11,6 +11,7 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
@@ -218,11 +219,9 @@ export function Listbox<T>({
     segments: readonly ListboxSegment[];
   } | null>(null);
   const scrollFrame = useRef(0);
-  const readView = useCallback(() => {
-    const node = scroller.current;
-    if (!node) return;
-    const top = node.scrollTop;
-    const height = node.clientHeight;
+  const lastViewRef = useRef({ top: 0, height: 0 });
+  const applyView = useCallback((top: number, height: number) => {
+    lastViewRef.current = { top, height };
     setView((previous) => {
       if (previous.top === top && previous.height === height) return previous;
       const win = latestWindow.current;
@@ -233,6 +232,11 @@ export function Listbox<T>({
       return { top, height };
     });
   }, []);
+  const readView = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    applyView(node.scrollTop, node.clientHeight);
+  }, [applyView]);
   const scheduleReadView = useCallback(() => {
     if (scrollFrame.current) return;
     const win = scroller.current?.ownerDocument.defaultView;
@@ -250,7 +254,16 @@ export function Listbox<T>({
     readView();
     const node = scroller.current;
     if (!node) return;
-    const stopResize = observeElementResize(node, readView);
+    let observing = false;
+    const stopResize = observeElementResize(node, () => {
+      const height = node.clientHeight;
+      if (height <= 0) return;
+      const top = node.scrollTop;
+      if (top === lastViewRef.current.top && height === lastViewRef.current.height) return;
+      const commit = () => applyView(top, height);
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
       stopResize();
       if (scrollFrame.current) {
@@ -258,14 +271,31 @@ export function Listbox<T>({
         scrollFrame.current = 0;
       }
     };
-  }, [ownWindow, readView]);
+  }, [ownWindow, readView, applyView]);
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
-  const rowObserver = useRef<{ onRowResize: () => void; rows: Map<Element, () => void> } | undefined>(undefined);
+  const rowObserver = useRef<
+    | { onRowResize: (entry: ResizeObserverEntry | undefined) => void | (() => void); rows: Map<Element, () => void> }
+    | undefined
+  >(undefined);
   useLayoutEffect(() => {
     if (!ownWindow || typeof ResizeObserver === "undefined") return;
-    const watch = { onRowResize: () => setResized((count) => count + 1), rows: new Map<Element, () => void>() };
+    let scheduled = false;
+    const watch = {
+      onRowResize: (entry: ResizeObserverEntry | undefined): (() => void) | undefined => {
+        const listNode = scroller.current;
+        if (listNode && listNode.clientHeight <= 0) return;
+        if (entry?.contentRect && entry.contentRect.height <= 0 && entry.contentRect.width <= 0) return;
+        if (scheduled) return;
+        scheduled = true;
+        return () => {
+          scheduled = false;
+          flushSync(() => setResized((count) => count + 1));
+        };
+      },
+      rows: new Map<Element, () => void>(),
+    };
     rowObserver.current = watch;
     return () => {
       for (const stop of watch.rows.values()) stop();
@@ -354,6 +384,7 @@ export function Listbox<T>({
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     listKeys(event);
     if (event.defaultPrevented) return;
     // Cmd, Ctrl and Option chords are the app's.
@@ -364,10 +395,10 @@ export function Listbox<T>({
       Home: 0,
       End: last,
     };
-    if (event.key in moves) {
+    if (!event.shiftKey && event.key in moves) {
       event.preventDefault();
       setCurrentHighlight(moves[event.key]);
-    } else if (event.key === "Enter" || event.key === " ") {
+    } else if (!event.shiftKey && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       const item = items[current];
       if (item) onOpen(item);

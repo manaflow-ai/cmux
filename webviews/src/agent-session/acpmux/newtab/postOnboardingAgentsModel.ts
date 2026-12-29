@@ -74,23 +74,26 @@ function preferRow(existing: HarnessRow, candidate: HarnessRow): HarnessRow {
 }
 
 function dedupeAgentRows(rows: readonly HarnessRow[]): HarnessRow[] {
-  const lowerIds = new Set(rows.map((row) => row.harness.toLowerCase()));
+  const lowerIds = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) lowerIds.add(rows[i]!.harness.toLowerCase());
   const byIdentity = new Map<string, HarnessRow>();
   const byName = new Map<string, string>();
   const order: string[] = [];
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const id = row.harness.toLowerCase();
     const dash = id.indexOf("-");
     const base = dash > 0 ? id.slice(0, dash) : undefined;
     // Collapse secondary/transport profiles (opencode-v2, codex-acp, codex-app-server, claude-sr)
     // into their base agent when both exist or share the same display name.
-    const identity =
-      base && (lowerIds.has(base) || base in PRIMARY_ORDER)
-        ? base
-        : canonicalAgentKey(id) in PRIMARY_ORDER
-          ? canonicalAgentKey(id)
-          : id;
+    let identity: string;
+    if (base && (lowerIds.has(base) || base in PRIMARY_ORDER)) {
+      identity = base;
+    } else {
+      const canon = canonicalAgentKey(id);
+      identity = canon in PRIMARY_ORDER ? canon : id;
+    }
     const normName = row.name.trim().toLowerCase();
     const key = byName.get(normName) ?? identity;
     const prev = byIdentity.get(key);
@@ -102,7 +105,9 @@ function dedupeAgentRows(rows: readonly HarnessRow[]): HarnessRow[] {
       byIdentity.set(key, preferRow(prev, row));
     }
   }
-  return order.map((key) => byIdentity.get(key)!);
+  const out: HarnessRow[] = [];
+  for (let i = 0; i < order.length; i += 1) out.push(byIdentity.get(order[i]!)!);
+  return out;
 }
 
 export function selectPostOnboardingRows(
@@ -111,48 +116,72 @@ export function selectPostOnboardingRows(
   health?: Readonly<Record<string, HarnessHealth | undefined>>,
   expanded = false,
 ): HarnessRow[] {
-  const curated = dedupeAgentRows(rows.filter((row) => !HIDDEN_HARNESSES.has(row.harness.toLowerCase())));
-  const hasAntigravity = curated.some((row) => canonicalAgentKey(row.harness) === "antigravity");
-  const agyHealth = health?.antigravity;
-  const withAntigravity: HarnessRow[] = hasAntigravity
-    ? curated
-    : [
-        ...curated,
-        {
-          harness: "antigravity",
-          // l10n-allow: product name
-          name: "Antigravity",
-          mark: "gemini",
-          status: fallbackAntigravityStatus(agyHealth, checking),
-          ...(agyHealth?.login?.trim() ? { login: agyHealth.login.trim() } : {}),
-          ...(INSTALL_COMMANDS.antigravity ? { install: INSTALL_COMMANDS.antigravity } : {}),
-        },
-      ];
+  const allowed: HarnessRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!HIDDEN_HARNESSES.has(row.harness.toLowerCase())) allowed.push(row);
+  }
+  const curated = dedupeAgentRows(allowed);
+  const rankByHarness = new Map<string, number>();
+  const canonByHarness = new Map<string, string>();
+  let hasAntigravity = false;
+  for (let i = 0; i < curated.length; i += 1) {
+    const harness = curated[i]!.harness;
+    const canon = canonicalAgentKey(harness);
+    canonByHarness.set(harness, canon);
+    rankByHarness.set(harness, PRIMARY_ORDER[harness.toLowerCase()] ?? PRIMARY_ORDER[canon] ?? 99);
+    if (canon === "antigravity") hasAntigravity = true;
+  }
+  if (!hasAntigravity) {
+    const agyHealth = health?.antigravity;
+    const agyLogin = agyHealth?.login?.trim();
+    curated.push({
+      harness: "antigravity",
+      // l10n-allow: product name
+      name: "Antigravity",
+      mark: "gemini",
+      status: fallbackAntigravityStatus(agyHealth, checking),
+      ...(agyLogin ? { login: agyLogin } : {}),
+      ...(INSTALL_COMMANDS.antigravity ? { install: INSTALL_COMMANDS.antigravity } : {}),
+    });
+    canonByHarness.set("antigravity", "antigravity");
+    rankByHarness.set("antigravity", PRIMARY_ORDER.antigravity!);
+  }
 
-  const ready = withAntigravity
-    .filter((row) => row.status === "ready")
-    .sort((a, b) => primaryRank(a.harness) - primaryRank(b.harness));
-  const primary = withAntigravity
-    .filter((row) => primaryRank(row.harness) < 99)
-    .sort((a, b) => primaryRank(a.harness) - primaryRank(b.harness));
+  const rankOf = (harness: string) => rankByHarness.get(harness) ?? primaryRank(harness);
+  const ready: HarnessRow[] = [];
+  const primary: HarnessRow[] = [];
+  for (let i = 0; i < curated.length; i += 1) {
+    const row = curated[i]!;
+    if (row.status === "ready") ready.push(row);
+    if (rankOf(row.harness) < 99) primary.push(row);
+  }
+  ready.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
+  primary.sort((a, b) => rankOf(a.harness) - rankOf(b.harness));
+
   const picked: HarnessRow[] = [];
   const seen = new Set<string>();
   const add = (row: HarnessRow) => {
-    const key = canonicalAgentKey(row.harness);
+    const key = canonByHarness.get(row.harness) ?? canonicalAgentKey(row.harness);
     if (seen.has(key) || seen.has(row.harness)) return;
     seen.add(key);
     seen.add(row.harness);
     picked.push(row);
   };
-  for (const row of ready) add(row);
-  for (const row of primary) add(row);
-  for (const row of withAntigravity) add(row);
+  for (let i = 0; i < ready.length; i += 1) add(ready[i]!);
+  for (let i = 0; i < primary.length; i += 1) add(primary[i]!);
+  for (let i = 0; i < curated.length; i += 1) add(curated[i]!);
 
   const visible = picked.slice(0, 4);
-  if (expanded) visible.push(...picked.slice(4).filter((row) => row.install || row.login));
+  if (expanded) {
+    for (let i = 4; i < picked.length; i += 1) {
+      const row = picked[i]!;
+      if (row.install || row.login) visible.push(row);
+    }
+  }
   return visible.sort((a, b) => {
     const rankDiff = (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9);
     if (rankDiff !== 0) return rankDiff;
-    return primaryRank(a.harness) - primaryRank(b.harness);
+    return rankOf(a.harness) - rankOf(b.harness);
   });
 }

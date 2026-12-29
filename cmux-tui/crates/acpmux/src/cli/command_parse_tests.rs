@@ -125,6 +125,23 @@ mod account_switch_cli_parse_tests {
             _ => panic!("unexpected command"),
         }
         assert!(Cli::try_parse_from(["acpmux", "accounts", "--cached"]).is_err());
+
+        let peer_cli = Cli::try_parse_from([
+            "acpmux", "accounts", "--peer", "leo-home", "--family", "claude", "--usage",
+            "--cached", "--json",
+        ])
+        .unwrap();
+        assert!(peer_cli.json);
+        match peer_cli.command {
+            Some(Command::Accounts(args)) => {
+                assert_eq!(args.peer.as_deref(), Some("leo-home"));
+                assert_eq!(args.family.as_deref(), Some("claude"));
+                assert!(args.usage);
+                assert!(args.cached);
+                assert!(args.session.is_none());
+            }
+            _ => panic!("unexpected command"),
+        }
     }
 
     #[test]
@@ -161,6 +178,28 @@ mod account_switch_cli_parse_tests {
                 assert_eq!(args.pane.as_deref(), Some("pane_9"));
                 assert!(args.only_quota_blocked);
                 assert!(args.after_turn);
+                assert!(args.peer.is_none());
+            }
+            _ => panic!("unexpected command"),
+        }
+        let peer_sw = Cli::try_parse_from([
+            "acpmux",
+            "switch-account",
+            "--peer",
+            "leo-home",
+            "--only-quota-blocked",
+            "--to",
+            "codex-2",
+            "--json",
+        ])
+        .unwrap();
+        assert!(peer_sw.json);
+        match peer_sw.command {
+            Some(Command::SwitchAccount(args)) => {
+                assert_eq!(args.peer.as_deref(), Some("leo-home"));
+                assert_eq!(args.to, "codex-2");
+                assert!(args.only_quota_blocked);
+                assert!(args.sessions.is_empty());
             }
             _ => panic!("unexpected command"),
         }

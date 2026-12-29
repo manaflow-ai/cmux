@@ -65,7 +65,7 @@ impl HubCarrier {
                         let wait = self.timings.handshake;
                         let (first, said) = tokio::join!(
                             mux.open(hello.clone(), early, wait),
-                            tokio::time::timeout(wait, said)
+                            crate::timeout(wait, said)
                         );
                         stages.answer = asked.elapsed();
                         stages.log(daemon, lane.name());
@@ -265,7 +265,7 @@ impl HubCarrier {
                 return;
             }
         };
-        match tokio::time::timeout(self.timings.handshake, said).await {
+        match crate::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 tracing::info!("hub carrier punch: {daemon}'s {} circuit kept direct", lane.name());
                 self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
@@ -436,7 +436,7 @@ impl HubCarrier {
             return false;
         }
         let why = match self.open_kept(daemon, lane, path).await {
-            Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                     self.stats.kept_reopens.fetch_add(1, Ordering::Relaxed);

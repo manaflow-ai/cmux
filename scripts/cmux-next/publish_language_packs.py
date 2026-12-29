@@ -28,6 +28,8 @@ READBACK_SECONDS = float(os.environ.get("CMUX_PACK_READBACK_SECONDS", "240"))
 if not 0 < READBACK_SECONDS < float("inf"):
     raise ValueError("CMUX_PACK_READBACK_SECONDS must be positive and finite")
 READBACK_PAUSE_SECONDS = 15.0
+READBACK_CONNECT_SECONDS = 15
+READBACK_STALL_SECONDS = 30
 UPLOADER = Path(__file__).resolve().parents[1] / "ci" / "upload-r2-object.py"
 
 
@@ -91,8 +93,15 @@ def verify(pack: Pack, *, deadline: float | None = None) -> None:
         downloaded = Path(temporary) / pack.asset.name
         while (remaining := deadline - time.monotonic()) > 0:
             try:
+                # Let curl report a stalled connection or transfer early enough to retry
+                # within the shared phase deadline. A moving download can use the full remainder.
                 result = subprocess.run(
-                    ["curl", "-fsSL", "-o", str(downloaded), pack.url], timeout=remaining,
+                    [
+                        "curl", "-fsSL", "--connect-timeout", str(READBACK_CONNECT_SECONDS),
+                        "--speed-limit", "1", "--speed-time", str(READBACK_STALL_SECONDS),
+                        "-o", str(downloaded), pack.url,
+                    ],
+                    timeout=remaining,
                 )
             except subprocess.TimeoutExpired:
                 last_error = "curl exceeded the remaining readback time"

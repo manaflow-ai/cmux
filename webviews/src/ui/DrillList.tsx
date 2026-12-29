@@ -12,6 +12,7 @@
 // place: the section headings and the `after` line stay, and it costs the same at a thousand rows
 // as at ten thousand. Windowed rows carry aria-posinset/aria-setsize. Each row is a memoized
 // DrillRow with stable handlers: a highlight change re-renders the two rows it moved between.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "./sharedResizeObserver";
 import {
   useCallback,
@@ -199,11 +200,9 @@ export function DrillList<T>(props: DrillListProps<T>) {
     segmentsBySection: readonly ({ start: number; end: number; before: number }[] | null)[];
   } | null>(null);
   const scrollFrame = useRef(0);
-  const readView = useCallback(() => {
-    const node = scroller.current;
-    if (!node) return;
-    const top = node.scrollTop;
-    const height = node.clientHeight;
+  const lastViewRef = useRef({ top: 0, height: 0 });
+  const applyView = useCallback((top: number, height: number) => {
+    lastViewRef.current = { top, height };
     setView((previous) => {
       if (previous.top === top && previous.height === height) return previous;
       const win = latestWindow.current;
@@ -240,6 +239,11 @@ export function DrillList<T>(props: DrillListProps<T>) {
       return { top, height };
     });
   }, []);
+  const readView = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    applyView(node.scrollTop, node.clientHeight);
+  }, [applyView]);
   const scheduleReadView = useCallback(() => {
     if (scrollFrame.current) return;
     const win = scroller.current?.ownerDocument.defaultView;
@@ -264,7 +268,16 @@ export function DrillList<T>(props: DrillListProps<T>) {
     readView();
     const node = scroller.current;
     if (!node) return;
-    const stopResize = observeElementResize(node, readView);
+    let observing = false;
+    const stopResize = observeElementResize(node, () => {
+      const height = node.clientHeight;
+      if (height <= 0) return;
+      const top = node.scrollTop;
+      if (top === lastViewRef.current.top && height === lastViewRef.current.height) return;
+      const commit = () => applyView(top, height);
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
       stopResize();
       if (scrollFrame.current) {
@@ -272,7 +285,7 @@ export function DrillList<T>(props: DrillListProps<T>) {
         scrollFrame.current = 0;
       }
     };
-  }, [windowed, readView]);
+  }, [windowed, readView, applyView]);
   useLayoutEffect(() => {
     if (!windowed) return;
     const node = scroller.current;
@@ -309,6 +322,7 @@ export function DrillList<T>(props: DrillListProps<T>) {
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     fieldKeys(event);
     if (event.defaultPrevented) return;
     const input = event.currentTarget;

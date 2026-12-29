@@ -15,7 +15,7 @@
 // Changes is folded, Session Info is closed or the page is hidden; the timers stop when it folds,
 // closes or unmounts, and a page shown again waits for the next minute. The header's pull request (the chat folder's, which the App reads live) wins over
 // the cache.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
 import { isPageHidden } from "../../../ui/visibleInterval";
 import { kindTotals } from "../../../fileKinds";
@@ -147,12 +147,21 @@ export function stableUrls(
   return list.map((pr) => pr.url);
 }
 
+class UrlsHolder {
+  value: readonly string[] = NO_URLS;
+
+  commit(next: readonly string[]): void {
+    this.value = next;
+  }
+}
+
 /// `pullRequests`' URLs, the same array while they name the same pull requests (``stableUrls``).
 export function useStableUrls(pullRequests: readonly { readonly url: string }[] | undefined): readonly string[] {
-  const [held, setHeld] = useState(NO_URLS);
-  const urls = stableUrls(held, pullRequests);
-  // Derived state: a new list replaces the held one in this render, before any effect reads it.
-  if (urls !== held) setHeld(urls);
+  const [holder] = useState(() => new UrlsHolder());
+  const urls = stableUrls(holder.value, pullRequests);
+  useLayoutEffect(() => {
+    holder.commit(urls);
+  }, [holder, urls]);
   return urls;
 }
 /// The last statuses built, so an unchanged list keeps the object React has, and a render is no
@@ -175,18 +184,27 @@ function statusesOf(key: string): ChangesStatuses {
     return cache.value;
   }
   const statuses: Record<string, SessionInfoPullRequestStatus> = {};
-  urls.forEach((url, index) => {
-    const status = changesStatus(answers[index]);
-    if (status) statuses[url] = status;
-  });
+  let reading = false;
+  let unsettled = false;
+  for (let index = 0; index < urls.length; index += 1) {
+    const answer = answers[index];
+    if (answer === undefined) {
+      unsettled = true;
+    } else if (answer.reading) {
+      reading = true;
+      unsettled = true;
+    }
+    const status = changesStatus(answer);
+    if (status) statuses[urls[index]!] = status;
+  }
   cache = {
     key,
     version,
     answers,
     value: {
       statuses,
-      reading: answers.some((answer) => answer?.reading === true),
-      unsettled: answers.some((answer) => answer === undefined || answer.reading),
+      reading,
+      unsettled,
     },
   };
   return cache.value;
@@ -220,11 +238,15 @@ export function useChangesStatuses(urls: readonly string[], shown: boolean, acti
   // While the host reads, ask it again: a call to the App, which answers from its cache.
   useEffect(() => {
     if (!live || !reading) return;
+    const list = live.split("\n");
     return visibleInterval(
       "changes-reading",
       () => {
         if (hidden()) return;
-        for (const url of live.split("\n")) if (pullRequestAnswer(url)?.reading) askPullRequest(url);
+        for (let i = 0; i < list.length; i += 1) {
+          const url = list[i]!;
+          if (pullRequestAnswer(url)?.reading) askPullRequest(url);
+        }
       },
       WAIT_MS,
     );
@@ -238,8 +260,11 @@ export function withHeader(
   cached: Readonly<Record<string, SessionInfoPullRequestStatus>>,
   header: Readonly<Record<string, SessionInfoPullRequestStatus>>,
 ): Record<string, SessionInfoPullRequestStatus> {
-  const out: Record<string, SessionInfoPullRequestStatus> = { ...cached };
-  for (const [url, live] of Object.entries(header)) {
+  let out: Record<string, SessionInfoPullRequestStatus> | undefined;
+  for (const url in header) {
+    if (!Object.prototype.hasOwnProperty.call(header, url) || url === "__proto__") continue;
+    if (!out) out = { ...cached };
+    const live = header[url]!;
     const base: SessionInfoPullRequestStatus = { ...cached[url] };
     // The header's checks are the live ones: the cache's failing counts are from an older read
     // (before a push), and the header leaves them out when nothing fails.
@@ -249,10 +274,15 @@ export function withHeader(
     }
     // Its conflict state is live too, and absent when GitHub has not said: a cached one is older.
     if ("mergeable" in live) delete base.mergeable;
-    const known = Object.fromEntries(Object.entries(live).filter(([, value]) => value !== undefined));
-    out[url] = { ...base, ...known };
+    const target = base as Record<string, unknown>;
+    for (const field in live) {
+      if (!Object.prototype.hasOwnProperty.call(live, field) || field === "__proto__") continue;
+      const value = (live as Record<string, unknown>)[field];
+      if (value !== undefined) target[field] = value;
+    }
+    out[url] = base;
   }
-  return out;
+  return out ?? { ...cached };
 }
 
 /// Tests start from nothing.

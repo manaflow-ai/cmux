@@ -101,8 +101,15 @@ export function composerDifference(): string | undefined {
     while (at < a.length && a[at] === b[at]) at += 1;
     return `${part} at ${at}, ${a.length}/${b.length} chars`;
   };
-  const parts = COMPOSER_PARTS.flatMap((part, at) => (copy[at] === live[at] ? [] : [told(part, copy[at]!, live[at]!)]));
-  return parts.length ? parts.join("; ") : undefined;
+  let result = "";
+  for (let at = 0; at < COMPOSER_PARTS.length; at += 1) {
+    const a = copy[at]!;
+    const b = live[at]!;
+    if (a === b) continue;
+    const diff = told(COMPOSER_PARTS[at]!, a, b);
+    result = result ? `${result}; ${diff}` : diff;
+  }
+  return result || undefined;
 }
 
 /// Whether the live page's composer shows what the copy over it shows.
@@ -145,8 +152,27 @@ export function chatSnapshotTimes():
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
 /// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
 /// copy was already kept (no capture).
-const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
 const WRITE_SIZES_KEPT = 6;
+const writes = { count: 0, skipped: 0, last: "none" as string };
+const writeSizes: string[] = [];
+let writeSizesHead = 0;
+let writeSizesCount = 0;
+
+function recordWriteSize(entry: string): void {
+  writeSizes[writeSizesHead] = entry;
+  writeSizesHead = (writeSizesHead + 1) % WRITE_SIZES_KEPT;
+  if (writeSizesCount < WRITE_SIZES_KEPT) writeSizesCount += 1;
+}
+
+function orderedWriteSizes(): string[] {
+  if (writeSizesCount === 0) return [];
+  const out: string[] = [];
+  const start = (writeSizesHead - writeSizesCount + WRITE_SIZES_KEPT) % WRITE_SIZES_KEPT;
+  for (let i = 0; i < writeSizesCount; i += 1) {
+    out.push(writeSizes[(start + i) % WRITE_SIZES_KEPT]!);
+  }
+  return out;
+}
 
 /// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
 /// trace: when it drew and the live page took over, else why nothing drew and why the host served
@@ -159,7 +185,7 @@ export function chatSnapshotReport(): Record<string, unknown> {
     miss: globals[SNAPSHOT_MISS_GLOBAL] ?? null,
     served: globals[`${SNAPSHOT_GLOBAL}Why`] ?? null,
     served_cause: (globals[SNAPSHOT_GLOBAL] as { cause?: unknown } | undefined)?.cause ?? null,
-    writes: { ...writes, sizes: [...writes.sizes] },
+    writes: { ...writes, sizes: orderedWriteSizes() },
     view: typeof window === "undefined" ? null : `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`,
     swap_diff: swapDiff() ?? null,
   };
@@ -435,8 +461,9 @@ export function bandAboveRows(scope: ParentNode): number | undefined {
   if (!scroller || scroller.clientHeight === 0) return undefined;
   const view = scroller.getBoundingClientRect();
   let top = Infinity;
-  for (const row of Array.from(scroller.querySelectorAll(ROW_SELECTOR))) {
-    const box = row.getBoundingClientRect();
+  const rows = scroller.querySelectorAll(ROW_SELECTOR);
+  for (let i = 0; i < rows.length; i += 1) {
+    const box = rows[i]!.getBoundingClientRect();
     if (box.height > 0 && box.top < top) top = box.top;
   }
   if (top === Infinity) return view.height;
@@ -640,7 +667,10 @@ function carryCopyScroll(host: Element, root: HTMLElement): void {
   const liveView = liveScroller.getBoundingClientRect();
   if (copyView.height > 0 && liveView.height > 0) {
     let anchor: { id: string; offset: number; top: number } | undefined;
-    for (const row of Array.from(copyScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`))) {
+    const rowSelector = `${ROW_SELECTOR}[data-row-id]`;
+    const copyRows = copyScroller.querySelectorAll<HTMLElement>(rowSelector);
+    for (let i = 0; i < copyRows.length; i += 1) {
+      const row = copyRows[i]!;
       const id = row.dataset.rowId;
       if (!id) continue;
       const box = row.getBoundingClientRect();
@@ -654,9 +684,15 @@ function carryCopyScroll(host: Element, root: HTMLElement): void {
       }
     }
     if (anchor) {
-      const liveRow = Array.from(liveScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`)).find(
-        (row) => row.dataset.rowId === anchor.id,
-      );
+      let liveRow: HTMLElement | undefined;
+      const liveRows = liveScroller.querySelectorAll<HTMLElement>(rowSelector);
+      for (let i = 0; i < liveRows.length; i += 1) {
+        const candidate = liveRows[i]!;
+        if (candidate.dataset.rowId === anchor.id) {
+          liveRow = candidate;
+          break;
+        }
+      }
       const liveBox = liveRow?.getBoundingClientRect();
       if (liveBox && liveBox.height > 0) {
         const next = liveScroller.scrollTop + (liveBox.top - liveView.top - anchor.offset);
@@ -860,15 +896,13 @@ export function watchChatSnapshot(
     // Too large to keep (or no chat drawn): the host forgets the older one, which no longer shows
     // what this chat is, and keeps why, which the next document's record reads.
     writes.count += 1;
-    writes.sizes.push(`${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)} ${doc.visibilityState} ${cause}`);
-    if (writes.sizes.length > WRITE_SIZES_KEPT) writes.sizes.shift();
+    const sizeEntry = `${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)} ${doc.visibilityState} ${cause}`;
+    recordWriteSize(sizeEntry);
     const miss = captureMiss();
     // A miss carries when it was taken too, so the host orders it with the copies (`savedAt`).
     // `cause` rides along (the host keeps the copy opaque) so the next document's record names the
     // write that left the copy it got.
-    void put(
-      snapshot ? { sessionId, ...snapshot, cause: writes.sizes.at(-1) } : { sessionId, miss, savedAt: Date.now() },
-    ).then(
+    void put(snapshot ? { sessionId, ...snapshot, cause: sizeEntry } : { sessionId, miss, savedAt: Date.now() }).then(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
         writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
@@ -887,13 +921,23 @@ export function watchChatSnapshot(
   // followed the first idle write by 20 ms), so up to IDLE_WRITES_PER_GAP such writes per WRITE_GAP_MS;
   // a turn streaming into a resting page then writes on the timer as before.
   let idleWrite = false;
-  const idleWrites: number[] = [];
+  let idleWrites: number[] = [];
+  let idleWritesHead = 0;
   const idle = (view as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
   const schedule = () => {
     if (timer !== undefined || idleWrite || stopped) return;
     const now = performance.now();
-    while (idleWrites.length > 0 && now - idleWrites[0]! >= WRITE_GAP_MS) idleWrites.shift();
-    if (idle && slackTimers.resting && idleWrites.length < IDLE_WRITES_PER_GAP) {
+    while (idleWritesHead < idleWrites.length && now - idleWrites[idleWritesHead]! >= WRITE_GAP_MS) {
+      idleWritesHead += 1;
+    }
+    if (idleWritesHead === idleWrites.length) {
+      idleWrites.length = 0;
+      idleWritesHead = 0;
+    } else if (idleWritesHead >= 16 && idleWritesHead * 2 >= idleWrites.length) {
+      idleWrites = idleWrites.slice(idleWritesHead);
+      idleWritesHead = 0;
+    }
+    if (idle && slackTimers.resting && idleWrites.length - idleWritesHead < IDLE_WRITES_PER_GAP) {
       idleWrite = true;
       idle.call(view, () => {
         if (!idleWrite) return;

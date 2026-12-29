@@ -10,9 +10,11 @@ import {
   filterRows,
   joinConsentPlaces,
   modelSettingsMatches,
+  narrows,
   phase1CustomPlaces,
   visibleRowSection,
   type PagePlace,
+  type SearchGroup,
 } from "../search";
 import type { SettingsState } from "../store";
 import { valueOf } from "../store";
@@ -90,6 +92,76 @@ const NO_RESULTS: SidebarSearchModel = { sections: [], items: [], defaultActiveI
  * so no older state keeps any.
  */
 let recentSearches: { state: SettingsState; strings: object; byQuery: Map<string, SidebarSearchModel> } | null = null;
+
+/** Recent `filterRows` outputs for the current rows snapshot + locale so typing forward narrows
+ * from the longest matching prior prefix instead of rescanning every schema row on every key. */
+const RECENT_ROW_FILTERS = 16;
+let recentRowFilters: {
+  rows: SettingsState["rows"];
+  revision: number;
+  devBuild: boolean;
+  strings: object;
+  entries: Array<{ query: string; groups: SearchGroup[] } | undefined>;
+  head: number;
+  count: number;
+} | null = null;
+
+function filterRowsNarrowing(trimmed: string, state: SettingsState, devBuild: boolean): SearchGroup[] {
+  const strings = stringsTable();
+  if (
+    !recentRowFilters ||
+    recentRowFilters.rows !== state.rows ||
+    recentRowFilters.revision !== state.revision ||
+    recentRowFilters.devBuild !== devBuild ||
+    recentRowFilters.strings !== strings
+  ) {
+    recentRowFilters = {
+      rows: state.rows,
+      revision: state.revision,
+      devBuild,
+      strings,
+      entries: [],
+      head: 0,
+      count: 0,
+    };
+  }
+  const entries = recentRowFilters.entries;
+  const head = recentRowFilters.head;
+  const count = recentRowFilters.count;
+  let best: { query: string; groups: SearchGroup[] } | undefined;
+  for (let offset = 1; offset <= count; offset += 1) {
+    const entry = entries[(head - offset + RECENT_ROW_FILTERS) % RECENT_ROW_FILTERS]!;
+    if (narrows(trimmed, entry.query) && (!best || entry.query.length > best.query.length)) {
+      best = entry;
+    }
+  }
+  const readValue = (key: string) => valueOf(state, key);
+  let groups = filterRows({
+    query: trimmed,
+    valueOf: readValue,
+    devBuild,
+    scope: "user",
+    revision: state.revision,
+    within: best?.groups,
+  });
+  // `within` skips the 1-edit typo fallback; when an exact narrowed pass finds nothing on a 4+
+  // char query, fall back to the full pass so typo tolerance stays identical.
+  if (groups.length === 0 && best !== undefined && trimmed.length >= 4) {
+    groups = filterRows({
+      query: trimmed,
+      valueOf: readValue,
+      devBuild,
+      scope: "user",
+      revision: state.revision,
+    });
+  }
+  if (groups.length > 0) {
+    entries[recentRowFilters.head] = { query: trimmed, groups };
+    recentRowFilters.head = (recentRowFilters.head + 1) % RECENT_ROW_FILTERS;
+    if (recentRowFilters.count < RECENT_ROW_FILTERS) recentRowFilters.count += 1;
+  }
+  return groups;
+}
 
 /**
  * Builds Linear-style grouped sidebar search results: each matching category appears once as a
@@ -219,13 +291,7 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
   }
 
   // 4. Ranked schema rows grouped under their home section.
-  const groups = filterRows({
-    query: trimmed,
-    valueOf: (key) => valueOf(state, key),
-    devBuild,
-    scope: "user",
-    revision: state.revision,
-  });
+  const groups = filterRowsNarrowing(trimmed, state, devBuild);
 
   for (const match of groups) {
     for (const group of match.groups) {

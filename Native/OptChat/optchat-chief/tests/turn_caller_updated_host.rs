@@ -6,8 +6,6 @@
 //! `tell` to a1212, by MCP and by shell, was refused with "only a subagent session of this
 //! Chief may tell another subagent".
 
-#![cfg(unix)]
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -28,7 +26,11 @@ fn stand_in_agent_host() {
         return;
     }
     let _ = Command::new(std::env::current_exe().unwrap())
-        .args(["stand_in_agent", "--exact", "--test-threads=1"])
+        .args([
+            "turn_caller_updated_host::stand_in_agent",
+            "--exact",
+            "--test-threads=1",
+        ])
         .env(STAND_IN, "agent")
         .env("ACPMUX_SESSION_NAME", format!("optchat-sub-{HOME}-a7"))
         .stdin(Stdio::inherit())
@@ -58,7 +60,11 @@ fn stand_in_agent() {
 fn agent_host(bin: &Path) -> Child {
     let mut command = Command::new(bin);
     command
-        .args(["stand_in_agent_host", "--exact", "--test-threads=1"])
+        .args([
+            "turn_caller_updated_host::stand_in_agent_host",
+            "--exact",
+            "--test-threads=1",
+        ])
         .env(STAND_IN, "host")
         .stdin(Stdio::piped())
         .stdout(Stdio::null());

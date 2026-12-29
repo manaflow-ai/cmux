@@ -1,7 +1,7 @@
-import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
-import { createPortal, flushSync } from "react-dom";
+import { createPortal } from "react-dom";
+import { useDockHeight, usePaneRoom } from "./sessionInfoRoom";
 import { usePresence } from "../../../ui/presence";
 import { useChatDisplay } from "../chatDisplay";
 import { CHAT_LAYOUT_EVENT, chatColumnOf, useChatSizing } from "../chatWidth";
@@ -40,11 +40,8 @@ import {
   findBarCramped,
   pushedRoom,
   chatContentOverflow,
-  SIDE_PANEL,
   sessionInfoTopOffset,
   nativeSessionInfoTop,
-  type PaneRoom,
-  paneRoom,
   DISMISS_KEEPERS,
   SESSION_INFO_TOGGLE,
   openOutputFile,
@@ -83,88 +80,6 @@ const columnSliding = (shell: HTMLElement) => {
 function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number, nativeRowTools = false): number {
   const header = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height")) : NaN;
   return nativeSessionInfoTop(shell?.getBoundingClientRect().top ?? 0, tabRowHeight, header, nativeRowTools);
-}
-
-/// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
-/// shell's foot. A new chat's dock is `display: contents` (bottomStack.css), so only children have boxes.
-/// One ResizeObserver on dock and children (a MutationObserver re-observes), disconnected when `on` goes
-/// false or the shell changes. Changes draw in the same frame (flushSync, like VirtualTranscript);
-/// a scheduled render drew the old foot over the grown stack.
-function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): number {
-  const [height, setHeight] = useState(0);
-  useLayoutEffect(() => {
-    const dock = on ? shell?.querySelector<HTMLElement>(".acpmux-dock") : null;
-    if (!shell || !dock) return;
-    const measure = () => {
-      let top = Infinity;
-      const dockBox = dock.getBoundingClientRect();
-      if (dockBox.height > 0) top = Math.min(top, dockBox.top);
-      const { children } = dock;
-      for (let i = 0; i < children.length; i += 1) {
-        const box = children[i]!.getBoundingClientRect();
-        if (box.height > 0) top = Math.min(top, box.top);
-      }
-      return top === Infinity ? 0 : Math.max(0, Math.round(shell.getBoundingClientRect().bottom - top));
-    };
-    let last = measure();
-    const read = () => {
-      const next = measure();
-      if (next === last) return;
-      last = next;
-      flushSync(() => setHeight(next));
-    };
-    const stops = new Map<Element, () => void>();
-    const syncObserved = () => {
-      const current = new Set<Element>();
-      current.add(dock);
-      const { children } = dock;
-      for (let i = 0; i < children.length; i += 1) current.add(children[i]!);
-      for (const [el, stop] of stops) {
-        if (!current.has(el)) {
-          stop();
-          stops.delete(el);
-        }
-      }
-      for (const el of current) {
-        if (!stops.has(el)) stops.set(el, observeElementResize(el, read));
-      }
-    };
-    syncObserved();
-    setHeight(last);
-    const children = new MutationObserver(() => {
-      syncObserved();
-      read();
-    });
-    children.observe(dock, { childList: true });
-    return () => {
-      children.disconnect();
-      for (const stop of stops.values()) stop();
-      stops.clear();
-    };
-  }, [shell, on]);
-  return height;
-}
-
-const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
-const samePaneRoom = (a: PaneRoom, b: PaneRoom) => a.width === b.width && a.side === b.side && a.height === b.height;
-/// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
-/// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
-/// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
-function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, beside: unknown): PaneRoom {
-  const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
-  useLayoutEffect(() => {
-    if (!shell || !live) return;
-    let last = paneRoom(shell);
-    setRoom((current) => (samePaneRoom(current, last) ? current : last));
-    const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
-    return observeElementsResize([shell, side], () => {
-      const next = paneRoom(shell);
-      if (samePaneRoom(next, last)) return;
-      last = next;
-      flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
-    });
-  }, [shell, live, beside]);
-  return room;
 }
 
 /// Session Info while drawn: presence, width, folds, float or push, and its lists. A separate component,
@@ -392,38 +307,17 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // Floating moves nothing.
   useLayoutEffect(() => {
     if (!shell) return;
-    if (!drawn) {
-      wasDrawn.current = false;
-      delete shell.dataset.sessionInfoChatPlacement;
-      delete shell.dataset.sessionInfoLeaving;
-      delete shell.dataset.sessionInfoSliding;
-      shell.style.removeProperty("--acpmux-header-room");
-      shell.style.removeProperty(SESSION_INFO_COLUMN);
-      shell.style.removeProperty(SESSION_INFO_ROOM);
-      shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
-      return;
-    }
-    shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
-    // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
-    // (pushKeepsColumn, sessionInfo.css). The computer use card floats over the chat and keeps no room.
-    if (push && paneWidth > 0)
-      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
-    else shell.style.removeProperty(SESSION_INFO_COLUMN);
-    // Column's leftward move (sessionInfo.css --acpmux-session-info-shift): the room, 0 as the panel leaves.
-    // The native panel's room is a flex item.
-    const shift = push && !native && !leaving ? room : 0;
-    const opening = !wasDrawn.current;
-    wasDrawn.current = true;
-    if (push && !native && (opening || leaving)) shell.dataset.sessionInfoSliding = "";
-    // A change that is no open or leave (a resize, a stage the new width picks) after the slide ended:
-    // no transition, even before the slide's transitionend has come.
-    else if ("sessionInfoSliding" in shell.dataset && !columnSliding(shell)) delete shell.dataset.sessionInfoSliding;
-    shell.style.setProperty(SESSION_INFO_ROOM, `${shift}px`);
-    shell.toggleAttribute("data-session-info-leaving", leaving);
-    shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
-    // Push narrows the transcript, not the header: native tabs reserve the pane's trailing tools. Reuse
-    // the measured room (excluding an artifact beside the chat).
-    if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
+    wasDrawn.current = syncShellSessionInfoLayout(shell, {
+      drawn,
+      wasDrawn: wasDrawn.current,
+      push,
+      inline,
+      paneWidth,
+      column,
+      native,
+      leaving,
+      room,
+    });
   }, [shell, drawn, push, paneWidth, column, native, leaving, room, inline]);
   // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar).
   // Separate effect, so a width drag moves only the bar, with no chat layout event per frame.
@@ -846,4 +740,44 @@ function useInlineHost(shell: HTMLElement | null | undefined, on: boolean): HTML
     return () => observer.disconnect();
   }, [shell, on]);
   return host;
+}
+
+function syncShellSessionInfoLayout(
+  shell: HTMLElement,
+  state: {
+    drawn: boolean;
+    wasDrawn: boolean;
+    push: boolean;
+    inline: boolean;
+    paneWidth: number;
+    column: Parameters<typeof transcriptColumn>[1];
+    native: boolean;
+    leaving: boolean;
+    room: number;
+  },
+): boolean {
+  const { drawn, wasDrawn, push, inline, paneWidth, column, native, leaving, room } = state;
+  if (!drawn) {
+    delete shell.dataset.sessionInfoChatPlacement;
+    delete shell.dataset.sessionInfoLeaving;
+    delete shell.dataset.sessionInfoSliding;
+    shell.style.removeProperty("--acpmux-header-room");
+    shell.style.removeProperty(SESSION_INFO_COLUMN);
+    shell.style.removeProperty(SESSION_INFO_ROOM);
+    shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
+    return false;
+  }
+  shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
+  if (push && paneWidth > 0)
+    shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
+  else shell.style.removeProperty(SESSION_INFO_COLUMN);
+  const shift = push && !native && !leaving ? room : 0;
+  const opening = !wasDrawn;
+  if (push && !native && (opening || leaving)) shell.dataset.sessionInfoSliding = "";
+  else if ("sessionInfoSliding" in shell.dataset && !columnSliding(shell)) delete shell.dataset.sessionInfoSliding;
+  shell.style.setProperty(SESSION_INFO_ROOM, `${shift}px`);
+  shell.toggleAttribute("data-session-info-leaving", leaving);
+  shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
+  if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
+  return true;
 }

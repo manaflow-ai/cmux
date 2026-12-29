@@ -74,6 +74,33 @@ static void Allowed(bool main_frame, const std::string& frame_url, const std::st
          "request from '" + frame_url + "' parent '" + parent_url + "' for " + domain);
 }
 
+#ifdef __APPLE__
+// XZ/LZMA2 of `text` via macOS libcompression (compatible with Python lzma.FORMAT_XZ).
+static std::string CompressXZ(const std::string& text) {
+  const auto& lib = cmux_shim::packed_detail::LoadLibCompression();
+  if (!lib.ready()) return "";
+  cmux_shim::packed_detail::CompressionStream stream{};
+  if (lib.init(&stream, 0 /* ENCODE */, 0x306 /* LZMA */) != 0) return "";
+  stream.src_ptr = reinterpret_cast<const uint8_t*>(text.data());
+  stream.src_size = text.size();
+  std::string out;
+  uint8_t chunk[64 * 1024];
+  while (true) {
+    stream.dst_ptr = chunk;
+    stream.dst_size = sizeof(chunk);
+    const int status = lib.process(&stream, 1 /* FINALIZE */);
+    out.append(reinterpret_cast<const char*>(chunk), sizeof(chunk) - stream.dst_size);
+    if (status == 1 /* END */) break;
+    if (status != 0 /* OK */) {
+      out.clear();
+      break;
+    }
+  }
+  lib.destroy(&stream);
+  return out;
+}
+#endif
+
 // Raw DEFLATE of `text` at level 9 (what pack-webviews-chunks.py writes).
 static std::string DeflateRaw(const std::string& text) {
   z_stream stream{};
@@ -441,6 +468,44 @@ int main() {
     Expect(cmux_shim::InflateRawPage(DeflateRaw(big), &inflated, big.size()) && inflated == big,
            "inflating up to the limit works");
     Expect(cmux_shim::InflateRawPage(DeflateRaw(""), &inflated) && inflated.empty(), "an empty file inflates");
+
+    // XZ/LZMA2 packed sibling copies (`.xz`): path resolution & symlink/direct-request guards hold
+    // on every platform; libcompression decompression runs on macOS.
+    WriteBytes(root + "/chunks/xz-bad.mjs.xz", "\xfd\x37\x7a\x58\x5a\x00\xff\xff");
+    WriteBytes(base + "/outside/secret.css.xz", "\xfd\x37\x7a\x58\x5a\x00");
+    symlink("../../outside/secret.css.xz", (root + "/chunks/xz-escape.css.xz").c_str());
+    Refused(root, "/chunks/xz-bad.mjs.xz");
+    RefusedPacked(root, "/chunks/xz-bad.mjs.xz");
+    RefusedPacked(root, "/chunks/xz-escape.css");
+    Expect(!cmux_shim::DecompressXZPage("", &inflated) && inflated.empty(), "empty xz stream fails");
+    {
+      std::string body = "x";
+      Expect(cmux_shim::ResolvePackedPagePath(root, "/chunks/xz-bad.mjs", &file, &mime) &&
+                 file == real_root + "/chunks/xz-bad.mjs.xz" && mime == "text/javascript" &&
+                 !cmux_shim::ReadPackedPage(file, &body) && body.empty(),
+             "a broken xz packed copy is a 404");
+    }
+#ifdef __APPLE__
+    const std::string xz_css = ".pane{display:grid;gap:8px}\n";
+    WriteBytes(root + "/xz-style.css.xz", CompressXZ(xz_css));
+    WriteBytes(root + "/chunks/xz-view.mjs.xz", CompressXZ(chunk));
+    WriteBytes(root + "/chunks/xz-tail.mjs.xz", CompressXZ("ok") + "extra");
+    ServedPacked(root, real_root, "/xz-style.css", "xz-style.css.xz", "text/css", xz_css);
+    ServedPacked(root, real_root, "/chunks/xz-view.mjs", "chunks/xz-view.mjs.xz", "text/javascript", chunk);
+    Refused(root, "/xz-style.css.xz");
+    RefusedPacked(root, "/xz-style.css.xz");
+    {
+      std::string body = "x";
+      Expect(cmux_shim::ResolvePackedPagePath(root, "/chunks/xz-tail.mjs", &file, &mime) &&
+                 !cmux_shim::ReadPackedPage(file, &body) && body.empty(),
+             "an xz packed copy with trailing bytes is a 404");
+    }
+    std::string xz_big = CompressXZ(big);
+    Expect(!cmux_shim::DecompressXZPage(xz_big, &inflated, big.size() - 1) && inflated.empty(),
+           "xz decompressing past the limit fails");
+    Expect(cmux_shim::DecompressXZPage(xz_big, &inflated, big.size()) && inflated == big,
+           "xz decompressing up to the limit works");
+#endif
   }
 
   // Consolidated chunks.pack (CMUXPK01) archive lookup: serves .mjs/.css/.woff2, respects raw &
@@ -483,8 +548,16 @@ int main() {
     mkdir((adir + "/other").c_str(), 0700);
     const std::string chunk_body = "export const archived = 'hello';\n";
     const std::string font_body("wOF2\x00\x01\x00\x00", 8);
+#ifdef __APPLE__
+    const std::string xz_chunk_body = "export const archivedXz = 'hello-xz';\n";
+    const std::string xz_chunk_payload = CompressXZ(xz_chunk_body);
+#else
+    const std::string xz_chunk_payload = "\xfd\x37\x7a\x58\x5a\x00";
+#endif
     WriteBytes(adir + "/chunks/chunks.pack", make_archive({
         {"view.mjs", DeflateRaw(chunk_body)},
+        {"view-xz.mjs.xz", xz_chunk_payload},
+        {"corrupt-xz.mjs.xz", "\xfd\x37\x7a\x58\x5a\x00\xff\xff"},
         {"raw.mjs", DeflateRaw("stale-raw")},
         {"override.mjs", DeflateRaw("stale-deflate")},
         {"corrupt.mjs", "\xff\xff\xff\xff"},
@@ -502,6 +575,17 @@ int main() {
                entry == "view.mjs" && mime == "text/javascript" &&
                cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == chunk_body,
            "serves .mjs from chunks.pack");
+#ifdef __APPLE__
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view-xz.mjs", &arch, &entry, &mime) &&
+               entry == "view-xz.mjs" && mime == "text/javascript" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == xz_chunk_body,
+           "serves .mjs.xz entry from chunks.pack");
+#endif
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view-xz.mjs.xz", &arch, &entry, &mime),
+           "direct .xz archive request is refused");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/corrupt-xz.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "corrupt .xz chunks.pack entry returns false");
     Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/assets/font.woff2", &arch, &entry, &mime) &&
                entry == "font.woff2" && mime == "font/woff2" &&
                cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == font_body,
@@ -736,6 +820,107 @@ int main() {
            "C++ artifact bootstrap coalesces ResizeObserver sizing onto requestAnimationFrame");
     Expect(doc.find("lastHeight") != std::string::npos,
            "C++ artifact bootstrap deduplicates unchanged cmux-render-size heights");
+  }
+
+  // CMUXPK02 solid-block XZ + standalone archive lookup.
+  {
+    auto append_le32 = [](std::string* dst, uint32_t v) {
+      dst->push_back(static_cast<char>(v & 0xff));
+      dst->push_back(static_cast<char>((v >> 8) & 0xff));
+      dst->push_back(static_cast<char>((v >> 16) & 0xff));
+      dst->push_back(static_cast<char>((v >> 24) & 0xff));
+    };
+    struct V2Rec {
+      std::string name;
+      uint32_t block_idx;
+      uint32_t data_off;
+      uint32_t data_len;
+      std::string standalone;
+    };
+    auto make_v2 = [&](std::vector<V2Rec> recs, const std::vector<std::string>& blocks) {
+      std::sort(recs.begin(), recs.end(), [](const V2Rec& a, const V2Rec& b) { return a.name < b.name; });
+      std::string out("CMUXPK02", 8);
+      append_le32(&out, static_cast<uint32_t>(recs.size()));
+      append_le32(&out, static_cast<uint32_t>(blocks.size()));
+      const uint32_t entries_end = 16u + static_cast<uint32_t>(recs.size()) * 20u;
+      const uint32_t tables_end = entries_end + static_cast<uint32_t>(blocks.size()) * 8u;
+      uint32_t name_off = tables_end;
+      uint32_t data_off = tables_end;
+      for (const auto& r : recs) data_off += static_cast<uint32_t>(r.name.size());
+      for (const auto& r : recs) {
+        append_le32(&out, name_off);
+        append_le32(&out, static_cast<uint32_t>(r.name.size()));
+        append_le32(&out, r.block_idx);
+        if (!r.standalone.empty()) {
+          append_le32(&out, data_off);
+          append_le32(&out, static_cast<uint32_t>(r.standalone.size()));
+          data_off += static_cast<uint32_t>(r.standalone.size());
+        } else {
+          append_le32(&out, r.data_off);
+          append_le32(&out, r.data_len);
+        }
+        name_off += static_cast<uint32_t>(r.name.size());
+      }
+      for (const auto& blk : blocks) {
+        append_le32(&out, data_off);
+        append_le32(&out, static_cast<uint32_t>(blk.size()));
+        data_off += static_cast<uint32_t>(blk.size());
+      }
+      for (const auto& r : recs) out.append(r.name);
+      for (const auto& r : recs) {
+        if (!r.standalone.empty()) out.append(r.standalone);
+      }
+      for (const auto& blk : blocks) out.append(blk);
+      return out;
+    };
+
+    const std::string v2dir = base + "/archive-v2-root";
+    mkdir(v2dir.c_str(), 0700);
+    mkdir((v2dir + "/chunks").c_str(), 0700);
+    const std::string part_a = "export const solidA = 'alpha';\n";
+    const std::string part_b = "export const solidB = 'beta';\n";
+    const std::string hot_js = "export const hotDeflate = 1;\n";
+    const std::string solo_xz_raw = "export const soloXz = 2;\n";
+#ifdef __APPLE__
+    const std::string solid_blk = CompressXZ(part_a + part_b);
+    const std::string solo_xz = CompressXZ(solo_xz_raw);
+#else
+    const std::string solid_blk = "\xfd\x37\x7a\x58\x5a\x00";
+    const std::string solo_xz = "\xfd\x37\x7a\x58\x5a\x00";
+#endif
+    WriteBytes(
+        v2dir + "/chunks/chunks.pack",
+        make_v2(
+            {
+                {"a.mjs", 0u, 0u, static_cast<uint32_t>(part_a.size()), ""},
+                {"b.mjs", 0u, static_cast<uint32_t>(part_a.size()), static_cast<uint32_t>(part_b.size()), ""},
+                {"hot.mjs", cmux_shim::kPackedArchiveV2StandaloneDeflate, 0u, 0u, DeflateRaw(hot_js)},
+                {"solo.mjs", cmux_shim::kPackedArchiveV2StandaloneXz, 0u, 0u, solo_xz},
+                {"oob.mjs", 0u, 9999u, 10u, ""},
+                {"badblk.mjs", 1u, 0u, 4u, ""},
+            },
+            {solid_blk, "\xfd\x37\x7a\x58\x5a\x00\xff\xff"}));
+    std::string arch, entry, mime, body;
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/hot.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == hot_js,
+           "CMUXPK02 serves standalone raw-DEFLATE entry");
+#ifdef __APPLE__
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/a.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == part_a,
+           "CMUXPK02 serves first entry from solid XZ block");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/b.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == part_b,
+           "CMUXPK02 serves second entry from solid XZ block");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/solo.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == solo_xz_raw,
+           "CMUXPK02 serves standalone XZ entry");
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "oob.mjs", &body) && body.empty(),
+           "CMUXPK02 rejects out-of-bounds solid slice");
+#endif
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "badblk.mjs", &body) && body.empty(),
+           "CMUXPK02 rejects corrupt solid XZ block");
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "missing.mjs", &body) && body.empty(),
+           "CMUXPK02 returns false for missing entry");
   }
 
   std::string cleanup = "rm -rf '" + made + "' '" + base + "'";

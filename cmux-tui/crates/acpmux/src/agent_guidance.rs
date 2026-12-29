@@ -27,6 +27,7 @@
 //! `agents.guidance.claude`, `agents.guidance.codex`, `agents.guidance.otherAgents` and
 //! `agents.guidance.userSkills`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -181,7 +182,7 @@ pub fn user_skills(dir: &Path) -> Vec<UserSkill> {
             }
         })
         .collect();
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.sort_by_erased(|a, b| a.name.cmp(&b.name));
     skills.dedup_by(|a, b| a.name == b.name);
     skills.truncate(MAX_USER_SKILLS);
     skills
@@ -338,7 +339,7 @@ fn materialize_within(
     for skill in skills {
         let mut found = Vec::new();
         collect_files(&skill.dir, Path::new(""), 0, &mut found);
-        found.sort_by_key(|rel| (rel != Path::new("SKILL.md"), rel.clone()));
+        found.sort_by_key_erased(|rel| (rel != Path::new("SKILL.md"), rel.clone()));
         for rel in found.into_iter().take(MAX_FILES_PER_SKILL) {
             let path = skill.dir.join(&rel);
             let Ok(len) = std::fs::symlink_metadata(&path).map(|m| m.len()) else { continue };

@@ -80,7 +80,7 @@ impl Tool {
 pub(super) async fn start(servers: &Value, cwd: &Path, tasks: &Scope) -> Vec<Tool> {
     let starts = servers.as_array().into_iter().flatten().map(|entry| async move {
         let name = entry["name"].as_str().unwrap_or("mcp");
-        match tokio::time::timeout(START_TIMEOUT, open(name, entry, cwd, tasks)).await {
+        match crate::timeout(START_TIMEOUT, open(name, entry, cwd, tasks)).await {
             Ok(Ok(tools)) => tools,
             Ok(Err(error)) => {
                 eprintln!("MCP server {name} did not start: {error}");

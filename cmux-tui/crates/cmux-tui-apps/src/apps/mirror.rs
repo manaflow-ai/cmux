@@ -146,11 +146,29 @@ impl Facts {
     /// the click, and the person must not grant a scope they never saw.
     pub fn scopes_digest(&self) -> String {
         use sha2::{Digest as _, Sha256};
-        // JSON, so no two different lists encode alike (sets serialize sorted).
-        let shown = serde_json::json!({
-            "tier": self.tier, "scopes": self.requested, "optionalScopes": self.optional,
-        });
-        Sha256::digest(shown.to_string()).iter().map(|byte| format!("{byte:02x}")).collect()
+        struct HashWriter(Sha256);
+        impl std::io::Write for HashWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.update(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // Field order matches serde_json::Map's BTreeMap alphabetical key order.
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            #[serde(rename = "optionalScopes")]
+            optional_scopes: &'a BTreeSet<String>,
+            scopes: &'a BTreeSet<String>,
+            tier: Tier,
+        }
+        let shown =
+            Shown { optional_scopes: &self.optional, scopes: &self.requested, tier: self.tier };
+        let mut writer = HashWriter(Sha256::new());
+        let _ = serde_json::to_writer(&mut writer, &shown);
+        super::hex_lower(&writer.0.finalize())
     }
 
     /// Whether one click installs the app (the App Store's Install with no sheet): only when the

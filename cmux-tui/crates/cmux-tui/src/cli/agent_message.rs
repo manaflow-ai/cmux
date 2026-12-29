@@ -784,7 +784,7 @@ pub(super) mod acp {
 
     /// The id of the session `key` names.
     pub(super) fn resolve(key: &str) -> Result<String, String> {
-        runtime()?.block_on(async {
+        crate::block_on::run(&runtime()?, async {
             let client = acpmux::deliver::connect().await.map_err(|error| format!("{error:#}"))?;
             acpmux::deliver::resolve_session(&client, key)
                 .await
@@ -795,7 +795,7 @@ pub(super) mod acp {
 
     /// The running daemon's session summaries, without starting it.
     pub(in crate::cli) fn sessions() -> Result<Vec<Value>, String> {
-        runtime()?.block_on(async {
+        crate::block_on::run(&runtime()?, async {
             let client = acpmux::deliver::connect().await.map_err(|error| format!("{error:#}"))?;
             acpmux::deliver::sessions(&client).await.map_err(|error| format!("{error:#}"))
         })

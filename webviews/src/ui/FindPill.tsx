@@ -90,7 +90,7 @@ export function FindPill(props: FindPillProps) {
   const { labels, icon, ids } = props;
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // Candidate acceptance/cancellation belongs to the IME. WebKit can report only 229 on commit.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const commandG =
       props.commandGSteps !== false &&
       event.metaKey &&
@@ -231,7 +231,7 @@ export function FindPill(props: FindPillProps) {
     </>
   );
   const onReplaceKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();

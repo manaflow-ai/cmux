@@ -49,12 +49,19 @@ import sys
 PREFIX = "IDR_INTRO_SOUND_"
 MAGIC = b"fLaC"
 # Header/binary-named Chrome-only debug resources that cmux never opens (legacy chrome://tracing
-# UI; cmux traces open in ui.perfetto.dev). Resolved by exact macro name from cef_pack_resources.h
-# and from the framework binary's {uint32_t id, uint32_t pad, const char* name} GRIT table.
+# UI; cmux traces open in ui.perfetto.dev, and chrome://histograms). Resolved by exact macro name
+# from cef_pack_resources.h and from the framework binary's
+# {uint32_t id, uint32_t pad, const char* name} GRIT table.
 # The native_image guard and alias held_ids check still apply to every matched entry.
+#
+# Never drop IDR_WEB_DISTILLER_* (especially IDR_WEB_DISTILLER_TRIGGERING_JS, id 39136) or
+# IDR_QUERY_SHOPPING_META_JS: Chromium 159's ReadAnythingOmniboxController::DebounceCheckSuggestion
+# -> ReaderModeServiceFactory loads IDR_WEB_DISTILLER_TRIGGERING_JS during normal page loads and
+# CHECK(!script.empty())-crashes the browser process with SIGTRAP when it is missing (#90404).
 NAMED_RESOURCE_DROPS = (
     "IDR_TRACING_ABOUT_TRACING_HTML",
     "IDR_TRACING_ABOUT_TRACING_JS",
+    "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS",
 )
 
 # Each group: the top-level .html files of one chrome:// page's resource map.
@@ -133,6 +140,77 @@ WEBUI_PAGES = {
     "isolated web apps dev": {"iwa_dev.html"},
     "USB internals": {"usb_internals.html"},
     "metrics internals": {"metrics_internals.html", "structured/structured_internals.html"},
+    "tab strip internals": {"tab_strip_internals.html"},
+    "AI mode eligibility extension": {"aim_eligibility_extension/aim_eligibility.html"},
+    "Chrome apps home": {"app_home.html"},
+    "tab group data sharing": {"data_sharing.html", "data_sharing_api.html"},
+    "commerce internals": {"commerce_internals.html", "view_product.html"},
+    "omnibox suggest internals": {"suggest_internals.html"},
+    "history sync opt-in": {
+        "history_sync_optin.html",
+        "history_sync_optin_refresh.html",
+        "sync_loading_confirmation.html",
+    },
+    "Indigo page": {"indigo/index.html"},
+    "Indigo internals": {"indigo_internals.html"},
+    "Chrome What's New": {"whats_new.html"},
+    "account sign-out confirmation": {"signout_confirmation.html"},
+    "legacy browser switch": {"browser_switch.html", "internals/browser_switch_internals.html"},
+    "autofill ML internals": {"autofill_ml_internals.html"},
+    "experimental opt-in": {"experimental_opt_in.html"},
+    "optimization guide internals": {"optimization_guide_internals.html"},
+    "infobar internals": {"infobar_internals.html"},
+    "Google Drive picker": {"drive_picker_host.html"},
+    "Google Drive picker untrusted": {"drive_picker_host_untrusted.html"},
+    "media router internals": {"media_router_internals.html"},
+    "browser actuator internals": {"browser_actuator_internals.html"},
+    "actor internals": {"actor_internals.html"},
+    "actor overlay": {"actor_overlay.html"},
+    "translate internals": {"translate_internals.html"},
+    "UKM internals": {"ukm_internals.html"},
+    "page action internals": {"page_action_internals.html"},
+    "multisteps filter internals": {"multisteps_filter_internals.html"},
+    "enterprise watermark": {"watermark.html"},
+    "data sharing internals": {"data_sharing_internals.html"},
+    "private AI internals": {"private_ai_internals.html"},
+    "segmentation internals": {"segmentation_internals.html", "segmentation_survey.html"},
+    "web app internals": {"web_app_internals.html"},
+    "tabs from other devices": {"tabs_from_other_devices.html"},
+    "sign-in internals": {"signin_index.html"},
+    "unexportable keys internals": {"unexportable_keys_internals.html"},
+    "tab group home": {"tab_group_home.html"},
+    "contextual cueing internals": {"contextual_cueing_internals.html"},
+    "notebooks internals": {"notebooks_internals.html"},
+    "on-device translation internals": {"on_device_translation_internals.html"},
+    "predictors internals": {"predictors.html"},
+    "GCM internals": {"gcm_internals.html"},
+    "history clusters internals": {"history_clusters_internals.html"},
+    "New Tab tiles internals": {"ntp_tiles_internals.html"},
+    "profile internals": {"profile_internals.html"},
+    "Family Link user internals": {"family_link_user_internals.html"},
+    "reset password": {"reset_password.html"},
+    "comments internals": {"comments.html"},
+    "system info": {"about_sys.html"},
+    "histograms internals": {"histograms_internals.html"},
+    "network errors listing": {"network_errors_listing.html"},
+    "craft internals": {"craft.html"},
+    "WebUI JS error": {"webui_js_error.html"},
+    "user actions internals": {"user_actions.html"},
+}
+
+# Dead Chrome-only WebUI resource maps whose sole .html entry is generic `index.html`,
+# disambiguated by a unique marker asset path present in the same map (leaving
+# `chrome://net-internals` and other kept index.html pages intact).
+WEBUI_INDEX_PAGES = {
+    "privacy sandbox internals": "content_setting_pattern_source.css",
+    "sync internals": "sync_node_browser.css",
+    "user education internals": "user_education_internals.js",
+    "connectors internals": "device_trust_connector.js",
+    "access code cast": "access_code_cast_app.js",
+    "critical actions internals": "critical_actions.mojom-webui.js",
+    "color pipeline internals": "color_data.js",
+    "subresource filter internals": "subresource_filter_internals.mojom-webui.js",
+    "app service internals": "app_service_internals.js",
 }
 
 # Shared chrome://resources WebUI sub-components whose only callers are the Chrome-only
@@ -156,6 +234,8 @@ WEBUI_PATH_PREFIXES = {
     ),
     "Chrome shopping component": ("cr_components/commerce/",),
     "web app management component": ("cr_components/app_management/",),
+    "page image service component": ("cr_components/page_image_service/",),
+    "Chrome History component": ("cr_components/history/",),
 }
 
 # GRIT's ID-to-macro-name table (e.g. IDR_CR_COMPONENTS_COMPOSEBOX_*) has the same
@@ -205,6 +285,54 @@ STRING_PREFIXES = (
     "IDS_POLICY_DLP_",
     "IDS_POLICY_SKYVAULT_",
     "IDS_IOS_DESKTOP_",
+    "IDS_MEDIA_ROUTER_",             # Chromecast / Media Router
+    "IDS_ACTION_SYNONYMS_",          # Chrome omnibox pedal synonyms
+    "IDS_APP_MANAGEMENT_",           # chrome://app-settings (dropped)
+    "IDS_UPDATER_",                  # Google Updater (cmux uses Sparkle)
+    "IDS_FEEDBACK_",                 # Chrome feedback UI (dropped)
+    "IDS_FEATURE_SHOWCASE_",         # Chrome first-run feature showcase (dropped)
+    "IDS_SUPPORT_TOOL_",             # Chrome support tool (dropped)
+    "IDS_CHROME_SIGNOUT_",           # Chrome account sign-out (dropped)
+    "IDS_ENTERPRISE_WELCOME_",       # Chrome enterprise first-run welcome (dropped)
+    "IDS_ACCESS_CODE_CAST_",         # Access Code Cast (dropped)
+    "IDS_ACTOR_",                    # Chrome Actor / AI overlay (dropped)
+    "IDS_ASH_",                      # ChromeOS Ash strings
+    "IDS_SKILLS_",                   # Chrome AI skills (dropped)
+    "IDS_PRICE_",                    # Chrome Shopping price tracking
+    "IDS_CONTEXTUAL_CUEING_",        # Chrome contextual cueing / search
+    "IDS_CONTEXTUAL_SEARCH_",
+    "IDS_SPLIT_VIEW_",               # Chrome split-view NTP (dropped)
+    "IDS_TIPS_",                     # Chrome feature tips
+    "IDS_WHATS_NEW_",                # chrome://whats-new (dropped)
+    "IDS_PLUS_ADDRESS_",             # Chrome Plus Addresses
+    "IDS_COMPARE_",                  # Chrome Shopping Compare
+    "IDS_SHOPPING_",                 # Chrome Shopping
+    "IDS_COMMERCE_",                 # Chrome Commerce
+    "IDS_PRODUCT_SPECIFICATIONS_",   # Chrome Product Specifications
+    "IDS_BOOKMARK_BUBBLE_",          # Chrome bookmark bubble (cmux has its own)
+    "IDS_BOOKMARKS_",                # Chrome bookmarks UI (cmux has its own)
+    "IDS_HISTORY_SYNC_",             # Chrome history sync opt-in (dropped)
+    "IDS_INTRO_",                    # Chrome first-run intro (dropped)
+    "IDS_FRE_",                      # Chrome first-run experience (dropped)
+    "IDS_CHROME_LABS_",              # Chrome Labs toolbar button
+    "IDS_USER_EDUCATION_",           # Chrome user education / IPH
+    "IDS_TAB_DECLUTTER_",            # Chrome tab declutter
+    "IDS_TAB_HOVER_CARD_",           # Chrome tab hover card
+    "IDS_TAB_STRIP_",                # Chrome tab strip
+    "IDS_RELAUNCH_RECOMMENDED_",     # Chrome relaunch bubble (cmux uses Sparkle)
+    "IDS_RELAUNCH_REQUIRED_",
+    "IDS_SYNC_CONFIRMATION_",        # Chrome sync dialogs (dropped)
+    "IDS_SYNC_ERROR_",
+    "IDS_DICE_",                     # Chrome DICE account sign-in (dropped)
+    "IDS_PROFILE_CUSTOMIZATION_",    # Chrome profile customization (dropped)
+    "IDS_DEFAULT_BROWSER_",          # Chrome default-browser prompt (dropped)
+    "IDS_SEARCH_ENGINE_CHOICE_",     # Chrome search engine choice (dropped)
+    "IDS_TAILORED_SECURITY_",        # Chrome account tailored security
+    "IDS_PASSWORD_BUBBLE_",          # Chrome password bubble
+    "IDS_MANAGE_PASSWORDS_",         # Chrome password manager bubble
+    "IDS_FIRST_RUN_",                # Chrome first-run dialogs
+    "IDS_WELCOME_",                  # Chrome welcome page
+    "IDS_SIGN_IN_",                  # Chrome sign-in prompts
 )
 
 # Strings under STRING_PREFIXES that kept pages read (Chromium 157's
@@ -494,6 +622,12 @@ def webui_ids(maps, named):
         if not label:
             all_pages = frozenset(path for path, _ in run if path.endswith(".html"))
             label = nested_groups.get(all_pages) if all_pages else None
+            if not label and all_pages == frozenset({"index.html"}):
+                run_paths = {path for path, _ in run}
+                for idx_label, marker in WEBUI_INDEX_PAGES.items():
+                    if marker in run_paths:
+                        label = idx_label
+                        break
         if label:
             if label not in found_set:
                 found.append(label)
@@ -558,7 +692,7 @@ def trim_resources(pak_path, header_path, framework):
             listed = {rid for run in maps for _, rid in run}
             for rid, label in binary_named_ids(macho, pak_ids, NAMED_RESOURCE_DROPS).items():
                 named_drops.setdefault(rid, label)
-            missing = sorted(set(WEBUI_PAGES) - set(found))
+            missing = sorted((set(WEBUI_PAGES) | set(WEBUI_INDEX_PAGES)) - set(found))
             if not found:
                 print(f"warning: cef-pak-drop: no WebUI resource map in {framework}; resources.pak keeps its pages")
             elif missing:

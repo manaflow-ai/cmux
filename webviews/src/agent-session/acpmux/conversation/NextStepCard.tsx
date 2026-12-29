@@ -252,10 +252,24 @@ export const NextStepCard = memo(function NextStepCard({
   useLayoutEffect(() => {
     const element = textRef.current;
     if (!element || whole) return;
-    const measure = () =>
-      setClipped(Array.from(element.children).some((child) => child.scrollHeight > child.clientHeight + 1));
-    measure();
-    return observeElementResize(element, measure);
+    const readClipped = () =>
+      Array.from(element.children).some(
+        (child) => child.clientHeight > 0 && child.scrollHeight > child.clientHeight + 1,
+      );
+    let lastClipped: boolean | undefined;
+    if (element.clientHeight > 0) {
+      lastClipped = readClipped();
+      setClipped(lastClipped);
+    }
+    return observeElementResize(element, () => {
+      if (element.clientHeight <= 0) return;
+      const next = readClipped();
+      if (next === lastClipped) return;
+      lastClipped = next;
+      return () => {
+        setClipped(next);
+      };
+    });
   }, [ask.question, ask.detail, whole, settled]);
   const send = (text: string, typed = false) => {
     const label = text.trim();
@@ -512,7 +526,14 @@ export const NextStepCard = memo(function NextStepCard({
               onChange={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
                 // Plain Return or ⌘↩ sends; Shift, Option and Control stay the field's.
-                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (
+                  event.defaultPrevented ||
+                  event.key !== "Enter" ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
+                ) {
+                  return;
+                }
                 if (event.shiftKey || event.altKey || event.ctrlKey) return;
                 event.preventDefault();
                 if (event.repeat) return;

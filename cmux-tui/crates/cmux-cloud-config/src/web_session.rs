@@ -88,9 +88,9 @@ pub fn plan(facts: &Facts) -> Plan {
     let Some(after) = own_page(&facts.auth_web_origin, &facts.url) else {
         return plain(Plain::OtherSite);
     };
-    if after == EXCHANGE_PATH
-        || after.starts_with(&format!("{EXCHANGE_PATH}?"))
-        || after.starts_with(&format!("{EXCHANGE_PATH}#"))
+    if after
+        .strip_prefix(EXCHANGE_PATH)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('?') || rest.starts_with('#'))
     {
         return plain(Plain::HandoffPage);
     }
@@ -124,20 +124,29 @@ pub fn exchange_headers() -> Vec<(String, String)> {
 /// port, no credentials); `None` for any other URL. An https origin's pages only, or a loopback one's
 /// (a local web).
 pub fn own_page(auth_web_origin: &str, url: &str) -> Option<String> {
-    let web = origin::parse(auth_web_origin.trim_end_matches('/'))?;
-    let page = origin::parse(url)?;
-    let secure =
-        web.scheme == "https" || (web.scheme == "http" && origin::is_loopback(auth_web_origin));
+    let web = origin::parse_raw(auth_web_origin.trim_end_matches('/'))?;
+    let page = origin::parse_raw(url)?;
+    let secure = web.scheme.eq_ignore_ascii_case("https")
+        || (web.scheme.eq_ignore_ascii_case("http")
+            && (web.host.eq_ignore_ascii_case("localhost")
+                || matches!(web.host, "127.0.0.1" | "::1")));
     if !secure || web.host.is_empty() || page.user.is_some() || page.password.is_some() {
         return None;
     }
-    if page.scheme != web.scheme || page.host != web.host || page.port != web.port {
+    if !page.scheme.eq_ignore_ascii_case(web.scheme)
+        || !page.host.eq_ignore_ascii_case(web.host)
+        || page.port != web.port
+    {
         return None;
     }
-    let mut after = if page.path.is_empty() { "/".to_owned() } else { page.path.to_owned() };
-    if !after.starts_with('/') || after.starts_with("//") || after.starts_with("/\\") {
+    let path = if page.path.is_empty() { "/" } else { page.path };
+    if !path.starts_with('/') || path.starts_with("//") || path.starts_with("/\\") {
         return None;
     }
+    let extra_query = page.query.map_or(0, |q| q.len() + 1);
+    let extra_fragment = page.fragment.map_or(0, |f| f.len() + 1);
+    let mut after = String::with_capacity(path.len() + extra_query + extra_fragment);
+    after.push_str(path);
     if let Some(query) = page.query {
         after.push('?');
         after.push_str(query);
@@ -171,11 +180,19 @@ pub fn has_web_session(cookie_names: &[String], stack_project_id: &str) -> bool 
 
 /// The exchange's form body: `after`, `access_token`, `refresh_token`, form-encoded.
 pub fn exchange_form(after: &str, access_token: &str, refresh_token: &str) -> String {
-    [("after", after), ("access_token", access_token), ("refresh_token", refresh_token)]
-        .iter()
-        .map(|(key, value)| format!("{key}={}", form_encode(value)))
-        .collect::<Vec<_>>()
-        .join("&")
+    let mut out = String::with_capacity(
+        "after=&access_token=&refresh_token=".len()
+            + after.len()
+            + access_token.len()
+            + refresh_token.len(),
+    );
+    out.push_str("after=");
+    push_form_encoded(&mut out, after);
+    out.push_str("&access_token=");
+    push_form_encoded(&mut out, access_token);
+    out.push_str("&refresh_token=");
+    push_form_encoded(&mut out, refresh_token);
+    out
 }
 
 /// Whether the exchange's answer carried the session: a 204 whose
@@ -222,26 +239,34 @@ pub fn parse_set_cookie(header: &str, now: u64) -> Option<Cookie> {
     };
     for attribute in parts {
         let (key, raw) = attribute.split_once('=').unwrap_or((attribute, ""));
+        let key = key.trim();
         let raw = raw.trim();
-        match key.trim().to_ascii_lowercase().as_str() {
-            "domain" if !raw.is_empty() => cookie.domain = Some(raw.to_ascii_lowercase()),
-            "path" if raw.starts_with('/') => cookie.path = raw.to_owned(),
-            "secure" => cookie.secure = true,
-            "httponly" => cookie.http_only = true,
-            "samesite" => {
-                let lower = raw.to_ascii_lowercase();
-                if matches!(lower.as_str(), "lax" | "strict" | "none") {
-                    cookie.same_site = Some(lower);
-                }
+        if key.eq_ignore_ascii_case("domain") {
+            if !raw.is_empty() {
+                cookie.domain = Some(raw.to_ascii_lowercase());
             }
-            "max-age" => {
-                let seconds: i64 = raw.parse().ok()?;
-                if seconds <= 0 {
-                    return None;
-                }
-                cookie.expires_at = Some(now.saturating_add(seconds.unsigned_abs()));
+        } else if key.eq_ignore_ascii_case("path") {
+            if raw.starts_with('/') {
+                cookie.path = raw.to_owned();
             }
-            _ => {}
+        } else if key.eq_ignore_ascii_case("secure") {
+            cookie.secure = true;
+        } else if key.eq_ignore_ascii_case("httponly") {
+            cookie.http_only = true;
+        } else if key.eq_ignore_ascii_case("samesite") {
+            if raw.eq_ignore_ascii_case("lax") {
+                cookie.same_site = Some("lax".to_owned());
+            } else if raw.eq_ignore_ascii_case("strict") {
+                cookie.same_site = Some("strict".to_owned());
+            } else if raw.eq_ignore_ascii_case("none") {
+                cookie.same_site = Some("none".to_owned());
+            }
+        } else if key.eq_ignore_ascii_case("max-age") {
+            let seconds: i64 = raw.parse().ok()?;
+            if seconds <= 0 {
+                return None;
+            }
+            cookie.expires_at = Some(now.saturating_add(seconds.unsigned_abs()));
         }
     }
     if cookie.name.starts_with("__Host-")
@@ -262,20 +287,28 @@ pub fn cookies(set_cookie_headers: &[String], now: u64) -> Vec<Cookie> {
     out
 }
 
-/// `application/x-www-form-urlencoded` for one value: unreserved bytes stay, a space is `+`, the rest
-/// is `%XX`.
-fn form_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+/// Appends `application/x-www-form-urlencoded` for one value: unreserved bytes stay, a space is
+/// `+`, the rest is `%XX`.
+fn push_form_encoded(out: &mut String, value: &str) {
     for byte in value.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => {
                 out.push(char::from(byte));
             }
             b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                if let (Some(&hi), Some(&lo)) =
+                    (HEX_UPPER.get(usize::from(byte >> 4)), HEX_UPPER.get(usize::from(byte & 0x0f)))
+                {
+                    out.push('%');
+                    out.push(char::from(hi));
+                    out.push(char::from(lo));
+                }
+            }
         }
     }
-    out
 }
 
 #[cfg(test)]

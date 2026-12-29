@@ -50,11 +50,11 @@ fn argument(value: &Argument, locale: usize) -> Value {
         ArgKind::Enumeration(values) => json!({ "enumeration": cases(values, locale) }),
         ArgKind::Target(kind) => json!({ "target": kind }),
     };
-    let suggestions = opt(value.suggestions.as_ref(), |s| {
+    let suggestions = opt(value.suggestions, |s| {
         json!({
             "source": s.source,
             "pinned": cases(s.pinned, locale),
-            "otherTitle": opt(s.other_title.as_ref(), |t| text(t, locale)),
+            "otherTitle": opt(s.other_title, |t| text(t, locale)),
             "allowsMultiple": s.allows_multiple,
         })
     });
@@ -107,7 +107,7 @@ fn placement(value: &Placement, locale: usize) -> Value {
         "style": value.style,
         "parent": value.parent,
         "folder": value.folder,
-        "label": opt(value.label.as_ref(), |t| text(t, locale)),
+        "label": opt(value.label, |t| text(t, locale)),
     })
 }
 
@@ -147,13 +147,13 @@ pub fn action(value: &Action, locale: usize) -> Value {
         "id": value.id,
         "group": value.group,
         "title": text(&value.title, locale),
-        "hint": opt(value.hint.as_ref(), |t| text(t, locale)),
+        "hint": opt(value.hint, |t| text(t, locale)),
         "description": value.description,
         "keywords": value.keywords,
         "defaultShortcut": opt(value.default_shortcut.as_ref(), shortcut),
         "shortcutLabel": value.shortcut_label,
         "shortcutFamily": value.shortcut_family,
-        "defaultChord": opt(value.default_chord.as_ref(), |c| json!({ "first": shortcut(&c.first), "second": shortcut(&c.second) })),
+        "defaultChord": opt(value.default_chord, |c| json!({ "first": shortcut(&c.first), "second": shortcut(&c.second) })),
         "category": value.category,
         "symbol": value.symbol,
         "surfaces": SURFACES.iter().filter(|(bit, _)| value.surfaces & bit != 0).map(|(_, name)| *name).collect::<Vec<_>>(),
@@ -261,7 +261,7 @@ fn compact_placement(value: &Placement, locale: usize) -> Value {
     if let Some(folder) = value.folder {
         map.insert("folder".to_owned(), Value::String(folder.to_owned()));
     }
-    if let Some(label) = &value.label {
+    if let Some(label) = value.label {
         map.insert("label".to_owned(), text(label, locale));
     }
     Value::Object(map)
@@ -284,13 +284,13 @@ fn compact_argument(value: &Argument, locale: usize) -> Value {
     if value.required {
         map.insert("isRequired".to_owned(), Value::Bool(true));
     }
-    if let Some(s) = &value.suggestions {
+    if let Some(s) = value.suggestions {
         let mut smap = Map::new();
         smap.insert("source".to_owned(), Value::String(s.source.to_owned()));
         if !s.pinned.is_empty() {
             smap.insert("pinned".to_owned(), cases(s.pinned, locale));
         }
-        if let Some(other_title) = &s.other_title {
+        if let Some(other_title) = s.other_title {
             smap.insert("otherTitle".to_owned(), text(other_title, locale));
         }
         if s.allows_multiple {
@@ -329,7 +329,7 @@ pub fn app_action(value: &Action, locale: usize) -> Value {
     map.insert("id".to_owned(), Value::String(value.id.to_owned()));
     map.insert("group".to_owned(), Value::String(value.group.to_owned()));
     map.insert("title".to_owned(), text(&value.title, locale));
-    if let Some(hint) = &value.hint {
+    if let Some(hint) = value.hint {
         map.insert("hint".to_owned(), text(hint, locale));
     }
     if let Some(description) = value.description {
@@ -347,7 +347,7 @@ pub fn app_action(value: &Action, locale: usize) -> Value {
     if let Some(family) = value.shortcut_family {
         map.insert("shortcutFamily".to_owned(), Value::String(family.to_owned()));
     }
-    if let Some(chord) = &value.default_chord {
+    if let Some(chord) = value.default_chord {
         let mut cmap = Map::new();
         cmap.insert("first".to_owned(), compact_shortcut(&chord.first));
         cmap.insert("second".to_owned(), compact_shortcut(&chord.second));
@@ -421,7 +421,7 @@ pub fn app_action(value: &Action, locale: usize) -> Value {
             map.insert(key.to_owned(), Value::Bool(true));
         }
     }
-    if let Some(request) = &value.request {
+    if let Some(request) = value.request {
         map.insert("request".to_owned(), catalog_request(request));
     }
     Value::Object(map)
