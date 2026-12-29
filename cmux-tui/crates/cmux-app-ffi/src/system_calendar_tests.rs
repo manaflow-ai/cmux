@@ -130,3 +130,27 @@ fn the_answer_op_reads_the_apps_records() {
         ]})
     );
 }
+
+#[test]
+fn zero_alloc_capped_counts_graphemes_and_preserves_ffi_error_precedence() {
+    // 100 4-byte emoji = 400 bytes (> MAX_TEXT=200) but only 100 graphemes (must NOT truncate).
+    let emoji_100 = "🚀".repeat(100);
+    assert_eq!(capped(&emoji_100), emoji_100);
+
+    // 250 emoji must truncate to exactly 200 graphemes.
+    let emoji_250 = "🚀".repeat(250);
+    assert_eq!(capped(&emoji_250), "🚀".repeat(MAX_TEXT));
+
+    // Unknown op with valid JSON object returns UNKNOWN_OP; with non-object returns INVALID.
+    let unknown = std::ffi::CString::new("no_such_op").unwrap();
+    let mut out = CmuxSystemCalendarBytes { ptr: std::ptr::null_mut(), len: 0 };
+    let obj = b"{}";
+    let rc_obj =
+        unsafe { cmux_system_calendar_call(unknown.as_ptr(), obj.as_ptr(), obj.len(), &mut out) };
+    assert_eq!(rc_obj, CMUX_SYSTEM_CALENDAR_ERR_UNKNOWN_OP);
+
+    let arr = b"[]";
+    let rc_arr =
+        unsafe { cmux_system_calendar_call(unknown.as_ptr(), arr.as_ptr(), arr.len(), &mut out) };
+    assert_eq!(rc_arr, CMUX_SYSTEM_CALENDAR_ERR_INVALID);
+}
