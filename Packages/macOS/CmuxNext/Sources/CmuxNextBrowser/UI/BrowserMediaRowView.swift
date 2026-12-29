@@ -10,6 +10,18 @@ import CmuxNextIcons
 /// them); a click elsewhere on the card runs `onReveal` and closes the
 /// menu. Previous and Next are off when the page handles no such action.
 public final class BrowserMediaRowView: NSView {
+    private struct ControlsKey: Equatable {
+        let isPlaying: Bool
+        let isMuted: Bool
+        let pipHidden: Bool
+        let isPictureInPicture: Bool
+    }
+
+    private struct AccessibilityKey: Equatable {
+        let title: String
+        let subtitle: String
+    }
+
     public static let width: CGFloat = 300
 
     private var media: BrowserMediaState
@@ -28,6 +40,9 @@ public final class BrowserMediaRowView: NSView {
     private lazy var playPause = button(.playPause)
     private lazy var mute = button(.toggleMute)
     private lazy var pictureInPicture = button(.pictureInPicture)
+    private var appliedControlsKey: ControlsKey?
+    private var appliedAccessibilityKey: AccessibilityKey?
+    var controlsUpdateCount = 0
 
     public init(title: String, subtitle: String, media: BrowserMediaState, artwork image: NSImage?,
                 pictureInPicture offers: @escaping () -> Bool = { true },
@@ -72,6 +87,7 @@ public final class BrowserMediaRowView: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        appliedAccessibilityKey = AccessibilityKey(title: title, subtitle: subtitle)
         setAccessibilityLabel([title, subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
         update()
     }
@@ -90,12 +106,20 @@ public final class BrowserMediaRowView: NSView {
         self.onReveal = onReveal
         if titleLabel.stringValue != title { titleLabel.stringValue = title }
         if subtitleLabel.stringValue != subtitle { subtitleLabel.stringValue = subtitle }
-        titleLabel.isHidden = title.isEmpty
-        subtitleLabel.isHidden = subtitle.isEmpty
-        if let image, artworkURL == nil { artwork.image = image }
-        previous.isEnabled = media.actions.contains(.previoustrack)
-        next.isEnabled = media.actions.contains(.nexttrack)
-        setAccessibilityLabel([title, subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
+        let hideTitle = title.isEmpty
+        if titleLabel.isHidden != hideTitle { titleLabel.isHidden = hideTitle }
+        let hideSubtitle = subtitle.isEmpty
+        if subtitleLabel.isHidden != hideSubtitle { subtitleLabel.isHidden = hideSubtitle }
+        if let image, artworkURL == nil, artwork.image !== image { artwork.image = image }
+        let canPrevious = media.actions.contains(.previoustrack)
+        if previous.isEnabled != canPrevious { previous.isEnabled = canPrevious }
+        let canNext = media.actions.contains(.nexttrack)
+        if next.isEnabled != canNext { next.isEnabled = canNext }
+        let axKey = AccessibilityKey(title: title, subtitle: subtitle)
+        if appliedAccessibilityKey != axKey {
+            appliedAccessibilityKey = axKey
+            setAccessibilityLabel([title, subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
+        }
         update()
     }
 
@@ -109,7 +133,9 @@ public final class BrowserMediaRowView: NSView {
     }
 
     /// The artwork, once loaded.
-    public func setArtwork(_ image: NSImage) { artwork.image = image }
+    public func setArtwork(_ image: NSImage) {
+        if artwork.image !== image { artwork.image = image }
+    }
 
     public override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -133,11 +159,31 @@ public final class BrowserMediaRowView: NSView {
     }
 
     private func update() {
-        playPause.setIcon(media.isPlaying ? .browserTabPause : .browserTabPlay, label: media.isPlaying ? Strings.mediaPause : Strings.mediaPlay)
-        mute.setIcon(media.isMuted ? .browserTabMuted : .browserTabAudio, label: media.isMuted ? Strings.mediaUnmute : Strings.mediaMute)
-        pictureInPicture.isHidden = !media.canPictureInPicture || !offersPictureInPicture()
-        pictureInPicture.setIcon(Self.pictureInPictureIcon,
-                                 label: media.isPictureInPicture ? Strings.mediaExitPictureInPicture : Strings.mediaPictureInPicture)
+        let pipHidden = !media.canPictureInPicture || !offersPictureInPicture()
+        let key = ControlsKey(
+            isPlaying: media.isPlaying,
+            isMuted: media.isMuted,
+            pipHidden: pipHidden,
+            isPictureInPicture: media.isPictureInPicture
+        )
+        let previousKey = appliedControlsKey
+        guard previousKey != key else { return }
+        appliedControlsKey = key
+        controlsUpdateCount += 1
+
+        if previousKey?.isPlaying != key.isPlaying {
+            playPause.setIcon(key.isPlaying ? .browserTabPause : .browserTabPlay, label: key.isPlaying ? Strings.mediaPause : Strings.mediaPlay)
+        }
+        if previousKey?.isMuted != key.isMuted {
+            mute.setIcon(key.isMuted ? .browserTabMuted : .browserTabAudio, label: key.isMuted ? Strings.mediaUnmute : Strings.mediaMute)
+        }
+        if pictureInPicture.isHidden != key.pipHidden {
+            pictureInPicture.isHidden = key.pipHidden
+        }
+        if previousKey?.isPictureInPicture != key.isPictureInPicture {
+            pictureInPicture.setIcon(Self.pictureInPictureIcon,
+                                     label: key.isPictureInPicture ? Strings.mediaExitPictureInPicture : Strings.mediaPictureInPicture)
+        }
     }
 
     private func button(_ command: BrowserMediaCommand) -> ChromeIconButton {
