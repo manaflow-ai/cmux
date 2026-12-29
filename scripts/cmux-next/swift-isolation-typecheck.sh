@@ -457,6 +457,27 @@ print(best)
 ' "$pkg" "$@"
 }
 
+prism_cache_helper=""
+if [ -f "$root/scripts/cmux-next/swift_typecheck_prism_cache.py" ]; then
+  prism_cache_helper="$root/scripts/cmux-next/swift_typecheck_prism_cache.py"
+elif [ -f "$script_dir/swift_typecheck_prism_cache.py" ]; then
+  prism_cache_helper="$script_dir/swift_typecheck_prism_cache.py"
+fi
+prism_state=""
+prism_hits=""
+prism_hit_count=0
+cleanup_prism_tmp() {
+  [ -z "${prism_state:-}" ] || rm -f "$prism_state"
+  [ -z "${prism_hits:-}" ] || rm -f "$prism_hits"
+}
+trap cleanup_prism_tmp EXIT
+
+prism_record_pairs() {
+  [ -n "$prism_cache_helper" ] && [ -n "$prism_state" ] && [ -s "$prism_state" ] || return 0
+  [ "$#" -gt 0 ] || return 0
+  python3 -I "$prism_cache_helper" record --state "$prism_state" -- "$@" >/dev/null 2>&1 || true
+}
+
 run_single_target() {
   local pkg="$1" tgt="$2" t0 log
   count=$((count + 1))
@@ -466,6 +487,7 @@ run_single_target() {
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
     if run_swift_build "$pkg" "$log"; then
       echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
+      prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
       echo "::error title=Swift typecheck::$pkg does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
@@ -476,6 +498,7 @@ run_single_target() {
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
     if run_swift_build "$pkg" "$log" --target "$tgt"; then
       echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
+      prism_record_pairs "${pkg}:${tgt}"
     else
       fail=1
       echo "::error title=Swift typecheck::$tgt does not compile (actor isolation, a missing await or any other Swift 6 error); fix it before the app compile has a verdict"
@@ -510,6 +533,11 @@ run_package_targets() {
       log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-warm-${umbrella}.log"
       if run_swift_build "$pkg" "$log" --target "$umbrella"; then
         echo "typecheck ok: $umbrella (warm collapse of ${#pkg_targets[@]} targets) in $((SECONDS - t0)) s"
+        local rec_pairs=()
+        for t in "${pkg_targets[@]}"; do
+          rec_pairs+=("${pkg}:${t}")
+        done
+        prism_record_pairs "${rec_pairs[@]}"
         echo "::endgroup::"
         return 0
       fi
@@ -525,6 +553,35 @@ run_package_targets() {
 fail=0
 count=0
 start=$SECONDS
+if [ -n "$prism_cache_helper" ]; then
+  prism_state="$(mktemp -t swift-typecheck-prism-state.XXXXXX)"
+  prism_hits="$(mktemp -t swift-typecheck-prism-hits.XXXXXX)"
+  prism_all_pairs=()
+  while IFS= read -r pair; do
+    [ -n "$pair" ] || continue
+    prism_all_pairs+=("$pair")
+  done < <(printf '%s\n' "$targets")
+  if [ "${#prism_all_pairs[@]}" -gt 0 ]; then
+    prism_flags_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} 2>/dev/null || echo '[]')"
+    python3 -I "$prism_cache_helper" check       --repo "$root" --state "$prism_state" --hits-out "$prism_hits"       --flags-json "$prism_flags_json" -- "${prism_all_pairs[@]}" >/dev/null 2>&1 || : > "$prism_hits"
+    if [ -s "$prism_hits" ]; then
+      prism_remaining=""
+      for pair in "${prism_all_pairs[@]}"; do
+        if grep -qxF -- "$pair" "$prism_hits"; then
+          prism_hit_count=$((prism_hit_count + 1))
+          echo "typecheck ok: ${pair#*:} (cached via prismd)"
+        else
+          prism_remaining="${prism_remaining}${pair}"$'\n'
+        fi
+      done
+      if [ -z "$prism_remaining" ] && [ "$prism_hit_count" -gt 0 ]; then
+        echo "swift-isolation-typecheck: 0 invocation(s) for $raw_count target(s) ($prism_hit_count cached via prismd), $((SECONDS - start)) s, pass"
+        exit 0
+      fi
+      targets="${prism_remaining%$'\n'}"
+    fi
+  fi
+fi
 cur_pkg=""
 cur_targets=()
 while IFS= read -r pair; do
@@ -541,5 +598,9 @@ done < <(printf '%s\n' "$targets")
 if [ -n "$cur_pkg" ] && [ "${#cur_targets[@]}" -gt 0 ]; then
   run_package_targets "$cur_pkg" "${cur_targets[@]}"
 fi
-echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+if [ "$prism_hit_count" -gt 0 ]; then
+  echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s) ($prism_hit_count cached via prismd), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+else
+  echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+fi
 exit $fail

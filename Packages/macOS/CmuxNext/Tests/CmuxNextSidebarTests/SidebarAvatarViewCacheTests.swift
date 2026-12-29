@@ -43,7 +43,7 @@ import Testing
             ).midX
         }
 
-        view.avatar = SidebarAvatar(name: "Ada", initial: "A", color: nil, imageData: nil, email: nil)
+        view.avatar = SidebarAvatar(name: "Ada")
         render(view)
         #expect(inkMeasures == 1)
 
