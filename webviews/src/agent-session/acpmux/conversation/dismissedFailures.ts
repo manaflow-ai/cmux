@@ -39,6 +39,14 @@ function parseIds(raw: string | null): Set<string> {
 cachedRaw = readRaw();
 let ids = parseIds(cachedRaw);
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 const keyOf = (chat: string, rowId: string) => `${chat}:${rowId}`;
 
@@ -59,13 +67,15 @@ export function dismissFailure(chat: string, rowId: string): void {
     const store = globalThis.localStorage;
     if (store) {
       const raw = JSON.stringify(Array.from(ids));
-      if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
-      cachedRaw = raw;
+      if (raw !== cachedRaw) {
+        store.setItem(KEY, raw);
+        cachedRaw = raw;
+      }
     }
   } catch {
     // A blocked store keeps the card closed for this page only.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // Another page (the same chat in another tab) closed a card: one listener for the page, which reads
@@ -76,7 +86,7 @@ const changed = (event: StorageEvent) => {
   if (raw === cachedRaw) return;
   cachedRaw = raw;
   ids = parseIds(raw);
-  for (const listener of listeners) listener();
+  notifyListeners();
 };
 
 let storageAttached = false;
@@ -107,7 +117,7 @@ function startStorageWatch() {
     if (raw !== cachedRaw) {
       cachedRaw = raw;
       ids = parseIds(raw);
-      for (const listener of listeners) listener();
+      notifyListeners();
     }
   });
 }
@@ -121,8 +131,9 @@ function stopStorageWatch() {
 function subscribe(listener: () => void) {
   if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) stopStorageWatch();
   };
 }

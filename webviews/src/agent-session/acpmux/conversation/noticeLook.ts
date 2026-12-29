@@ -9,21 +9,31 @@ import { useSyncExternalStore } from "react";
 /// sends no value, so the default holds there.
 export type NoticeLook = "mark" | "tag" | "tint";
 
-const LOOKS: readonly NoticeLook[] = ["mark", "tag", "tint"];
 let current: NoticeLook = "mark";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureNoticeLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "mark";
+  const next: NoticeLook = value === "tag" || value === "tint" ? value : "mark";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 
@@ -36,15 +46,14 @@ export const useNoticeLook = (): NoticeLook => useSyncExternalStore(subscribe, s
 /// open. The native host sends no value, so the default holds there.
 export type NoticeBodyLook = "body" | "title-body" | "wrap";
 
-const BODY_LOOKS: readonly NoticeBodyLook[] = ["body", "title-body", "wrap"];
 let body: NoticeBodyLook = "body";
 
 /// The theme carried a body look: the transcript follows at once. Anything else keeps the default.
 export function configureNoticeBodyLook(value: unknown): void {
-  const next = BODY_LOOKS.find((look) => look === value) ?? "body";
+  const next: NoticeBodyLook = value === "title-body" || value === "wrap" ? value : "body";
   if (next === body) return;
   body = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const bodySnapshot = () => body;
