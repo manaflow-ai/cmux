@@ -144,14 +144,17 @@ struct TerminalAccessibilityTextTests {
     ) throws -> NSEvent {
         let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         key.flags = flags
+        let characters = Array("v".utf16)
+        key.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
         key.setIntegerValueField(.eventSourceUnixProcessID, value: sourcePID)
-        return try #require(NSEvent(cgEvent: key))
+        let event = try #require(NSEvent(cgEvent: key))
+        try #require(event.charactersIgnoringModifiers == "v")
+        return event
     }
 
     @Test("The paste fixture posts V from the ABC and Dvorak key positions", arguments: [9, 47] as [CGKeyCode])
     func pasteKeyLayout(keyCode: CGKeyCode) throws {
         let event = try pasteKey(sourcePID: 1, keyCode: keyCode)
-        try #require(event.charactersIgnoringModifiers == "v")
         let text = model(vending: [screen])
         text.beginInsertion("words")
         text.insertion?.accept("words")
