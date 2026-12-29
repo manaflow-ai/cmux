@@ -1014,13 +1014,18 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.dropping = undefined;
       const ordered = this.ordered;
       if (ordered && from !== Infinity) {
-        const tail = ordered.slice(from).filter((row) => super.get(row.id) === row);
-        for (const row of ordered.slice(from)) this.orderedIndex.delete(row.id);
-        ordered.length = from;
-        for (const row of tail) {
-          this.orderedIndex.set(row.id, ordered.length);
-          ordered.push(row);
+        let write = from;
+        for (let i = from; i < ordered.length; i += 1) {
+          const row = ordered[i]!;
+          if (super.get(row.id) === row) {
+            ordered[write] = row;
+            this.orderedIndex.set(row.id, write);
+            write += 1;
+          } else {
+            this.orderedIndex.delete(row.id);
+          }
         }
+        ordered.length = write;
         this.changedSlot = MANY_SLOTS;
         this.changedFrom(from);
         this.keptSuffix = undefined;
@@ -1039,21 +1044,22 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.pullRequestActivityVersion = Symbol();
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
-    // With no such rows the kept order stands.
-    if (this.local.size > 0) {
-      this.ordered = undefined;
-      this.keptSuffix = undefined;
-    }
     this.snapshot = undefined;
-    const local = [...this.local].sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
-    local.forEach((id, index) => {
+    // With no such rows the kept order stands.
+    if (this.local.size === 0) return;
+    this.ordered = undefined;
+    this.keptSuffix = undefined;
+    const local = [...this.local];
+    if (local.length > 1) local.sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
+    for (let index = 0; index < local.length; index += 1) {
+      const id = local[index]!;
       const after = this.latest + 0.5 + (index + 1) * 1e-6;
       // A steer still in flight keeps its send place (`sentPlaces`); a replay of fewer records (seek
       // back) puts it after them.
       const sent = this.get(id)?.delivery?.queued === true ? this.sentPlaces.get(id) : undefined;
       const place = sent !== undefined && sent < after ? sent : after;
       this.putOrder(id, this.withinTurn(id, place));
-    });
+    }
   }
 
   /// A steer's row, once its record (at the event being reduced) arrives, keeps the place the person
@@ -1123,10 +1129,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.changedSlot = MANY_SLOTS;
       this.firstChanged = MANY_SLOTS;
       this.keptSuffix = undefined;
-      this.ordered = [...this.values()].sort(
+      const sorted = [...this.values()].sort(
         (a, b) => (this.order.get(a.id) ?? 0) - (this.order.get(b.id) ?? 0) || a.at - b.at,
       );
-      this.orderedIndex = new Map(this.ordered.map((row, index) => [row.id, index]));
+      this.ordered = sorted;
+      const idx = new Map<string, number>();
+      for (let i = 0; i < sorted.length; i += 1) idx.set(sorted[i]!.id, i);
+      this.orderedIndex = idx;
     }
     return this.ordered;
   }

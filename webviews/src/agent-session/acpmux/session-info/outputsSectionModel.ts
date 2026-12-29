@@ -67,12 +67,14 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
     });
   }
   // Each file once, as its last completed write (not the last row that wrote it).
-  for (const [path, { artifact }] of writes)
+  for (const [path, { artifact }] of writes) {
+    const lastSlash = path.lastIndexOf("/");
     found.push({
       key: `file:${path}`,
-      title: documentName(artifact) || path.split("/").pop(),
+      title: documentName(artifact) || (lastSlash >= 0 ? path.slice(lastSlash + 1) : path),
       artifact,
     });
+  }
   byWrites.set(writes, found);
   return found;
 }
@@ -80,6 +82,7 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
 /// Each reply's links, kept while the row is the same object (a streamed update replaces only the
 /// live row).
 const TRAILING_LINK_PUNCT = /[.,;:!?]+$/;
+const URL_PREFIX_RE = /^https?:\/\/(?:www\.)?/;
 const rowLinks = new WeakMap<AcpmuxRow, readonly string[]>();
 const NO_LINKS: readonly string[] = [];
 function replyLinks(row: AcpmuxRow): readonly string[] {
@@ -108,10 +111,10 @@ const links = new PrefixFold<AcpmuxRow, string, OutputLink[]>(replyLinks, (urls)
   for (const url of urls) {
     if (seen.has(url) || PULL_REQUEST.test(url)) continue;
     seen.add(url);
-    found.push({
-      url,
-      label: url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
-    });
+    const stripped = url.replace(URL_PREFIX_RE, "");
+    const label =
+      stripped.length > 0 && stripped.charCodeAt(stripped.length - 1) === 47 ? stripped.slice(0, -1) : stripped;
+    found.push({ url, label });
   }
   return found;
 });
