@@ -64,7 +64,7 @@ nonisolated enum HomeFixtureMedia {
         return bytes as Data
     }
 
-    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    fileprivate nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
 
     private static func photo(width: Int, height: Int, hue: CGFloat) throws -> CGImage {
         guard let space = srgbSpace,
@@ -160,7 +160,7 @@ nonisolated final class VideoJob: @unchecked Sendable {
         guard let buffer else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let space = srgbSpace,
+        guard let space = HomeFixtureMedia.srgbSpace,
               let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
