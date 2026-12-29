@@ -11,7 +11,8 @@ use cmux_tasks_core::catalog::{self, Class};
 use cmux_tasks_core::ids::Principal;
 use cmux_tasks_core::query::{self, ListFilter};
 use cmux_tasks_core::{Envelope, Event, Op, Origin, Reject, RejectCode, State};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 use crate::protocol::{ErrorBody, ErrorCode, Request, Settled};
 use crate::store::{OpenError, Store};
@@ -27,7 +28,11 @@ pub struct Outcome {
 pub type Clock = Box<dyn FnMut() -> i64 + Send>;
 
 pub fn system_clock() -> Clock {
-    Box::new(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
+    Box::new(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    })
 }
 
 pub struct Engine {
@@ -62,7 +67,7 @@ fn stamp(
         .enumerate()
         .map(|(index, body)| Event {
             seq,
-            index: index as u32,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
             tx: tx.to_owned(),
             at,
             actor: actor.clone(),
@@ -82,24 +87,35 @@ fn derive_ids(op: &str, params: &mut Value, actor: &Principal, key: &str) {
         if let catalog::Ty::Id { prefix, generate: true } = param.ty
             && !object.contains_key(param.name)
         {
-            object.insert(
-                param.name.to_owned(),
-                json!(format!("{prefix}{}", stable_hash(&[actor.id(), key, param.name]))),
-            );
+            let mut id = String::with_capacity(prefix.len().saturating_add(16));
+            id.push_str(prefix);
+            push_stable_hash_hex(&mut id, &[actor.id(), key, param.name]);
+            object.insert(param.name.to_owned(), Value::String(id));
         }
     }
 }
 
-/// FNV-1a 64 over the parts, as 16 lowercase hex digits.
-fn stable_hash(parts: &[&str]) -> String {
+/// FNV-1a 64 over the parts, appended as 16 lowercase hex digits without allocating.
+fn push_stable_hash_hex(out: &mut String, parts: &[&str]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for part in parts {
-        for byte in part.bytes().chain(std::iter::once(0x1f)) {
+        for byte in part.bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
+        hash ^= 0x1f;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("{hash:016x}")
+    let mut buf = [b'0'; 16];
+    for (i, slot) in buf.iter_mut().enumerate() {
+        let shift = 60usize.saturating_sub(i.saturating_mul(4));
+        let nibble = ((hash >> shift) & 0x0f) as usize;
+        *slot = HEX.get(nibble).copied().unwrap_or(b'0');
+    }
+    if let Ok(hex) = std::str::from_utf8(&buf) {
+        out.push_str(hex);
+    }
 }
 
 impl Engine {
@@ -115,7 +131,8 @@ impl Engine {
         limits: crate::store::Limits,
     ) -> Result<Self, OpenError> {
         let (store, recovered) = Store::open_with(dir, team, key_prefix, limits)?;
-        let floor = recovered.first().map_or(store.state().seq, |(record, _)| record.seq - 1);
+        let floor =
+            recovered.first().map_or(store.state().seq, |(record, _)| record.seq.saturating_sub(1));
         let mut engine = Self { store, ring: VecDeque::new(), floor, clock };
         for (record, kinds) in recovered {
             let env = &record.envelope;
@@ -137,19 +154,32 @@ impl Engine {
     ) -> io::Result<Vec<Outcome>> {
         let mut outcomes = Vec::with_capacity(requests.len());
         for (actor, request) in requests {
-            let (reply, events) = self.handle_one(&actor, &request);
-            let settled =
-                Settled { id: request.id, tx: request.key.clone(), seq: self.store.state().seq };
+            let id = request.id;
+            let tx = request.key.clone();
+            let (reply, events) = self.handle_one(&actor, request);
+            let settled = Settled { id, tx, seq: self.store.state().seq };
             outcomes.push(Outcome { reply, settled, events });
         }
         self.store.flush()?;
-        let events: Vec<Event> = outcomes.iter().flat_map(|o| o.events.iter().cloned()).collect();
-        self.push_events(events);
+        for outcome in &outcomes {
+            if !outcome.events.is_empty() {
+                self.push_event_slice(&outcome.events);
+            }
+        }
         Ok(outcomes)
     }
 
     fn push_events(&mut self, events: Vec<Event>) {
         self.ring.extend(events);
+        self.trim_ring();
+    }
+
+    fn push_event_slice(&mut self, events: &[Event]) {
+        self.ring.extend(events.iter().cloned());
+        self.trim_ring();
+    }
+
+    fn trim_ring(&mut self) {
         while self.ring.len() > RING {
             if let Some(dropped) = self.ring.pop_front() {
                 self.floor = self.floor.max(dropped.seq);
@@ -158,14 +188,21 @@ impl Engine {
     }
 
     pub fn handle(&mut self, actor: &Principal, request: Request) -> io::Result<Outcome> {
-        let outcomes = self.handle_batch(vec![(actor.clone(), request)])?;
-        outcomes.into_iter().next().ok_or_else(|| io::Error::other("missing outcome"))
+        let id = request.id;
+        let tx = request.key.clone();
+        let (reply, events) = self.handle_one(actor, request);
+        let settled = Settled { id, tx, seq: self.store.state().seq };
+        self.store.flush()?;
+        if !events.is_empty() {
+            self.push_event_slice(&events);
+        }
+        Ok(Outcome { reply, settled, events })
     }
 
     fn handle_one(
         &mut self,
         actor: &Principal,
-        request: &Request,
+        request: Request,
     ) -> (Result<Value, ErrorBody>, Vec<Event>) {
         let Some(entry) = catalog::find(&request.op) else {
             return (
@@ -186,18 +223,21 @@ impl Engine {
     fn mutate(
         &mut self,
         actor: &Principal,
-        request: &Request,
+        request: Request,
     ) -> (Result<Value, ErrorBody>, Vec<Event>) {
-        let Some(key) = request.key.clone() else {
+        let Some(key) = request.key else {
             return (
                 Err(ErrorBody::new(ErrorCode::Usage, "mutations need an idempotency key")),
                 Vec::new(),
             );
         };
-        let mut params = if request.params.is_null() { json!({}) } else { request.params.clone() };
+        let mut params =
+            if request.params.is_null() { Value::Object(Map::new()) } else { request.params };
         derive_ids(&request.op, &mut params, actor, &key);
-        let wire = json!({"op": request.op, "params": params});
-        let op: Op = match serde_json::from_value(wire) {
+        let mut wire_map = Map::with_capacity(2);
+        wire_map.insert("op".to_owned(), Value::String(request.op.clone()));
+        wire_map.insert("params".to_owned(), params);
+        let op: Op = match serde_json::from_value(Value::Object(wire_map)) {
             Ok(op) => op,
             Err(e) => {
                 return (
@@ -222,7 +262,6 @@ impl Engine {
 
     fn read(&self, actor: &Principal, op: &str, params: &Value) -> Result<Value, ErrorBody> {
         let state = self.store.state();
-        let params = if params.is_null() { json!({}) } else { params.clone() };
         let task_param = |state: &State| -> Result<String, ErrorBody> {
             let reference = params
                 .get("task")
@@ -234,8 +273,12 @@ impl Engine {
         };
         let value = match op {
             "task.list" => {
-                let filter: ListFilter = serde_json::from_value(params.clone())
-                    .map_err(|e| ErrorBody::new(ErrorCode::Usage, e.to_string()))?;
+                let filter: ListFilter = if params.is_null() {
+                    ListFilter::default()
+                } else {
+                    ListFilter::deserialize(params)
+                        .map_err(|e| ErrorBody::new(ErrorCode::Usage, e.to_string()))?
+                };
                 json!(query::list(state, actor, &filter))
             }
             "task.get" => {
@@ -314,6 +357,8 @@ impl Engine {
                 "events no longer held; subscribe without after_seq",
             ));
         }
-        Ok(self.ring.iter().filter(|e| e.seq > after).cloned().collect())
+        // `self.ring` is monotonically ordered by `seq`; binary-search the tail.
+        let start = self.ring.partition_point(|e| e.seq <= after);
+        Ok(self.ring.iter().skip(start).cloned().collect())
     }
 }

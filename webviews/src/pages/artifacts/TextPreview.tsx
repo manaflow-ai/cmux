@@ -28,8 +28,36 @@ const MIN_OVERSCAN = 12;
 const NONE: readonly number[] = [];
 /** The key of the block below the lines: one element, mounted however far the lines scroll. */
 const END = "gap:end";
-const sameLines = (a: readonly number[], b: readonly number[]) =>
-  a.length === b.length && a.every((at, index) => at === b[index]);
+const sameLines = (a: readonly number[], b: readonly number[]) => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+function sortedUniqueLines(a: number, b: number, c: number): readonly number[] {
+  let x = a >= 0 ? a : -1;
+  let y = b >= 0 && b !== x ? b : -1;
+  let z = c >= 0 && c !== x && c !== y ? c : -1;
+  if (x < 0) {
+    x = y;
+    y = z;
+    z = -1;
+  }
+  if (x < 0) {
+    x = y;
+    y = -1;
+  }
+  if (x < 0) return NONE;
+  if (y < 0) return z < 0 ? [x] : x < z ? [x, z] : [z, x];
+  if (z < 0) return x < y ? [x, y] : [y, x];
+  if (x > y) [x, y] = [y, x];
+  if (y > z) {
+    [y, z] = [z, y];
+    if (x > y) [x, y] = [y, x];
+  }
+  return [x, y, z];
+}
 
 /** The index of the line under `root` that holds `node`, or -1. */
 function lineOf(root: HTMLElement | null, node: Node | null): number {
@@ -86,8 +114,8 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
     }, doc);
     return () => {
       active = false;
-      stopResize();
       stopVisibility();
+      stopResize();
     };
   }, []);
 
@@ -96,10 +124,9 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   const repin = useCallback(() => {
     const root = body.current;
     const selection = root?.ownerDocument.getSelection();
-    const ends = [pressed.current];
-    if (selection && selection.rangeCount > 0)
-      ends.push(lineOf(root, selection.anchorNode), lineOf(root, selection.focusNode));
-    const next = [...new Set(ends.filter((at) => at >= 0))].sort((a, b) => a - b);
+    const anchor = selection && selection.rangeCount > 0 ? lineOf(root, selection.anchorNode) : -1;
+    const focus = selection && selection.rangeCount > 0 ? lineOf(root, selection.focusNode) : -1;
+    const next = sortedUniqueLines(pressed.current, anchor, focus);
     setPinned((current) => (sameLines(current, next) ? current : next));
   }, []);
 
@@ -122,9 +149,23 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   useEffect(() => {
     const doc = body.current?.ownerDocument;
     if (!doc) return;
-    doc.addEventListener("selectionchange", repin);
+    let pendingRepin = false;
+    const onSelectionChange = () => {
+      if (isPageHidden(doc)) {
+        pendingRepin = true;
+        return;
+      }
+      repin();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingRepin) return;
+      pendingRepin = false;
+      repin();
+    }, doc);
+    doc.addEventListener("selectionchange", onSelectionChange);
     return () => {
-      doc.removeEventListener("selectionchange", repin);
+      stopVisibility();
+      doc.removeEventListener("selectionchange", onSelectionChange);
       stopPress.current?.();
     };
   }, [repin]);
@@ -138,11 +179,16 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
     overscan: Math.max(MIN_OVERSCAN, Math.ceil(viewportHeight / (lineHeight.current || LINE_ESTIMATE))),
     rangeExtractor: (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range);
-      for (const at of pinned)
+      if (pinned.length === 0) return indexes;
+      let added = false;
+      for (let i = 0; i < pinned.length; i += 1) {
+        const at = pinned[i]!;
         if (at < lines.length && !indexes.includes(at)) {
           indexes.push(at);
-          indexes.sort((a, b) => a - b);
+          added = true;
         }
+      }
+      if (added) indexes.sort((a, b) => a - b);
       return indexes;
     },
   });
