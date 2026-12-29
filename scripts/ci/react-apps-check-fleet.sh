@@ -97,7 +97,7 @@ hooks() {
 pr_scoped() {
   local check=scripts/tests/test_pr_scoped_webviews_checks.py base="$out/pr-scoped-base"
   python3 scripts/ci/unittest_results.py "$check" "$out/pr-scoped-head.json" && return 0
-  git worktree add --detach "$base" HEAD^1 &&
+  git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --detach "$base" HEAD^1 &&
     ln -s "$root/webviews/node_modules" "$base/webviews/node_modules" || return 1
   if [ -f "$base/$check" ]; then
     python3 scripts/ci/unittest_results.py "$base/$check" "$out/pr-scoped-base.json" || true

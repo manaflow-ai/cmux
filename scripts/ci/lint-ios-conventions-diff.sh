@@ -76,7 +76,7 @@ if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
 fi
 
 base_tree="$(mktemp -d)/base"
-git worktree add --detach "$base_tree" "$BASE_SHA" >/dev/null 2>&1 || {
+git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --detach "$base_tree" "$BASE_SHA" >/dev/null 2>&1 || {
   echo "::error::could not check out base $BASE_SHA"
   exit 2
 }

@@ -525,14 +525,59 @@ def _atomic_write_text(dest: Path, text: str) -> None:
         pass
 
 
-def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
+def _built_inputs_content_globs(name: str) -> tuple[str, ...]:
     globs = _BUILT_INPUTS_CONTENT_GLOBS.get(name)
     if globs is None:
         globs = tuple(f"{g}**" if g.endswith("/") else g for g in BUILT_INPUTS_SPARSE)
         module = BUILT_INPUTS.get(name)
         if module:
             globs += (f"scripts/ci/{module}.py",)
-    return input_matcher(globs)
+    return globs
+
+
+def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
+    return input_matcher(_built_inputs_content_globs(name))
+
+
+def _built_inputs_fast_prefixes(name: str) -> tuple[str, ...] | None:
+    """Literal path prefixes covering every glob in `_built_inputs_content_globs(name)`, or None if unbounded."""
+    prefixes: set[str] = set()
+    for glob in _built_inputs_content_globs(name):
+        wild = min((i for i in (glob.find("*"), glob.find("?"), glob.find("[")) if i != -1), default=-1)
+        head = glob if wild == -1 else glob[:wild]
+        if not head:
+            return None
+        prefixes.add(head)
+    return tuple(sorted(prefixes)) if prefixes else None
+
+
+def _built_inputs_dirty_pathspecs() -> tuple[str, ...]:
+    """Minimal directory/literal pathspecs covering all globs any built-inputs builder can inspect."""
+    specs: set[str] = set()
+    all_globs: list[str] = list(BUILT_INPUTS_SPARSE)
+    for globs in _BUILT_INPUTS_CONTENT_GLOBS.values():
+        all_globs.extend(globs)
+    for module in BUILT_INPUTS.values():
+        all_globs.append(f"scripts/ci/{module}.py")
+    for glob in all_globs:
+        wild = min((i for i in (glob.find("*"), glob.find("?"), glob.find("[")) if i != -1), default=-1)
+        head = (glob if wild == -1 else glob[:wild]).rstrip("/")
+        if not head:
+            return ()
+        top = head.split("/", 1)[0] if "/" in head and wild != -1 else head
+        specs.add(top)
+    # Collapse child pathspecs already covered by a parent directory pathspec (e.g. scripts/ci/* under scripts).
+    ordered = sorted(specs)
+    collapsed: list[str] = []
+    for sp in ordered:
+        if any(sp.startswith(p + "/") for p in collapsed):
+            continue
+        collapsed.append(sp)
+    return tuple(collapsed)
+
+
+_DIRTY_PREFETCH_MAX_BYTES = 1 << 20
+_DIRTY_PREFETCH_STREAM = object()
 
 
 def _git_tree_snapshot(root: Path) -> tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None:
@@ -540,16 +585,34 @@ def _git_tree_snapshot(root: Path) -> tuple[list[tuple[bytes, bytes, str]], list
     def git(*args: str) -> bytes:
         return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
+    pathspecs = _built_inputs_dirty_pathspecs()
+    status_args: tuple[str, ...] = (
+        ("status", "--porcelain", "-z", "--untracked-files=no", "--", *pathspecs)
+        if pathspecs
+        else ("status", "--porcelain", "-z", "--untracked-files=no")
+    )
+    untracked_args: tuple[str, ...] = (
+        ("ls-files", "-o", "--exclude-standard", "-z", "--", *pathspecs)
+        if pathspecs
+        else ("ls-files", "-o", "--exclude-standard", "-z")
+    )
     try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_index = pool.submit(git, "ls-files", "-s", "-z")
+            f_status = pool.submit(git, *status_args)
+            f_untracked = pool.submit(git, *untracked_args)
+            raw_index = f_index.result()
+            raw_status = f_status.result()
+            raw_untracked = f_untracked.result()
         index_entries: list[tuple[bytes, bytes, str]] = []
-        for entry in git("ls-files", "-s", "-z").split(b"\0"):
+        for entry in raw_index.split(b"\0"):
             if not entry:
                 continue
             meta, sep, path_bytes = entry.partition(b"\t")
             if not sep:
                 continue
             index_entries.append((meta, path_bytes, path_bytes.decode("utf-8", "replace")))
-        status_entries = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
+        status_entries = raw_status.split(b"\0")
         changed: list[bytes] = []
         i = 0
         while i < len(status_entries):
@@ -563,54 +626,103 @@ def _git_tree_snapshot(root: Path) -> tuple[list[tuple[bytes, bytes, str]], list
                 if i < len(status_entries) and status_entries[i]:
                     changed.append(status_entries[i])
                 i += 1
-        changed.extend(
-            git("ls-files", "-o", "--exclude-standard", "-z", "--",
-                "tests", "scripts", ".github/workflows/ci-guards.yml").split(b"\0")
-        )
+        changed.extend(raw_untracked.split(b"\0"))
     except (OSError, subprocess.SubprocessError):
         return None
     dirty_paths = [(pb, pb.decode("utf-8", "replace")) for pb in sorted({c for c in changed if c})]
     return index_entries, dirty_paths
 
 
+def _read_dirty_file_cached(root: Path, path: str) -> bytes | object:
+    """Read dirty file bytes (<=1 MiB) for parallel _tree_key hashing, b'-' on OSError, or sentinel to stream."""
+    target = root / path
+    try:
+        st = target.stat()
+        if not stat.S_ISREG(st.st_mode):
+            return _DIRTY_PREFETCH_STREAM
+        if st.st_size > _DIRTY_PREFETCH_MAX_BYTES:
+            return _DIRTY_PREFETCH_STREAM
+        return target.read_bytes()
+    except OSError:
+        return b"-"
+
+
 def _tree_key(root: Path, name: str,
-              _snapshot: tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None = None) -> str | None:
+              _snapshot: tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None = None,
+              _dirty_cache: dict[str, bytes | object] | None = None) -> str | None:
     """A digest of the tree's contents as the builders read them, or None without git."""
     snap = _git_tree_snapshot(root) if _snapshot is None else _snapshot
     if snap is None:
         return None
     index_entries, dirty_paths = snap
     content_matches = _built_inputs_content_matcher(name)
+    fast_prefixes = _built_inputs_fast_prefixes(name)
     digest = hashlib.sha256(f"v2\0{name}\0".encode())
     upd = digest.update
-    for meta, path_bytes, path in index_entries:
-        if content_matches(path):
-            upd(b"M\0")
-            upd(meta)
-            upd(b"\t")
+    if fast_prefixes is not None:
+        for meta, path_bytes, path in index_entries:
+            if path.startswith(fast_prefixes) and content_matches(path):
+                upd(b"M\0")
+                upd(meta)
+                upd(b"\t")
+                upd(path_bytes)
+                upd(b"\0")
+            else:
+                upd(b"P\0")
+                upd(path_bytes)
+                upd(b"\0")
+    else:
+        for meta, path_bytes, path in index_entries:
+            if content_matches(path):
+                upd(b"M\0")
+                upd(meta)
+                upd(b"\t")
+                upd(path_bytes)
+                upd(b"\0")
+            else:
+                upd(b"P\0")
+                upd(path_bytes)
+                upd(b"\0")
+    matched_dirty = [
+        (pb, p) for pb, p in dirty_paths
+        if (fast_prefixes is None or p.startswith(fast_prefixes)) and content_matches(p)
+    ]
+    if matched_dirty:
+        dcache = _dirty_cache if _dirty_cache is not None else {}
+        missing_paths = [p for _, p in matched_dirty if p not in dcache]
+        if len(missing_paths) >= 16:
+            workers = min(8, os.cpu_count() or 4)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for p, data in zip(missing_paths, pool.map(lambda rel: _read_dirty_file_cached(root, rel), missing_paths)):
+                    dcache[p] = data
+        buf: bytearray | None = None
+        mv: memoryview | None = None
+        for path_bytes, path in matched_dirty:
+            upd(b"\0D\0")
             upd(path_bytes)
             upd(b"\0")
-        else:
-            upd(b"P\0")
-            upd(path_bytes)
-            upd(b"\0")
-    buf = bytearray(65536) if dirty_paths else None
-    mv = memoryview(buf) if buf is not None else None
-    for path_bytes, path in dirty_paths:
-        if not content_matches(path):
-            continue
-        upd(b"\0D\0")
-        upd(path_bytes)
-        upd(b"\0")
-        try:
-            with (root / path).open("rb") as fh:
-                while True:
-                    n = fh.readinto(mv)  # type: ignore[arg-type]
-                    if not n:
-                        break
-                    upd(mv[:n])  # type: ignore[index]
-        except OSError:
-            upd(b"-")
+            cached_data = dcache.get(path)
+            if isinstance(cached_data, bytes):
+                upd(cached_data)
+                continue
+            if cached_data is None:
+                data = _read_dirty_file_cached(root, path)
+                dcache[path] = data
+                if isinstance(data, bytes):
+                    upd(data)
+                    continue
+            if buf is None:
+                buf = bytearray(65536)
+                mv = memoryview(buf)
+            try:
+                with (root / path).open("rb") as fh:
+                    while True:
+                        n = fh.readinto(mv)  # type: ignore[arg-type]
+                        if not n:
+                            break
+                        upd(mv[:n])  # type: ignore[index]
+            except OSError:
+                upd(b"-")
     return digest.hexdigest()
 
 
@@ -623,7 +735,9 @@ def built_inputs(name: str, root: Path = ROOT,
         if _snapshot_box is not None:
             if not _snapshot_box:
                 _snapshot_box.append(_git_tree_snapshot(root))
-            tree = _tree_key(root, name, _snapshot=_snapshot_box[0])
+                _snapshot_box.append({})
+            dirty_cache = _snapshot_box[1] if len(_snapshot_box) > 1 and isinstance(_snapshot_box[1], dict) else None
+            tree = _tree_key(root, name, _snapshot=_snapshot_box[0], _dirty_cache=dirty_cache)
         else:
             tree = _tree_key(root, name)
         cached = BUILT_INPUTS_CACHE / f"{tree}.txt" if tree else None
@@ -3654,14 +3768,13 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         if has_sgrc
         else None
     )
-    keys = {}
-    for s in ready_candidates:
+    def _compute_step_key(s: Step) -> tuple[str, str]:
         step_paths = (
             None if ((use_nodiff and not s.reads_diff)
                      or (use_clean and s.key != "diff" and _clean_head_tree_candidate(s)))
             else paths
         )
-        keys[s.name] = step_key(
+        return s.name, step_key(
             s, table, files, tree,
             step_paths,
             env, blocks,
@@ -3675,6 +3788,13 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
             ),
             _index=index,
         )
+
+    if len(ready_candidates) >= 4:
+        key_workers = min(8, os.cpu_count() or 4, len(ready_candidates))
+        with ThreadPoolExecutor(max_workers=key_workers) as key_pool:
+            keys = dict(key_pool.map(_compute_step_key, ready_candidates))
+    else:
+        keys = dict(_compute_step_key(s) for s in ready_candidates)
     audit_flags = {s.name: audited(keys[s.name], env) for s in ready_candidates}
     lookup_items = [(s.name, keys[s.name], audit_flags[s.name]) for s in ready_candidates]
     t0 = time.monotonic()

@@ -2036,7 +2036,11 @@ build_base_app() {
   # registration, and anything left at the path, before adding it again.
   git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
   git worktree prune >/dev/null 2>&1 || true
-  git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
+  GIT_CONFIG_COUNT=3 \
+    GIT_CONFIG_KEY_0=checkout.workers GIT_CONFIG_VALUE_0=0 \
+    GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 \
+    GIT_CONFIG_KEY_2=maintenance.auto GIT_CONFIG_VALUE_2=false \
+    git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
     # The same FFI inputs as the head: its build.

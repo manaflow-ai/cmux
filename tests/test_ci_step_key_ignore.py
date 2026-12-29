@@ -226,6 +226,104 @@ class BuiltInputsTreeKeyTest(unittest.TestCase):
         (root / guards_wf).write_text("run: bash tests/test_b.sh\n")
         self.assertNotEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_base)
 
+    def test_scoped_git_status_parallel_dirty_prefetch_bit_exact_and_parallel_step_keys(self) -> None:
+        import hashlib
+        import shutil
+
+        # Verify pathspecs collapse cleanly to minimal builder roots (avoiding 91k-file whole-repo git status).
+        guards_wf = next(g for g in ci_steps.BUILT_INPUTS_SPARSE if g.endswith("ci-guards.yml"))
+        specs = ci_steps._built_inputs_dirty_pathspecs()
+        self.assertEqual(specs, (guards_wf, "scripts", "tests"))
+
+        # Build a repo with 24 dirty files under tests/ and scripts/ to exercise the >=16 parallel dirty prefetch path.
+        init_files = {
+            "Packages/App/Foo.swift": "struct Foo {}\n",
+            "scripts/ci/focused_tests.py": "# v1\n",
+            "scripts/ci/shell_guards_reading_changes.py": "# v1\n",
+            guards_wf: "name: guards\n",
+        }
+        for i in range(20):
+            init_files[f"tests/test_m{i:02d}.py"] = f"X = {i}\n"
+            init_files[f"tests/test_s{i:02d}.sh"] = f"echo {i}\n"
+        root = self._init_repo(init_files)
+        self.addCleanup(shutil.rmtree, root, True)
+
+        # Dirty all 20 .py and 20 .sh files plus an unrelated Swift file.
+        (root / "Packages/App/Foo.swift").write_text("struct Foo { let y = 1 }\n", encoding="utf-8")
+        for i in range(20):
+            (root / f"tests/test_m{i:02d}.py").write_text(f"X = {i + 100}\n", encoding="utf-8")
+            (root / f"tests/test_s{i:02d}.sh").write_text(f"echo {i + 100}\n", encoding="utf-8")
+        # Also remove one dirty file to verify OSError -> b"-" parity.
+        (root / "tests/test_m19.py").unlink()
+
+        snap = ci_steps._git_tree_snapshot(root)
+        self.assertIsNotNone(snap)
+        assert snap is not None
+        index_entries, dirty_paths = snap
+        # Unrelated dirty Swift file is excluded by scoped git status pathspecs.
+        self.assertNotIn("Packages/App/Foo.swift", {p for _, p in dirty_paths})
+
+        # Compute reference bit-exact SHA-256 directly without fast_prefixes or parallel prefetch.
+        for name in ("ci/test-reads.txt", "ci/shell-guard-reads.txt"):
+            matcher = ci_steps._built_inputs_content_matcher(name)
+            ref = hashlib.sha256(f"v2\0{name}\0".encode())
+            for meta, pb, p in index_entries:
+                if matcher(p):
+                    ref.update(b"M\0" + meta + b"\t" + pb + b"\0")
+                else:
+                    ref.update(b"P\0" + pb + b"\0")
+            for pb, p in dirty_paths:
+                if not matcher(p):
+                    continue
+                ref.update(b"\0D\0" + pb + b"\0")
+                try:
+                    ref.update((root / p).read_bytes())
+                except OSError:
+                    ref.update(b"-")
+            dcache: dict[str, object] = {}
+            got = ci_steps._tree_key(root, name, _snapshot=snap, _dirty_cache=dcache)
+            self.assertEqual(got, ref.hexdigest(), f"bit-exact mismatch for {name}")
+            self.assertGreaterEqual(len(dcache), 20)
+
+        # Verify reuse_passes parallel step_key computation (>=4 candidates) matches serial step_key bit-for-bit.
+        steps = [
+            ci_steps.Step(
+                name=f"step-{i}",
+                job="linux",
+                run=f"echo {i}",
+                inputs=(f"tests/test_m{i:02d}.py", "scripts/ci/focused_tests.py"),
+            )
+            for i in range(6)
+        ]
+        table = ci_steps.Table(
+            jobs={"linux": "Linux"},
+            setup={},
+            tools={},
+            steps={s.name: s for s in steps},
+            raw_inputs={s.name: s.inputs for s in steps},
+        )
+        files = ci_steps.tracked_files(root)
+        tree = ci_steps.head_tree(root)
+        assert files is not None and tree is not None
+        index = ci_steps.TrackedFilesIndex(files)
+        expected = {
+            s.name: ci_steps.step_key(s, table, files, tree, ["tests/test_m00.py"], {}, {}, _index=index)
+            for s in steps
+        }
+
+        class _MissStore:
+            shadow = False
+            nodiff_reuse = False
+            clean_reuse = False
+
+            def lookup_many(self, items):
+                return {name: None for name, _k, _a in items}
+
+        _reused, got_keys, _audit = ci_steps.reuse_passes(
+            table, steps, ["tests/test_m00.py"], _MissStore(), {}, root
+        )
+        self.assertEqual(got_keys, expected)
+
 
 class StepResultsOidcCacheAndPostTest(unittest.TestCase):
     def _start_server(self, *, reject_first_token: bool = False):

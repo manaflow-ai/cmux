@@ -270,6 +270,29 @@ def _run_one_parallel_case(item):
     )
 
 
+    def test_worktree_add_hot_paths_enable_parallel_checkout_and_disable_maintenance(self):
+        scripts_dir = Path(__file__).resolve().parents[1] / "scripts" / "ci"
+        for name in (
+            "feat-parity-check.sh",
+            "guards_reached.sh",
+            "webviews-tests-new-reds.sh",
+            "react-apps-check-fleet.sh",
+            "lint-ios-conventions-diff.sh",
+        ):
+            text = (scripts_dir / name).read_text(encoding="utf-8")
+            worktree_lines = [ln for ln in text.splitlines() if "worktree add" in ln and not ln.lstrip().startswith("#")]
+            self.assertTrue(worktree_lines, f"{name} must contain git worktree add")
+            for ln in worktree_lines:
+                self.assertIn("checkout.workers=0", ln, f"{name}: {ln}")
+                self.assertIn("gc.auto=0", ln, f"{name}: {ln}")
+                self.assertIn("maintenance.auto=false", ln, f"{name}: {ln}")
+        for name in ("new_red_only.sh", "cmux-next-ios-sim.sh"):
+            text = (scripts_dir / name).read_text(encoding="utf-8")
+            self.assertIn("=checkout.workers", text, name)
+            self.assertIn("=gc.auto", text, name)
+            self.assertIn("=maintenance.auto", text, name)
+
+
 def _maybe_run_parallel() -> None:
     import concurrent.futures as _cf
     import multiprocessing as _mp

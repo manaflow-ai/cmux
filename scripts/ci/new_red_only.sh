@@ -283,14 +283,19 @@ print(len(to_copy))
   fi
 }
 
-# Parallel checkout across CPU cores (git 2.32+; default is 1 worker over ~91k tracked files).
-# Pass checkout.workers=0 via GIT_CONFIG_COUNT/KEY/VALUE so `git worktree add` keeps its argv shape.
+# Parallel checkout across CPU cores (git 2.32+; default is 1 worker over ~91k tracked files),
+# with gc.auto=0 and maintenance.auto=false to prevent git 2.55.0 maintenance.lock cleanup races.
+# Pass via GIT_CONFIG_COUNT/KEY/VALUE so `git worktree add` keeps its argv shape.
 git_worktree_add_base() {
   local n="${GIT_CONFIG_COUNT:-0}"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
-  env "GIT_CONFIG_COUNT=$((n + 1))" \
+  env "GIT_CONFIG_COUNT=$((n + 3))" \
       "GIT_CONFIG_KEY_${n}=checkout.workers" \
       "GIT_CONFIG_VALUE_${n}=0" \
+      "GIT_CONFIG_KEY_$((n + 1))=gc.auto" \
+      "GIT_CONFIG_VALUE_$((n + 1))=0" \
+      "GIT_CONFIG_KEY_$((n + 2))=maintenance.auto" \
+      "GIT_CONFIG_VALUE_$((n + 2))=false" \
       git worktree add --detach "$1" "$2" >/dev/null 2>&1
 }
 

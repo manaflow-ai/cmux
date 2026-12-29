@@ -1158,7 +1158,7 @@ if [[ "$mode" == land-gates ]]; then
   # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
   # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
   tree="$lg_dir/merge"
-  lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
+  lg_cleanup() { git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
   trap lg_cleanup EXIT
   # When the launcher provides ci-stable (RFD 0284), each fresh worktree lays its scripts and tests directly from
   # that checkout. Older launchers only overlaid scripts/ci on the initial checkout, so snapshot those files.
@@ -1196,9 +1196,9 @@ if [[ "$mode" == land-gates ]]; then
         exit 3
       fi
     fi
-    git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
-    git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
-    git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true
+    git -C "$root" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
+    git -C "$tree" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
       return 1
     if [[ -n "$stable_root" ]]; then
       # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no

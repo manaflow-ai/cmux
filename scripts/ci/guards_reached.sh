@@ -79,7 +79,7 @@ if [ ! -s "$tmp/red.txt" ]; then
 fi
 cat "$tmp/head.log"
 red_count="$(grep -c . "$tmp/red.txt")"
-git worktree add --quiet --detach "$tmp/base" "$base_sha"
+git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tmp/base" "$base_sha"
 # The base re-run reads the same cmux-infra scripts and tests as the head pass. The land gate lays ci-stable's
 # scripts/ci and tests over the merge worktree (staged_tests.py overlay); a bare worktree of the base ran the base's
 # own committed copies instead, so a guard test that cmux-infra holds older than cmux read red on the head and green

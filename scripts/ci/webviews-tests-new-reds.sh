@@ -70,7 +70,7 @@ while read -r file; do
 done < <(python3 "$here/webviews_test_results.py" --failed-files "$work/head.json")
 
 echo "::group::the red files again on the base ($base_ref)"
-if [ -s "$work/files" ] && git worktree add -q --detach "$base_tree" "$base_ref" > /dev/null &&
+if [ -s "$work/files" ] && git -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add -q --detach "$base_tree" "$base_ref" > /dev/null &&
   (cd "$base_tree/$prefix" && bun install --frozen-lockfile &&
     # The base's own Playwright WebKit: a change that bumps Playwright would leave the base's
     # browser tests red on a missing executable, and every head browser red would match them.
