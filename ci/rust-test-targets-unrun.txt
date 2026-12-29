@@ -128,31 +128,24 @@ acpmux:trust_canonical
 acpmux:warm_shell
 acpmux:web_image_attachments
 acpmux:windows_session_circuit
-cmux-action-catalog:ffi
 cmux-action-catalog:it
 cmux-action-catalog:swift_parity
 cmux-agent-cli-render:parity
-cmux-agent-pane-policy:ffi
 cmux-agent-pane-policy:it
 cmux-automations:dst
 cmux-automations:it
 cmux-braid-path:quic_tcp_ttfb_bench
 cmux-browser-host:it
 cmux-build-identity:build_identity
-cmux-chat-index:degenerate_transcripts
 cmux-chief:corpus
 cmux-customize:it
-cmux-design-core:ffi
 cmux-design-core:it
-cmux-design-core:tokens
 cmux-egress:seeded_secret
 cmux-feed-core:feed_churn_stress
 cmux-files-host:host
 cmux-history:it_scale
 cmux-holder:session_ended
 cmux-hop-relay:it
-cmux-image-linear:compare
-cmux-kitty-media:throughput
 cmux-live-sync:it
 cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
 cmux-mobile-workspaces-list:it
@@ -164,12 +157,10 @@ cmux-projection:overlay_stress
 cmux-remote:direct_wss_e2e
 cmux-remote:it
 cmux-remote:it_e2e
+cmux-remote:it_e2e_env
 cmux-remote:lane_setup_latency
-cmux-remote:no_dead_view_mux_e2e
 cmux-remote:relay_wss_diagnostic
-cmux-remote:switch_duplicate_e2e
 cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
-cmux-server:cli
 cmux-server:it
 cmux-server:pause_gate
 cmux-session-cloud:it
