@@ -246,11 +246,52 @@ test("a refused source open is visible in the next native model", async () => {
   expect(source()).toMatchObject({ tone: "failed", subtitle: "Could not open file" });
 });
 
-for (const when of ["before move", "while away", "after return"]) {
+test("native Sources dispatch one open per pending path and allow another click after success", async () => {
+  const calls: string[] = [];
+  let finish!: () => void;
+  const draw = async () => {
+    await render({
+      ...props(),
+      made: {
+        outputs: [],
+        pullRequests: [],
+        scheduled: [],
+        sources: [
+          { kind: "file", label: "a.ts" },
+          { kind: "file", label: "b.ts" },
+        ],
+      },
+      onOpenSourceFile: async (path) => {
+        calls.push(path);
+        if (calls.length === 1)
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+      },
+    });
+    await flushFrame();
+  };
+  const rows = () => model()!.sections.find((section) => section.id === "sources")!.rows;
+  await draw();
+  await act(async () => {
+    runNativeSessionInfoAction(rows()[0]!.action);
+    runNativeSessionInfoAction(rows()[0]!.action);
+    runNativeSessionInfoAction(rows()[1]!.action);
+  });
+  await draw();
+  await act(async () => runNativeSessionInfoAction(rows()[0]!.action));
+  expect(calls).toEqual(["/tmp/project/a.ts", "/tmp/project/b.ts"]);
+  await act(async () => finish());
+  await act(async () => runNativeSessionInfoAction(rows()[0]!.action));
+  expect(calls).toEqual(["/tmp/project/a.ts", "/tmp/project/b.ts", "/tmp/project/a.ts"]);
+});
+
+for (const when of ["before move", "while away", "during retry", "after return"]) {
   test(`native Sources: a local refusal ${when} belongs only to the original location`, async () => {
     const { chatOnThisMac } = await import("../src/agent-session/acpmux/chatMachine");
     const calls: string[] = [];
     let refuse!: (error: Error) => void;
+    let finishRetry!: () => void;
     const draw = async (peer?: string) => {
       const summary = { sessionId: "chat", cwd: "/project", hostKind: "local" as const, ...(peer ? { peer } : {}) };
       const peerKinds = { home: "cloud" as const };
@@ -265,6 +306,10 @@ for (const when of ["before move", "while away", "after return"]) {
               if (calls.length === 1)
                 await new Promise<void>((_, reject) => {
                   refuse = reject;
+                });
+              if (calls.length === 2 && when === "during retry")
+                await new Promise<void>((resolve) => {
+                  finishRetry = resolve;
                 });
             }
           : undefined,
@@ -290,6 +335,12 @@ for (const when of ["before move", "while away", "after return"]) {
     expect(calls).toHaveLength(1);
     await draw();
     await act(async () => runNativeSessionInfoAction(source().action));
+    if (when === "during retry") {
+      // The old refusal must not unlock a second click on the returned file.
+      await fail();
+      await act(async () => runNativeSessionInfoAction(source().action));
+      await act(async () => finishRetry());
+    }
     if (when === "after return") await fail();
     expect(calls).toEqual(["/project/src/main.ts", "/project/src/main.ts"]);
     expect(source().tone).not.toBe("failed");

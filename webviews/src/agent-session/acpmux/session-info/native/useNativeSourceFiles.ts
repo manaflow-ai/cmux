@@ -15,7 +15,9 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
   const [failures, setFailures] = useSessionScopedState(available ? "local" : undefined, NO_FAILURES);
   const pending = useRef(new Map<string, PendingClear>());
   const stopVisibility = useRef<(() => void) | undefined>(undefined);
-  const lifetime = useRef<symbol | undefined>(undefined);
+  // Each local visit owns its pending paths. A late completion from the previous
+  // visit can only release its own set, even when the same file is open again.
+  const opening = useRef<Set<string> | undefined>(undefined);
   const detachIfEmpty = () => {
     if (pending.current.size === 0) {
       stopVisibility.current?.();
@@ -47,7 +49,7 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
   const ensureVisibility = () => {
     if (stopVisibility.current !== undefined) return;
     stopVisibility.current = onPageVisibilityChange((hidden) => {
-      if (!lifetime.current) return;
+      if (!opening.current) return;
       if (hidden) {
         for (const entry of pending.current.values()) {
           if (entry.timer !== undefined) {
@@ -62,10 +64,10 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
   };
   useLayoutEffect(() => {
     if (!available) return;
-    lifetime.current = Symbol();
+    opening.current = new Set();
     const owned = pending.current;
     return () => {
-      lifetime.current = undefined;
+      opening.current = undefined;
       stopVisibility.current?.();
       stopVisibility.current = undefined;
       for (const entry of owned.values()) {
@@ -79,13 +81,14 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
     open:
       open &&
       ((path: string) => {
-        const started = lifetime.current;
-        if (!started) return;
+        const active = opening.current;
+        if (!active || active.has(path)) return;
+        active.add(path);
         clear(path);
         return Promise.resolve()
-          .then(() => (started === lifetime.current ? open(path) : undefined))
+          .then(() => (active === opening.current ? open(path) : undefined))
           .catch((error: unknown) => {
-            if (started !== lifetime.current) return;
+            if (active !== opening.current) return;
             setFailures((current) => ({
               ...current,
               [path]: error instanceof Error ? error.message : t("changes.openFailed"),
@@ -97,6 +100,9 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
             pending.current.set(path, entry);
             ensureVisibility();
             armEntry(path, entry);
+          })
+          .finally(() => {
+            active.delete(path);
           });
       }),
   };
