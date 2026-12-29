@@ -92,14 +92,26 @@ impl Session {
     /// visible) the smallest CSS width and height, independently, and the
     /// largest scale. `None` without viewers.
     pub fn canonical_screen(&self) -> Option<ScreenSize> {
-        let any_visible = self.viewers.values().any(|v| v.visible);
-        self.viewers.values().filter(|v| v.visible || !any_visible).map(|v| v.screen).reduce(
-            |a, b| ScreenSize {
-                css_width: a.css_width.min(b.css_width),
-                css_height: a.css_height.min(b.css_height),
-                scale: a.scale.max(b.scale),
-            },
-        )
+        let merge = |acc: Option<ScreenSize>, s: ScreenSize| -> Option<ScreenSize> {
+            Some(match acc {
+                Some(a) => ScreenSize {
+                    css_width: a.css_width.min(s.css_width),
+                    css_height: a.css_height.min(s.css_height),
+                    scale: a.scale.max(s.scale),
+                },
+                None => s,
+            })
+        };
+        let mut visible: Option<ScreenSize> = None;
+        let mut all: Option<ScreenSize> = None;
+        for viewer in self.viewers.values() {
+            if viewer.visible {
+                visible = merge(visible, viewer.screen);
+            } else if visible.is_none() {
+                all = merge(all, viewer.screen);
+            }
+        }
+        visible.or(all)
     }
 
     fn any_visible(&self) -> bool {
@@ -150,10 +162,8 @@ impl Session {
         if self.state == SessionState::Closed {
             return Err(SessionReject::Closed);
         }
-        let mut next = self.clone();
-        let effects = next.step(input)?;
-        *self = next;
-        Ok(effects)
+        // Every rejection check in `step` runs before mutating `self`, so no clone is needed.
+        self.step(input)
     }
 
     fn step(&mut self, input: SessionInput) -> Result<Vec<SessionEffect>, SessionReject> {

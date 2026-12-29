@@ -46,8 +46,13 @@ final class HomeFirstRunRow: NSView {
         let font: NSFont?
         let scale: CGFloat
     }
+    struct LayoutKey: Equatable {
+        let width: CGFloat; let height: CGFloat; let scale: CGFloat
+        let title: String; let shortcut: String?; let showsGlyph: Bool; let backingScale: CGFloat
+    }
     private(set) var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     private(set) var cachedShortcutHeight: (key: LabelHeightKey, height: CGFloat)?
+    private(set) var cachedLayoutKey: LayoutKey?
 
     init(title: String, icon: IconName) {
         label = ChromeLabel(labelWithString: title)
@@ -91,13 +96,14 @@ final class HomeFirstRunRow: NSView {
 
     /// Colours from the theme (caller runs inside `performWithTheme`).
     func applyColors(text: NSColor, quiet: NSColor, fill: NSColor, hover: NSColor, border: NSColor) { // theme-scoped
-        label.textColor = text
-        glyph.contentTintColor = text
-        shortcutLabel.textColor = quiet
+        if label.textColor != text { label.textColor = text }
+        if glyph.contentTintColor != text { glyph.contentTintColor = text }
+        if shortcutLabel.textColor != quiet { shortcutLabel.textColor = quiet }
         self.fill = fill
         // The hover token is translucent: composite it over the raised fill.
         hoverFill = fill.blended(withFraction: hover.alphaComponent, of: hover.withAlphaComponent(1)) ?? fill
-        surface.layer?.borderColor = border.cgColor
+        let borderCG = border.cgColor
+        if surface.layer?.borderColor != borderCG { surface.layer?.borderColor = borderCG }
         paint()
     }
 
@@ -112,7 +118,8 @@ final class HomeFirstRunRow: NSView {
     }
 
     private func paint() {
-        surface.layer?.backgroundColor = (isHovered ? hoverFill : fill).cgColor
+        let nextBg = (isHovered ? hoverFill : fill).cgColor
+        if surface.layer?.backgroundColor != nextBg { surface.layer?.backgroundColor = nextBg }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -130,22 +137,31 @@ final class HomeFirstRunRow: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        let key = LayoutKey(width: bounds.width, height: bounds.height, scale: scale,
+                            title: label.stringValue, shortcut: shortcutLabel.isHidden ? nil : shortcutLabel.stringValue,
+                            showsGlyph: activity.showsGlyph, backingScale: window?.backingScaleFactor ?? 2)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
+        if surface.frame != bounds { surface.frame = bounds }
         let inset: CGFloat = 12 * scale
         let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
-        glyph.frame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
+        let glyphFrame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
+        if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
         let shortcutWidth = shortcutLabel.isHidden ? 0 : shortcutTextWidth() + 4
         let shortcutHeight = shortcutLabel.isHidden ? 0 : cachedHeight(for: shortcutLabel, cache: &cachedShortcutHeight)
-        shortcutLabel.frame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,
-                                     width: shortcutWidth, height: shortcutHeight)
+        let shortcutFrame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,
+                                   width: shortcutWidth, height: shortcutHeight)
+        if shortcutLabel.frame != shortcutFrame { shortcutLabel.frame = shortcutFrame }
         let indicator: CGFloat = 13 * scale
-        activity.frame = CGRect(x: shortcutLabel.frame.minX - indicator - 4 * scale, y: (bounds.height - indicator) / 2,
-                                width: indicator, height: indicator)
-        let trailing = activity.showsGlyph ? activity.frame.minX : shortcutLabel.frame.minX
-        let textX = glyph.frame.maxX + 10 * scale
+        let activityFrame = CGRect(x: shortcutFrame.minX - indicator - 4 * scale, y: (bounds.height - indicator) / 2,
+                                   width: indicator, height: indicator)
+        if activity.frame != activityFrame { activity.frame = activityFrame }
+        let trailing = activity.showsGlyph ? activityFrame.minX : shortcutFrame.minX
+        let textX = glyphFrame.maxX + 10 * scale
         let textHeight = cachedHeight(for: label, cache: &cachedLabelHeight)
-        label.frame = CGRect(x: textX, y: (bounds.height - textHeight) / 2,
-                             width: max(0, trailing - 8 * scale - textX), height: textHeight)
+        let labelFrame = CGRect(x: textX, y: (bounds.height - textHeight) / 2,
+                                width: max(0, trailing - 8 * scale - textX), height: textHeight)
+        if label.frame != labelFrame { label.frame = labelFrame }
     }
 
     override func updateTrackingAreas() {
@@ -167,8 +183,10 @@ final class HomeFirstRunRow: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        let radius = Self.cornerRadius * scale
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(Self.cornerRadius * scale, min(bounds.width, bounds.height) / 2))
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
     }
 
     override func keyDown(with event: NSEvent) {

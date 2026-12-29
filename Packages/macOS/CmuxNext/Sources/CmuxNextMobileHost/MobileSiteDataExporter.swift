@@ -88,10 +88,7 @@ public struct MobileSiteDataExporter {
         }
         // The engine API reads a profile jar. Keep unrelated sites out of hostd's bounded
         // control line; Rust independently applies its authoritative site filter again.
-        let siteCookies = cookies.filter {
-            let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-            return domain == request.site || domain.hasSuffix("." + request.site)
-        }
+        let siteCookies = cookies.filter { Self.domainMatchesSite($0.domain, site: request.site) }
         return try MobileHostSiteData(profileID: initial.profileID, agentsProfile: initial.agentsProfile,
             incognito: initial.incognito, cookies: siteCookies.map { cookie in
                 let expiresMS: Int64?
@@ -106,6 +103,36 @@ public struct MobileSiteDataExporter {
                     secure: cookie.secure, httpOnly: cookie.httpOnly, sameSite: cookie.sameSite)
             }, localStorage: [.init(origin: origin, items: items)])
     }
+
+    nonisolated static func domainMatchesSite(_ rawDomain: String, site: String) -> Bool {
+        var domCopy = rawDomain
+        var siteCopy = site
+        let fast: Bool? = domCopy.withUTF8 { dbuf in
+            siteCopy.withUTF8 { sbuf in
+                var dStart = 0, dEnd = dbuf.count
+                while dStart < dEnd && dbuf[dStart] == 0x2E { dStart += 1 }
+                while dEnd > dStart && dbuf[dEnd - 1] == 0x2E { dEnd -= 1 }
+                for i in dStart..<dEnd where dbuf[i] >= 0x80 { return nil }
+                for b in sbuf where b >= 0x80 { return nil }
+                let dLen = dEnd - dStart
+                let sLen = sbuf.count
+                guard dLen >= sLen else { return false }
+                let off = dLen - sLen
+                if off > 0 && dbuf[dStart + off - 1] != 0x2E { return false }
+                for i in 0..<sLen {
+                    let db = dbuf[dStart + off + i]
+                    let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                    if dl != sbuf[i] { return false }
+                }
+                return true
+            }
+        }
+        if let fast { return fast }
+        let domain = rawDomain.trimmingCharacters(in: Self.dotCharacterSet).lowercased()
+        return domain == site || domain.hasSuffix("." + site)
+    }
+
+    private nonisolated static let dotCharacterSet = CharacterSet(charactersIn: ".")
 
     private static let storageScript = #"""
     (() => {

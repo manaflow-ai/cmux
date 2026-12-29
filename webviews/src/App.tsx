@@ -23,6 +23,7 @@ import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
 import { type DiffItem } from "./diff-stream";
+import { createDeferredVisibleFrame, createVisibleFrameLoop } from "./diff-viewer/visibilityFrames";
 import { withCollapsedFile } from "./collapsed-files";
 import { treeFileActivation } from "./file-activation";
 import { diffItemKind, orderItemsByKind } from "./diff-kind-groups";
@@ -718,20 +719,25 @@ export function App({ config, initialStatus }: ConfigProps) {
   // only once that file has stayed on top for two frames in a row, so a fast
   // scroll across many files does not re-render the viewer and the tree on
   // every frame; the frame loop runs only until the selection is settled.
-  const followFrame = useRef(0);
   const followCandidate = useRef({ itemId: "", frames: 0 });
+  const followLoop = useRef<ReturnType<typeof createVisibleFrameLoop> | null>(null);
+  const stopFollowFrame = useCallback(() => {
+    followLoop.current?.stop();
+    followCandidate.current = { itemId: "", frames: 0 };
+  }, []);
+  useEffect(() => stopFollowFrame, [stopFollowFrame]);
   const handleCodeViewScroll = useCallback(
     (scrollTop: number) => {
       codeViewScrollTopRef.current = scrollTop;
       hunkHover.current?.hide();
-      if (followFrame.current !== 0) {
-        return;
-      }
-      const step = () => {
-        followFrame.current = 0;
+      followLoop.current ??= createVisibleFrameLoop(
+        () => viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document),
+      );
+      followLoop.current.start(() => {
         const instance = codeViewRef.current?.getInstance();
         if (instance == null) {
-          return;
+          followCandidate.current = { itemId: "", frames: 0 };
+          return false;
         }
         const itemId = visibleItemId(visibleItemsRef.current, codeViewScrollTopRef.current, (id) =>
           instance.getTopForItem(id),
@@ -746,13 +752,13 @@ export function App({ config, initialStatus }: ConfigProps) {
           )
         ) {
           followCandidate.current = { itemId: "", frames: 0 };
-          return;
+          return false;
         }
         hunkPinnedItem.current = "";
         const current = latestState.current;
         if (itemId === "" || itemId === current.activeItemId) {
           followCandidate.current = { itemId: "", frames: 0 };
-          return;
+          return false;
         }
         const candidate = followCandidate.current;
         candidate.frames = candidate.itemId === itemId ? candidate.frames + 1 : 1;
@@ -760,11 +766,10 @@ export function App({ config, initialStatus }: ConfigProps) {
         if (candidate.frames >= 2) {
           followCandidate.current = { itemId: "", frames: 0 };
           dispatch({ type: "set-active-item", itemId, treePath: current.treeSource?.treePathByItemId.get(itemId) });
-          return;
+          return false;
         }
-        followFrame.current = requestAnimationFrame(step);
-      };
-      followFrame.current = requestAnimationFrame(step);
+        return true;
+      });
     },
     [latestState, visibleItemsRef],
   );
@@ -783,14 +788,19 @@ export function App({ config, initialStatus }: ConfigProps) {
     state.items,
     revealFile,
   );
+  const openInDiffFrame = useRef<ReturnType<typeof createDeferredVisibleFrame> | null>(null);
+  useEffect(() => () => openInDiffFrame.current?.cancel(), []);
   // Plain English (diff-viewer/PlainEnglishView.tsx): the diff read as one sentence per hunk.
   const plainEnglish = usePlainEnglish({
     config: config as DiffPageConfig,
     items: visibleItems,
     onOpenInDiff: (itemId, lineNumber, side) => {
       if (latestState.current.items.some((item) => item.id === itemId && item.collapsed)) revealItem(itemId);
+      openInDiffFrame.current ??= createDeferredVisibleFrame(
+        () => viewerRef.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document),
+      );
       // The code view is still there under the sentences: it scrolls once they are gone.
-      requestAnimationFrame(() =>
+      openInDiffFrame.current.schedule(() => {
         codeViewRef.current?.scrollTo({
           type: "line",
           id: itemId,
@@ -798,8 +808,8 @@ export function App({ config, initialStatus }: ConfigProps) {
           side,
           align: "center",
           behavior: "instant",
-        }),
-      );
+        });
+      });
     },
   });
   const find = useDiffFind({

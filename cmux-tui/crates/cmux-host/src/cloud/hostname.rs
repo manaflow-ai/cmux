@@ -14,41 +14,57 @@ use crate::config::Paths;
 /// characters, lower case, only `[a-z0-9-]`, at most 63 bytes. `None` for an id with nothing
 /// usable in it.
 pub fn for_machine(machine: &str) -> Option<String> {
+    const PREFIX: &str = "cmux-";
+    const MAX_CLEAN: usize = 63 - PREFIX.len();
     let id = machine.strip_prefix("vm_").unwrap_or(machine);
-    let clean: String = id
-        .chars()
-        .filter_map(|c| {
-            let c = c.to_ascii_lowercase();
-            (c.is_ascii_alphanumeric() || c == '-').then_some(c)
-        })
-        .take(63 - "cmux-".len())
-        .collect();
-    let clean = clean.trim_matches('-');
-    (!clean.is_empty()).then(|| format!("cmux-{clean}"))
+    let mut buf = [0u8; MAX_CLEAN];
+    let mut len = 0usize;
+    for b in id.bytes() {
+        let low = b.to_ascii_lowercase();
+        if low.is_ascii_alphanumeric() || low == b'-' {
+            if let Some(slot) = buf.get_mut(len) {
+                *slot = low;
+                len = len.saturating_add(1);
+            }
+            if len == MAX_CLEAN {
+                break;
+            }
+        }
+    }
+    let slice = buf.get(..len)?;
+    let start = slice.iter().position(|&b| b != b'-')?;
+    let end = slice.iter().rposition(|&b| b != b'-').map_or(start, |i| i.saturating_add(1));
+    let clean = std::str::from_utf8(slice.get(start..end)?).ok()?;
+    let mut out = String::with_capacity(PREFIX.len().saturating_add(clean.len()));
+    out.push_str(PREFIX);
+    out.push_str(clean);
+    Some(out)
 }
 
 /// `/etc/hosts` with `name` on its `127.0.1.1` line (added when absent, others kept), so `sudo`
 /// and anything else that resolves the machine's own name finds it.
 pub fn hosts_with(hosts: &str, name: &str) -> String {
-    let line = format!("127.0.1.1\t{name}");
-    let mut out: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(hosts.len().saturating_add(name.len()).saturating_add(16));
     let mut placed = false;
     for existing in hosts.lines() {
         if existing.split_whitespace().next() == Some("127.0.1.1") {
             if !placed {
-                out.push(line.clone());
+                out.push_str("127.0.1.1\t");
+                out.push_str(name);
+                out.push('\n');
                 placed = true;
             }
         } else {
-            out.push(existing.to_owned());
+            out.push_str(existing);
+            out.push('\n');
         }
     }
     if !placed {
-        out.push(line);
+        out.push_str("127.0.1.1\t");
+        out.push_str(name);
+        out.push('\n');
     }
-    let mut text = out.join("\n");
-    text.push('\n');
-    text
+    out
 }
 
 /// Sets this machine's hostname for `machine`: `/etc/hostname`, `/etc/hosts`, and the kernel's

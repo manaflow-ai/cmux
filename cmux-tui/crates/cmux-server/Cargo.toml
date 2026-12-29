@@ -100,11 +100,6 @@ name = "it"
 path = "tests/it/main.rs"
 required-features = ["full"]
 
-[[test]]
-name = "cli"
-path = "tests/cli.rs"
-required-features = ["full"]
-
 # The pause gate affects every HTTP client in the test process.
 [[test]]
 name = "pause_gate"

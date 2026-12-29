@@ -124,7 +124,7 @@ path = "tests/it/main.rs"
 name = "carrier_sim"
 path = "tests/carrier_sim.rs"
 
-# mutates process env/cwd
+# mutates SSL_CERT_FILE and relies on websocket::platform_tls_config OnceLock (cannot share process with other DirectWebSocketProvider tests)
 [[test]]
 name = "direct_wss_e2e"
 path = "tests/direct_wss_e2e.rs"
@@ -139,22 +139,17 @@ path = "tests/lane_setup_latency.rs"
 name = "mux_bridge_output_bench"
 path = "tests/mux_bridge_output_bench.rs"
 
-# mutates process env/cwd; crate-level inner attribute
-[[test]]
-name = "no_dead_view_mux_e2e"
-path = "tests/no_dead_view_mux_e2e.rs"
-
-# mutates process env/cwd
+# mutates process env/cwd and relies on websocket::platform_tls_config OnceLock (separate CA from direct_wss_e2e)
 [[test]]
 name = "relay_wss_diagnostic"
 path = "tests/relay_wss_diagnostic.rs"
-
-# mutates process-wide switch_duplicate::WINDOW_OVERRIDE_MS
-[[test]]
-name = "switch_duplicate_e2e"
-path = "tests/switch_duplicate_e2e.rs"
 
 # Consolidated end-to-end integration test harness (unrun by default CI steps).
 [[test]]
 name = "it_e2e"
 path = "tests/it_e2e/main.rs"
+
+# Consolidated env/global-mutating end-to-end integration test harness (serialized via tests/it_e2e_env/env_guard.rs).
+[[test]]
+name = "it_e2e_env"
+path = "tests/it_e2e_env/main.rs"

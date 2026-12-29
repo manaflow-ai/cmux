@@ -520,7 +520,6 @@ pub(in super::super) fn git_pick(
     name: &str,
     entry: &place::Entry,
 ) -> anyhow::Result<GitPick> {
-    let parts: Vec<&str> = relative.split('/').collect();
     if !git_state_path(relative) || relative.ends_with(".lock") {
         return Ok(GitPick::Leave);
     }
@@ -530,17 +529,20 @@ pub(in super::super) fn git_pick(
     }
     // Below refs/, logs/ and objects/ names are refs and hashes, never
     // hooks or config files, so a branch called `hooks` still goes.
-    let data_at = parts.iter().position(|part| matches!(*part, "refs" | "logs" | "objects"));
+    let data_part = relative.split('/').find(|part| matches!(*part, "refs" | "logs" | "objects"));
     let read = || git_text(dir, name, entry, path);
-    if data_at.is_none() && matches!(name, "config" | "config.worktree") {
+    if data_part.is_none() && matches!(name, "config" | "config.worktree") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = String::from_utf8_lossy(&bytes);
         return Ok(GitPick::Bytes(clean_config(&text).into_bytes()));
     }
-    if data_at.and_then(|index| parts.get(index)) == Some(&"logs") {
+    if data_part == Some("logs") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let cleaned: String = text.split_inclusive('\n').map(without_user_info).collect();
+        let text = String::from_utf8_lossy(&bytes);
+        let mut cleaned = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            cleaned.push_str(&without_user_info(line));
+        }
         return Ok(GitPick::Bytes(cleaned.into_bytes()));
     }
     Ok(GitPick::AsIs)

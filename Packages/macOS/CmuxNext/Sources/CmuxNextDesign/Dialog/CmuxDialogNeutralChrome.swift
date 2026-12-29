@@ -159,8 +159,14 @@ final class CmuxDialogHeaderCloseButton: ClickableButton {
         return NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?.withSymbolConfiguration(config)
     }()
 
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let tintColor: CGColor
+    }
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedLayerState: LayerState?
 
     init(target: AnyObject?, action: Selector) {
         super.init(frame: .zero)
@@ -207,11 +213,17 @@ final class CmuxDialogHeaderCloseButton: ClickableButton {
     }
 
     private func applyTheme() {
+        let radius = Metrics.buttonCornerRadius
         performWithTheme {
-            layer?.cornerRadius = Metrics.buttonCornerRadius
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
-            contentTintColor = hovering || isHighlighted ? Palette.sheetText(.primary) : Palette.sheetText(.secondary)
+            let bg = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
+            let tint = hovering || isHighlighted ? Palette.sheetText(.primary) : Palette.sheetText(.secondary)
+            let state = LayerState(cornerRadius: radius, backgroundColor: bg, tintColor: tint.cgColor)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if contentTintColor != tint { contentTintColor = tint }
         }
     }
 }
