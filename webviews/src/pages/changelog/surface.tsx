@@ -6,6 +6,7 @@
 // Updated card also reads the notes of every build the update spans (`cmux.changelog.list` and
 // `get`, the page's own ChangelogStore), so it sums up skipped nightlies too.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
@@ -215,8 +216,16 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   // it opens on a hover with the host's items, and its list grows under the cap when the span's
   // notes come (they load as the update stages, before any hover).
   const settled = () => kind === "ready" || spans === null || spans.settled;
+  const doc = root.ownerDocument;
   let reported = "";
+  let pendingReport = false;
   const prepareReport = (): (() => void) | undefined => {
+    // Allow the initial report while hidden so the host can size and present the surface, then
+    // defer subsequent hidden-tab measurements until visibility returns.
+    if (reported !== "" && isPageHidden(doc)) {
+      pendingReport = true;
+      return;
+    }
     if (kind === "updated") {
       // Nothing to show yet: the host keeps the card undrawn, not drawn and then emptied.
       if (latest === null && reported === "") return;
@@ -235,9 +244,11 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
       const final = spans === null || spans.done;
       const key = `${height}x0x${overlay}x${glass}x${title}x${final}`;
       if (key === reported) return;
-      reported = key;
-      call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
-      return;
+      return () => {
+        if (key === reported) return;
+        reported = key;
+        call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
+      };
     }
     if (!settled()) return;
     const scroller = root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);
@@ -262,6 +273,11 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   const report = () => {
     prepareReport()?.();
   };
+  onPageVisibilityChange((hidden) => {
+    if (hidden || !pendingReport) return;
+    pendingReport = false;
+    report();
+  }, doc);
   root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
     const next = createStrings(table);
     if (next.language === strings.language) return;

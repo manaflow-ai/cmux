@@ -21,6 +21,7 @@ import {
 } from "react";
 import { Tooltip } from "../../../ui/Tooltip";
 import { hasResizeObserver, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { experimentArm } from "../../../experiments/experiment";
@@ -317,6 +318,9 @@ class LineBoxes {
   private drawn: readonly unknown[] | undefined;
   private resized = false;
   private connected = false;
+  private hiddenDirty = false;
+  private stopVisibility: (() => void) | undefined;
+  private visibilityDoc: Document | undefined;
   private watched = new Map<Element, () => void>();
   private boxes = new Map<Element, string>();
   /// The words' box (`output.cv-thinking`) width as the observer last reported it: the width they
@@ -333,6 +337,11 @@ class LineBoxes {
   }
 
   private readonly onResize = (entries: readonly ResizeObserverEntry[]) => {
+    if (!this.connected) return;
+    if (this.node && isPageHidden(this.node.ownerDocument)) {
+      this.hiddenDirty = true;
+      return;
+    }
     for (const entry of entries) {
       const box = entry.borderBoxSize?.[0];
       const size = box
@@ -347,11 +356,29 @@ class LineBoxes {
     if (this.node) this.countLefts = readLefts(this.node);
   };
 
+  private watchVisibility(doc: Document | undefined) {
+    if (!this.connected || doc === this.visibilityDoc) return;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.visibilityDoc = doc;
+    if (!doc) return;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!this.connected || hidden || !this.hiddenDirty) return;
+      this.hiddenDirty = false;
+      this.resized = true;
+      if (this.node) this.countLefts = readLefts(this.node);
+    }, doc);
+  }
+
   /// Connects the line to the shared observer for its life; the returned cleanup releases its boxes.
   connect(): () => void {
     this.connected = true;
     return () => {
       this.connected = false;
+      this.hiddenDirty = false;
+      this.stopVisibility?.();
+      this.stopVisibility = undefined;
+      this.visibilityDoc = undefined;
       for (const stop of this.watched.values()) stop();
       this.watched.clear();
       this.boxes = new Map();
@@ -381,6 +408,7 @@ class LineBoxes {
   /// those gone. Only while connected.
   private track(node: HTMLDivElement | undefined) {
     if (!this.connected) return;
+    this.watchVisibility(node?.ownerDocument);
     const boxes = new Set<Element>();
     if (node && hasResizeObserver(node)) {
       boxes.add(node);
