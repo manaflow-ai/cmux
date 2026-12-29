@@ -35,23 +35,7 @@ const EVICTING_SUFFIX: &str = ".evicting-";
 static EVICT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// RAII guard marking a mirror as actively serving `git upload-pack` so LRU eviction skips it.
-pub struct ServeGuard {
-    dir: PathBuf,
-    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
-}
-
-impl Drop for ServeGuard {
-    fn drop(&mut self) {
-        let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(count) = map.get_mut(&self.dir) {
-            if *count <= 1 {
-                map.remove(&self.dir);
-            } else {
-                *count -= 1;
-            }
-        }
-    }
-}
+pub use keep::ServeGuard;
 
 #[derive(Clone)]
 struct Evictor {
@@ -189,7 +173,8 @@ async fn run_watched(
             });
             let out = threads.spawn(move || drain(stdout));
             let err = threads.spawn(move || drain(stderr));
-            let deadline = std::time::Instant::now() + limit;
+            let now = std::time::Instant::now();
+            let deadline = now.checked_add(limit).unwrap_or(now);
             let mut stopped = None;
             let status = loop {
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -235,7 +220,7 @@ fn stop_with_group(child: &mut cmux_process::Child) {
         && pid > 0
     {
         // SAFETY: the group this unreaped child leads; the id cannot name another group yet.
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        unsafe { libc::kill(pid.wrapping_neg(), libc::SIGKILL) };
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -424,14 +409,14 @@ pub fn sweep_stale_partial_writes(root: &Path) -> (u64, u64) {
                 if evicting_dir_is_abandoned(&repo) {
                     let bytes = tree_bytes(&repo);
                     if std::fs::remove_dir_all(&repo).is_ok() {
-                        total.0 += 1;
-                        total.1 += bytes;
+                        total.0 = total.0.saturating_add(1);
+                        total.1 = total.1.saturating_add(bytes);
                     }
                     continue;
                 }
                 let (n, b) = clear_partial_writes_older(&repo, STALE_PARTIAL);
-                total.0 += n;
-                total.1 += b;
+                total.0 = total.0.saturating_add(n);
+                total.1 = total.1.saturating_add(b);
             }
         }
     }
@@ -555,7 +540,7 @@ impl Evictor {
             drop(held_lock);
             let _ = std::fs::remove_dir_all(&staging);
             total = total.saturating_sub(bytes);
-            evicted_count += 1;
+            evicted_count = evicted_count.saturating_add(1);
             evicted_bytes = evicted_bytes.saturating_add(bytes);
             eprintln!(
                 "git-cache: evicted mirror {} ({} MiB, idle {} s; cache {} MiB / {} MiB cap)",
@@ -850,13 +835,15 @@ impl Mirrors {
 
     /// Marks `dir` as actively serving a local `git upload-pack` and refreshes its LRU timestamp.
     pub fn begin_serve(&self, dir: &Path) -> ServeGuard {
-        let key = dir.to_owned();
-        {
-            let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            *map.entry(key.clone()).or_insert(0) += 1;
+        let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = map.get_mut(dir) {
+            *c = c.saturating_add(1);
+        } else {
+            map.insert(dir.to_owned(), 1);
         }
+        drop(map);
         Self::touch(dir);
-        ServeGuard { dir: key, serving: self.serving.clone() }
+        ServeGuard::new(dir.to_owned(), self.serving.clone())
     }
 
     /// Evicts least-recently-used idle mirrors until aggregate mirror bytes fit under `max_bytes`.
@@ -1122,7 +1109,7 @@ impl Mirrors {
         let mut failed = None;
         let mut since_check = 0usize;
         while let Some(chunk) = chunks.recv().await {
-            since_check += chunk.len();
+            since_check = since_check.saturating_add(chunk.len());
             if since_check >= KEEP_CHECK_BYTES {
                 since_check = 0;
                 if !crate::room::has_room(dir) {

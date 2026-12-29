@@ -29,7 +29,7 @@ export function pillAsks(
       out.push(item);
       continue;
     }
-    byId ??= sessionIndex(sessions);
+    if (!byId) byId = sessionIndex(sessions);
     let known = ours?.get(id);
     if (known === undefined) {
       // Walk up the chat's starters; a loop of links (or a chat not listed) is not ours.
@@ -101,7 +101,8 @@ export function pillOrder(items: readonly NeedsYouItem[], sessionId: string | un
     if (item.sessionId === sessionId) {
       here.push(item);
     } else {
-      (away ??= []).push(item);
+      if (!away) away = [];
+      away.push(item);
     }
   }
   if (!away) return here;

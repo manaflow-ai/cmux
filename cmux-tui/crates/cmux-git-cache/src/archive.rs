@@ -307,7 +307,7 @@ async fn fill_once(state: &State, entry: &Entry, data: &Path) -> Result<u64, Str
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.without_url().to_string())?;
-        size += chunk.len() as u64;
+        size = size.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
         if size > state.cfg.archive_cap / 2 {
             return Err("over half the cache".to_owned());
         }
@@ -375,14 +375,14 @@ fn byte_range(value: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> 
         if n == 0 || size == 0 {
             return Err(());
         }
-        (size.saturating_sub(n), size - 1)
+        (size.saturating_sub(n), size.saturating_sub(1))
     } else {
         let first: u64 = a.parse().map_err(|_| ())?;
         let last = if b.is_empty() { u64::MAX } else { b.parse().map_err(|_| ())? };
         if first >= size || last < first {
             return Err(());
         }
-        (first, last.min(size - 1))
+        (first, last.min(size.saturating_sub(1)))
     };
     Ok(Some(range))
 }
@@ -431,7 +431,7 @@ async fn serve_file(
             out = out
                 .status(StatusCode::PARTIAL_CONTENT)
                 .header(header::CONTENT_RANGE, format!("bytes {first}-{last}/{size}"));
-            (first, last - first + 1)
+            (first, last.saturating_sub(first).saturating_add(1))
         }
     };
     out = out.header(header::CONTENT_LENGTH, len);
@@ -453,7 +453,7 @@ async fn serve_file(
         log,
         |log, chunk| {
             if let Ok(bytes) = &chunk {
-                log.sent += bytes.len() as u64;
+                log.sent = log.sent.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
             }
             std::future::ready(Some(chunk))
         },
