@@ -69,9 +69,34 @@ if [ "$package" = "$kit" ] && [ ! -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframew
   fi
   ffi_ok=1
   key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$PWD" "$work/inputs.json" 2>"$work/key.log")" || key=""
-  if ! { [[ "$key" =~ ^[0-9a-f]{64}$ ]] && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" >"$work/restore.log" 2>&1 \
+  if ! { [[ "$key" =~ ^[0-9a-f]{64}$ ]] && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" "$work/inputs.json" >"$work/restore.log" 2>&1 \
     && [ -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" ]; }; then
-    JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_ok=0
+    ffi_probe=""
+    if [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+      python3 -I scripts/ci/ios_ffi_cache.py probe "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 &
+      ffi_probe=$!
+    fi
+    rm -f "$work/ffi-build.rc"
+    ffi_rc=0
+    JOBS="${JOBS:-8}" python3 -I scripts/ci/ios_ffi_cache.py build "$PWD" "$work/ffi-build.rc" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+    if [ -f "$work/ffi-build.rc" ]; then
+      ffi_rc="$(cat "$work/ffi-build.rc")"
+    else
+      ffi_rc=0
+      JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+    fi
+    if [ "$ffi_rc" -ne 0 ]; then
+      ffi_ok=0
+      if [ -n "$ffi_probe" ]; then
+        kill "$ffi_probe" 2>/dev/null || true
+        wait "$ffi_probe" 2>/dev/null || true
+      fi
+    elif [ -n "$ffi_probe" ]; then
+      probe_rc=0
+      wait "$ffi_probe" || probe_rc=$?
+      [ "$probe_rc" -eq 0 ] || rm -f "$work/tip.json"
+      python3 -I scripts/ci/ios_ffi_cache.py store "$PWD" "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 || true
+    fi
   fi
   if [ -n "$prefetch_pid" ]; then
     prefetch_rc=0
@@ -79,6 +104,7 @@ if [ "$package" = "$kit" ] && [ ! -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframew
     [ ! -s "$work/prefetch.log" ] || cat "$work/prefetch.log"
     [ "$prefetch_rc" -ne 0 ] || prefetched_with_ffi=1
   fi
+  rm -rf "$work"
   [ "$ffi_ok" -eq 1 ] || exit 1
 fi
 

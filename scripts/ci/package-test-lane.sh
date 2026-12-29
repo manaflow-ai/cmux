@@ -953,22 +953,48 @@ require_display_screen() {
 # simulator steps fill it) gives it in seconds; a miss builds it, as cmux-next-ios-kit.yml does.
 ensure_mobile_link_ffi() {
   local xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
-  local work key rc=0
+  local work key rc=0 ffi_probe="" ffi_rc=0 probe_rc=0
   [ ! -f "$xcf/Info.plist" ] || { echo "CmuxMobileLinkFFI.xcframework: present"; return 0; }
   export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
   work="$(mktemp -d "${TMPDIR:-/tmp}/kit-ffi.XXXXXX")"
   key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$PWD" "$work/inputs.json" 2>"$work/key.log")" || rc=$?
   if [ "$rc" -eq 0 ] && [[ "$key" =~ ^[0-9a-f]{64}$ ]] \
-    && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" >"$work/restore.log" 2>&1 && [ -f "$xcf/Info.plist" ]; then
+    && python3 -I scripts/ci/ios_ffi_cache.py restore "$PWD" "$key" "$work/inputs.json" >"$work/restore.log" 2>&1 && [ -f "$xcf/Info.plist" ]; then
     echo "CmuxMobileLinkFFI.xcframework: cache hit ${key:0:12}"
+    rm -rf "$work"
     return 0
   fi
   echo "::group::CmuxMobileLinkFFI.xcframework build (no cache entry)"
-  if ! JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh; then
+  if [ "$rc" -eq 0 ] && [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+    python3 -I scripts/ci/ios_ffi_cache.py probe "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 &
+    ffi_probe=$!
+  fi
+  rm -f "$work/ffi-build.rc"
+  ffi_rc=0
+  JOBS="${JOBS:-8}" python3 -I scripts/ci/ios_ffi_cache.py build "$PWD" "$work/ffi-build.rc" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+  if [ -f "$work/ffi-build.rc" ]; then
+    ffi_rc="$(cat "$work/ffi-build.rc")"
+  else
+    ffi_rc=0
+    JOBS="${JOBS:-8}" bash cmux-next-ios/rust/scripts/build-xcframework.sh || ffi_rc=$?
+  fi
+  if [ "$ffi_rc" -ne 0 ]; then
+    if [ -n "$ffi_probe" ]; then
+      kill "$ffi_probe" 2>/dev/null || true
+      wait "$ffi_probe" 2>/dev/null || true
+    fi
+    rm -rf "$work"
     echo "::endgroup::"
     echo "::error title=CmuxMobileLinkFFI build failed::package-test-lane.sh: build-xcframework.sh failed; no kit test ran" >&2
     exit 1
   fi
+  if [ -n "$ffi_probe" ]; then
+    probe_rc=0
+    wait "$ffi_probe" || probe_rc=$?
+    [ "$probe_rc" -eq 0 ] || rm -f "$work/tip.json"
+    python3 -I scripts/ci/ios_ffi_cache.py store "$PWD" "$work/inputs.json" "$work/tip.json" >>"$work/ffi-cache.log" 2>&1 || true
+  fi
+  rm -rf "$work"
   echo "::endgroup::"
 }
 
