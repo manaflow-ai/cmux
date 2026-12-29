@@ -91,9 +91,10 @@ impl BufferedSha256 {
 
     #[inline]
     fn push_bytes(&mut self, bytes: &[u8]) {
-        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+        let end = self.len.saturating_add(bytes.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
             dst.copy_from_slice(bytes);
-            self.len += bytes.len();
+            self.len = end;
             return;
         }
         if self.len > 0 {
@@ -119,9 +120,9 @@ impl BufferedSha256 {
         let mut digits = [0u8; 20];
         let mut pos = digits.len();
         loop {
-            pos -= 1;
+            pos = pos.saturating_sub(1);
             if let Some(slot) = digits.get_mut(pos) {
-                *slot = b'0' + (value % 10) as u8;
+                *slot = b'0'.saturating_add((value % 10) as u8);
             }
             value /= 10;
             if value == 0 {
@@ -197,12 +198,12 @@ pub(crate) fn codex_identity_trust_hash(
     if let Some(prefix) = out.get_mut(..7) {
         prefix.copy_from_slice(b"sha256:");
     }
-    for (i, &b) in digest.iter().enumerate() {
-        if let Some(hi) = out.get_mut(7 + i * 2) {
-            *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
-        }
-        if let Some(lo) = out.get_mut(7 + i * 2 + 1) {
-            *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+    if let Some(hex_dst) = out.get_mut(7..) {
+        for (pair, &b) in hex_dst.chunks_exact_mut(2).zip(digest.iter()) {
+            if let [hi, lo] = pair {
+                *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+                *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+            }
         }
     }
     std::str::from_utf8(&out).unwrap_or_default().to_owned()
@@ -274,12 +275,14 @@ pub fn codex_session_flag_hooks_settings(
         let slot = if let Some(pos) = events.iter().position(|(e, _, _)| *e == event) {
             pos
         } else {
-            let mut setting = String::with_capacity(64 + event.len() + command.len());
+            let mut setting =
+                String::with_capacity(event.len().saturating_add(command.len()).saturating_add(64));
             setting.push_str("hooks.");
             setting.push_str(event);
             setting.push_str("=[");
+            let idx = events.len();
             events.push((event, 0, setting));
-            events.len() - 1
+            idx
         };
         let Some((_, count, setting)) = events.get_mut(slot) else {
             anyhow::bail!("Codex hook event {event} was not recorded");
@@ -297,9 +300,9 @@ pub fn codex_session_flag_hooks_settings(
             "{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}",
             toml_edit::Value::from(command),
         );
-        *count += 1;
+        *count = count.saturating_add(1);
     }
-    let mut out = Vec::with_capacity(events.len() + 1);
+    let mut out = Vec::with_capacity(events.len().saturating_add(1));
     for (_, _, mut setting) in events {
         setting.push(']');
         out.push(setting);
