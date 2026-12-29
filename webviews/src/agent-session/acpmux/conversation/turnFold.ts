@@ -155,13 +155,29 @@ export function sweepFoldCopies(thread: HTMLElement | null, owned: (copy: HTMLEl
 /// A copy of `row` that can sit in the thread for a moment: no ids, nothing focusable or found.
 /// How many px of `node`'s bottom its clip-path hides now (tailGlide.ts clips the row above a row
 /// gliding down under it), or 0. One style read, only while something plays on the row.
+const INSET_RE = /^inset\(([^)]*)\)/;
+const WS_RE = /\s+/;
+const GHOST_STRIP_ATTRS = [
+  "aria-posinset",
+  "aria-setsize",
+  "aria-label",
+  "aria-current",
+  "data-transcript-active",
+] as const;
+const EMPTY_PLACED_ROWS: PlacedRows = { count: 0, idAt: () => undefined, tops: [] };
+
+function parseInsetBottom(raw: string): number {
+  const parts = raw.trim().split(WS_RE);
+  const token = parts.length >= 3 ? parts[2]! : (parts[0] ?? "");
+  return Number.parseFloat(token) || 0;
+}
+
 export function clippedBottom(node: HTMLElement): number {
   if (!node.getAnimations?.().length) return 0;
   const clip = (node.ownerDocument.defaultView ?? window).getComputedStyle(node).clipPath;
-  const inset = clip && clip !== "none" ? /^inset\(([^)]*)\)/.exec(clip) : null;
+  const inset = clip && clip !== "none" ? INSET_RE.exec(clip) : null;
   if (!inset) return 0;
-  const sides = inset[1]!.split(/\s+/).map((side) => Number.parseFloat(side) || 0);
-  const bottom = sides[2] ?? sides[0] ?? 0;
+  const bottom = parseInsetBottom(inset[1]!);
   return bottom > 0.5 ? bottom : 0;
 }
 
@@ -178,13 +194,17 @@ export function ghostOf(row: HTMLElement): HTMLElement {
   const clip = clippedBottom(row);
   const copy = row.cloneNode(true) as HTMLElement;
   if (clip > 0) copy.style.clipPath = `inset(-4096px -4096px ${Math.ceil(clip)}px -4096px)`;
-  for (const node of [copy, ...copy.querySelectorAll<HTMLElement>("[id], [data-row-id], [tabindex]")]) {
+  copy.removeAttribute("id");
+  copy.removeAttribute("data-row-id");
+  copy.removeAttribute("tabindex");
+  const tagged = copy.querySelectorAll<HTMLElement>("[id], [data-row-id], [tabindex]");
+  for (let i = 0; i < tagged.length; i += 1) {
+    const node = tagged[i]!;
     node.removeAttribute("id");
     node.removeAttribute("data-row-id");
     node.removeAttribute("tabindex");
   }
-  for (const name of ["aria-posinset", "aria-setsize", "aria-label", "aria-current", "data-transcript-active"])
-    copy.removeAttribute(name);
+  for (let i = 0; i < GHOST_STRIP_ATTRS.length; i += 1) copy.removeAttribute(GHOST_STRIP_ATTRS[i]!);
   copy.classList.remove("acpmux-row--enter", "acpmux-row--message-enter", "acpmux-row--older");
   // A row that arrived while the chat loaded keeps the load fade's class, and a PR card in it its own
   // (shared/loadFade.ts): copied, the ghost would play that fade again from opacity 0.
@@ -212,10 +232,10 @@ export type CoverPath = { from: number; to: number; height: number; padTop: numb
 
 /// The bottom a ghost's own clip hides (ghostOf keeps the clip its row had when the turn ended).
 export function clippedBottomOf(copy: HTMLElement): number {
-  const inset = /^inset\(([^)]*)\)/.exec(copy.style.clipPath);
+  const inset = INSET_RE.exec(copy.style.clipPath);
   if (!inset) return 0;
-  const sides = inset[1]!.split(/\s+/).map((side) => Number.parseFloat(side) || 0);
-  return Math.max(0, sides[2] ?? sides[0] ?? 0);
+  const bottom = parseInsetBottom(inset[1]!);
+  return bottom > 0 ? bottom : 0;
 }
 
 /// The clip that keeps a copy of a row that went out from under the rows coming over it, as its two
@@ -324,7 +344,7 @@ export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefin
   fold.moving.clear();
   fold.animations.clear();
   fold.startIndex = undefined;
-  fold.startRows = { count: 0, idAt: () => undefined, tops: [] };
+  fold.startRows = EMPTY_PLACED_ROWS;
   if (!thread || playing.get(thread) !== fold) return;
   playing.delete(thread);
   thread.removeAttribute(TURN_FOLD_ATTR);
@@ -393,10 +413,19 @@ export function playTurnFold(
     return animation;
   };
   const all = mountedRows(thread);
-  const rows = all.filter((row) => row.index > at && placed.idAt(row.index) === row.id);
-  const mounted = new Set(all.map((row) => row.node));
-  const mountedIds = new Set(rows.map((row) => row.id));
-  for (const row of rows) {
+  const rows: { node: HTMLElement; id: string; index: number }[] = [];
+  const mounted = new Set<HTMLElement>();
+  const mountedIds = new Set<string>();
+  for (let i = 0; i < all.length; i += 1) {
+    const row = all[i]!;
+    mounted.add(row.node);
+    if (row.index > at && placed.idAt(row.index) === row.id) {
+      rows.push(row);
+      mountedIds.add(row.id);
+    }
+  }
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     // The row is drawn again: its copy goes.
     const copy = fold.copies.get(row.id);
     if (copy) {
@@ -413,9 +442,12 @@ export function playTurnFold(
       last.top = top;
       continue;
     }
-    for (const animation of last?.animations ?? []) {
-      animation.cancel();
-      fold.animations.delete(animation);
+    if (last) {
+      for (let j = 0; j < last.animations.length; j += 1) {
+        const animation = last.animations[j]!;
+        animation.cancel();
+        fold.animations.delete(animation);
+      }
     }
     const animations: Animation[] = [];
     if (Math.abs(delta) >= 0.5) animations.push(play(row.node, [{ translate: `0 ${delta}px` }, { translate: "0 0" }]));
@@ -432,12 +464,10 @@ export function playTurnFold(
     if (mounted.has(node)) continue;
     fold.moving.delete(node);
     if (mountedIds.has(row.id) || fold.copies.has(row.id)) continue;
-    index ??= new Map(
-      Array.from({ length: Math.max(0, placed.count - at - 1) }, (_, step) => [
-        placed.idAt(at + 1 + step)!,
-        at + 1 + step,
-      ]),
-    );
+    if (!index) {
+      index = new Map();
+      for (let pos = at + 1; pos < placed.count; pos += 1) index.set(placed.idAt(pos)!, pos);
+    }
     const place = index.get(row.id);
     // A live clock is replaced by Worked for or the activity line, rather than folded work.
     // Keeping its old words as a fading copy draws two clocks while the replacement is present.
@@ -448,20 +478,24 @@ export function playTurnFold(
     const to = place === undefined ? 0 : topAt(placed, place) - topAt(placed, at) - row.top;
     const first: Keyframe = {};
     const end: Keyframe = {};
+    let hasMotion = false;
     if (Math.abs(row.delta) >= 0.5 || Math.abs(to) >= 0.5) {
       first.translate = `0 ${row.delta}px`;
       end.translate = `0 ${to}px`;
+      hasMotion = true;
     }
     // Gone (the close hid it): its text leaves on the exit lead, before anything moves over its place.
     const exits = place === undefined && fold.lead > 0;
     if (place === undefined && !exits) {
       first.opacity = 1;
       end.opacity = 0;
+      hasMotion = true;
     } else if (place !== undefined && row.reveal) {
       first.opacity = 0;
       end.opacity = 1;
+      hasMotion = true;
     }
-    if (Object.keys(first).length === 0 && !exits) continue;
+    if (!hasMotion && !exits) continue;
     const ghost = ghostOf(node);
     placeCopy(thread, ghost, below);
     ghosts.add(ghost);
@@ -472,7 +506,7 @@ export function playTurnFold(
       ghost.remove();
     };
     // The copy lasts its move, or its exit when it only fades; either ending drops it.
-    const motion = Object.keys(first).length > 0 ? play(ghost, [first, end], "forwards") : undefined;
+    const motion = hasMotion ? play(ghost, [first, end], "forwards") : undefined;
     const faded = exits ? exit(ghost) : undefined;
     const last = motion ?? faded!;
     last.onfinish = drop;
@@ -480,10 +514,14 @@ export function playTurnFold(
     // The copy draws only outside the rows sliding over its place, on the same clock, so its fading
     // text never shows under theirs (`coverClip`, as the turn end's fold does: turnEndFold.ts).
     // Read only in a pass where a copy is made: each mounted row's path and box, then the copy's.
-    paths ??= rows.flatMap(({ node: mountedNode }) => {
-      const moving = fold.moving.get(mountedNode);
-      return moving ? [{ from: moving.top + moving.delta, to: moving.top, ...boxOf(mountedNode) }] : [];
-    });
+    if (!paths) {
+      paths = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const mountedNode = rows[i]!.node;
+        const moving = fold.moving.get(mountedNode);
+        if (moving) paths.push({ from: moving.top + moving.delta, to: moving.top, ...boxOf(mountedNode) });
+      }
+    }
     const cover = coverClip(
       { from: row.top + row.delta, to: row.top + (end.translate === undefined ? row.delta : to), ...boxOf(ghost) },
       paths,

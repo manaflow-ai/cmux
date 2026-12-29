@@ -102,7 +102,13 @@ function orderSet(ids: ReadonlySet<string>, views: ViewDefaults): string[] {
   return out;
 }
 
-const order = (ids: readonly string[], views: ViewDefaults) => orderSet(new Set(ids), views);
+const EMPTY_AGENTS: ChiefAgent[] = [];
+
+function orderWithAdded(ids: readonly string[], added: string, views: ViewDefaults): string[] {
+  const present = new Set(ids);
+  present.add(added);
+  return orderSet(present, views);
+}
 
 export function defaultLayout(views: ViewDefaults): Layout {
   const enabled: string[] = [];
@@ -116,6 +122,7 @@ export function defaultLayout(views: ViewDefaults): Layout {
 export class ChiefViewsStore {
   private snapshot: ChiefViewsSnapshot;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unsubscribe?: () => void;
   private reads = { fleet: 0, landing: 0 };
   private readonly persist: boolean;
@@ -139,7 +146,10 @@ export class ChiefViewsStore {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.snapshot;
@@ -150,8 +160,8 @@ export class ChiefViewsStore {
     await Promise.all([
       this.client
         .subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) => {
-          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : [];
-          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? []) } });
+          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : EMPTY_AGENTS;
+          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? EMPTY_AGENTS) } });
         })
         .then((unsubscribe) => {
           this.unsubscribe = unsubscribe;
@@ -251,13 +261,26 @@ export class ChiefViewsStore {
   toggle(id: string) {
     const { layout } = this.snapshot;
     if (layout.enabled.includes(id)) {
-      const enabled = layout.enabled.filter((other) => other !== id);
+      const enabled: string[] = [];
+      for (let i = 0; i < layout.enabled.length; i += 1) {
+        const other = layout.enabled[i]!;
+        if (other !== id) enabled.push(other);
+      }
       const side = layout.side?.id === id ? undefined : layout.side;
-      let main = layout.main === id ? enabled.find((other) => other !== side?.id) : layout.main;
+      let main = layout.main;
+      if (main === id) {
+        main = undefined;
+        for (let i = 0; i < enabled.length; i += 1) {
+          if (enabled[i] !== side?.id) {
+            main = enabled[i];
+            break;
+          }
+        }
+      }
       if (!main && side) main = side.id;
       this.setLayout({ enabled, main, side: side && side.id !== main ? side : undefined });
     } else {
-      const enabled = order([...layout.enabled, id], this.views);
+      const enabled = orderWithAdded(layout.enabled, id, this.views);
       this.setLayout({ ...layout, enabled, main: layout.main ?? id });
     }
   }
@@ -265,7 +288,7 @@ export class ChiefViewsStore {
   /** Opens `id` in the pane, or beside the pane's view as a split or a sidebar (turning it on). */
   show(id: string, placement: Placement) {
     const { layout } = this.snapshot;
-    const enabled = layout.enabled.includes(id) ? layout.enabled : order([...layout.enabled, id], this.views);
+    const enabled = layout.enabled.includes(id) ? layout.enabled : orderWithAdded(layout.enabled, id, this.views);
     if (placement === "pane" || !layout.main || layout.main === id) {
       // The view that was in the pane moves beside it when the new one was the side view.
       const side = layout.side?.id === id && layout.main ? { ...layout.side, id: layout.main } : layout.side;
@@ -287,6 +310,20 @@ export class ChiefViewsStore {
 
   private set(change: Partial<ChiefViewsSnapshot>) {
     this.snapshot = { ...this.snapshot, ...change };
-    for (const listener of this.listeners) listener();
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
   }
 }
