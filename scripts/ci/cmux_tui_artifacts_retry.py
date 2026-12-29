@@ -54,6 +54,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 from dataclasses import dataclass
 import json
 import re
@@ -263,13 +264,25 @@ def main(argv: list[str]) -> int:
         print("GH_TOKEN is required", file=sys.stderr)
         return 2
     base = f"https://api.github.com/repos/{args.repo}"
-    run = _api("GET", f"{base}/actions/runs/{args.run_id}", token)
-    jobs = _api("GET", f"{base}/actions/runs/{args.run_id}/jobs?filter=latest&per_page=100", token)["jobs"]
-    annotations = {
-        job["id"]: _api("GET", f"{base}/check-runs/{job['id']}/annotations?per_page=100", token)
-        for job in jobs
-        if job.get("conclusion") == "failure"
-    }
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        run_fut = executor.submit(_api, "GET", f"{base}/actions/runs/{args.run_id}", token)
+        jobs_fut = executor.submit(_api, "GET", f"{base}/actions/runs/{args.run_id}/jobs?filter=latest&per_page=100", token)
+        run = run_fut.result()
+        jobs = jobs_fut.result()["jobs"]
+    failed_jobs = [job for job in jobs if job.get("conclusion") == "failure"]
+    if len(failed_jobs) == 1:
+        annotations = {
+            failed_jobs[0]["id"]: _api("GET", f"{base}/check-runs/{failed_jobs[0]['id']}/annotations?per_page=100", token)
+        }
+    elif failed_jobs:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(failed_jobs))) as executor:
+            futs = [
+                (job["id"], executor.submit(_api, "GET", f"{base}/check-runs/{job['id']}/annotations?per_page=100", token))
+                for job in failed_jobs
+            ]
+            annotations = {job_id: fut.result() for job_id, fut in futs}
+    else:
+        annotations = {}
     decision = decide(run, jobs, annotations)
     if decision.action == "rerun-failed-jobs":
         # Logs are read only when a rerun is about to happen: one GET per failed build leg.

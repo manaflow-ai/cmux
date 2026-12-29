@@ -79,6 +79,25 @@ collect_process_tree() {
   done
 }
 
+pid_is_live() {
+  local pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  if [[ -r "/proc/$pid/stat" ]]; then
+    local stat_line
+    stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
+    case "${stat_line#*) }" in
+      Z*) return 1 ;;
+    esac
+    return 0
+  fi
+  local pstat
+  pstat="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 1
+  case "${pstat#"${pstat%%[![:space:]]*}"}" in
+    ""|Z*) return 1 ;;
+  esac
+  return 0
+}
+
 terminate_child() {
   local process_tree
   local pid
@@ -90,7 +109,7 @@ terminate_child() {
   while :; do
     local alive=0
     for pid in $process_tree; do
-      if kill -0 "$pid" 2>/dev/null; then
+      if pid_is_live "$pid"; then
         alive=1
         break
       fi
@@ -99,6 +118,19 @@ terminate_child() {
     if [[ "$(date '+%s')" -ge "$deadline" ]]; then
       for pid in $process_tree; do
         kill -KILL "$pid" 2>/dev/null || true
+      done
+      local settle=0
+      while [[ "$settle" -lt 10 ]]; do
+        local still=0
+        for pid in $process_tree; do
+          if pid_is_live "$pid"; then
+            still=1
+            break
+          fi
+        done
+        [[ "$still" -eq 0 ]] && break
+        sleep 0.1
+        settle=$((settle + 1))
       done
       break
     fi

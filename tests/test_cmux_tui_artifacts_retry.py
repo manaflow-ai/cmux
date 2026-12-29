@@ -228,5 +228,45 @@ class RateLimitWaitTests(unittest.TestCase):
         self.assertIsNone(retry._rate_limit_wait(404, {"Retry-After": "5"}, ""))
 
 
+class ConcurrencyAndPoolTests(unittest.TestCase):
+    def test_main_fetches_run_jobs_and_failed_annotations_concurrently(self):
+        import threading
+        init_barrier = threading.Barrier(2, timeout=5.0)
+        notes_barrier = threading.Barrier(2, timeout=5.0)
+        jobs = [
+            {"id": 1, "name": retry.TREE_PREFLIGHT_JOB, "conclusion": "success"},
+            {"id": 2, "name": "build / build aarch64", "conclusion": "failure"},
+            {"id": 3, "name": "build / build x86_64", "conclusion": "failure"},
+        ]
+
+        def fake_api(method, url, token):
+            if url.endswith("/actions/runs/7"):
+                init_barrier.wait()
+                return {"status": "completed", "conclusion": "failure", "event": "push",
+                        "head_branch": "feat-cmux-next", "run_attempt": 1}
+            if "/jobs?" in url:
+                init_barrier.wait()
+                return {"jobs": jobs}
+            if "/annotations?" in url:
+                notes_barrier.wait()
+                return []
+            if method == "POST" and url.endswith("/rerun-failed-jobs"):
+                return None
+            raise AssertionError((method, url))
+
+        with mock.patch.object(retry, "_api", fake_api), \
+                mock.patch.object(retry, "_log_text", lambda url, token: "SIGKILL\n"), \
+                mock.patch.dict(retry.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(retry.main(["--repo", "o/r", "--run-id", "7"]), 0)
+
+    def test_ios_macos_leg_state_uses_patched_deadline_http_and_parses_verdict(self):
+        import ios_macos_leg as leg
+        env = {"GH_TOKEN": "tok", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9", "GITHUB_RUN_ATTEMPT": "1"}
+        payload = b'{"jobs":[{"name":"pr pipeline / ios macos","status":"completed","conclusion":"failure"}]}'
+        with mock.patch.object(leg.deadline_http, "request", return_value=(200, payload, {})):
+            self.assertEqual(leg.state(env), "failure")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

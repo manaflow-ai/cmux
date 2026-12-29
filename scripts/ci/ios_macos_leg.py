@@ -29,6 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from github_refusal import refusal  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 JOB = "ios macos"
 RED = {"failure", "timed_out", "cancelled"}
 DEADLINE_S = 20.0
@@ -83,7 +86,10 @@ def state(env: dict, read=None) -> str:
                 "Authorization": f"Bearer {token}",
                 "X-GitHub-Api-Version": "2022-11-28",
             })
-            status, body, headers = deadline_http.request(req, deadline=deadline)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, headers = _HTTP_POOL.request(req, deadline=deadline)
+            else:
+                status, body, headers = deadline_http.request(req, deadline=deadline)
             if status != 200:
                 raise RuntimeError(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
             return json.loads(body)
