@@ -17,7 +17,13 @@ final class BookmarkBarItemView: NSView {
     var onDragStart: ((BookmarkBarItemView, NSEvent) -> Void)?
     var onContextMenu: ((BookmarkBarItemView) -> NSMenu?)?
     private var downEvent: NSEvent?
-    private var cachedTitleWidth: (font: NSFont, width: CGFloat)?
+    struct TitleMetricsKey: Equatable {
+        let font: NSFont
+        let scale: CGFloat
+    }
+
+    private var cachedTitleWidth: (key: TitleMetricsKey, width: CGFloat)?
+    private(set) var cachedTitleHeight: (key: TitleMetricsKey, height: CGFloat)?
     var measureTitleWidth: @MainActor (String, NSFont) -> CGFloat = { title, font in
         ceil((title as NSString).size(withAttributes: [.font: font]).width)
     }
@@ -60,10 +66,26 @@ final class BookmarkBarItemView: NSView {
     private func measuredTitleWidth() -> CGFloat {
         guard !node.displayTitle.isEmpty else { return 0 }
         let font = Typography.body
-        if let cached = cachedTitleWidth, cached.font == font { return cached.width }
+        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedTitleWidth, cached.key == key { return cached.width }
         let width = measureTitleWidth(node.displayTitle, font)
-        cachedTitleWidth = (font, width)
+        cachedTitleWidth = (key, width)
         return width
+    }
+
+    private func currentTitleHeight(font: NSFont) -> CGFloat {
+        let key = TitleMetricsKey(font: font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedTitleHeight, cached.key == key { return cached.height }
+        let height = ceil(label.intrinsicContentSize.height)
+        cachedTitleHeight = (key, height)
+        return height
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedTitleWidth = nil
+        cachedTitleHeight = nil
+        needsLayout = true
     }
 
     override func layout() {
@@ -71,11 +93,14 @@ final class BookmarkBarItemView: NSView {
         let iconSize = Metrics.smallIconSize
         layer?.cornerRadius = Metrics.itemCornerRadius
         icon.frame = NSRect(x: Metrics.space4, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
-        label.font = Typography.body
+        let font = Typography.body
+        if label.font != font { label.font = font }
+        let hasTitle = !node.displayTitle.isEmpty
+        label.isHidden = !hasTitle
+        guard hasTitle else { return }
         let labelX = icon.frame.maxX + Metrics.space2
-        let height = ceil(label.intrinsicContentSize.height)
+        let height = currentTitleHeight(font: font)
         label.frame = NSRect(x: labelX, y: (bounds.height - height) / 2, width: max(0, bounds.width - labelX - Metrics.space4), height: height)
-        label.isHidden = node.displayTitle.isEmpty
     }
 
     override func updateTrackingAreas() {

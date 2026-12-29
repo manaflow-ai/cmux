@@ -137,10 +137,15 @@ export interface EvacuateState {
 }
 
 const MODES: readonly PlaceMode[] = ["local", "cloud", "auto"];
+const MODE_SET: ReadonlySet<unknown> = new Set(MODES);
 const AUTO_REASONS: readonly AutoReason[] = ["sleep", "lowBattery", "memory", "disk", "away", "longTurn"];
+const AUTO_REASON_SET: ReadonlySet<unknown> = new Set(AUTO_REASONS);
 const CARRY_KINDS: readonly CarryKind[] = ["history", "turn", "queue", "draft", "branch", "changes"];
+const CARRY_KIND_SET: ReadonlySet<unknown> = new Set(CARRY_KINDS);
 const CARRY_HOWS: readonly CarryHow[] = ["carried", "continues", "interrupted"];
+const CARRY_HOW_SET: ReadonlySet<unknown> = new Set(CARRY_HOWS);
 const STATES: readonly MoveStateName[] = ["moving", "live", "failed", "cancelled"];
+const STATE_SET: ReadonlySet<unknown> = new Set(STATES);
 const CHIP_STATES: readonly MoveChipState[] = [
   "settingUp",
   "copying",
@@ -151,16 +156,23 @@ const CHIP_STATES: readonly MoveChipState[] = [
   "failed",
   "notMoved",
 ];
+const CHIP_STATE_SET: ReadonlySet<unknown> = new Set(CHIP_STATES);
 const FAILURE_CAUSES: readonly MoveFailureCause[] = ["agentNotOnTarget", "refused", "timedOut", "other"];
+const FAILURE_CAUSE_SET: ReadonlySet<unknown> = new Set(FAILURE_CAUSES);
+const MOVE_STEP_INDEX: ReadonlyMap<unknown, number> = new Map(MOVE_STEPS.map((step, index) => [step, index]));
 
 /// Rust's `failure`, or none when it is not one this page knows.
 function moveFailureOf(value: unknown): MoveFailure | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if (!(FAILURE_CAUSES as readonly unknown[]).includes(raw.cause)) return undefined;
-  const word = (key: string) =>
-    typeof raw[key] === "string" && (raw[key] as string).trim() ? { [key]: raw[key] as string } : {};
-  return { cause: raw.cause as MoveFailureCause, ...word("code"), ...word("agent"), ...word("said") };
+  if (!FAILURE_CAUSE_SET.has(raw.cause)) return undefined;
+  const out: { cause: MoveFailureCause; code?: string; agent?: string; said?: string } = {
+    cause: raw.cause as MoveFailureCause,
+  };
+  if (typeof raw.code === "string" && raw.code.trim()) out.code = raw.code;
+  if (typeof raw.agent === "string" && raw.agent.trim()) out.agent = raw.agent;
+  if (typeof raw.said === "string" && raw.said.trim()) out.said = raw.said;
+  return out;
 }
 
 const num = (value: unknown, fallback: number): number =>
@@ -170,41 +182,52 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 function triggerOf(value: unknown): MoveTrigger {
   if (value === "evacuate") return "evacuate";
   const auto = (value as { auto?: unknown } | null)?.auto;
-  if (typeof auto === "string" && (AUTO_REASONS as readonly string[]).includes(auto))
-    return { auto: auto as AutoReason };
+  if (typeof auto === "string" && AUTO_REASON_SET.has(auto)) return { auto: auto as AutoReason };
   return "person";
 }
 
 function carriesOf(value: unknown): MoveCarry[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry: unknown): MoveCarry[] => {
-    const raw = (entry ?? {}) as Record<string, unknown>;
-    if (!(CARRY_KINDS as readonly unknown[]).includes(raw.kind)) return [];
-    const how = (CARRY_HOWS as readonly unknown[]).includes(raw.how) ? (raw.how as CarryHow) : "carried";
-    return [
-      {
-        kind: raw.kind as CarryKind,
-        how,
-        ...(typeof raw.count === "number" ? { count: raw.count } : {}),
-        ...(typeof raw.name === "string" && raw.name ? { name: raw.name } : {}),
-      },
-    ];
-  });
+  const out: MoveCarry[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (!CARRY_KIND_SET.has(raw.kind)) continue;
+    const how = CARRY_HOW_SET.has(raw.how) ? (raw.how as CarryHow) : "carried";
+    const carry: { kind: CarryKind; how: CarryHow; count?: number; name?: string } = {
+      kind: raw.kind as CarryKind,
+      how,
+    };
+    if (typeof raw.count === "number") carry.count = raw.count;
+    if (typeof raw.name === "string" && raw.name) carry.name = raw.name;
+    out.push(carry);
+  }
+  return out;
 }
 
 /// The move the app reports, or none when the value is not one (a half-written push draws nothing).
 export function moveOf(value: unknown): MoveView | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  const step = (MOVE_STEPS as readonly unknown[]).includes(raw.step) ? (raw.step as MoveStep) : undefined;
-  const state = (STATES as readonly unknown[]).includes(raw.state) ? (raw.state as MoveStateName) : undefined;
-  if (!step || !state) return undefined;
+  const defaultStepIndex = MOVE_STEP_INDEX.get(raw.step);
+  if (defaultStepIndex === undefined || !STATE_SET.has(raw.state)) return undefined;
+  const step = raw.step as MoveStep;
+  const state = raw.state as MoveStateName;
   const direction: MoveDirection = raw.direction === "toLocal" ? "toLocal" : "toCloud";
-  const chipState = (CHIP_STATES as readonly unknown[]).includes(raw.chipState)
-    ? (raw.chipState as MoveChipState)
-    : undefined;
+  const chipState = CHIP_STATE_SET.has(raw.chipState) ? (raw.chipState as MoveChipState) : undefined;
   const carries = carriesOf(raw.carries);
   const failure = moveFailureOf(raw.failure);
+  const elapsedMs = num(raw.elapsedMs, 0);
+  let interruptsTurn = raw.interruptsTurn === true;
+  if (!interruptsTurn) {
+    for (let i = 0; i < carries.length; i += 1) {
+      if (carries[i]!.how === "interrupted") {
+        interruptsTurn = true;
+        break;
+      }
+    }
+  }
   return {
     session: text(raw.session),
     direction,
@@ -214,20 +237,20 @@ export function moveOf(value: unknown): MoveView | undefined {
     state,
     ...(chipState ? { chipState } : {}),
     step,
-    stepIndex: num(raw.stepIndex, MOVE_STEPS.indexOf(step)),
+    stepIndex: num(raw.stepIndex, defaultStepIndex),
     stepCount: num(raw.stepCount, MOVE_STEPS.length),
     // The app's `startedMs` is its monotonic clock (uptime), not wall time, so `Date.now() - startedMs`
     // is meaningless here. Its `elapsedMs` is current when it sends: the page ticks from arrival.
     ...(typeof raw.startedMs === "number" && Number.isFinite(raw.startedMs) ? { hostStartedMs: raw.startedMs } : {}),
-    startedMs: Date.now() - num(raw.elapsedMs, 0),
-    elapsedMs: num(raw.elapsedMs, 0),
+    startedMs: Date.now() - elapsedMs,
+    elapsedMs,
     budgetMs: num(raw.budgetMs, 10_000),
     overBudget: raw.overBudget === true,
     canCancel: raw.canCancel === true,
     finishing: raw.finishing === true,
     runsAt: raw.runsAt === "cloud" ? "cloud" : "local",
     carries,
-    interruptsTurn: raw.interruptsTurn === true || carries.some((carry) => carry.how === "interrupted"),
+    interruptsTurn,
     ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
     ...(failure ? { failure } : {}),
     canRetry: raw.canRetry === true,
@@ -246,18 +269,24 @@ const BLOCKED_WHYS = [
   "slept",
   "trial-full",
 ] as const satisfies readonly HybridBlockedWhy[];
+const BLOCKED_WHY_SET: ReadonlySet<unknown> = new Set(BLOCKED_WHYS);
 
 function blockedOf(value: unknown): HybridBlocked | undefined {
   const why = value && typeof value === "object" ? (value as Record<string, unknown>).why : undefined;
-  return (BLOCKED_WHYS as readonly unknown[]).includes(why) ? { why: why as HybridBlockedWhy } : undefined;
+  return BLOCKED_WHY_SET.has(why) ? { why: why as HybridBlockedWhy } : undefined;
 }
 
 function holdersOf(value: unknown): SlotHolder[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const holders = value.flatMap((entry: unknown): SlotHolder[] => {
-    const raw = (entry ?? {}) as Record<string, unknown>;
-    return typeof raw.session === "string" && raw.session ? [{ session: raw.session, title: text(raw.title) }] : [];
-  });
+  const holders: SlotHolder[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.session === "string" && raw.session) {
+      holders.push({ session: raw.session, title: text(raw.title) });
+    }
+  }
   return holders.length > 0 ? holders : undefined;
 }
 
@@ -280,16 +309,30 @@ function keepOf(value: unknown): PlaceKeep | undefined {
 export function placeOf(value: unknown): PlaceState | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if (!(MODES as readonly unknown[]).includes(raw.mode)) return undefined;
+  if (!MODE_SET.has(raw.mode)) return undefined;
   const move = moveOf(raw.move);
   const blocked = blockedOf(raw.blocked);
   const holders = holdersOf(raw.holders);
   const start = hybridStartOf(raw.start);
   const keep = keepOf(raw.keep);
   const status = computerStatusOf(raw.status);
-  const modes = Array.isArray(raw.modes)
-    ? MODES.filter((mode) => (raw.modes as readonly unknown[]).includes(mode))
-    : undefined;
+  let modes: PlaceMode[] | undefined;
+  if (Array.isArray(raw.modes)) {
+    let hasLocal = false;
+    let hasCloud = false;
+    let hasAuto = false;
+    const rawModes = raw.modes as readonly unknown[];
+    for (let i = 0; i < rawModes.length; i += 1) {
+      const m = rawModes[i];
+      if (m === "local") hasLocal = true;
+      else if (m === "cloud") hasCloud = true;
+      else if (m === "auto") hasAuto = true;
+    }
+    modes = [];
+    if (hasLocal) modes.push("local");
+    if (hasCloud) modes.push("cloud");
+    if (hasAuto) modes.push("auto");
+  }
   const autosize = autoSizeRowsOf(raw.autosize);
   return {
     mode: raw.mode as PlaceMode,
@@ -307,29 +350,40 @@ export function placeOf(value: unknown): PlaceState | undefined {
 }
 
 const CHAT_STATES: readonly EvacuateChatState[] = ["queued", "moving", "live", "failed", "cancelled"];
+const CHAT_STATE_SET: ReadonlySet<unknown> = new Set(CHAT_STATES);
 
 function evacuateChatsOf(value: unknown): EvacuateChat[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.flatMap((entry: unknown): EvacuateChat[] => {
-    const raw = (entry ?? {}) as Record<string, unknown>;
-    if (!(CHAT_STATES as readonly unknown[]).includes(raw.state)) return [];
-    const step = (MOVE_STEPS as readonly unknown[]).includes(raw.step) ? (raw.step as MoveStep) : undefined;
-    return [
-      {
-        session: text(raw.session),
-        title: text(raw.title),
-        state: raw.state as EvacuateChatState,
-        ...(step ? { step } : {}),
-        ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
-      },
-    ];
-  });
+  const out: EvacuateChat[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (!CHAT_STATE_SET.has(raw.state)) continue;
+    const step = MOVE_STEP_INDEX.has(raw.step) ? (raw.step as MoveStep) : undefined;
+    const chat: {
+      session: string;
+      title: string;
+      state: EvacuateChatState;
+      step?: MoveStep;
+      reason?: string;
+    } = {
+      session: text(raw.session),
+      title: text(raw.title),
+      state: raw.state as EvacuateChatState,
+    };
+    if (step) chat.step = step;
+    if (typeof raw.reason === "string" && raw.reason) chat.reason = raw.reason;
+    out.push(chat);
+  }
+  return out;
 }
 
 export function evacuateOf(value: unknown): EvacuateState | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const chats = evacuateChatsOf(raw.chats);
+  const elapsedMs = num(raw.elapsedMs, 0);
   return {
     running: num(raw.running, 0),
     done: num(raw.done, 0),
@@ -342,8 +396,8 @@ export function evacuateOf(value: unknown): EvacuateState | undefined {
       ? { canBringBack: Math.floor(raw.canBringBack) }
       : {}),
     // `startedMs` is rebased as in `moveOf`: the app's value is its monotonic clock, so it is ignored.
-    startedMs: Date.now() - num(raw.elapsedMs, 0),
-    elapsedMs: num(raw.elapsedMs, 0),
+    startedMs: Date.now() - elapsedMs,
+    elapsedMs,
   };
 }
 
@@ -352,35 +406,63 @@ export function evacuateOf(value: unknown): EvacuateState | undefined {
 export function evacuateCounts(state: EvacuateState): { running: number; done: number; failed: number; total: number } {
   const { chats } = state;
   if (!chats) return { running: state.running, done: state.done, failed: state.failed, total: state.total };
-  const count = (...names: EvacuateChatState[]) => chats.filter((chat) => names.includes(chat.state)).length;
-  return { running: count("queued", "moving"), done: count("live"), failed: count("failed"), total: chats.length };
+  let running = 0;
+  let done = 0;
+  let failed = 0;
+  for (let i = 0; i < chats.length; i += 1) {
+    const s = chats[i]!.state;
+    if (s === "queued" || s === "moving") running += 1;
+    else if (s === "live") done += 1;
+    else if (s === "failed") failed += 1;
+  }
+  return { running, done, failed, total: chats.length };
 }
 
 /// Nothing to draw but the idle button: no Evacuate has run, or it left no chats.
 export function evacuateIdle(state: EvacuateState | undefined): boolean {
-  return !state || evacuateCounts(state).total === 0;
+  if (!state) return true;
+  return state.chats ? state.chats.length === 0 : state.total === 0;
 }
 
 export function evacuateRunning(state: EvacuateState | undefined): boolean {
-  return !!state && evacuateCounts(state).running > 0;
+  if (!state) return false;
+  const chats = state.chats;
+  if (!chats) return state.running > 0;
+  for (let i = 0; i < chats.length; i += 1) {
+    const s = chats[i]!.state;
+    if (s === "queued" || s === "moving") return true;
+  }
+  return false;
 }
 
 /// The chats that failed, for Retry.
 export function failedSessions(state: EvacuateState): string[] {
-  return (state.chats ?? []).filter((chat) => chat.state === "failed" && chat.session).map((chat) => chat.session);
+  const chats = state.chats;
+  if (!chats || chats.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < chats.length; i += 1) {
+    const chat = chats[i]!;
+    if (chat.state === "failed" && chat.session) out.push(chat.session);
+  }
+  return out;
 }
 
 /// One mark per chat for the segmented bar; counts alone give done, then moving, then failed, then waiting.
 export function evacuateSegments(state: EvacuateState): EvacuateChatState[] {
-  if (state.chats) return state.chats.map((chat) => chat.state);
-  const { running, done, failed, total } = evacuateCounts(state);
+  if (state.chats) {
+    const chats = state.chats;
+    const out: EvacuateChatState[] = [];
+    for (let i = 0; i < chats.length; i += 1) out.push(chats[i]!.state);
+    return out;
+  }
+  const { running, done, failed, total } = state;
   const waiting = Math.max(0, total - done - failed - running);
-  return [
-    ...Array<EvacuateChatState>(done).fill("live"),
-    ...Array<EvacuateChatState>(failed).fill("failed"),
-    ...Array<EvacuateChatState>(running).fill("moving"),
-    ...Array<EvacuateChatState>(waiting).fill("queued"),
-  ];
+  const out: EvacuateChatState[] = [];
+  for (let i = 0; i < done; i += 1) out.push("live");
+  for (let i = 0; i < failed; i += 1) out.push("failed");
+  for (let i = 0; i < running; i += 1) out.push("moving");
+  for (let i = 0; i < waiting; i += 1) out.push("queued");
+  return out;
 }
 
 /// The Evacuate's clock now: ticks from `startedMs` while chats move, the app's `elapsedMs` after.
@@ -417,8 +499,32 @@ export function seconds(ms: number): string {
 /// The carries as the card lists them, in the order the app sent. A turn that interrupts is listed
 /// first so it is read before the freeze.
 export function orderedCarries(move: MoveView): MoveCarry[] {
-  const turn = move.carries.filter((carry) => carry.kind === "turn");
-  return [...turn, ...move.carries.filter((carry) => carry.kind !== "turn")];
+  const carries = move.carries;
+  const len = carries.length;
+  if (len <= 1) return carries.slice();
+  let seenNonTurn = false;
+  let needsReorder = false;
+  for (let i = 0; i < len; i += 1) {
+    if (carries[i]!.kind === "turn") {
+      if (seenNonTurn) {
+        needsReorder = true;
+        break;
+      }
+    } else {
+      seenNonTurn = true;
+    }
+  }
+  if (!needsReorder) return carries.slice();
+  const out: MoveCarry[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const carry = carries[i]!;
+    if (carry.kind === "turn") out.push(carry);
+  }
+  for (let i = 0; i < len; i += 1) {
+    const carry = carries[i]!;
+    if (carry.kind !== "turn") out.push(carry);
+  }
+  return out;
 }
 
 /// Which looks of the card draw which part is a design question; what is true is not: Cancel only
@@ -448,5 +554,12 @@ export function landedOnFailure(move: MoveView): boolean {
 export function bringBackCount(state: EvacuateState | undefined): number {
   if (!state) return 0;
   if (state.canBringBack !== undefined) return state.canBringBack;
-  return state.direction === "toLocal" ? 0 : evacuateCounts(state).done;
+  if (state.direction === "toLocal") return 0;
+  const chats = state.chats;
+  if (!chats) return state.done;
+  let done = 0;
+  for (let i = 0; i < chats.length; i += 1) {
+    if (chats[i]!.state === "live") done += 1;
+  }
+  return done;
 }

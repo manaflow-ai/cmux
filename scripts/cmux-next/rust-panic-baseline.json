@@ -360,8 +360,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 4,
-   "cast_possible_truncation": 1
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 0
   },
   "cmux-auto-session": {
    "unwrap_used": 0,
@@ -464,7 +464,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-braid-class": {
@@ -854,7 +854,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-computer-use": {
@@ -871,17 +871,7 @@
    "cast_possible_truncation": 134
   },
   "cmux-computer-use-ffi": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 2
+   "deny": "yes"
   },
   "cmux-conductor-import": {
    "unwrap_used": 0,
@@ -1157,17 +1147,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-files-host": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 1
+   "deny": "yes"
   },
   "cmux-flow-trace": {
    "unwrap_used": 0,
@@ -1218,7 +1198,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-git": {
@@ -1413,8 +1393,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 1
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 0
   },
   "cmux-journal": {
    "unwrap_used": 0,
@@ -1469,17 +1449,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-launch-image": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
+   "deny": "yes"
   },
   "cmux-launch-preread": {
    "unwrap_used": 0,
@@ -1612,17 +1582,7 @@
    "cast_possible_truncation": 0
   },
   "cmux-mobile-ffi": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
+   "deny": "yes"
   },
   "cmux-mobile-host-core": {
    "unwrap_used": 0,
@@ -1664,17 +1624,7 @@
    "cast_possible_truncation": 12
   },
   "cmux-netwatch": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 4,
-   "cast_possible_truncation": 3
+   "deny": "yes"
   },
   "cmux-no-checkout": {
    "unwrap_used": 0,
@@ -1764,7 +1714,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-phone-page": {
@@ -2411,10 +2361,10 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 1,
+   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-terminal-prediction": {
@@ -2648,7 +2598,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-tui-machine-protocol": {
@@ -2938,17 +2888,7 @@
    "cast_possible_truncation": 41
   },
   "cmux-wg-tun": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 3
+   "deny": "yes"
   },
   "cmux-window-rules": {
    "unwrap_used": 0,

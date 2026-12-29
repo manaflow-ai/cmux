@@ -200,7 +200,11 @@ class StreamingSha256 {
     view.setUint32(blockLength - 4, bitLength >>> 0);
     this.block(tail.subarray(0, 64));
     if (blockLength === 128) this.block(tail.subarray(64, 128));
-    return [...this.state].map((word) => word.toString(16).padStart(8, "0")).join("");
+    let hex = "";
+    for (let i = 0; i < this.state.length; i += 1) {
+      hex += this.state[i]!.toString(16).padStart(8, "0");
+    }
+    return hex;
   }
 
   private block(block: Uint8Array): void {
@@ -256,8 +260,12 @@ const K = Uint32Array.from([
 ]);
 
 async function sha256(bytes: ArrayBuffer | Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  let hex = "";
+  for (let i = 0; i < digest.length; i += 1) {
+    hex += digest[i]!.toString(16).padStart(2, "0");
+  }
+  return hex;
 }
 
 export async function hashFile(file: Pick<Blob, "size" | "slice">, signal?: AbortSignal): Promise<string> {

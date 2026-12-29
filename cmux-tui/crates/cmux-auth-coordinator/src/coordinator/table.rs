@@ -3,11 +3,10 @@
 //! and its effects' kinds) or a named [`Refusal`]. Committed as
 //! `schemas/auth-coordinator/table.json`; a test fails when that copy is stale.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::{Value, json};
 
 use super::Coordinator;
+use super::small_tickets::{SmallFlowMap, SmallU64Set};
 use super::state::{
     Backoff, DebugCredentials, Generations, Loading, PendingCode, RecoveryLoop, Restore, Session,
     Teams, TokenCache,
@@ -98,14 +97,14 @@ impl Coordinator {
                 team_read: TEAM_READ,
                 recovery: RECOVERY,
             },
-            active_sign_in_flows: BTreeMap::from([(ATTEMPT, sample_flow())]),
+            active_sign_in_flows: SmallFlowMap::from_single(ATTEMPT, sample_flow()),
             pending_sign_out_captures: if capturing {
-                BTreeSet::from([SIGN_OUT_EPOCH])
+                SmallU64Set::from_single(SIGN_OUT_EPOCH)
             } else {
-                BTreeSet::new()
+                SmallU64Set::new()
             },
             last_published_team_scope: None,
-            pending_team_reads: BTreeSet::from([TEAM_READ]),
+            pending_team_reads: SmallU64Set::from_single(TEAM_READ),
             backoff: Backoff::Clear,
             recovery: RecoveryLoop::Sleeping { id: RECOVERY, attempt: 0 },
             rng: 7,

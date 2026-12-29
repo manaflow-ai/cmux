@@ -14,6 +14,7 @@
 // below moves and the scroll position stays put. Reduce Motion fades it in without the slide.
 import { PatchDiff } from "@pierre/diffs/react";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../ui/virtualRange";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons";
 import type { DiffViewerLabelResolver } from "../labels";
@@ -154,10 +155,7 @@ export function PlainEnglishView({ files, store, label, codeOptions, onOpenInDif
     paddingEnd: PADDING_END,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (focusedItem >= 0 && !indexes.includes(focusedItem)) {
-        indexes.push(focusedItem);
-        indexes.sort((a, b) => a - b);
-      }
+      insertSortedUnique(indexes, focusedItem, model.items.length - 1);
       return indexes;
     },
     onChange: (instance) => {

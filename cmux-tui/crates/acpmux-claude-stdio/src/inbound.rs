@@ -37,7 +37,7 @@ impl Translator {
             let Some(run) = self.hook_bytes.failures.accept(&sid, line) else { return Vec::new() };
             return vec![Message::notification(
                 method::SESSION_UPDATE,
-                json!({"sessionId": sid, "update": run}),
+                json!({"sessionId": &*sid, "update": run}),
             )];
         }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
@@ -82,7 +82,7 @@ impl Translator {
         // A subagent's lines stream under its own session, ended or not (`subagent_route`).
         let sid = self.line_session(parent);
         let upd = |u: Value| {
-            Message::notification(method::SESSION_UPDATE, json!({"sessionId": sid, "update": u}))
+            Message::notification(method::SESSION_UPDATE, json!({"sessionId": &*sid, "update": u}))
         };
         let mut out = Vec::new();
         // A subagent line of a resume this harness never started: it runs again (`place_resume`).
@@ -234,7 +234,7 @@ impl Translator {
                                     self.turn_output.store(true, Ordering::SeqCst);
                                 }
                                 if let Some(p) = parent {
-                                    self.streamed_subagents.lock().await.insert(p.to_owned());
+                                    self.mark_streamed_subagent(p).await;
                                 }
                                 let mut chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
                                 if let Some(id) =
@@ -246,7 +246,7 @@ impl Translator {
                             }
                             Some("thinking_delta") => {
                                 if let Some(p) = parent {
-                                    self.streamed_subagents.lock().await.insert(p.to_owned());
+                                    self.mark_streamed_subagent(p).await;
                                 } else {
                                     self.model_clock.thought();
                                 }
@@ -330,7 +330,7 @@ impl Translator {
                             let mut shells = self.background_shells.lock().await;
                             let shell =
                                 shells.entry(id.to_owned()).or_insert_with(|| BackgroundShell {
-                                    sid: sid.clone(),
+                                    sid: sid.as_ref().to_owned(),
                                     command: String::new(),
                                     description: None,
                                     task: None,
@@ -476,11 +476,8 @@ impl Translator {
                 }
             }
             "user" => {
-                for c in line
-                    .pointer("/message/content")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
+                for c in
+                    line.pointer("/message/content").and_then(Value::as_array).into_iter().flatten()
                 {
                     if c.get("type").and_then(Value::as_str) == Some("tool_result") {
                         let text = match c.get("content") {
@@ -629,7 +626,7 @@ impl Translator {
                             acp_id,
                             method::SESSION_REQUEST_PERMISSION,
                             json!({
-                                "sessionId": sid,
+                                "sessionId": &*sid,
                                 "toolCall": call,
                                 "options": options,
                             }),
@@ -697,10 +694,10 @@ impl Translator {
                 }
             }
             "control_response" => {
-                let resp = line.get("response").cloned().unwrap_or(Value::Null);
+                let resp = line.get("response").unwrap_or(&Value::Null);
                 let rid = resp.get("request_id").and_then(Value::as_str).unwrap_or("");
                 let ok = resp.get("subtype").and_then(Value::as_str) == Some("success");
-                let inner = resp.get("response").cloned().unwrap_or(Value::Null);
+                let inner = resp.get("response").unwrap_or(&Value::Null);
                 if rid.starts_with("init-") {
                     // The hub's `initialize` was answered when it was written
                     // (`outbound.rs`); Claude Code's own answer brings its commands.
@@ -752,7 +749,7 @@ impl Translator {
                     // task's end is its own event.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     self.pending.lock().await.remove(&id.to_string());
-                    out.push(super::workflows::stop_reply(acp, ok, &resp));
+                    out.push(super::workflows::stop_reply(acp, ok, resp));
                 } else if let Some(acp) = rid.strip_prefix("bg-") {
                     // A background_tasks answer (`BACKGROUND_TASKS`, Ctrl-B). Claude Code's
                     // SDK reads a missing `backgrounded` as true.
@@ -773,13 +770,13 @@ impl Translator {
                     });
                 } else if let Some(uuid) = rid.strip_prefix("rebatch-") {
                     // A line dropped to be written again with more messages (`steer_batch.rs`).
-                    out.extend(self.rebatched(uuid, ok, &inner).await);
+                    out.extend(self.rebatched(uuid, ok, inner).await);
                 } else if let Some(acp) = rid.strip_prefix("side-") {
                     // Claude Code's native `/btw` callback answers once with its result payload.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     self.pending.lock().await.remove(&id.to_string());
                     out.push(if ok {
-                        Message::ok(id, inner)
+                        Message::ok(id, inner.clone())
                     } else {
                         Message::err(
                             id,
@@ -792,7 +789,7 @@ impl Translator {
                     });
                 } else if let Some(rest) = rid.strip_prefix("unsteer-") {
                     // A steer taken back, or read first (`steer_withdraw.rs`).
-                    out.extend(self.steer_withdrawn(rest, ok, &inner).await);
+                    out.extend(self.steer_withdrawn(rest, ok, inner).await);
                 } else if let Some(acp) = rid.strip_prefix("now-") {
                     // A step stopped for a steer sent now (`MUX_STEP_NOW`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
@@ -804,7 +801,7 @@ impl Translator {
                     // Claude Code's own, whole.
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     out.push(if ok {
-                        Message::ok(id, inner)
+                        Message::ok(id, inner.clone())
                     } else {
                         let why = resp.get("error").and_then(Value::as_str);
                         Message::err(
@@ -823,7 +820,7 @@ impl Translator {
                         Message::err(id, RpcError::internal(why))
                     });
                 } else if rid.starts_with("ctx-")
-                    && let Some(breakdown) = ok.then(|| context_breakdown(&inner)).flatten()
+                    && let Some(breakdown) = ok.then(|| context_breakdown(inner)).flatten()
                 {
                     // The turn's context breakdown (`get_context_usage`, asked at its result). A
                     // Claude Code that cannot answer leaves the last one, or none.

@@ -140,3 +140,31 @@ fn a_publish_of_the_newest_bytes_writes_no_image_data() {
     assert_eq!(fs::read(&changed.path).unwrap(), png(8));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn window_key_hex_and_plain_classifier_match_reference() {
+    for b in 0u8..=255 {
+        assert_eq!(
+            is_plain_key_byte(b),
+            b.is_ascii_alphanumeric() || b == b'_' || b == b'-',
+            "byte {b:#04x}"
+        );
+    }
+    for id in ["win-1_A", "has.dot", "has space", "", &"a".repeat(MAX_PLAIN_KEY + 1)] {
+        let expected = {
+            let plain = !id.is_empty()
+                && id.len() <= MAX_PLAIN_KEY
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            if plain {
+                id.to_owned()
+            } else {
+                let d = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                });
+                format!("w-{d:016x}")
+            }
+        };
+        assert_eq!(window_key(id), expected, "id={id:?}");
+        assert_eq!(window_key_cow(id).as_ref(), expected.as_str(), "cow id={id:?}");
+    }
+}

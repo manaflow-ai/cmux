@@ -115,29 +115,27 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
 
     /// `url` when it is this build's (`scheme`) completion link with a signed state; nil for any other URL.
     public init?(url: URL, scheme: String) {
-        guard url.scheme?.lowercased() == scheme.lowercased(), url.host?.lowercased() == "integration", url.path == "/complete",
-              url.user == nil, url.password == nil, url.port == nil,
+        guard let urlScheme = url.scheme, CloudGitHubFastPath.equalsASCIIIgnoreCase(urlScheme, scheme),
+              let urlHost = url.host, CloudGitHubFastPath.equalsASCIIIgnoreCase(urlHost, lowerLiteral: "integration"),
+              url.path == "/complete", url.user == nil, url.password == nil, url.port == nil,
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         func value(_ name: String) -> String? {
             guard let raw = items.first(where: { $0.name == name })?.value, !raw.isEmpty, raw.utf8.count <= 4096 else { return nil }
             return raw
         }
-        guard let state = value("state"), state.split(separator: ".", omittingEmptySubsequences: false).count == 3 else { return nil }
+        guard let state = value("state"), state.utf8.reduce(0, { $0 + ($1 == 0x2E ? 1 : 0) }) == 2 else { return nil }
         self.state = state
         code = value("code")
-        installationID = value("installation_id").flatMap { $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) ? $0 : nil }
+        installationID = value("installation_id").flatMap { CloudGitHubFastPath.isASCIIDigits($0) ? $0 : nil }
         setupAction = value("setup_action")
         error = value("error")
     }
-
-    private static let teamIDRegex = try? NSRegularExpression(pattern: #"^team_[0-9a-f]{20}$"#)
-    private static let repoOwnerRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.-]{1,100}$"#)
 
     /// The state's `team` claim (`team_` and 20 hex), unverified: only where the completion is sent (`x-cmux-team`),
     /// as the console's callback routes it. The API checks the state's team against the session's.
     public var team: String? {
         guard let team = Self.claims(state)?["team"] as? String,
-              Self.teamIDRegex?.firstMatch(in: team, range: NSRange(team.startIndex..., in: team)) != nil else { return nil }
+              CloudGitHubFastPath.isValidTeamID(team) else { return nil }
         return team
     }
 
@@ -145,7 +143,7 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
     public var repoOwner: String? {
         guard let repo = Self.claims(state)?["repo"] as? String, let owner = repo.split(separator: "/").first else { return nil }
         let ownerText = String(owner)
-        guard Self.repoOwnerRegex?.firstMatch(in: ownerText, range: NSRange(ownerText.startIndex..., in: ownerText)) != nil else { return nil }
+        guard CloudGitHubFastPath.isValidRepoOwner(ownerText) else { return nil }
         return ownerText
     }
 
@@ -155,12 +153,7 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
 
     /// A JWT's payload claims, unverified.
     static func claims(_ state: String) -> [String: Any]? {
-        let parts = state.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-        guard let data = Data(base64Encoded: payload) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        CloudGitHubFastPath.decodeJWTClaims(state, omitEmptyParts: false)
     }
 
     /// The same key the console's callback sends (dashboard `integrationCompletionKey`): the state and the exact params
@@ -168,12 +161,7 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
     /// then the one with a code, or a new installation id) is its own completion. Keyed on the state alone, that second
     /// one was refused for good as `idempotency.conflict` (#55104). FNV-1a 64 of the params: the code is never in a key.
     public var idempotencyKey: String {
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in "\(code ?? "")\n\(installationID ?? "")\n\(setupAction ?? "")".utf8 {
-            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
-        }
-        let hex = String(hash, radix: 16)
-        return "complete:" + String(state.suffix(40)) + ":" + String(repeating: "0", count: 16 - hex.count) + hex
+        CloudGitHubFastPath.idempotencyKey(state: state, code: code, installationID: installationID, setupAction: setupAction)
     }
 
     /// `integration.complete`'s params: the state and what GitHub gave.
@@ -209,12 +197,15 @@ extension CloudGitHubCompletion {
         guard isConsoleCallback(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value.flatMap { $0.isEmpty ? nil : $0 } }
         guard value("state") == nil, value("error") == nil, value("setup_action") == "update", let id = value("installation_id") else { return false }
-        return id.count <= 20 && id.allSatisfy { $0.isASCII && $0.isNumber }
+        return id.utf8.count <= 20 && CloudGitHubFastPath.isASCIIDigits(id)
     }
 
     /// `url` is a cmux console's `/integrations/callback` over https.
     public static func isConsoleCallback(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host(percentEncoded: false)?.lowercased(), consoleHosts.contains(host),
+        guard let scheme = url.scheme, CloudGitHubFastPath.equalsASCIIIgnoreCase(scheme, lowerLiteral: "https"),
+              let host = url.host(percentEncoded: false),
+              CloudGitHubFastPath.equalsASCIIIgnoreCase(host, lowerLiteral: "console.cmux.dev")
+                || CloudGitHubFastPath.equalsASCIIIgnoreCase(host, lowerLiteral: "console-staging.cmux.dev"),
               url.port == nil || url.port == 443, url.user == nil else { return false }
         return url.path == consoleCallbackPath || url.path == consoleCallbackPath + "/"
     }
@@ -248,7 +239,9 @@ extension CloudGitHubCompletion {
 extension CloudGitHubCompletion {
     /// A github.com page over https (the App's install page, its account chooser, an installation's settings).
     public static func opensInApp(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && url.host(percentEncoded: false)?.lowercased() == "github.com" && url.user == nil
+        guard let scheme = url.scheme, CloudGitHubFastPath.equalsASCIIIgnoreCase(scheme, lowerLiteral: "https"),
+              let host = url.host(percentEncoded: false), CloudGitHubFastPath.equalsASCIIIgnoreCase(host, lowerLiteral: "github.com") else { return false }
+        return url.user == nil
     }
 
     /// GitHub's return that ends the panel: this build's completion link, the console's callback for it, or a save on an

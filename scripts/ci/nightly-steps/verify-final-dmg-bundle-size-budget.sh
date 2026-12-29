@@ -19,6 +19,28 @@ release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
 #
 # When that mount is still up, read an APFS clone of the DMG to avoid a competing attach of the same file.
 # The verify step already checked those bytes.
+mnt=""
+clone_dir=""
+breakdown_pid=""
+report_pid=""
+check_pid=""
+growers_pid=""
+cleanup() {
+  for pid in "$breakdown_pid" "$report_pid" "$check_pid" "$growers_pid"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+  wait 2>/dev/null || true
+  if [ -n "$mnt" ]; then
+    hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
+  fi
+  if [ -n "$clone_dir" ]; then
+    rm -rf "$clone_dir"
+  fi
+}
+trap cleanup EXIT
+
 app=""
 if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$release" ]; then
   clone_dir="$RUNNER_TEMP/bundle-size-dmg"
@@ -29,9 +51,10 @@ if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$release" ]; then
     mnt="$RUNNER_TEMP/bundle-size-mnt"
     mkdir -p "$mnt"
     if hdiutil attach -nobrowse -readonly -noverify -noautoopen -mountpoint "$mnt" "$clone" >/dev/null; then
-      trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; rm -rf "$clone_dir"' EXIT
       release="$clone"
       app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+    else
+      mnt=""
     fi
   fi
 fi
@@ -40,7 +63,6 @@ if [ -z "$app" ]; then
   mnt="$RUNNER_TEMP/bundle-size-mnt"
   mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
-  trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
   app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
 fi
 budget=scripts/cmux-next/bundle-size-budget.json
@@ -65,6 +87,63 @@ if [ -n "$previous_url" ] && [ -z "$previous" ]; then
 fi
 # No array: macOS /bin/bash 3.2 under `set -u` fails on an empty one.
 case "$previous" in ''|*[!0-9]*) previous_arg="" ;; *) previous_arg="--previous-dmg-bytes=$previous" ;; esac
+
+# Overlap every read-only pass over the mounted DMG with the optional previous-DMG download/diff so this step
+# does not hold the signing Mac serially after publication (~25-30 s saved per run).
+breakdown_json="$RUNNER_TEMP/bundle-size-breakdown.json"
+breakdown_md="$RUNNER_TEMP/bundle-size-breakdown.md"
+report_txt="$RUNNER_TEMP/bundle-size-report.txt"
+check_out="$RUNNER_TEMP/bundle-size-check.out"
+growers_md="$RUNNER_TEMP/bundle-size-growers.md"
+growers_note="$RUNNER_TEMP/bundle-size-growers.note"
+rm -f "$breakdown_json" "$breakdown_md" "$report_txt" "$check_out" "$growers_md" "$growers_note"
+
+# What the installed app is made of (CMUX-570). The annotation is one line of JSON that cmuxterm-hq's NOW
+# reads from the check run, so the breakdown needs no artifact; a failure here never hides the summary.
+python3 -I "$tool" breakdown "$app" --dmg "$release" --json "$breakdown_json" > "$breakdown_md" &
+breakdown_pid=$!
+
+python3 -I "$tool" report "$app" --dmg "$release" > "$report_txt" &
+report_pid=$!
+
+python3 -I "$tool" check "$app" --dmg "$release" --budget "$budget" --variant "$BUDGET_VARIANT" > "$check_out" 2>&1 &
+check_pid=$!
+
+# The 20 biggest growers and shrinkers against the previous nightly, per file and per component, so growth
+# cannot creep back while the app is cut. Read the same DMG used for the size comparison.
+# A report, never a gate: every failure, a slow download included, leaves this empty and the step as it was.
+growers_pid=""
+if [ -n "$previous_arg" ] && [ "$SECONDS" -lt 120 ]; then
+  (
+    set +e
+    prev_dmg="$RUNNER_TEMP/bundle-size-previous.dmg"
+    prev_mnt="$RUNNER_TEMP/bundle-size-previous-mnt"
+    old="$RUNNER_TEMP/bundle-size-previous-files.json.gz"
+    new="$RUNNER_TEMP/bundle-size-files.json.gz"
+    mkdir -p "$prev_mnt"
+    trap 'hdiutil detach "$prev_mnt" -force >/dev/null 2>&1; rm -f "$prev_dmg"' EXIT
+    # Walk the current app in parallel with downloading and attaching the previous DMG.
+    python3 -I "$tool" files "$app" --json "$new" >/dev/null &
+    new_files_pid=$!
+    if [ -z "${BUNDLE_SIZE_PUBLISHED_FEED:-}" ] && [ -f "$release_tools/github-release-download.sh" ]; then
+      bash "$release_tools/github-release-download.sh" "$previous_url" "$prev_dmg" --max-time 100 2>/dev/null || { wait "$new_files_pid"; exit 0; }
+    else
+      curl -sfL --max-time 100 -o "$prev_dmg" --proto '=https' "$previous_url" || { wait "$new_files_pid"; exit 0; }
+    fi
+    # Read-only previous-nightly size diff (report, never a gate): skip full-image SHA/CRC verification on attach.
+    hdiutil attach -nobrowse -readonly -noverify -noautoopen -mountpoint "$prev_mnt" "$prev_dmg" >/dev/null 2>&1 || { wait "$new_files_pid"; exit 0; }
+    prev_app="$(find "$prev_mnt" -maxdepth 1 -name '*.app' -print -quit)"
+    [ -n "$prev_app" ] || { wait "$new_files_pid"; exit 0; }
+    python3 -I "$tool" files "$prev_app" --json "$old" >/dev/null || { wait "$new_files_pid"; exit 0; }
+    wait "$new_files_pid" || exit 0
+    python3 -I "$tool" diff "$old" "$new" --top 20 > "$growers_md.tmp" || exit 0
+    note="$(python3 -I "$tool" diff "$old" "$new" --top 20 --annotation)" || exit 0
+    mv "$growers_md.tmp" "$growers_md"
+    printf '%s\n' "$note" > "$growers_note"
+  ) &
+  growers_pid=$!
+fi
+
 # Size and change on every run, at the top of the run's summary: an over-budget DMG went
 # unseen for weeks while this step only failed quietly (ask-76dfaf2363, 285 MB against 216 MB).
 python3 -I "$tool" summary "$app" --dmg "$release" --budget "$budget" --variant "$BUDGET_VARIANT" \
@@ -75,11 +154,9 @@ if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["over
 else
   echo "::notice title=Bundle size::$headline"
 fi
-# What the installed app is made of (CMUX-570). The annotation is one line of JSON that cmuxterm-hq's NOW
-# reads from the check run, so the breakdown needs no artifact; a failure here never hides the summary.
-python3 -I "$tool" breakdown "$app" --dmg "$release" --json "$RUNNER_TEMP/bundle-size-breakdown.json" \
-  > "$RUNNER_TEMP/bundle-size-breakdown.md" || true
-if [ -s "$RUNNER_TEMP/bundle-size-breakdown.json" ]; then
+
+wait "$breakdown_pid" || true
+if [ -s "$breakdown_json" ]; then
   python3 -I -c '
 import json, sys
 b = json.load(open(sys.argv[1]))
@@ -87,43 +164,25 @@ keep = {k: b.get(k) for k in ("schema", "version", "app_bytes", "dmg_bytes", "sy
                               "unwind_bytes", "duplicate_extra_bytes")}
 keep["categories"] = {c["key"]: c["bytes"] for c in b["categories"]}
 print("::notice title=Bundle size breakdown::" + json.dumps(keep, separators=(",", ":")).replace("%", "%25"))
-' "$RUNNER_TEMP/bundle-size-breakdown.json" || true
+' "$breakdown_json" || true
 fi
-# The 20 biggest growers and shrinkers against the previous nightly, per file and per component, so growth
-# cannot creep back while the app is cut. Read the same DMG used for the size comparison.
-# A report, never a gate: every failure, a slow download included, leaves this empty and the step as it was.
-growers_md="$RUNNER_TEMP/bundle-size-growers.md"
-rm -f "$growers_md"
-if [ -n "$previous_arg" ] && [ "$SECONDS" -lt 120 ]; then
-  (
-    set +e
-    prev_dmg="$RUNNER_TEMP/bundle-size-previous.dmg"
-    prev_mnt="$RUNNER_TEMP/bundle-size-previous-mnt"
-    old="$RUNNER_TEMP/bundle-size-previous-files.json.gz"
-    new="$RUNNER_TEMP/bundle-size-files.json.gz"
-    mkdir -p "$prev_mnt"
-    trap 'hdiutil detach "$prev_mnt" -force >/dev/null 2>&1; rm -f "$prev_dmg"' EXIT
-    if [ -z "${BUNDLE_SIZE_PUBLISHED_FEED:-}" ] && [ -f "$release_tools/github-release-download.sh" ]; then
-      bash "$release_tools/github-release-download.sh" "$previous_url" "$prev_dmg" --max-time 100 2>/dev/null || exit 0
-    else
-      curl -sfL --max-time 100 -o "$prev_dmg" --proto '=https' "$previous_url" || exit 0
-    fi
-    hdiutil attach -nobrowse -readonly -mountpoint "$prev_mnt" "$prev_dmg" >/dev/null 2>&1 || exit 0
-    prev_app="$(find "$prev_mnt" -maxdepth 1 -name '*.app' -print -quit)"
-    [ -n "$prev_app" ] || exit 0
-    python3 -I "$tool" files "$prev_app" --json "$old" >/dev/null || exit 0
-    python3 -I "$tool" files "$app" --json "$new" >/dev/null || exit 0
-    python3 -I "$tool" diff "$old" "$new" --top 20 > "$growers_md.tmp" || exit 0
-    note="$(python3 -I "$tool" diff "$old" "$new" --top 20 --annotation)" || exit 0
-    mv "$growers_md.tmp" "$growers_md"
-    echo "::notice title=Bundle size growers::$note"
-  ) || true
+
+if [ -n "$growers_pid" ]; then
+  wait "$growers_pid" || true
 fi
+if [ -s "$growers_note" ]; then
+  echo "::notice title=Bundle size growers::$(cat "$growers_note")"
+fi
+
+wait "$report_pid"
+check_rc=0
+wait "$check_pid" || check_rc=$?
+
 {
   echo '### Bundle size'
   cat "$RUNNER_TEMP/bundle-size-summary.md"
   echo
-  cat "$RUNNER_TEMP/bundle-size-breakdown.md" 2>/dev/null || true
+  cat "$breakdown_md" 2>/dev/null || true
   echo
   if [ -s "$growers_md" ]; then
     echo '#### Growers and shrinkers since the previous nightly'
@@ -132,7 +191,9 @@ fi
     echo
   fi
   echo '```'
-  python3 -I "$tool" report "$app" --dmg "$release"
+  cat "$report_txt"
   echo '```'
 } >> "$GITHUB_STEP_SUMMARY"
-python3 -I "$tool" check "$app" --dmg "$release" --budget "$budget" --variant "$BUDGET_VARIANT"
+
+cat "$check_out"
+exit "$check_rc"

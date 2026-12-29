@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { SubsessionLimits } from "../model";
 import { clampRunning, MAX_RUNNING } from "../subsessionLimits";
 import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
@@ -64,8 +65,43 @@ export function useSubagentLimitController({
   }, [chatId]);
   useEffect(() => {
     if (!refused) return;
-    const timer = setTimeout(() => setRefused(undefined), REFUSAL_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + REFUSAL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const dismiss = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      setRefused(undefined);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        dismiss();
+        return;
+      }
+      // timeout: 4s refusal-clear timer for subagent limit stepper; hibernates while hidden.
+      timer = setTimeout(dismiss, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
   }, [refused]);
 
   const current = limits?.maxRunning ?? MAX_RUNNING.min;

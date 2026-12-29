@@ -62,19 +62,19 @@ impl DeadlineFanoutPool {
 
         let active_jobs = state.admitted_jobs.saturating_sub(state.jobs.len());
         let available_workers = state.worker_count.saturating_sub(active_jobs);
-        if state.jobs.len() + 1 > available_workers
+        if state.jobs.len().saturating_add(1) > available_workers
             && state.worker_count < CELL_PIXEL_FANOUT_MAX_WORKERS
         {
             let worker_index = state.next_worker;
             state.next_worker = state.next_worker.wrapping_add(1);
-            state.worker_count += 1;
+            state.worker_count = state.worker_count.saturating_add(1);
             let inner = self.inner.clone();
             if std::thread::Builder::new()
                 .name(format!("mux-deadline-{worker_index}"))
                 .spawn(move || deadline_fanout_worker(inner))
                 .is_err()
             {
-                state.worker_count -= 1;
+                state.worker_count = state.worker_count.saturating_sub(1);
                 if state.worker_count == 0 {
                     return false;
                 }
@@ -88,7 +88,7 @@ impl DeadlineFanoutPool {
         }
 
         state.jobs.push_back(job);
-        state.admitted_jobs += 1;
+        state.admitted_jobs = state.admitted_jobs.saturating_add(1);
         self.inner.changed.notify_one();
         true
     }
@@ -124,12 +124,17 @@ fn deadline_fanout_worker(inner: Arc<DeadlineFanoutInner>) {
                     !state.shutdown && state.jobs.is_empty()
                 })
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if state.shutdown || state.jobs.is_empty() {
+            if state.shutdown {
                 state.worker_count = state.worker_count.saturating_sub(1);
                 inner.changed.notify_all();
                 return;
             }
-            state.jobs.pop_front().expect("deadline fanout queue was checked as non-empty")
+            let Some(job) = state.jobs.pop_front() else {
+                state.worker_count = state.worker_count.saturating_sub(1);
+                inner.changed.notify_all();
+                return;
+            };
+            job
         };
 
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
@@ -149,11 +154,15 @@ pub struct DeadlineCompletion<R> {
 
 impl<R> DeadlinePending<R> {
     pub fn try_take(&self) -> Option<R> {
-        self.result.lock().unwrap().take().map(|completion| completion.value)
+        self.result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .map(|completion| completion.value)
     }
 
     pub fn try_take_before(&self, deadline: Instant) -> Option<R> {
-        let mut result = self.result.lock().unwrap();
+        let mut result = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if result.as_ref().is_some_and(|completion| completion.completed_at <= deadline) {
             result.take().map(|completion| completion.value)
         } else {
@@ -188,7 +197,7 @@ where
         .collect::<Vec<_>>();
     let operation = Arc::new(operation);
     let (sender, receiver) = std::sync::mpsc::channel();
-    let mut submitted = 0;
+    let mut submitted: usize = 0;
     for (index, item) in items.iter().cloned().enumerate() {
         if Instant::now() >= deadline {
             break;
@@ -199,13 +208,15 @@ where
         let job_result = result.clone();
         let job = Box::new(move || {
             let value = operation(&item, deadline);
-            *job_result.lock().unwrap() =
+            *job_result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some(DeadlineCompletion { completed_at: Instant::now(), value });
             let _ = sender.send(index);
         });
         if pool.submit_before(deadline, job) {
-            submitted += 1;
-            ordered[index] = DeadlineMapResult::Pending(DeadlinePending { result });
+            submitted = submitted.saturating_add(1);
+            if let Some(slot) = ordered.get_mut(index) {
+                *slot = DeadlineMapResult::Pending(DeadlinePending { result });
+            }
         }
     }
     drop(sender);
@@ -217,18 +228,19 @@ where
         }
         match receiver.recv_timeout(remaining) {
             Ok(index) => {
-                let pending =
-                    std::mem::replace(&mut ordered[index], DeadlineMapResult::Unscheduled);
-                match pending {
-                    DeadlineMapResult::Pending(pending) => {
-                        if let Some(result) = pending.try_take_before(deadline) {
-                            ordered[index] = DeadlineMapResult::Complete(result);
-                            submitted -= 1;
-                        } else {
-                            ordered[index] = DeadlineMapResult::Pending(pending);
+                if let Some(slot) = ordered.get_mut(index) {
+                    let pending = std::mem::replace(slot, DeadlineMapResult::Unscheduled);
+                    match pending {
+                        DeadlineMapResult::Pending(pending) => {
+                            if let Some(result) = pending.try_take_before(deadline) {
+                                *slot = DeadlineMapResult::Complete(result);
+                                submitted = submitted.saturating_sub(1);
+                            } else {
+                                *slot = DeadlineMapResult::Pending(pending);
+                            }
                         }
+                        result => *slot = result,
                     }
-                    result => ordered[index] = result,
                 }
             }
             Err(_) => break,

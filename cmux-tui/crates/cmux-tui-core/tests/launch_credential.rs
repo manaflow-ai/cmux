@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! P8 slice 3 over a real session socket (plans/cmux-next/identity.md
 //! sections 2 and 3): a terminal child gets `CMUX_LAUNCH_CREDENTIAL`, the
 //! daemon verifies it per request and names the terminal as the actor, a

@@ -248,3 +248,33 @@ fn cmxsym3_lzma_decodes_shared_prefix_names_and_rejects_corrupt_payload() {
     trailing.extend(b"junk");
     assert!(SymbolMap::parse(&trailing, &uuid).is_none());
 }
+
+#[test]
+fn swar_nul_scan_handles_zero_followed_by_one_and_high_bytes() {
+    let tricky: &[u8] = &[
+        0x00, 0x01, 0x00, 0x01, b'a', 0x00, 0x00, 0x01, // 0x00 followed by 0x01 borrow trap
+        0x80, 0x00, 0x81, 0x01, 0xff, 0xfe, 0x00, 0x01, // high-bit bytes around NULs
+        b'x', b'y', b'z', 0x00, 0x01, // remainder bytes
+    ];
+    let mut expected = vec![0u32];
+    for (i, &b) in tricky.iter().enumerate() {
+        if b == 0 {
+            expected.push((i + 1) as u32);
+        }
+    }
+    assert_eq!(collect_nul_starts(tricky, expected.len()), Some(expected));
+}
+
+#[test]
+fn reader_leb128_decodes_single_multi_and_rejects_overflow() {
+    let mut r = Reader { bytes: &[0x00, 0x7f, 0x80, 0x01, 0xff, 0xff, 0x03], at: 0 };
+    assert_eq!(r.leb128(), Some(0));
+    assert_eq!(r.leb128(), Some(127));
+    assert_eq!(r.leb128(), Some(128));
+    assert_eq!(r.leb128(), Some(65535));
+    assert_eq!(r.leb128(), None);
+
+    // 11 continuation bytes overflows u64 shift
+    let mut bad = Reader { bytes: &[0x80; 11], at: 0 };
+    assert_eq!(bad.leb128(), None);
+}

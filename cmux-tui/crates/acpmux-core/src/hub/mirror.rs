@@ -147,9 +147,9 @@ impl Counters {
         if let Ok(mut takeovers) = self.takeovers.lock() {
             let turns = takeovers.entry(origin.into()).or_default();
             match turn {
-                TakeoverTurn::Applied => turns.applied += 1,
-                TakeoverTurn::Held => turns.held += 1,
-                TakeoverTurn::Refused => turns.refused += 1,
+                TakeoverTurn::Applied => turns.applied = turns.applied.saturating_add(1),
+                TakeoverTurn::Held => turns.held = turns.held.saturating_add(1),
+                TakeoverTurn::Refused => turns.refused = turns.refused.saturating_add(1),
             }
         }
     }
@@ -399,7 +399,7 @@ impl HubWriter {
                         continue;
                     }
                     IndexRecord {
-                        seq: seq + 1,
+                        seq: seq.saturating_add(1),
                         origin: origin.to_owned(),
                         chat_id: summary.chat_id.clone(),
                         summary: (**summary).clone(),
@@ -416,7 +416,7 @@ impl HubWriter {
                         continue;
                     }
                     IndexRecord {
-                        seq: seq + 1,
+                        seq: seq.saturating_add(1),
                         origin: origin.to_owned(),
                         chat_id: chat_id.clone(),
                         summary: Summary::new(chat_id.clone()),
@@ -424,7 +424,7 @@ impl HubWriter {
                     }
                 }
             };
-            seq += 1;
+            seq = seq.saturating_add(1);
             records.push(record);
         }
         let mark = MarkRecord { seq, origin: origin.to_owned(), mark: Some(unit.mark) };
@@ -453,8 +453,11 @@ impl HubWriter {
                 Err(error) => {
                     // The caller counts the returned error in `log_errors`.
                     counters.storage.fetch_add(1, Ordering::Relaxed);
-                    self.storage_retry =
-                        Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                    self.storage_retry = Some(
+                        std::time::Instant::now()
+                            .checked_add(std::time::Duration::from_secs(1))
+                            .unwrap_or_else(std::time::Instant::now),
+                    );
                     // Only the changes that were to be written are kept;
                     // the rest were already no-ops against the index.
                     let changes = records
@@ -594,8 +597,11 @@ impl HubWriter {
                 }
                 Err(_) => {
                     self.log_errors.fetch_add(1, Ordering::Relaxed);
-                    self.storage_retry =
-                        Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                    self.storage_retry = Some(
+                        std::time::Instant::now()
+                            .checked_add(std::time::Duration::from_secs(1))
+                            .unwrap_or_else(std::time::Instant::now),
+                    );
                     self.mirror.off.insert(origin.to_owned());
                 }
             }
