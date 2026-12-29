@@ -90,7 +90,13 @@ class UiShellsLandRoute(unittest.TestCase):
         self.assertIn('if [ "$mode" = products ]; then', text)
         self.assertNotIn("products+=(cmux-ui-gallery)", text)
 
-    def run_shoot(self, manifest: str, *args: str) -> tuple[list[str], list[str]]:
+    def run_shoot(
+        self,
+        manifest: str,
+        *args: str,
+        emit_products: tuple[str, ...] = (),
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[list[str], list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             script = root / "scripts" / "ci" / "ui-shell-shoot.sh"
@@ -104,12 +110,20 @@ class UiShellsLandRoute(unittest.TestCase):
             fake_bin.mkdir()
             swift_log = root / "swift.log"
             fake_swift = fake_bin / "swift"
+            emit_lines = "".join(
+                f'mkdir -p "$FAKE_BIN"; printf "#!/bin/sh\\n" > "$FAKE_BIN/{p}"; chmod +x "$FAKE_BIN/{p}"\n'
+                for p in emit_products
+            )
             fake_swift.write_text(
                 "#!/bin/sh\n"
                 'if printf "%s" "$*" | grep -q -- "--show-bin-path"; then\n'
                 '  printf "%s\\n" "$FAKE_BIN"\n'
                 "else\n"
                 '  printf "%s\\n" "$*" >> "$SWIFT_LOG"\n'
+                '  if ! printf "%s" "$*" | grep -q -- "--product "; then\n'
+                f"{emit_lines}"
+                '    :\n'
+                '  fi\n'
                 "fi\n",
                 encoding="utf-8",
             )
@@ -118,6 +132,8 @@ class UiShellsLandRoute(unittest.TestCase):
             env["PATH"] = f"{fake_bin}:{env['PATH']}"
             env["FAKE_BIN"] = str(root / "fake-products")
             env["SWIFT_LOG"] = str(swift_log)
+            if extra_env:
+                env.update(extra_env)
             result = subprocess.run(
                 [str(script), *args], cwd=root, env=env, text=True, capture_output=True, check=False
             )
@@ -132,8 +148,28 @@ class UiShellsLandRoute(unittest.TestCase):
         self.assertEqual(old, ["cmux-ui-layer", "cmux-ui-gallery"])
         self.assertEqual(new, ["cmux-ui-layer", "cmux-ui-gallery", "cmux-ui-palette", "cmux-ui-terminal"])
 
-    def test_build_all_uses_the_same_manifest_products_once(self) -> None:
-        _, builds = self.run_shoot(NEW_MANIFEST, "--build-all")
+    def test_build_all_uses_single_package_build_with_debug_info_none(self) -> None:
+        all_prods = ("cmux-ui-layer", "cmux-ui-gallery", "cmux-ui-palette", "cmux-ui-terminal")
+        _, builds = self.run_shoot(
+            NEW_MANIFEST, "--build-all", emit_products=all_prods, extra_env={"CMUX_CI_CPU_BUDGET": "6"}
+        )
+        self.assertEqual(len(builds), 1, f"expected 1 package build, got {builds}")
+        self.assertNotIn("--product", builds[0])
+        self.assertIn("-debug-info-format none", builds[0])
+        self.assertIn("--jobs 6", builds[0])
+
+    def test_build_all_falls_back_only_for_missing_products(self) -> None:
+        _, builds = self.run_shoot(
+            NEW_MANIFEST, "--build-all", emit_products=("cmux-ui-layer", "cmux-ui-gallery", "cmux-ui-palette")
+        )
+        self.assertEqual(len(builds), 2, f"expected 1 package build + 1 missing-product fallback, got {builds}")
+        self.assertNotIn("--product", builds[0])
+        self.assertTrue(builds[1].endswith("--product cmux-ui-terminal"), builds[1])
+
+    def test_build_all_legacy_per_product_opt_out_builds_each_product_once(self) -> None:
+        _, builds = self.run_shoot(
+            NEW_MANIFEST, "--build-all", extra_env={"CMUX_UI_SHOOT_SINGLE_BUILD": "0"}
+        )
         self.assertEqual(
             [line.rsplit("--product ", 1)[1] for line in builds],
             ["cmux-ui-layer", "cmux-ui-gallery", "cmux-ui-palette", "cmux-ui-terminal"],

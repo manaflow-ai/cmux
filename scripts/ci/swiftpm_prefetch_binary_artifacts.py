@@ -84,7 +84,7 @@ COMMAND_PREFIXES = ("env", "exec", "time", "command", "nice")
 SWIFTPM_INFO = ("-h", "-help", "--version", "--show-bin-path")
 CHECKSUM = re.compile(r"[0-9a-f]{64}")
 MANIFEST = re.compile(r"Package(@swift-[0-9.]+)?\.swift")
-PIN_CACHE_VERSION = 1
+PIN_CACHE_VERSION = 2
 MAC_STORE = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches/cmux-swiftpm-artifact-store"
 SEED_LOCK = ".seed.lock"
 # How long a seed waits for another job's seed on the host before going on without the lock (still safe:
@@ -241,6 +241,167 @@ def binary_artifacts(dump: dict) -> list[tuple[str, str]]:
         if url and url.lower().endswith(".zip") and CHECKSUM.fullmatch(checksum):
             found.append((url, checksum))
     return found
+
+
+def _pin_identity(location: str) -> str:
+    """SwiftPM package identity derived from a remote repository URL or path (lowercased, sans .git)."""
+    tail = location.rstrip("/").rsplit("/", 1)[-1]
+    if tail.lower().endswith(".git"):
+        tail = tail[:-4]
+    return tail.lower()
+
+
+def _source_control_url_identities(dump: dict) -> dict[str, set[str]]:
+    """Map declared remote dependency identity (lowercased) -> set of canonical pin identities from its URL."""
+    aliases: dict[str, set[str]] = {}
+    for dependency in dump.get("dependencies") or []:
+        if not isinstance(dependency, dict):
+            continue
+        entries = dependency.get("sourceControl")
+        if not isinstance(entries, list):
+            entries = [dependency] if dependency.get("kind") == "sourceControl" else []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            ident = entry.get("identity")
+            loc = entry.get("location")
+            urls: list[str] = []
+            if isinstance(loc, dict):
+                remote = loc.get("remote")
+                if isinstance(remote, list):
+                    for item in remote:
+                        if isinstance(item, dict) and isinstance(item.get("urlString"), str):
+                            urls.append(item["urlString"])
+                        elif isinstance(item, str):
+                            urls.append(item)
+                elif isinstance(loc.get("urlString"), str):
+                    urls.append(loc["urlString"])
+            elif isinstance(loc, str):
+                urls.append(loc)
+            if isinstance(ident, str) and ident:
+                bucket = aliases.setdefault(ident.lower(), set())
+                bucket.add(ident.lower())
+                for url in urls:
+                    pin_id = _pin_identity(url)
+                    if pin_id:
+                        bucket.add(pin_id)
+    return aliases
+
+
+def _referenced_remote_products(dump: dict) -> tuple[dict[str, set[str]], set[str], bool]:
+    """Extract remote product references from a dump-package JSON.
+
+    Returns (by_package, by_name, opaque):
+    - by_package: lowercased pin/package identity -> set of referenced product names
+    - by_name: unscoped `byName` target dependency names that are not local targets in `dump`
+    - opaque: True if any target dependency has an unrecognized shape (caller must fall back to all artifacts)
+    """
+    local_targets = {
+        t["name"]
+        for t in (dump.get("targets") or [])
+        if isinstance(t, dict) and isinstance(t.get("name"), str)
+    }
+    aliases = _source_control_url_identities(dump)
+    by_package: dict[str, set[str]] = {}
+    by_name: set[str] = set()
+    opaque = False
+    for target in dump.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        for dep in target.get("dependencies") or []:
+            if not isinstance(dep, dict):
+                opaque = True
+                continue
+            if "product" in dep:
+                prod = dep["product"]
+                prod_name = pkg_name = None
+                if isinstance(prod, list) and len(prod) >= 2:
+                    prod_name, pkg_name = prod[0], prod[1]
+                elif isinstance(prod, dict):
+                    prod_name, pkg_name = prod.get("name"), prod.get("package")
+                if isinstance(prod_name, str) and prod_name and isinstance(pkg_name, str) and pkg_name:
+                    key = pkg_name.lower()
+                    for target_id in aliases.get(key, {key}):
+                        by_package.setdefault(target_id, set()).add(prod_name)
+                else:
+                    opaque = True
+            elif "target" in dep:
+                continue
+            elif "byName" in dep:
+                bn = dep["byName"]
+                name = bn[0] if isinstance(bn, list) and bn else (bn.get("name") if isinstance(bn, dict) else None)
+                if isinstance(name, str) and name:
+                    if name not in local_targets:
+                        by_name.add(name)
+                else:
+                    opaque = True
+            else:
+                opaque = True
+    return by_package, by_name, opaque
+
+
+def product_binary_artifacts(dump: dict) -> tuple[dict[str, list[tuple[str, str]]], bool]:
+    """Map each product name in `dump` to the remote zip binary targets transitively reachable from it.
+
+    Returns (product_map, opaque). If any target dependency inside `dump` has an unrecognized shape,
+    `opaque` is True so callers conservatively fall back to all binary targets of the package.
+    """
+    targets_by_name: dict[str, dict] = {}
+    binary_by_name: dict[str, tuple[str, str]] = {}
+    for target in dump.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        name = target.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        targets_by_name[name] = target
+        if target.get("type") == "binary":
+            url, checksum = target.get("url"), (target.get("checksum") or "").lower()
+            if url and url.lower().endswith(".zip") and CHECKSUM.fullmatch(checksum):
+                binary_by_name[name] = (url, checksum)
+
+    opaque = False
+    product_map: dict[str, list[tuple[str, str]]] = {}
+    for product in dump.get("products") or []:
+        if not isinstance(product, dict):
+            continue
+        prod_name = product.get("name")
+        if not isinstance(prod_name, str) or not prod_name:
+            continue
+        seen_targets: set[str] = set()
+        queue = [t for t in (product.get("targets") or []) if isinstance(t, str)]
+        bins: dict[str, str] = {}
+        while queue:
+            tname = queue.pop()
+            if tname in seen_targets:
+                continue
+            seen_targets.add(tname)
+            if tname in binary_by_name:
+                url, checksum = binary_by_name[tname]
+                bins[url] = checksum
+            target = targets_by_name.get(tname)
+            if not target:
+                continue
+            for dep in target.get("dependencies") or []:
+                if not isinstance(dep, dict):
+                    opaque = True
+                    continue
+                if "target" in dep:
+                    td = dep["target"]
+                    dname = td[0] if isinstance(td, list) and td else (td.get("name") if isinstance(td, dict) else None)
+                    if isinstance(dname, str) and dname in targets_by_name:
+                        queue.append(dname)
+                elif "byName" in dep:
+                    bn = dep["byName"]
+                    dname = bn[0] if isinstance(bn, list) and bn else (bn.get("name") if isinstance(bn, dict) else None)
+                    if isinstance(dname, str) and dname in targets_by_name:
+                        queue.append(dname)
+                elif "product" in dep:
+                    continue
+                else:
+                    opaque = True
+        product_map[prod_name] = sorted(bins.items())
+    return product_map, opaque
 
 
 def local_dependencies(dump: dict, package: Path) -> list[Path]:
@@ -410,22 +571,73 @@ def pin_manifests(location: str, revision: str, into: Path) -> None:
         (into / name).write_bytes(body)
 
 
-def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift") -> list[tuple[str, str]]:
-    """The pin's binary artifacts, from the store when an earlier run evaluated this location@revision."""
+def pin_metadata(location: str, revision: str, store: Path, swift: str = "swift") -> dict:
+    """The pin's binary artifacts and product->binary map, cached in the store by location@revision."""
     record = store / "pins" / f"{hashlib.sha256(f'{PIN_CACHE_VERSION} {location} {revision}'.encode()).hexdigest()}.json"
     if record.is_file():
         try:
-            return [tuple(item) for item in json.loads(record.read_text())["artifacts"]]
-        except (ValueError, KeyError, TypeError):
+            kept = json.loads(record.read_text())
+            if isinstance(kept.get("artifacts"), list) and isinstance(kept.get("product_artifacts"), dict):
+                return kept
+        except (OSError, ValueError, KeyError, TypeError):
             pass
     with tempfile.TemporaryDirectory(prefix="swiftpm-pin-") as scratch:
         pin_manifests(location, revision, Path(scratch))
-        found = binary_artifacts(dump_package(Path(scratch), swift))
+        dump = dump_package(Path(scratch), swift)
+        found = binary_artifacts(dump)
+        prod_map, prod_opaque = product_binary_artifacts(dump)
+        ref_by_pkg, ref_by_name, ref_opaque = _referenced_remote_products(dump)
+    meta = {
+        "location": location,
+        "revision": revision,
+        "artifacts": found,
+        "product_artifacts": prod_map,
+        "referenced_products": {pkg: sorted(prods) for pkg, prods in ref_by_pkg.items()},
+        "referenced_by_name": sorted(ref_by_name),
+        "opaque": bool(prod_opaque or ref_opaque),
+    }
     record.parent.mkdir(parents=True, exist_ok=True)
-    tmp = record.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"location": location, "revision": revision, "artifacts": found}))
+    tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(meta))
     tmp.replace(record)
-    return found
+    return meta
+
+
+def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift") -> list[tuple[str, str]]:
+    """The pin's binary artifacts, from the store when an earlier run evaluated this location@revision."""
+    return [tuple(item) for item in pin_metadata(location, revision, store, swift)["artifacts"]]
+
+
+_DEFAULT_PIN_ARTIFACTS = pin_artifacts
+
+
+def _select_pin_artifacts(location: str, meta: dict, referenced_by_pkg: dict[str, set[str]],
+                          referenced_by_name: set[str], fallback_all: bool) -> list[tuple[str, str]]:
+    """Return only the pin's binary artifacts reachable from products referenced by the package graph.
+
+    Falls back conservatively to all binary artifacts of the pin whenever product references are
+    absent, ambiguous, or missing from the pin's product map, guaranteeing zero false negatives.
+    """
+    all_artifacts = [tuple(item) for item in meta.get("artifacts") or []]
+    if fallback_all or not all_artifacts or meta.get("opaque"):
+        return all_artifacts
+    prod_map = meta.get("product_artifacts")
+    if not isinstance(prod_map, dict) or not prod_map:
+        return all_artifacts
+    ident = _pin_identity(location)
+    requested = set(referenced_by_pkg.get(ident, ()))
+    for name in referenced_by_name:
+        if name in prod_map:
+            requested.add(name)
+    if not requested:
+        return all_artifacts
+    selected: dict[str, str] = {}
+    for prod_name in requested:
+        if prod_name not in prod_map:
+            return all_artifacts
+        for url, checksum in prod_map[prod_name]:
+            selected[url] = checksum
+    return sorted(selected.items())
 
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
@@ -434,19 +646,31 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
     evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
     `visited` gets every local package evaluated, `problems` every package or pin skipped. With the toolchain's
-    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package)."""
+    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package).
+
+    For remote pins that publish multiple binary-target variants (e.g. sentry-cocoa), only binary targets
+    reachable from products actually referenced by the resolved package graph are returned; any unknown
+    dependency shape or unmapped product falls back to all binary targets of the pin."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
     frontier = [root.resolve()]
+    referenced_by_pkg: dict[str, set[str]] = {}
+    referenced_by_name: set[str] = set()
+    any_opaque = False
     try:
         resolved = remote_pins(root)
     except (OSError, ValueError, AttributeError) as error:
         warn(f"skipped {root}/Package.resolved: {error}")
         resolved = []
+    use_pin_meta = pin_artifacts is _DEFAULT_PIN_ARTIFACTS
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        pins = {pool.submit(pin_artifacts, location, revision, store, swift): location
-                for location, revision in resolved}
+        if use_pin_meta:
+            pins = {pool.submit(pin_metadata, location, revision, store, swift): location
+                    for location, revision in resolved}
+        else:
+            pins = {pool.submit(pin_artifacts, location, revision, store, swift): location
+                    for location, revision in resolved}
         while frontier:
             batch = [path for path in dict.fromkeys(frontier) if path not in seen]
             seen.update(batch)
@@ -460,13 +684,33 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                     problems.append(str(path))
                     continue
                 found.update(binary_artifacts(dump))
+                ref_pkg, ref_name, opaque = _referenced_remote_products(dump)
+                for pkg, prods in ref_pkg.items():
+                    referenced_by_pkg.setdefault(pkg, set()).update(prods)
+                referenced_by_name.update(ref_name)
+                if opaque:
+                    any_opaque = True
                 frontier.extend(local_dependencies(dump, path))
+        pin_results: list[tuple[str, dict]] = []
         for future, location in pins.items():
             try:
-                found.update(future.result())
+                result = future.result()
             except Exception as error:  # noqa: BLE001
                 warn(f"skipped pin {location}: {error}")
                 problems.append(location)
+                continue
+            if use_pin_meta:
+                pin_results.append((location, result))
+                for pkg, prods in (result.get("referenced_products") or {}).items():
+                    referenced_by_pkg.setdefault(pkg, set()).update(prods)
+                referenced_by_name.update(result.get("referenced_by_name") or ())
+                if result.get("opaque"):
+                    any_opaque = True
+            else:
+                found.update(result)
+        fallback_all = bool(any_opaque or problems)
+        for location, meta in pin_results:
+            found.update(_select_pin_artifacts(location, meta, referenced_by_pkg, referenced_by_name, fallback_all))
     if visited is not None:
         visited.extend(sorted(seen))
     return sorted(found.items())
@@ -479,7 +723,7 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
 # the top of each visited package (its manifests, Package.resolved, and the pins they decode, such as CmuxNext's
 # app-ffi-pin.json, which names the CCmuxAppFFI zip), the variables the manifests read, and the toolchain.
 # tests/test_ci_swiftpm_prefetch_shared_cache.py holds every manifest in the repository to reading only such files.
-GRAPH_CACHE_VERSION = "2"
+GRAPH_CACHE_VERSION = "3"
 ENV_READ = re.compile(r'environment\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)')
 ENV_ANY = re.compile(r"environment\s*\[|getenv\s*\(")
 

@@ -87,13 +87,20 @@ if [[ "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:-}" == "export-settings" ]]; then
   fi
   if [ "$export_targeted" -eq 1 ]; then
     export_fw_snapshot=""
-    if [ "${#export_targets[@]}" -gt 1 ]; then
-      export_fw_snapshot="$(mktemp -d)"
-    fi
+    export_idx=0
+    export_total="${#export_targets[@]}"
     for target_name in "${export_targets[@]}"; do
+      export_idx=$((export_idx + 1))
       echo "Building target $target_name ($package_path) for settings export" >&2
-      swift build --target "$target_name" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" >&2
-      [ -z "$export_fw_snapshot" ] || swiftpm_snapshot_frameworks "$bin_path" "$export_fw_snapshot"
+      swift build --target "$target_name" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" >&2 || {
+        export_rc=$?
+        [ -z "$export_fw_snapshot" ] || rm -rf "$export_fw_snapshot"
+        exit "$export_rc"
+      }
+      if [ "$export_total" -gt 1 ] && [ "$export_idx" -lt "$export_total" ]; then
+        [ -n "$export_fw_snapshot" ] || export_fw_snapshot="$(swiftpm_mk_fw_snapshot_dir "$bin_path")"
+        swiftpm_snapshot_frameworks "$bin_path" "$export_fw_snapshot"
+      fi
     done
     if [ -n "$export_fw_snapshot" ]; then
       swiftpm_restore_frameworks "$bin_path" "$export_fw_snapshot"
@@ -426,20 +433,25 @@ fi
 build_log="$evidence_dir/build.log"
 if [ "$targeted_build" -eq 1 ]; then
   build_targeted_targets() {
-    local t s=0
-    local fw_snapshot="$evidence_dir/preserved-frameworks"
-    rm -rf "$fw_snapshot"
+    local t s=0 idx=0 total="${#targeted_targets[@]}" fw_snapshot=""
     : > "$build_log"
     for t in "${targeted_targets[@]}"; do
+      idx=$((idx + 1))
       echo "Building target $t ($package_path)"
       swift build --target "$t" ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
-        | tee -a "$build_log" || { s=$?; return "$s"; }
-      if [ "${#targeted_targets[@]}" -gt 1 ]; then
+        | tee -a "$build_log" || {
+          s=$?
+          [ -z "$fw_snapshot" ] || rm -rf "$fw_snapshot"
+          return "$s"
+        }
+      if [ "$total" -gt 1 ] && [ "$idx" -lt "$total" ]; then
+        [ -n "$fw_snapshot" ] || fw_snapshot="$(swiftpm_mk_fw_snapshot_dir "$bin_path")"
         swiftpm_snapshot_frameworks "$bin_path" "$fw_snapshot"
       fi
     done
-    if [ "${#targeted_targets[@]}" -gt 1 ]; then
+    if [ -n "$fw_snapshot" ]; then
       swiftpm_restore_frameworks "$bin_path" "$fw_snapshot"
+      rm -rf "$fw_snapshot"
     fi
     return 0
   }

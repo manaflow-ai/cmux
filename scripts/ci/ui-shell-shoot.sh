@@ -155,18 +155,60 @@ else
   products=("${HOST_PRODUCTS[@]}")
 fi
 
+# Skip DWARF/dSYM generation and index-while-building (and respect CMUX_CI_CPU_BUDGET)
+# using the same knobs as package-test-lane.sh / run-swift-testing-suites.sh.
+swift_build_args=()
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$script_dir/swift-test-debug-info.sh" ]; then
+  # shellcheck source=scripts/ci/swift-test-debug-info.sh
+  source "$script_dir/swift-test-debug-info.sh"
+  swift_build_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+else
+  swift_build_debug_default=none
+  [ -z "${CMUX_SWIFT_SANITIZE:-}" ] || swift_build_debug_default=dwarf
+  case "${CMUX_SWIFT_TEST_DEBUG_INFO:-$swift_build_debug_default}" in
+    dwarf) ;;
+    none) swift_build_args=(-debug-info-format none) ;;
+    *) echo "CMUX_SWIFT_TEST_DEBUG_INFO must be dwarf or none (got '${CMUX_SWIFT_TEST_DEBUG_INFO}')" >&2; exit 2 ;;
+  esac
+  swift_build_index_default=off
+  [ "$(uname -s)" = Darwin ] || swift_build_index_default=auto
+  case "${CMUX_SWIFT_TEST_INDEX_STORE:-$swift_build_index_default}" in
+    off) swift_build_args+=(--disable-index-store) ;;
+    on) swift_build_args+=(--enable-index-store) ;;
+    auto) ;;
+    *) echo "CMUX_SWIFT_TEST_INDEX_STORE must be off, on, or auto (got '${CMUX_SWIFT_TEST_INDEX_STORE}')" >&2; exit 2 ;;
+  esac
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+    swift_build_args+=(--jobs "$CMUX_CI_CPU_BUDGET")
+  fi
+fi
+
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
 # error itself (ui shells build run 46275212249).
-build_product() {
-  local log="$out.build-$1.log" status=0
-  mkdir -p "$(dirname "$log")"
-  swift build --package-path "$package" --product "$1" > "$log" 2>&1 || status=$?
+report_build_log() {
+  local log="$1" status="$2"
   # Colour codes come before "error:" on a diagnostic: strip them (perl; macOS sed reads no \x1b) before the match,
   # and keep the source lines under it (run 46298684086 printed "SwiftCompile ... failed" and code, never the message).
   if [ "$status" -ne 0 ]; then
     perl -pe 's/\e\[[0-9;]*m//g' "$log" | grep -E -A4 '(^|: )error: ' | head -n 80 || true
   fi
   tail -n 5 "$log"
+}
+
+build_product() {
+  local log="$out.build-$1.log" status=0
+  mkdir -p "$(dirname "$log")"
+  swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} --product "$1" > "$log" 2>&1 || status=$?
+  report_build_log "$log" "$status"
+  return "$status"
+}
+
+build_all_products() {
+  local log="$out.build-all.log" status=0
+  mkdir -p "$(dirname "$log")"
+  swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} > "$log" 2>&1 || status=$?
+  report_build_log "$log" "$status"
   return "$status"
 }
 
@@ -186,8 +228,32 @@ link_package_frameworks() {
   done < <(find "$package/.build/artifacts" -path '*.xcframework/macos-*/*.framework' -prune -type d 2>/dev/null)
 }
 
+resolve_bin_dir() {
+  if [ -f "$script_dir/swiftpm-binary-module-guard.sh" ]; then
+    # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+    source "$script_dir/swiftpm-binary-module-guard.sh"
+    if declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+      swiftpm_cached_bin_path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"}
+      return $?
+    fi
+  fi
+  swift build --package-path "$package" ${swift_build_args[@]+"${swift_build_args[@]}"} --show-bin-path
+}
+
 t=$(now)
-if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
+bin_dir=""
+if [ "$mode" = build ] && [ "${CMUX_UI_SHOOT_SINGLE_BUILD:-1}" != 0 ]; then
+  # Single SwiftPM build compiles every executable product of Prototypes/UiLayerHost in one graph
+  # planning pass instead of N serial `swift build --product` invocations (~10x fewer plans/relinks).
+  # Verify every discovered host product exists in bin_dir afterward and fall back only for any missing one.
+  build_all_products || { echo "ui-shell-shoot: build-all did not build" >&2; exit 1; }
+  bin_dir="$(resolve_bin_dir)"
+  for product in "${products[@]}"; do
+    if [ ! -x "$bin_dir/$product" ]; then
+      build_product "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
+    fi
+  done
+elif [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
   for product in "${products[@]}"; do
     build_product "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
@@ -196,7 +262,7 @@ else
   build_product "${products[0]}" || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
 fi
 build_s=$(since "$t")
-bin_dir="$(swift build --package-path "$package" --show-bin-path)"
+[ -n "$bin_dir" ] || bin_dir="$(resolve_bin_dir)"
 link_package_frameworks "$bin_dir"
 
 if [ "$mode" = build ] && [ "$gallery" = 0 ]; then

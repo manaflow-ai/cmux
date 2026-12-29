@@ -838,6 +838,29 @@ sys.exit(1)
 DEP_PY
 }
 
+# swiftpm_mk_fw_snapshot_dir BIN_PATH: create a temporary snapshot directory on
+# the same filesystem/APFS volume as BIN_PATH (outside BIN_PATH itself so
+# SwiftBuild stale-file removal over Products/<Config>/ never touches it).
+# Keeping the snapshot on the same APFS volume makes `cp -c -a` use O(1)
+# clonefile instead of falling back to cross-volume byte copies (EXDEV)
+# between ephemeral build volumes and /var/folders.
+swiftpm_mk_fw_snapshot_dir() {
+  local bin_path="${1:-}" cand="" dir=""
+  if [ -n "$bin_path" ]; then
+    cand="$(dirname "$bin_path")"
+    while [ -n "$cand" ] && [ "$cand" != "/" ] && [ "$cand" != "." ] && [ ! -d "$cand" ]; do
+      cand="$(dirname "$cand")"
+    done
+    if [ -n "$cand" ] && [ -d "$cand" ] && [ -w "$cand" ]; then
+      dir="$(mktemp -d "$cand/.cmux-fw-snap.XXXXXX" 2>/dev/null || true)"
+    fi
+  fi
+  if [ -z "$dir" ]; then
+    dir="$(mktemp -d -t swift-suite-fw.XXXXXX 2>/dev/null || mktemp -d)"
+  fi
+  printf '%s\n' "$dir"
+}
+
 # swiftpm_copy_tree SRC DST: copy a framework bundle preserving symlinks and
 # metadata. Uses APFS clonefile (`cp -c -a`) on macOS when possible so snapshots
 # cost ~0 extra blocks and milliseconds, falling back to `cp -a`.

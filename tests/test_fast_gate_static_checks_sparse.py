@@ -116,6 +116,66 @@ class SparseCheckoutIsNoRed(unittest.TestCase):
     def test_a_full_checkout_is_not_sparse(self):
         self.assertFalse(mod.sparse(self.repo))
 
+    def test_base_debt_on_sparse_checkout_skips_redundant_full_head_export(self):
+        # Base already has BAD in app/a.swift; PR edits app/a.swift keeping the exact same BAD finding
+        # (and touches no skip-worktree path). Once base_results confirms zero added findings, a second
+        # 1.6 GB full HEAD export is skipped completely.
+        (self.repo / "tools" / "guard.py").write_text(
+            "import sys; from pathlib import Path\n"
+            "root = Path(sys.argv[1])\n"
+            "if 'BAD' in (root / 'app/a.swift').read_text():\n"
+            "    print(f'{root}/app/a.swift:1: bad pattern')\n"
+            "    sys.exit(1)\n"
+        )
+        (self.repo / "app" / "a.swift").write_text("BAD\n")
+        git(self.repo, "commit", "-q", "-am", "base debt")
+        self.base = git(self.repo, "rev-parse", "HEAD").strip()
+        self.pr("BAD\ncomment\n")
+        real = mod.export
+        exported_prefixes = []
+
+        def tracking_export(repo, rev, into):
+            exported_prefixes.append(Path(into).name)
+            return real(repo, rev, into)
+
+        with unittest.mock.patch.object(mod, "export", tracking_export):
+            rc, out = self.main()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("base debt", out)
+        self.assertFalse(
+            any(p.startswith("static-checks-head-") for p in exported_prefixes),
+            f"expected no full HEAD export for pure base debt, got {exported_prefixes}",
+        )
+
+    def test_pr_touching_sparse_omitted_path_still_runs_full_head_export(self):
+        # If the PR itself modifies a skip-worktree path, full HEAD export MUST still run even if the
+        # sparse checkout appeared to match base debt, so findings in sparse-omitted edits are never missed.
+        (self.repo / "app" / "a.swift").write_text("BAD\n")
+        (self.repo / "tools" / "guard.py").write_text(
+            "import sys; from pathlib import Path\n"
+            "root = Path(sys.argv[1])\n"
+            "bad = []\n"
+            "if 'BAD' in (root / 'app/a.swift').read_text():\n"
+            "    bad.append(f'{root}/app/a.swift:1: bad pattern')\n"
+            "heavy = root / 'heavy/big.txt'\n"
+            "if heavy.is_file() and 'BAD_HEAVY' in heavy.read_text():\n"
+            "    bad.append(f'{root}/heavy/big.txt:1: heavy bad')\n"
+            "if bad:\n"
+            "    print('\\n'.join(bad))\n"
+            "    sys.exit(1)\n"
+        )
+        git(self.repo, "commit", "-q", "-am", "base debt")
+        self.base = git(self.repo, "rev-parse", "HEAD").strip()
+        (self.repo / "app" / "a.swift").write_text("BAD\ncomment\n")
+        (self.repo / "heavy" / "big.txt").write_text("BAD_HEAVY\n")
+        git(self.repo, "commit", "-q", "-am", "pr edits heavy")
+        git(self.repo, "update-index", "--skip-worktree", "heavy/big.txt")
+        (self.repo / "heavy" / "big.txt").unlink()
+        rc, out = self.main()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("run again on a full export", out)
+        self.assertIn("heavy bad", out)
+
 
 if __name__ == "__main__":
     unittest.main()

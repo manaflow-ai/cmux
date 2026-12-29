@@ -1094,7 +1094,12 @@ run_suite() {
       wait "$targeted_targets_pid" 2>/dev/null || true
       targeted_targets_pid=""
     fi
-    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"} ${targeted_targets_file:+"$targeted_targets_file"}
+    if [ -n "${catalogs_pid:-}" ]; then
+      kill "$catalogs_pid" 2>/dev/null || true
+      wait "$catalogs_pid" 2>/dev/null || true
+      catalogs_pid=""
+    fi
+    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"} ${targeted_targets_file:+"$targeted_targets_file"} ${catalogs_log:+"$catalogs_log"}
   }
   join_web_bundles_bg() {
     [ -n "$web_bundles_pid" ] || return 0
@@ -1241,23 +1246,35 @@ run_suite() {
   fi
   if [ "$targeted_build" = 1 ]; then
     local targeted_fw_snapshot=""
-    if [ "${#targeted_targets[@]}" -gt 1 ]; then
-      targeted_fw_snapshot="$(mktemp -d -t swift-suite-fw.XXXXXX)"
-    fi
     build_suite_targets() {
-      local t s=0
+      local t s=0 idx=0 total="${#targeted_targets[@]}"
       if [ -n "$targeted_fw_snapshot" ]; then
         rm -rf "$targeted_fw_snapshot"
-        mkdir -p "$targeted_fw_snapshot"
+        targeted_fw_snapshot=""
       fi
       : > "$build_log"
       for t in "${targeted_targets[@]}"; do
+        idx=$((idx + 1))
         echo "Building target $t ($suite_package)"
         swift build --target "$t" "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
-          | tee -a "$build_log" || { s=$?; return "$s"; }
-        [ -z "$targeted_fw_snapshot" ] || swiftpm_snapshot_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+          | tee -a "$build_log" || {
+            s=$?
+            if [ -n "$targeted_fw_snapshot" ]; then
+              rm -rf "$targeted_fw_snapshot"
+              targeted_fw_snapshot=""
+            fi
+            return "$s"
+          }
+        if [ "$total" -gt 1 ] && [ "$idx" -lt "$total" ]; then
+          [ -n "$targeted_fw_snapshot" ] || targeted_fw_snapshot="$(swiftpm_mk_fw_snapshot_dir "$targeted_bin_path")"
+          swiftpm_snapshot_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+        fi
       done
-      [ -z "$targeted_fw_snapshot" ] || swiftpm_restore_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+      if [ -n "$targeted_fw_snapshot" ]; then
+        swiftpm_restore_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
+        rm -rf "$targeted_fw_snapshot"
+        targeted_fw_snapshot=""
+      fi
       return 0
     }
     echo "::group::swift build --target (${targeted_targets[*]}) ${configuration[*]} $suite_package"
@@ -1345,8 +1362,11 @@ run_suite() {
   # swift build copies String Catalogs into the resource bundles uncompiled; without the
   # compiled <lang>.lproj tables, localization suites fail (cmux-next.yml runs the same step).
   # (xcstringstool is Xcode's: on Linux the listed packages have no catalogs, and their CI job proves it.)
+  local catalogs_pid="" catalogs_log="" catalogs_rc=0
   if [ "$lane_os" != Linux ] && [ -x scripts/cmux-next/compile-string-catalogs.sh ]; then
-    (cd "$suite_package" && CMUX_SWIFT_BIN_PATH="$targeted_bin_path" "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh")
+    catalogs_log="$(mktemp -t swift-suite-catalogs.XXXXXX)"
+    (cd "$suite_package" && CMUX_SWIFT_BIN_PATH="$targeted_bin_path" "$OLDPWD/scripts/cmux-next/compile-string-catalogs.sh") > "$catalogs_log" 2>&1 < /dev/null &
+    catalogs_pid=$!
   fi
   # One build serves every suite. Each suite runs in its own `swift test` so the
   # summary has a result per suite and one failure does not hide the others.
@@ -1373,6 +1393,16 @@ run_suite() {
   local each_found
   each_found="$(mktemp -t swift-suite-each.XXXXXX)"
   expand_each_filters "$suite_package"
+  if [ -n "$catalogs_pid" ]; then
+    wait "$catalogs_pid" || catalogs_rc=$?
+    catalogs_pid=""
+    [ ! -s "$catalogs_log" ] || cat "$catalogs_log"
+    rm -f "$catalogs_log"
+    catalogs_log=""
+    if [ "$catalogs_rc" -ne 0 ]; then
+      exit "$catalogs_rc"
+    fi
+  fi
   local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites=0 not_run_why="" rows=()
   local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
   local suite_package_abs=""

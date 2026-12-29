@@ -536,12 +536,46 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     return added
 
 
+def skip_worktree_paths(repo: Path) -> set[str]:
+    """Tracked paths left off disk by a sparse checkout (`S ` in `git ls-files -t -z`)."""
+    p = subprocess.run(["git", "-C", str(repo), "ls-files", "-t", "-z"], capture_output=True)
+    if p.returncode != 0:
+        return set()
+    return {
+        e[2:].decode("utf-8", "surrogateescape")
+        for e in p.stdout.split(b"\0")
+        if e.startswith(b"S ")
+    }
+
+
 def sparse(repo: Path) -> bool:
     """True when REPO's checkout leaves tracked files off disk (skip-worktree: a sparse checkout). A fleet placement
     checks cmux out sparse (cmux-next-ios/verify/ and other heavy paths are left out), while the base side is a full
     `git archive` export, so a guard that reads the whole tree saw two different trees."""
-    p = subprocess.run(["git", "-C", str(repo), "ls-files", "-t", "-z"], capture_output=True)
-    return p.returncode == 0 and any(e.startswith(b"S ") for e in p.stdout.split(b"\0"))
+    return bool(skip_worktree_paths(repo))
+
+
+def _sparse_reds_needing_full_head(
+    reds: list[str],
+    results: dict[str, tuple[int, str, float]],
+    base_results: dict[str, tuple[int, str, float]],
+    roots: tuple[str, ...],
+    changed: list[str],
+    omitted_paths: set[str],
+) -> list[str]:
+    """Subset of sparse-checkout red guards that still require a full HEAD `git archive` export.
+
+    When the PR touches any skip-worktree (sparse-omitted) path, every red guard re-runs on a full
+    HEAD export so findings in sparse-omitted edits are never missed. Otherwise HEAD and BASE are
+    byte-identical on every omitted path, so a guard that already cleanly matched base debt (not
+    `cannot_judge` and zero added findings vs full base) does not need a second 1.6 GB HEAD export.
+    """
+    if not reds or not omitted_paths:
+        return []
+    if any(p in omitted_paths for p in changed):
+        return list(reds)
+    pre_new = set(judge(results, base_results, roots))
+    return [n for n in reds if n in pre_new or cannot_judge(results[n])]
 
 
 # A guard's own word that it could not read the tree or its history (check-connection-notices.py exits 2 with "cannot
@@ -919,21 +953,27 @@ def main(argv: list[str] | None = None) -> int:
         # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
         # reds: a guard green on the sparse tree read nothing the sparse paths hold.
         head_root = ""
-        if reds and sparse(repo):
-            head_tmp = tempfile.mkdtemp(prefix="static-checks-head-")
-            head_root = head_tmp
-            try:
-                export(repo, args.head, Path(head_tmp))
-                print(f"static checks: the checkout is sparse; {len(reds)} red guard(s) run again on a full export "
-                      f"of {args.head}")
-                again = {n: pool.submit(run, on_merge(cmd, merge_base), Path(head_tmp))
-                         for n, cmd, _ in guards if n in reds}
-                results.update({n: f.result() for n, f in again.items()})
-            except (OSError, subprocess.CalledProcessError) as error:
-                print(f"static checks: the checkout is sparse and {args.head} did not export ({error}); the sparse "
-                      "results stand")
-            finally:
-                shutil.rmtree(head_tmp, ignore_errors=True)
+        if reds:
+            omitted_paths = skip_worktree_paths(repo)
+            pre_roots = (str(repo), str(base_root), BASE_CACHE_SENTINEL_ROOT)
+            need_full_head = _sparse_reds_needing_full_head(
+                reds, results, base_results, pre_roots, changed, omitted_paths
+            )
+            if need_full_head:
+                head_tmp = tempfile.mkdtemp(prefix="static-checks-head-")
+                head_root = head_tmp
+                try:
+                    export(repo, args.head, Path(head_tmp))
+                    print(f"static checks: the checkout is sparse; {len(need_full_head)} red guard(s) run again on a full export "
+                          f"of {args.head}")
+                    again = {n: pool.submit(run, on_merge(cmd, merge_base), Path(head_tmp))
+                             for n, cmd, _ in guards if n in need_full_head}
+                    results.update({n: f.result() for n, f in again.items()})
+                except (OSError, subprocess.CalledProcessError) as error:
+                    print(f"static checks: the checkout is sparse and {args.head} did not export ({error}); the sparse "
+                          "results stand")
+                finally:
+                    shutil.rmtree(head_tmp, ignore_errors=True)
     roots = (str(repo), str(base_root), BASE_CACHE_SENTINEL_ROOT, head_root)
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
