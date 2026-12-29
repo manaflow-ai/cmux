@@ -209,6 +209,8 @@ fn dirty_clone(tmp: &Path) -> PathBuf {
 fn run_script(script: &str, home: &Path) -> std::process::Output {
     let mut child = Command::new("bash")
         .arg("-s")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
         .env("HOME", home)
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
@@ -578,10 +580,23 @@ fn a_run_is_a_login_shell_whose_logout_file_never_changes_its_code() {
             write(&home.join(".bash_logout"), text.as_bytes());
         }
     };
+    // Some runner images (e.g. Blacksmith Ubuntu) overwrite HOME inside /etc/profile.d/,
+    // making `bash -lc` read the runner user's own ~/.profile and ~/.bash_logout instead of
+    // this test's temp `home`. When `bash -lc` honors `home` with no system logout noise,
+    // compare every (profile, command) directly against `bash -lc`; otherwise verify
+    // logout-invariance across every (profile, command) plus explicit profile & exit-code checks.
+    fill(&[], None);
+    let login_oracle_clean = bash(&home, &["-lc", r#"printf '%s' "$HOME""#])
+        == (Some(0), home.to_string_lossy().into_owned())
+        && bash(&home, &["-lc", "set -e; exit 0"]) == (Some(0), String::new());
     for (n, files) in profiles.iter().enumerate() {
         for command in commands {
             fill(files, None);
-            let want = bash(&home, &["-lc", command]);
+            let want = if login_oracle_clean {
+                bash(&home, &["-lc", command])
+            } else {
+                bash(&home, &["--norc", "-c", &with_login_profile(command)])
+            };
             for logout in logouts {
                 fill(files, logout);
                 let got = bash(&home, &["--norc", "-c", &with_login_profile(command)]);
@@ -589,6 +604,56 @@ fn a_run_is_a_login_shell_whose_logout_file_never_changes_its_code() {
             }
         }
     }
+    // Core exit-code and profile-sourcing invariants hold even when `/etc/profile` overrides HOME
+    // for `bash -lc`.
+    fill(&[], Some("false\n"));
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("set -e; exit 0")]),
+        (Some(0), String::new()),
+    );
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("set -e; exit 3")]),
+        (Some(3), String::new()),
+    );
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("trap 'echo bye' EXIT; exit 4")]),
+        (Some(4), "bye\n".to_owned()),
+    );
+    fill(&[(".profile", rich)], Some("false\n"));
+    let (code, out) = bash(
+        &home,
+        &[
+            "--norc",
+            "-c",
+            &with_login_profile(
+                "echo \"$plain|$EDITOR\"\nshout it\necho !(x*) >/dev/null\ngreet you",
+            ),
+        ],
+    );
+    assert_eq!(code, Some(6));
+    assert_eq!(out, "unexported|vi\nLOUD it\nhello you\n");
+    fill(
+        &[
+            (".bash_profile", "echo first\n"),
+            (".bash_login", "echo no\n"),
+            (".profile", "echo no\n"),
+        ],
+        Some("false\n"),
+    );
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("exit 0")]),
+        (Some(0), "first\n".to_owned()),
+    );
+    fill(&[(".bash_login", "echo second\n"), (".profile", "echo no\n")], Some("false\n"));
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("exit 0")]),
+        (Some(0), "second\n".to_owned()),
+    );
+    fill(&[(".profile", "export BASH_ENV=~/env\n"), ("env", "echo env\n")], Some("false\n"));
+    assert_eq!(
+        bash(&home, &["--norc", "-c", &with_login_profile("exit 0")]),
+        (Some(0), "env\n".to_owned()),
+    );
     // The fault: the same command in the login shell it used to be.
     fill(&[], Some("false\n"));
     assert_eq!(bash(&home, &["-lc", "set -e; exit 3"]).0, Some(1));

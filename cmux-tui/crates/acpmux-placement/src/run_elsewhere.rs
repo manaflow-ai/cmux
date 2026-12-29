@@ -580,12 +580,16 @@ fn cache_slug(origin: &str) -> String {
 /// runs their command (as the API Worker's `guest-login-profile.ts` does for automation steps).
 /// A login shell reads `BASH_ENV` after the profile, so also one the profile sets.
 const LOGIN_PROFILE: &str = concat!(
-    r#"__cmux_env="${BASH_ENV-}"; if [ -e /etc/profile ]; then . /etc/profile; fi; "#,
+    // Preserve a caller-provided HOME across /etc/profile: some runner images source
+    // /etc/environment from /etc/profile.d/, overwriting HOME before ~/.profile is read.
+    r#"__cmux_home="${HOME-}"; __cmux_env="${BASH_ENV-}"; "#,
+    r#"if [ -e /etc/profile ]; then . /etc/profile; fi; "#,
+    r#"if [ -n "$__cmux_home" ]; then HOME="$__cmux_home"; fi; "#,
     r#"if [ -e ~/.bash_profile ]; then . ~/.bash_profile; "#,
     r#"elif [ -e ~/.bash_login ]; then . ~/.bash_login; "#,
     r#"elif [ -e ~/.profile ]; then . ~/.profile; fi; "#,
     r#"if [ "${BASH_ENV-}" != "$__cmux_env" ] && [ -e "${BASH_ENV-}" ]; then . "$BASH_ENV"; fi; "#,
-    r#"unset __cmux_env"#,
+    r#"unset __cmux_home __cmux_env"#,
 );
 
 /// What `bash --norc -c` runs for `command`: the login profile, then `command` in the same shell.
