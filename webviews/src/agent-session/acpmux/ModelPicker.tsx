@@ -1,4 +1,5 @@
 import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import {
   isAlternateLaunchTab,
@@ -644,15 +645,31 @@ function ModelRows({
       }
     }
   }
+  const pendingCommitMeasure = useRef(false);
+  const pendingScrollTo = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     const viewport = scroller();
     if (!viewport) return;
-    const scrolled = () => setTop(viewport.scrollTop);
-    scrolled();
-    viewport.addEventListener("scroll", scrolled, { passive: true });
+    const doc = viewport.ownerDocument;
     let lastView: RowsView | undefined;
     let observing = false;
+    let pendingScroll = false;
+    let pendingMeasure = false;
+    const scrolled = () => {
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
+      pendingScroll = false;
+      setTop(viewport.scrollTop);
+    };
+    scrolled();
+    viewport.addEventListener("scroll", scrolled, { passive: true });
     const stopResize = observeElementResize(viewport, () => {
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        return;
+      }
       if (viewport.clientHeight <= 0 && viewport.clientWidth <= 0) return;
       const next = measure();
       if (!next || (lastView && sameView(lastView, next))) return;
@@ -663,7 +680,33 @@ function ModelRows({
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      const targetScroll = pendingScrollTo.current;
+      if (targetScroll !== undefined) {
+        pendingScrollTo.current = undefined;
+        viewport.scrollTop = targetScroll;
+        setScrollTo(undefined);
+        setTop(viewport.scrollTop);
+        pendingScroll = false;
+      } else if (pendingScroll) {
+        pendingScroll = false;
+        setTop(viewport.scrollTop);
+      }
+      if (pendingMeasure || pendingCommitMeasure.current) {
+        pendingMeasure = false;
+        pendingCommitMeasure.current = false;
+        if (viewport.clientHeight > 0 || viewport.clientWidth > 0) {
+          const next = measure();
+          if (next) {
+            lastView = next;
+            setView((previous) => (previous && sameView(previous, next) ? previous : next));
+          }
+        }
+      }
+    }, doc);
     return () => {
+      stopVisibility();
       viewport.removeEventListener("scroll", scrolled);
       stopResize();
     };
@@ -675,7 +718,15 @@ function ModelRows({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- reads the layout each commit; settles as above.
   useLayoutEffect(() => {
     const viewport = scroller();
+    const doc = viewport?.ownerDocument;
+    if (isPageHidden(doc)) {
+      pendingCommitMeasure.current = true;
+      if (scrollTo !== undefined) pendingScrollTo.current = scrollTo;
+      return;
+    }
+    pendingCommitMeasure.current = false;
     if (viewport && scrollTo !== undefined) {
+      pendingScrollTo.current = undefined;
       viewport.scrollTop = scrollTo;
       setScrollTo(undefined);
       setTop(viewport.scrollTop);
@@ -1310,8 +1361,15 @@ export function ModelPicker(given: ModelPickerProps) {
     const matchMedia = globalThis.matchMedia;
     if (typeof matchMedia !== "function" || typeof globalThis.ResizeObserver !== "function") return;
     const media = matchMedia.call(globalThis, "(max-width: 407px)");
+    const doc = rail.ownerDocument;
     let lastWidth: string | null | undefined;
+    let pendingQuantize = false;
     const prepareQuantize = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pendingQuantize = true;
+        return;
+      }
+      pendingQuantize = false;
       const next = planQuantizePickerRail(container, viewport, media.matches);
       if (next === undefined || next === lastWidth) return;
       return () => {
@@ -1326,7 +1384,11 @@ export function ModelPicker(given: ModelPickerProps) {
     observer.observe(container);
     observer.observe(list);
     media.addEventListener?.("change", quantize);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingQuantize) quantize();
+    }, doc);
     return () => {
+      stopVisibility();
       observer.disconnect();
       media.removeEventListener?.("change", quantize);
       rail.style.removeProperty("width");
@@ -1350,15 +1412,45 @@ export function ModelPicker(given: ModelPickerProps) {
     restoreFocus.current = false;
     // A pointerup can apply its default focus after React closes the popup, so defer restoring focus.
     // The second frame covers the narrow drill's late focus handoff (press-drag-release selection).
-    let second: number | undefined;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        if (!(picked && focusPrompt())) trigger.current?.focus({ preventScroll: true });
+    const doc = trigger.current?.ownerDocument;
+    let first = 0;
+    let second = 0;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const cancel = () => {
+      if (first) {
+        cancelAnimationFrame(first);
+        first = 0;
+      }
+      if (second) {
+        cancelAnimationFrame(second);
+        second = 0;
+      }
+    };
+    const schedule = () => {
+      if (done || first || second || isPageHidden(doc)) return;
+      first = requestAnimationFrame(() => {
+        first = 0;
+        if (done || isPageHidden(doc)) return;
+        second = requestAnimationFrame(() => {
+          second = 0;
+          if (done || isPageHidden(doc)) return;
+          done = true;
+          stopVisibility?.();
+          stopVisibility = undefined;
+          if (!(picked && focusPrompt())) trigger.current?.focus({ preventScroll: true });
+        });
       });
-    });
+    };
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+      else schedule();
+    }, doc);
+    schedule();
     return () => {
-      cancelAnimationFrame(first);
-      if (second !== undefined) cancelAnimationFrame(second);
+      done = true;
+      stopVisibility?.();
+      cancel();
     };
   }, [open, focusPrompt]);
   // The compact menu stays open after a pick (#50998) and closes later (Escape, chip, outside press).
@@ -1373,19 +1465,49 @@ export function ModelPicker(given: ModelPickerProps) {
       focusPrompt();
       return;
     }
-    const frame = (run: () => void) =>
-      typeof view.requestAnimationFrame === "function" ? view.requestAnimationFrame(run) : view.setTimeout(run, 0);
-    let cancelled = false;
-    frame(() =>
-      frame(() => {
-        if (cancelled) return;
-        const active = doc.activeElement;
-        if (!active || active === doc.body || active === trigger.current || active.closest(".acpmux-cols"))
-          focusPrompt();
-      }),
-    );
+    const hasRaf = typeof view.requestAnimationFrame === "function";
+    let first: number | ReturnType<typeof view.setTimeout> | undefined;
+    let second: number | ReturnType<typeof view.setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const cancelHandle = (handle: number | ReturnType<typeof view.setTimeout> | undefined) => {
+      if (handle === undefined) return;
+      if (hasRaf) view.cancelAnimationFrame(handle as number);
+      else view.clearTimeout(handle as ReturnType<typeof view.setTimeout>);
+    };
+    const cancel = () => {
+      cancelHandle(first);
+      first = undefined;
+      cancelHandle(second);
+      second = undefined;
+    };
+    const frame = (run: () => void) => (hasRaf ? view.requestAnimationFrame(run) : view.setTimeout(run, 0));
+    const schedule = () => {
+      if (done || first !== undefined || second !== undefined || isPageHidden(doc)) return;
+      first = frame(() => {
+        first = undefined;
+        if (done || isPageHidden(doc)) return;
+        second = frame(() => {
+          second = undefined;
+          if (done || isPageHidden(doc)) return;
+          done = true;
+          stopVisibility?.();
+          stopVisibility = undefined;
+          const active = doc.activeElement;
+          if (!active || active === doc.body || active === trigger.current || active.closest(".acpmux-cols"))
+            focusPrompt();
+        });
+      });
+    };
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancel();
+      else schedule();
+    }, doc);
+    schedule();
     return () => {
-      cancelled = true;
+      done = true;
+      stopVisibility?.();
+      cancel();
     };
   }, [quickOpen, focusPrompt]);
   const show = useCallback(() => {
