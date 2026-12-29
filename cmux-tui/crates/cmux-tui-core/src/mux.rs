@@ -274,19 +274,19 @@ pub use layout_types::{
     LayoutSpec, LayoutUndoError, LayoutUndoResult, ViewportWidthError, ZoomMode, ZoomState,
 };
 mod layout_undo_commit;
+use cmux_tui_runtime::notification_types;
 pub use events::{
     DeltaMutation, GraphicsStatus, LayoutDelta, MachineUsage, MuxEvent, TreeDelta, TreeDeltaKind,
 };
-use cmux_tui_runtime::notification_types;
 mod notifications;
+use cmux_tui_runtime::notification_level;
+pub use notification_level::NotificationLevel;
 pub use notification_types::{
     DELIVERY_REASONS, NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY,
     NotificationDelivery, NotificationDesktopOutcome, NotificationEvent, NotificationPost,
     NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
 pub(crate) use notifications::NotificationClearScope;
-use cmux_tui_runtime::notification_level;
-pub use notification_level::NotificationLevel;
 mod pairing_requests;
 mod personal;
 mod presentation;

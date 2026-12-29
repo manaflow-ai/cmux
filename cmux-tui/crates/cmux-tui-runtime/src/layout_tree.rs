@@ -311,12 +311,8 @@ impl Node {
                 match panes.as_slice() {
                     [] => None,
                     [pane] => Some(Node::Leaf(*pane)),
-                    _ => {
-                        let expanded = if expanded == target {
-                            *panes.last().expect("retained stack is non-empty")
-                        } else {
-                            expanded
-                        };
+                    [.., last] => {
+                        let expanded = if expanded == target { *last } else { expanded };
                         Some(Node::Stack { panes, expanded })
                     }
                 }

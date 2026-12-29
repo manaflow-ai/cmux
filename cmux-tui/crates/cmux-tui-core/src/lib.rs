@@ -95,12 +95,12 @@ pub use cmux_tui_git::live_sync;
 pub mod projection;
 #[cfg(unix)]
 pub use cmux_tui_git::projection_ns;
-/// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
-#[cfg(unix)]
-pub use cmux_tui_runtime::tool_packs;
 /// The image paste spool; the cmux-tui-image-paste crate, re-exported at the old path.
 #[cfg(unix)]
 use cmux_tui_image_paste::image_paste;
+/// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
+#[cfg(unix)]
+pub use cmux_tui_runtime::tool_packs;
 mod input_ids;
 mod journal_checkpoint;
 mod journal_hooks;
@@ -156,9 +156,9 @@ mod session_shutdown;
 mod shell_history;
 mod shell_integration;
 pub use cmux_startup_timings as startup_timings;
+pub(crate) use cmux_tui_hosts::shell_state;
 #[cfg(unix)]
 pub(crate) use cmux_tui_runtime::shell_runs;
-pub(crate) use cmux_tui_hosts::shell_state;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
@@ -196,12 +196,12 @@ pub use workspace_registry::synth as synth_registry;
 /// The executable terminal hosts run from (the cmux-tui-platform crate).
 #[cfg(unix)]
 pub use cmux_tui_platform::host_exe;
-pub use cmux_tui_runtime::layout;
 /// OS primitives; the cmux-tui-platform crate, re-exported at the old paths.
 pub use cmux_tui_platform::platform;
 #[cfg(unix)]
 use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
+pub use cmux_tui_runtime::layout;
 mod protocol_key;
 pub mod server;
 pub(crate) use cmux_tui_hosts::server_protocol;

@@ -58,10 +58,10 @@ fn unfold(root: &Node, ids: &[SplitId]) -> (Node, Vec<(SplitId, Node)>) {
 }
 
 /// Folds row trees into the compat chain; ratios follow the heights.
-fn fold(rows: &[LayoutRow], trees: Vec<Node>) -> Node {
+fn fold(rows: &[LayoutRow], trees: Vec<Node>) -> Option<Node> {
     let mut trees = trees.into_iter();
-    let mut root = trees.next().expect("a column has at least one row");
-    let mut before = f32::from(rows[0].height);
+    let mut root = trees.next()?;
+    let mut before = f32::from(rows.first()?.height);
     for (row, tree) in rows[1..].iter().zip(trees) {
         let height = f32::from(row.height);
         root = Node::Split {
@@ -74,7 +74,7 @@ fn fold(rows: &[LayoutRow], trees: Vec<Node>) -> Node {
         };
         before += height;
     }
-    root
+    Some(root)
 }
 
 impl LayoutColumn {
@@ -135,7 +135,9 @@ impl LayoutColumn {
         for (row, tree) in rows.iter_mut().zip(&trees) {
             row.members = tree.pane_ids_vec();
         }
-        self.root = fold(&rows, trees);
+        if let Some(root) = fold(&rows, trees) {
+            self.root = root;
+        }
         self.rows = rows;
         self.creation_order_auto_layout = None;
     }
@@ -159,7 +161,9 @@ impl LayoutColumn {
         };
         rows.insert(index + 1, (row, tree));
         let (rows, trees): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-        self.root = fold(&rows, trees);
+        if let Some(root) = fold(&rows, trees) {
+            self.root = root;
+        }
         self.rows = rows;
         self.normalize_rows();
         true
@@ -173,8 +177,8 @@ impl LayoutColumn {
                 row.height = *height;
             }
         }
-        if !trees.is_empty() {
-            self.root = fold(&self.rows, trees);
+        if let Some(root) = fold(&self.rows, trees) {
+            self.root = root;
         }
     }
 
@@ -195,7 +199,9 @@ impl LayoutColumn {
             edit(tree, &mut None);
         }
         let (rows, trees): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-        self.root = fold(&rows, trees);
+        if let Some(root) = fold(&rows, trees) {
+            self.root = root;
+        }
         self.rows = rows;
         self.normalize_rows();
     }

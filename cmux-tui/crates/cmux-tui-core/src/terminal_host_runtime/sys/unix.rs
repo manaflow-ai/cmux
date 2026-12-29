@@ -25,10 +25,10 @@ use cmux_tui_runtime::terminal_host_sys::unix::process;
 use cmux_tui_runtime::terminal_host_sys::unix::pty_readiness;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod record_root_watch;
-use cmux_tui_runtime::terminal_host_sys::unix::spawned_host;
-use cmux_tui_runtime::terminal_host_sys::unix::waker;
 pub(crate) use crate::terminal_loss_log::remove_signals as remove_terminal_loss_signals;
 pub(crate) use barrier_sync::{barrier_sync, barrier_sync_dir};
+use cmux_tui_runtime::terminal_host_sys::unix::spawned_host;
+use cmux_tui_runtime::terminal_host_sys::unix::waker;
 pub(crate) use lease::*;
 pub(crate) use listener::HostListener;
 pub(crate) use process::{

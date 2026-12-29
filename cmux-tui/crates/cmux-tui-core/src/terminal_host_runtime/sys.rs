@@ -4,7 +4,9 @@
 //! code (GPUI lane). `windows_stubs` holds what Windows v1 does not have:
 //! PTY custody, adopted sessions, signal breadcrumbs.
 
-pub(crate) use cmux_tui_runtime::terminal_host_sys::{GroupSignal, HostStream, LeaseProbe, PrivateOpen};
+pub(crate) use cmux_tui_runtime::terminal_host_sys::{
+    GroupSignal, HostStream, LeaseProbe, PrivateOpen,
+};
 
 #[cfg(unix)]
 mod unix;

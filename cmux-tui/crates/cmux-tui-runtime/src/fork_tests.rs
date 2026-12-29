@@ -11,10 +11,23 @@
 /// async-signal-safe calls. It calls `pause` in a loop and nothing else: it never returns from
 /// [`Keeper::fork`], allocates, takes a lock, unwinds or calls `_exit` or `exit` itself. The
 /// parent's drop ends it with SIGKILL (from outside the child) and reaps it with `waitpid`.
-pub struct Keeper(libc::pid_t);
+static FORK_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Hold while a test owns an exclusive `flock` that is released only on close, so a
+/// concurrent `Keeper::fork()` in another test thread cannot duplicate the open file
+/// description into its paused child and keep the lock alive after drop.
+pub fn no_fork_guard() -> std::sync::RwLockReadGuard<'static, ()> {
+    FORK_LOCK.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Keeper {
+    pid: libc::pid_t,
+    _guard: std::sync::RwLockWriteGuard<'static, ()>,
+}
 
 impl Keeper {
     pub fn fork() -> Keeper {
+        let guard = FORK_LOCK.write().unwrap_or_else(|e| e.into_inner());
         // SAFETY: the child calls only pause, which is async-signal-safe, until SIGKILL ends it.
         let child = unsafe { libc::fork() };
         assert!(child >= 0, "fork failed");
@@ -24,17 +37,19 @@ impl Keeper {
                 unsafe { libc::pause() };
             }
         }
-        Keeper(child)
+        Keeper { pid: child, _guard: guard }
     }
 }
 
 impl Drop for Keeper {
     fn drop(&mut self) {
         let mut status = 0;
-        // SAFETY: `self.0` is this test's own child and `status` outlives the call.
+        // SAFETY: `self.pid` is this test's own child and `status` outlives the call.
+        // Drop::drop runs before `_guard` is dropped, so the child is reaped before
+        // other flock tests resume.
         unsafe {
-            libc::kill(self.0, libc::SIGKILL);
-            libc::waitpid(self.0, &mut status, 0);
+            libc::kill(self.pid, libc::SIGKILL);
+            libc::waitpid(self.pid, &mut status, 0);
         }
     }
 }

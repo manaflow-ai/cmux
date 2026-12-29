@@ -28,6 +28,7 @@ fn wait_and(record: &Path, act: impl FnOnce(&PtyFenceWait)) -> bool {
 
 #[test]
 fn a_fence_wait_ends_at_the_release_and_at_the_cancel() {
+    let _no_fork = crate::fork_tests::no_fork_guard();
     let dir = std::env::temp_dir().join(format!(
         "cmux-pty-lock-wait-{}-{}",
         std::process::id(),
@@ -62,6 +63,7 @@ fn a_fence_wait_ends_at_the_release_and_at_the_cancel() {
 
 #[test]
 fn pty_lock_is_exclusive_and_removed_only_when_released() {
+    let _no_fork = crate::fork_tests::no_fork_guard();
     let dir = std::env::temp_dir().join(format!(
         "cmux-pty-lock-{}-{}",
         std::process::id(),

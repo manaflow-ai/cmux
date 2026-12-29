@@ -10,7 +10,9 @@ use crate::{PaneId, ScreenId, SurfaceId, WorkspaceId};
 mod id_forms;
 mod name_scope;
 
-pub use cmux_tui_runtime::resource_selector_types::{ResolvedResourcePath, ResourceSelectors, ResourceTarget};
+pub use cmux_tui_runtime::resource_selector_types::{
+    ResolvedResourcePath, ResourceSelectors, ResourceTarget,
+};
 
 /// Finds the runtime id of the in-process terminal with a host id.
 pub(crate) type InProcessHostLookup<'a> = &'a dyn Fn(&str) -> Option<SurfaceId>;

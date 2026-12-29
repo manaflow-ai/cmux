@@ -56,7 +56,6 @@ pub use cmux_tui_runtime::layout_tree::Node;
 #[allow(unused_imports)]
 pub use cmux_tui_runtime::layout_tree::StackPanes;
 
-
 /// A split-tree leaf: an ordered list of tabs (surfaces) with one active.
 #[derive(Debug, Clone)]
 pub struct Pane {

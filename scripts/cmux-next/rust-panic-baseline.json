@@ -2665,8 +2665,8 @@
    "cast_possible_truncation": 0
   },
   "cmux-tui-runtime": {
-   "unwrap_used": 25,
-   "expect_used": 13,
+   "unwrap_used": 21,
+   "expect_used": 10,
    "panic": 1,
    "unreachable": 0,
    "todo": 0,
