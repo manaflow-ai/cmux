@@ -79,6 +79,15 @@ collect_process_tree() {
   done
 }
 
+collect_process_tree_bottom_up() {
+  local pid="$1"
+  local descendant
+  for descendant in $(pgrep -P "$pid" 2>/dev/null); do
+    collect_process_tree_bottom_up "$descendant"
+  done
+  printf '%s\n' "$pid"
+}
+
 pid_is_live() {
   local pid="$1"
   kill -0 "$pid" 2>/dev/null || return 1
@@ -101,7 +110,9 @@ pid_is_live() {
 terminate_child() {
   local process_tree
   local pid
-  process_tree="$(collect_process_tree "$child_pid")"
+  # Signal descendants before $child_pid so leaf build services are terminated
+  # before $child_pid can exit and unblock the parent shell's wait.
+  process_tree="$(collect_process_tree_bottom_up "$child_pid")"
   for pid in $process_tree; do
     kill -TERM "$pid" 2>/dev/null || true
   done
@@ -308,7 +319,9 @@ status=$?
 if [[ "$interrupted_signal" -ne 0 ]]; then
   status=$((128 + interrupted_signal))
 fi
-kill "$heartbeat_pid" 2>/dev/null || true
+if [[ ! -f "$output_dir/stalled" ]]; then
+  kill "$heartbeat_pid" 2>/dev/null || true
+fi
 wait "$heartbeat_pid" 2>/dev/null || true
 build_stalled=0
 if [[ -f "$output_dir/stalled" && "$interrupted_signal" -eq 0 ]]; then
