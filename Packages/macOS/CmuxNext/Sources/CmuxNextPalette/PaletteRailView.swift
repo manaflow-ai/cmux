@@ -84,6 +84,7 @@ final class PaletteRailRowView: NSView {
         let countFont: NSFont?
         let titleText: String
         let titleFont: NSFont?
+        let scale: CGFloat
     }
     private var cachedMetrics: (key: MetricsKey, countWidth: CGFloat, countHeight: CGFloat, titleHeight: CGFloat)?
     private var cachedChosenPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
@@ -148,11 +149,17 @@ final class PaletteRailRowView: NSView {
         }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let side = Metrics.space4
         let key = MetricsKey(countText: count.stringValue, countFont: count.font,
-                             titleText: title.stringValue, titleFont: title.font)
+                             titleText: title.stringValue, titleFont: title.font,
+                             scale: window?.backingScaleFactor ?? 2)
         let countWidth: CGFloat
         let countHeight: CGFloat
         let titleHeight: CGFloat
