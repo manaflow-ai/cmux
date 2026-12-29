@@ -9,23 +9,48 @@ import QuartzCore
 /// Its look follows ``TabTrailingButtons``: in every style but `plates` it draws its chevron as the +'s stroke (one
 /// weight, one ink) and shows hover as the + does (Lawrence 2026-11-07: the square grey block behind it).
 final class PaneTypeMenuButton: NSView {
-    /// The `plates` look (before 2026-11-07): an SF Symbol on a rounded plate, made the first time that style lays out
-    /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
-    private var glyph: TitlebarBandButton?
-    let fillLayer = CALayer()
-    let chevronLayer = CAShapeLayer()
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private struct LayoutKey: Equatable {
         let bounds: CGRect
         let style: TabTrailingButtons
         let inline: Bool
         let scale: CGFloat
         let splitCornerRadius: CGFloat
-        let tabCornerCurve: CALayerCornerCurve
+        let cornerCurve: CALayerCornerCurve
         let lean: CGFloat
-        let chevronHalfWidth: CGFloat
-        let chevronRise: CGFloat
+        let half: CGFloat
+        let rise: CGFloat
     }
-    private var lastLayoutKey: LayoutKey?
+
+    private struct ThemeKey: Equatable {
+        let stroke: ColorKey
+        let fill: ColorKey?
+        let lineWidth: CGFloat
+    }
+
+    /// The `plates` look (before 2026-11-07): an SF Symbol on a rounded plate, made the first time that style lays out
+    /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
+    private var glyph: TitlebarBandButton?
+    let fillLayer = CALayer()
+    let chevronLayer = CAShapeLayer()
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedThemeKey: ThemeKey?
+    var onLayoutRebuild: (@MainActor () -> Void)?
+    var onUpdateColors: (@MainActor () -> Void)?
     private lazy var pointer = PointerHover(self) { [weak self] hovering in
         self?.updateColors()
         self?.onHoverChange?(hovering)
@@ -41,6 +66,7 @@ final class PaneTypeMenuButton: NSView {
     var onAccessibilityFocus: ((Bool) -> Void)?
     var isHighlighted = false {
         didSet {
+            guard isHighlighted != oldValue else { return }
             glyph?.isHighlighted = isHighlighted
             glyph?.hover.state.pressed = isHighlighted
             updateColors()
@@ -102,47 +128,55 @@ final class PaneTypeMenuButton: NSView {
 
     override func layout() {
         super.layout()
-        let plates = style == .plates
-        if plates, glyph == nil {
-            let made = TitlebarBandButton(symbol: "chevron.down")
-            // The add buttons' size class: the chevron spans about the +'s width beside it.
-            made.symbolPointSize = { Metrics.addMenuChevronPointSize }
-            made.setAccessibilityElement(false)
-            (made.isHighlighted, made.hover.state.pressed) = (isHighlighted, isHighlighted)
-            addSubview(made)
-            glyph = made
-        }
-        glyph?.isHidden = !plates || inline
-        glyph?.frame = bounds
         let scale = window?.backingScaleFactor ?? 2
+        let splitCornerRadius = style == .split ? PlusButtonLook.splitCornerRadius : 0
+        let cornerCurve = style == .split ? Metrics.tabCornerCurve : .circular
         // The split look's ⌄ leans half a step toward its + (NewTabButtonView leans the + back).
         let lean = style == .split && !inline ? Metrics.space1 / 2 : 0
-        let half = PlusButtonLook.chevronHalfWidth, rise = PlusButtonLook.chevronRise
-        let splitCornerRadius = style == .split ? PlusButtonLook.splitCornerRadius : 0
-        let tabCornerCurve = style == .split ? Metrics.tabCornerCurve : .circular
-        let layoutKey = LayoutKey(bounds: bounds, style: style, inline: inline, scale: scale,
-                                  splitCornerRadius: splitCornerRadius, tabCornerCurve: tabCornerCurve,
-                                  lean: lean, chevronHalfWidth: half, chevronRise: rise)
-        if lastLayoutKey != layoutKey || chevronLayer.path == nil {
+        let half = PlusButtonLook.chevronHalfWidth
+        let rise = PlusButtonLook.chevronRise
+        let key = LayoutKey(bounds: bounds, style: style, inline: inline, scale: scale,
+                            splitCornerRadius: splitCornerRadius, cornerCurve: cornerCurve,
+                            lean: lean, half: half, rise: rise)
+        if appliedLayoutKey != key || chevronLayer.path == nil {
+            let plates = style == .plates
+            if plates, glyph == nil {
+                let made = TitlebarBandButton(symbol: "chevron.down")
+                // The add buttons' size class: the chevron spans about the +'s width beside it.
+                made.symbolPointSize = { Metrics.addMenuChevronPointSize }
+                made.setAccessibilityElement(false)
+                (made.isHighlighted, made.hover.state.pressed) = (isHighlighted, isHighlighted)
+                addSubview(made)
+                glyph = made
+            }
+            let glyphHidden = !plates || inline
+            if glyph?.isHidden != glyphHidden { glyph?.isHidden = glyphHidden }
+            if glyph?.frame != bounds { glyph?.frame = bounds }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            chevronLayer.isHidden = plates && !inline
+            let chevronHidden = plates && !inline
+            if chevronLayer.isHidden != chevronHidden { chevronLayer.isHidden = chevronHidden }
             // In `.split` compact mode, ⌄ still paints its trailing half-rounded fill while `+` trims its trailing fill to meet it.
-            fillLayer.isHidden = plates || (inline && style != .split)
-            chevronLayer.contentsScale = scale
-            chevronLayer.frame = bounds
+            let fillHidden = plates || (inline && style != .split)
+            if fillLayer.isHidden != fillHidden { fillLayer.isHidden = fillHidden }
+            if chevronLayer.contentsScale != scale { chevronLayer.contentsScale = scale }
+            if chevronLayer.frame != bounds { chevronLayer.frame = bounds }
             // Circles: one diameter for the +, the ⌄ and the ⋮ (the +'s square side), centered on the glyph. Split: the
             // whole segment, with the group's trailing corners rounded (the + rounds the leading ones).
             let side = min(bounds.width, bounds.height)
             if style == .split {
-                fillLayer.frame = bounds
-                fillLayer.cornerRadius = splitCornerRadius // the +'s corner: one control, a tab's roundness
-                fillLayer.cornerCurve = tabCornerCurve
-                fillLayer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                if fillLayer.frame != bounds { fillLayer.frame = bounds }
+                if fillLayer.cornerRadius != splitCornerRadius { fillLayer.cornerRadius = splitCornerRadius } // the +'s corner: one control, a tab's roundness
+                if fillLayer.cornerCurve != cornerCurve { fillLayer.cornerCurve = cornerCurve }
+                let corners: CACornerMask = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                if fillLayer.maskedCorners != corners { fillLayer.maskedCorners = corners }
             } else {
-                fillLayer.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-                fillLayer.cornerRadius = side / 2 // radius-allow: the opt-in circle hover look (ChromeHoverStyle.circle)
-                fillLayer.maskedCorners = PlusButtonLook.allCorners
+                let fillFrame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+                if fillLayer.frame != fillFrame { fillLayer.frame = fillFrame }
+                let circleRadius = side / 2 // radius-allow: the opt-in circle hover look (ChromeHoverStyle.circle)
+                if fillLayer.cornerRadius != circleRadius { fillLayer.cornerRadius = circleRadius }
+                if fillLayer.cornerCurve != cornerCurve { fillLayer.cornerCurve = cornerCurve }
+                if fillLayer.maskedCorners != PlusButtonLook.allCorners { fillLayer.maskedCorners = PlusButtonLook.allCorners }
             }
             let center = CGPoint(x: ((bounds.midX - lean) * scale).rounded() / scale, y: (bounds.midY * scale).rounded() / scale)
             let path = CGMutablePath()
@@ -151,8 +185,14 @@ final class PaneTypeMenuButton: NSView {
             path.addLine(to: CGPoint(x: center.x + half, y: center.y - rise / 2))
             chevronLayer.path = path
             CATransaction.commit()
-            lastLayoutKey = layoutKey
+            appliedLayoutKey = key
+            onLayoutRebuild?()
         }
+        updateColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
         updateColors()
     }
 
@@ -168,20 +208,36 @@ final class PaneTypeMenuButton: NSView {
 
     private func updateColors() {
         let hovering = isHovered, pressed = isHighlighted
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         performWithTheme {
-            chevronLayer.strokeColor = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed).cgColor
-            chevronLayer.lineWidth = Metrics.addGlyphLineWidth
-            switch style {
-            case .circles: fillLayer.backgroundColor = ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor
+            let stroke = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed)
+            let lineWidth = Metrics.addGlyphLineWidth
+            let fill: NSColor? = switch style {
+            case .circles: ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))
             case .split:
-                fillLayer.backgroundColor = PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
-                                                                hoverStyle: .plate, segment: .leading)?.cgColor
-            case .plates, .glyphs, .merged: fillLayer.backgroundColor = nil
+                PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
+                                    hoverStyle: .plate, segment: .leading)
+            case .plates, .glyphs, .merged: nil
             }
+            let key: ThemeKey?
+            if let strokeKey = ColorKey(stroke) {
+                if let fill {
+                    key = ColorKey(fill).map { ThemeKey(stroke: strokeKey, fill: $0, lineWidth: lineWidth) }
+                } else {
+                    key = ThemeKey(stroke: strokeKey, fill: nil, lineWidth: lineWidth)
+                }
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            chevronLayer.strokeColor = stroke.cgColor
+            if chevronLayer.lineWidth != lineWidth { chevronLayer.lineWidth = lineWidth }
+            fillLayer.backgroundColor = fill?.cgColor
+            CATransaction.commit()
+            appliedThemeKey = key
+            onUpdateColors?()
         }
-        CATransaction.commit()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

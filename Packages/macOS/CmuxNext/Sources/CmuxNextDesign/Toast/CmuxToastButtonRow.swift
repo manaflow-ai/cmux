@@ -25,7 +25,29 @@ public nonisolated enum CmuxToastButtonRow: String, Sendable, CaseIterable, Tuna
 /// tertiary text color, fitted to its ground, at a third, so it shows on glass and on the opaque surface.
 @MainActor
 final class CmuxToastDivider: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     private let reduceTransparency: ReduceTransparency
+    private var appliedColorKey: AppliedColorKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     init(reduceTransparency: ReduceTransparency) {
         self.reduceTransparency = reduceTransparency
@@ -50,7 +72,20 @@ final class CmuxToastDivider: NSView {
 
     override func updateLayer() {
         let ground = reduceTransparency
-        layer?.backgroundColor = performWithTheme { Palette.toastText(.tertiary, reduceTransparency: ground).withAlphaComponent(0.35).cgColor }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let color = Palette.toastText(.tertiary, reduceTransparency: ground).withAlphaComponent(0.35)
+            let key = ColorKey(color).map { AppliedColorKey(color: $0, scale: scale) }
+            if let key, appliedColorKey == key { return }
+            layer?.backgroundColor = color.cgColor
+            appliedColorKey = key
+            onUpdateLayer?()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
