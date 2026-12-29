@@ -153,4 +153,19 @@ fn zero_alloc_capped_counts_graphemes_and_preserves_ffi_error_precedence() {
     let rc_arr =
         unsafe { cmux_system_calendar_call(unknown.as_ptr(), arr.as_ptr(), arr.len(), &mut out) };
     assert_eq!(rc_arr, CMUX_SYSTEM_CALENDAR_ERR_INVALID);
+
+    // JSON arrays on known ops ("window" and "answer") must also return ERR_INVALID (not succeed via serde visit_seq).
+    let win_op = std::ffi::CString::new("window").unwrap();
+    let win_arr = b"[1000.0, {}]";
+    let rc_win = unsafe {
+        cmux_system_calendar_call(win_op.as_ptr(), win_arr.as_ptr(), win_arr.len(), &mut out)
+    };
+    assert_eq!(rc_win, CMUX_SYSTEM_CALENDAR_ERR_INVALID);
+
+    let ans_op = std::ffi::CString::new("answer").unwrap();
+    let ans_arr = br#"["granted", [], 0.0, 7.0, 20.0]"#;
+    let rc_ans = unsafe {
+        cmux_system_calendar_call(ans_op.as_ptr(), ans_arr.as_ptr(), ans_arr.len(), &mut out)
+    };
+    assert_eq!(rc_ans, CMUX_SYSTEM_CALENDAR_ERR_INVALID);
 }

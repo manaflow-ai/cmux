@@ -246,6 +246,9 @@ enum OpError {
 }
 
 fn call_bytes(op: &str, bytes: &[u8]) -> Result<Vec<u8>, OpError> {
+    if bytes.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')) != Some(&b'{') {
+        return Err(OpError::Invalid);
+    }
     match op {
         "window" => {
             #[derive(Deserialize)]
