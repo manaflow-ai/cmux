@@ -6,6 +6,23 @@ import CmuxNextDesign
 /// chevron. No menu of its own, no drop target. A header that folds is a keyboard stop (`SidebarGroupKeys`) and draws
 /// the focus ring while the keyboard is on it.
 final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
+    private struct Content: Hashable {
+        let key: SidebarRowKey
+        let childCount: Int
+        let isCollapsed: Bool
+        let font: NSFont
+        let iconSize: CGFloat
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale: CGFloat
+        let lead: CGFloat
+        let side: CGFloat
+        let metrics: TextMetrics
+        let font: NSFont?
+    }
+
     var isKeyboardFocused = false {
         didSet {
             guard isKeyboardFocused != oldValue else { return }
@@ -34,6 +51,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
     private let count = SidebarRowView.label(font: SidebarStyle.headerFont)
     private let chevron = NSImageView()
     private(set) var cachedMetrics: (key: MetricsKey, metrics: TextMetrics)?
+    private(set) var appliedLayoutKey: LayoutKey?
 
     required init(key: SidebarRowKey) {
         super.init(key: key)
@@ -45,17 +63,28 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
 
     func configure(_ row: SidebarRow) {
         guard case let .status(section) = row.key else { return }
+        let font = SidebarStyle.headerFont
+        guard needsConfigure(Content(key: row.key, childCount: row.childCount, isCollapsed: row.isCollapsed,
+                                     font: font, iconSize: Metrics.smallIconSize)) else { return }
         name.setString(Strings.statusSection(section))
         count.setString("\(row.childCount)")
-        name.setFont(SidebarStyle.headerFont)
-        count.setFont(SidebarStyle.headerFont)
-        chevron.isHidden = !section.collapses
-        chevron.image = SidebarStyle.chevron(collapsed: row.isCollapsed)
+        name.setFont(font)
+        count.setFont(font)
+        if chevron.isHidden != !section.collapses { chevron.isHidden = !section.collapses }
+        let nextChevron = SidebarStyle.chevron(collapsed: row.isCollapsed)
+        if chevron.image !== nextChevron { chevron.image = nextChevron }
         setAccessibilityElement(true)
         setAccessibilityRole(section.collapses ? .disclosureTriangle : .staticText)
         setAccessibilityLabel("\(name.stringValue), \(Strings.groupCount(row.childCount))")
         if section.collapses { setAccessibilityExpanded(!row.isCollapsed) }
+        appliedLayoutKey = nil
         needsLayout = true
+        needsDisplay = true
+    }
+
+    override func prepareForReuse(key: SidebarRowKey) {
+        super.prepareForReuse(key: key)
+        appliedLayoutKey = nil
     }
 
     private func currentMetrics() -> TextMetrics {
@@ -74,6 +103,7 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         cachedMetrics = nil
+        appliedLayoutKey = nil
         needsLayout = true
     }
 
@@ -82,19 +112,25 @@ final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
         let b = layoutBounds
         let x = SidebarStyle.columns(rowWidth: b.width).lead - SidebarStyle.labelCellPadding
         let m = currentMetrics()
-        let h = m.height
         let side = Metrics.smallIconSize
+        let key = LayoutKey(bounds: b, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2,
+                            lead: x, side: side, metrics: m, font: name.font)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let h = m.height
         // A label's frame holds its text and its padding on both sides (`naturalSize`); the
         // text alone (`intrinsicContentSize`) truncated "Running" to "Runn…" and clipped the
         // count. The count's text still starts `space1` after the name's text.
         let nameWidth = min(ceil(m.nameNaturalWidth), max(0, b.width - x - side - Metrics.space6))
-        name.frame = NSRect(x: x, y: SidebarStyle.textY(name, centerY: b.midY), width: nameWidth, height: h)
+        let nameFrame = NSRect(x: x, y: SidebarStyle.textY(name, centerY: b.midY), width: nameWidth, height: h)
+        if name.frame != nameFrame { name.frame = nameFrame }
         let namePadding = m.nameNaturalWidth - m.nameIntrinsicWidth
-        count.frame = NSRect(x: name.frame.maxX - namePadding + Metrics.space1, y: name.frame.minY,
-                             width: ceil(m.countNaturalWidth), height: h)
+        let countFrame = NSRect(x: nameFrame.maxX - namePadding + Metrics.space1, y: nameFrame.minY,
+                                width: ceil(m.countNaturalWidth), height: h)
+        if count.frame != countFrame { count.frame = countFrame }
         // On the trailing column every row's mark and the group header's chevron share (Leo 2026-10-28: "the alignment").
-        chevron.frame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: side).offsetBy(dx: b.minX, dy: 0)
-        needsDisplay = true
+        let chevronFrame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.midY, side: side).offsetBy(dx: b.minX, dy: 0)
+        if chevron.frame != chevronFrame { chevron.frame = chevronFrame }
     }
 
     override func updateLayer() {

@@ -12,6 +12,24 @@ import CmuxNextIcons
 }
 
 final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
+    private struct Content: Hashable {
+        let key: SidebarRowKey
+        let childCount: Int
+        let isCollapsed: Bool
+        let font: NSFont
+        let iconSide: CGFloat
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale: CGFloat
+        let controlSize: CGFloat
+        let textX: CGFloat
+        let textEnd: CGFloat
+        let font: NSFont?
+        let text: String
+    }
+
     var isKeyboardFocused = false {
         didSet {
             guard isKeyboardFocused != oldValue else { return }
@@ -25,6 +43,7 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     let chevron = DecorativeImageView()
     private let name = SidebarRowView.label(font: SidebarStyle.headerFont)
     private var chevronImages: (side: CGFloat, collapsed: NSImage, expanded: NSImage)?
+    private(set) var appliedLayoutKey: LayoutKey?
     var onToggle: (() -> Bool)?
 
     private func chevronImage(collapsed: Bool) -> NSImage {
@@ -46,6 +65,10 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     }
 
     func configure(_ row: SidebarRow) {
+        let font = SidebarStyle.headerFont
+        let iconSide = CGFloat.iconRowSize(forLabelPointSize: Metrics.smallIconSize - Metrics.space2)
+        guard needsConfigure(Content(key: row.key, childCount: row.childCount, isCollapsed: row.isCollapsed,
+                                     font: font, iconSide: iconSide)) else { return }
         switch row.key {
         case .showMore:
             name.setString(row.isCollapsed ? Strings.showMore(row.childCount) : Strings.showFewer)
@@ -56,14 +79,16 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
         default:
             name.setString(Strings.doneFold(row.childCount))
         }
-        name.setFont(SidebarStyle.headerFont)
+        name.setFont(font)
         let nextChevron = chevronImage(collapsed: row.isCollapsed)
         if chevron.image !== nextChevron { chevron.image = nextChevron }
         setAccessibilityElement(true)
         setAccessibilityRole(.disclosureTriangle)
         setAccessibilityLabel(name.stringValue)
         setAccessibilityExpanded(!row.isCollapsed)
+        appliedLayoutKey = nil
         needsLayout = true
+        needsDisplay = true
     }
 
     /// Whether the row draws its disclosure chevron (every fold row does; tests read it).
@@ -77,20 +102,40 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
         onToggle = nil
+        appliedLayoutKey = nil
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let b = layoutBounds
         let columns = SidebarStyle.columns(rowWidth: b.width)
+        let controlSize = SidebarStyle.controlSize
+        let x = columns.text(hasLeadingMark: false) - SidebarStyle.labelCellPadding
+        let textEnd = columns.textEnd(trailingMarks: 1)
+        let key = LayoutKey(
+            bounds: b,
+            scale: window?.backingScaleFactor ?? 2,
+            controlSize: controlSize,
+            textX: x,
+            textEnd: textEnd,
+            font: name.font,
+            text: name.stringValue
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
         let h = ceil(name.intrinsicContentSize.height)
         // Done and Show N more use the shared trailing fold column; their label uses the common text line.
-        chevron.frame = columns.trailingFrame(centerY: b.midY, side: SidebarStyle.controlSize)
-        let x = columns.text(hasLeadingMark: false) - SidebarStyle.labelCellPadding
-        name.frame = NSRect(x: x, y: columns.textOriginY(centerY: b.midY, baseline: name.firstBaselineOffsetFromTop,
-                                                           capHeight: name.font?.capHeight ?? SidebarStyle.headerFont.capHeight),
-                             width: max(0, columns.textEnd(trailingMarks: 1) - x), height: h)
-        needsDisplay = true
+        let chevronFrame = columns.trailingFrame(centerY: b.midY, side: controlSize)
+        if chevron.frame != chevronFrame { chevron.frame = chevronFrame }
+        let nameFrame = NSRect(x: x, y: columns.textOriginY(centerY: b.midY, baseline: name.firstBaselineOffsetFromTop,
+                                                            capHeight: name.font?.capHeight ?? SidebarStyle.headerFont.capHeight),
+                               width: max(0, textEnd - x), height: h)
+        if name.frame != nameFrame { name.frame = nameFrame }
     }
 
     override func updateLayer() {

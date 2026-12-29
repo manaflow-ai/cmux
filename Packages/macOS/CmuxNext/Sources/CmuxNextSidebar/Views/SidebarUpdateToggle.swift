@@ -25,8 +25,26 @@ final class SidebarUpdateToggle: NSView {
         let text: String
         let font: NSFont
     }
+    private struct ConfigKey: Equatable {
+        let title: String
+        let isOn: Bool
+        let look: SidebarUpdateToggleLook
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale: CGFloat
+        let look: SidebarUpdateToggleLook
+        let side: CGFloat
+        let isOn: Bool
+        let font: NSFont
+        let text: String
+    }
+
     private var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     private var cachedMarkSide: CGFloat?
+    private var appliedConfig: ConfigKey?
+    private(set) var appliedLayoutKey: LayoutKey?
     let mark = DecorativeImageView() // the checkbox's AXValue says it
     /// The label (internal for the alignment test).
     let label = ChromeLabel(labelWithString: "")
@@ -90,7 +108,11 @@ final class SidebarUpdateToggle: NSView {
     /// - Parameter animated: Whether a change of `isOn` may slide (the card passes false while it
     ///   is not already showing); it still slides only when ``canSlide``.
     func configure(title: String, isOn: Bool, animated: Bool = true) {
-        label.stringValue = title
+        let currentLook = look
+        let config = ConfigKey(title: title, isOn: isOn, look: currentLook)
+        guard appliedConfig != config else { return }
+        appliedConfig = config
+        if label.stringValue != title { label.stringValue = title }
         let changed = isOn != self.isOn
         self.isOn = isOn
         // Only a switch already on screen slides: the card's first configure (isOn starts false,
@@ -98,7 +120,8 @@ final class SidebarUpdateToggle: NSView {
         if changed, animated, canSlide { slideSwitch() }
         setAccessibilityLabel(title)
         setAccessibilityValue(isOn ? 1 : 0)
-        setAccessibilitySubrole(look == .switchControl ? .switch : nil)
+        setAccessibilitySubrole(currentLook == .switchControl ? .switch : nil)
+        appliedLayoutKey = nil
         needsLayout = true
         needsDisplay = true
     }
@@ -134,9 +157,19 @@ final class SidebarUpdateToggle: NSView {
         labelTop + baseline - font.capHeight / 2
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        appliedLayoutKey = nil
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
-        let side = Self.boxSize, b = bounds, font = Self.font
+        let side = Self.boxSize, b = bounds, font = Self.font, currentLook = look
+        let scale = window?.backingScaleFactor ?? 2
+        let key = LayoutKey(bounds: b, scale: scale, look: currentLook, side: side, isOn: isOn, font: font, text: label.stringValue)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
         if label.font != font { label.font = font }
         let heightKey = LabelHeightKey(text: label.stringValue, font: font)
         let th: CGFloat
