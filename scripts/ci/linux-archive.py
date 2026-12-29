@@ -38,6 +38,7 @@ Signing runs gpg with the GNUPGHOME it is given; --key-id names the signing subk
 gpg signs with that subkey and never the primary, which CI does not hold).
 """
 import argparse
+import concurrent.futures
 import datetime
 import gzip
 import hashlib
@@ -157,12 +158,22 @@ def target_binaries(release, target):
 
 def checked_binaries(release, target, binaries_dir):
     """(name, local path) for every binary of `target`, each checked against its copy in `binaries_dir`."""
-    found = []
+    items = []
     for name, entry in sorted(target_binaries(release, target).items()):
         local = os.path.join(binaries_dir, os.path.basename(entry["url"]))
         if not os.path.isfile(local):
             fail(f"{local} is missing: the package holds every binary the release file names")
-        if os.path.getsize(local) != entry["size"] or sha256(local) != entry["sha256"]:
+        if os.path.getsize(local) != entry["size"]:
+            fail(f"{local} is not the {name} the release file names (size or sha256 differ)")
+        items.append((name, local, entry["sha256"]))
+    if len(items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+            digests = list(pool.map(lambda item: sha256(item[1]), items))
+    else:
+        digests = [sha256(item[1]) for item in items]
+    found = []
+    for (name, local, expected), actual in zip(items, digests):
+        if actual != expected:
             fail(f"{local} is not the {name} the release file names (size or sha256 differ)")
         found.append((name, local))
     return found
@@ -320,7 +331,7 @@ def packages(args):
     package_version(release.get("version"))
     os.makedirs(args.work, exist_ok=True)
     out = json.loads(json.dumps(release))
-    uploads = []
+    jobs = []
     for target, (deb_arch, _) in TARGETS.items():
         files = release["targets"].get(target)
         if not files:
@@ -333,22 +344,39 @@ def packages(args):
         config = os.path.join(work, "nfpm.json")
         write_nfpm_config(release, target, args.binaries_dir, config)
         for packager in PACKAGES:
-            built = os.path.join(work, packager)
-            shutil.rmtree(built, ignore_errors=True)
-            os.makedirs(built)
-            result = subprocess.run([args.nfpm, "package", "--config", config, "--packager", packager,
-                                     "--target", built + "/"], capture_output=True, text=True)
-            made = [n for n in os.listdir(built) if n.endswith("." + packager)] if result.returncode == 0 else []
-            if len(made) != 1:
-                fail(f"nfpm made no {packager} of {target}: {result.stderr.strip() or made}")
             name = package_name(release, target, packager)
-            local = os.path.join(args.work, name)
-            os.replace(os.path.join(built, made[0]), local)
-            entry = {"url": prefix + name, "sha256": sha256(local), "size": os.path.getsize(local)}
-            for twin in (target, target.replace("-musl", "-gnu")):
-                if twin in out["targets"]:
-                    out["targets"][twin][packager] = entry
-            uploads.append(f"{local}\t{prefix[len('https://files.cmux.com/'):]}{name}")
+            jobs.append((target, packager, prefix, work, config, name))
+
+    def _build_one(job):
+        target, packager, prefix, work, config, name = job
+        built = os.path.join(work, packager)
+        shutil.rmtree(built, ignore_errors=True)
+        os.makedirs(built)
+        result = subprocess.run([args.nfpm, "package", "--config", config, "--packager", packager,
+                                 "--target", built + "/"], capture_output=True, text=True)
+        made = [n for n in os.listdir(built) if n.endswith("." + packager)] if result.returncode == 0 else []
+        if len(made) != 1:
+            return (f"nfpm made no {packager} of {target}: {result.stderr.strip() or made}", None, None)
+        local = os.path.join(args.work, name)
+        os.replace(os.path.join(built, made[0]), local)
+        entry = {"url": prefix + name, "sha256": sha256(local), "size": os.path.getsize(local)}
+        upload = f"{local}\t{prefix[len('https://files.cmux.com/'):]}{name}"
+        return (None, entry, upload)
+
+    if len(jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+            built_rows = list(pool.map(_build_one, jobs))
+    else:
+        built_rows = [_build_one(job) for job in jobs]
+
+    uploads = []
+    for (target, packager, _, _, _, _), (err, entry, upload) in zip(jobs, built_rows):
+        if err is not None:
+            fail(err)
+        for twin in (target, target.replace("-musl", "-gnu")):
+            if twin in out["targets"]:
+                out["targets"][twin][packager] = entry
+        uploads.append(upload)
     with open(args.out, "wb") as f:
         f.write(json.dumps(out, sort_keys=True, separators=(",", ":")).encode())
     print("\n".join(uploads))
@@ -359,6 +387,7 @@ def fetch_packages(args):
     --rpm-dir, each checked against the signed sha256 and size."""
     release = verified_release(args.release, args.keys)
     dirs = {"deb": args.deb_dir, "rpm": args.rpm_dir}
+    jobs = []
     for target in TARGETS:
         files = release["targets"].get(target) or {}
         for packager in PACKAGES:
@@ -367,10 +396,24 @@ def fetch_packages(args):
                 fail(f"{args.release} names no {packager} for {target} (linux-packages.sh did not run for it)")
             os.makedirs(dirs[packager], exist_ok=True)
             local = os.path.join(dirs[packager], os.path.basename(entry["url"]))
-            subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", local,
-                            f"{entry['url']}?archive=1"], check=True)
-            if os.path.getsize(local) != entry["size"] or sha256(local) != entry["sha256"]:
-                fail(f"{entry['url']} is not the {packager} the release file names (size or sha256 differ)")
+            jobs.append((packager, entry, local))
+
+    def _fetch_one(job):
+        packager, entry, local = job
+        subprocess.run(["curl", "-fsS", "--retry", "3", "--max-time", "600", "-o", local,
+                        f"{entry['url']}?archive=1"], check=True)
+        if os.path.getsize(local) != entry["size"] or sha256(local) != entry["sha256"]:
+            return f"{entry['url']} is not the {packager} the release file names (size or sha256 differ)"
+        return None
+
+    if len(jobs) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+            errors = list(pool.map(_fetch_one, jobs))
+    else:
+        errors = [_fetch_one(job) for job in jobs]
+    for err in errors:
+        if err is not None:
+            fail(err)
 
 
 def gpg_sign(key_id, mode, src, dst):
@@ -395,21 +438,35 @@ def apt_repo(args):
     dist = os.path.join(args.out, "dists", args.channel)
     pool = os.path.join(args.out, "pool", args.channel)
     os.makedirs(pool, exist_ok=True)
-    by_arch = {}
-    for name in sorted(os.listdir(args.debs)):
-        if not name.endswith(".deb"):
-            continue
+    deb_names = [name for name in sorted(os.listdir(args.debs)) if name.endswith(".deb")]
+    if not deb_names:
+        fail(f"no .deb in {args.debs}")
+
+    def _stage_deb(name):
         src = os.path.join(args.debs, name)
-        fields = deb_fields(src)
+        result = subprocess.run(["dpkg-deb", "-f", src], capture_output=True, text=True)
+        if result.returncode != 0:
+            return (f"{src} is not a .deb: {result.stderr.strip()}", None, None)
+        fields = result.stdout.rstrip("\n")
         arch = re.search(r"^Architecture: (\S+)$", fields, re.M)
         if not arch:
-            fail(f"{src} has no Architecture")
+            return (f"{src} has no Architecture", None, None)
         shutil.copyfile(src, os.path.join(pool, name))
         stanza = (f"{fields}\nFilename: pool/{args.channel}/{name}\nSize: {os.path.getsize(src)}\n"
                   f"SHA256: {sha256(src)}\n")
-        by_arch.setdefault(arch.group(1), []).append(stanza)
-    if not by_arch:
-        fail(f"no .deb in {args.debs}")
+        return (None, arch.group(1), stanza)
+
+    if len(deb_names) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(deb_names))) as ex:
+            rows = list(ex.map(_stage_deb, deb_names))
+    else:
+        rows = [_stage_deb(deb_names[0])]
+
+    by_arch = {}
+    for err, arch_name, stanza in rows:
+        if err is not None:
+            fail(err)
+        by_arch.setdefault(arch_name, []).append(stanza)
     listed = []
     for arch, stanzas in sorted(by_arch.items()):
         rel = f"main/binary-{arch}/Packages"
@@ -610,9 +667,19 @@ def appimage_verify(args):
         want = sorted(os.path.basename(INSTALLED[name]) for name in binaries)
         if held != want:
             fail(f"{args.appimage} holds {held}, not the binaries the release file names ({want})")
-        for name, entry in binaries.items():
+        items = []
+        for name, entry in sorted(binaries.items()):
             path = os.path.join(bin_dir, os.path.basename(INSTALLED[name]))
-            if os.path.getsize(path) != entry["size"] or sha256(path) != entry["sha256"]:
+            if os.path.getsize(path) != entry["size"]:
+                fail(f"{args.appimage}'s {INSTALLED[name]} is not the {name} the release file names")
+            items.append((name, path, entry["sha256"]))
+        if len(items) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+                digests = list(pool.map(lambda item: sha256(item[1]), items))
+        else:
+            digests = [sha256(item[1]) for item in items]
+        for (name, _, expected), actual in zip(items, digests):
+            if actual != expected:
                 fail(f"{args.appimage}'s {INSTALLED[name]} is not the {name} the release file names")
     finally:
         shutil.rmtree(out, ignore_errors=True)

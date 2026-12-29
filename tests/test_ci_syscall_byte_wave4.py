@@ -332,6 +332,128 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             linux_archive.set_mtimes(str(appdir), 1700000000)
             self.assertEqual(int((appdir / "usr" / "bin" / "cmux").stat().st_mtime), 1700000000)
 
+    def test_linux_archive_parallel_packages_fetch_and_apt_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bins_dir = root / "bins"
+            bins_dir.mkdir()
+            targets_map = {}
+            for target, (deb_arch, _) in linux_archive.TARGETS.items():
+                entries = {}
+                for bname in ("cmux-tui", "cmux-tui-hook"):
+                    fname = f"{bname}-{deb_arch}"
+                    body = f"{bname}:{target}".encode()
+                    (bins_dir / fname).write_bytes(body)
+                    entries[bname] = {
+                        "url": f"https://files.cmux.com/cmux-tui/abcdef123456/{fname}",
+                        "sha256": hashlib.sha256(body).hexdigest(),
+                        "size": len(body),
+                    }
+                targets_map[target] = entries
+                targets_map[target.replace("-musl", "-gnu")] = dict(entries)
+            release = {
+                "purpose": linux_archive.LINUX_RELEASE,
+                "version": "1.2.3+20261229120000.abcdef123456",
+                "sequence": "20261229120000",
+                "channel": "nightly",
+                "committed_at": 1700000000,
+                "targets": targets_map,
+            }
+
+            # 1. checked_binaries hashes in parallel
+            hash_barrier = threading.Barrier(2, timeout=5)
+            orig_sha256 = linux_archive.sha256
+
+            def _barrier_sha(path):
+                hash_barrier.wait()
+                return orig_sha256(path)
+
+            with mock.patch.object(linux_archive, "sha256", side_effect=_barrier_sha):
+                found = linux_archive.checked_binaries(release, "x86_64-unknown-linux-musl", str(bins_dir))
+            self.assertEqual([n for n, _ in found], ["cmux-tui", "cmux-tui-hook"])
+
+            # 2. packages builds all 4 (target x packager) concurrently
+            payload_path = root / "payload.json"
+            payload_path.write_text(json.dumps(release), encoding="utf-8")
+            work_dir = root / "work"
+            out_path = root / "out.json"
+            pkg_barrier = threading.Barrier(4, timeout=5)
+
+            def _fake_nfpm(argv, capture_output=True, text=True):
+                pkg_barrier.wait()
+                packager = argv[argv.index("--packager") + 1]
+                target_dir = Path(argv[argv.index("--target") + 1])
+                cfg = json.loads(Path(argv[argv.index("--config") + 1]).read_text(encoding="utf-8"))
+                out_file = target_dir / f"cmux-{cfg['arch']}.{packager}"
+                out_file.write_bytes(f"pkg:{cfg['arch']}:{packager}".encode())
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            ns = type("Args", (), {
+                "payload": str(payload_path),
+                "binaries_dir": str(bins_dir),
+                "nfpm": "nfpm",
+                "work": str(work_dir),
+                "out": str(out_path),
+            })()
+            with mock.patch.object(linux_archive.subprocess, "run", side_effect=_fake_nfpm):
+                linux_archive.packages(ns)
+            out_rel = json.loads(out_path.read_text(encoding="utf-8"))
+            for target in linux_archive.TARGETS:
+                for packager in linux_archive.PACKAGES:
+                    self.assertIn(packager, out_rel["targets"][target])
+                    self.assertEqual(
+                        out_rel["targets"][target][packager],
+                        out_rel["targets"][target.replace("-musl", "-gnu")][packager],
+                    )
+
+            # 3. fetch_packages downloads all 4 packages concurrently
+            deb_dir = root / "debs"
+            rpm_dir = root / "rpms"
+            fetch_barrier = threading.Barrier(4, timeout=5)
+            built_by_name = {p.name: p.read_bytes() for p in work_dir.iterdir() if p.is_file()}
+
+            def _fake_curl(argv, check=True):
+                fetch_barrier.wait()
+                out_file = Path(argv[argv.index("-o") + 1])
+                out_file.write_bytes(built_by_name[out_file.name])
+                return subprocess.CompletedProcess(argv, 0)
+
+            fetch_ns = type("Args", (), {
+                "release": str(out_path),
+                "keys": "keys.json",
+                "deb_dir": str(deb_dir),
+                "rpm_dir": str(rpm_dir),
+            })()
+            with mock.patch.object(linux_archive, "verified_release", return_value=out_rel), \
+                 mock.patch.object(linux_archive.subprocess, "run", side_effect=_fake_curl):
+                linux_archive.fetch_packages(fetch_ns)
+            self.assertEqual(len(list(deb_dir.glob("*.deb"))), 2)
+            self.assertEqual(len(list(rpm_dir.glob("*.rpm"))), 2)
+
+            # 4. apt_repo stages .debs concurrently
+            apt_out = root / "apt"
+            apt_barrier = threading.Barrier(2, timeout=5)
+
+            def _fake_dpkg(argv, capture_output=True, text=True):
+                apt_barrier.wait()
+                arch = "amd64" if "amd64" in argv[-1] else "arm64"
+                return subprocess.CompletedProcess(argv, 0, f"Package: cmux\nArchitecture: {arch}\n", "")
+
+            apt_ns = type("Args", (), {
+                "debs": str(deb_dir),
+                "channel": "nightly",
+                "out": str(apt_out),
+                "key_id": "KEYID",
+                "valid_days": 7,
+                "now": "1700000000",
+            })()
+            with mock.patch.object(linux_archive.subprocess, "run", side_effect=_fake_dpkg), \
+                 mock.patch.object(linux_archive, "gpg_sign"):
+                linux_archive.apt_repo(apt_ns)
+            self.assertTrue((apt_out / "dists" / "nightly" / "Release").is_file())
+            self.assertTrue((apt_out / "dists" / "nightly" / "main" / "binary-amd64" / "Packages").is_file())
+            self.assertTrue((apt_out / "dists" / "nightly" / "main" / "binary-arm64" / "Packages").is_file())
+
 
 
 def _run_pool_case(item):
