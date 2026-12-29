@@ -29,6 +29,7 @@ The rules:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -146,21 +147,44 @@ def fetch_records(repository: str, branch: str, workflow: str, call: Callable[[s
     query = urlencode({"event": "pull_request", "branch": branch, "per_page": RUNS_TO_CHECK})
     name = quote(Path(workflow).name)
     runs = json.loads(call(f"actions/workflows/{name}/runs?{query}"))["workflow_runs"]
-    records = []
-    for run in runs:
-        if (run.get("head_repository") or {}).get("full_name") != repository:
-            continue
+    same_repo_runs = [run for run in runs if (run.get("head_repository") or {}).get("full_name") == repository]
+    if not same_repo_runs:
+        return []
+
+    def list_artifacts(run: dict) -> list[dict]:
         artifacts = json.loads(call(f"actions/runs/{run['id']}/artifacts?per_page=100"))["artifacts"]
-        artifacts = [a for a in artifacts if not a.get("expired") and str(a.get("name", "")).startswith(ARTIFACT_PREFIX)]
-        for artifact in sorted(artifacts, key=lambda a: str(a.get("name")), reverse=True):
-            with zipfile.ZipFile(io.BytesIO(call(f"actions/artifacts/{artifact['id']}/zip"))) as archive:
-                data = json.loads(archive.read(RECORD_FILE))
-            tree, passed = data.get("tree"), data.get("passed")
-            if not isinstance(tree, dict) or not isinstance(passed, list):
-                continue
-            label = f"run {run['id']} attempt {data.get('attempt', '?')} ({str(run.get('head_sha', ''))[:10]})"
-            records.append(Record(label, {str(k): str(v) for k, v in tree.items()}, {str(p) for p in passed}))
-    return records
+        return sorted(
+            (a for a in artifacts if not a.get("expired") and str(a.get("name", "")).startswith(ARTIFACT_PREFIX)),
+            key=lambda a: str(a.get("name")),
+            reverse=True,
+        )
+
+    if len(same_repo_runs) == 1:
+        artifact_lists = [list_artifacts(same_repo_runs[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(same_repo_runs))) as executor:
+            artifact_lists = list(executor.map(list_artifacts, same_repo_runs))
+
+    to_download = [(run, artifact) for run, artifacts in zip(same_repo_runs, artifact_lists) for artifact in artifacts]
+    if not to_download:
+        return []
+
+    def load_record(item: tuple[dict, dict]) -> Record | None:
+        run, artifact = item
+        with zipfile.ZipFile(io.BytesIO(call(f"actions/artifacts/{artifact['id']}/zip"))) as archive:
+            data = json.loads(archive.read(RECORD_FILE))
+        tree, passed = data.get("tree"), data.get("passed")
+        if not isinstance(tree, dict) or not isinstance(passed, list):
+            return None
+        label = f"run {run['id']} attempt {data.get('attempt', '?')} ({str(run.get('head_sha', ''))[:10]})"
+        return Record(label, {str(k): str(v) for k, v in tree.items()}, {str(p) for p in passed})
+
+    if len(to_download) == 1:
+        loaded = [load_record(to_download[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(to_download))) as executor:
+            loaded = list(executor.map(load_record, to_download))
+    return [rec for rec in loaded if rec is not None]
 
 
 def apply(route_output: Path, root: Path, workflow: str, job: str,
@@ -175,7 +199,12 @@ def apply(route_output: Path, root: Path, workflow: str, job: str,
             selected = values.get("tooling_steps", "").split()
         if not selected:
             return {}
-        found = reusable(root, workflow, job, selected, tree_of(root), lookup())
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            tree_fut = executor.submit(tree_of, root)
+            records_fut = executor.submit(lookup)
+            tree = tree_fut.result()
+            records = records_fut.result()
+        found = reusable(root, workflow, job, selected, tree, records)
     except Exception as error:  # noqa: BLE001 - reuse is optional; run every selected step
         print(f"tooling-tests result lookup failed; every selected step runs: {error}", file=sys.stderr)
         return {}
