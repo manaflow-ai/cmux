@@ -165,9 +165,11 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   useEffect(() => {
     if (!hasPicker) return;
     const doc = list.current?.ownerDocument ?? document;
-    return onPageVisibilityChange((hidden) => {
+    const stop = onPageVisibilityChange((hidden) => {
       if (hidden) setPicker(null);
     }, doc);
+    if (isPageHidden(doc)) setPicker(null);
+    return stop;
   }, [hasPicker]);
 
   // The chosen menu is the route's focus: Customize Menu… opens `?focus=<menu>`, and picking a menu

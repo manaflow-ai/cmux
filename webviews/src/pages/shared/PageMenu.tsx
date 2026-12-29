@@ -66,20 +66,21 @@ export function PageMenu({ x, y, items, onClose, returnFocus }: PageMenuProps) {
     returnFocus?.setAttribute("data-popup-open", "");
     return () => returnFocus?.removeAttribute("data-popup-open");
   }, [returnFocus]);
+  const doc = returnFocus?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+  const hiddenNow = isPageHidden(doc);
   useEffect(() => {
-    const doc = returnFocus?.ownerDocument ?? document;
-    if (isPageHidden(doc)) {
-      onCloseRef.current();
-      return;
-    }
-    return onPageVisibilityChange((hidden) => {
+    const targetDoc = returnFocus?.ownerDocument ?? document;
+    const stop = onPageVisibilityChange((hidden) => {
       if (hidden) onCloseRef.current();
-    }, doc);
+    }, targetDoc);
+    if (isPageHidden(targetDoc)) onCloseRef.current();
+    return stop;
   }, [returnFocus]);
   const popupHost = usePopupHost();
   // A host that refuses the native rows (an older app, a mock client) gets the actionable page menu.
   // Callers mount one PageMenu per opening, so the refusal lasts only for this menu.
   const [refused, setRefused] = useState(false);
+  if (hiddenNow) return null;
   if (popupHost?.native && !refused) {
     return (
       <NativePageMenu

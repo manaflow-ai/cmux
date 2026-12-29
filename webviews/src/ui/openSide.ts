@@ -67,15 +67,19 @@ export function useOpenSide(
   useEffect(() => {
     if (!state.open || !state.deferred) return;
     const doc = control.current?.ownerDocument ?? document;
-    return onPageVisibilityChange((hidden) => {
-      if (hidden) return;
+    const resolve = () => {
       const element = control.current;
       if (!element || isPageHidden(element.ownerDocument)) return;
       const nextSide = measureSide(element);
       setState((last) =>
         !last.open || !last.deferred ? last : { open: true, side: nextSide ?? last.side, deferred: false },
       );
+    };
+    const stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) resolve();
     }, doc);
+    if (!isPageHidden(doc)) resolve();
+    return stop;
   }, [control, measureSide, state.open, state.deferred]);
   return { open: state.open, setOpen, side: state.side };
 }
