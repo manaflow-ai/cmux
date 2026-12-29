@@ -122,10 +122,13 @@ pub(crate) fn read_git_head(directory: &Path) -> Option<GitHead> {
 
 /// [`read_git_head`], with the directory whose change can change the answer: the git dir that
 /// holds the HEAD file, else the directory where a new `.git` would make a repository (the one
-/// whose `.git` could not be read, else `directory` itself). The HEAD cache watches it
-/// (git_heads.rs). The directory is its real path: a file watch names a changed file below the
-/// real path (FSEvents resolves `/var` to `/private/var` and each link), and the cache finds the
-/// directory by it.
+/// whose `.git` file could not be read, else `directory` itself). A `.git` directory without a
+/// valid `HEAD` file is skipped during the upward walk (matching git's `is_git_directory`
+/// discovery so a stray empty `.git` directory in an ancestor such as `/tmp/.git` does not shadow
+/// outer repositories or hijack the watched directory). The HEAD cache watches it (git_heads.rs).
+/// The directory is its real path: a file watch names a changed file below the real path
+/// (FSEvents resolves `/var` to `/private/var` and each link), and the cache finds the directory
+/// by it.
 pub(crate) fn read_git_head_at(directory: &Path) -> (Option<GitHead>, std::path::PathBuf) {
     #[cfg(test)]
     git_head_probe::on_read(directory);
@@ -140,8 +143,10 @@ fn find_and_read_git_head(directory: &Path) -> (Option<GitHead>, std::path::Path
         let dot_git = candidate.join(".git");
         match std::fs::metadata(&dot_git) {
             Ok(metadata) if metadata.is_dir() => {
-                let head = read_git_head_file(&dot_git);
-                return (head, dot_git);
+                if let Some(head) = read_git_head_file(&dot_git) {
+                    return (Some(head), dot_git);
+                }
+                current = candidate.parent();
             }
             Ok(metadata) if metadata.is_file() => {
                 let git_dir = read_small_file(&dot_git).and_then(|pointer| {
