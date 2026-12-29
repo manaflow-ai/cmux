@@ -157,13 +157,13 @@ def _local_cache_resolve_dir(env: Mapping[str, str] | None = None) -> str:
     base_home = real_home or (e.get("HOME") or "").strip()
     if platform.system() == "Darwin":
         if base_home:
-            return os.path.join(base_home, "Library", "Caches", "cmux", "swift-typecheck-ac")
+            return os.path.join(base_home, "Library", "Caches", "cmux-next-ci", "swift-typecheck-ac")
         return ""
     xdg = (e.get("XDG_CACHE_HOME") or "").strip()
     if xdg:
-        return os.path.join(xdg, "cmux", "swift-typecheck-ac")
+        return os.path.join(xdg, "cmux-next-ci", "swift-typecheck-ac")
     if base_home:
-        return os.path.join(base_home, ".cache", "cmux", "swift-typecheck-ac")
+        return os.path.join(base_home, ".cache", "cmux-next-ci", "swift-typecheck-ac")
     return ""
 
 
