@@ -5,6 +5,8 @@ import os
 /// Preserves terminal input order while Ghostty is resolving a clipboard read.
 @MainActor
 final class TerminalClipboardInputSequencer<Event, RequestID: Hashable & Sendable> {
+    let accessibilityText = TerminalAccessibilityText()
+
     // Synchronous C callbacks reserve off-actor; this lock transfers their
     // bounded epoch, order, and overflow state to main-actor lifecycle work.
     private nonisolated let reservedAdmissions = OSAllocatedUnfairLock(
@@ -84,15 +86,28 @@ final class TerminalClipboardInputSequencer<Event, RequestID: Hashable & Sendabl
         )
     }
 
+    /// A native paste reserves its read synchronously. Bind the result to that
+    /// reservation before its main-actor preparation can start. Never hold the
+    /// admission lock across the native call.
+    func withPasteRetry<Result>(_ retry: TerminalPasteRetry?, _ dispatch: () throws -> Result) rethrows -> Result {
+        guard let retry else { return try dispatch() }
+        let order = reservedAdmissions.withLock { $0.nextOrder }
+        let result = try dispatch()
+        let receipt = TerminalPasteReceipt(delivery: retry.write.delivery, changeCount: retry.changeCount)
+        reservedAdmissions.withLock { $0.attach(receipt, since: order) }
+        return result
+    }
+
     /// Admits a request previously marked by ``reserveRequestAdmission()``.
+    @discardableResult
     func beginReservedRequest(
         id: RequestID,
         onOverflow: @escaping () -> Void = {}
-    ) {
+    ) -> TerminalPasteReceipt? {
         let admission = reservedAdmissions.withLock { state in
             state.admissionsByID.removeValue(forKey: id)
         }
-        guard let admission else { return }
+        guard let admission else { return nil }
         activeRequests[id] = ActiveRequest(
             epoch: admission.epoch,
             defersInput: true,
@@ -100,6 +115,7 @@ final class TerminalClipboardInputSequencer<Event, RequestID: Hashable & Sendabl
             onOverflow: onOverflow,
             readyCompletion: nil
         )
+        return admission.receipt
     }
 
     /// Performs a prepared clipboard completion in request-registration order.

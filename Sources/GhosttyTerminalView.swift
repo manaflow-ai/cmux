@@ -3982,7 +3982,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private let keyboardCopyModeRenderedFrameDemand = RenderDemandCounter()
     nonisolated let selectionAccessibilitySignal = TerminalSelectionAccessibilitySignal()
     private var selectionAccessibilityNotifier: TerminalSelectionAccessibilityNotifier?
-    let terminalAccessibilityText = TerminalAccessibilityText()
+    var terminalAccessibilityText: TerminalAccessibilityText { terminalClipboardInputSequencer.accessibilityText }
     var cellSize: CGSize = .zero
     private var lastKnownMousePointInView: NSPoint?
     private let commandClickReleaseRouter = TerminalCommandClickReleaseRouter()
@@ -5847,15 +5847,15 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         }
         return true
     }
-    func willReceiveTerminalInput() {
-        guard !replayingPendingInput, !terminalClipboardInputSequencer.isReplayingInput else { return }
-        terminalAccessibilityText.receiveExplicitInput()
+    var isReplayingTerminalInput: Bool {
+        replayingPendingInput || terminalClipboardInputSequencer.isReplayingInput
     }
+
     func performBindingAction(_ action: String) -> Bool {
-        willReceiveTerminalInput()
+        recordExplicitInput()
         return performBindingAction(action, pasteRetry: nil)
     }
-    func performBindingAction(_ action: String, pasteRetry: GhosttySurfaceCallbackContext.PasteRetry?) -> Bool {
+    func performBindingAction(_ action: String, pasteRetry: TerminalPasteRetry?) -> Bool {
         if deferRuntimeInputDuringClipboardRead(
             estimatedBytes: action.utf8.count,
             replay: { [weak self] in _ = self?.performBindingAction(action, pasteRetry: pasteRetry) }
@@ -5863,7 +5863,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         return performBindingActionImmediately(action, retry: pasteRetry)
     }
 
-    private func performBindingActionImmediately(_ action: String, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) -> Bool {
+    private func performBindingActionImmediately(_ action: String, retry: TerminalPasteRetry? = nil) -> Bool {
         guard let surface = surface else { return false }
         return withPotentialClipboardPasteIntent(retry: retry) {
             action.withCString { cString in
@@ -7096,7 +7096,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
         if result {
-            terminalAccessibilityText.beginInput()
+            terminalAccessibilityText.lostFocus()
             imeConsumedKeyUps.removeAll()
             manualNamedKeyConsumedKeyUps.removeAll()
             textEditingGestureConsumedKeyUps.removeAll()
@@ -7382,11 +7382,11 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     override func keyDown(with event: NSEvent) {
-        processTerminalKeyDown(event, retry: pasteRetry(for: event))
+        processTerminalKeyDown(event, retry: recordExplicitInput(paste: event))
     }
 
     /// Replayed keys already interrupted the insertion current at arrival.
-    func processTerminalKeyDown(_ event: NSEvent, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) {
+    func processTerminalKeyDown(_ event: NSEvent, retry: TerminalPasteRetry? = nil) {
         // A fresh press invalidates the gesture's alternate-screen answer before
         // any early return, so a later repeat never reuses one from another key.
         if !event.isARepeat { textEditingGestureAlternateScreenAtPress = nil }
@@ -7867,7 +7867,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     @discardableResult
-    private func sendGhosttyKey(_ surface: ghostty_surface_t, _ keyEvent: ghostty_input_key_s, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) -> Bool {
+    private func sendGhosttyKey(_ surface: ghostty_surface_t, _ keyEvent: ghostty_input_key_s, retry: TerminalPasteRetry? = nil) -> Bool {
 #if DEBUG
         Self.debugGhosttySurfaceKeyEventObserver?(keyEvent)
 #endif
@@ -7969,7 +7969,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private func sendTimedGhosttyKey(
         _ surface: ghostty_surface_t,
         _ keyEvent: ghostty_input_key_s,
-        retry: GhosttySurfaceCallbackContext.PasteRetry? = nil,
+        retry: TerminalPasteRetry? = nil,
         path: String,
         event: NSEvent? = nil,
         extra: String? = nil

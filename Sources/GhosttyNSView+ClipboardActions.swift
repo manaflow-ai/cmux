@@ -23,21 +23,12 @@ extension GhosttyNSView {
     }
 
     private func paste(from event: NSEvent?, reason: String) {
-        let retry = pasteRetry(for: event)
+        let retry = recordExplicitInput(paste: event)
         guard prepareSurfaceForPaste(reason: reason) else { return }
         recordDirectAgentHibernationTerminalInput()
         if performBindingAction("paste_from_clipboard", pasteRetry: retry) {
             terminalSurface?.didAcceptExplicitInput()
         }
-    }
-
-    /// Capture the clipboard generation before deferral. Only the queued
-    /// write can establish delivery, so check it when the request is ready.
-    func pasteRetry(for event: NSEvent?) -> GhosttySurfaceCallbackContext.PasteRetry? {
-        guard let write = terminalAccessibilityText.beginInput(paste: event) else { return nil }
-        return (GhosttyApp.terminalPasteboard.standardClipboardChangeCount, { text, address, generation in
-            write.delivery?.matches(text, on: .init(surfaceAddress: address, generation: generation)) == true
-        })
     }
 
     /// The clipboard's plain text when it spans several lines, the case where

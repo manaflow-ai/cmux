@@ -374,7 +374,7 @@ extension GhosttySurfaceScrollView {
     }
 
     func terminalSurfaceDidReceiveExplicitInput() {
-        surfaceView.willReceiveTerminalInput()
+        surfaceView.recordExplicitInput()
         cancelPendingNotificationScrollRestoreForUserInput()
     }
 

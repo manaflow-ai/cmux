@@ -275,6 +275,56 @@ struct TerminalAccessibilityTextTests {
         #expect(text.beginInput(paste: later, now: testNow + max(0.5, keyTime)) == nil)
     }
 
+    @Test("Only the standard clipboard request made by the paste receives its proof of delivery",
+          arguments: [GHOSTTY_CLIPBOARD_STANDARD, GHOSTTY_CLIPBOARD_SELECTION])
+    func reservedPasteDelivery(location: ghostty_clipboard_e) throws {
+        let view = GhosttyNSView(frame: .zero)
+        let queue = view.terminalClipboardInputSequencer
+        let text = view.terminalAccessibilityText
+        _ = text.value(now: testNow) { screen }
+        var deferred: TerminalAccessibilityText.Insertion?
+        text.insert("words", on: surface, for: view, now: testNow, send: { deferred = $0 })
+        _ = text.value(now: testNow + 0.01) { screen }
+        let key = try pasteKey(sourcePID: 1, timestamp: testNow + 0.02)
+        let write = try #require(text.beginInput(paste: key, now: testNow + 0.03))
+        let retry = TerminalPasteRetry(write: write, changeCount: 42)
+        deferred?.accept("words")
+
+        func reserve(_ id: UInt) {
+            #expect(queue.reserveRequestAdmission(id: id, epoch: 2, onOverflow: {}))
+        }
+        func admit(_ id: UInt) -> TerminalPasteReceipt? {
+            view.beginClipboardRead(id, inputAdmission: .reserved(epoch: 2), from: location, onOverflow: {})
+        }
+        reserve(1)
+        queue.withPasteRetry(retry) {
+            queue.beginUnsequencedRequest(id: 2, epoch: 2)
+            reserve(3)
+        }
+        let receipt = admit(3)
+        if location == GHOSTTY_CLIPBOARD_STANDARD {
+            #expect(receipt?.changeCount == 42)
+            #expect(receipt?.delivery?.matches("words", on: surface) == true)
+        } else {
+            #expect(receipt == nil)
+        }
+        #expect(admit(1) == nil)
+        #expect(admit(3) == nil)
+        queue.withPasteRetry(retry) { reserve(4) }
+        queue.cancelReservedRequest(id: 4, requestEpoch: 2, currentEpoch: 2, deferredInputDisposition: .discard) { _ in }
+        reserve(4)
+        #expect(admit(4) == nil)
+        queue.withPasteRetry(retry) {}
+        reserve(5)
+        #expect(admit(5) == nil)
+        queue.withPasteRetry(retry) {
+            reserve(6)
+            reserve(7)
+        }
+        #expect(admit(6) == nil)
+        #expect(admit(7) == nil)
+    }
+
     @Test("A paste already in the event queue when the client reads back is independent")
     func pasteBeforeReadback() throws {
         let earlier = try pasteKey(sourcePID: 1, timestamp: testNow + 0.01)
