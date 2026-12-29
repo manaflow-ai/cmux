@@ -37,7 +37,14 @@ final class FindPillButton: ClickableButton {
         let alpha: CGFloat
     }
 
+    private struct IntrinsicSizeKey: Equatable {
+        let title: String
+        let attributedTitleLength: Int
+        let font: NSFont?
+    }
+
     private var tracking: NSTrackingArea?
+    private var cachedIntrinsicKey: IntrinsicSizeKey?
     private(set) var appliedColorState: AppliedColorState?
     private(set) var cachedIntrinsicSize: NSSize?
     private(set) var cachedAttributedTitle: (title: String, font: NSFont, ink: NSColor, attributed: NSAttributedString)?
@@ -107,6 +114,7 @@ final class FindPillButton: ClickableButton {
                 let key = TitleRenderKey(title: title, font: font, ink: ink, appearance: effectiveAppearance)
                 if key == nil || renderedTitleKey != key || attributedTitle.string != title {
                     let built = makeAttributedTitle(title, font, ink)
+                    cachedIntrinsicKey = nil
                     cachedIntrinsicSize = nil
                     attributedTitle = built
                     cachedAttributedTitle = (title, font, ink, built)
@@ -129,18 +137,15 @@ final class FindPillButton: ClickableButton {
         }
     }
 
-    override func invalidateIntrinsicContentSize() {
-        cachedIntrinsicSize = nil
-        super.invalidateIntrinsicContentSize()
-    }
-
     override var intrinsicContentSize: NSSize {
         if title.isEmpty {
             return NSSize(width: FindPillMetrics.buttonSize, height: FindPillMetrics.buttonSize)
         }
-        if let cachedIntrinsicSize { return cachedIntrinsicSize }
+        let key = IntrinsicSizeKey(title: title, attributedTitleLength: attributedTitle.length, font: font)
+        if cachedIntrinsicKey == key, let cachedIntrinsicSize { return cachedIntrinsicSize }
         let size = super.intrinsicContentSize
         let computed = NSSize(width: max(FindPillMetrics.buttonSize, size.width + 12), height: FindPillMetrics.buttonSize)
+        cachedIntrinsicKey = key
         cachedIntrinsicSize = computed
         return computed
     }
