@@ -123,10 +123,29 @@ finish() {
   exit "$first_rc"
 }
 # The pinned toolchain's own cargo first on PATH (as cmux-tui-rust-check.sh does), from DIR.
-use_pinned_cargo() { # DIR
-  local cargo_bin
-  (cd "$1" && rustup component add clippy rustfmt) || { echo "error: rustup component add clippy rustfmt failed in $1" >&2; return 3; }
-  cargo_bin="$(cd "$1" && rustup which cargo)" || { echo "error: rustup which cargo failed in $1" >&2; return 3; }
+# Pass component names (default: clippy rustfmt) or "none" when neither clippy nor rustfmt is needed.
+use_pinned_cargo() { # DIR [COMPONENT...|none]
+  local dir="$1" cargo_bin installed="" comp
+  shift
+  local need=()
+  if [[ "$#" -eq 0 ]]; then
+    need=(clippy rustfmt)
+  elif [[ "$#" -ne 1 || "$1" != "none" ]]; then
+    need=("$@")
+  fi
+  if [[ "${#need[@]}" -gt 0 ]]; then
+    installed="$(cd "$dir" && rustup component list --installed 2>/dev/null || true)"
+    local missing=()
+    for comp in "${need[@]}"; do
+      if ! printf '%s\n' "$installed" | grep -q -E "^${comp}(-|$)"; then
+        missing+=("$comp")
+      fi
+    done
+    if [[ "${#missing[@]}" -gt 0 ]]; then
+      (cd "$dir" && rustup component add "${missing[@]}") || { echo "error: rustup component add ${missing[*]} failed in $dir" >&2; return 3; }
+    fi
+  fi
+  cargo_bin="$(cd "$dir" && rustup which cargo)" || { echo "error: rustup which cargo failed in $dir" >&2; return 3; }
   PATH="$(dirname "$cargo_bin"):$PATH"
   export PATH
   echo "cargo: $cargo_bin"
@@ -139,6 +158,39 @@ cap_clippy_jobs() {
   [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || return 0
   jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
   [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
+}
+# Match cmux-tui-clippy-seed.yml and cmux-next-fast-gates.yml: Cargo fingerprints registry crates
+# by their absolute $CARGO_HOME path, so clippy-base-seed.sh restore skips the seed whenever
+# CARGO_HOME differs from the seed's cargo-home. Prepare the seed's CARGO_HOME before restoring.
+prepare_clippy_seed_cargo_home() {
+  local have="${CARGO_HOME:-$HOME/.cargo}" want name tmp mode
+  if ! want="$(bash "$root/scripts/ci/clippy-base-seed.sh" cargo-home-prepare)" || [[ -z "$want" ]]; then
+    echo "clippy seed cargo-home: keeping $have (seed will be skipped)"
+    return 0
+  fi
+  # Never symlink into a per-user $have (e.g. 0700 /home/runner/.cargo) and never copy with raw 0600 perms:
+  # another UID on the same host (cmux-step vs runner) would hit Permission denied (os error 13) in cargo.
+  for name in config.toml config credentials.toml; do
+    if [[ -f "$have/$name" && -r "$have/$name" && ! -e "$want/$name" && ! -L "$want/$name" ]]; then
+      mode=0664
+      [[ "$name" == credentials.toml ]] && mode=0640
+      tmp="$(mktemp "$want/.${name}.XXXXXX" 2>/dev/null)" || tmp=""
+      if [[ -n "$tmp" ]]; then
+        if cat "$have/$name" > "$tmp" 2>/dev/null && chmod "$mode" "$tmp" 2>/dev/null; then
+          ln "$tmp" "$want/$name" 2>/dev/null || [[ -r "$want/$name" ]] || mv -f "$tmp" "$want/$name" 2>/dev/null || true
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+      fi
+    fi
+  done
+  for name in config.toml config credentials.toml; do
+    if [[ ( -e "$want/$name" || -L "$want/$name" ) && ! -r "$want/$name" ]]; then
+      echo "clippy seed cargo-home: $want/$name is not readable; keeping $have (seed will be skipped)"
+      return 0
+    fi
+  done
+  export CARGO_HOME="$want"
+  echo "CARGO_HOME=$want (was $have)"
 }
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
@@ -182,12 +234,162 @@ cargo_mem_cap() {
   # shellcheck source=scripts/ci/cargo-mem-env.sh
   source "$root/scripts/ci/cargo-mem-env.sh"
 }
+# Surgically remove poisoned kache preserved build-script cache entries inside TARGET_DIR.
+# When a warm Cargo slot (or a restored seed/delta) keeps a kache-wrapped build-script binary whose
+# preserved real binary beside it is missing or invalid, kache exits 101 with:
+#   kache: the preserved build script beside <TARGET>/<profile>/build/<crate>-<hash>/build-script-* is missing or invalid; run 'cargo clean'
+# Deleting only each referenced <profile>/build/<crate>-<hash> directory and its matching
+# <profile>/.fingerprint/<crate>-<hex> entries forces Cargo to recompile and re-run only those build
+# scripts while keeping the rest of the warm target intact. Strictly confined to TARGET_DIR.
+# Returns 0 iff at least one entry inside TARGET_DIR was removed.
+heal_kache_preserved_build_scripts() { # LOG TARGET_DIR
+  local log="$1" target_dir="${2:-${CARGO_TARGET_DIR:-}}"
+  [[ -n "$target_dir" && -d "$target_dir" && -f "$log" ]] || return 1
+  grep -Fq "kache: the preserved build script beside " "$log" || return 1
+  python3 -I - "$log" "$target_dir" <<'PY'
+import re
+import shutil
+import sys
+from pathlib import Path
+
+log_path, target_arg = Path(sys.argv[1]), Path(sys.argv[2])
+try:
+    target_root = target_arg.resolve(strict=True)
+except OSError:
+    sys.exit(1)
+if not target_root.is_dir():
+    sys.exit(1)
+
+text = log_path.read_text(encoding="utf-8", errors="replace")
+pattern = re.compile(r"kache:\s+the preserved build script beside\s+(.+?)\s+is missing or invalid")
+script_re = re.compile(r"^build-script-[A-Za-z0-9_.-]+$")
+entry_re = re.compile(r"^(?P<crate>[A-Za-z0-9_.-]+)-(?P<hash>[0-9a-f]{8,})$")
+
+seen_paths: set[str] = set()
+removed: list[str] = []
+
+for match in pattern.finditer(text):
+    raw = match.group(1).strip().strip("\"'`")
+    if not raw or raw in seen_paths:
+        continue
+    seen_paths.add(raw)
+
+    script_path = Path(raw)
+    if not script_path.is_absolute() or not script_re.fullmatch(script_path.name):
+        continue
+
+    build_dir = script_path.parent
+    build_entry = build_dir.name
+    entry_match = entry_re.fullmatch(build_entry)
+    if not entry_match:
+        continue
+    crate_name = entry_match.group("crate")
+
+    build_parent = build_dir.parent
+    profile_raw = build_parent.parent
+    if build_dir.is_symlink() or build_parent.is_symlink() or profile_raw.is_symlink():
+        continue
+    try:
+        build_parent_real = build_parent.resolve(strict=True)
+        rel_parent = build_parent_real.relative_to(target_root)
+    except (OSError, ValueError):
+        continue
+    # Cargo layout: <profile>/build or <triple>/<profile>/build inside TARGET_DIR.
+    if len(rel_parent.parts) not in (2, 3) or rel_parent.parts[-1] != "build":
+        continue
+
+    profile_dir = build_parent_real.parent
+    try:
+        rel_profile = profile_dir.relative_to(target_root)
+    except ValueError:
+        continue
+    if not rel_profile.parts:
+        continue
+
+    # Ensure no path component between target_root and build_parent is a symlink escaping target_root.
+    cur = target_root
+    escaped = False
+    for part in rel_parent.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            escaped = True
+            break
+    if escaped:
+        continue
+
+    candidate_build = build_parent_real / build_entry
+    if candidate_build.is_symlink():
+        continue
+    if candidate_build.is_dir():
+        shutil.rmtree(candidate_build)
+        removed.append(candidate_build.relative_to(target_root).as_posix())
+    elif candidate_build.exists():
+        candidate_build.unlink(missing_ok=True)
+        removed.append(candidate_build.relative_to(target_root).as_posix())
+
+    fp_root = profile_dir / ".fingerprint"
+    if fp_root.is_dir() and not fp_root.is_symlink():
+        fp_re = re.compile(rf"^{re.escape(crate_name)}-[0-9a-f]{{8,}}$")
+        for fp_entry in sorted(fp_root.iterdir(), key=lambda p: p.name):
+            if fp_entry.name != build_entry and not fp_re.fullmatch(fp_entry.name):
+                continue
+            rel_fp = fp_entry.relative_to(target_root).as_posix()
+            if fp_entry.is_symlink() or not fp_entry.is_dir():
+                fp_entry.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(fp_entry)
+            removed.append(rel_fp)
+
+if not removed:
+    sys.exit(1)
+
+print(
+    f"kache self-heal: removed poisoned build-script cache entries in {target_root}: {', '.join(removed)}",
+    file=sys.stderr,
+)
+sys.exit(0)
+PY
+}
+
+# Run a Cargo command; on a poisoned kache preserved build script inside CARGO_TARGET_DIR,
+# surgically heal the affected crate build-script + fingerprint entries and retry once.
+cargo_kache_heal_run() {
+  local log rc=0
+  log="$(mktemp "${TMPDIR:-/tmp}/feat-parity-cargo.XXXXXX")"
+  "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 ]] && heal_kache_preserved_build_scripts "$log" "${CARGO_TARGET_DIR:-}"; then
+    echo "::notice title=kache build-script self-heal::removed poisoned kache build-script cache entries under $CARGO_TARGET_DIR; retrying once"
+    rc=0
+    "$@" || rc=$?
+  fi
+  rm -f -- "$log"
+  return "$rc"
+}
+
 # clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS.
 # Keeps .cmux-clippy-workspace-seed / .cmux-clippy-workspace-scope alive across a -jN -> -j1 retry
 # (CMUX_CLIPPY_SEED_MARKER_KEEP=1), then removes it on exit or signal. Matches kills only via exit 137 or the
 # anchored ::error title=cmux-tui ...::the compiler was killed line so ordinary lint text cannot masquerade as a
 # kill. At -j1, cmux-tui-clippy-changed.py shards a lone SIGKILLed acpmux (lib test) by ACPMUX_TEST_SHARD.
 # Killed even at -j1 is no verdict (exit 3): a setup fault the controller retries instead of caching as red.
+# Keep the workspace-hack seed marker present whenever cmux-workspace-hack exists in the workspace
+# and either the target dir already holds a build (a reused warm slot, where clippy-base-seed.sh
+# skips restoring) or kache is active (RUSTC_WRAPPER=*kache*). Without .cmux-clippy-workspace-seed,
+# cmux-tui-clippy-changed.py drops `-p cmux-workspace-hack` and disables split_targets: Cargo
+# resolves a narrower per-PR dependency feature set, invalidating reused warm-slot deps, missing
+# fill-kache.py's `--workspace` remote clippy keys (0 hits / 233 misses in 31068b0e, 737s), and
+# checking `--all-targets` on every untouched dependent crate. When cmux-workspace-hack exists,
+# seeded_scope never expands to `--workspace` — it only appends `-p cmux-workspace-hack`.
+ensure_clippy_workspace_hack_marker() {
+  [[ -n "${CARGO_TARGET_DIR:-}" && -f "$root/cmux-tui/crates/cmux-workspace-hack/Cargo.toml" ]] || return 0
+  if [[ -f "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" ]]; then
+    return 0
+  fi
+  if [[ "${RUSTC_WRAPPER:-}" == *kache* ]] || [[ -d "$CARGO_TARGET_DIR" && -n "$(ls -A "$CARGO_TARGET_DIR" 2>/dev/null)" ]]; then
+    mkdir -p "$CARGO_TARGET_DIR"
+    printf 'workspace-hack\n' > "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed"
+  fi
+}
 _clippy_run_log=""
 _clippy_run_marker=""
 clippy_changed_run() {
@@ -212,6 +414,12 @@ clippy_changed_run() {
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   export CMUX_CLIPPY_SEED_MARKER_KEEP=1
   python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 ]] && heal_kache_preserved_build_scripts "$_clippy_run_log" "${CARGO_TARGET_DIR:-}"; then
+    echo "::notice title=cmux-tui clippy::removed poisoned kache build-script cache entries under $CARGO_TARGET_DIR; retrying once"
+    if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
+    rc=0
+    python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  fi
   if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
     echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
     if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
@@ -225,6 +433,9 @@ clippy_changed_run() {
   if [[ "$rc" -ne 0 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
     echo "::error title=cmux-tui clippy::the compiler was killed at -j1 too: this runner has too little memory for the build; no verdict (exit 3), the step is retried"
     rc=3
+  fi
+  if [[ "$is_ratchet" -eq 0 && "${CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT:-0}" == 1 && "$rc" -ne 3 && -n "${tools:-}" ]]; then
+    grep -F "cmux-tui-clippy-changed: changed-lines-verdict: " "$_clippy_run_log" | tail -n 1 > "$tools/changed-lines-verdict" || true
   fi
   unset CMUX_CLIPPY_SEED_MARKER_KEEP
   [[ -z "$_clippy_run_marker" ]] || rm -f -- "$_clippy_run_marker"
@@ -277,7 +488,7 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   # RUSTUP_TOOLCHAIN for an unpinned root, from the root's folder.
   step "toolchain cargo" use_root_cargo "$workspace"
   cargo_mem_cap
-  step "clippy and tests" python3 .github/scripts/rust-workspaces.py run "$workspace"
+  step "clippy and tests" cargo_kache_heal_run python3 .github/scripts/rust-workspaces.py run "$workspace"
   finish
 fi
 
@@ -339,7 +550,7 @@ if [[ "$mode" == notices ]]; then
   notices_dir="$root/.build/notices"
   rm -rf "$notices_dir/cargo-trees"
   mkdir -p "$notices_dir"
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" none
   step "notices from the tree" env CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$notices_dir/cache" \
     ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
     --cargo-trees "$notices_dir/cargo-trees" --write-cargo-trees
@@ -387,24 +598,94 @@ fi
 # minutes median." and "Stop making stupid labels"). Each takes BASE, the commit the
 # change is compared with (the pull request's base tip; its merge base with HEAD when the
 # checkout can reach it), and runs its workflow job's own commands.
-required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
-  local base="$1" depth=() shallow=false remote
-  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && { depth=(--depth=200); shallow=true; }
-  # A pool worker's checkout is `git init` plus a depth-1 fetch of the head, so it has no origin remote. Use the
-  # worker's configured Git base when present, otherwise the public repository. A normal checkout keeps its origin.
+# Fetch REF from REMOTE into $root, advertising NEGOTIATION_TIP (when non-empty and present locally)
+# so alternates-backed checkouts with no local branch refs send an exact `have` and receive only the
+# incremental delta instead of a deep packfile. Retries without --negotiation-tip only if git rejects
+# the flag itself.
+_git_fetch_negotiated() { # REMOTE REF NEGOTIATION_TIP [EXTRA_FETCH_ARGS...]
+  local remote="$1" ref="$2" tip="$3" err
+  shift 3
+  local -a extra=("$@") tip_args=() ref_args=()
+  [[ -z "$ref" ]] || ref_args=("$ref")
+  if [[ -n "$tip" ]] && git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null; then
+    tip_args=(--negotiation-tip="$tip")
+  fi
+  if (( ${#tip_args[@]} > 0 )); then
+    if err="$(git -C "$root" fetch --no-recurse-submodules --quiet --no-tags         "${tip_args[@]}" ${extra[@]+"${extra[@]}"} "$remote" ${ref_args[@]+"${ref_args[@]}"} 2>&1)"; then
+      return 0
+    fi
+    if [[ "$err" != *"unknown option"* && "$err" != *"unrecognized"* ]]; then
+      return 1
+    fi
+  fi
+  git -C "$root" fetch --no-recurse-submodules --quiet --no-tags     ${extra[@]+"${extra[@]}"} "$remote" ${ref_args[@]+"${ref_args[@]}"}
+}
+parity_remote() {
+  local remote
   remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
   if [[ -z "$remote" ]]; then
     remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
     [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
   fi
+  printf '%s\n' "$remote"
+}
+has_unobstructed_merge_base() { # BASE HEAD: 0 when BASE and HEAD share a merge base with no shallow cut above it
+  local bases shallow_file n_bases
+  bases="$(git -C "$root" merge-base --all "$1" "$2" 2>/dev/null)" || return 1
+  [[ -n "$bases" ]] || return 1
+  shallow_file="$(git -C "$root" rev-parse --path-format=absolute --git-path shallow 2>/dev/null || true)"
+  [[ -n "$shallow_file" && -s "$shallow_file" ]] || return 0
+  # grep -c reads to the end: with -q it leaves at a cut, git dies of SIGPIPE, and pipefail reads that as no cut.
+  n_bases="$(printf '%s\n' "$bases" | wc -l | tr -d ' ')"
+  if [[ "$n_bases" -eq 1 ]]; then
+    [[ "$(git -C "$root" rev-list "$1" "$2" --not "$bases" 2>/dev/null | grep -cFxf "$shallow_file")" == 0 ]]
+  else
+    [[ "$(git -C "$root" rev-list "$1" "$2" 2>/dev/null | grep -cFxf "$shallow_file")" == 0 ]]
+  fi
+}
+deepen_merge_base() { # REMOTE BASE HEAD: progressively deepen shallow $root until BASE and HEAD meet
+  local remote="$1" base="$2" head="$3" flag
+  has_unobstructed_merge_base "$base" "$head" && return 0
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] || {
+    git -C "$root" merge-base "$base" "$head" >/dev/null 2>&1
+    return $?
+  }
+  for flag in --deepen=200 --deepen=1000 --unshallow; do
+    [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] || break
+    # Deepen both sides together first; if the remote lacks one SHA (e.g. a local-only commit or a server
+    # refusing arbitrary SHAs), fall back to deepening base (or base branch) and head individually.
+    if ! git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$base" "$head" 2>/dev/null; then
+      git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$base" 2>/dev/null ||
+        git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "refs/heads/$requiredChecksBranch" 2>/dev/null || true
+      if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+        git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$head" 2>/dev/null || true
+      fi
+    fi
+    has_unobstructed_merge_base "$base" "$head" && return 0
+  done
+  git -C "$root" merge-base "$base" "$head" >/dev/null 2>&1
+}
+required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
+  local base="$1" shallow=false remote head merged
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && shallow=true
+  # A pool worker's checkout is `git init` plus a depth-1 fetch of the head, so it has no origin remote. Use the
+  # worker's configured Git base when present, otherwise the public repository. A normal checkout keeps its origin.
+  remote="$(parity_remote)"
+  head="$(git -C "$root" rev-parse HEAD)"
   have_base() { git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null; }
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
   # the base branch's tip and then the whole history (2026-11-20: cmux#46751 and #45681 failed with "base: cannot
-  # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA).
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
-  if ! have_base && [[ "$shallow" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
+  # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA). On a shallow repo, step depth up
+  # (50 -> 200 -> 1000 -> unshallow); on a non-shallow repo (e.g. owned worker with glaeda mirror alternates), never
+  # pass --depth=1000, which forces a 1,000-commit shallow packfile instead of an incremental delta.
+  if [[ "$shallow" == true ]]; then
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" --depth=50 || true
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" --depth=200 || true
+    have_base || _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$head" --depth=1000 || true
+    have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
+  else
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" || true
+    have_base || _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$head" || true
   fi
   if ! have_base; then
     # No verdict (exit 3, setup): the pool poster requeues a setup fault on the same head, where exit 1 is the
@@ -416,13 +697,11 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   # found nothing and BASE (the base tip) stood in. Every file the base changed since the branch was cut then read as
   # the branch's own (2026-11-24: cmux#53262's panic ratchet counted its old cli/hub.rs, 890 indexing_slicing hits,
   # against a base where #51720 had rewritten it; the merge base was 20 commits back). Deepen HEAD until they meet.
-  local head merged
-  head="$(git -C "$root" rev-parse HEAD)"
   merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$head" || true
+    _git_fetch_negotiated "$remote" "$head" "$base" --deepen=50 || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
+    deepen_merge_base "$remote" "$base" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   fi
   echo "base: HEAD and $base share no history here; comparing with $base itself" >&2
@@ -432,14 +711,28 @@ requiredChecksBranch=feat-cmux-next
 # Go at cmux-tailnet's pin (crates/cmux-tailnet/go-version) first on PATH: its build.rs builds libtailscale with
 # it (CI: actions/setup-go). A pool worker without that Go gets the release tarball in .build/tools, checked
 # against the sha256 go.dev publishes for it (2026-11-20: cmux#46751 clippy failed with "go was not found").
+# Shared persistent tool cache when the fleet worker provides CMUX_CI_CACHE_DIR (matching
+# ensure-web-bundles.sh and run-webviews-tests.sh), falling back to checkout-local $root/.build/tools.
+parity_tools_dir() {
+  local base="${CMUX_CI_CACHE_DIR:-}"
+  if [[ -n "$base" ]] && mkdir -p "$base/tools" 2>/dev/null && [[ -w "$base/tools" ]]; then
+    printf '%s
+' "$base/tools"
+  else
+    mkdir -p "$root/.build/tools"
+    printf '%s
+' "$root/.build/tools"
+  fi
+}
 use_pinned_go() { # ROOT
-  local want have dir tmp file sum got goarch
+  local want have tools_dir dir stage tmp file sum got goarch
   want="$(tr -d '[:space:]' <"$1/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   have="$(go version 2>/dev/null | awk '{print $3}')" || true
   if [[ "$have" == "go$want" ]]; then echo "go: $(command -v go) ($have)"; return 0; fi
   case "$(uname -m)" in x86_64) goarch=amd64 ;; aarch64 | arm64) goarch=arm64 ;; *) echo "error: no Go for $(uname -m)" >&2; return 3 ;; esac
   file="go$want.linux-$goarch.tar.gz"
-  dir="$1/.build/tools/go-$want"
+  tools_dir="$(parity_tools_dir)"
+  dir="$tools_dir/go-$want"
   if [[ ! -x "$dir/go/bin/go" ]]; then
     tmp="$(mktemp -d)"
     sum="$(curl -fsSL --retry 5 'https://go.dev/dl/?mode=json&include=all' | python3 -c '
@@ -449,16 +742,126 @@ for rel in json.load(sys.stdin):
         if f["filename"] == sys.argv[1]:
             print(f["sha256"])
             sys.exit(0)
-sys.exit(1)' "$file")" || { echo "error: go.dev lists no $file" >&2; return 3; }
-    curl -fsSL --retry 5 -o "$tmp/go.tgz" "https://go.dev/dl/$file" || { echo "error: download of $file failed" >&2; return 3; }
+sys.exit(1)' "$file")" || { rm -rf "$tmp"; echo "error: go.dev lists no $file" >&2; return 3; }
+    curl -fsSL --retry 5 -o "$tmp/go.tgz" "https://go.dev/dl/$file" || { rm -rf "$tmp"; echo "error: download of $file failed" >&2; return 3; }
     got="$(sha256sum "$tmp/go.tgz" | cut -d' ' -f1)"
-    [[ "$got" == "$sum" ]] || { echo "error: $file sha256 $got is not the published $sum" >&2; return 3; }
-    rm -rf "$dir.part" && mkdir -p "$dir.part" && tar -xzf "$tmp/go.tgz" -C "$dir.part" && rm -rf "$dir" && mv "$dir.part" "$dir" || return 3
+    [[ "$got" == "$sum" ]] || { rm -rf "$tmp"; echo "error: $file sha256 $got is not the published $sum" >&2; return 3; }
+    stage="$(mktemp -d "$tools_dir/.go-$want.XXXXXX")" || { rm -rf "$tmp"; return 3; }
+    tar -xzf "$tmp/go.tgz" -C "$stage" || { rm -rf "$tmp" "$stage"; return 3; }
+    if ! mv "$stage" "$dir" 2>/dev/null; then
+      rm -rf "$stage"
+      [[ -x "$dir/go/bin/go" ]] || { rm -rf "$tmp"; return 3; }
+    fi
     rm -rf "$tmp"
   fi
   export PATH="$dir/go/bin:$PATH" GOROOT="$dir/go"
   echo "go: $(command -v go) ($(go version | awk '{print $3}'))"
 }
+# Pre-seed no-op check: when the checkout has cmux-tui/Cargo.toml and a cmux-tui-clippy-changed.py
+# that supports --size-out, run the ~0.2 s package-selection probe right after pinned cargo so a PR
+# that only touched non-member paths under cmux-tui/ skips ghostty-next, zig, pinned go, and the
+# 25-169 s clippy-base-seed restore. Any error or non-empty size file fails open to the full path.
+clippy_preseed_noop() { # BASE
+  local base="$1" size_file="$tools/preseed-size" out rc=0
+  [[ -f "$root/cmux-tui/Cargo.toml" ]] || return 1
+  grep -Fq -- "--size-out" "$tools/cmux-tui-clippy-changed.py" 2>/dev/null || return 1
+  rm -f -- "$size_file"
+  out="$(python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --size-out "$size_file" 2>&1)" || rc=$?
+  if [[ "$rc" -eq 0 && ! -s "$size_file" && "$out" == *"no cmux-tui workspace package changed"* ]]; then
+    printf "%s\n" "$out"
+    return 0
+  fi
+  return 1
+}
+
+# Run independent clippy-changed / compile-rust setup steps in parallel with clippy-base-seed restore,
+# then replay each step log, duration and exit status in deterministic order.
+# Usage: run_clippy_parallel_setup BASE RUN_SELF_TEST(0|1)
+run_clippy_parallel_setup() {
+  local base="$1" run_selftest="$2" need_zig=0
+  local p_self="" p_gh="" p_go="" p_seed="" p_verdict=""
+  local name log rc_file sec_file rc sec go_root
+  local -a names=() keys=()
+  if ! command -v zig >/dev/null 2>&1; then need_zig=1; fi
+
+  _bg_step() { # KEY CMD...
+    local key="$1" t0=$SECONDS rc=0
+    shift
+    "$@" > "$tools/bg-$key.log" 2>&1 || rc=$?
+    printf "%s\n" "$rc" > "$tools/bg-$key.rc"
+    printf "%s\n" "$((SECONDS - t0))" > "$tools/bg-$key.sec"
+  }
+
+  if [[ "$run_selftest" -eq 1 ]]; then
+    names+=("clippy-changed self-test"); keys+=("selftest")
+    _bg_step selftest python3 .github/scripts/test_cmux_tui_clippy_changed.py &
+    p_self=$!
+  fi
+
+  names+=("ghostty-next"); keys+=("ghostty")
+  if [[ "$need_zig" -eq 1 ]]; then
+    names+=("zig"); keys+=("zig")
+    (
+      _bg_step ghostty ghostty_next
+      _bg_step zig ./scripts/install-zig-ci.sh
+    ) &
+    p_gh=$!
+  else
+    _bg_step ghostty ghostty_next &
+    p_gh=$!
+  fi
+
+  names+=("pinned go"); keys+=("go")
+  (
+    t0=$SECONDS; rc=0; prev_goroot="${GOROOT:-}"
+    use_pinned_go "$root" > "$tools/bg-go.log" 2>&1 || rc=$?
+    if [[ "$rc" -eq 0 && -n "${GOROOT:-}" && "$GOROOT" != "$prev_goroot" && -x "${GOROOT}/bin/go" ]]; then
+      printf "%s\n" "$GOROOT" > "$tools/bg-go.goroot"
+    fi
+    printf "%s\n" "$rc" > "$tools/bg-go.rc"
+    printf "%s\n" "$((SECONDS - t0))" > "$tools/bg-go.sec"
+  ) &
+  p_go=$!
+
+  names+=("clippy base seed"); keys+=("seed")
+  _bg_step seed bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR" &
+  p_seed=$!
+
+  names+=("clippy base verdict"); keys+=("verdict")
+  _bg_step verdict bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base" &
+  p_verdict=$!
+
+  [[ -z "$p_self" ]] || wait "$p_self" || true
+  wait "$p_gh" || true
+  wait "$p_go" || true
+  wait "$p_seed" || true
+  wait "$p_verdict" || true
+
+  if [[ -s "$tools/bg-go.goroot" ]]; then
+    go_root="$(cat "$tools/bg-go.goroot")"
+    export PATH="$go_root/bin:$PATH" GOROOT="$go_root"
+  fi
+
+  local i
+  for ((i = 0; i < ${#keys[@]}; i++)); do
+    name="${names[$i]}"
+    log="$tools/bg-${keys[$i]}.log"
+    rc_file="$tools/bg-${keys[$i]}.rc"
+    sec_file="$tools/bg-${keys[$i]}.sec"
+    rc="$(cat "$rc_file" 2>/dev/null || echo 1)"
+    sec="$(cat "$sec_file" 2>/dev/null || echo 0)"
+    echo "=== step $name: (parallel setup)"
+    [[ -f "$log" ]] && cat "$log"
+    last_rc=$rc
+    if [[ "$rc" -eq 0 ]]; then
+      step_rows+=("$name"$'\t'"pass"$'\t'"$sec")
+    else
+      step_rows+=("$name"$'\t'"FAIL (exit $rc)"$'\t'"$sec")
+      [[ "$first_rc" -ne 0 ]] || first_rc=$rc
+    fi
+  done
+}
+
 if [[ "$mode" == clippy-changed ]]; then
   # cmux-tui-spec.yml `clippy (changed cmux-tui packages)`.
   base="$(required_base "$workspace")"
@@ -479,6 +882,17 @@ if [[ "$mode" == clippy-changed ]]; then
     step_rows+=("clippy-changed inputs"$'\t'"pass (none changed)"$'\t'"0")
     finish
   fi
+  clippy_prism_state="$(mktemp -t clippy-prism-state.XXXXXX)"
+  clippy_prism_verdict="$(mktemp -t clippy-prism-verdict.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode clippy-changed --base "$base" \
+        --state "$clippy_prism_state" --verdict-out "$clippy_prism_verdict"; then
+    [[ ! -s "$clippy_prism_verdict" ]] || cat "$clippy_prism_verdict"
+    step_rows+=("clippy-changed"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$clippy_prism_state" "$clippy_prism_verdict"
+    finish
+  fi
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline
   # No incremental compile, as cmux-tui-rust-check.sh's channel roll (#56014). sccache 0.17 refuses every
   # incremental unit, so each workspace crate was checked from nothing in both clippy runs: on 2026-11-26 the step
@@ -488,15 +902,22 @@ if [[ "$mode" == clippy-changed ]]; then
   # reach comes from the shared cache, as the registry crates already do; the lint flags, targets and verdict are the
   # same. head-check sets it too: the two share this target, and a different setting would recheck it all.
   export CARGO_INCREMENTAL=0
-  step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
+  # Match cmux-tui-clippy-seed.yml and compile-rust so acpmux-build-id / cmux-build-identity stay
+  # fresh against the base seed and never invalidate the shared warm target across commits.
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "ghostty-next" ghostty_next
-  if ! command -v zig >/dev/null 2>&1; then
-    step "zig" ./scripts/install-zig-ci.sh
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" clippy
+  if clippy_preseed_noop "$base"; then
+    changed_host="$(git diff --no-renames --name-only "$base" HEAD 2>/dev/null || true)"
+    if [[ -n "$changed_host" ]] && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf "%s\n" "$changed_host"); then
+      step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
+      step_rows+=("cargo clippy --all-targets on changed cmux-tui packages"$'\t'"pass (no workspace package)"$'\t'"0")
+      step_rows+=("Cloud host identity tests"$'\t'"pass (no workspace package)"$'\t'"0")
+      step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"pass (no workspace package)"$'\t'"0")
+      finish
+    fi
   fi
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
-  step "pinned go" use_pinned_go "$root"
   # The target lives in the checkout's .build, which a fleet worker's warm cargo slot keeps between steps at one
   # path (HQ build-fleet step_warm.go; the worker measures the slot, counts it against its disk floor and wipes it
   # over its cap), so the next step rechecks only what changed. Before, it was cmux-tui/target in a fresh checkout:
@@ -504,34 +925,84 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold step (no free slot) builds it in its own checkout as before, and the worker removes it with the checkout.
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
-  # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
-  # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
-  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
-  # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml): a member the base already fails to compile and this
-  # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
-  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
+  # Run independent setup steps (self-test, ghostty-next/zig, pinned go, base verdict) concurrently
+  # with the cold clippy-base-seed restore so they hide behind it instead of adding serial wall time.
+  run_clippy_parallel_setup "$base" 1
+  ensure_clippy_workspace_hack_marker
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
   clippy_stay_serial=0
+  export CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1
   step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base"
   clippy_rc=$last_rc
+  unset CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT
   unset CMUX_CLIPPY_BASE_RED_FILE
   if [[ "$clippy_stay_serial" -eq 1 ]]; then
     export CARGO_BUILD_JOBS=1
   fi
   host_identity() {
-    local changed log rc=0
+    local changed log rc=0 host_prism_state="" host_dev_debug host_fast_debug host_rustflags
+    local -a host_profile_args=()
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
         && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi
-    log="$(mktemp)"
-    (cd cmux-tui && cargo test --locked -p cmux-host --lib identity) 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-    [[ "$rc" -eq 0 ]] || return "$rc"
-    grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" || { echo "error: identity selected no test" >&2; return 1; }
+    host_dev_debug="${CARGO_PROFILE_DEV_DEBUG:-0}"
+    host_fast_debug="${CARGO_PROFILE_FAST_TEST_DEBUG:-$host_dev_debug}"
+    if [[ -f cmux-tui/Cargo.toml ]] && grep -q '^\[profile\.fast-test\]' cmux-tui/Cargo.toml 2>/dev/null; then
+      host_profile_args=(--profile fast-test)
+    fi
+    if [[ -f scripts/ci/cargo_test_verdict.py ]]; then
+      host_prism_state="$(mktemp "${TMPDIR:-/tmp}/host-identity-prism-state.XXXXXX")"
+      if env \
+          CARGO_PROFILE_DEV_DEBUG="$host_dev_debug" \
+          CARGO_PROFILE_FAST_TEST_DEBUG="$host_fast_debug" \
+          python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+            --repo "$root" --mode host-identity --state "$host_prism_state"; then
+        echo "Cloud host identity tests: reused verified pass from prismd L1 AC"
+        rm -f "$host_prism_state"
+        return 0
+      fi
+    fi
+    host_rustflags="${RUSTFLAGS:-}"
+    if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+        && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "$host_rustflags" != *-fuse-ld* && "$host_rustflags" != *linker=* ]]; then
+      local has_linker_override=0 var=""
+      while IFS= read -r var; do
+        [[ -n "$var" ]] || continue
+        if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
+        if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
+      done < <(compgen -v CARGO_TARGET_ || true)
+      if (( has_linker_override == 0 )); then
+        host_rustflags="${host_rustflags:+${host_rustflags} }-C link-arg=-fuse-ld=lld"
+      fi
+    fi
+    log="$(mktemp "${TMPDIR:-/tmp}/host-identity-test.XXXXXX")"
+    (
+      cd cmux-tui
+      export CARGO_PROFILE_DEV_DEBUG="$host_dev_debug"
+      export CARGO_PROFILE_FAST_TEST_DEBUG="$host_fast_debug"
+      if [[ -n "$host_rustflags" ]]; then export RUSTFLAGS="$host_rustflags"; fi
+      cargo test ${host_profile_args[@]+"${host_profile_args[@]}"} --locked -p cmux-host --lib identity
+    ) 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    if [[ "$rc" -ne 0 ]]; then
+      rm -f "$log" "$host_prism_state"
+      return "$rc"
+    fi
+    if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+      echo "error: identity selected no test" >&2
+      rm -f "$log" "$host_prism_state"
+      return 1
+    fi
+    rm -f "$log"
+    if [[ -n "$host_prism_state" && -s "$host_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$host_prism_state" >/dev/null 2>&1 || true
+    fi
+    rm -f "$host_prism_state"
   }
   step "Cloud host identity tests" host_identity
   # A red clippy step is a compile or manifest red (lints never fail it), so the check is already red. The ratchet
@@ -550,6 +1021,17 @@ if [[ "$mode" == clippy-changed ]]; then
     step "Rust panic ratchet on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
   unset CMUX_CLIPPY_BASE_VERDICT
+  if [[ -s "$tools/changed-lines-verdict" ]]; then
+    cat "$tools/changed-lines-verdict"
+  fi
+  if [[ "$first_rc" -eq 0 && -s "$clippy_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    if [[ -s "$tools/changed-lines-verdict" ]]; then
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$clippy_prism_state" --verdict-file "$tools/changed-lines-verdict" >/dev/null 2>&1 || true
+    else
+      python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$clippy_prism_state" >/dev/null 2>&1 || true
+    fi
+  fi
+  rm -f "$clippy_prism_state" "$clippy_prism_verdict"
   finish
 fi
 if [[ "$mode" == head-check ]]; then
@@ -557,24 +1039,101 @@ if [[ "$mode" == head-check ]]; then
   # cmux-app-ffi Cargo.lock, each green on its own base). Setup failures are no verdict (3), never a red head.
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base"
+  hc_prism_state="$(mktemp -t head-check-prism-state.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode head-check --base "$base" \
+        --state "$hc_prism_state"; then
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"pass (prismd)"$'\t'"0")
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$hc_prism_state"
+    finish
+  fi
   # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
-  ghostty_next || exit 3
-  if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
-  use_pinned_cargo "$root/cmux-tui" || exit 3
-  use_pinned_go "$root" || exit 3
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
+  hc_tmp="$(mktemp -d)"
+  (
+    ghostty_next || exit 3
+    if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
+  ) > "$hc_tmp/ghostty.log" 2>&1 &
+  hc_gh_pid=$!
+  (
+    use_pinned_cargo "$root/cmux-tui" none || exit 3
+    cargo_dir="$(dirname "$(cd "$root/cmux-tui" && rustup which cargo)")" || exit 3
+    printf "%s\n" "$cargo_dir" > "$hc_tmp/cargo.dir"
+  ) > "$hc_tmp/cargo.log" 2>&1 &
+  hc_cargo_pid=$!
+  (
+    prev_goroot="${GOROOT:-}"
+    use_pinned_go "$root" || exit 3
+    if [[ -n "${GOROOT:-}" && "$GOROOT" != "$prev_goroot" && -x "${GOROOT}/bin/go" ]]; then
+      printf "%s\n" "$GOROOT" > "$hc_tmp/go.goroot"
+    fi
+  ) > "$hc_tmp/go.log" 2>&1 &
+  hc_go_pid=$!
+  hc_rc=0
+  wait "$hc_gh_pid" || hc_rc=3
+  wait "$hc_cargo_pid" || hc_rc=3
+  wait "$hc_go_pid" || hc_rc=3
+  cat "$hc_tmp/ghostty.log" "$hc_tmp/cargo.log" "$hc_tmp/go.log" 2>/dev/null || true
+  if [[ "$hc_rc" -ne 0 ]]; then rm -rf "$hc_tmp"; exit 3; fi
+  if [[ -s "$hc_tmp/cargo.dir" ]]; then
+    export PATH="$(cat "$hc_tmp/cargo.dir"):$PATH"
+  fi
+  if [[ -s "$hc_tmp/go.goroot" ]]; then
+    hc_goroot="$(cat "$hc_tmp/go.goroot")"
+    export PATH="$hc_goroot/bin:$PATH" GOROOT="$hc_goroot"
+  fi
+  rm -rf "$hc_tmp"
+  prepare_clippy_seed_cargo_home
   cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
-  step "every Cargo.lock matches its manifests" python3 scripts/cmux-next/cargo-locks.py check --strict --base "$base"
+  # Both checks are read-only and head-check always runs both even on failure: overlap Cargo.lock
+  # validation (~8-18s) behind the foreground `cargo check --workspace` so it adds zero serial wall
+  # time while keeping deterministic step logs, summary row order, and first_rc precedence.
+  hc_locks_dir="$(mktemp -d)"
+  (
+    hc_locks_t0=$SECONDS
+    hc_locks_rc=0
+    python3 scripts/cmux-next/cargo-locks.py check --strict --base "$base" > "$hc_locks_dir/locks.log" 2>&1 || hc_locks_rc=$?
+    printf '%s\n' "$hc_locks_rc" > "$hc_locks_dir/locks.rc"
+    printf '%s\n' "$((SECONDS - hc_locks_t0))" > "$hc_locks_dir/locks.sec"
+  ) &
+  hc_locks_pid=$!
   # cmux-tui.yml's Linux clippy set (cmux-holder-v3 is a frozen fixture); --keep-going: one round finds every red crate.
-  step "cargo check --workspace --all-targets --locked (cmux-tui)" \
-    bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short'
+  hc_check_t0=$SECONDS
+  hc_check_rc=0
+  echo "=== step cargo check --workspace --all-targets --locked (cmux-tui): bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short'"
+  cargo_kache_heal_run bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short' || hc_check_rc=$?
+  hc_check_sec=$((SECONDS - hc_check_t0))
+  wait "$hc_locks_pid" || true
+  hc_locks_rc="$(cat "$hc_locks_dir/locks.rc" 2>/dev/null || echo 1)"
+  hc_locks_sec="$(cat "$hc_locks_dir/locks.sec" 2>/dev/null || echo 0)"
+  echo "=== step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base $base (overlapped)"
+  [[ -f "$hc_locks_dir/locks.log" ]] && cat "$hc_locks_dir/locks.log"
+  rm -rf "$hc_locks_dir"
+  if [[ "$hc_locks_rc" -eq 0 ]]; then
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"pass"$'\t'"$hc_locks_sec")
+  else
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"FAIL (exit $hc_locks_rc)"$'\t'"$hc_locks_sec")
+    [[ "$first_rc" -ne 0 ]] || first_rc=$hc_locks_rc
+  fi
+  if [[ "$hc_check_rc" -eq 0 ]]; then
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"pass"$'\t'"$hc_check_sec")
+  else
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"FAIL (exit $hc_check_rc)"$'\t'"$hc_check_sec")
+    [[ "$first_rc" -ne 0 ]] || first_rc=$hc_check_rc
+  fi
   if [[ "$first_rc" -ne 0 ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
+  elif [[ -s "$hc_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$hc_prism_state" >/dev/null 2>&1 || true
   fi
+  rm -f "$hc_prism_state"
   finish
 fi
 if [[ "$mode" == static-checks ]]; then
@@ -599,48 +1158,159 @@ if [[ "$mode" == land-gates ]]; then
   # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
   # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
   tree="$lg_dir/merge"
-  lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
+  lg_cleanup() { git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
   trap lg_cleanup EXIT
-  # The ci-stable overlay the checkout got (ci_infra_overlay.sh on Actions, the worker's overlayStepInfra on the
-  # pool) changed $root's scripts/ci, not the merge worktree's: cmux#79347's land gates (2026-12-10) ran the TIP
-  # tree's own scripts/ci, without command_lines or apt-retry.sh, and 63 test files failed that ci-stable passes
-  # (RFD 0284). Lay every scripts/ci file the checkout has changed or added over $tree's.
-  lg_overlay() {
-    local f n=0
-    while IFS= read -r f; do
-      [[ -n "$f" && -f "$root/$f" ]] || continue
-      mkdir -p "$tree/$(dirname "$f")" && cp -p "$root/$f" "$tree/$f" || exit 3
-      n=$((n + 1))
-    done < <(git -C "$root" ls-files -m -o --exclude-standard -- scripts/ci)
-    (( n == 0 )) || echo "land-gate checkout: $n scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
-  }
+  # When the launcher provides ci-stable (RFD 0284), each fresh worktree lays its scripts and tests directly from
+  # that checkout. Older launchers only overlaid scripts/ci on the initial checkout, so snapshot those files.
+  stable_root="${CMUX_CI_STABLE_ROOT:-}"
+  overlay_dir=""
+  overlay_count=0
+  if [[ -n "$stable_root" ]]; then
+    if [[ "$stable_root" != /* ]]; then
+      echo "land gates: CMUX_CI_STABLE_ROOT must be an absolute path" >&2
+      exit 3
+    fi
+  else
+    overlay_dir="$lg_dir/overlay"
+    git -C "$root" ls-files -z -m -o --exclude-standard -- scripts/ci > "$lg_dir/overlay-paths" || exit 3
+    while IFS= read -r -d '' f; do
+      [[ -f "$root/$f" ]] || continue
+      path="${f#scripts/ci/}"
+      mkdir -p "$(dirname "$overlay_dir/$path")" && cp -p "$root/$f" "$overlay_dir/$path" || exit 3
+      overlay_count=$((overlay_count + 1))
+    done < "$lg_dir/overlay-paths"
+    if (( overlay_count == 0 )); then
+      overlay_dir=""
+    fi
+  fi
   lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
-    git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
-    git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
-    git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+    # Ensure shallow clones have an unobstructed merge base before `git merge`: e.g. lg_newer_tip's --depth=25 fetch
+    # can re-truncate .git/shallow above HEAD's fork point, causing git merge to fail with "refusing to merge
+    # unrelated histories" and falsely blame a clean PR as a conflict.
+    if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] \
+        && ! has_unobstructed_merge_base "$1" "$head"; then
+      deepen_merge_base "$(parity_remote)" "$1" "$head" || true
+      if ! git -C "$root" merge-base "$1" "$head" >/dev/null 2>&1 \
+          && [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+        echo "land-gates: could not deepen shallow clone to find merge-base of $head and $1" >&2
+        exit 3
+      fi
+    fi
+    git -C "$root" -c gc.auto=0 -c maintenance.auto=false worktree remove --force "$tree" >/dev/null 2>&1 || true
+    git -C "$root" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false worktree add --quiet --detach "$tree" "$1" || exit 3
+    git -C "$tree" -c checkout.workers=0 -c gc.auto=0 -c maintenance.auto=false -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
       return 1
-    lg_overlay
+    if [[ -n "$stable_root" ]]; then
+      # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
+      # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
+      lg_rc=0
+      # --base: TIP, the gate's own base (never the pull request's); a staged copy rebased onto it by a clean
+      # 3-way merge that equals the tree's file is kept too, so a base edit after staging needs no restage.
+      if grep -Fq -- "--check-changed-file" "$stable_root/scripts/ci/staged_tests.py" 2>/dev/null; then
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" --base "$1" \
+          --check-changed-file "$lg_dir/changed" || lg_rc=$?
+        [[ "$lg_rc" -ne 1 ]] || exit 1
+        [[ "$lg_rc" -eq 0 ]] || exit 3
+      else
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" --base "$1" \
+          --changed-file "$lg_dir/changed" || lg_rc=$?
+        [[ "$lg_rc" -ne 1 ]] || exit 1
+        python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" \
+          --base "$1" || exit 3
+      fi
+    elif [[ -n "$overlay_dir" ]]; then
+      mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3
+      echo "land-gate checkout: $overlay_count scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
+    fi
     git -C "$tree" show --no-notes --no-show-signature --no-patch \
       --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
       echo "land-gate checkout: unavailable" >&2
-    steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
-    echo "routed land_gate steps: ${steps:-none}"
+    if grep -Fq -- "--only-land-gates" "$tree/scripts/ci/ci_steps.py" 2>/dev/null; then
+      lg_single_load=1
+      steps="routed"
+      : > "$lg_dir/routed-steps"
+    else
+      lg_single_load=0
+      steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
+      echo "routed land_gate steps: ${steps:-none}"
+    fi
   }
+  lg_single_load=0
+  judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
-    local remote now
+    local remote refs now is_shallow d
     remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
     if [[ -z "$remote" ]]; then
       remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
       [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
     fi
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" ||
+    # Check the remote tip SHA via ls-remote first (~0.3s) so an unchanged tip or a commit already
+    # available through local mirror alternates fetches 0 bytes. When a fetch is needed, never pass
+    # --depth=1000 on a non-shallow alternates-backed checkout (which forced a 1,000-commit shallow
+    # packfile taking 10-13 min on owned workers); advertise $tip via --negotiation-tip so only the
+    # delta transfers, and use a progressive depth ladder (25 -> 200 -> 1000) on shallow checkouts.
+    # A remote that does not answer is said, not read as an unmoved tip (cmux's origin-net.test.sh lints for it).
+    if ! refs="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch")"; then
+      echo "land gates: the remote did not answer for $requiredChecksBranch; judged at the recorded base ${tip:0:12}" >&2
       return 0
-    now="$(git -C "$root" rev-parse FETCH_HEAD)" || return 0
-    [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
+    fi
+    now="$(awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }' < <(printf '%s\n' "$refs"))"
+    if [[ -z "$now" || "$now" == "$tip" ]]; then
+      return 0
+    fi
+    if ! git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null; then
+      is_shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo false)"
+      if [[ "$is_shallow" == true ]]; then
+        # When $tip is already local, negotiate a plain delta fetch WITHOUT --depth first:
+        # --negotiation-tip="$tip" transfers only $tip..$now without overwriting .git/shallow
+        # (passing --depth=25 truncated .git/shallow above HEAD's fork point, breaking merge-base
+        # and forcing deepen_merge_base into --deepen=200 -> --deepen=1000 -> --unshallow).
+        if git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null; then
+          if ! _git_fetch_negotiated "$remote" "$now" "$tip"; then
+            if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip"; then
+              now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+            fi
+          fi
+        fi
+        if ! { git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+            git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; }; then
+          for d in 25 200 1000; do
+            if ! _git_fetch_negotiated "$remote" "$now" "$tip" "--depth=$d"; then
+              if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip" "--depth=$d"; then
+                now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+              fi
+            fi
+            if git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+                git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; then
+              break
+            fi
+          done
+        fi
+      else
+        if ! _git_fetch_negotiated "$remote" "$now" "$tip"; then
+          if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip"; then
+            now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+          else
+            return 0
+          fi
+        fi
+      fi
+    fi
+    [[ "$now" != "$tip" ]] && git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+      git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null && echo "$now"
     return 0
   }
-  if ! lg_merge "$tip"; then
+  # Judge ONCE, at the tip the land merges into. The recorded base can be behind that tip by the minutes a queued step
+  # waited, and a pass at the stale base that reads red used to be run again in full at the tip below: on the pool
+  # overflow (Blacksmith 8 vcpu) cmux#81291's two passes ran 24 + 19 min past the controller's 38m18s bound (3x the
+  # class p90 of 766 s) and the run was stopped as a "max run time" fault, 3 attempts running. A tip that does not
+  # merge keeps the recorded base's pass. Detector: tests/test_feat_parity_land_gates_base_tip.py.
+  if now="$(lg_newer_tip)" && [[ -n "$now" ]] && lg_merge "$now"; then
+    echo "land gates: $requiredChecksBranch moved to ${now:0:12} since the recorded base ${tip:0:12}; judged once, at the tip"
+    tip="$now"
+    judged_at_tip=1
+  elif ! lg_merge "$tip"; then
     echo "error: $head does not merge cleanly into $tip; update the branch" >&2
     step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
     first_rc=1
@@ -652,18 +1322,39 @@ if [[ "$mode" == land-gates ]]; then
   fi
   lg_run() {
     local rc=0
-    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+    if [[ "$lg_single_load" -eq 1 ]]; then
+      (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
+        python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" \
+        --only-land-gates --land-gates-names-out "$lg_dir/routed-steps" --fail-fast) || rc=$?
+    else
+      (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
+        python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps" --fail-fast) || rc=$?
+    fi
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"
   }
+  lg_relabel_last_row() { # PREFIX: replace "PREFIX (routed)" with the routed step list when single-load ran
+    [[ "$lg_single_load" -eq 1 ]] || return 0
+    local prefix="$1" actual="" last_idx=$((${#step_rows[@]} - 1)) row rest
+    (( last_idx >= 0 )) || return 0
+    actual="$(tr -s '[:space:]' ' ' < "$lg_dir/routed-steps" 2>/dev/null | sed 's/^ //; s/ $//' || true)"
+    row="${step_rows[$last_idx]}"
+    rest="${row#*$'\t'}"
+    if [[ -z "$actual" && "$last_rc" -eq 0 ]]; then
+      step_rows[$last_idx]="${prefix}"$'\t'"pass (none routed)"$'\t'"${rest#*$'\t'}"
+    elif [[ -n "$actual" ]]; then
+      step_rows[$last_idx]="${prefix} (${actual})"$'\t'"${rest}"
+    fi
+  }
   step "land gates ($steps)" lg_run
+  lg_relabel_last_row "land gates"
   # A red merged into the recorded base is judged again at the base's tip when the branch moved on since: the land
   # merges into the tip, and a fix that landed there in between is the land's too. cmux#78774 at 31106a1c
   # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
   # listed five workflows #76734 deleted; #78666 fixed the list on feat-cmux-next at 22:25Z, and the PR read red for
   # it. Only a red at the tip is the PR's. Detector: tests/test_feat_parity_land_gates_base_tip.py.
-  if [[ "$last_rc" -eq 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
+  if [[ "$last_rc" -eq 1 && "$judged_at_tip" -ne 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
     echo "land gates: red merged into the recorded base ${tip:0:12}; $requiredChecksBranch moved to ${now:0:12} since, and the land merges into that: judged there"
     if lg_merge "$now"; then
       unset 'step_rows[${#step_rows[@]}-1]'
@@ -674,6 +1365,7 @@ if [[ "$mode" == land-gates ]]; then
         step_rows+=("land gates at ${now:0:12}"$'\t'"pass (none routed)"$'\t'"0")
       else
         step "land gates at ${now:0:12} ($steps)" lg_run
+        lg_relabel_last_row "land gates at ${now:0:12}"
       fi
     else
       echo "land gates: $head does not merge cleanly into ${now:0:12}; the red at ${tip:0:12} stands" >&2
@@ -693,25 +1385,38 @@ if [[ "$mode" == compile-rust ]]; then
     step_rows+=("compile-rust inputs"$'\t'"pass (none changed)"$'\t'"0")
     finish
   fi
+  compile_prism_state="$(mktemp -t compile-rust-prism-state.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode compile-rust --base "$base" \
+        --state "$compile_prism_state"; then
+    step_rows+=("compile (changed cmux-tui crates)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$compile_prism_state"
+    finish
+  fi
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "ghostty-next" ghostty_next
-  if ! command -v zig >/dev/null 2>&1; then
-    step "zig" ./scripts/install-zig-ci.sh
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" none
+  if clippy_preseed_noop "$base"; then
+    step_rows+=("compile (changed cmux-tui crates)"$'\t'"pass (no workspace package)"$'\t'"0")
+    finish
   fi
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
-  step "pinned go" use_pinned_go "$root"
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
-  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
-  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
+  run_clippy_parallel_setup "$base" 0
+  ensure_clippy_workspace_hack_marker
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   cap_clippy_jobs
   clippy_stay_serial=0
   step "compile (changed cmux-tui crates)" clippy_changed_run --repo "$root" --base "$base" --lints-on-changed-lines
   unset CMUX_CLIPPY_BASE_VERDICT
+  if [[ "$first_rc" -eq 0 && -s "$compile_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$compile_prism_state" >/dev/null 2>&1 || true
+  fi
+  rm -f "$compile_prism_state"
   finish
 fi
 if [[ "$mode" == react-doctor ]]; then
@@ -724,20 +1429,57 @@ if [[ "$mode" == react-doctor ]]; then
   echo "projects: ${projects:-none}"
   if [[ -n "$projects" ]]; then
     rd_bun=1.4.4 rd_node=24.22.1
-    rd_tools() { # the workflow's Setup Bun and Setup Node pins, in the step's .build when the host has others
-      local bdir="$root/.build/tools/bun-$rd_bun" ndir="$root/.build/tools/node-$rd_node" arch
+    rd_tools() { # the workflow's Setup Bun and Setup Node pins, cached under CMUX_CI_CACHE_DIR/tools (else .build/tools)
+      local tools_dir="" node_os="" arch="" bdir="" ndir="" need_bun=0 need_node=0 p_bun="" p_node="" rc_bun=0 rc_node=0
       if [[ "$(bun --version 2>/dev/null || true)" != "$rd_bun" ]]; then
-        [[ -x "$bdir/bin/bun" ]] || { mkdir -p "$bdir"; curl -fsSL https://bun.sh/install | BUN_INSTALL="$bdir" bash -s "bun-v$rd_bun" >/dev/null || return 3; }
-        PATH="$bdir/bin:$PATH"
+        need_bun=1
       fi
       if [[ "$(node --version 2>/dev/null || true)" != "v$rd_node" ]]; then
-        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "error: no node for $(uname -m)" >&2; return 3 ;; esac
-        if [[ ! -x "$ndir/bin/node" ]]; then
-          mkdir -p "$ndir"
-          curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-linux-$arch.tar.xz" | tar -xJ -C "$ndir" --strip-components=1 || return 3
-        fi
-        PATH="$ndir/bin:$PATH"
+        need_node=1
       fi
+      if [[ "$need_bun" -eq 1 || "$need_node" -eq 1 ]]; then
+        tools_dir="$(parity_tools_dir)"
+        bdir="$tools_dir/bun-$rd_bun"
+      fi
+      if [[ "$need_node" -eq 1 ]]; then
+        node_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "error: no node for $(uname -m)" >&2; return 3 ;; esac
+        ndir="$tools_dir/node-v$rd_node-$node_os-$arch"
+      fi
+      if [[ "$need_bun" -eq 1 && ! -x "$bdir/bin/bun" ]]; then
+        (
+          stage="$(mktemp -d "$tools_dir/.bun-$rd_bun.XXXXXX")" || exit 3
+          if ! curl -fsSL https://bun.sh/install | BUN_INSTALL="$stage" bash -s "bun-v$rd_bun" >/dev/null; then
+            rm -rf "$stage"
+            exit 3
+          fi
+          if ! mv "$stage" "$bdir" 2>/dev/null; then
+            rm -rf "$stage"
+            [[ -x "$bdir/bin/bun" ]] || exit 3
+          fi
+        ) &
+        p_bun=$!
+      fi
+      if [[ "$need_node" -eq 1 && ! -x "$ndir/bin/node" ]]; then
+        (
+          stage="$(mktemp -d "$tools_dir/.node-v$rd_node.XXXXXX")" || exit 3
+          if [[ "$node_os" == linux ]]; then
+            curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-$node_os-$arch.tar.xz" | tar -xJ -C "$stage" --strip-components=1 || { rm -rf "$stage"; exit 3; }
+          else
+            curl -fsSL "https://nodejs.org/dist/v$rd_node/node-v$rd_node-$node_os-$arch.tar.gz" | tar -xz -C "$stage" --strip-components=1 || { rm -rf "$stage"; exit 3; }
+          fi
+          if ! mv "$stage" "$ndir" 2>/dev/null; then
+            rm -rf "$stage"
+            [[ -x "$ndir/bin/node" ]] || exit 3
+          fi
+        ) &
+        p_node=$!
+      fi
+      [[ -z "$p_bun" ]] || wait "$p_bun" || rc_bun=$?
+      [[ -z "$p_node" ]] || wait "$p_node" || rc_node=$?
+      [[ "$rc_bun" -eq 0 && "$rc_node" -eq 0 ]] || return 3
+      [[ "$need_bun" -eq 0 ]] || PATH="$bdir/bin:$PATH"
+      [[ "$need_node" -eq 0 ]] || PATH="$ndir/bin:$PATH"
       export PATH
       echo "bun $(bun --version), node $(node --version)"
     }
@@ -752,12 +1494,21 @@ fi
 # .build when the host has another. No pin the reader accepts stops the step.
 web_bun_pin="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/../webviews_bun_version.py" "$root/webviews/package.json")" || exit 3
 ensure_web_bun() {
-  local dir="$root/.build/tools/bun-$web_bun_pin"
+  local tools_dir dir stage
+  tools_dir="$(parity_tools_dir)"
+  dir="$tools_dir/bun-$web_bun_pin"
   if [[ "$(bun --version 2>/dev/null || true)" != "$web_bun_pin" ]]; then
     if [[ ! -x "$dir/bin/bun" ]]; then
       echo "installing bun $web_bun_pin into $dir"
-      mkdir -p "$dir"
-      curl -fsSL https://bun.sh/install | BUN_INSTALL="$dir" bash -s "bun-v$web_bun_pin" >/dev/null || return 3
+      stage="$(mktemp -d "$tools_dir/.bun-$web_bun_pin.XXXXXX")" || return 3
+      if ! curl -fsSL https://bun.sh/install | BUN_INSTALL="$stage" bash -s "bun-v$web_bun_pin" >/dev/null; then
+        rm -rf "$stage"
+        return 3
+      fi
+      if ! mv "$stage" "$dir" 2>/dev/null; then
+        rm -rf "$stage"
+        [[ -x "$dir/bin/bun" ]] || return 3
+      fi
     fi
     PATH="$dir/bin:$PATH"
     export PATH
@@ -786,3 +1537,4 @@ step "typecheck" web_typecheck
 step "lint:complexity" bun run lint:complexity
 step "unit tests" ./scripts/run-tests.sh
 finish
+

@@ -668,10 +668,7 @@ pub(super) fn op(request: &Value) -> OpResult {
     if let Some(colors) = &r.colors {
         let tints: serde_json::Map<String, Value> = Tint::ALL
             .iter()
-            .map(|t| {
-                let key = serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_owned));
-                (key.unwrap_or_default(), json!(colors.color_for(*t)))
-            })
+            .map(|t| (t.as_str().to_owned(), json!(colors.color_for(*t))))
             .collect();
         out.insert("colors".into(), Value::Object(tints));
     }

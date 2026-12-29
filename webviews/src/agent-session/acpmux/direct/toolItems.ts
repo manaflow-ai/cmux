@@ -37,7 +37,7 @@ export function toolDiffs(content: any, locations: any): AcpmuxFileDiff[] | unde
       line: lines.get(item.path),
     };
     if (item.fragment === true || item._meta?.acpmux?.fragment === true) diff.fragment = true;
-    const canonical = canonicalOf(item).canonical;
+    const canonical = canonicalPathOf(item);
     if (canonical) diff.canonical = canonical;
     diffs.push(diff);
   }
@@ -47,23 +47,25 @@ export function toolDiffs(content: any, locations: any): AcpmuxFileDiff[] | unde
 /// The canonical path acpmux recorded beside an item's path (hub/tool_paths.rs), as `canonical`:
 /// a `diff` item's or location's `_meta.acpmux.canonicalPath`, or a diff this page placed again.
 /// Composed (NFC), as every canonical path the page compares is (turnCheckpoint.ts `checkpointFiles`).
-function canonicalOf(item: any): { canonical?: string } {
+function canonicalPathOf(item: any): string | undefined {
   const canonical = item?._meta?.acpmux?.canonicalPath ?? item?.canonical;
-  return typeof canonical === "string" && canonical ? { canonical: canonical.normalize("NFC") } : {};
+  return typeof canonical === "string" && canonical ? canonical.normalize("NFC") : undefined;
 }
 
-/// A call's locations with their canonical paths read (`canonicalOf`).
+/// A call's locations with their canonical paths read (`canonicalPathOf`).
 function readLocations(locations: any): AcpmuxLocation[] | undefined {
   if (!Array.isArray(locations)) return undefined;
-  return locations.map((location: any) =>
-    location && typeof location === "object" ? { ...location, ...canonicalOf(location) } : location,
-  );
+  return locations.map((location: any) => {
+    if (!location || typeof location !== "object") return location;
+    const canonical = canonicalPathOf(location);
+    return canonical ? { ...location, canonical } : { ...location };
+  });
 }
 
 /// The input's file and the canonical path acpmux recorded for it on the update (`_meta.acpmux`).
 function inputPath(update: any): { path: string; canonical: string } | undefined {
   const path = update.rawInput?.file_path;
-  const { canonical } = canonicalOf(update);
+  const canonical = canonicalPathOf(update);
   return typeof path === "string" && canonical ? { path, canonical } : undefined;
 }
 
@@ -80,11 +82,11 @@ const CREATED_RESULT = /^\s*File created successfully at\b/;
 export function inputDiffs(rawInput: any, result?: string, canonical?: string): AcpmuxFileDiff[] | undefined {
   const path = rawInput?.file_path;
   if (typeof path !== "string" || !path) return undefined;
-  const mark = {
-    fragment: true as const,
-    fromInput: true as const,
-    ...(canonical ? { canonical } : {}),
+  const mark: { fragment: true; fromInput: true; canonical?: string } = {
+    fragment: true,
+    fromInput: true,
   };
+  if (canonical) mark.canonical = canonical;
   if (typeof rawInput.content === "string")
     return result !== undefined && CREATED_RESULT.test(result)
       ? [{ path, newText: rawInput.content, ...mark }]
@@ -143,15 +145,15 @@ export function mergeToolItem(
   at?: number,
 ): AcpmuxActivity {
   const before = previous?.tool;
-  const provenance =
-    typeof update._meta?.claude?.tool === "string" || typeof update._meta?.claudeCode?.toolName === "string"
-      ? {
-          ...(typeof update._meta?.claude?.tool === "string" ? { claudeTool: update._meta.claude.tool } : {}),
-          ...(typeof update._meta?.claudeCode?.toolName === "string"
-            ? { claudeCodeToolName: update._meta.claudeCode.toolName }
-            : {}),
-        }
-      : before?.provenance;
+  const claudeTool = typeof update._meta?.claude?.tool === "string" ? update._meta.claude.tool : undefined;
+  const claudeCodeToolName =
+    typeof update._meta?.claudeCode?.toolName === "string" ? update._meta.claudeCode.toolName : undefined;
+  let provenance = before?.provenance;
+  if (claudeTool !== undefined || claudeCodeToolName !== undefined) {
+    provenance = {};
+    if (claudeTool !== undefined) provenance.claudeTool = claudeTool;
+    if (claudeCodeToolName !== undefined) provenance.claudeCodeToolName = claudeCodeToolName;
+  }
   // The subagent a SendMessage goes to, as the daemon names it: a v1 update's `recipient` (from its
   // record's `_meta.acpmux.recipient`, `withRecipient`) or a v2 tool row's field of that name.
   const recipient = typeof update.recipient === "string" && update.recipient ? update.recipient : before?.recipient;
@@ -187,40 +189,41 @@ export function mergeToolItem(
         ? undefined
         : (inputDiffs(rawInput ?? storedInput(before?.inputSummary), result, input?.canonical) ?? placed);
   }
+  const tool: NonNullable<AcpmuxActivity["tool"]> = {
+    id: callId,
+    title: String(update.title ?? update.name ?? before?.title ?? callId),
+    kind,
+    status,
+    inputSummary: hasRawInput ? JSON.stringify(rawInput) : before?.inputSummary,
+    output:
+      output ||
+      formattedOutput(update.rawOutput) ||
+      terminalOutput(update, before?.output) ||
+      (update.content === undefined ? before?.output : undefined),
+    command: shellCommand(rawInput) ?? before?.command,
+    description: callDescription(rawInput) ?? before?.description,
+    exitCode: exitCode(update) ?? before?.exitCode,
+    startedAt: before?.startedAt ?? at,
+    endedAt: before?.endedAt ?? (ended ? at : undefined),
+    locations,
+    images: update.content === undefined ? before?.images : imagesFromContent(update.content),
+    diffs,
+  };
+  // A shell that went to the background stays there as its call's result comes in.
+  if (before?.background) tool.background = before.background;
+  // An approval stays on its call as the call's result comes in.
+  if (before?.approved) tool.approved = true;
+  // A call whose oldest output went with its records stays marked as later output comes in.
+  if (before?.earlierOutput) tool.earlierOutput = true;
+  // What a background task's end left on it (`attachReaction`) stays as later updates come in.
+  if (before?.reaction) tool.reaction = before.reaction;
+  if (input) tool.inputPath = input;
+  if (provenance) tool.provenance = provenance;
+  if (recipient) tool.recipient = recipient;
   return {
     kind: "tool",
     text: String(title ?? previous?.text ?? callId),
-    tool: {
-      id: callId,
-      title: String(update.title ?? update.name ?? before?.title ?? callId),
-      kind,
-      status,
-      inputSummary: hasRawInput ? JSON.stringify(rawInput) : before?.inputSummary,
-      output:
-        output ||
-        formattedOutput(update.rawOutput) ||
-        terminalOutput(update, before?.output) ||
-        (update.content === undefined ? before?.output : undefined),
-      command: shellCommand(rawInput) ?? before?.command,
-      description: callDescription(rawInput) ?? before?.description,
-      exitCode: exitCode(update) ?? before?.exitCode,
-      startedAt: before?.startedAt ?? at,
-      endedAt: before?.endedAt ?? (ended ? at : undefined),
-      // A shell that went to the background stays there as its call's result comes in.
-      ...(before?.background ? { background: before.background } : {}),
-      // An approval stays on its call as the call's result comes in.
-      ...(before?.approved ? { approved: true as const } : {}),
-      // A call whose oldest output went with its records stays marked as later output comes in.
-      ...(before?.earlierOutput ? { earlierOutput: true as const } : {}),
-      // What a background task's end left on it (`attachReaction`) stays as later updates come in.
-      ...(before?.reaction ? { reaction: before.reaction } : {}),
-      locations,
-      ...(input ? { inputPath: input } : {}),
-      images: update.content === undefined ? before?.images : imagesFromContent(update.content),
-      diffs,
-      ...(provenance ? { provenance } : {}),
-      ...(recipient ? { recipient } : {}),
-    },
+    tool,
   };
 }
 
@@ -347,8 +350,15 @@ export function appendThought(items: AcpmuxActivity[], text: string, at?: number
   const last = items.at(-1);
   if (last?.kind === "thought" && !last.tool) {
     const next = items.slice();
-    next[next.length - 1] = { ...last, text: last.text + text, ...(at !== undefined && { endedAt: at }) };
+    const updated: AcpmuxActivity = { ...last, text: last.text + text };
+    if (at !== undefined) updated.endedAt = at;
+    next[next.length - 1] = updated;
     return next;
   }
-  return [...items, { kind: "thought", text, ...(at !== undefined && { startedAt: at, endedAt: at }) }];
+  const added: AcpmuxActivity = { kind: "thought", text };
+  if (at !== undefined) {
+    added.startedAt = at;
+    added.endedAt = at;
+  }
+  return [...items, added];
 }

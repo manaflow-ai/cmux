@@ -12,14 +12,15 @@ export type TrustRoute = (refusal: TrustRefusal, again?: () => void, declined?: 
 export function trustRefusal(error: unknown): TrustRefusal | undefined {
   if (!isTrustRefusal(error)) return undefined;
   const fields = error as { reason: TrustRefusal["reason"]; cwd?: unknown };
-  return {
-    reason: fields.reason,
-    ...(typeof fields.cwd === "string" && fields.cwd ? { cwd: fields.cwd } : {}),
-  };
+  return typeof fields.cwd === "string" && fields.cwd
+    ? { reason: fields.reason, cwd: fields.cwd }
+    : { reason: fields.reason };
 }
 
 export function harnessRefusal(entry: { unavailable?: unknown; probeError?: unknown } | undefined): string | undefined {
-  for (const reason of [entry?.unavailable, entry?.probeError]) if (typeof reason === "string" && reason) return reason;
+  if (!entry) return undefined;
+  if (typeof entry.unavailable === "string" && entry.unavailable) return entry.unavailable;
+  if (typeof entry.probeError === "string" && entry.probeError) return entry.probeError;
   return undefined;
 }
 

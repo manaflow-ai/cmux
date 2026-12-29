@@ -106,35 +106,34 @@ export const idleRun: RunState = { phase: "idle", back: "idle", failed: false };
 export function runReducer(state: RunState, event: RunEvent): RunState {
   if (event.type === "start") {
     if (state.phase === "running") return state;
-    return {
-      phase: "running",
-      back: state.phase,
-      failed: false,
-      ...(event.run ? { running: event.run } : {}),
-      ...(state.target === undefined ? {} : { target: state.target }),
-      ...(state.pr === undefined ? {} : { pr: state.pr }),
-    };
+    const next: RunState = { phase: "running", back: state.phase, failed: false };
+    if (event.run) next.running = event.run;
+    if (state.target !== undefined) next.target = state.target;
+    if (state.pr !== undefined) next.pr = state.pr;
+    return next;
   }
-  const kept = {
-    ...(state.target === undefined ? {} : { target: state.target }),
-    ...(state.pr === undefined ? {} : { pr: state.pr }),
-  };
   if (!event.ok) {
-    return {
+    const next: RunState = {
       phase: state.back,
       back: state.back,
       failed: true,
       failure: customizeFailureKey(event.output),
-      ...kept,
     };
+    if (state.target !== undefined) next.target = state.target;
+    if (state.pr !== undefined) next.pr = state.pr;
+    return next;
   }
   const { run } = event;
   if (run.customize === "try") {
-    const pr = PR_TARGET_RE.test(run.target) ? { pr: run.target } : {};
-    return { phase: "tried", back: "tried", failed: false, target: run.target, ...pr };
+    const next: RunState = { phase: "tried", back: "tried", failed: false, target: run.target };
+    if (PR_TARGET_RE.test(run.target)) next.pr = run.target;
+    return next;
   }
   const phase: RunPhase = run.customize === "keep" ? "kept" : run.customize === "go" ? "went" : "reverted";
-  return { phase, back: phase, failed: false, ...kept };
+  const next: RunState = { phase, back: phase, failed: false };
+  if (state.target !== undefined) next.target = state.target;
+  if (state.pr !== undefined) next.pr = state.pr;
+  return next;
 }
 
 // Shared + persisted customize state by card `answerKey`: keeps the transcript card and any pinned
@@ -151,6 +150,7 @@ const MAX_MEMORY_RUNS = 200;
 let persistedRuns: Map<string, PersistedRun> | undefined;
 const memoryRuns = new Map<string, RunState>();
 const runListeners = new Map<string, Set<() => void>>();
+const runListenerSnapshots = new Map<string, (() => void)[]>();
 
 function rememberMemoryRun(key: string, state: RunState): void {
   memoryRuns.delete(key);
@@ -182,8 +182,7 @@ function readPersistedRuns(): Map<string, PersistedRun> {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const record = parsed as Record<string, unknown>;
         for (const key in record) {
-          if (Object.prototype.hasOwnProperty.call(record, key) && isPersistedRun(record[key]))
-            clean.set(key, record[key] as PersistedRun);
+          if (Object.hasOwn(record, key) && isPersistedRun(record[key])) clean.set(key, record[key] as PersistedRun);
         }
       }
     }
@@ -200,11 +199,9 @@ function persistRun(key: string, state: RunState): void {
   }
   const runs = readPersistedRuns();
   runs.delete(key);
-  const entry: PersistedRun = {
-    phase: state.phase,
-    ...(state.target === undefined ? {} : { target: state.target }),
-    ...(state.pr === undefined ? {} : { pr: state.pr }),
-  };
+  const entry: PersistedRun = { phase: state.phase };
+  if (state.target !== undefined) entry.target = state.target;
+  if (state.pr !== undefined) entry.pr = state.pr;
   runs.set(key, entry);
   while (runs.size > RUNS_CAP) {
     const oldest = runs.keys().next().value;
@@ -233,13 +230,9 @@ export function customizeRunState(key: string): RunState {
   }
   const saved = readPersistedRuns().get(key);
   if (!saved) return idleRun;
-  const hydrated: RunState = {
-    phase: saved.phase,
-    back: saved.phase,
-    failed: false,
-    ...(saved.target === undefined ? {} : { target: saved.target }),
-    ...(saved.pr === undefined ? {} : { pr: saved.pr }),
-  };
+  const hydrated: RunState = { phase: saved.phase, back: saved.phase, failed: false };
+  if (saved.target !== undefined) hydrated.target = saved.target;
+  if (saved.pr !== undefined) hydrated.pr = saved.pr;
   rememberMemoryRun(key, hydrated);
   return hydrated;
 }
@@ -251,17 +244,37 @@ export function dispatchCustomizeRun(key: string, event: RunEvent): RunState {
   rememberMemoryRun(key, next);
   persistRun(key, next);
   const listeners = runListeners.get(key);
-  if (listeners) for (const listener of listeners) listener();
+  if (listeners && listeners.size > 0) {
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+    } else {
+      let snapshot = runListenerSnapshots.get(key);
+      if (!snapshot) {
+        snapshot = [...listeners];
+        runListenerSnapshots.set(key, snapshot);
+      }
+      for (let i = 0; i < snapshot.length; i += 1) {
+        const listener = snapshot[i]!;
+        if (listeners.has(listener)) listener();
+      }
+    }
+  }
   return next;
 }
 
 export function subscribeCustomizeRun(listener: () => void, key: string): () => void {
-  const listeners = runListeners.get(key) ?? new Set<() => void>();
-  runListeners.set(key, listeners);
+  let listeners = runListeners.get(key);
+  if (!listeners) {
+    listeners = new Set<() => void>();
+    runListeners.set(key, listeners);
+  }
   listeners.add(listener);
+  runListenerSnapshots.delete(key);
   return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0 && runListeners.get(key) === listeners) runListeners.delete(key);
+    if (listeners.delete(listener)) {
+      runListenerSnapshots.delete(key);
+      if (listeners.size === 0 && runListeners.get(key) === listeners) runListeners.delete(key);
+    }
   };
 }
 
@@ -269,6 +282,7 @@ export function resetCustomizeRunsForTest(): void {
   memoryRuns.clear();
   persistedRuns = undefined;
   runListeners.clear();
+  runListenerSnapshots.clear();
   try {
     globalThis.localStorage?.removeItem(RUNS_STORAGE_KEY);
   } catch {

@@ -28,4 +28,23 @@ fn the_watch_command_quotes_the_program() {
         "'/Applications/cmux NEXT.app/x/cmux' automation events agent-idle"
     );
     assert_eq!(watch_command("/tmp/it's/cmux", "a"), r"'/tmp/it'\''s/cmux' automation events a");
+    assert_eq!(watch_command("", "agent-idle"), "'' automation events agent-idle");
+}
+
+#[test]
+fn handoff_and_automation_id_formatters_match_reference() {
+    let hex_bytes = [
+        0x00, 0x0f, 0x10, 0x2a, 0x3b, 0x4c, 0x5d, 0x6e, 0x7f, 0x80, 0x91, 0xa2, 0xb3, 0xc4, 0xd5,
+        0xff,
+    ];
+    let expected_handoff =
+        format!("tp_{}", hex_bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let actual_handoff = crate::automation::format_handoff_id(&hex_bytes);
+    assert_eq!(actual_handoff, expected_handoff);
+    assert!(crate::automation::is_handoff_id(&actual_handoff));
+
+    let b32_bytes = [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55];
+    let auto_id = crate::automation::format_automation_id(&b32_bytes);
+    assert_eq!(auto_id, format!("auto_{}", crate::automation::base32(&b32_bytes, 20)));
+    assert_eq!(auto_id.len(), 25);
 }

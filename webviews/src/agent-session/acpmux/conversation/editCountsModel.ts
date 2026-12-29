@@ -12,11 +12,14 @@ export const editTotalsProbe: { count?: () => void } = {};
 /// (`toolFiles` with `known`: a Write over a file whose old contents are unknown adds nothing).
 /// Undefined when no call carried a diff, so a group without edits draws no count.
 export function editTotals(tools: readonly Tool[]): EditTotals | undefined {
+  if (tools.length === 0) return undefined;
   const files = toolFiles(tools, { known: true });
-  if (!files.length) return undefined;
+  const len = files.length;
+  if (len === 0) return undefined;
   let additions = 0;
   let deletions = 0;
-  for (const file of files) {
+  for (let i = 0; i < len; i += 1) {
+    const file = files[i]!;
     additions += file.additions;
     deletions += file.deletions;
   }
@@ -32,14 +35,38 @@ export function editTotals(tools: readonly Tool[]): EditTotals | undefined {
 type Entry = { edits: Tool[]; totals: EditTotals | undefined };
 const ENTRIES = 4;
 const totalsCache = new WeakMap<Tool, Entry[]>();
+const itemsTotalsCache = new WeakMap<readonly AcpmuxActivity[], EditTotals | null>();
 
-const sameEdits = (a: readonly Tool[], b: readonly Tool[]) =>
-  a.length === b.length && a.every((tool, at) => tool === b[at]);
+function matchesItemsAfterFirst(
+  entryEdits: readonly Tool[],
+  items: readonly AcpmuxActivity[],
+  startIdx: number,
+): boolean {
+  const expected = entryEdits.length;
+  let matched = 1;
+  for (let i = startIdx; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (tool && tool.diffs && tool.diffs.length > 0) {
+      if (matched >= expected || entryEdits[matched] !== tool) return false;
+      matched += 1;
+    }
+  }
+  return matched === expected;
+}
+
 /// `shorter` is where `longer` came from: the same edits, with more after them (a group that grew),
 /// or with its last one replaced by a newer snapshot of that call (an edit that changed).
-const grewFrom = (shorter: readonly Tool[], longer: readonly Tool[]) =>
-  shorter.length <= longer.length &&
-  shorter.every((tool, at) => tool === longer[at] || (at === shorter.length - 1 && tool.id === longer[at]!.id));
+function grewFrom(shorter: readonly Tool[], longer: readonly Tool[]): boolean {
+  const len = shorter.length;
+  if (len > longer.length) return false;
+  const last = len - 1;
+  for (let at = 0; at < len; at += 1) {
+    const tool = shorter[at]!;
+    const next = longer[at]!;
+    if (tool !== next && (at !== last || tool.id !== next.id)) return false;
+  }
+  return true;
+}
 
 /// A group's totals, counted again only when one of its edits changes. Items are immutable
 /// snapshots (direct.ts replaces only the call a chunk changed), so a call streaming its output, a
@@ -47,17 +74,49 @@ const grewFrom = (shorter: readonly Tool[], longer: readonly Tool[]) =>
 /// is an identity check per item, with no diff parsed again. A pure read of a module cache, so the
 /// React Compiler still optimizes the rows that call it.
 export function useEditTotals(items: readonly AcpmuxActivity[]): EditTotals | undefined {
-  const edits: Tool[] = [];
-  for (const item of items) if (item.tool?.diffs?.length) edits.push(item.tool);
-  const first = edits[0];
-  if (!first) return undefined;
-  const entries = totalsCache.get(first) ?? [];
-  const prior = entries.find((entry) => sameEdits(entry.edits, edits));
-  if (prior) return prior.totals;
+  const cachedByItems = itemsTotalsCache.get(items);
+  if (cachedByItems !== undefined) return cachedByItems === null ? undefined : cachedByItems;
+  const len = items.length;
+  let firstIdx = -1;
+  let first: Tool | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const tool = items[i]!.tool;
+    if (tool && tool.diffs && tool.diffs.length > 0) {
+      firstIdx = i;
+      first = tool;
+      break;
+    }
+  }
+  if (!first) {
+    itemsTotalsCache.set(items, null);
+    return undefined;
+  }
+  const entries = totalsCache.get(first);
+  if (entries !== undefined) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (matchesItemsAfterFirst(entry.edits, items, firstIdx + 1)) {
+        itemsTotalsCache.set(items, entry.totals ?? null);
+        return entry.totals;
+      }
+    }
+  }
+  const edits: Tool[] = [first];
+  for (let i = firstIdx + 1; i < len; i += 1) {
+    const tool = items[i]!.tool;
+    if (tool && tool.diffs && tool.diffs.length > 0) edits.push(tool);
+  }
   editTotalsProbe.count?.();
   const totals = editTotals(edits);
-  const kept = entries.filter((entry) => !grewFrom(entry.edits, edits));
-  totalsCache.set(first, [{ edits, totals }, ...kept].slice(0, ENTRIES));
+  const next: Entry[] = [{ edits, totals }];
+  if (entries !== undefined) {
+    for (let i = 0; i < entries.length && next.length < ENTRIES; i += 1) {
+      const entry = entries[i]!;
+      if (!grewFrom(entry.edits, edits)) next.push(entry);
+    }
+  }
+  totalsCache.set(first, next);
+  itemsTotalsCache.set(items, totals ?? null);
   return totals;
 }
 
