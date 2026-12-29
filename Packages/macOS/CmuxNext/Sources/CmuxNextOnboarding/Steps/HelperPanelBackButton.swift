@@ -8,10 +8,42 @@ import CmuxNextDesign
 /// over System Settings while cmux is in the background, so its hover tracks
 /// in any window, not only the key one.
 final class HelperPanelBackButton: NSButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let cornerRadius: CGFloat
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let isDark: Bool
+        let tint: ColorKey
+        let hoverFill: ColorKey
+        let pressedFill: ColorKey
+        let cornerRadius: CGFloat
+    }
+
     /// The button's side (a rounded square, as round as a tab).
     static let side: CGFloat = 28
     // The button draws its chevron in its own layer: the fill is that layer's background, under it.
     private(set) lazy var hover = ChromeHover(self, cornerRadius: Metrics.buttonCornerRadius, behindContent: true)
+    private var lastLayoutKey: LayoutKey?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onLayoutHover: (@MainActor () -> Void)?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     convenience init(target: AnyObject?, action: Selector?) {
         let image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: OnboardingStrings.back) ?? NSImage()
@@ -20,13 +52,12 @@ final class HelperPanelBackButton: NSButton {
         focusRingType = .none
         imagePosition = .imageOnly
         symbolConfiguration = .init(pointSize: 12, weight: TypeScale.emphasis)
-        contentTintColor = Palette.textSecondary
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityLabel(OnboardingStrings.back)
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: Self.side), heightAnchor.constraint(equalToConstant: Self.side),
         ])
-        hover.refresh(animated: false)
+        applyTheme()
     }
 
     /// The resting circle to lay under the button.
@@ -36,7 +67,11 @@ final class HelperPanelBackButton: NSButton {
 
     override func layout() {
         super.layout()
+        let key = LayoutKey(bounds: bounds, cornerRadius: Metrics.buttonCornerRadius)
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
         hover.layout()
+        onLayoutHover?()
     }
 
     override func updateTrackingAreas() {
@@ -49,6 +84,26 @@ final class HelperPanelBackButton: NSButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        hover.refresh(animated: false)
+        applyTheme()
+    }
+
+    func applyTheme() {
+        let isDark = themeTokens.isDark
+        let cornerRadius = Metrics.buttonCornerRadius
+        performWithTheme {
+            let tint = Palette.textSecondary
+            let key = AppliedThemeKey(
+                isDark: isDark,
+                tint: ColorKey(tint),
+                hoverFill: ColorKey(Palette.hoverFill),
+                pressedFill: ColorKey(Palette.pressedFill),
+                cornerRadius: cornerRadius
+            )
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            contentTintColor = tint
+            hover.refresh(animated: false)
+            onApplyTheme?()
+        }
     }
 }

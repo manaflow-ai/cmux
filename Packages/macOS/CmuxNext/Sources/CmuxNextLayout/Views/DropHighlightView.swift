@@ -13,7 +13,41 @@ import Observation
 /// `animated: false`). Glass styles draw through `OverlaySurfaceView`, so
 /// `OverlayMaterial.select` stays the one material choice.
 final class DropHighlightView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let rendererID: ObjectIdentifier
+        let style: DropOverlayStyle
+        let material: OverlayMaterial
+        let isDark: Bool
+        let drawsLines: Bool
+        let scale: CGFloat
+        let accent: ColorKey
+        let accentFill: ColorKey
+        let danger: ColorKey
+        let windowBackground: ColorKey
+        let glassTint: ColorKey
+        let textPrimary: ColorKey
+        let onAccent: ColorKey
+        let separator: ColorKey
+    }
+
     private var renderer: any DropOverlayRenderer
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
     private var targetSpring = AnimatedFrame(.zero, alpha: 0)
     private var regionSpring = AnimatedFrame(.zero)
     private var zone: DropOverlayZone = .center
@@ -50,12 +84,43 @@ final class DropHighlightView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        renderer.applyTheme()
+        applyThemeIfNeeded()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyThemeIfNeeded()
+    }
+
+    func applyThemeIfNeeded(force: Bool = false) {
+        let rendererID = ObjectIdentifier(renderer as AnyObject)
+        let style = renderer.style
+        let resolvedMaterial = material
+        let isDark = themeTokens.isDark
+        let drawsLines = Borders.drawsLines
+        let scale = window?.backingScaleFactor ?? 2
+        let key: AppliedThemeKey = performWithTheme {
+            AppliedThemeKey(
+                rendererID: rendererID,
+                style: style,
+                material: resolvedMaterial,
+                isDark: isDark,
+                drawsLines: drawsLines,
+                scale: scale,
+                accent: ColorKey(Palette.accent),
+                accentFill: ColorKey(Palette.accentFill),
+                danger: ColorKey(Palette.danger),
+                windowBackground: ColorKey(Palette.windowBackground),
+                glassTint: ColorKey(Palette.glassTint),
+                textPrimary: ColorKey(Palette.textPrimary),
+                onAccent: ColorKey(Palette.onAccent),
+                separator: ColorKey(Palette.separator)
+            )
+        }
+        guard force || appliedThemeKey != key else { return }
+        appliedThemeKey = key
         renderer.applyTheme()
+        onApplyTheme?()
     }
 
     // MARK: State for debug and tests
@@ -65,6 +130,7 @@ final class DropHighlightView: NSView {
     var material: OverlayMaterial { renderer.material ?? materialOverride ?? OverlayMaterial.current }
     func pinMaterial(_ material: OverlayMaterial?) {
         materialOverride = material
+        appliedThemeKey = nil
         renderer.pinMaterial(material)
     }
     /// The target rect as drawn now (this view's coordinates).
@@ -112,7 +178,7 @@ final class DropHighlightView: NSView {
             }
             // Theme changes and tunable changes re-apply colors on their own;
             // a new drag re-reads them once.
-            renderer.applyTheme()
+            applyThemeIfNeeded()
         }
         targetSpring.setTarget(target, alpha: 1)
         regionSpring.setTarget(region)
@@ -202,7 +268,7 @@ final class DropHighlightView: NSView {
         renderer.view.frame = bounds
         renderer.view.autoresizingMask = [.width, .height]
         addSubview(renderer.view)
-        renderer.applyTheme()
+        applyThemeIfNeeded(force: true)
     }
 
     /// Swaps the renderer when the style tunable changed.
@@ -227,7 +293,7 @@ final class DropHighlightView: NSView {
                 guard let self else { return }
                 self.refreshStyle()
                 if self.isShowing || !self.isHidden {
-                    self.renderer.applyTheme()
+                    self.applyThemeIfNeeded(force: true)
                     self.apply()
                     self.needsFrame()
                 }
