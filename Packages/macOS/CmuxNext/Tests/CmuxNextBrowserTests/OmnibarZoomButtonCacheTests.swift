@@ -43,5 +43,15 @@ import Testing
         button.updateLayer()
         #expect(textColorApplies == baselineTextApplies + 1)
         #expect(fillPaints == 3)
+
+        // AddressBarView.repaintInk() invokes zoomButton.repaintInk() without viewDidChangeEffectiveAppearance().
+        let beforeRepaintInk = textColorApplies
+        button.appearance = NSAppearance(named: .aqua)
+        button.needsDisplay = false
+        button.repaintInk()
+        #expect(button.needsDisplay)
+        #expect(textColorApplies == beforeRepaintInk + 1)
+        button.repaintInk()
+        #expect(textColorApplies == beforeRepaintInk + 1)
     }
 }

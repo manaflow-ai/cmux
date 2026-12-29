@@ -162,6 +162,10 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        repaintInk()
+    }
+
+    func repaintInk() {
         applyTextColor()
         needsDisplay = true
     }
