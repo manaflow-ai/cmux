@@ -17,6 +17,7 @@
 //! presentation snapshot (an `Arc` clone), then the session `state` lock for
 //! the ids; the names and titles are read after `state` is released.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -128,7 +129,7 @@ impl MuxFeedPlacesExt for Mux {
         // The same order every read: a terminal shown in two tabs names the
         // first by workspace, then by creation.
         let mut placed = placed;
-        placed.sort_by_key(|(_, _, surface, workspace)| (*workspace, *surface));
+        placed.sort_by_key_erased(|(_, _, surface, workspace)| (*workspace, *surface));
         for (surface, tab_id, surface_id, workspace) in placed {
             let position = index.tabs.len();
             let mut harness = None;

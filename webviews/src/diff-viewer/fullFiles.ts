@@ -260,12 +260,18 @@ export function useFullFiles({
       asked.current.ids.clear();
       return;
     }
-    const queue = items.filter(
-      (item) => !item.collapsed && !asked.current.ids.has(item.id) && fullFileRequest(item.fileDiff) != null,
-    );
+    const queue: DiffItem[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (!item.collapsed && !asked.current.ids.has(item.id) && fullFileRequest(item.fileDiff) != null) {
+        queue.push(item);
+      }
+    }
+    let queueHead = 0;
     const next = () => {
-      while (running.current < CONCURRENT_READS && queue.length > 0) {
-        const item = queue.shift()!;
+      while (running.current < CONCURRENT_READS && queueHead < queue.length) {
+        const item = queue[queueHead]!;
+        queueHead += 1;
         const request = fullFileRequest(item.fileDiff);
         if (request == null || asked.current.ids.has(item.id)) continue;
         asked.current.ids.add(item.id);

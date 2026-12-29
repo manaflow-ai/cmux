@@ -124,10 +124,17 @@ nonisolated extension CloudHomeState {
     /// used of 64, a closed socket, or an account change).
     mutating func snapshot(me: Participant) -> InboxSnapshot {
         inboxRev += 1
-        let open = Set(targets.keys).subtracting(entries.keys).subtracting(created).subtracting(removed)
-        let conversations = entries.keys.compactMap { joined($0) }
-            + created.subtracting(entries.keys).compactMap { joined($0) }
-            + open.compactMap { joined($0) }
+        var conversations: [CmuxHomeCore.ConversationSummary] = []
+        conversations.reserveCapacity(entries.count + created.count + targets.count)
+        for id in entries.keys {
+            if let summary = joined(id) { conversations.append(summary) }
+        }
+        for id in created where entries[id] == nil {
+            if let summary = joined(id) { conversations.append(summary) }
+        }
+        for id in targets.keys where entries[id] == nil && !created.contains(id) && !removed.contains(id) {
+            if let summary = joined(id) { conversations.append(summary) }
+        }
         return InboxSnapshot(me: me, conversations: conversations, rev: inboxRev)
     }
 
@@ -178,7 +185,16 @@ nonisolated extension CloudHomeState {
 
     /// The listed conversations that need a head, in a stable order.
     func missingHeads() -> [ConversationID] {
-        entries.keys.filter { needsHead($0) }.sorted { $0.rawValue < $1.rawValue }
+        var result: [ConversationID] = []
+        for (id, entry) in entries where targets[id] == nil {
+            if let head = heads[id] {
+                if entry.lastSeq > head.lastSeq { result.append(id) }
+            } else {
+                result.append(id)
+            }
+        }
+        if result.count > 1 { result.sort { $0.rawValue < $1.rawValue } }
+        return result
     }
 
     /// A participant for `conversation.create`, as a known head names it.

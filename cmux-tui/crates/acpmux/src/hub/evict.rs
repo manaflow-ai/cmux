@@ -19,6 +19,7 @@
 //! MB a chat (acpmux 233.5 to 190.3 MB).
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 #[path = "evict_index.rs"]
 mod index;
@@ -572,7 +573,7 @@ impl Hub {
         // After 0: its idle period does not keep a chat, only what `kept_because` finds in it.
         let mut due: Vec<Arc<Session>> =
             self.session_handles().into_iter().filter(|s| self.evictable(s, now, 0)).collect();
-        due.sort_by_key(|s| s.last_active.load(Ordering::Relaxed));
+        due.sort_by_key_erased(|s| s.last_active.load(Ordering::Relaxed));
         let mut left = 0;
         // Each handle moves into `evict` (see `evict_idle_chats`).
         for s in due {

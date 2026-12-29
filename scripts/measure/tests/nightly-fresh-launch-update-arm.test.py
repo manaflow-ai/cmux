@@ -203,6 +203,16 @@ class PageWait(unittest.TestCase):
         self.assertTrue(M.page_shown({"reveal.home.by_deadline": 4000.0}))
         self.assertFalse(M.page_shown({"first_window_frame_committed": 624.6, "reveal.home": 700.0}))
 
+    def test_agent_pane_paint_marks_end_the_page_wait(self):
+        self.assertTrue(M.page_shown({"agent_pane.newtab_painted": 1762.6}))
+        self.assertTrue(M.page_shown({"agent_pane.painted": 1500.0}))
+        os.write(self.write, b"chat_page.painted 1585.3\nagent_pane.newtab_painted 1762.6\n")
+        os.close(self.write)
+        started = __import__("time").monotonic()
+        M.wait_for_page(self.smoke(), self.Alive(), self.read, self.marks, timeout=5)
+        self.assertLess(__import__("time").monotonic() - started, 2.0)
+        self.assertIn("agent_pane.newtab_painted", self.smoke().read_marks(self.marks))
+
     def test_gives_up_at_its_timeout_without_a_page(self):
         os.write(self.write, b"reveal.pane 883.3\n")
         M.wait_for_page(self.smoke(), self.Alive(), self.read, self.marks, timeout=0.3)

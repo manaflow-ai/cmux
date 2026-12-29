@@ -2,6 +2,7 @@
 //! the home session's workspace store. The reducer is
 //! [`super::palette_usage`]; [`super::palette_usage_ops`] commits it.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
@@ -75,13 +76,13 @@ fn pick(prefix: &str, key: &str, entry: &palette_usage::Entry, last: bool) -> Va
 /// revision as a decimal string. `now_ms` only orders the arrays.
 pub(crate) fn snapshot_value(document: &Document, now_ms: u64) -> Value {
     let mut entries: Vec<_> = document.entries.iter().collect();
-    entries.sort_by(|left, right| {
+    entries.sort_by_erased(|left, right| {
         decayed(right.1, now_ms).total_cmp(&decayed(left.1, now_ms)).then(left.0.cmp(right.0))
     });
     let mut picks = Vec::new();
     for (prefix, rows) in &document.picks {
         let mut sorted: Vec<_> = rows.rows.iter().collect();
-        sorted.sort_by(|left, right| {
+        sorted.sort_by_erased(|left, right| {
             decayed_pick(right.1, now_ms)
                 .total_cmp(&decayed_pick(left.1, now_ms))
                 .then(left.0.cmp(right.0))

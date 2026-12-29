@@ -85,36 +85,55 @@ export type SyncPlanInput = {
  * the others moved). A row pushed down by an insert above is not "moved": its slide comes from
  * the layout delta, which the drawing layer measures.
  */
-function movedIds(before: readonly SyncRow[], after: readonly SyncRow[]): Set<string> {
-  const oldIndex = new Map(before.map((row, index) => [row.id, index] as const));
-  const common = after.filter((row) => oldIndex.has(row.id)).map((row) => row.id);
-  const seq = common.map((id) => oldIndex.get(id) as number);
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function movedIds(before: readonly SyncRow[], after: readonly SyncRow[]): ReadonlySet<string> {
+  if (before.length === 0 || after.length === 0) return EMPTY_STRING_SET;
+  const oldIndex = new Map<string, number>();
+  for (let i = 0; i < before.length; i += 1) oldIndex.set(before[i]!.id, i);
+  const common: string[] = [];
+  const seq: number[] = [];
+  for (let i = 0; i < after.length; i += 1) {
+    const id = after[i]!.id;
+    const old = oldIndex.get(id);
+    if (old !== undefined) {
+      common.push(id);
+      seq.push(old);
+    }
+  }
+  if (seq.length <= 1) return EMPTY_STRING_SET;
   // Patience LIS, O(n log n).
   const tails: number[] = [];
   const tailIndex: number[] = [];
   const previous: number[] = Array.from({ length: seq.length }, () => -1);
   for (let index = 0; index < seq.length; index += 1) {
+    const value = seq[index]!;
     let low = 0;
     let high = tails.length;
     while (low < high) {
       const mid = (low + high) >> 1;
-      if (tails[mid] < seq[index]) low = mid + 1;
+      if (tails[mid]! < value) low = mid + 1;
       else high = mid;
     }
-    tails[low] = seq[index];
+    tails[low] = value;
     tailIndex[low] = index;
-    previous[index] = low > 0 ? tailIndex[low - 1] : -1;
+    previous[index] = low > 0 ? tailIndex[low - 1]! : -1;
   }
+  if (tails.length === seq.length) return EMPTY_STRING_SET;
   const kept = new Set<string>();
-  for (let index = tails.length > 0 ? tailIndex[tails.length - 1] : -1; index >= 0; index = previous[index])
-    kept.add(common[index]);
-  return new Set(common.filter((id) => !kept.has(id)));
+  for (let index = tailIndex[tails.length - 1]!; index >= 0; index = previous[index]!) kept.add(common[index]!);
+  const moved = new Set<string>();
+  for (let i = 0; i < common.length; i += 1) {
+    const id = common[i]!;
+    if (!kept.has(id)) moved.add(id);
+  }
+  return moved;
 }
 
 /** The transition from `before` to `after`, keyed by id. */
 export function planSyncChange(input: SyncPlanInput): SyncPlan {
   const { before, after } = input;
-  const visible = input.visible ?? (() => true);
+  const visible = input.visible;
   const still: SyncPlan["still"] =
     before === undefined
       ? "initial"
@@ -125,27 +144,44 @@ export function planSyncChange(input: SyncPlanInput): SyncPlan {
           : input.direct
             ? "direct"
             : undefined;
-  const previous = new Map((before ?? []).map((row) => [row.id, row] as const));
-  const next = new Map(after.map((row) => [row.id, row] as const));
-  const moved = before ? movedIds(before, after) : new Set<string>();
+  const previous = new Map<string, SyncRow>();
+  if (before) {
+    for (let i = 0; i < before.length; i += 1) {
+      const row = before[i]!;
+      previous.set(row.id, row);
+    }
+  }
+  const next = new Set<string>();
+  const moved = before ? movedIds(before, after) : EMPTY_STRING_SET;
   const burst = moved.size > BURST_MOVE_LIMIT;
+  const overall = still ?? (burst ? "burst" : undefined);
   const rows: SyncRowPlan[] = [];
-  for (const row of after) {
+  for (let i = 0; i < after.length; i += 1) {
+    const row = after[i]!;
+    next.add(row.id);
     const was = previous.get(row.id);
     const kinds: SyncChangeKind[] = [];
+    let renamed = false;
     if (!was) kinds.push("insert");
     else {
       if (moved.has(row.id)) kinds.push("move");
-      if (was.title !== row.title) kinds.push("rename");
+      if (was.title !== row.title) {
+        kinds.push("rename");
+        renamed = true;
+      }
     }
-    rows.push({ id: row.id, kinds, animate: false });
-  }
-  for (const row of before ?? []) if (!next.has(row.id)) rows.push({ id: row.id, kinds: ["remove"], animate: false });
-  const overall = still ?? (burst ? "burst" : undefined);
-  for (const plan of rows) {
-    if (plan.kinds.length === 0 || overall !== undefined || !visible(plan.id)) continue;
     // Reduce Motion: only the rename crossfade survives.
-    plan.animate = input.reduced ? plan.kinds.includes("rename") : true;
+    const animate =
+      kinds.length > 0 && overall === undefined && (!visible || visible(row.id)) && (!input.reduced || renamed);
+    rows.push({ id: row.id, kinds, animate });
+  }
+  if (before) {
+    for (let i = 0; i < before.length; i += 1) {
+      const row = before[i]!;
+      if (next.has(row.id)) continue;
+      const animate = overall === undefined && (!visible || visible(row.id)) && !input.reduced;
+      rows.push({ id: row.id, kinds: ["remove"], animate });
+    }
   }
   return { still: overall, rows };
 }

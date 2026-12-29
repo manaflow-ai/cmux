@@ -44,7 +44,9 @@ export function mergeThoughts(items: readonly AcpmuxActivity[]): readonly Acpmux
       out.push(item);
       continue;
     }
-    const text = [last.text.trim(), item.text.trim()].filter(Boolean).join("\n\n");
+    const a = last.text.trim();
+    const b = item.text.trim();
+    const text = a && b ? `${a}\n\n${b}` : a || b;
     const before = thoughtDuration(last);
     const after = thoughtDuration(item);
     const ms = before === undefined && after === undefined ? undefined : (before ?? 0) + (after ?? 0);
@@ -85,31 +87,44 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
   /// them they kept.
   let lastQuiet: { rows: WeakRef<AcpmuxRow[]>; read: WeakRef<PrefixFlat<AcpmuxRow, AcpmuxRow>> } | undefined;
 
-  function quietPiece(row: AcpmuxRow, keepLast: boolean): readonly AcpmuxRow[] {
-    let next: AcpmuxRow | null;
-    if (keepLast) next = shapeRow(row, true, hide);
-    else if (shaped.has(row)) next = shaped.get(row)!;
-    else {
-      next = shapeRow(row, false, hide);
-      shaped.set(row, next);
+  function quietPiece(row: AcpmuxRow, keepLast: boolean): AcpmuxRow | null {
+    if (keepLast) return shapeRow(row, true, hide);
+    if (shaped.has(row)) return shaped.get(row)!;
+    const next = shapeRow(row, false, hide);
+    shaped.set(row, next);
+    return next;
+  }
+
+  function shapePieces(pieces: readonly AcpmuxRow[], keepLast: boolean): AcpmuxRow[] {
+    const out: AcpmuxRow[] = [];
+    const lastIndex = pieces.length - 1;
+    for (let index = 0; index < pieces.length; index++) {
+      const next = quietPiece(pieces[index]!, keepLast && index === lastIndex);
+      if (next) out.push(next);
     }
-    return next ? [next] : [];
+    return out;
   }
 
   /// One row as drawn: none for a step of quiet thoughts only (any thoughts, with `hide`), and a reply
   /// with reasoning in its text as its thoughts and its words (``inlineThoughtRows``).
   function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
     const pieces = inlineThoughtRows(row);
-    if (!pieces) return quietPiece(row, row.live === true || row.turnEndKept === true);
-    if (row.live === true || row.turnEndKept === true)
-      return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
-    return pieces.flatMap((piece) => quietPiece(piece, false));
+    const keepLast = row.live === true || row.turnEndKept === true;
+    if (!pieces) {
+      const next = quietPiece(row, keepLast);
+      return next ? [next] : [];
+    }
+    return shapePieces(pieces, keepLast);
   }
 
   /// The live last row as drawn: its thought that may still stream stays (``shapeRow`` `keepLast`).
   function liveRows(row: AcpmuxRow): readonly AcpmuxRow[] {
-    const pieces = inlineThoughtRows(row) ?? [row];
-    return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
+    const pieces = inlineThoughtRows(row);
+    if (!pieces) {
+      const next = quietPiece(row, true);
+      return next ? [next] : [];
+    }
+    return shapePieces(pieces, true);
   }
 
   const quietReads = new PrefixFlatCache<AcpmuxRow, AcpmuxRow>(quietRow);
@@ -335,5 +350,11 @@ export function thoughtParts(text: string): ThoughtPart[] {
 /// A thought's text as it draws: its headings without their marks, for Find's count.
 export function drawnThought(text: string): string {
   const parts = thoughtParts(text);
-  return parts.map((part) => ("title" in part ? part.title : part.text)).join("\n");
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const segment = "title" in part ? part.title : part.text;
+    out = i === 0 ? segment : `${out}\n${segment}`;
+  }
+  return out;
 }

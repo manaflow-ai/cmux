@@ -29,6 +29,8 @@ const BEAD = /\bcx-[a-z0-9]{3,}(?:\.\d+)*\b/i;
 /** A sentence cut with "…" or "..."; a menu command keeps its ellipsis ("Rename Workspace…"), as
     release-notes.py writes it. */
 const CUT = /(?<![A-Z][\w-]*)(?:…|\.\.\.)$/u;
+const TRAILING_PUNCT_RE = /[.!…\s]+$/u;
+const CATEGORY_ORDER: readonly string[] = ["new", "improved", "fixed", "security"];
 
 interface Row {
   title: string;
@@ -38,10 +40,13 @@ interface Row {
 }
 
 function key(text: string): string {
-  return text
-    .trim()
-    .replace(/[.!…\s]+$/u, "")
-    .toLowerCase();
+  return text.trim().replace(TRAILING_PUNCT_RE, "").toLowerCase();
+}
+
+function firstLine(text: string): string | null {
+  const nl = text.indexOf("\n");
+  const head = (nl < 0 ? text : text.slice(0, nl)).trim();
+  return head || null;
 }
 
 /** Cut, bead and (for machine lines) internal-work defects of each row, and titles seen twice. */
@@ -57,10 +62,14 @@ function rowDefects(where: NotesDefect["where"], rows: Row[], shown: boolean): N
     // The page and the card show the summary beside the title; the notes may carry both alike. A
     // multi-line description shows as written (model.ts readableItem), so only a one-line summary
     // that opens with the title echoes it.
-    const opens = !summary.includes("\n") && key(summary).startsWith(`${key(title)} `);
-    const echoes = summary && (key(summary) === key(title) || opens);
-    if (titles.has(key(title)) || (shown && echoes)) defects.push({ kind: "duplicate", where, text: title });
-    titles.add(key(title));
+    const titleKey = key(title);
+    let echoes = false;
+    if (shown && summary) {
+      const summaryKey = key(summary);
+      echoes = summaryKey === titleKey || (!summary.includes("\n") && summaryKey.startsWith(`${titleKey} `));
+    }
+    if (titles.has(titleKey) || echoes) defects.push({ kind: "duplicate", where, text: title });
+    titles.add(titleKey);
   }
   return defects;
 }
@@ -110,11 +119,9 @@ function pageRangeDefects(where: NotesDefect["where"], notes: ReleaseNotes[], la
 /** UpdateHighlights.pick: the What's New entries (New, Improved, Fixed, Security), else the
     highlights, else the summary lines; the first three, as the card and popup read them. */
 export function cardItems(notes: ReleaseNotes, language: string): UpdateHighlightItem[] {
-  const firstLine = (text: string) => text.split(/\r?\n/u)[0]?.trim() || null;
-  const order = ["new", "improved", "fixed", "security"];
-  const entries = [...(notes.whatsNew?.entries ?? [])].sort(
-    (a, b) => order.indexOf(a.category) - order.indexOf(b.category),
-  );
+  const entries = (notes.whatsNew?.entries ?? [])
+    .slice()
+    .sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category));
   const picked: UpdateHighlightItem[] = entries.length
     ? entries.map((e) => ({
         id: e.id,
@@ -142,39 +149,36 @@ export function blocksPublish(defect: NotesDefect): boolean {
   return defect.kind !== "internal";
 }
 
-function same(a: NotesDefect, b: NotesDefect): boolean {
-  return a.kind === b.kind && a.text === b.text;
-}
-
 /** Every defect of `notes` (one nightly) as people will see it; `previous` are the nightlies
     published before it, newest first (the first RANGE - 1 are read). */
 export function checkNightlyNotes(notes: ReleaseNotes, previous: ReleaseNotes[], language = "en"): NotesDefect[] {
   const before = previous.filter((n) => n.build !== notes.build).slice(0, RANGE - 1);
   const older = pageRangeDefects("page (10 nightlies)", before, language);
-  const defects = [
-    ...noteRows(notes, language).flatMap((rows) => rowDefects("notes", rows, false)),
-    ...pageRangeDefects("page (1 nightly)", [notes], language),
-    ...pageRangeDefects("page (10 nightlies)", [notes, ...before], language).filter(
-      (d) => !older.some((o) => same(o, d)),
-    ),
-    ...rowDefects(
-      "card",
-      cardItems(notes, language).map((i) => ({ title: i.title, summary: i.summary ?? "" })),
-      true,
-    ),
-  ];
+  const olderKeys = new Set<string>();
+  for (const defect of older) olderKeys.add(`${defect.kind}\0${defect.text}`);
+  const defects: NotesDefect[] = [];
+  for (const rows of noteRows(notes, language)) defects.push(...rowDefects("notes", rows, false));
+  defects.push(...pageRangeDefects("page (1 nightly)", [notes], language));
+  for (const defect of pageRangeDefects("page (10 nightlies)", [notes, ...before], language)) {
+    if (!olderKeys.has(`${defect.kind}\0${defect.text}`)) defects.push(defect);
+  }
+  const cardRows: Row[] = [];
+  for (const item of cardItems(notes, language)) cardRows.push({ title: item.title, summary: item.summary ?? "" });
+  defects.push(...rowDefects("card", cardRows, true));
   return dedupeDefects(defects);
 }
 
-/** Each defect once, the first of its (where, kind, text) kept, in order. One Map index of first
-    positions replaces a findIndex scan per defect (quadratic in the defect count). */
+/** Each defect once, the first of its (where, kind, text) kept, in order. */
 export function dedupeDefects(defects: readonly NotesDefect[]): NotesDefect[] {
-  const first = new Map<string, number>();
-  defects.forEach((d, i) => {
-    const key = `${d.where}\0${d.kind}\0${d.text}`;
-    if (!first.has(key)) first.set(key, i);
-  });
-  return defects.filter((d, i) => first.get(`${d.where}\0${d.kind}\0${d.text}`) === i);
+  const seen = new Set<string>();
+  const out: NotesDefect[] = [];
+  for (const defect of defects) {
+    const id = `${defect.where}\0${defect.kind}\0${defect.text}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(defect);
+  }
+  return out;
 }
 
 const LABELS: Record<DefectKind, string> = {

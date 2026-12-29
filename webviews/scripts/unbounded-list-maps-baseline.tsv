@@ -33,7 +33,6 @@ src/agent-session/acpmux/InspectorTiming.tsx	1
 src/agent-session/acpmux/needsYou/NeedsYou.tsx	2
 src/agent-session/acpmux/newtab/NewTabScreen.tsx	1
 src/agent-session/acpmux/NewTabPage.tsx	1
-src/agent-session/acpmux/paletteMenuModel.tsx	1
 src/agent-session/acpmux/PastChat.tsx	1
 src/agent-session/acpmux/PerfPanel.tsx	1
 src/agent-session/acpmux/permissions/Panel.tsx	1

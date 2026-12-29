@@ -5,6 +5,7 @@
 //! only ever signalled when both match.
 
 use cmux_hub_host::identity;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -118,6 +119,6 @@ pub(crate) fn live(dir: &Path, alive: impl Fn(&Record) -> bool) -> Vec<Record> {
             }
         }
     }
-    found.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+    found.sort_by_erased(|a, b| a.session_id.cmp(&b.session_id));
     found
 }

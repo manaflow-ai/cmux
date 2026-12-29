@@ -25,6 +25,9 @@ mod real_python;
 mod acpmux_daemon_switch;
 #[path = "../acpmux_peer.rs"]
 mod acpmux_peer;
+#[cfg(target_os = "macos")]
+#[path = "../acpmux_peer_moved.rs"]
+mod acpmux_peer_moved;
 #[path = "../acpmux_prompt_outcome.rs"]
 mod acpmux_prompt_outcome;
 #[path = "../acpmux_restart_cut.rs"]
@@ -134,20 +137,28 @@ mod compactor_warm;
 mod coordinator_contact;
 #[path = "../corpus.rs"]
 mod corpus;
+#[path = "../crash.rs"]
+mod crash;
 #[path = "../custom_pane_skill.rs"]
 mod custom_pane_skill;
 #[path = "../daemon_wire.rs"]
 mod daemon_wire;
 #[path = "../daemon_workspaces.rs"]
 mod daemon_workspaces;
+#[path = "../default_chief_keeps_existing.rs"]
+mod default_chief_keeps_existing;
 #[path = "../default_chief_repo_agnostic.rs"]
 mod default_chief_repo_agnostic;
 #[path = "../delta_edit.rs"]
 mod delta_edit;
+#[path = "../dm_daemon.rs"]
+mod dm_daemon;
 #[path = "../done_marker.rs"]
 mod done_marker;
 #[path = "../drafts_daemon.rs"]
 mod drafts_daemon;
+#[path = "../engine_offer.rs"]
+mod engine_offer;
 #[path = "../engine_presets.rs"]
 mod engine_presets;
 #[path = "../fake_hold.rs"]
@@ -156,10 +167,17 @@ mod fake_hold;
 mod fold_stop_unlogged;
 #[path = "../folder_context.rs"]
 mod folder_context;
+#[path = "../fresh_chief_first_run.rs"]
+mod fresh_chief_first_run;
+#[path = "../fresh_chief_placement.rs"]
+mod fresh_chief_placement;
 #[path = "../gateway_health.rs"]
 mod gateway_health;
 #[path = "../harness.rs"]
 mod harness;
+#[cfg(unix)]
+#[path = "../home_view_daemon.rs"]
+mod home_view_daemon;
 #[path = "../host_stop.rs"]
 mod host_stop;
 #[path = "../inspect.rs"]
@@ -314,6 +332,9 @@ mod toolpack_mcp;
 mod toolpacks;
 #[path = "../trace_full_setting.rs"]
 mod trace_full_setting;
+#[cfg(unix)]
+#[path = "../turn_caller_updated_host.rs"]
+mod turn_caller_updated_host;
 #[path = "../turn_checks.rs"]
 mod turn_checks;
 #[path = "../turn_compact_window.rs"]
@@ -354,11 +375,13 @@ mod whats_new_skill;
 mod workspace_adoption;
 #[path = "../workspace_titles.rs"]
 mod workspace_titles;
+
 #[test]
 fn every_test_file_in_tests_is_registered() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
     let main_rs = std::fs::read_to_string(manifest_dir.join("tests/it/main.rs")).unwrap();
+    let env_main_rs = std::fs::read_to_string(manifest_dir.join("tests/it_env/main.rs")).unwrap();
     let eval_main_rs =
         std::fs::read_to_string(manifest_dir.join("tests/eval_suite/main.rs")).unwrap();
     let mut missing = Vec::new();
@@ -368,8 +391,9 @@ fn every_test_file_in_tests_is_registered() {
             continue;
         }
         let file = path.file_name().unwrap().to_str().unwrap();
-        let in_it =
-            main_rs.contains(&format!("../{file}")) || eval_main_rs.contains(&format!("../{file}"));
+        let in_it = main_rs.contains(&format!("../{file}"))
+            || env_main_rs.contains(&format!("../{file}"))
+            || eval_main_rs.contains(&format!("../{file}"));
         let in_toml = cargo_toml.contains(&format!("tests/{file}"));
         if !in_it && !in_toml {
             missing.push(file.to_string());

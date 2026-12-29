@@ -14,6 +14,7 @@ public nonisolated final class WindowFrameBrightness: Sendable {
         public var cells: [String] = []
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
     private let samples = Mutex(Series())
     private let grid: Bool
 
@@ -46,7 +47,7 @@ public nonisolated final class WindowFrameBrightness: Sendable {
     public nonisolated static func cells(of image: CGImage) -> String {
         let side = 16
         let cellCount = side * side
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return "" }
+        guard let space = Self.srgbSpace else { return "" }
         return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: cellCount * 4) { pixels in
             pixels.initialize(repeating: 0)
             guard let context = CGContext(data: pixels.baseAddress, width: side, height: side, bitsPerComponent: 8,
@@ -77,7 +78,7 @@ public nonisolated final class WindowFrameBrightness: Sendable {
     public nonisolated static func brightness(of image: CGImage) -> (mean: Double, peak: Double) {
         let side = 8
         let cellCount = side * side
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (0, 0) }
+        guard let space = Self.srgbSpace else { return (0, 0) }
         return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: cellCount * 4) { pixels in
             pixels.initialize(repeating: 0)
             guard let context = CGContext(data: pixels.baseAddress, width: side, height: side, bitsPerComponent: 8,

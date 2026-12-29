@@ -58,9 +58,27 @@ export function syntaxPaletteColor(
   foreground: string,
   minimumContrast = SYNTAX_MIN_CONTRAST,
 ): string {
-  const hostColor = slots.map((slot) => palette[String(slot)]).find(isColorString);
-  const color = hostColor ?? slots.map((slot) => defaultSyntaxPalettes[type][String(slot)]).find(isColorString);
-  return color == null ? foreground : withMinimumContrastOn(color, [backgrounds].flat(), foreground, minimumContrast);
+  let color: string | undefined;
+  for (let i = 0; i < slots.length; i += 1) {
+    const candidate = palette[String(slots[i])];
+    if (isColorString(candidate)) {
+      color = candidate;
+      break;
+    }
+  }
+  if (color === undefined) {
+    const fallback = defaultSyntaxPalettes[type];
+    for (let i = 0; i < slots.length; i += 1) {
+      const candidate = fallback[String(slots[i])];
+      if (isColorString(candidate)) {
+        color = candidate;
+        break;
+      }
+    }
+  }
+  if (color === undefined) return foreground;
+  const grounds = typeof backgrounds === "string" ? [backgrounds] : backgrounds;
+  return withMinimumContrastOn(color, grounds, foreground, minimumContrast);
 }
 
 /// How much of the plain text's own contrast a code color must keep where the text itself reads
@@ -79,14 +97,29 @@ export function withMinimumContrastOn(
 ): string {
   const rgb = parseHex(color);
   const target = parseHex(toward);
-  const grounds = backgrounds.map(parseHex).filter((ground): ground is RGB => ground != null);
-  if (rgb == null || target == null || grounds.length === 0) return color.trim();
-  const floors = grounds.map((ground) => Math.min(minimumContrast, contrast(target, ground) * SYNTAX_SHARE_OF_TEXT));
-  const reads = (candidate: RGB) => grounds.every((ground, index) => contrast(candidate, ground) >= floors[index]!);
+  if (rgb == null || target == null) return color.trim();
+  const groundLums: number[] = [];
+  for (let i = 0; i < backgrounds.length; i += 1) {
+    const ground = parseHex(backgrounds[i]!);
+    if (ground != null) groundLums.push(luminance(ground));
+  }
+  if (groundLums.length === 0) return color.trim();
+  const targetLum = luminance(target);
+  const floors: number[] = [];
+  for (let i = 0; i < groundLums.length; i += 1) {
+    floors.push(Math.min(minimumContrast, contrastLum(targetLum, groundLums[i]!) * SYNTAX_SHARE_OF_TEXT));
+  }
+  const reads = (candidate: RGB) => {
+    const lum = luminance(candidate);
+    for (let i = 0; i < groundLums.length; i += 1) {
+      if (contrastLum(lum, groundLums[i]!) < floors[i]!) return false;
+    }
+    return true;
+  };
   if (reads(rgb)) return toHex(rgb);
   for (let step = 1; step <= 20; step++) {
-    // Measured as the hex it becomes, so rounding never drops it below the floor.
-    const mixed = parseHex(toHex(mix(rgb, target, step / 20))) ?? target;
+    // Measured as the rounded channel values its hex becomes, so rounding never drops it below the floor.
+    const mixed = mixRounded(rgb, target, step / 20);
     if (reads(mixed)) return toHex(mixed);
   }
   return toHex(target);
@@ -104,11 +137,12 @@ export function withMinimumContrast(
   const bg = parseHex(background);
   const target = parseHex(toward);
   if (rgb == null || bg == null || target == null) return color.trim();
-  if (contrast(rgb, bg) >= minimumContrast) return toHex(rgb);
+  const bgLum = luminance(bg);
+  if (contrastLum(luminance(rgb), bgLum) >= minimumContrast) return toHex(rgb);
   for (let step = 1; step <= 20; step++) {
-    // Measured as the hex it becomes, so rounding never drops it below the minimum.
-    const mixed = parseHex(toHex(mix(rgb, target, step / 20))) ?? target;
-    if (contrast(mixed, bg) >= minimumContrast) return toHex(mixed);
+    // Measured as the rounded channel values its hex becomes, so rounding never drops it below the minimum.
+    const mixed = mixRounded(rgb, target, step / 20);
+    if (contrastLum(luminance(mixed), bgLum) >= minimumContrast) return toHex(mixed);
   }
   return toHex(target);
 }
@@ -123,41 +157,67 @@ export function mixColors(color: string, toward: string, amount: number): string
 export function contrastBetween(a: string, b: string): number | null {
   const left = parseHex(a);
   const right = parseHex(b);
-  return left == null || right == null ? null : contrast(left, right);
+  return left == null || right == null ? null : contrastLum(luminance(left), luminance(right));
 }
 
 type RGB = [number, number, number];
+
+const HEX3_RE = /^[0-9a-f]{3}$/i;
+const HEX6_OR_8_RE = /^[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 
 function isColorString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
 function parseHex(value: string): RGB | null {
-  const hex = value.trim().replace(/^#/, "");
-  if (/^[0-9a-f]{3}$/i.test(hex)) return [0, 1, 2].map((i) => Number.parseInt(hex[i] + hex[i], 16)) as RGB;
-  if (/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) {
-    return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)) as RGB;
+  const trimmed = value.trim();
+  const hex = trimmed.charCodeAt(0) === 35 ? trimmed.slice(1) : trimmed;
+  if (hex.length === 3 && HEX3_RE.test(hex)) {
+    return [Number.parseInt(hex[0]!, 16) * 17, Number.parseInt(hex[1]!, 16) * 17, Number.parseInt(hex[2]!, 16) * 17];
+  }
+  if ((hex.length === 6 || hex.length === 8) && HEX6_OR_8_RE.test(hex)) {
+    return [
+      Number.parseInt(hex.slice(0, 2), 16),
+      Number.parseInt(hex.slice(2, 4), 16),
+      Number.parseInt(hex.slice(4, 6), 16),
+    ];
   }
   return null;
 }
 
-function toHex(rgb: RGB): string {
-  return `#${rgb.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
+function byteHex(channel: number): string {
+  return Math.round(channel).toString(16).padStart(2, "0");
+}
+
+function toHex([red, green, blue]: RGB): string {
+  return `#${byteHex(red)}${byteHex(green)}${byteHex(blue)}`;
 }
 
 function mix(from: RGB, to: RGB, amount: number): RGB {
-  return from.map((channel, index) => channel + (to[index] - channel) * amount) as RGB;
+  return [
+    from[0] + (to[0] - from[0]) * amount,
+    from[1] + (to[1] - from[1]) * amount,
+    from[2] + (to[2] - from[2]) * amount,
+  ];
 }
 
-function contrast(a: RGB, b: RGB): number {
-  const [lighter, darker] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (lighter + 0.05) / (darker + 0.05);
+function mixRounded(from: RGB, to: RGB, amount: number): RGB {
+  return [
+    Math.round(from[0] + (to[0] - from[0]) * amount),
+    Math.round(from[1] + (to[1] - from[1]) * amount),
+    Math.round(from[2] + (to[2] - from[2]) * amount),
+  ];
+}
+
+function contrastLum(a: number, b: number): number {
+  return a >= b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+}
+
+function linearChannel(value: number): number {
+  const normalized = value / 255;
+  return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
 }
 
 function luminance([red, green, blue]: RGB): number {
-  const channel = (value: number) => {
-    const normalized = value / 255;
-    return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+  return 0.2126 * linearChannel(red) + 0.7152 * linearChannel(green) + 0.0722 * linearChannel(blue);
 }

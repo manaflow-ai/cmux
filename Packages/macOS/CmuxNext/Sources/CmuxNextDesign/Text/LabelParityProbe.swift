@@ -51,8 +51,9 @@ public struct LabelParityProbe {
     private static let preferredWidths: [CGFloat] = [0, 140]
     private static let widths: [CGFloat] = [70, 220]
 
-    public func measure() -> Report {
+    public func measure() async -> Report {
         var report = Report()
+        var pendingImages: [(URL, Data)] = []
         let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 600, height: 300), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -86,14 +87,20 @@ public struct LabelParityProbe {
                                 label.preferredMaxLayoutWidth = preferred
                                 stock.textColor = .black
                                 label.textColor = .black
-                                compare(stock, label, name: name, in: root, into: &report)
+                                compare(stock, label, name: name, in: root, into: &report, pendingImages: &pendingImages)
                             }
                         }
                     }
                 }
             }
         }
+        if !pendingImages.isEmpty { await Self.writeImages(pendingImages) }
         return report
+    }
+
+    @concurrent
+    nonisolated private static func writeImages(_ images: [(URL, Data)]) async {
+        for (url, data) in images { try? data.write(to: url) }
     }
 
     private static func stock(_ factory: Factory, text: String, font: NSFont) -> NSTextField {
@@ -120,7 +127,8 @@ public struct LabelParityProbe {
         }
     }
 
-    private func compare(_ stock: NSTextField, _ label: ChromeLabel, name: String, in root: NSView, into report: inout Report) {
+    private func compare(_ stock: NSTextField, _ label: ChromeLabel, name: String, in root: NSView, into report: inout Report,
+                         pendingImages: inout [(URL, Data)]) {
         var row: [String: String] = ["name": name]
         func differ(_ what: String, _ a: CGFloat, _ b: CGFloat, tolerance: CGFloat = 0.01) {
             report.checked += 1
@@ -174,8 +182,9 @@ public struct LabelParityProbe {
                     for (view, kind) in [(stock as NSView, "stock"), (label, "label")] {
                         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                         view.cacheDisplay(in: view.bounds, to: rep)
-                        try? rep.representation(using: .png, properties: [:])?
-                            .write(to: imageDirectory.appendingPathComponent("parity-\(report.imagesWritten)-\(kind).png"))
+                        if let data = rep.representation(using: .png, properties: [:]) {
+                            pendingImages.append((imageDirectory.appendingPathComponent("parity-\(report.imagesWritten)-\(kind).png"), data))
+                        }
                     }
                 }
             }

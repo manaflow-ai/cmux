@@ -31,3 +31,23 @@ fn render_over_keeps_untouched_members_text() {
         "{\n  \"allow\": [\"a\", \"b\"],\n  \"hooks\": {\n    \"Stop\": []\n  }\n}\n"
     );
 }
+
+#[test]
+fn render_over_handles_added_removed_reordered_and_escaped_members() {
+    let old = "{\n  \"a\": true,\n  \"b\": \"plain\",\n  \"c\": [1, 2]\n}\n";
+    let mut val = OJson::parse(old).unwrap();
+    if let Some(map) = val.as_object_mut() {
+        map.shift_remove("b");
+        map.insert("d".to_owned(), OJson::from("new\n\"val\""));
+    }
+    assert_eq!(
+        val.render_over(old),
+        "{\n  \"a\": true,\n  \"c\": [1, 2],\n  \"d\": \"new\\n\\\"val\\\"\"\n}\n"
+    );
+    // Reordered keys fall back to to_pretty().
+    let mut reordered = IndexMap::new();
+    reordered.insert("c".to_owned(), OJson::parse("[1, 2]").unwrap());
+    reordered.insert("a".to_owned(), OJson::Bool(true));
+    let obj = OJson::Object(reordered);
+    assert_eq!(obj.render_over(old), obj.to_pretty());
+}

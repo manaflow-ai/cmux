@@ -45,11 +45,15 @@ const fresh = () => {
 export function receivePushedDrop(detail: unknown): void {
   const drop = (detail ?? {}) as { id?: unknown; local?: unknown; items?: unknown };
   if (!Array.isArray(drop.items)) return;
-  const items = drop.items.flatMap((entry: unknown) => {
-    const { path, folder, token } = (entry ?? {}) as { path?: unknown; folder?: unknown; token?: unknown };
-    if (typeof path !== "string" || !path.startsWith("/")) return [];
-    return [{ path, folder: folder === true, ...(typeof token === "string" && token ? { token } : {}) }];
-  });
+  const items: (PushedItem & { taken?: boolean })[] = [];
+  for (let i = 0; i < drop.items.length; i += 1) {
+    const entry = drop.items[i] as { path?: unknown; folder?: unknown; token?: unknown } | null | undefined;
+    const path = entry?.path;
+    if (typeof path !== "string" || !path.startsWith("/")) continue;
+    const item: PushedItem & { taken?: boolean } = { path, folder: entry?.folder === true };
+    if (typeof entry?.token === "string" && entry.token) item.token = entry.token;
+    items.push(item);
+  }
   if (!items.length) return;
   fresh();
   const at = performance.now();
@@ -97,7 +101,12 @@ export function listenForDropPush(target: EventTarget): void {
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") listenForDropPush(window);
 
-const basename = (path: string) => path.replace(/\/+$/, "").split("/").pop() ?? "";
+const TRAILING_SLASHES_RE = /\/+$/;
+const basename = (path: string) => {
+  const trimmed = path.endsWith("/") ? path.replace(TRAILING_SLASHES_RE, "") : path;
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+};
 /// Whether WebKit names the file at `path` `name`: its own name, or `<name>.zip` for a folder.
 const named = (path: string, name: string) => {
   const last = basename(path).normalize("NFC");
@@ -108,7 +117,8 @@ const named = (path: string, name: string) => {
 /// The newest local push that holds exactly `files`, in their order, used up; undefined otherwise.
 function takeLocal(files: readonly File[]): LinkItem[] | undefined {
   fresh();
-  for (const drop of [...held].reverse()) {
+  for (let i = held.length - 1; i >= 0; i -= 1) {
+    const drop = held[i]!;
     if (!drop.local || drop.items.length !== files.length || drop.items.some((item) => item.taken)) continue;
     const left = [...drop.items];
     const picked: PushedItem[] = [];
@@ -140,7 +150,8 @@ function heldRemote(files: readonly File[]): boolean {
 /// The newest remote push's untaken item for a file named `name`, used up.
 function takeRemote(name: string): PushedItem | undefined {
   fresh();
-  for (const drop of [...held].reverse()) {
+  for (let i = held.length - 1; i >= 0; i -= 1) {
+    const drop = held[i]!;
     if (drop.local) continue;
     const item = drop.items.find((entry) => !entry.taken && entry.token && named(entry.path, name));
     if (item) {
@@ -311,13 +322,16 @@ export async function uploadDropped(
       progress ? (at, done) => progress(indices[at]!, done) : undefined,
     );
   };
-  const paths: string[] = files.map(() => "");
+  const paths: string[] = Array.from({ length: files.length }, () => "");
   let failure: { error: string; final?: boolean } | undefined;
   const take = (indices: number[], sent: UploadResult) => {
     if (sent && "paths" in sent) indices.forEach((index, at) => (paths[index] = sent.paths[at] ?? ""));
     if (sent && "error" in sent) failure ??= { error: sent.error, ...(sent.final ? { final: true } : {}) };
   };
-  const unknown = files.flatMap((_, index) => (tokens[index] ? [] : [index]));
+  const unknown: number[] = [];
+  for (let index = 0; index < files.length; index += 1) {
+    if (!tokens[index]) unknown.push(index);
+  }
   const [puts, rest] = await Promise.all([
     Promise.all(
       files.map((file, index) =>

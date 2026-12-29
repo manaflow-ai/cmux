@@ -62,21 +62,40 @@ const defaultPersistence: CheckpointPersistence = {
     return value === null || value === undefined ? undefined : JSON.parse(value);
   },
   async set(key, value) {
-    if (!globalThis.localStorage) throw new CheckpointRpcError({ code: "native.invalid_request", origin: "native" });
-    globalThis.localStorage.setItem(key, JSON.stringify(value));
+    const store = globalThis.localStorage;
+    if (!store) throw new CheckpointRpcError({ code: "native.invalid_request", origin: "native" });
+    const raw = JSON.stringify(value);
+    if (store.getItem(key) !== raw) store.setItem(key, raw);
   },
   async delete(key) {
-    globalThis.localStorage?.removeItem(key);
+    const store = globalThis.localStorage;
+    if (store && store.getItem(key) !== null) store.removeItem(key);
   },
 };
 
 function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`)
-      .join(",")}}`;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    let out = "[";
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) out += ",";
+      out += stable(value[i]);
+    }
+    return `${out}]`;
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0) return "{}";
+    if (keys.length > 1) keys.sort((a, b) => a.localeCompare(b));
+    let out = "{";
+    for (let i = 0; i < keys.length; i += 1) {
+      if (i > 0) out += ",";
+      const key = keys[i]!;
+      out += `${JSON.stringify(key)}:${stable(record[key])}`;
+    }
+    return `${out}}`;
+  }
   return JSON.stringify(value) ?? "null";
 }
 function requestError(error: unknown): CheckpointRpcError {
@@ -292,7 +311,7 @@ export class CheckpointClient {
     if (
       !pending.body ||
       typeof pending.idempotency_key !== "string" ||
-      !["create", "pin", "unpin"].includes(pending.operation)
+      (pending.operation !== "create" && pending.operation !== "pin" && pending.operation !== "unpin")
     )
       return;
     this.state = { ...this.state, pending, busy: "recovering", error: undefined };

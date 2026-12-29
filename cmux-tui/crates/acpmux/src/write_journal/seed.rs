@@ -9,6 +9,7 @@
 
 use super::STAGING_PREFIX;
 use super::replica::{DirReplica, ReplicaRead, ReplicaSource};
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -115,7 +116,7 @@ impl SeededReplica {
                 });
             }
         }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.sort_by_erased(|a, b| a.name.cmp(&b.name));
         Ok(Some(out))
     }
 
@@ -130,7 +131,7 @@ impl SeededReplica {
         while let Some(rel) = stack.pop() {
             let mut names: Vec<_> =
                 std::fs::read_dir(self.dir.root().join(&rel))?.collect::<io::Result<Vec<_>>>()?;
-            names.sort_by_key(std::fs::DirEntry::file_name);
+            names.sort_by_key_erased(std::fs::DirEntry::file_name);
             for e in names {
                 let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
                 let kind = e.file_type()?;
@@ -186,7 +187,7 @@ pub fn seed(
     let mut stack: Vec<(PathBuf, String)> = vec![(machine_root.to_path_buf(), String::new())];
     'walk: while let Some((dir, rel)) = stack.pop() {
         let mut names: Vec<_> = std::fs::read_dir(&dir)?.collect::<io::Result<Vec<_>>>()?;
-        names.sort_by_key(std::fs::DirEntry::file_name);
+        names.sort_by_key_erased(std::fs::DirEntry::file_name);
         let mut folders = Vec::new();
         for entry in names {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {

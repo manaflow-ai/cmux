@@ -48,6 +48,7 @@
 //! secret values up to 64 KiB.
 
 use crate::panic_free::JsonFields;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -250,7 +251,7 @@ fn handle(
             Params::take(params, &[])?;
             let mut pending: Vec<(&String, &Request)> =
                 kept.iter().filter(|(_, request)| request.answer.is_none()).collect();
-            pending.sort_by_key(|(_, request)| request.made);
+            pending.sort_by_key_erased(|(_, request)| request.made);
             let requests: Vec<Value> = pending
                 .into_iter()
                 .map(|(request_id, request)| {

@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextAgentPane
 import CmuxNextDesign
 import CmuxAgentBrands
-public import CmuxNextOnboarding
+public import CmuxNextPageContract
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups

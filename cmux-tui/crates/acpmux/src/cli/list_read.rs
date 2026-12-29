@@ -15,6 +15,7 @@
 //! handed on or dropped before the next page is read, and printed in v1's order
 //! (`sort_session_summaries`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -397,7 +398,7 @@ impl Source {
                     && boundary.is_none()
                     && kept.len() >= want.rows
                 {
-                    kept.sort_by(v1_order);
+                    kept.sort_by_erased(v1_order);
                     boundary = kept
                         .get(want.rows - 1)
                         .and_then(|row| row.get("updatedAt").and_then(Value::as_u64));
@@ -413,7 +414,7 @@ impl Source {
                 break;
             }
         }
-        kept.sort_by(v1_order);
+        kept.sort_by_erased(v1_order);
         let Some(want) = &form.want else {
             return Ok(Fetched { rows: kept, next: None });
         };

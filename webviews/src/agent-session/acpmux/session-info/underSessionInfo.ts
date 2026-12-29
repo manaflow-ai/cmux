@@ -73,6 +73,8 @@ export function useUnderSessionInfo(
         pending = true;
         return;
       }
+      // Ignore hidden-tab 0x0 collapse once published so panel offsets don't reset across tab switches.
+      if (panel.offsetHeight <= 0 && panel.offsetWidth <= 0 && lastTop !== "") return;
       if (!stage || !stage.isConnected) stage = shell.querySelector<HTMLElement>(STAGE);
       const place = underSessionInfo(
         { top: panel.offsetTop, height: panel.offsetHeight, width: panel.offsetWidth },
@@ -127,6 +129,8 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
         pending = true;
         return;
       }
+      // Ignore hidden-tab 0x0 collapse once published so card room doesn't reset to 0px across tab switches.
+      if (card.offsetHeight <= 0 && card.offsetWidth <= 0 && lastRoom !== "") return;
       const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
       if (nextRoom === lastRoom) return;
       return () => {

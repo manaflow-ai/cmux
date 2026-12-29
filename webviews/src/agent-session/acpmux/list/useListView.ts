@@ -38,20 +38,33 @@ export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
     // This list's own last box: `lastBox` is the last one of any list, and another pane's is no measure
     // of whether this one changed.
     let own: ListBox | undefined;
-    const measure = (fromObserver: boolean) => {
+    const readBox = (): ListBox | undefined => {
       // No box (a hidden view): keep the last box, or every row would be measured again on show.
-      if (node.clientHeight <= 0) return;
+      if (node.clientHeight <= 0) return undefined;
       const lane = Math.max(0, node.offsetWidth - node.clientWidth);
       const width = node.clientWidth + lane;
       const shell = node.closest<HTMLElement>(".acpmux-shell")?.clientWidth;
-      const next = { height: node.clientHeight, width, lane, paneWidth: shell && shell > 0 ? shell : width };
-      const changed = !own || !sameBox(own, next);
-      own = next;
-      lastBox = next;
-      drawNow(() => setBox((before) => (sameBox(before, next) ? before : next)), fromObserver && changed);
+      return { height: node.clientHeight, width, lane, paneWidth: shell && shell > 0 ? shell : width };
     };
-    measure(false);
-    return observeElementResize(node, () => measure(true));
+    const initial = readBox();
+    if (initial) {
+      own = initial;
+      lastBox = initial;
+      setBox((before) => (sameBox(before, initial) ? before : initial));
+    }
+    let observing = false;
+    const stop = observeElementResize(node, () => {
+      const next = readBox();
+      if (!next || (own && sameBox(own, next))) return;
+      const commit = () => {
+        own = next;
+        lastBox = next;
+        setBox((before) => (sameBox(before, next) ? before : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [ref]);
   return box;
 }
@@ -292,13 +305,27 @@ export function useClearTop(ref: React.RefObject<HTMLElement | null>, floats: bo
     const scroller = ref.current;
     if (!floats || !scroller) return;
     const header = scroller.parentElement?.querySelector<HTMLElement>(":scope > .acpmux-header") ?? null;
-    const measure = () => {
+    const readLine = (): number | undefined => {
+      if (scroller.clientHeight <= 0 && scroller.clientWidth <= 0 && (!header || header.offsetHeight <= 0)) {
+        return undefined;
+      }
       const below = header ? header.offsetTop + header.offsetHeight : 0;
-      const line = Math.max(scroller.offsetTop + topInset, below);
-      setClearTop((now) => (now === line ? now : line));
+      return Math.max(scroller.offsetTop + topInset, below);
     };
-    measure();
-    return observeElementsResize([scroller, header], () => flushSync(measure));
+    let lastLine = readLine();
+    if (lastLine !== undefined) setClearTop((now) => (now === lastLine ? now : lastLine!));
+    let observing = false;
+    const stop = observeElementsResize([scroller, header], () => {
+      const line = readLine();
+      if (line === undefined || line === lastLine) return;
+      const commit = () => {
+        lastLine = line;
+        setClearTop((now) => (now === line ? now : line));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [ref, floats, topInset]);
   return clearTop;
 }

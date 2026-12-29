@@ -28,6 +28,19 @@ final class SuggestionRowView: NSView {
     private var detail = ""
     /// The parts of ``title`` and ``detail`` drawn in the match weight.
     private var emphasis: (title: [NSRange], detail: [NSRange]) = ([], [])
+    private struct KindIconKey: Hashable { let kind: IconName, size: CGFloat }
+    private struct ColorKey: Equatable {
+        let red, green, blue, alpha: CGFloat
+        init(_ c: NSColor) { red = c.redComponent; green = c.greenComponent; blue = c.blueComponent; alpha = c.alphaComponent }
+    }
+    private struct TextRenderKey: Equatable {
+        let title: String, detail: String, titleEmphasis: [NSRange], detailEmphasis: [NSRange]
+        let font: NSFont, matchFont: NSFont, detailFont: NSFont, primary: ColorKey, secondary: ColorKey
+    }
+    private static let kindIconCacheLimit = 16
+    private var cachedKindIcons: [KindIconKey: NSImage] = [:]
+    private var renderedTextKey: TextRenderKey?
+    var resolveKindIcon: @MainActor (IconName, CGFloat) -> NSImage = { NSImage.icon($0, size: $1) }
     private var iconKind: IconName?
     /// The match shown now.
     private(set) var suggestion: BrowserSuggestion
@@ -66,7 +79,7 @@ final class SuggestionRowView: NSView {
         density.update { [weak self] in
             guard let self else { return }
             let iconSize = OmnibarStyle.iconSide
-            if let iconKind, !showsFavicon { icon.image = NSImage.icon(iconKind, size: iconSize) }
+            if let iconKind, !showsFavicon { setKindIcon(iconKind, size: iconSize) }
             if showsFavicon, let image = icon.image { image.size = NSSize(width: iconSize, height: iconSize) }
             applyColors()
             needsLayout = true
@@ -125,7 +138,7 @@ final class SuggestionRowView: NSView {
         }
         if kind != iconKind, !showsFavicon {
             iconKind = kind
-            icon.image = NSImage.icon(kind, size: OmnibarStyle.iconSide)
+            setKindIcon(kind, size: OmnibarStyle.iconSide)
         }
         setAccessibilityLabel([suggestion.title, shown].filter { !$0.isEmpty }.joined(separator: ", "))
         let marked = (OmniboxEmphasis.ranges(in: suggestion.title, for: suggestion), OmniboxEmphasis.ranges(in: shown, for: suggestion))
@@ -266,27 +279,51 @@ final class SuggestionRowView: NSView {
         applyColors()
     }
 
+    private func setKindIcon(_ kind: IconName, size: CGFloat) {
+        let key = KindIconKey(kind: kind, size: size)
+        let image = cachedKindIcons[key] ?? {
+            let built = resolveKindIcon(kind, size)
+            if cachedKindIcons.count >= Self.kindIconCacheLimit { cachedKindIcons.removeAll(keepingCapacity: true) }
+            cachedKindIcons[key] = built
+            return built
+        }()
+        if icon.image !== image { icon.image = image }
+    }
+
     private func applyColors() {
         performWithTheme {
             icon.contentTintColor = OmnibarStyle.resultsIcon
-            let text = NSMutableAttributedString(string: title, attributes: [
-                .font: OmnibarStyle.font,
-                .foregroundColor: Palette.textPrimary,
-            ])
-            let match = OmnibarStyle.rowMatchFont
+            let font = OmnibarStyle.font, match = OmnibarStyle.rowMatchFont, detailFont = OmnibarStyle.rowDetailFont
+            let primary = Palette.textPrimary, secondary = Palette.textSecondary
+            var resolvedPrimary: NSColor?, resolvedSecondary: NSColor?
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolvedPrimary = primary.usingColorSpace(.extendedSRGB)
+                resolvedSecondary = secondary.usingColorSpace(.extendedSRGB)
+            }
+            let key = resolvedPrimary.flatMap { p in
+                resolvedSecondary.map { s in
+                    TextRenderKey(title: title, detail: detail, titleEmphasis: emphasis.title, detailEmphasis: emphasis.detail,
+                                  font: font, matchFont: match, detailFont: detailFont, primary: ColorKey(p), secondary: ColorKey(s))
+                }
+            }
+            if let key, renderedTextKey == key, label.attributedStringValue.length > 0 || (title.isEmpty && detail.isEmpty) {
+                return
+            }
+            let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: primary])
             for range in emphasis.title { text.addAttribute(.font, value: match, range: range) }
             if !detail.isEmpty {
                 let separator = " – " as NSString
                 let start = text.length + separator.length
                 text.append(NSAttributedString(string: (separator as String) + detail, attributes: [
-                    .font: OmnibarStyle.rowDetailFont,
-                    .foregroundColor: Palette.textSecondary,
+                    .font: detailFont,
+                    .foregroundColor: secondary,
                 ]))
                 for range in emphasis.detail {
                     text.addAttribute(.font, value: match, range: NSRange(location: start + range.location, length: range.length))
                 }
             }
             label.attributedStringValue = text
+            renderedTextKey = key
         }
         updateFill()
     }

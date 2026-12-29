@@ -24,6 +24,7 @@ use super::*;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::{ClientTransport, remote_relay};
 use cmux_link::token::VmKind;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// `agent-session-team-list` and the member's attach verbs on a teammate's team machine.
 pub const AGENT_SESSION_MEMBER_CAPABILITY: &str = "agent-session-member-v1";
@@ -283,7 +284,7 @@ pub(in crate::server) fn team_list(mux: &Mux, client: u64) -> Value {
                 "cloud_id": cloud_id})
         })
         .collect();
-    chats.sort_by_key(|chat| chat["surface"].as_u64());
+    chats.sort_by_key_erased(|chat| chat["surface"].as_u64());
     // The caller's role on this machine, as its signed dial says (the owner's own Native dial,
     // or a team member's).
     let role = if mux.is_native_team_member(client) { "member" } else { "owner" };

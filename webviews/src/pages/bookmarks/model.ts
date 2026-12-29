@@ -26,7 +26,18 @@ export function buildTree(listing: readonly Bookmark[]): Tree {
     if (siblings) siblings.push(node);
     else children.set(node.parent, [node]);
   }
-  for (const siblings of children.values()) siblings.sort((a, b) => a.index - b.index);
+  for (const siblings of children.values()) {
+    if (siblings.length > 1) {
+      let inOrder = true;
+      for (let i = 1; i < siblings.length; i += 1) {
+        if (siblings[i - 1]!.index > siblings[i]!.index) {
+          inOrder = false;
+          break;
+        }
+      }
+      if (!inOrder) siblings.sort((a, b) => a.index - b.index);
+    }
+  }
   return { nodes, children };
 }
 
@@ -75,11 +86,12 @@ export function folderPath(tree: Tree, id: string, titles: RootTitles): string[]
   const path: string[] = [];
   let current = tree.nodes.get(id)?.parent;
   for (let folder = current === undefined ? undefined : tree.nodes.get(current); folder;) {
-    path.unshift(displayTitle(folder));
+    path.push(displayTitle(folder));
     current = folder.parent;
     folder = tree.nodes.get(current);
   }
-  if (current === "bar" || current === "other") path.unshift(folderTitle(tree, current, titles));
+  if (current === "bar" || current === "other") path.push(folderTitle(tree, current, titles));
+  if (path.length > 1) path.reverse();
   return path;
 }
 
@@ -89,10 +101,11 @@ export const PATH_SEPARATOR = " › ";
 export function folderTrail(tree: Tree, folder: string, titles: RootTitles): Array<{ id: string; title: string }> {
   const trail: Array<{ id: string; title: string }> = [];
   for (let current: string | undefined = folder; current !== undefined;) {
-    trail.unshift({ id: current, title: folderTitle(tree, current, titles) });
+    trail.push({ id: current, title: folderTitle(tree, current, titles) });
     if (isRoot(current)) break;
     current = tree.nodes.get(current)?.parent;
   }
+  if (trail.length > 1) trail.reverse();
   return trail;
 }
 
@@ -123,11 +136,19 @@ export function folderChoices(tree: Tree, titles: RootTitles, exclude?: string):
 /** The left tree's rows: `folderChoices` with a collapsed folder's descendants left out. */
 export function treeRows(tree: Tree, titles: RootTitles, collapsed: ReadonlySet<string>): FolderChoice[] {
   const rows: FolderChoice[] = [];
-  let hiddenBelow = Infinity;
-  for (const choice of folderChoices(tree, titles)) {
-    if (choice.depth > hiddenBelow) continue;
-    hiddenBelow = collapsed.has(choice.id) ? choice.depth : Infinity;
-    rows.push(choice);
+  const visit = (parent: string, depth: number) => {
+    const kids = childrenOf(tree, parent);
+    for (let i = 0; i < kids.length; i += 1) {
+      const node = kids[i]!;
+      if (node.kind !== "folder") continue;
+      rows.push({ id: node.id, title: displayTitle(node), depth });
+      if (!collapsed.has(node.id)) visit(node.id, depth + 1);
+    }
+  };
+  for (let i = 0; i < ROOTS.length; i += 1) {
+    const root = ROOTS[i]!;
+    rows.push({ id: root, title: folderTitle(tree, root, titles), depth: 0 });
+    if (!collapsed.has(root)) visit(root, 1);
   }
   return rows;
 }

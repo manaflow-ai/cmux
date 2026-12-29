@@ -6,20 +6,100 @@ import AppKit
 /// screen, whose page decides whether and when to read it (hoverPrefetch.ts); nothing here waits,
 /// times or counts. O(1) per hovered row: the row's workspace comes from `workspaces`.
 extension SidebarListView {
+    /// Hover after a pointer event (`windowPoint`), or after rows moved or
+    /// scrolled under a possibly still pointer (no point: the coordinator's
+    /// pointer location, and the card re-hit-tests as a geometry change).
+    func updateHover(_ windowPoint: NSPoint? = nil) {
+        if let window, let hoverOccluded,
+           hoverOccluded(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer())) {
+            setHovered(nil)
+            // Off the rows, as the pointer leaving the list: a shown row card closes on its grace.
+            hoverCards.pointerMoved(to: nil)
+            return
+        }
+        defer {
+            if let windowPoint, let window {
+                hoverCards.pointerMoved(to: window.convertPoint(toScreen: windowPoint))
+            } else if !hoverFollowsScroll || hoverCards.machine.activeTarget != nil {
+                hoverCards.geometryChanged(in: window)
+            }
+        }
+        guard drag == nil, let window else { return setHovered(nil) }
+        let point = convert(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)
+        guard visibleRect.contains(point) else { return setHovered(nil) }
+        let key = hoverHit(at: point)?.key
+        let blockWorkspace: WorkspaceID? = if case .block? = key { self.blockWorkspace(at: point) } else { nil }
+        setHovered(key, blockWorkspace: blockWorkspace)
+    }
+
+    func setHovered(_ key: SidebarRowKey?, blockWorkspace: WorkspaceID? = nil) {
+        let nextBlock: WorkspaceID? = if case .block? = key { blockWorkspace } else { nil }
+        guard key != hoveredKey || nextBlock != hoveredBlockWorkspace else { return }
+        let keyChanged = key != hoveredKey
+        if keyChanged, let hoveredKey, let view = rowViews[hoveredKey] { setHover(false, on: view) }
+        hoveredKey = key
+        hoveredBlockWorkspace = nextBlock
+        if keyChanged, let key, let view = rowViews[key] { setHover(true, on: view) }
+        // A pointer over a group header may open its editor next: its page is made now, not at launch.
+        if keyChanged, case .group? = key { groupEditor.prepareSurface() }
+        scrollHoverGeneration &+= 1
+        guard hoverFollowsScroll else {
+            scrollHoverForward.cancel()
+            return forwardHover(key)
+        }
+        // A scroll moved this row under a still pointer: forward the row it rests on, once (`scrollHoverSettle`).
+        let generation = scrollHoverGeneration
+        scrollHoverForward.schedule(after: scrollHoverSettle) { @MainActor [weak self] in
+            guard let self, self.scrollHoverGeneration == generation else { return }
+            self.forwardHover(self.hoveredKey)
+        }
+    }
+    private func setHover(_ hovered: Bool, on view: SidebarRowView) {
+        view.isHovered = hovered
+        guard hoverFollowsScroll else { return }
+        view.fadesNextFill = false
+        view.fadesNextHover = false
+    }
+
+    func clearHovered(_ view: SidebarRowView) {
+        scrollHoverGeneration &+= 1; scrollHoverForward.cancel(); hoveredKey = nil; hoveredBlockWorkspace = nil; view.clearHoverImmediately(); forwardHover(nil)
+    }
+
     func forwardHover(_ key: SidebarRowKey?) {
-        var workspace: WorkspaceID?
-        if case let .workspace(id)? = key { workspace = id }
+        let workspace: WorkspaceID? = switch key {
+        case .workspace(let id)?: id
+        case .block?: hoveredBlockWorkspace
+        default: nil
+        }
+        forwardWorkspaceHover(workspace)
+    }
+
+    /// Forwards a hovered workspace target (from a list row, a pinned block item, or the Needs You tray)
+    /// to both `onHoverWorkspace` and `onHoverTab` (resolving focused tab across both list and pinned blocks).
+    func forwardWorkspaceHover(_ workspace: WorkspaceID?) {
         onHoverWorkspace?(workspace)
         guard let onHoverTab else { return }
-        let tab = workspace.flatMap { workspaces[$0]?.focusedTab }
+        let tab = workspace.flatMap { workspaces[$0]?.focusedTab ?? hoverCardRow($0)?.focusedTab }
         hoverTabSent = tab
         onHoverTab(tab)
     }
 
-    /// After a reload: the hovered row's workspace may show another tab now (a tab switched or
-    /// opened in it), which is the chat its click opens; report it when it changed.
+    /// After a reload: the hovered row's workspace (listed or pinned) may have disappeared or switched
+    /// its focused tab in place; clear a vanished pinned workspace or re-report the changed tab.
     func refreshHoverTab() {
-        guard onHoverTab != nil, case let .workspace(id)? = hoveredKey, workspaces[id]?.focusedTab != hoverTabSent else { return }
+        let hoveredWorkspace: WorkspaceID? = switch hoveredKey {
+        case .workspace(let id)?: id
+        case .block?: hoveredBlockWorkspace
+        default: nil
+        }
+        guard let hoveredWorkspace else { return }
+        let current = workspaces[hoveredWorkspace] ?? hoverCardRow(hoveredWorkspace)
+        if current == nil {
+            if case .block? = hoveredKey { hoveredBlockWorkspace = nil }
+            forwardWorkspaceHover(nil)
+            return
+        }
+        guard onHoverTab != nil, current?.focusedTab != hoverTabSent else { return }
         forwardHover(hoveredKey)
     }
 
@@ -30,7 +110,7 @@ extension SidebarListView {
         guard let active = model.activeWorkspaceID, let at = order.firstIndex(of: active) else { return }
         let next = at + delta
         let ahead = order.indices.contains(next) ? order[next] : nil
-        if let ahead { onHoverWorkspace?(ahead) } // the row it heads for warms as a resting pointer's does (workspace-prewarm-DESIGN.md)
+        onHoverWorkspace?(ahead) // the row it heads for warms as a resting pointer's does (workspace-prewarm-DESIGN.md); nil clears at list end
         onHoverTab?(ahead.flatMap { workspaces[$0]?.focusedTab })
     }
 }

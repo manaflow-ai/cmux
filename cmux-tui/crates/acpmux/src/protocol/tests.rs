@@ -58,8 +58,11 @@ fn controls_snapshot_is_a_request_and_control_updates_are_notifications() {
 #[test]
 fn protocol_registry_names_every_served_method() {
     let names: BTreeSet<&str> = registry().iter().map(|d| d.name).collect();
-    let rpc = include_str!("../rpc.rs");
-    let module = rpc.split("pub mod method {").nth(1).unwrap_or_default();
+    let module = concat!(
+        include_str!("../../../acpmux-rpc/src/rpc/method/mod.rs"),
+        "\n",
+        include_str!("../../../acpmux-rpc/src/rpc/method/ext.rs"),
+    );
     let constant = regex::Regex::new(r#"pub const [A-Z0-9_]+: &str = "([^"]+)";"#).unwrap();
     let literal = regex::Regex::new(r#""((?:_acpmux/|catalog\.|acp\.)[A-Za-z0-9_./]+)""#).unwrap();
     let mut missing = BTreeSet::new();

@@ -272,4 +272,125 @@ struct PagePackedFileTests {
         let corruptURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt-xz.js"))
         #expect(await handler.reply(to: corruptURL)?.response.statusCode != 200)
     }
+
+    private static func makeSolidArchiveV2(
+        solidEntries: [(String, Int, Int, Int)],
+        blocks: [(Data, Int)],
+        standalone: [(String, Data)]
+    ) -> Data {
+        struct Rec {
+            let name: String
+            let isStandalone: Bool
+            let blockIdx: UInt32
+            let off: UInt32
+            let len: UInt32
+            let payload: Data
+        }
+        var recs: [Rec] = solidEntries.map {
+            Rec(name: $0.0, isStandalone: false, blockIdx: UInt32($0.1), off: UInt32($0.2), len: UInt32($0.3), payload: Data())
+        } + standalone.map {
+            Rec(name: $0.0, isStandalone: true, blockIdx: UInt32.max, off: 0, len: UInt32($0.1.count), payload: $0.1)
+        }
+        recs.sort { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
+
+        var out = Data("CMUXPK02".utf8)
+        func appendLE32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        appendLE32(UInt32(recs.count))
+        appendLE32(UInt32(blocks.count))
+        var cursor = UInt32(16 + recs.count * 20 + blocks.count * 12)
+        var nameOffs: [UInt32] = []
+        for r in recs {
+            nameOffs.append(cursor)
+            cursor += UInt32(r.name.utf8.count)
+        }
+        var blockOffs: [UInt32] = []
+        for (comp, _) in blocks {
+            blockOffs.append(cursor)
+            cursor += UInt32(comp.count)
+        }
+        var standaloneOffs: [UInt32] = []
+        for r in recs {
+            if r.isStandalone {
+                standaloneOffs.append(cursor)
+                cursor += UInt32(r.payload.count)
+            } else {
+                standaloneOffs.append(0)
+            }
+        }
+        for (idx, r) in recs.enumerated() {
+            appendLE32(nameOffs[idx])
+            appendLE32(UInt32(r.name.utf8.count))
+            appendLE32(r.blockIdx)
+            appendLE32(r.isStandalone ? standaloneOffs[idx] : r.off)
+            appendLE32(r.len)
+        }
+        for (idx, (comp, rawLen)) in blocks.enumerated() {
+            appendLE32(blockOffs[idx])
+            appendLE32(UInt32(comp.count))
+            appendLE32(UInt32(rawLen))
+        }
+        for r in recs { out.append(Data(r.name.utf8)) }
+        for (comp, _) in blocks { out.append(comp) }
+        for r in recs where r.isStandalone { out.append(r.payload) }
+        return out
+    }
+
+    @Test @MainActor func servesSolidV2ArchiveEntriesAndRejectsCorruptSlices() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let pages = temp.appendingPathComponent("pages", isDirectory: true)
+        let root = pages.appendingPathComponent("settings", isDirectory: true)
+        let shared = pages.appendingPathComponent("__shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+
+        let solidA = Data("export const solidA = 1;\n".utf8)
+        let solidB = Data(".solid{color:blue}\n".utf8)
+        var solidRaw = Data()
+        solidRaw.append(solidA)
+        solidRaw.append(solidB)
+        let solidXZ = try (solidRaw as NSData).compressed(using: .lzma) as Data
+        let hotBody = Data("export const hot = true;\n".utf8)
+        let hotDeflate = try (hotBody as NSData).compressed(using: .zlib) as Data
+
+        let archive = Self.makeSolidArchiveV2(
+            solidEntries: [
+                ("solid-a.js", 0, 0, solidA.count),
+                ("solid-b.css", 0, solidA.count, solidB.count),
+                ("bad-range.js", 0, 10, 999),
+                ("corrupt-blk.js", 1, 0, 4),
+            ],
+            blocks: [
+                (solidXZ, solidRaw.count),
+                (Data([0xfd, 0x37, 0x7a, 0x58, 0xff]), 4),
+            ],
+            standalone: [("hot.js", hotDeflate)]
+        )
+        try archive.write(to: shared.appendingPathComponent(PagePackedFile.archiveName))
+
+        let handler = PageSchemeHandler(page: .settings, root: root, devServer: nil)
+        handler.liveOverride = { .init(server: nil, overlay: nil) }
+
+        let hotURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/hot.js"))
+        let hotReply = try #require(await handler.reply(to: hotURL))
+        #expect(hotReply.body == hotBody)
+        let aURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-a.js"))
+        let aReply = try #require(await handler.reply(to: aURL))
+        #expect(aReply.body == solidA)
+        #expect(aReply.response.value(forHTTPHeaderField: "Content-Type") == "text/javascript")
+        let bURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-b.css"))
+        let bReply = try #require(await handler.reply(to: bURL))
+        #expect(bReply.body == solidB)
+        #expect(bReply.response.value(forHTTPHeaderField: "Content-Type") == "text/css")
+
+        let badRangeURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/bad-range.js"))
+        #expect(await handler.reply(to: badRangeURL)?.response.statusCode != 200)
+        let corruptURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt-blk.js"))
+        #expect(await handler.reply(to: corruptURL)?.response.statusCode != 200)
+        let missingURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/missing.js"))
+        #expect(await handler.reply(to: missingURL)?.response.statusCode != 200)
+    }
 }

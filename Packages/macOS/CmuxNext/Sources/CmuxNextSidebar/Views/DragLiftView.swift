@@ -258,6 +258,8 @@ final class DragLiftView: NSView {
     /// over the rows (user 2026-12-08: "group i was dragging goes white all of a sudden too", spelling corrected).
     /// The ghost stands the picture on glass of its own (`isGlass`). AppKit pictures the content (`cacheDisplay`),
     /// without the cut's mask: the fade is drawn here.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     func picture() -> CGImage? {
         let size = content.bounds.size
         guard size.width >= 1, size.height >= 1, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
@@ -270,7 +272,7 @@ final class DragLiftView: NSView {
         CATransaction.commit()
         guard let rows = rep.cgImage,
               let context = CGContext(data: nil, width: rows.width, height: rows.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.srgbSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         // In points, y up: the card's bottom edge is y 0.
         context.scaleBy(x: CGFloat(rows.width) / size.width, y: CGFloat(rows.height) / size.height)

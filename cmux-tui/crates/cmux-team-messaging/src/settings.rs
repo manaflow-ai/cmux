@@ -24,7 +24,7 @@ use crate::delivery::DeliveryMode;
 use crate::handoff::{BindError, Handoff, HandoffIndex, Projection, SlackMessage};
 use crate::identity::PrincipalKind;
 use crate::model::{Notify, Principal, Space, Team, Thread};
-use crate::permission::{Capability, effective};
+use crate::permission::{Capability, TeamViewer, effective};
 use crate::refs::{RefKey, RefKind, RefSource};
 
 /// Teams the store keeps choices for.
@@ -414,47 +414,65 @@ pub fn view(
     let person_choice = person_id.and_then(|p| store.person_choice(&team.id, p));
     let eff = resolve(&team_choice, person_choice);
 
-    let readable: Vec<Space> = cx
-        .spaces
-        .iter()
-        .filter(|s| s.team_id == team.id && cx.can_read(viewer, s))
-        .cloned()
-        .collect();
-    let ordered = eff.order_spaces(&readable);
+    let owner = viewer.owner_person_id.as_deref().and_then(|o| cx.principal(o));
+    let tv = TeamViewer::new(viewer, owner, team);
+    let readable: Vec<&Space> = cx.spaces.iter().filter(|s| tv.can_read_in(&team.id, s)).collect();
+    let ordered = eff.order_space_refs(&readable);
     let mut truncated = ordered.len() > MAX_VIEW_SPACES;
     let notify_id = person_id.unwrap_or(viewer.id.as_str());
+    let pinned_set: Option<std::collections::HashSet<&str>> =
+        (eff.spaces_first.len() > 4).then(|| eff.spaces_first.iter().map(String::as_str).collect());
     let spaces: Vec<SpaceRow> = ordered
         .iter()
         .take(MAX_VIEW_SPACES)
-        .map(|s| SpaceRow {
-            id: s.id.clone(),
-            title: s.title.clone(),
-            pinned: eff.spaces_first.contains(&s.id),
-            notify: eff.notify_for(s, notify_id),
+        .map(|s| {
+            let pinned = match &pinned_set {
+                Some(set) => set.contains(s.id.as_str()),
+                None => eff.spaces_first.iter().any(|p| p == &s.id),
+            };
+            SpaceRow {
+                id: s.id.clone(),
+                title: s.title.clone(),
+                pinned,
+                notify: eff.notify_for(s, notify_id),
+            }
         })
         .collect();
 
-    // Each member's first space in the viewer's order, in one pass over the members.
-    let mut first: BTreeMap<&str, &Space> = BTreeMap::new();
-    for s in &ordered {
-        for m in &s.members {
-            first.entry(m.as_str()).or_insert(*s);
+    // Only agents appear in `agents`; index each agent's first ordered space and stop early once
+    // every agent has been assigned.
+    let agent_principals: Vec<&Principal> =
+        cx.principals.iter().filter(|p| p.kind == PrincipalKind::Agent).collect();
+    let mut agents = Vec::with_capacity(agent_principals.len().min(MAX_VIEW_AGENTS));
+    if !agent_principals.is_empty() && !ordered.is_empty() {
+        let agent_ids: std::collections::HashSet<&str> =
+            agent_principals.iter().map(|p| p.id.as_str()).collect();
+        let mut first: std::collections::HashMap<&str, &Space> =
+            std::collections::HashMap::with_capacity(agent_ids.len());
+        for &s in &ordered {
+            for m in &s.members {
+                if agent_ids.contains(m.as_str()) {
+                    first.entry(m.as_str()).or_insert(s);
+                }
+            }
+            if first.len() == agent_ids.len() {
+                break;
+            }
         }
-    }
-    let mut agents = Vec::new();
-    for p in cx.principals.iter().filter(|p| p.kind == PrincipalKind::Agent) {
-        let Some(space) = first.get(p.id.as_str()).copied() else { continue };
-        if agents.len() == MAX_VIEW_AGENTS {
-            truncated = true;
-            break;
+        for p in agent_principals {
+            let Some(space) = first.get(p.id.as_str()).copied() else { continue };
+            if agents.len() == MAX_VIEW_AGENTS {
+                truncated = true;
+                break;
+            }
+            agents.push(AgentRow {
+                id: p.id.clone(),
+                handle: p.handle.clone(),
+                shown_as: eff.display_name(p),
+                label: eff.agent_labels.get(&p.id).cloned(),
+                compose_mode: eff.compose_mode_member(space, p),
+            });
         }
-        agents.push(AgentRow {
-            id: p.id.clone(),
-            handle: p.handle.clone(),
-            shown_as: eff.display_name(p),
-            label: eff.agent_labels.get(&p.id).cloned(),
-            compose_mode: eff.compose_mode(space, p),
-        });
     }
 
     let is_person = viewer.kind == PrincipalKind::Person;

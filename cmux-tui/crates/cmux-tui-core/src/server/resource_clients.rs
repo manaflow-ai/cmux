@@ -5,6 +5,7 @@
 //! `*.viewer.*` resource operation for the connection dispatcher.
 
 use crate::panic_free::JsonFields;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -111,9 +112,9 @@ fn resource_client_snapshot(
             "participating":mux.client_size_participates(*surface_id, record.client),
         }));
     }
-    attached_terminal_ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    attached_terminal_ids.sort_by_erased(|left, right| left.as_str().cmp(right.as_str()));
     attached_terminal_ids.dedup();
-    sizes.sort_by(|left, right| {
+    sizes.sort_by_erased(|left, right| {
         left.field("terminal_id")
             .as_str()
             .unwrap_or_default()
@@ -152,7 +153,7 @@ fn resource_client_snapshots(
         .iter()
         .map(|record| resource_client_snapshot(mux, requesting_client, session_id, record))
         .collect::<Result<Vec<_>, _>>()?;
-    clients.sort_by(|left, right| {
+    clients.sort_by_erased(|left, right| {
         left.field("id")
             .as_str()
             .unwrap_or_default()
@@ -377,7 +378,7 @@ pub(super) fn resource_client_cell_pixels_set(
             Some(terminal_id.clone())
         })
         .collect::<Vec<_>>();
-    resized_terminals.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    resized_terminals.sort_by_erased(|left, right| left.as_str().cmp(right.as_str()));
     resized_terminals.dedup();
     let failures = update
         .failures
