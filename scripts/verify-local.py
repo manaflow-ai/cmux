@@ -678,13 +678,10 @@ def _prism_scoped_input_digest(repo, name, script_rel, dirty_paths):
             json.dumps({"kind": "package-groups", "files": files, "groups": groups}, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
-    if name == "xcstrings":
-        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
-        if script_st is None:
-            return None
+    def _ls_stage_and_dirty(pathspecs, match_fn):
         try:
             raw = subprocess.run(
-                ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", "*.xcstrings"],
+                ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", *pathspecs],
                 capture_output=True,
                 timeout=10,
                 check=True,
@@ -704,16 +701,119 @@ def _prism_scoped_input_digest(repo, name, script_rel, dirty_paths):
             rel = os.fsdecode(rec[tab + 1:])
             tracked.append([rel, meta[0], meta[1]])
         tracked.sort()
-        dirty_catalogs = []
+        dirty = []
         for rel in dirty_paths:
-            if fnmatch.fnmatch(rel, "*.xcstrings"):
+            if match_fn(rel):
                 st = _prism_disk_state(repo, rel)
                 if st is None:
                     return None
-                dirty_catalogs.append([rel, st])
+                dirty.append([rel, st])
+        return tracked, dirty
+
+    if name == "xcstrings":
+        script_st = _prism_disk_state(repo, script_rel) if script_rel else None
+        if script_st is None:
+            return None
+        pair = _ls_stage_and_dirty(["*.xcstrings"], lambda r: fnmatch.fnmatch(r, "*.xcstrings"))
+        if pair is None:
+            return None
+        tracked, dirty_catalogs = pair
         return hashlib.sha256(
             json.dumps(
                 {"kind": "xcstrings", "script": [script_rel, script_st], "tracked": tracked, "dirty": dirty_catalogs},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "localization":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/localization-allowed-omissions.json",
+            "scripts/localization-plurals.json",
+            "scripts/localization-debt-baseline.json",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        pair = _ls_stage_and_dirty(["*.xcstrings"], lambda r: fnmatch.fnmatch(r, "*.xcstrings"))
+        if pair is None:
+            return None
+        tracked, dirty_catalogs = pair
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "localization", "files": meta_files, "tracked": tracked, "dirty": dirty_catalogs},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "cloud-handlers":
+        explicit_rels = sorted({
+            script_rel,
+            "plans/cmux-next/action-catalog.json",
+            "plans/cmux-next/cloud-actions-without-handler.txt",
+        } - {""})
+        meta_files = []
+        for rel in explicit_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        # check-cloud-action-handlers.py compares allowlist against HEAD^1; bind that blob SHA too.
+        parent_list = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "HEAD^1:plans/cmux-next/cloud-actions-without-handler.txt"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        parent_allowlist_blob = parent_list.stdout.strip() if parent_list.returncode == 0 else "none"
+        pair = _ls_stage_and_dirty(
+            ["Packages/macOS/CmuxNext/Sources"],
+            lambda r: r.startswith("Packages/macOS/CmuxNext/Sources/"),
+        )
+        if pair is None:
+            return None
+        tracked, dirty_src = pair
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "kind": "cloud-handlers",
+                    "files": meta_files,
+                    "parent_allowlist_blob": parent_allowlist_blob,
+                    "tracked": tracked,
+                    "dirty": dirty_src,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    if name == "localization-defaults":
+        meta_rels = sorted({
+            script_rel,
+            "scripts/localization_catalog.py",
+            "scripts/localize_changes.py",
+            "scripts/localization-default-mismatches.json",
+        } - {""})
+        meta_files = []
+        for rel in meta_rels:
+            st = _prism_disk_state(repo, rel)
+            if st is None:
+                return None
+            meta_files.append([rel, st])
+        roots = ("Sources", "Packages", "CLI", "ios", "TunnelExtension")
+        pair = _ls_stage_and_dirty(
+            ["*.xcstrings", *roots],
+            lambda r: fnmatch.fnmatch(r, "*.xcstrings") or any(r.startswith(p + "/") for p in roots),
+        )
+        if pair is None:
+            return None
+        tracked, dirty_src = pair
+        return hashlib.sha256(
+            json.dumps(
+                {"kind": "localization-defaults", "files": meta_files, "tracked": tracked, "dirty": dirty_src},
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode("utf-8")
