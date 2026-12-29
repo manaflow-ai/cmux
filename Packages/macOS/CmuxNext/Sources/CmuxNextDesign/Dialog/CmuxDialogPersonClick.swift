@@ -19,6 +19,8 @@ public final class CmuxDialogPersonClick {
     public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     /// The event the app is handling now (tests set it).
     public var eventInHand: @MainActor () -> NSEvent? = { NSApp.currentEvent }
+    /// Whether the left button was still held when an event came (tests set it).
+    public var leftButtonHeld: @MainActor (NSEvent) -> Bool = CmuxDialogPersonClick.leftButtonHeld(at:)
     /// How long after the prompt shows, and after the previous mouse-down, a click is not taken
     /// (worked out at each click).
     public var activationDelay: TimeInterval { delay() }
@@ -115,6 +117,12 @@ public final class CmuxDialogPersonClick {
         default: false
         }
     }
+
+    /// Whether the left button was still held when `event` came, as the HID system says.
+    public static func leftButtonHeld(at event: NSEvent) -> Bool { true }
+
+    /// The rule of ``leftButtonHeld(at:)``.
+    static func leftButtonHeld(now: Bool, lastUp: TimeInterval, at time: TimeInterval) -> Bool { true }
 
     private func drop(_ why: String) {
         if personDown != nil { noDown = why }

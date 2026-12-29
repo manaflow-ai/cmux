@@ -12,6 +12,7 @@ import Testing
         override var type: NSEvent.EventType { made }
         override var timestamp: TimeInterval { 0 }
         override var windowNumber: Int { 0 }
+        override var subtype: NSEvent.EventSubtype { .mouseEvent }
     }
 
     static func typed(_ type: NSEvent.EventType) -> NSEvent {
@@ -20,11 +21,12 @@ import Testing
         return event
     }
 
-    nonisolated static let noInput: [NSEvent.EventType] = [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .appKitDefined, .systemDefined,
-                                               .applicationDefined, .periodic, .gesture, .beginGesture, .endGesture, .directTouch,
-                                               .changeMode, .pressure, .leftMouseDragged]
+    nonisolated static let noInput: [NSEvent.EventType] = [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .appKitDefined,
+                                               .applicationDefined, .periodic, .gesture, .beginGesture, .endGesture,
+                                               .pressure, .leftMouseDragged]
     nonisolated static let input: [NSEvent.EventType] = [.rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown, .keyUp, .flagsChanged,
-                                             .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify, .quickLook]
+                                             .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify, .quickLook,
+                                             .directTouch, .changeMode, .systemDefined]
 
     /// A prompt with one Allow, and the person's clicks on it.
     @MainActor final class Prompt {
@@ -34,6 +36,7 @@ import Testing
         private var number = 0
         private var others: Set<Int> = []
         private var current: NSEvent?
+        var held = true
 
         init() {
             _ = NSApplication.shared
@@ -41,6 +44,7 @@ import Testing
             window.contentView?.addSubview(allow)
             click.isPersonEvent = { [weak self] in self?.others.contains(ObjectIdentifier($0).hashValue) == false }
             click.eventInHand = { [weak self] in self?.current }
+            click.leftButtonHeld = { [weak self] _ in self?.held == true }
         }
 
         /// Draws Allow again, in the same place.
@@ -88,6 +92,60 @@ import Testing
         #expect(prompt.click.lastMiss == "input of type \(type.rawValue) came between its two halves")
     }
 
+    /// The window server's notice of a mouse button's change comes with a click and leaves it whole; a media key's does not.
+    @Test func onlyTheButtonNoticeOfTheSystemLeavesTheClickWhole() throws {
+        let prompt = Prompt()
+        let notice = { (subtype: Int16) throws -> NSEvent in
+            try #require(NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                            subtype: subtype, data1: 1, data2: 1))
+        }
+        for (subtype, whole) in [(Int16(7), true), (8, false), (1, false)] {
+            try prompt.half(.leftMouseDown)
+            prompt.send(try notice(subtype))
+            #expect(try prompt.half(.leftMouseUp) == whole, "subtype \(subtype)")
+        }
+    }
+
+    /// A mouse-up that never came: the pointer moves with the button up, and the click is over.
+    @Test func aMoveWithTheButtonUpEndsTheClick() throws {
+        let prompt = Prompt()
+        try prompt.half(.leftMouseDown)
+        prompt.held = false
+        prompt.send(Self.typed(.mouseMoved))
+        #expect(try !prompt.half(.leftMouseUp))
+        #expect(prompt.click.lastMiss == "the button came up during it, with no mouse-up sent")
+        // A new click works.
+        prompt.held = true
+        try prompt.half(.leftMouseDown)
+        #expect(try prompt.half(.leftMouseUp))
+    }
+
+    /// A move from before the mouse-up, read late (the button is up by then, its mouse-up still to come), is no lost one.
+    @Test func theButtonIsReadAsOfTheEvent() {
+        #expect(CmuxDialogPersonClick.leftButtonHeld(now: true, lastUp: 1, at: 5))
+        #expect(CmuxDialogPersonClick.leftButtonHeld(now: false, lastUp: 6, at: 5))
+        #expect(CmuxDialogPersonClick.leftButtonHeld(now: false, lastUp: 5, at: 5))
+        #expect(!CmuxDialogPersonClick.leftButtonHeld(now: false, lastUp: 4.9, at: 5))
+    }
+
+    /// The prompt's window moves while the button is held: what the person aimed at is elsewhere, also when it moves back.
+    @Test func aMoveOfThePromptEndsTheClick() throws {
+        let prompt = Prompt()
+        let origin = prompt.window.frame.origin
+        try prompt.half(.leftMouseDown)
+        prompt.window.setFrameOrigin(NSPoint(x: origin.x + 40, y: origin.y))
+        #expect(try !prompt.half(.leftMouseUp))
+        #expect(prompt.click.lastMiss == "the prompt showed or moved during it")
+        try prompt.half(.leftMouseDown)
+        prompt.window.setFrameOrigin(origin)
+        prompt.send(Self.typed(.mouseMoved))
+        prompt.window.setFrameOrigin(NSPoint(x: origin.x + 40, y: origin.y))
+        #expect(try !prompt.half(.leftMouseUp), "moved and back")
+        try prompt.half(.leftMouseDown)
+        prompt.window.setFrame(prompt.window.frame, display: true)
+        #expect(try prompt.half(.leftMouseUp), "placed again where it was")
+    }
+
     /// With such events all around, nothing but the person's whole click on one enabled Allow answers.
     @Test func nothingElseAnswersWithThoseEventsBetween() throws {
         let prompt = Prompt()
@@ -103,6 +161,7 @@ import Testing
         between()
         #expect(try !prompt.half(.leftMouseUp, posted: true), "a posted mouse-up")
         #expect(try !prompt.half(.leftMouseUp), "a posted mouse-up ended the click")
+        #expect(prompt.click.lastMiss == "a mouse-up that was not the person's own input ended it")
         try prompt.half(.leftMouseDown)
         try prompt.half(.leftMouseDown, posted: true)
         between()

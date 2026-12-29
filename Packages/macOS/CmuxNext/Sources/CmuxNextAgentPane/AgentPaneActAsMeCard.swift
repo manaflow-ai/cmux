@@ -20,6 +20,8 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
     public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     /// The event the app is handling now (tests set it).
     var eventInHand: @MainActor () -> NSEvent? = { NSApp.currentEvent }
+    /// Whether the left button was still held when an event came (tests set it).
+    var leftButtonHeld: @MainActor (NSEvent) -> Bool = CmuxDialogPersonClick.leftButtonHeld(at:)
     /// The person's own mouse-down on Allow, held until the click ends.
     private var personDown: (event: NSEvent, allow: NSControl)?
     /// The last mouse-up that answered Allow: each click answers once.

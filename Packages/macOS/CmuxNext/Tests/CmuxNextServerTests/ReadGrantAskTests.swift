@@ -6,6 +6,9 @@ import Testing
 /// The read grant card: acpmux's oldest pending ask shows; Allow needs the device owner before anything is
 /// sent; Not now sends a deny and never shows that ask again; a key or program press of Allow sends nothing.
 @MainActor @Suite(.serialized) struct ReadGrantAskTests {
+    /// The card reads the app's windows.
+    init() { _ = NSApplication.shared }
+
     @MainActor final class Fake {
         var asks: [ReadGrantAsk]? = []
         var answers: [(String, Bool)] = []
@@ -107,6 +110,33 @@ import Testing
         #expect(model.askError == JoinConsentStrings.personOnly)
         #expect(fake.answers.isEmpty)
         #expect(fake.confirms == 0)
+    }
+
+    /// The person's own click on Allow is taken, unless the card moved while the button was held.
+    @Test(arguments: [true, false]) func aMoveOfTheCardEndsTheClick(_ moves: Bool) async throws {
+        let fake = Fake()
+        fake.asks = [Self.read("a", at: 10)]
+        let model = fake.model()
+        await model.refresh()
+        let panel = ReadGrantAskPanel(model: model)
+        panel.isPersonEvent = { _ in true }
+        panel.setShown(true)
+        defer { panel.hide() }
+        var current: NSEvent?
+        panel.eventInHand = { current }
+        let allow = try #require(panel.content.allow)
+        let at = allow.convert(NSPoint(x: allow.bounds.midX, y: allow.bounds.midY), to: nil)
+        for (number, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+            let half = try #require(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: TimeInterval(number + 1),
+                                                       windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 1))
+            current = half
+            panel.dispatch(half) {}
+            guard type == .leftMouseDown else { continue }
+            if moves { panel.setFrameOrigin(NSPoint(x: panel.frame.minX - 40, y: panel.frame.minY)) } else { panel.present(panel.content) }
+        }
+        for _ in 0..<1000 where !moves && model.ask != nil { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(fake.answers.map(\.1) == (moves ? [] : [true]) && fake.confirms == (moves ? 0 : 1))
     }
 
     @Test func consentWatchIgnoresUnrelatedFilesInConsentFolder() async throws {

@@ -351,8 +351,8 @@ struct AgentPaneActAsMeTests {
         // SECURITY: out of every capture cmux makes (CaptureExcludedWindows reads it) and refused by Computer Use.
         #expect(card.sharingType == .none)
         card.content.rebuild()
-        card.setContentSize(card.content.fittingSize)
-        card.contentView?.layoutSubtreeIfNeeded()
+        card.present(card.content)
+        defer { card.hide() }
         card.eventInHand = { nil }
         let allow = try #require(card.content.allow)
         let point = allow.convert(NSPoint(x: allow.bounds.midX, y: allow.bounds.midY), to: nil)
@@ -369,8 +369,17 @@ struct AgentPaneActAsMeTests {
         card.content.allowPressed(allow)
         (allow as? NSButton)?.performClick(nil)
         #expect(!grant.isOn, "Allow's action turned it on")
-        // The person's own click does, also with the pointer's own events between its halves.
+        // Nor a click whose mouse-up was lost, nor one the card moved under.
         card.isPersonEvent = { _ in true }
+        for lost in [true, false] {
+            card.leftButtonHeld = { _ in !lost }
+            card.dispatch(try #require(click(.leftMouseDown, number: 3))) {}
+            if !lost { card.setFrameOrigin(NSPoint(x: card.frame.minX - 40, y: card.frame.minY)) }
+            card.dispatch(try #require(click(.mouseMoved, number: 3))) {}
+            card.dispatch(try #require(click(.leftMouseUp, number: 4))) {}
+            #expect(!grant.isOn, "lost mouse-up: \(lost)")
+        }
+        // The person's own click does, also with the pointer's own events between its halves.
         card.dispatch(try #require(click(.leftMouseDown, number: 3))) {}
         card.dispatch(try #require(click(.mouseMoved, number: 3))) {}
         card.dispatch(try #require(click(.leftMouseUp, number: 4))) {}
