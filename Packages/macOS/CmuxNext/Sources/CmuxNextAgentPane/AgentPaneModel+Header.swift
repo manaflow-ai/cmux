@@ -136,7 +136,7 @@ public struct AgentPaneHeaderHooks {
     public var moveTargets: @MainActor () -> [AgentPaneMoveTarget]
     /// Dispatches an existing CloudMove operation to one validated target machine, for the chat
     /// `session` names; false (nothing moved) when the tab no longer shows that chat.
-    public var moveToMachine: @MainActor (_ machine: String, _ session: String) -> Bool
+    public var moveToMachine: @MainActor (_ machine: String, _ session: String) -> Bool, moveToMachineCompleted: (@MainActor (_ machine: String, _ session: String) async -> AgentPaneMoveOutcome)?
     /// Whether the chat's tab still shows acpmux session `session` (a session-bound `action.run`).
     public var showsChat: @MainActor (String) -> Bool
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
@@ -274,13 +274,7 @@ extension AgentPaneModel {
             // gallery, answers null), so its diff link opens the diff beside the chat, not in place.
             return AgentPaneReply.success(["ran": true])
         case .moveToMachine(let machineID, let session):
-            guard newTab == nil, let header,
-                  header.moveTargets().contains(where: { $0.id == machineID }),
-                  transport.gestures.consume(),
-                  header.moveToMachine(machineID, session) else {
-                return AgentPaneReply.failure(code: "unavailable", message: "This chat cannot move to that machine.")
-            }
-            return AgentPaneReply.success(["ran": true])
+            return await AgentPaneMoveOutcome.respond(machineID: machineID, session: session, newTab: newTab != nil, header: header, consumeGesture: { transport.gestures.consume() })
         case .diffTurn(let turn, let cwd, let toggle):
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action")

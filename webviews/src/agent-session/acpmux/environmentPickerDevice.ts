@@ -27,7 +27,7 @@ export type SavedEnvironmentRows = {
 export interface MoveTarget {
   readonly id: string;
   readonly label: string;
-  readonly kind: "local" | "cloud";
+  readonly kind: "local" | "cloud" | "ssh";
   /// Why a move there would refuse now: the row is greyed with it.
   readonly reason?: string;
 }

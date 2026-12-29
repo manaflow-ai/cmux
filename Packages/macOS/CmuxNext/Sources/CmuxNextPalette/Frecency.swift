@@ -140,15 +140,23 @@ nonisolated public struct FrecencyStore: Codable, Sendable, Equatable {
     /// row tied with the last of them: what the empty query's Recent section ranks from (the ranker's
     /// `top_frecency_keys`, cmux-palette-ranker rank.rs). Learned picks rank typed queries only.
     public func strongestKeys(_ limit: Int, now: Date) -> [String] {
-        guard limit > 0 else { return [] }
-        let scored = entries.compactMap { key, entry -> (key: String, score: Double)? in
-            let score = entry.score * pow(2, -max(0, now.timeIntervalSince(entry.lastUsed)) / halfLife)
-            return score >= 0.05 ? (key, score) : nil
-        }.sorted { $0.score > $1.score }
+        guard limit > 0, !entries.isEmpty else { return [] }
+        let invHalfLife = 1.0 / halfLife
+        let nowRef = now.timeIntervalSinceReferenceDate
+        var scored: [(key: String, score: Double)] = []
+        scored.reserveCapacity(entries.count)
+        for (key, entry) in entries {
+            let elapsed = max(0, nowRef - entry.lastUsed.timeIntervalSinceReferenceDate)
+            let score = entry.score * exp2(-elapsed * invHalfLife)
+            if score >= 0.05 { scored.append((key, score)) }
+        }
+        scored.sort { $0.score > $1.score }
         guard scored.count > limit else { return scored.map(\.key) }
         // Rows tied with the cutoff are kept: the ranker orders them by key, in JavaScript's string order.
         let cutoff = scored[limit - 1].score
-        return scored.prefix { $0.score >= cutoff }.map(\.key)
+        var keep = limit
+        while keep < scored.count, scored[keep].score >= cutoff { keep += 1 }
+        return scored[..<keep].map(\.key)
     }
 
     /// This history with only its hidden rows: what ranks while `palette.searchHistory` is off.
@@ -161,19 +169,90 @@ nonisolated public struct FrecencyStore: Codable, Sendable, Equatable {
     /// The query as learned picks key it: trimmed, lowercased, inner runs of white space as one
     /// space (the daemon's `normalized_query`).
     public static func normalizedQuery(_ query: String) -> String {
-        query.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        var copy = query
+        let fast: String? = copy.withUTF8 { buf in
+            let count = buf.count
+            var i = 0
+            while i < count {
+                let b = buf[i]
+                if b >= 0x80 { return nil }
+                if !(b == 0x20 || (b >= 0x09 && b <= 0x0D)) { break }
+                i += 1
+            }
+            if i == count { return "" }
+            var needsRewrite = (i > 0)
+            var outLen = 0
+            var inSpace = false
+            var lastNonSpaceEnd = i
+            var j = i
+            while j < count {
+                let b = buf[j]
+                if b >= 0x80 { return nil }
+                if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                    if b != 0x20 || inSpace { needsRewrite = true }
+                    inSpace = true
+                } else {
+                    if b >= 0x41 && b <= 0x5A { needsRewrite = true }
+                    if inSpace { outLen += 1; inSpace = false }
+                    outLen += 1
+                    lastNonSpaceEnd = j + 1
+                }
+                j += 1
+            }
+            if lastNonSpaceEnd < count { needsRewrite = true }
+            if !needsRewrite { return query }
+            return String(unsafeUninitializedCapacity: outLen) { dst in
+                var w = 0
+                var pendingSpace = false
+                var k = i
+                while k < lastNonSpaceEnd {
+                    let b = buf[k]
+                    if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                        pendingSpace = true
+                    } else {
+                        if pendingSpace { dst[w] = 0x20; w += 1; pendingSpace = false }
+                        dst[w] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                        w += 1
+                    }
+                    k += 1
+                }
+                return w
+            }
+        }
+        return fast ?? query.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
     /// The query starts a pick is recorded under: 1 to ``pickPrefixCharacters`` characters of the
     /// normalized query, trailing white space trimmed, each once (the daemon's `pick_prefixes`).
     public static func pickPrefixes(_ query: String) -> [String] {
-        let characters = Array(normalizedQuery(query))
-        var seen = Set<String>()
-        return (0..<min(characters.count, pickPrefixCharacters)).compactMap { last in
-            var prefix = String(characters[...last])
-            while prefix.last == " " { prefix.removeLast() }
-            return !prefix.isEmpty && seen.insert(prefix).inserted ? prefix : nil
+        var norm = normalizedQuery(query)
+        guard !norm.isEmpty else { return [] }
+        let fast: [String]? = norm.withUTF8 { buf in
+            for b in buf where b >= 0x80 { return nil }
+            let limit = min(buf.count, pickPrefixCharacters)
+            var out: [String] = []
+            out.reserveCapacity(limit)
+            // `norm` has no leading space and no consecutive spaces, so skipping a trailing space
+            // at `len - 1` naturally deduplicates without allocating a `Set<String>`.
+            for len in 1...limit where buf[len - 1] != 0x20 {
+                out.append(String(decoding: UnsafeBufferPointer(rebasing: buf[0..<len]), as: UTF8.self))
+            }
+            return out
         }
+        if let fast { return fast }
+        var out: [String] = []
+        out.reserveCapacity(pickPrefixCharacters)
+        var idx = norm.startIndex
+        var count = 0
+        while idx < norm.endIndex && count < pickPrefixCharacters {
+            let next = norm.index(after: idx)
+            if norm[idx] != " " {
+                out.append(String(norm[..<next]))
+            }
+            idx = next
+            count += 1
+        }
+        return out
     }
 
     /// One learned pick of row `key` for `query`, as the daemon records it: each query start's
