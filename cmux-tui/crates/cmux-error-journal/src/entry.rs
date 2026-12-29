@@ -115,15 +115,25 @@ struct StoredLine<'a> {
 
 #[derive(Deserialize)]
 struct LoadedLine {
-    #[serde(flatten)]
-    entry: Entry,
+    count: u64,
+    #[serde(rename = "ctx", default)]
+    context: BTreeMap<String, String>,
+    first_ms: i64,
+    #[serde(rename = "fp")]
+    fingerprint: String,
+    #[serde(rename = "frame", default)]
+    top_frame: Option<String>,
+    last_ms: i64,
+    level: Level,
+    sample: String,
+    source: String,
+    template: String,
     #[serde(default)]
     redacted_by: Option<String>,
 }
 
-/// One journal line (keys sorted, no trailing newline) for `entry` stamped with `digest`.
-pub fn stored_line(entry: &Entry, digest: &str) -> String {
-    let line = StoredLine {
+fn to_stored<'a>(entry: &'a Entry, digest: &'a str) -> StoredLine<'a> {
+    StoredLine {
         count: entry.count,
         context: &entry.context,
         first_ms: entry.first_ms,
@@ -135,22 +145,44 @@ pub fn stored_line(entry: &Entry, digest: &str) -> String {
         sample: &entry.sample,
         source: &entry.source,
         template: &entry.template,
-    };
-    serde_json::to_string(&line).unwrap_or_default()
+    }
+}
+
+/// One journal line (keys sorted, no trailing newline) for `entry` stamped with `digest`.
+pub fn stored_line(entry: &Entry, digest: &str) -> String {
+    serde_json::to_string(&to_stored(entry, digest)).unwrap_or_default()
 }
 
 /// The lines of `entries`, each ending in "\n".
 pub fn stored_lines(entries: &[&Entry], digest: &str) -> String {
-    let mut text = String::new();
-    for entry in entries {
-        text.push_str(&stored_line(entry, digest));
-        text.push('\n');
+    if entries.is_empty() {
+        return String::new();
     }
-    text
+    let mut buf = Vec::with_capacity(entries.len().saturating_mul(256));
+    for entry in entries {
+        let before = buf.len();
+        if serde_json::to_writer(&mut buf, &to_stored(entry, digest)).is_err() {
+            buf.truncate(before);
+        }
+        buf.push(b'\n');
+    }
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 /// Decodes a journal line: the entry and its redaction stamp. None when it is not one.
 pub fn parse_stored_line(line: &str) -> Option<(Entry, Option<String>)> {
     let loaded: LoadedLine = serde_json::from_str(line).ok()?;
-    Some((loaded.entry, loaded.redacted_by))
+    let entry = Entry {
+        count: loaded.count,
+        context: loaded.context,
+        first_ms: loaded.first_ms,
+        fingerprint: loaded.fingerprint,
+        top_frame: loaded.top_frame,
+        last_ms: loaded.last_ms,
+        level: loaded.level,
+        sample: loaded.sample,
+        source: loaded.source,
+        template: loaded.template,
+    };
+    Some((entry, loaded.redacted_by))
 }

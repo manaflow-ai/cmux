@@ -322,3 +322,103 @@ fn ffi_handles() {
         assert!(ffi::cmux_screen_stream_gives_up(1, 5, 46.0));
     }
 }
+
+#[test]
+fn ffi_cursor_rejects_non_objects_and_assembler_caches_and_updates_capabilities() {
+    unsafe {
+        let cursor = ffi::cmux_screen_stream_cursor_new();
+        let display = ffi::CmuxScreenStreamRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
+        let mut text = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
+        // Tuple JSON array matches serde struct VisitSeq unless object-checked.
+        let as_array = br#"["arrow","AA==",0.1,0.1,0.0,0.0,16.0,16.0]"#;
+        assert_eq!(
+            ffi::cmux_screen_stream_cursor_prepare(
+                cursor,
+                as_array.as_ptr(),
+                as_array.len(),
+                display,
+                &mut text,
+            ),
+            ffi::CMUX_SCREEN_STREAM_ERR_INVALID,
+        );
+        // Leading whitespace before JSON object is accepted.
+        let padded =
+            br#"  {"id":"ibeam","png":"AA==","w":0.1,"h":0.1,"hx":0,"hy":0,"pw":16,"ph":16}"#;
+        assert_eq!(
+            ffi::cmux_screen_stream_cursor_prepare(
+                cursor,
+                padded.as_ptr(),
+                padded.len(),
+                display,
+                &mut text,
+            ),
+            ffi::CMUX_SCREEN_STREAM_OK,
+        );
+        ffi::cmux_screen_stream_bytes_free(text);
+        ffi::cmux_screen_stream_cursor_free(cursor);
+
+        // Multi-chunk Wait + Paste + Answer (view_only) + changing capabilities.
+        let assembler = ffi::cmux_screen_stream_assembler_new();
+        let caps = b"scroll-px,paste-image";
+        let mut out0 = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
+        let c0 = br#"{"t":"paste-image","s":"AQ==","i":0,"n":2,"id":"m1","f":"public.png"}"#;
+        assert_eq!(
+            ffi::cmux_screen_stream_assembler_take(
+                assembler,
+                c0.as_ptr(),
+                c0.len(),
+                false,
+                caps.as_ptr(),
+                caps.len(),
+                &mut out0,
+            ),
+            ffi::CMUX_SCREEN_STREAM_OK,
+        );
+        assert_eq!(std::slice::from_raw_parts(out0.ptr, out0.len), br#"{"wait":true}"#);
+        ffi::cmux_screen_stream_bytes_free(out0);
+
+        let mut out1 = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
+        let c1 = br#"{"t":"paste-image","s":"Ag==","i":1,"n":2,"id":"m1","f":"public.png"}"#;
+        assert_eq!(
+            ffi::cmux_screen_stream_assembler_take(
+                assembler,
+                c1.as_ptr(),
+                c1.len(),
+                false,
+                caps.as_ptr(),
+                caps.len(),
+                &mut out1,
+            ),
+            ffi::CMUX_SCREEN_STREAM_OK,
+        );
+        let reply: serde_json::Value =
+            serde_json::from_slice(std::slice::from_raw_parts(out1.ptr, out1.len)).unwrap();
+        assert_eq!(reply["paste"]["id"], "m1");
+        assert_eq!(reply["paste"]["type"], "public.png");
+        ffi::cmux_screen_stream_bytes_free(out1);
+        let img = ffi::cmux_screen_stream_assembler_image(assembler);
+        assert_eq!(std::slice::from_raw_parts(img.ptr, img.len), &[1, 2]);
+        ffi::cmux_screen_stream_bytes_free(img);
+
+        // Capabilities change (removing paste-image) must invalidate cached capabilities.
+        let mut out2 = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
+        let no_paste = b"scroll-px";
+        assert_eq!(
+            ffi::cmux_screen_stream_assembler_take(
+                assembler,
+                c0.as_ptr(),
+                c0.len(),
+                false,
+                no_paste.as_ptr(),
+                no_paste.len(),
+                &mut out2,
+            ),
+            ffi::CMUX_SCREEN_STREAM_OK,
+        );
+        let ans: serde_json::Value =
+            serde_json::from_slice(std::slice::from_raw_parts(out2.ptr, out2.len)).unwrap();
+        assert!(ans.get("answer").and_then(serde_json::Value::as_str).is_some());
+        ffi::cmux_screen_stream_bytes_free(out2);
+        ffi::cmux_screen_stream_assembler_free(assembler);
+    }
+}

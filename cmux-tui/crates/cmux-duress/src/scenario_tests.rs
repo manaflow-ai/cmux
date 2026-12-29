@@ -223,3 +223,51 @@ fn new_text_and_pause_ms_refuse_a_scenario_without_a_pause() {
     let mut none = Scenario::parse(&no_pause_text).unwrap();
     assert!(none.set_pause_ms(5000).unwrap_err().contains("no pause"));
 }
+
+#[test]
+fn metric_stat_and_schedule_transforms_parity() {
+    let sample_sets: &[&[f64]] = &[
+        &[],
+        &[42.0],
+        &[9.5, 1.2],
+        &[5.0, 1.0, 9.0, 3.0, 7.0, 2.0, 8.0, 4.0, 6.0, 10.0, 1.0, 9.5],
+        &[
+            -5.0, 0.0, 100.25, 3.5, 3.5, 18.0, 72.1, 0.001, 44.0, 19.0, 8.0, 2.0, 61.0, 11.0, 33.0,
+            4.0, 99.0, 50.0, 25.0, 75.0,
+        ],
+    ];
+    for samples in sample_sets {
+        let metric = Metric { samples: samples.to_vec(), unit: "ms" };
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        let ref_at = |q: f64| {
+            let last = sorted.len().checked_sub(1)?;
+            sorted.get((last as f64 * q).round() as usize).copied()
+        };
+        assert_eq!(metric.stat(Stat::N), Some(sorted.len() as f64));
+        assert_eq!(metric.stat(Stat::Min), sorted.first().copied());
+        assert_eq!(metric.stat(Stat::Max), sorted.last().copied());
+        assert_eq!(metric.stat(Stat::P50), ref_at(0.5));
+        assert_eq!(metric.stat(Stat::P95), ref_at(0.95));
+        let ref_sum = (!sorted.is_empty()).then(|| sorted.iter().sum::<f64>());
+        if let (Some(a), Some(b)) = (metric.stat(Stat::Sum), ref_sum) {
+            assert!((a - b).abs() < 1e-9);
+        } else {
+            assert_eq!(metric.stat(Stat::Sum), ref_sum);
+        }
+        assert_eq!(metric.p50_p95_max(), (ref_at(0.5), ref_at(0.95), sorted.last().copied()));
+    }
+
+    let mut m = Metrics::default();
+    for i in 0..10 {
+        m.push("frame_ms", "ms", f64::from(i));
+        m.count("dropped", 1.0);
+    }
+    assert_eq!(m.0["frame_ms"].samples.len(), 10);
+    assert_eq!(m.0["dropped"].samples, vec![10.0]);
+
+    assert_eq!(hex_rgb("#00ffA5").unwrap(), [0x00, 0xff, 0xa5]);
+    assert_eq!(hex_rgb("123456").unwrap(), [0x12, 0x34, 0x56]);
+    assert!(hex_rgb("#12345").is_err());
+    assert!(hex_rgb("#12345g").is_err());
+}

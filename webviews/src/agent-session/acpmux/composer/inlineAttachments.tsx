@@ -42,6 +42,10 @@ type Options = {
   originalFailures?: Readonly<Record<string, string>>;
 };
 
+function hasSetEntries(set: ReadonlySet<string>): boolean {
+  return set.size > 0;
+}
+
 export function useInlineAttachments(options: Options) {
   const live = useRef(options);
   useLayoutEffect(() => {
@@ -125,15 +129,25 @@ export function useInlineAttachments(options: Options) {
   // A placeholder that ended with no chip of its id (image sent as a file link) leaves the text;
   // one that became its chip belongs to the chip.
   useEffect(() => {
+    if (placed.current.size === 0) return;
     const { field } = live.current;
     // This render's own lists: the effect may run after a later paste placed a new placeholder.
     const { pending, attachments } = options;
+    let pendingIds: Set<string> | undefined;
+    let attachmentIds: Set<string> | undefined;
+    if (placed.current.size > 1) {
+      pendingIds = new Set<string>();
+      for (let i = 0; i < pending.length; i += 1) pendingIds.add(pending[i]!.id);
+      attachmentIds = new Set<string>();
+      for (let i = 0; i < attachments.length; i += 1) attachmentIds.add(attachments[i]!.id);
+    }
     for (const id of placed.current) {
-      if (pending.some((chip) => chip.id === id)) {
+      const isPending = pendingIds ? pendingIds.has(id) : pending.some((chip) => chip.id === id);
+      if (isPending) {
         drawnLoading.current.add(id);
         continue;
       }
-      const chip = attachments.some((attachment) => attachment.id === id);
+      const chip = attachmentIds ? attachmentIds.has(id) : attachments.some((attachment) => attachment.id === id);
       if (!chip && !drawnLoading.current.has(id)) continue;
       placed.current.delete(id);
       drawnLoading.current.delete(id);
@@ -167,69 +181,152 @@ export function useInlineAttachments(options: Options) {
     ready() {
       const { attachments, pending, field, placing } = live.current;
       if (!placing()) return;
+      const hasDeferred = hasSetEntries(deferred.current);
+      if (attachments.length === 0 && !hasDeferred) return;
       const marks = new Set(placedIn(field.current?.value() ?? seen.current));
-      const fresh = attachments.filter((chip) => !marks.has(chip.id) && !removed.current.has(chip.id));
+      const orphans: string[] = [];
+      const ids: string[] = [];
       // A read ending after its placeholder lost its node (outside value, e.g. chat draft or carried
       // prompt during a slow read like video) goes at the prompt start: not at the caret among words
       // typed meanwhile (Leo, 2026-11-09: "when it actually loads, it gets smashed in between text that you
       // were typing"), nor the strip (Leo, 2026-11-09: "This one went above the whole thing. It's in, like, the special attachment
       // zone. But we didn't say to do that.").
-      const orphans = fresh
-        .filter((chip) => loading.current.has(chip.id) && !deferred.current.has(chip.id))
-        .map((chip) => chip.id);
-      const added = fresh.map((chip) => chip.id).filter((id) => !orphans.includes(id));
+      for (let i = 0; i < attachments.length; i += 1) {
+        const id = attachments[i]!.id;
+        if (marks.has(id) || removed.current.has(id)) continue;
+        if (loading.current.has(id) && !deferred.current.has(id)) orphans.push(id);
+        else ids.push(id);
+      }
       // Placeholders that waited for the text now enter it, still loading.
-      const waiting = field.current?.inlineIds()
-        ? pending.filter((chip) => deferred.current.has(chip.id) && !marks.has(chip.id)).map((chip) => chip.id)
-        : [];
-      for (const id of deferred.current)
-        if (waiting.includes(id) || !pending.some((chip) => chip.id === id)) deferred.current.delete(id);
+      const waiting: string[] = [];
+      if (hasDeferred) {
+        const hasInlineIds = Boolean(field.current?.inlineIds());
+        let pendingIds: Set<string> | undefined;
+        let waitingSet: Set<string> | undefined;
+        if (pending.length > 0) {
+          pendingIds = new Set<string>();
+          for (let i = 0; i < pending.length; i += 1) {
+            const id = pending[i]!.id;
+            pendingIds.add(id);
+            if (hasInlineIds && deferred.current.has(id) && !marks.has(id)) {
+              waiting.push(id);
+              ids.push(id);
+              if (!waitingSet) waitingSet = new Set<string>();
+              waitingSet.add(id);
+            }
+          }
+        }
+        for (const id of deferred.current) {
+          if (waitingSet?.has(id) || !pendingIds?.has(id)) deferred.current.delete(id);
+        }
+      }
       if (orphans.length) field.current?.insertInline(orphans, false, "start");
-      const ids = [...added, ...waiting];
       if (!ids.length) return;
-      for (const id of waiting) markPlaced(id);
+      for (let i = 0; i < waiting.length; i += 1) markPlaced(waiting[i]!);
       // At the caret, else (code block) the prompt start.
-      if (!field.current?.insertInline(ids) && !field.current?.insertInline(ids, false, "start"))
-        for (const id of waiting) placed.current.delete(id);
+      if (!field.current?.insertInline(ids) && !field.current?.insertInline(ids, false, "start")) {
+        for (let i = 0; i < waiting.length; i += 1) placed.current.delete(waiting[i]!);
+      }
     },
     /// An edit changed the prompt (MarkdownField `onChange`) to `markdown`.
     edited(markdown: string) {
       seen.current = markdown;
       const nodes = placedIn(markdown, true);
-      const stale = nodes.filter(isSent);
-      // After the edit's render: the field is still dispatching it.
-      if (stale.length)
-        queueMicrotask(() => stale.filter(isSent).forEach((id) => live.current.field.current?.removeInline(id)));
-      const was = placedNow.current.filter(known);
-      const now = nodes.filter(known);
+      if (sentIds.current.size > 0 && nodes.length > 0) {
+        let stale: string[] | undefined;
+        for (let i = 0; i < nodes.length; i += 1) {
+          const id = nodes[i]!;
+          if (isSent(id)) {
+            if (!stale) stale = [];
+            stale.push(id);
+          }
+        }
+        // After the edit's render: the field is still dispatching it.
+        if (stale) {
+          const staleIds = stale;
+          queueMicrotask(() => {
+            for (let i = 0; i < staleIds.length; i += 1) {
+              const id = staleIds[i]!;
+              if (isSent(id)) live.current.field.current?.removeInline(id);
+            }
+          });
+        }
+      }
+      const prevNodes = placedNow.current;
       placedNow.current = nodes;
+      if (prevNodes.length === 0 && nodes.length === 0) return;
+      const was: string[] = [];
+      for (let i = 0; i < prevNodes.length; i += 1) {
+        const id = prevNodes[i]!;
+        if (known(id)) was.push(id);
+      }
+      const now: string[] = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const id = nodes[i]!;
+        if (known(id)) now.push(id);
+      }
       if (!was.length && !now.length) return;
       const kept = new Set(now);
       const had = new Set(was);
-      const gone = new Set(was.filter((id) => !kept.has(id)));
-      const came = now.filter((id) => !had.has(id));
+      const gone = new Set<string>();
+      for (let i = 0; i < was.length; i += 1) {
+        const id = was[i]!;
+        if (!kept.has(id)) gone.add(id);
+      }
+      const came: string[] = [];
+      for (let i = 0; i < now.length; i += 1) {
+        const id = now[i]!;
+        if (!had.has(id)) came.push(id);
+      }
       const { setAttachments, attachmentsRef, pending, cancel } = live.current;
-      if (!clearing.current)
-        for (const id of gone)
-          if (placed.current.delete(id) || pending.some((chip) => chip.id === id)) {
+      if (!clearing.current && gone.size > 0) {
+        let pendingIds: Set<string> | undefined;
+        if (pending.length > 0) {
+          pendingIds = new Set<string>();
+          for (let i = 0; i < pending.length; i += 1) pendingIds.add(pending[i]!.id);
+        }
+        for (const id of gone) {
+          if (placed.current.delete(id) || pendingIds?.has(id)) {
             cancelled.current.add(id);
             cancel(id);
           }
+        }
+      }
       // Undoing a loading chip's deletion re-reads it under its id; one whose file is not kept leaves
       // the text, never an empty atom.
-      for (const id of came) {
+      for (let i = 0; i < came.length; i += 1) {
+        const id = came[i]!;
         if (!cancelled.current.delete(id) || sourceFor(id)) continue;
         if (live.current.revive(id)) markPlaced(id);
         else queueMicrotask(() => live.current.field.current?.removeInline(id));
       }
-      for (const attachment of attachmentsRef.current) if (gone.has(attachment.id)) keep(attachment);
+      if (gone.size > 0) {
+        const currentAttachments = attachmentsRef.current;
+        for (let i = 0; i < currentAttachments.length; i += 1) {
+          const attachment = currentAttachments[i]!;
+          if (gone.has(attachment.id)) keep(attachment);
+        }
+      }
       const update = (current: ComposerAttachment[]) => {
         let next = gone.size ? current.filter((attachment) => !gone.has(attachment.id)) : current;
-        for (const id of came) {
-          if (next.some((attachment) => attachment.id === id)) continue;
-          // Undo or cut-paste: same attachment. A copy beside its original gets a copy under the node's id.
-          const source = sourceFor(id);
-          if (source) next = [...next, { ...source, id }];
+        if (came.length > 0) {
+          const existingIds = new Set<string>();
+          for (let i = 0; i < next.length; i += 1) existingIds.add(next[i]!.id);
+          let copied = next !== current;
+          for (let i = 0; i < came.length; i += 1) {
+            const id = came[i]!;
+            if (existingIds.has(id)) continue;
+            // Undo or cut-paste: same attachment. A copy beside its original gets a copy under the node's id.
+            const source = sourceFor(id);
+            if (source) {
+              if (!copied) {
+                next = next.slice();
+                copied = true;
+              }
+              next.push({ ...source, id });
+              existingIds.add(id);
+            }
+          }
         }
         return orderedByMarks(next, now);
       };
@@ -330,11 +427,28 @@ export function useInlineAttachments(options: Options) {
   // commit (fieldGrowth.ts TILE_SHAPE_EVENT), before layout.
   const shapes = useRef(new Map<string, string>());
   useLayoutEffect(() => {
+    if (views.size === 0) {
+      if (shapes.current.size > 0) shapes.current = new Map();
+      return;
+    }
+    let pendingById: Map<string, PendingAttachment> | undefined;
+    let attachmentIds: Set<string> | undefined;
+    if (views.size > 1) {
+      pendingById = new Map<string, PendingAttachment>();
+      for (let i = 0; i < options.pending.length; i += 1) {
+        const chip = options.pending[i]!;
+        if (!pendingById.has(chip.id)) pendingById.set(chip.id, chip);
+      }
+      attachmentIds = new Set<string>();
+      for (let i = 0; i < options.attachments.length; i += 1) attachmentIds.add(options.attachments[i]!.id);
+    }
     let changed: HTMLElement | undefined;
     const next = new Map<string, string>();
     for (const [id, dom] of views) {
-      const pending = options.pending.find((chip) => chip.id === id);
-      const ready = options.attachments.some((attachment) => attachment.id === id);
+      const pending = pendingById ? pendingById.get(id) : options.pending.find((chip) => chip.id === id);
+      const ready = attachmentIds
+        ? attachmentIds.has(id)
+        : options.attachments.some((attachment) => attachment.id === id);
       const size = pending?.size ? `${pending.size.width}x${pending.size.height}` : "";
       const shape = `${ready}|${pending ? `${pending.sizing ?? false}|${pending.failed ?? ""}|${size}` : "none"}`;
       next.set(id, shape);
@@ -350,22 +464,45 @@ export function useInlineAttachments(options: Options) {
     changed.dispatchEvent(new Custom(TILE_SHAPE_EVENT, { bubbles: true }));
   }, [views, options.pending, options.attachments]);
 
-  const chips = [...views].map(([id, dom]) =>
-    createPortal(
-      <InlineChip
-        id={id}
-        attachment={options.attachments.find((attachment) => attachment.id === id)}
-        pending={options.pending.find((chip) => chip.id === id)}
-        onRemove={api.remove}
-        onCancel={api.cancel}
-        onExpand={api.expand}
-        {...(options.keepFile ? { onKeepFile: api.keepFile } : {})}
-        codex={options.codex ?? false}
-        originalFailed={options.originalFailures?.[id]}
-      />,
-      dom,
-      id,
-    ),
-  );
-  return { ...api, chips: chips as ReactNode };
+  let chips: ReactNode = null;
+  if (views.size > 0) {
+    let attachmentById: Map<string, ComposerAttachment> | undefined;
+    let pendingById: Map<string, PendingAttachment> | undefined;
+    if (views.size > 1) {
+      attachmentById = new Map<string, ComposerAttachment>();
+      for (let i = 0; i < options.attachments.length; i += 1) {
+        const attachment = options.attachments[i]!;
+        if (!attachmentById.has(attachment.id)) attachmentById.set(attachment.id, attachment);
+      }
+      pendingById = new Map<string, PendingAttachment>();
+      for (let i = 0; i < options.pending.length; i += 1) {
+        const chip = options.pending[i]!;
+        if (!pendingById.has(chip.id)) pendingById.set(chip.id, chip);
+      }
+    }
+    const portals: ReactNode[] = [];
+    for (const [id, dom] of views) {
+      portals.push(
+        createPortal(
+          <InlineChip
+            id={id}
+            attachment={
+              attachmentById ? attachmentById.get(id) : options.attachments.find((attachment) => attachment.id === id)
+            }
+            pending={pendingById ? pendingById.get(id) : options.pending.find((chip) => chip.id === id)}
+            onRemove={api.remove}
+            onCancel={api.cancel}
+            onExpand={api.expand}
+            {...(options.keepFile ? { onKeepFile: api.keepFile } : {})}
+            codex={options.codex ?? false}
+            originalFailed={options.originalFailures?.[id]}
+          />,
+          dom,
+          id,
+        ),
+      );
+    }
+    chips = portals;
+  }
+  return { ...api, chips };
 }

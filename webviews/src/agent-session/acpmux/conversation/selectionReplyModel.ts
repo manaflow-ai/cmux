@@ -3,21 +3,35 @@ import { selectionText } from "./chipCopy";
 import { TRANSCRIPT_CHROME } from "./transcriptSelectionCopy";
 
 export type SelectionReplyLook = "chip" | "icon" | "none" | "row";
-const LOOKS: readonly SelectionReplyLook[] = ["chip", "icon", "none", "row"];
 let look: SelectionReplyLook = "chip";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the chip.
 export function configureSelectionReply(value: unknown): void {
-  const next = LOOKS.find((one) => one === value) ?? "chip";
+  const next: SelectionReplyLook =
+    value === "chip" || value === "icon" || value === "none" || value === "row" ? value : "chip";
   if (next === look) return;
   look = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 };
 const current = () => look;
 export const useSelectionReplyLook = () => useSyncExternalStore(subscribe, current, current);
@@ -25,10 +39,11 @@ export const useSelectionReplyLook = () => useSyncExternalStore(subscribe, curre
 /// `text` as a Markdown quote with a blank line after it, as the right-click menu's Quote in Reply
 /// makes it (AgentPaneContextMenu.swift `quote`).
 export function quoteMarkdown(text: string): string {
-  return `${text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n")}\n\n`;
+  if (!text.includes("\n")) return `> ${text}\n\n`;
+  const lines = text.split("\n");
+  let out = `> ${lines[0]!}`;
+  for (let i = 1; i < lines.length; i += 1) out += `\n> ${lines[i]!}`;
+  return `${out}\n\n`;
 }
 
 /// Where a quote goes: the pane's Quote in Reply (App.tsx), set while the pane is mounted.
@@ -152,14 +167,19 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
   part.selectNodeContents(node);
   if (node === range.startContainer) part.setStart(node, range.startOffset);
   if (node === range.endContainer) part.setEnd(node, range.endOffset);
-  const list = part.getClientRects?.();
-  if (!list || list.length === 0) return [];
+  const rawRects = part.getClientRects?.();
+  if (!rawRects || rawRects.length === 0) return [];
   const out: DOMRect[] = [];
-  for (let i = 0; i < list.length; i += 1) {
-    const rect = list[i]!;
+  for (let i = 0; i < rawRects.length; i += 1) {
+    const rect = rawRects[i]!;
     if (rect.width > 0) out.push(rect);
   }
   return out;
+}
+
+function isSelectableTranscriptNode(node: Node | null): boolean {
+  const element = elementOf(node);
+  return !!element?.closest("[data-row-id]") && !element.closest(EXCLUDED);
 }
 
 /// The selected transcript text and where its end is (viewport px), or undefined when the
@@ -167,28 +187,24 @@ function selectedTextRects(range: Range, node: Node): DOMRect[] {
 export function selectionReplyTarget(doc: Document): SelectionReplyTarget | undefined {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-  const anchorEl = elementOf(selection.anchorNode);
-  if (!anchorEl?.closest("[data-row-id]") || anchorEl.closest(EXCLUDED)) return undefined;
-  const focusEl = elementOf(selection.focusNode);
-  if (!focusEl?.closest("[data-row-id]") || focusEl.closest(EXCLUDED)) return undefined;
+  if (!isSelectableTranscriptNode(selection.anchorNode) || !isSelectableTranscriptNode(selection.focusNode)) {
+    return undefined;
+  }
   // A cmux link chip quotes as its link (chipCopy.ts).
   const text = selectionText(selection).trim();
   if (!text) return undefined;
   const range = selection.getRangeAt(0);
   const rawRects = range.getClientRects?.();
-  let firstWide: DOMRect | undefined;
-  let lastWide: DOMRect | undefined;
-  let firstAny: DOMRect | undefined;
-  let lastAny: DOMRect | undefined;
+  const rects: DOMRect[] = [];
+  // A selection that runs to the start of the next block ends in a caret-thin box there: its last
+  // character is the last box with a width.
+  const wide: DOMRect[] = [];
   if (rawRects) {
     for (let i = 0; i < rawRects.length; i += 1) {
       const rect = rawRects[i]!;
-      if (!rect.width && !rect.height) continue;
-      if (!firstAny) firstAny = rect;
-      lastAny = rect;
-      if (rect.width > 0) {
-        if (!firstWide) firstWide = rect;
-        lastWide = rect;
+      if (rect.width || rect.height) {
+        rects.push(rect);
+        if (rect.width > 0) wide.push(rect);
       }
     }
   }
@@ -198,8 +214,8 @@ export function selectionReplyTarget(doc: Document): SelectionReplyTarget | unde
   const firstText = edgeTextOf(range, true);
   const lastRects = selectedTextRects(range, lastText);
   const firstRects = firstText === lastText ? lastRects : selectedTextRects(range, firstText);
-  const last = lastRects[lastRects.length - 1] ?? lastWide ?? lastAny;
-  const first = firstRects[0] ?? firstWide;
+  const last = lastRects[lastRects.length - 1] ?? (wide.length ? wide : rects)[(wide.length ? wide : rects).length - 1];
+  const first = firstRects[0] ?? wide[0];
   // A backward drag ends at the range's start: the chip goes where the pointer let go.
   const backward =
     selection.anchorNode !== null &&
@@ -211,7 +227,7 @@ export function selectionReplyTarget(doc: Document): SelectionReplyTarget | unde
   // caret-thin box where the pointer is not: the chip goes on the first or last selected character.
   // Leo, 2026-11-11: "if you go close, you still get it. But if you go deep into it, there's
   // something that messes up there."
-  const rect = (backward ? (first ?? firstAny) : last) ?? range.getBoundingClientRect?.();
+  const rect = (backward ? (first ?? rects[0]) : last) ?? range.getBoundingClientRect?.();
   if (!rect) return { text, left: 0, top: 0, bottom: 0 };
   const end = last ? { right: last.right, top: last.top, bottom: last.bottom } : undefined;
   return {
@@ -309,6 +325,10 @@ const crosses = (a: PlaceRect, b: PlaceRect) =>
 
 /// A probe that asks the DOM at each spot: the transcript rows crossing it and the boxes of their
 /// text. Nothing is measured ahead, so a spot far from the selection is measured where it is.
+function compareFar(a: { far: number }, b: { far: number }): number {
+  return a.far - b.far;
+}
+
 export function transcriptTextProbe(doc: Document): TextProbe {
   const part = doc.createRange();
   return (box) => {
@@ -333,8 +353,8 @@ export function transcriptTextProbe(doc: Document): TextProbe {
         part.selectNodeContents(node);
         const rects = part.getClientRects?.();
         if (!rects) continue;
-        for (let r = 0; r < rects.length; r += 1) {
-          const rect = rects[r]!;
+        for (let j = 0; j < rects.length; j += 1) {
+          const rect = rects[j]!;
           if (rect.width && rect.height && crosses(box, rect)) found.push(rect);
         }
       }
@@ -414,18 +434,39 @@ export function selectionReplyPlace(
   /// the spots that start or end at a gap's edge and cross no text there, nearest the end first.
   const beside = (): [number, number][] => {
     const spots: { x: number; y: number; far: number }[] = [];
-    for (let k = 0; k <= FARTHER; k += 1)
-      for (const y of [over - k * step, under + k * step]) {
-        if (y < top || y + height > bottom) continue;
-        const band = probe({ left, right, top: y, bottom: y + height });
-        const xs = [left, right - width, ...band.flatMap((rect) => [rect.right + gap, rect.left - gap - width])];
-        for (const x of xs) {
-          const box = { left: x, top: y, right: x + width, bottom: y + height };
-          if (x < left || x + width > right || band.some((rect) => crosses(box, rect))) continue;
-          spots.push({ x, y, far: Math.abs(x + width / 2 - end.right) + Math.abs(y - line) });
-        }
+    const checkBand = (y: number) => {
+      if (y < top || y + height > bottom) return;
+      const band = probe({ left, right, top: y, bottom: y + height });
+      const xs: number[] = [left, right - width];
+      for (let i = 0; i < band.length; i += 1) {
+        const rect = band[i]!;
+        xs.push(rect.right + gap, rect.left - gap - width);
       }
-    return spots.sort((a, b) => a.far - b.far).map(({ x, y }) => [x, y]);
+      for (let i = 0; i < xs.length; i += 1) {
+        const x = xs[i]!;
+        if (x < left || x + width > right) continue;
+        const box = { left: x, top: y, right: x + width, bottom: y + height };
+        let blocked = false;
+        for (let j = 0; j < band.length; j += 1) {
+          if (crosses(box, band[j]!)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) spots.push({ x, y, far: Math.abs(x + width / 2 - end.right) + Math.abs(y - line) });
+      }
+    };
+    for (let k = 0; k <= FARTHER; k += 1) {
+      checkBand(over - k * step);
+      checkBand(under + k * step);
+    }
+    spots.sort(compareFar);
+    const out: [number, number][] = [];
+    for (let i = 0; i < spots.length; i += 1) {
+      const s = spots[i]!;
+      out.push([s.x, s.y]);
+    }
+    return out;
   };
   function* candidates(): Generator<[number, number]> {
     yield [target.left - width / 2, target.top - height - gap];

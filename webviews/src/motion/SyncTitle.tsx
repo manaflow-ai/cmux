@@ -8,6 +8,7 @@
 // (the first draw, a snapshot, an off-screen row, a burst, the local user's own optimistic rename)
 // swaps the text in one frame.
 import { prefersReducedMotion } from "../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { springSamples, SYNC_FADES, SYNC_SPRINGS } from "./syncMotion";
 
@@ -31,31 +32,79 @@ export function SyncTitle({ text, animate, fit = false, className, style }: Sync
     const element = box.current;
     const previous = shown.current;
     shown.current = text;
+    if (!element) {
+      width.current = null;
+      if (previous !== text) setLeaving(null);
+      return;
+    }
+    const doc = element.ownerDocument;
+    if (isPageHidden(doc)) {
+      width.current = null;
+      setLeaving(null);
+      return;
+    }
     const before = width.current;
-    const after = element?.getBoundingClientRect().width ?? null;
+    const after = element.getBoundingClientRect().width;
     width.current = after;
-    if (previous === text || !animate || !element) {
+    if (previous === text || !animate) {
       if (previous !== text) setLeaving(null);
       return;
     }
     const reduced = prefersReducedMotion();
     counter.current += 1;
     setLeaving({ text: previous, key: counter.current });
+    const animations: Animation[] = [];
     const fresh = element.querySelector<HTMLElement>("[data-sync-title=current]");
-    fresh?.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: reduced ? SYNC_FADES.crossfade : SYNC_FADES.fadeIn,
-      easing: "ease-out",
-    });
-    if (fit && !reduced && before !== null && after !== null && Math.abs(before - after) > 0.5) {
-      const move = springSamples(SYNC_SPRINGS.move);
-      element.animate(
-        move.progress.map((value, index) => ({
-          offset: index / (move.progress.length - 1),
-          width: `${(before + (after - before) * value).toFixed(2)}px`,
-        })),
-        { duration: move.durationMs },
+    if (fresh && typeof fresh.animate === "function") {
+      animations.push(
+        fresh.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: reduced ? SYNC_FADES.crossfade : SYNC_FADES.fadeIn,
+          easing: "ease-out",
+        }),
       );
     }
+    if (fit && !reduced && before !== null && Math.abs(before - after) > 0.5 && typeof element.animate === "function") {
+      const move = springSamples(SYNC_SPRINGS.move);
+      animations.push(
+        element.animate(
+          move.progress.map((value, index) => ({
+            offset: index / (move.progress.length - 1),
+            width: `${(before + (after - before) * value).toFixed(2)}px`,
+          })),
+          { duration: move.durationMs },
+        ),
+      );
+    }
+    if (animations.length === 0) return;
+    let stopVisibility: (() => void) | undefined;
+    let settled = false;
+    const clearVisibility = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        settled = true;
+        clearVisibility();
+        width.current = null;
+        for (const anim of animations) anim.cancel();
+        setLeaving(null);
+      }, doc);
+    }
+    if (animations.every((anim) => anim.finished && typeof anim.finished.then === "function")) {
+      void Promise.allSettled(animations.map((anim) => anim.finished)).then(() => {
+        if (!settled) {
+          settled = true;
+          clearVisibility();
+        }
+      });
+    }
+    return () => {
+      settled = true;
+      clearVisibility();
+      for (const anim of animations) anim.cancel();
+    };
   }, [text, animate, fit]);
   return (
     <span
@@ -86,15 +135,44 @@ export function SyncTitle({ text, animate, fit = false, className, style }: Sync
 function LeavingTitle({ text, onDone }: { text: string; onDone(): void }) {
   const element = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
+    const node = element.current;
+    const doc = node?.ownerDocument;
+    if (!node || isPageHidden(doc) || typeof node.animate !== "function") {
+      onDone();
+      return;
+    }
     const reduced = prefersReducedMotion();
-    const fade = element.current?.animate([{ opacity: 1 }, { opacity: 0 }], {
+    const fade = node.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration: reduced ? SYNC_FADES.crossfade : SYNC_FADES.fadeOut,
       easing: "ease-out",
       fill: "forwards",
     });
-    if (!fade) return onDone();
-    fade.onfinish = onDone;
-    return () => fade.cancel();
+    let doneCalled = false;
+    let stopVisibility: (() => void) | undefined;
+    const finish = () => {
+      if (doneCalled) return;
+      doneCalled = true;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      onDone();
+    };
+    fade.onfinish = finish;
+    fade.oncancel = finish;
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        fade.cancel();
+        finish();
+      }, doc);
+    }
+    return () => {
+      doneCalled = true;
+      stopVisibility?.();
+      stopVisibility = undefined;
+      fade.onfinish = null;
+      fade.oncancel = null;
+      fade.cancel();
+    };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- one fade per mount.
   }, []);
   return (

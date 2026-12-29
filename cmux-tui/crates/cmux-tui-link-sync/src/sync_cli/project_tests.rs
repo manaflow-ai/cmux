@@ -984,3 +984,211 @@ fn projection_cache_env_and_pass1_early_bailout_preserve_fit_and_base() {
     );
     assert!(fitted.base_stage.is_some(), "pruned pass 1 must still produce Bring Back base stage");
 }
+
+#[test]
+fn staged_record_read_into_and_depth_buckets_overflow_round_trip() {
+    let mut rec_a = sort::StagedRecord {
+        nul_key: sort::StagedRecord::key_bytes("alpha/beta/gamma.rs"),
+        priority: sort::PRIO_REAL,
+        rec_kind: sort::REC_FILE,
+        origin_kind: sort::ORIGIN_ROOT,
+        has_id: true,
+        mode: 0o644,
+        size: 12_345,
+        mtime_ns: 1_700_000_000_123_456_789,
+        dev: 42,
+        ino: 99_001,
+        aux_a: 7,
+        aux_b: 88,
+        text_a: b"alt/subpath".to_vec(),
+        text_b: b"mac/target".to_vec(),
+    };
+    let rec_b = sort::StagedRecord {
+        nul_key: sort::StagedRecord::key_bytes("z.txt"),
+        priority: sort::PRIO_KEPT,
+        rec_kind: sort::REC_KEPT_FILE,
+        origin_kind: sort::ORIGIN_NONE,
+        has_id: false,
+        mode: 0o600,
+        size: 0,
+        mtime_ns: -5,
+        dev: 0,
+        ino: 0,
+        aux_a: 0,
+        aux_b: 0,
+        text_a: Vec::new(),
+        text_b: Vec::new(),
+    };
+
+    let mut wire = Vec::new();
+    rec_a.write_to(&mut wire).unwrap();
+    rec_b.write_to(&mut wire).unwrap();
+
+    let mut cursor = std::io::Cursor::new(&wire);
+    let mut reused = sort::StagedRecord::empty();
+    assert!(reused.read_into(&mut cursor).unwrap());
+    assert_eq!(reused.nul_key, rec_a.nul_key);
+    assert_eq!(reused.priority, rec_a.priority);
+    assert_eq!(reused.rec_kind, rec_a.rec_kind);
+    assert_eq!(reused.origin_kind, rec_a.origin_kind);
+    assert_eq!(reused.has_id, rec_a.has_id);
+    assert_eq!(reused.mode, rec_a.mode);
+    assert_eq!(reused.size, rec_a.size);
+    assert_eq!(reused.mtime_ns, rec_a.mtime_ns);
+    assert_eq!(reused.dev, rec_a.dev);
+    assert_eq!(reused.ino, rec_a.ino);
+    assert_eq!(reused.aux_a, rec_a.aux_a);
+    assert_eq!(reused.aux_b, rec_a.aux_b);
+    assert_eq!(reused.text_a, rec_a.text_a);
+    assert_eq!(reused.text_b, rec_a.text_b);
+
+    // Reusing the same record for a shorter record with empty text_a/text_b clears prior tails.
+    assert!(reused.read_into(&mut cursor).unwrap());
+    assert_eq!(reused.nul_key, rec_b.nul_key);
+    assert!(reused.text_a.is_empty());
+    assert!(reused.text_b.is_empty());
+    assert_eq!(reused.mtime_ns, -5);
+    assert!(!reused.read_into(&mut cursor).unwrap());
+
+    // Overflow depth buckets (>96) skip non-matching depths and copy matching depths intact.
+    let mut bw = sort::DepthBucketsWriter::new().unwrap();
+    bw.push(98, &rec_a).unwrap();
+    bw.push(100, &rec_b).unwrap();
+    rec_a.size = 777;
+    bw.push(100, &rec_a).unwrap();
+    let mut buckets = bw.finish().unwrap();
+    assert_eq!(buckets.count_at(98), 1);
+    assert_eq!(buckets.count_at(100), 2);
+    let mut f100 = buckets.take_depth_file(100).unwrap().unwrap();
+    assert!(reused.read_into(&mut f100).unwrap());
+    assert_eq!(reused.nul_key, rec_b.nul_key);
+    assert!(reused.read_into(&mut f100).unwrap());
+    assert_eq!(reused.size, 777);
+    assert!(!reused.read_into(&mut f100).unwrap());
+}
+
+#[test]
+fn disk_merge_iter_and_merge_batch_match_in_memory_sort() {
+    use std::io::{BufWriter, Seek as _, SeekFrom, Write as _};
+
+    let make = |path: &str, prio: u8, size: u64, ta: &[u8], tb: &[u8]| sort::StagedRecord {
+        nul_key: sort::StagedRecord::key_bytes(path),
+        priority: prio,
+        rec_kind: sort::REC_FILE,
+        origin_kind: sort::ORIGIN_ROOT,
+        has_id: size.is_multiple_of(2),
+        mode: 0o644,
+        size,
+        mtime_ns: 1_700_000_000 + size as i64,
+        dev: 1,
+        ino: size,
+        aux_a: size * 3,
+        aux_b: size * 5,
+        text_a: ta.to_vec(),
+        text_b: tb.to_vec(),
+    };
+
+    // 4 uneven interleaved runs with equal keys, differing priorities, and varying text tails.
+    let runs_data: Vec<Vec<sort::StagedRecord>> = vec![
+        vec![
+            make("a/z.rs", sort::PRIO_GIT_OWN, 10, b"alt/a", b""),
+            make("c/shared.rs", sort::PRIO_KEPT, 11, b"kept-reason", b"mac-target"),
+            make("b/m.rs", sort::PRIO_REAL, 12, b"", b""),
+            make("d/1.rs", sort::PRIO_BORROWED, 13, b"x", b"y"),
+            make("a/a.rs", sort::PRIO_REAL, 14, b"", b""),
+        ],
+        vec![make("c/shared.rs", sort::PRIO_REAL, 20, b"", b"")],
+        vec![
+            make("e/last.rs", sort::PRIO_REAL, 30, b"long-text-a-payload", b"long-text-b"),
+            make("c/shared.rs", sort::PRIO_UNTRACKED, 31, b"", b""),
+            make("a/z.rs", sort::PRIO_REAL, 32, b"", b""),
+            make("b/a.rs", sort::PRIO_CARRY, 33, b"carry", b""),
+            make("d/0.rs", sort::PRIO_REAL, 34, b"", b""),
+            make("a/b.rs", sort::PRIO_GIT_COMMON, 35, b"cmn", b""),
+            make("b/z.rs", sort::PRIO_EXPLICIT_DIR, 36, b"", b""),
+            make("c/a.rs", sort::PRIO_REAL, 37, b"", b""),
+        ],
+        vec![
+            make("c/shared.rs", sort::PRIO_BORROWED, 40, b"brw", b""),
+            make("a/z.rs", sort::PRIO_KEPT, 41, b"kept", b""),
+            make("0/first.rs", sort::PRIO_REAL, 42, b"", b""),
+        ],
+    ];
+
+    let mut expected: Vec<sort::StagedRecord> = runs_data.iter().flatten().cloned().collect();
+    expected.sort_unstable_by(sort::StagedRecord::cmp_order);
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct RecordSnap {
+        nul_key: Vec<u8>,
+        priority: u8,
+        rec_kind: u8,
+        origin_kind: u8,
+        has_id: bool,
+        mode: u32,
+        size: u64,
+        mtime_ns: i64,
+        dev: u64,
+        ino: u64,
+        aux_a: u64,
+        aux_b: u64,
+        text_a: Vec<u8>,
+        text_b: Vec<u8>,
+    }
+
+    let key_tuple = |r: &sort::StagedRecord| RecordSnap {
+        nul_key: r.nul_key.clone(),
+        priority: r.priority,
+        rec_kind: r.rec_kind,
+        origin_kind: r.origin_kind,
+        has_id: r.has_id,
+        mode: r.mode,
+        size: r.size,
+        mtime_ns: r.mtime_ns,
+        dev: r.dev,
+        ino: r.ino,
+        aux_a: r.aux_a,
+        aux_b: r.aux_b,
+        text_a: r.text_a.clone(),
+        text_b: r.text_b.clone(),
+    };
+    let expected_tuples: Vec<_> = expected.iter().map(key_tuple).collect();
+
+    // 1. Exercise RunSorter::spill + MergeIter::Disk::next_record across 4 spilled disk runs.
+    let mut sorter = sort::RunSorter::new().unwrap();
+    for run in &runs_data {
+        for rec in run {
+            sorter.push(rec.clone()).unwrap();
+        }
+        sorter.spill_now().unwrap();
+    }
+    let mut sorted_runs = sorter.finish().unwrap();
+    let mut iter = sorted_runs.iter().unwrap();
+    let mut from_disk_iter = Vec::new();
+    while let Some(rec) = iter.next_record().unwrap() {
+        from_disk_iter.push(key_tuple(&rec));
+    }
+    assert_eq!(from_disk_iter, expected_tuples);
+
+    // 2. Exercise merge_batch directly across 4 pre-sorted run files.
+    let mut run_files = Vec::new();
+    for run in &runs_data {
+        let mut sorted = run.clone();
+        sorted.sort_unstable_by(sort::StagedRecord::cmp_order);
+        let mut w = BufWriter::new(tempfile::tempfile().unwrap());
+        for rec in &sorted {
+            rec.write_to(&mut w).unwrap();
+        }
+        w.flush().unwrap();
+        let mut f = w.into_inner().unwrap();
+        f.seek(SeekFrom::Start(0)).unwrap();
+        run_files.push(f);
+    }
+    let mut merged = sort::merge_batch_for_test(&mut run_files).unwrap();
+    let mut from_merge_batch = Vec::new();
+    let mut reused = sort::StagedRecord::empty();
+    while reused.read_into(&mut merged).unwrap() {
+        from_merge_batch.push(key_tuple(&reused));
+    }
+    assert_eq!(from_merge_batch, expected_tuples);
+}

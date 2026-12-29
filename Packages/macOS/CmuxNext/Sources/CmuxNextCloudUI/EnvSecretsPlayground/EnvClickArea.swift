@@ -33,9 +33,11 @@ final class EnvClickArea: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard pressed else { return }
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()  // radius-allow: a press highlight behind a playground row, not a button corner
+        guard pressed, bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(5, min(bounds.width, bounds.height) / 2))  // radius-allow: a press highlight behind a playground row, not a button corner
+        ctx.setFillColor(NSColor.quaternaryLabelColor.cgColor)
+        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.fillPath()
     }
 
     /// Clicks go to the area, not to the labels inside it.

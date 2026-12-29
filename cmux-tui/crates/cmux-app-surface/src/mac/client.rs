@@ -108,13 +108,14 @@ impl Client {
             },
             CONNECT_TIMEOUT_MS,
         )?;
-        let deadline = now_ns() + u64::from(CONNECT_TIMEOUT_MS) * 1_000_000;
+        let deadline =
+            now_ns().saturating_add(u64::from(CONNECT_TIMEOUT_MS).saturating_mul(1_000_000));
         while client.buffers.is_empty() {
             let left = deadline.saturating_sub(now_ns()) / 1_000_000;
             if left == 0 || client.gone {
                 return Err(MachError(MACH_RCV_TIMED_OUT));
             }
-            client.pump(left as u32)?;
+            client.pump(u32::try_from(left).unwrap_or(u32::MAX))?;
         }
         // The first surfaces are not a resize the app needs to hear about.
         client.pending.retain(|e| e.kind != proto::EVENT_RESIZE);
@@ -127,10 +128,15 @@ impl Client {
             timeout_ms = 0;
             match msg.id {
                 proto::msg::SURFACES => {
-                    let Some(s) = Surfaces::decode(&msg.body) else { continue };
-                    let ports = msg.take_ports();
-                    let buffers: Vec<Surface> =
-                        ports.into_iter().filter_map(Surface::from_port).collect();
+                    let Some(s) = Surfaces::decode(msg.body()) else { continue };
+                    let (ports, count) = msg.take_ports();
+                    let buffers: Vec<Surface> = ports
+                        .get(..count)
+                        .unwrap_or(&[])
+                        .iter()
+                        .copied()
+                        .filter_map(Surface::from_port)
+                        .collect();
                     if buffers.len() != s.count as usize || buffers.is_empty() {
                         continue;
                     }
@@ -151,7 +157,7 @@ impl Client {
                     });
                 }
                 proto::msg::INPUT => {
-                    if let Some(e) = Event::decode(&msg.body) {
+                    if let Some(e) = Event::decode(msg.body()) {
                         self.pending.push_back(e);
                     }
                 }
@@ -192,7 +198,7 @@ impl Client {
             return Err(BeginError::Gone);
         }
         self.retired.clear();
-        let deadline = now_ns() + BUFFER_WAIT_MS * 1_000_000;
+        let deadline = now_ns().saturating_add(BUFFER_WAIT_MS.saturating_mul(1_000_000));
         let index = loop {
             let found = proto::next_buffer(self.buffers.len(), self.last, |i| {
                 self.buffers.get(i).is_some_and(Surface::in_use)
@@ -214,17 +220,17 @@ impl Client {
             bytes_per_row: buffer.bytes_per_row(),
             width: buffer.width(),
             height: buffer.height(),
-            index: index as u32,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
             generation: self.generation,
             surface: buffer.raw(),
         })
     }
 
     fn end_frame_unlocked_only(&mut self) {
-        if let (Some(i), true) = (self.drawing, self.locked) {
-            if let Some(b) = self.buffers.get(i) {
-                b.unlock();
-            }
+        if let (Some(i), true) = (self.drawing, self.locked)
+            && let Some(b) = self.buffers.get(i)
+        {
+            b.unlock();
         }
         self.locked = false;
     }
@@ -235,10 +241,10 @@ impl Client {
         self.end_frame_unlocked_only();
         self.drawing = None;
         self.last = Some(index);
-        self.seq += 1;
+        self.seq = self.seq.saturating_add(1);
         let frame = Frame {
             generation: self.generation,
-            index: index as u32,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
             seq: self.seq,
             drawn_at: now_ns(),
         };

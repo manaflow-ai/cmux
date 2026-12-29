@@ -6,17 +6,38 @@ export type PopupRowKind = NativePopupRowKind;
 export type PopupRow = NativePopupRow;
 export type PopupDescription = NativePopupDescription;
 type ResolvedAction = NativePopupAction & { value?: string };
+const EMPTY_RESERVED: readonly string[] = [];
+const QUERY_KEYS = ["query"] as const;
+const EMPTY_CONTEXT_OPTIONS: { width?: number; title?: string } = {};
 
 /** Domain values are unbounded; native row identities are short, nonempty protocol keys. */
 function optionIds(
   values: readonly string[],
   namespace: string,
-  reserved: readonly string[] = [],
+  reserved: readonly string[] = EMPTY_RESERVED,
 ): Map<string, string> {
   const result = new Map<string, string>();
+  if (values.length === 0) return result;
   const used = new Set(reserved);
   // Sorting makes collision suffixes independent of the caller's display order.
-  for (const value of [...new Set(values)].sort()) {
+  let ordered: readonly string[];
+  if (values.length === 1) {
+    ordered = values;
+  } else {
+    const unique = new Set<string>();
+    const list: string[] = [];
+    for (let i = 0; i < values.length; i += 1) {
+      const value = values[i]!;
+      if (!unique.has(value)) {
+        unique.add(value);
+        list.push(value);
+      }
+    }
+    list.sort();
+    ordered = list;
+  }
+  for (let i = 0; i < ordered.length; i += 1) {
+    const value = ordered[i]!;
     let first = 0x811c9dc5;
     let second = 0x9e3779b9;
     for (let index = 0; index < value.length; index++) {
@@ -37,13 +58,19 @@ function optionIds(
 export function popupSearchId(model: PopupDescription): string {
   const reserved: string[] = [];
   const visit = (rows: readonly PopupRow[]) => {
-    for (const row of rows) {
-      reserved.push(row.id, ...(row.actions?.map((action) => action.id) ?? []));
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      reserved.push(row.id);
+      if (row.actions) {
+        for (let a = 0; a < row.actions.length; a += 1) reserved.push(row.actions[a]!.id);
+      }
       if (row.children) visit(row.children);
     }
   };
-  visit([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
-  return optionIds(["query"], "search", reserved).get("query")!;
+  if (model.rail) visit(model.rail);
+  visit(model.rows);
+  if (model.footer) visit(model.footer);
+  return optionIds(QUERY_KEYS, "search", reserved).get("query")!;
 }
 
 /** Resolve a current pick through enabled ancestors, using the native host's action rules. */
@@ -63,17 +90,22 @@ function findPopupAction(
   includeAuxiliary = true,
 ): ResolvedAction | undefined {
   function find(rows: readonly PopupRow[]): ResolvedAction | undefined {
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       if (row.disabled) continue;
       if (row.kind === "action" && matches(row)) return row;
-      const action = includeAuxiliary && row.actions?.find((candidate) => !candidate.disabled && matches(candidate));
-      if (action) return action;
+      if (includeAuxiliary && row.actions) {
+        for (let a = 0; a < row.actions.length; a += 1) {
+          const candidate = row.actions[a]!;
+          if (!candidate.disabled && matches(candidate)) return candidate;
+        }
+      }
       const child = row.children && find(row.children);
       if (child) return child;
     }
     return undefined;
   }
-  return find([...(model.rail ?? []), ...model.rows, ...(model.footer ?? [])]);
+  return (model.rail && find(model.rail)) || find(model.rows) || (model.footer && find(model.footer));
 }
 
 export interface PopupActionInput {
@@ -104,7 +136,9 @@ export function submenuRow(input: PopupActionInput & { children: PopupRow[] }): 
   return { kind: "submenu", ...input };
 }
 export function textRow(id: string, label: string, description?: string): PopupRow {
-  return { id, kind: "text", label, ...(description ? { description } : {}) };
+  const row: PopupRow = { id, kind: "text", label };
+  if (description) row.description = description;
+  return row;
 }
 export function separatorId(itemId: string): string {
   return optionIds([itemId], "separator").get(itemId)!;
@@ -120,11 +154,10 @@ export function selectDescription(input: SelectDescriptorInput): PopupDescriptio
     input.options.map((option) => option.value),
     "option",
   );
-  return {
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: input.width ?? 220,
-    ...(input.label ? { title: input.label } : {}),
     highlighted: ids.get(input.value),
     rows: input.options.map((option) =>
       choiceRow({
@@ -138,6 +171,8 @@ export function selectDescription(input: SelectDescriptorInput): PopupDescriptio
       }),
     ),
   };
+  if (input.label) desc.title = input.label;
+  return desc;
 }
 export interface ComboboxDescriptorInput {
   suggestions: readonly string[];
@@ -151,28 +186,32 @@ export interface ComboboxDescriptorInput {
 }
 export function comboboxDescription(input: ComboboxDescriptorInput): PopupDescription {
   const ids = optionIds(input.suggestions, "suggestion");
-  const pinned = new Set(input.pinnedSuggestions ?? []);
-  const ordered = [
-    ...input.suggestions.filter((value) => !pinned.has(value)),
-    ...input.suggestions.filter((value) => pinned.has(value)),
-  ];
-  return {
+  const pinned = input.pinnedSuggestions?.length ? new Set(input.pinnedSuggestions) : null;
+  const unpinnedRows: PopupRow[] = [];
+  const pinnedRows: PopupRow[] = [];
+  for (let i = 0; i < input.suggestions.length; i += 1) {
+    const value = input.suggestions[i]!;
+    const row = choiceRow({
+      // Keep search identity stable across filtering, in a separate ID namespace.
+      id: ids.get(value)!,
+      value,
+      label: value,
+      checked: input.current?.(value) ?? false,
+      disabled: input.disabled?.(value) ?? false,
+    });
+    if (pinned?.has(value)) pinnedRows.push(row);
+    else unpinnedRows.push(row);
+  }
+  for (let i = 0; i < pinnedRows.length; i += 1) unpinnedRows.push(pinnedRows[i]!);
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: input.width ?? 280,
-    ...(input.label ? { title: input.label } : {}),
     search: { id: "query", value: input.query ?? "", placeholder: input.placeholder ?? input.label ?? "Search" },
-    rows: ordered.map((value) =>
-      choiceRow({
-        // Keep search identity stable across filtering, in a separate ID namespace.
-        id: ids.get(value)!,
-        value,
-        label: value,
-        checked: input.current?.(value) ?? false,
-        disabled: input.disabled?.(value) ?? false,
-      }),
-    ),
+    rows: unpinnedRows,
   };
+  if (input.label) desc.title = input.label;
+  return desc;
 }
 export interface ContextDescriptorInput {
   id: string;
@@ -186,7 +225,7 @@ export interface ContextDescriptorInput {
 }
 export function contextDescription(
   items: readonly ContextDescriptorInput[],
-  options: { width?: number; title?: string } = {},
+  options: { width?: number; title?: string } = EMPTY_CONTEXT_OPTIONS,
 ): PopupDescription {
   const rows: PopupRow[] = [];
   const separatorIds: string[] = [];
@@ -202,13 +241,14 @@ export function contextDescription(
     const { separatorBefore: _separatorBefore, ...row } = item;
     rows.push(actionRow(row));
   }
-  return {
+  const desc: PopupDescription = {
     side: "bottom",
     align: "start",
     width: options.width ?? 220,
-    ...(options.title ? { title: options.title } : {}),
     rows,
   };
+  if (options.title) desc.title = options.title;
+  return desc;
 }
 
 export interface PopoverDescriptorInput {
@@ -221,11 +261,12 @@ export interface PopoverDescriptorInput {
 
 /** Builds a generic popover descriptor for arbitrary declarative content. */
 export function popoverDescription(input: PopoverDescriptorInput): PopupDescription {
-  return {
+  const desc: PopupDescription = {
     side: input.side ?? "bottom",
     align: input.align ?? "start",
     width: input.width ?? 320,
     rows: input.rows,
-    ...(input.title ? { title: input.title } : {}),
   };
+  if (input.title) desc.title = input.title;
+  return desc;
 }

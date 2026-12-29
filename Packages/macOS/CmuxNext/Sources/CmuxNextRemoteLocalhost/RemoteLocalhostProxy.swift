@@ -1,5 +1,4 @@
 import Foundation
-import CmuxNextWakeups
 import Network
 import CmuxNextCompat
 import os

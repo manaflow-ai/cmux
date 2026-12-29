@@ -367,13 +367,32 @@ function ContextMenuEngine({
           iconSlot: Boolean(item.icon),
         }))
       : arrangeMenuRows(items);
-  const enabled = rows.map((row) => row.item).filter((item) => !item.disabled);
+  const enabled: ContextMenuItem[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const item = rows[i]!.item;
+    if (!item.disabled) enabled.push(item);
+  }
   // The open submenu's row, and whether the keys move in it.
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [inSub, setInSub] = useState(false);
   const [subActive, setSubActive] = useState(0);
-  const subItem = openSub ? enabled.find((item) => item.id === openSub && item.submenu) : undefined;
-  const subEnabled = subItem?.submenu?.filter((item) => !item.disabled) ?? [];
+  let subItem: ContextMenuItem | undefined;
+  if (openSub) {
+    for (let i = 0; i < enabled.length; i += 1) {
+      const item = enabled[i]!;
+      if (item.id === openSub && item.submenu) {
+        subItem = item;
+        break;
+      }
+    }
+  }
+  const subEnabled: ContextMenuItem[] = [];
+  if (subItem?.submenu) {
+    for (let i = 0; i < subItem.submenu.length; i += 1) {
+      const item = subItem.submenu[i]!;
+      if (!item.disabled) subEnabled.push(item);
+    }
+  }
   // The async row whose work runs (menu-row-states): the menu waits, the row spins.
   const [pending, setPending] = useState<string | null>(null);
   const pendingRun = useRef(0);

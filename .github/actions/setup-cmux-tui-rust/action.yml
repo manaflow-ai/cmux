@@ -401,3 +401,31 @@ runs:
       continue-on-error: true
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/source-cache-cargo.sh"
+    # Enable the host kache rustc wrapper when live so every Rust workflow that reaches
+    # Cargo through this action (including nightly App Store shelf, rust-workspaces, and
+    # e2e builds) reuses compiled crates instead of rebuilding from scratch.
+    # Obeys Rule #0 (Yield-If-Set): preserves CMUX_RUST_CACHE=off and any caller-set
+    # RUSTC_WRAPPER / CARGO_BUILD_RUSTC_WRAPPER, and fails open if the helper or daemon
+    # socket is absent.
+    - name: Enable host kache rustc wrapper when available
+      if: ${{ runner.os != 'Windows' }}
+      continue-on-error: true
+      shell: bash
+      run: |
+        helper="$GITHUB_ACTION_PATH/../../../scripts/ci/lib/rust-cache-env.sh"
+        [[ -f "$helper" ]] || exit 0
+        had_wrapper="${RUSTC_WRAPPER:-}${CARGO_BUILD_RUSTC_WRAPPER:-}"
+        # shellcheck disable=SC1090
+        source "$helper"
+        cmux_next_rust_cache_env
+        if [[ -z "$had_wrapper" && -n "${RUSTC_WRAPPER:-}" ]]; then
+          echo "RUSTC_WRAPPER=$RUSTC_WRAPPER" >> "$GITHUB_ENV"
+          echo "setup-cmux-tui-rust: enabled host kache ($RUSTC_WRAPPER)"
+        fi
+        if [[ -n "${RUSTC_WRAPPER:-}${CARGO_BUILD_RUSTC_WRAPPER:-}" && "${CARGO_INCREMENTAL:-}" == "0" ]]; then
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          for prof in DEV RELEASE TEST BENCH; do
+            var="CARGO_PROFILE_${prof}_INCREMENTAL"
+            [[ -n "${!var:-}" ]] && echo "$var=${!var}" >> "$GITHUB_ENV"
+          done
+        fi

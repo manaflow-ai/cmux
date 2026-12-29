@@ -13,97 +13,7 @@ use std::borrow::Cow;
 
 // MARK: wire
 
-/// `ConversationRunTool.Input`: only the fields Chief messages need, read leniently.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ToolInput {
-    pub id: Option<String>,
-    pub message: Option<String>,
-    pub is_tell_envelope: bool,
-    pub tasks: Option<Vec<String>>,
-    pub is_spawn_envelope: bool,
-    pub sender: Option<String>,
-}
-
-fn string(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).map(str::to_string)
-}
-
-fn strings(value: Option<&Value>) -> Option<Vec<String>> {
-    value?.as_array()?.iter().map(|item| item.as_str().map(str::to_owned)).collect()
-}
-
-impl ToolInput {
-    /// `_meta.cmux.sender` when it is a string.
-    fn sender(fields: &serde_json::Map<String, Value>) -> Option<String> {
-        string(fields.get("_meta")?.get("cmux")?.get("sender"))
-    }
-
-    pub fn from_value(value: &Value) -> Self {
-        let Some(fields) = value.as_object() else {
-            return Self::default();
-        };
-        if let Some(arguments) = fields.get("arguments") {
-            let Some(arguments) = arguments.as_object() else {
-                return Self::default();
-            };
-            let server = string(fields.get("server"));
-            let tool = string(fields.get("tool"));
-            let optchat = server.as_deref() == Some("optchat");
-            Self {
-                id: string(arguments.get("id")),
-                message: string(arguments.get("message")),
-                is_tell_envelope: optchat && tool.as_deref() == Some("tell"),
-                tasks: strings(arguments.get("tasks")),
-                is_spawn_envelope: optchat && tool.as_deref() == Some("spawn"),
-                sender: Self::sender(arguments).or_else(|| Self::sender(fields)),
-            }
-        } else {
-            Self {
-                id: string(fields.get("id")),
-                message: string(fields.get("message")),
-                tasks: strings(fields.get("tasks")),
-                sender: Self::sender(fields),
-                ..Self::default()
-            }
-        }
-    }
-}
-
-/// `ConversationRunTool`.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Tool {
-    pub name: String,
-    pub input: Option<ToolInput>,
-    pub status: Option<String>,
-    pub output: Option<String>,
-    pub started_at: Option<f64>,
-}
-
-impl<'de> Deserialize<'de> for Tool {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut value = Value::deserialize(deserializer)?;
-        let Some(fields) = value.as_object_mut() else {
-            return Ok(Self::default());
-        };
-        let take_str = |map: &mut serde_json::Map<String, Value>, key: &str| -> Option<String> {
-            match map.remove(key) {
-                Some(Value::String(s)) => Some(s),
-                _ => None,
-            }
-        };
-        let input = fields
-            .get("input")
-            .filter(|v| !v.is_null())
-            .or_else(|| fields.get("arguments").filter(|v| !v.is_null()))
-            .map(ToolInput::from_value);
-        let started_at = fields.get("started_at").and_then(Value::as_f64);
-        let name =
-            take_str(fields, "name").or_else(|| take_str(fields, "tool")).unwrap_or_default();
-        let status = take_str(fields, "status");
-        let output = take_str(fields, "output");
-        Ok(Self { name, input, status, output, started_at })
-    }
-}
+pub use super::live_tool::{Tool, ToolInput};
 
 /// `ConversationRunRows.Step`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -774,7 +684,7 @@ fn swift_lines(text: &str) -> Vec<&str> {
             if let Some(line) = text.get(start..i).filter(|line| !line.is_empty()) {
                 lines.push(line);
             }
-            start = i + 1;
+            start = i.saturating_add(1);
         }
         previous = Some(ch);
     }
@@ -864,6 +774,39 @@ pub fn agent_run_op(request: &Value) -> Result<Value, OpError> {
         request.identity.as_ref(),
         request.failure_label.as_deref(),
     ))
+}
+
+/// Runs `mapping` live ops directly from request bytes to reply bytes without `Value` trees.
+pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
+    match name {
+        "liveEvent" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: LiveEventRequest| LiveEventReply { event: event(&r.live, r.identity.as_ref()) },
+        ),
+        "runChanged" => ops::typed_bytes_ok(bytes, |r: RunChangedRequest| {
+            run_changed(&r.changed, r.identity.as_ref(), r.failure_label.as_deref())
+        }),
+        "talkRows" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: TalkRowsRequest| TalkRowsReply { steps: talk_rows(&r.rows) },
+        ),
+        "agentRun" => ops::typed_bytes_ok_sized(
+            bytes,
+            bytes.len().clamp(256, 1 << 20),
+            |r: AgentRunRequest| {
+                agent_run(
+                    &r.run,
+                    &r.conversation,
+                    &r.steps,
+                    r.identity.as_ref(),
+                    r.failure_label.as_deref(),
+                )
+            },
+        ),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@
 //! stale.
 
 use std::borrow::Borrow;
+use std::collections::hash_map::Entry as HashEntry;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
@@ -77,8 +78,12 @@ pub struct TagCache<K, V, T> {
     /// Keys in the order they were written, each with its write's serial: an older pair whose key
     /// was written again since is skipped when it reaches the front.
     order: VecDeque<(K, u64)>,
-    /// Each tag's last invalidation.
-    invalidated: HashMap<T, Stamp>,
+    /// Each tag's last invalidation and the sweep epoch that last marked it as still needed.
+    invalidated: HashMap<T, (Stamp, u64)>,
+    /// Upper bound on every timestamp currently stored in `invalidated` (`Stamp(0)` when empty).
+    max_invalidated: Stamp,
+    /// Monotonic mark epoch used by `forget_old_tags` to retain surviving tags in place.
+    sweep_epoch: u64,
     /// The clock at the last sweep of `invalidated`.
     swept: Stamp,
     /// How many tag times start the next sweep.
@@ -92,15 +97,18 @@ where
 {
     /// A cache of at most `capacity` entries (at least one).
     pub fn new(capacity: usize) -> Self {
+        let capacity = capacity.max(1);
         Self {
             clock: 0,
             writes: 0,
-            capacity: capacity.max(1),
+            capacity,
             entries: HashMap::new(),
             order: VecDeque::new(),
             invalidated: HashMap::new(),
+            max_invalidated: Stamp(0),
+            sweep_epoch: 0,
             swept: Stamp(0),
-            sweep_at: capacity.max(1).saturating_mul(4).saturating_add(64),
+            sweep_at: capacity.saturating_mul(4).saturating_add(64),
         }
     }
 
@@ -146,30 +154,40 @@ where
     pub fn insert_at(&mut self, key: K, value: V, tags: Vec<T>, written: Stamp) {
         let written = written.min(self.stamp());
         let missed = written < self.swept;
-        if !self.entries.contains_key(&key) {
-            while self.entries.len() >= self.capacity {
-                if !self.evict_first() {
-                    break;
-                }
-            }
-        }
         self.writes = self.writes.wrapping_add(1);
         let serial = self.writes;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.value = value;
+            entry.tags = tags;
+            entry.written = written;
+            entry.missed = missed;
+            entry.serial = serial;
+            if let Some(back) = self.order.back_mut()
+                && back.0 == key
+            {
+                back.1 = serial;
+            } else {
+                self.order.push_back((key, serial));
+                self.compact_order_if_needed();
+            }
+            return;
+        }
+        while self.entries.len() >= self.capacity {
+            if !self.evict_first() {
+                break;
+            }
+        }
         self.order.push_back((key.clone(), serial));
         self.entries.insert(key, Entry { value, tags, written, missed, serial });
-        // Rewrites of the same keys leave skipped pairs behind: compact them once they outnumber
-        // the entries, so the queue stays bounded too.
-        if self.order.len() > self.entries.len().saturating_mul(2).saturating_add(16) {
-            let entries = &self.entries;
-            self.order
-                .retain(|(key, serial)| entries.get(key).is_some_and(|e| e.serial == *serial));
-        }
+        self.compact_order_if_needed();
     }
 
     /// Marks every entry carrying `tag` stale: one write, whatever is cached.
     pub fn invalidate(&mut self, tag: T) {
         self.clock = self.clock.saturating_add(1);
-        self.invalidated.insert(tag, Stamp(self.clock));
+        let now = Stamp(self.clock);
+        self.invalidated.insert(tag, (now, 0));
+        self.max_invalidated = now;
         if self.invalidated.len() > self.sweep_at {
             self.forget_old_tags();
         }
@@ -184,19 +202,36 @@ where
         self.entries.remove(key).map(|entry| entry.value)
     }
 
+    fn compact_order_if_needed(&mut self) {
+        // Rewrites of the same keys leave skipped pairs behind: compact them once they outnumber
+        // the entries, so the queue stays bounded too.
+        if self.order.len() > self.entries.len().saturating_mul(2).saturating_add(16) {
+            let entries = &self.entries;
+            self.order
+                .retain(|(key, serial)| entries.get(key).is_some_and(|e| e.serial == *serial));
+        }
+    }
+
     fn stale(&self, entry: &Entry<V, T>) -> bool {
-        entry.missed
-            || entry
-                .tags
-                .iter()
-                .any(|tag| self.invalidated.get(tag).is_some_and(|&at| at > entry.written))
+        if entry.missed {
+            return true;
+        }
+        if entry.written >= self.max_invalidated {
+            return false;
+        }
+        entry
+            .tags
+            .iter()
+            .any(|tag| self.invalidated.get(tag).is_some_and(|&(at, _)| at > entry.written))
     }
 
     /// Drops the entry written first; false when none is left.
     fn evict_first(&mut self) -> bool {
         while let Some((key, serial)) = self.order.pop_front() {
-            if self.entries.get(&key).is_some_and(|entry| entry.serial == serial) {
-                self.entries.remove(&key);
+            if let HashEntry::Occupied(occ) = self.entries.entry(key)
+                && occ.get().serial == serial
+            {
+                occ.remove();
                 return true;
             }
         }
@@ -207,23 +242,43 @@ where
     /// again. Run once the tags outnumber the last sweep's survivors twice over (and the capacity
     /// four times), so its walk is paid for by the invalidations since the last one.
     fn forget_old_tags(&mut self) {
-        let mut keep: HashMap<T, Stamp> = HashMap::new();
+        if self.sweep_epoch == u64::MAX {
+            for (_, mark) in self.invalidated.values_mut() {
+                *mark = 0;
+            }
+            self.sweep_epoch = 1;
+        } else {
+            self.sweep_epoch = self.sweep_epoch.saturating_add(1);
+        }
+        let epoch = self.sweep_epoch;
+        let mut new_max = Stamp(0);
         for entry in self.entries.values() {
+            if entry.written >= self.max_invalidated {
+                continue;
+            }
             for tag in &entry.tags {
-                if let Some(&at) = self.invalidated.get(tag)
+                if let Some(&mut (at, ref mut mark)) = self.invalidated.get_mut(tag)
+                    && *mark != epoch
                     && at > entry.written
                 {
-                    keep.insert(tag.clone(), at);
+                    *mark = epoch;
+                    if at > new_max {
+                        new_max = at;
+                    }
                 }
             }
         }
-        self.invalidated = keep;
+        self.invalidated.retain(|_, (_, mark)| *mark == epoch);
+        self.max_invalidated = new_max;
         self.swept = self.stamp();
         self.sweep_at = self
             .invalidated
             .len()
             .saturating_mul(2)
             .max(self.capacity.saturating_mul(4).saturating_add(64));
+        if self.invalidated.capacity() > self.sweep_at.saturating_mul(2) {
+            self.invalidated.shrink_to(self.sweep_at);
+        }
     }
 }
 

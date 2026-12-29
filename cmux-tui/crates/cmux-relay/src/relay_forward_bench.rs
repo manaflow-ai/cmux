@@ -272,8 +272,8 @@ impl Rng {
 fn delivered(receiver: &mut mpsc::Receiver<Outbound>) -> Vec<Bytes> {
     let mut frames = Vec::new();
     while let Ok(message) = receiver.try_recv() {
-        if let Outbound::Binary(frame) = message {
-            frames.push(frame.bytes.clone());
+        if let Outbound::Binary(bytes, _guard) = message {
+            frames.push(bytes);
         }
     }
     frames
