@@ -7,6 +7,41 @@ import CmuxNextDesign
 /// at 0.25 inside a 2 pt accent border, radius 8, moved by the compositor. A refused target draws the ring in the danger color with
 /// the reason in a small chip.
 final class OutlineRenderer: DropOverlayRenderer {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let ringRefused: Bool
+        let ringFillOpacity: Double
+        let companionCount: Int
+        let line: ColorKey
+        let chipBg: ColorKey
+        let labelInk: ColorKey
+    }
+
+    private struct CompanionsKey: Equatable {
+        let rects: [CGRect]
+        let cornerRadius: CGFloat
+    }
+
+    private struct ChipKey: Equatable {
+        let rect: CGRect
+        let refused: Bool
+        let text: String
+        let bounds: CGRect
+        let zone: DropOverlayZone
+        let font: NSFont
+        let labelMinWidth: Double
+        let space6: CGFloat
+        let space3: CGFloat
+        let space2: CGFloat
+    }
+
     let style = DropOverlayStyle.outline
     let view = DropOverlayRenderers.container()
     private let ring = DropOutlineRing()
@@ -17,6 +52,12 @@ final class OutlineRenderer: DropOverlayRenderer {
     /// no fill, so the new pane (filled) reads as the change.
     private var companions: [CALayer] = []
     private var companionRadius: CGFloat = 0
+    private var appliedThemeKey: ThemeKey?
+    private var lastCompanionsKey: CompanionsKey?
+    private var lastChipKey: ChipKey?
+    var onApplyTheme: (@MainActor () -> Void)?
+    var onPlaceCompanions: (@MainActor () -> Void)?
+    var onPlaceChip: (@MainActor () -> Void)?
 
     var drivesOwnMotion: Bool { true }
     /// The ring's model state (debug and tests).
@@ -42,29 +83,46 @@ final class OutlineRenderer: DropOverlayRenderer {
                   spring: DropOverlayTunables.spring.value, appearInset: CGFloat(DropOverlayTunables.appearInset.value),
                   fillOpacity: fill)
         // The ring resolved its colors outside the theme scope; resolve them again inside it.
-        if colorsChanged { applyTheme() }
+        if colorsChanged {
+            appliedThemeKey = nil
+            applyTheme()
+        }
         placeCompanions(frame.refused ? [] : frame.companions, cornerRadius: frame.cornerRadius)
         placeChip(in: frame.finalTarget, frame: frame)
     }
 
     func hide(animated: Bool) {
-        chip.isHidden = true
+        if !chip.isHidden { chip.isHidden = true }
+        appliedThemeKey = nil
+        lastChipKey = nil
         placeCompanions([], cornerRadius: 0)
         ring.hide(animated: animated)
     }
 
     func applyTheme() {
         view.performWithTheme {
-            ring.applyTheme()
             let line = Palette.tunable(DropOutlineTunables.color.value)
-            for layer in companions { layer.borderColor = line.withAlphaComponent(line.alphaComponent * 0.6).cgColor }
+            let labelInk = ring.isRefused ? Palette.danger : Palette.textPrimary
+            let key = ThemeKey(
+                ringRefused: ring.isRefused, ringFillOpacity: ring.fillOpacity, companionCount: companions.count,
+                line: ColorKey(line), chipBg: ColorKey(Palette.elevatedBackground), labelInk: ColorKey(labelInk)
+            )
+            guard appliedThemeKey != key else { return }
+            appliedThemeKey = key
+            ring.applyTheme()
+            let companionBorder = line.withAlphaComponent(line.alphaComponent * 0.6).cgColor
+            for layer in companions { layer.borderColor = companionBorder }
             chip.layer?.backgroundColor = Palette.elevatedBackground.cgColor
-            label.applyTheme(ring.isRefused ? Palette.danger : Palette.textPrimary)
+            label.applyTheme(labelInk)
+            onApplyTheme?()
         }
     }
 
     /// Shows one outline per rect (snapped: they mark the result, they do not move between targets).
     private func placeCompanions(_ rects: [CGRect], cornerRadius: CGFloat) {
+        let key = CompanionsKey(rects: rects, cornerRadius: cornerRadius)
+        guard lastCompanionsKey != key else { return }
+        lastCompanionsKey = key
         let grew = rects.count > companions.count
         while companions.count < rects.count {
             let layer = CALayer()
@@ -84,22 +142,34 @@ final class OutlineRenderer: DropOverlayRenderer {
                 layer.cornerRadius = max(0, min(cornerRadius, min(rect.width, rect.height) / 2))
             }
         }
+        onPlaceCompanions?()
     }
 
     /// The reason chip of a refused target, centered in it. Other targets
     /// show no label: the border alone says where the tab lands.
     private func placeChip(in rect: CGRect, frame: DropOverlayFrame) {
         let text = frame.refused ? frame.label : ""
-        let inner = rect.insetBy(dx: Metrics.space3, dy: Metrics.space3)
+        let space3 = Metrics.space3
+        let pad = Metrics.space2
+        let key = ChipKey(rect: rect, refused: frame.refused, text: text, bounds: frame.bounds,
+                          zone: frame.zone, font: Typography.bodyEmphasized,
+                          labelMinWidth: DropOverlayTunables.labelMinWidth.value,
+                          space6: Metrics.space6, space3: space3, space2: pad)
+        guard lastChipKey != key else { return }
+        lastChipKey = key
+        let inner = rect.insetBy(dx: space3, dy: space3)
         let labelFrame = DropOverlayFrame(target: inner, region: inner, zone: frame.zone, bounds: frame.bounds,
                                           cornerRadius: 0, label: text, showsLabel: !text.isEmpty)
         label.place(in: CGRect(origin: .zero, size: inner.size), frame: labelFrame)
-        chip.isHidden = label.field.isHidden
-        guard !chip.isHidden else { return }
-        let field = label.field.frame
-        let pad = Metrics.space2
-        chip.frame = CGRect(x: inner.minX + field.minX - pad, y: inner.minY + field.minY - pad / 2,
-                            width: field.width + pad * 2, height: field.height + pad).integral
-        label.field.frame.origin = CGPoint(x: pad, y: pad / 2)
+        if chip.isHidden != label.field.isHidden { chip.isHidden = label.field.isHidden }
+        if !chip.isHidden {
+            let field = label.field.frame
+            let chipFrame = CGRect(x: inner.minX + field.minX - pad, y: inner.minY + field.minY - pad / 2,
+                                   width: field.width + pad * 2, height: field.height + pad).integral
+            if chip.frame != chipFrame { chip.frame = chipFrame }
+            let origin = CGPoint(x: pad, y: pad / 2)
+            if label.field.frame.origin != origin { label.field.frame.origin = origin }
+        }
+        onPlaceChip?()
     }
 }

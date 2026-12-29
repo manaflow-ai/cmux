@@ -11,7 +11,11 @@ final class ExtensionCrashIndicator {
     static let identifier = "browser.extensions.crashed"
     private let trampoline = MenuTrampoline()
     private weak var store: BrowserExtensionStore?
+    private(set) var buttonCreated = false
+    private var appliedLabel: String?
+    var onSetIcon: (@MainActor () -> Void)?
     private(set) lazy var button: ChromeIconButton = {
+        buttonCreated = true
         let button = ChromeIconButton(icon: .browserToolbarExtensionsCrashed, label: "",
                                       action: #selector(MenuTrampoline.fire), target: trampoline, toolbar: true)
         button.setAccessibilityIdentifier(Self.identifier)
@@ -27,16 +31,26 @@ final class ExtensionCrashIndicator {
     /// Shows or hides the button in `slot`, just before `puzzle`.
     func update(store: BrowserExtensionStore?, in slot: NSStackView, before puzzle: NSView) {
         self.store = store
-        let crashed = store?.crashed ?? []
-        let arranged = slot.arrangedSubviews.contains(button)
-        guard !crashed.isEmpty else {
-            if arranged {
+        apply(crashedNames: store?.crashed.map(\.name) ?? [], in: slot, before: puzzle)
+    }
+
+    func apply(crashedNames: [String], in slot: NSStackView, before puzzle: NSView) {
+        guard !crashedNames.isEmpty else {
+            guard buttonCreated else { return }
+            if slot.arrangedSubviews.contains(button) {
                 slot.removeArrangedSubview(button)
                 button.removeFromSuperview()
             }
+            appliedLabel = nil
             return
         }
-        button.setIcon(.browserToolbarExtensionsCrashed, label: Strings.extensionsCrashed(crashed.map(\.name)))
+        let arranged = buttonCreated && slot.arrangedSubviews.contains(button)
+        let label = Strings.extensionsCrashed(crashedNames)
+        if appliedLabel != label {
+            appliedLabel = label
+            button.setIcon(.browserToolbarExtensionsCrashed, label: label)
+            onSetIcon?()
+        }
         let target = slot.arrangedSubviews.firstIndex(of: puzzle) ?? slot.arrangedSubviews.count
         if let current = slot.arrangedSubviews.firstIndex(of: button), current == target - 1 { return }
         if arranged { slot.removeArrangedSubview(button) }
