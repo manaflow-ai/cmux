@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "generate-nightly-deltas",
+  "step": "Download prebuilt delta archive in parallel",
+  "plumbing": true,
+  "note": "Downloads the prebuilt Sparkle deltas artifact over 16 parallel range connections before falling back to single-stream actions/download-artifact"
+}

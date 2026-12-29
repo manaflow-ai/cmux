@@ -325,27 +325,21 @@ fn open(hub: &Hub, sub: &Sub, peer: bool) -> Result<Delivery, ConnError> {
     })
 }
 
-fn raw_parts(sid: &str, replay: Option<ReplayMark>) -> Result<(Vec<u8>, Vec<u8>), ConnError> {
-    let encoded_sid = serde_json::to_vec(sid)
-        .map_err(|error| ConnError::InvalidRequest(format!("invalid list sid: {error}")))?;
-    let mut prefix = br#"{"sid":"#.to_vec();
-    prefix.extend_from_slice(&encoded_sid);
-    if let Some(replay) = replay {
-        let encoded_replay = serde_json::to_vec(&replay)
-            .map_err(|error| ConnError::InvalidRequest(format!("invalid replay mark: {error}")))?;
-        prefix.extend_from_slice(br#","replay":"#);
-        prefix.extend_from_slice(&encoded_replay);
+fn replay_field(replay: Option<&ReplayMark>) -> &'static [u8] {
+    match replay {
+        Some(ReplayMark::Replay) => br#","replay":"replay""#,
+        Some(ReplayMark::End) => br#","replay":"end""#,
+        None => b"",
     }
-    prefix.extend_from_slice(br#","ops":["#);
-    Ok((prefix, b"]}".to_vec()))
 }
 
 fn raw_budget(sid: &str, replay: Option<ReplayMark>) -> Result<usize, ConnError> {
-    let (prefix, suffix) = raw_parts(sid, replay)?;
-    Ok(crate::wire::MAX_REPLAY_FRAME_BYTES
-        .saturating_sub(5)
-        .saturating_sub(prefix.len())
-        .saturating_sub(suffix.len()))
+    let sid_len = crate::encode::json_str_len(sid)
+        .map_err(|error| ConnError::InvalidRequest(format!("invalid list sid: {error}")))?;
+    // `{"sid":` (7) + sid + replay_field + `,"ops":[` (8) + `]}` (2) = 17 + sid_len + replay_len
+    let envelope =
+        17usize.saturating_add(sid_len).saturating_add(replay_field(replay.as_ref()).len());
+    Ok(crate::wire::MAX_REPLAY_FRAME_BYTES.saturating_sub(5).saturating_sub(envelope))
 }
 
 fn raw_frame(
@@ -353,15 +347,26 @@ fn raw_frame(
     replay: Option<ReplayMark>,
     ops: &[u8],
 ) -> Result<Result<Frame, String>, ConnError> {
-    let replay_present = replay.is_some();
-    let (prefix, suffix) = raw_parts(sid, replay)?;
-    let mut payload = Vec::with_capacity(prefix.len() + ops.len() + suffix.len());
-    payload.extend_from_slice(&prefix);
+    let replay_bytes = replay_field(replay.as_ref());
+    let sid_len = crate::encode::json_str_len(sid)
+        .map_err(|error| ConnError::InvalidRequest(format!("invalid list sid: {error}")))?;
+    let cap = 17usize
+        .saturating_add(sid_len)
+        .saturating_add(replay_bytes.len())
+        .saturating_add(ops.len());
+    let mut payload = Vec::with_capacity(cap);
+    payload.extend_from_slice(br#"{"sid":"#);
+    crate::encode::push_json_str(&mut payload, sid)
+        .map_err(|error| ConnError::InvalidRequest(format!("invalid list sid: {error}")))?;
+    if !replay_bytes.is_empty() {
+        payload.extend_from_slice(replay_bytes);
+    }
+    payload.extend_from_slice(br#","ops":["#);
     payload.extend_from_slice(ops);
-    payload.extend_from_slice(&suffix);
+    payload.extend_from_slice(b"]}");
     let frame = Frame::new(FrameKind::Delta, payload)
         .map_err(|error| ConnError::InvalidRequest(error.to_string()))?;
-    if replay_present && frame.encoded_len() > crate::wire::MAX_REPLAY_FRAME_BYTES {
+    if replay.is_some() && frame.encoded_len() > crate::wire::MAX_REPLAY_FRAME_BYTES {
         return Ok(Err("list replay operation exceeds replay bound".into()));
     }
     Ok(Ok(frame))

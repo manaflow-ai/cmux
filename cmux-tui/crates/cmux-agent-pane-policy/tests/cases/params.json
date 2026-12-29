@@ -462,7 +462,9 @@
     "promptId": "p",
     "op": "update",
     "text": "why does this overlap?",
-    "images": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    "images": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
    }
   },
   "mode_fields": null,
@@ -2629,5 +2631,42 @@
   },
   "mode_fields": null,
   "breaks": true
+ },
+ {
+  "name": "_acpmux/watch may carry fields projection",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "_acpmux/watch",
+   "params": {
+    "enabled": true,
+    "limit": 200,
+    "fields": [
+     "sessionId",
+     "status",
+     "title"
+    ]
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "_acpmux/sessions may carry fields projection",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 2,
+   "method": "_acpmux/sessions",
+   "params": {
+    "limit": 200,
+    "cursor": "k1.abc",
+    "fields": [
+     "sessionId",
+     "usageStats"
+    ]
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
  }
 ]

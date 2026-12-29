@@ -17,7 +17,6 @@ export const MAX_IMPORT_GROUPS = 1000;
 const MAX_URL_BYTES = 8192;
 const MAX_TITLE_BYTES = 1024;
 
-const LINE_SPLIT_RE = /\r\n|\r|\n/;
 const COMBINING_MARKS_RE = /\p{M}/gu;
 
 /** Whether `text` encodes to at most `max` UTF-8 bytes (matching TextEncoder including lone surrogates). */
@@ -94,21 +93,35 @@ export function parseOneTab(text: string): StashImportGroup[] {
   const groups: StashImportGroup[] = [];
   let current: StashImportTab[] = [];
   const close = () => {
-    for (let start = 0; start < current.length; start += MAX_IMPORT_TABS)
+    for (let start = 0; start < current.length && groups.length < MAX_IMPORT_GROUPS; start += MAX_IMPORT_TABS) {
       groups.push({ tabs: current.slice(start, start + MAX_IMPORT_TABS) });
+    }
     current = [];
   };
-  for (const raw of text.split(LINE_SPLIT_RE)) {
-    const line = raw.trim();
+  const len = text.length;
+  let pos = 0;
+  while (pos < len && groups.length < MAX_IMPORT_GROUPS) {
+    let end = pos;
+    while (end < len) {
+      const c = text.charCodeAt(end);
+      if (c === 10 || c === 13) break;
+      end += 1;
+    }
+    const line = text.slice(pos, end).trim();
+    if (end < len) {
+      pos = text.charCodeAt(end) === 13 && end + 1 < len && text.charCodeAt(end + 1) === 10 ? end + 2 : end + 1;
+    } else {
+      pos = len;
+    }
     if (!line) {
-      close();
+      if (current.length > 0) close();
       continue;
     }
     const parsed = tab(line);
     if (parsed) current.push(parsed);
   }
-  close();
-  return groups.slice(0, MAX_IMPORT_GROUPS);
+  if (current.length > 0 && groups.length < MAX_IMPORT_GROUPS) close();
+  return groups;
 }
 
 /** A `stash.list` record with its time as a number (`cmux.protocol/2` sends decimals as strings). */
@@ -137,7 +150,15 @@ export function isWorkspace(member: StashMember): boolean {
 /** A workspace's tab titles (else its pages' addresses); none for a page. */
 export function workspaceTabs(member: StashMember): string[] {
   if (!isWorkspace(member)) return [];
-  return (member.tabs ?? []).flatMap((tab) => (tab.title ? [tab.title] : tab.url ? [tab.url] : []));
+  const tabs = member.tabs;
+  if (!tabs || tabs.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < tabs.length; i += 1) {
+    const entry = tabs[i]!;
+    const label = entry.title || entry.url;
+    if (label) out.push(label);
+  }
+  return out;
 }
 
 /** The row's title: the page title, else its address; a workspace's name, else `untitled`. */

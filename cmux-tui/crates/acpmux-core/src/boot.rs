@@ -17,7 +17,10 @@ pub fn system_boot_id() -> u64 {
 fn fold(uuid: &str) -> u64 {
     let digits: String = uuid.chars().filter(char::is_ascii_hexdigit).collect();
     let value = u128::from_str_radix(&digits, 16).unwrap_or(0);
-    (value as u64) ^ ((value >> 64) as u64)
+    let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15] =
+        value.to_le_bytes();
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+        ^ u64::from_le_bytes([b8, b9, b10, b11, b12, b13, b14, b15])
 }
 
 #[cfg(target_os = "linux")]
@@ -72,7 +75,7 @@ fn process_value() -> u64 {
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_nanos() & u128::from(u64::MAX)).unwrap_or(0));
     nanos ^ u64::from(std::process::id()).rotate_left(32)
 }
 

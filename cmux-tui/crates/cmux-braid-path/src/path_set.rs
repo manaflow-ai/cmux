@@ -335,11 +335,15 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
 
     /// Removes every path `keep` refuses.
     pub fn retain(&mut self, mut keep: impl FnMut(&Path<R, M>) -> bool) {
-        let gone: Vec<R> =
-            self.paths.iter().filter(|path| !keep(path)).map(|path| path.route.clone()).collect();
-        for route in gone {
-            self.remove(&route);
-        }
+        let selector = &mut self.selector;
+        self.paths.retain(|path| {
+            if keep(path) {
+                true
+            } else {
+                let _ = selector.remove_path(path.id);
+                false
+            }
+        });
     }
 
     /// A path's medium, read again from a changed interface table (takes effect at the
@@ -352,19 +356,15 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
     /// Reads every path's medium again with `medium_of`; returns the paths whose medium
     /// changed.
     pub fn reclassify(&mut self, mut medium_of: impl FnMut(&R, PathKind) -> Medium) -> Vec<PathId> {
-        let wanted: Vec<(PathId, Medium)> = self
-            .paths
-            .iter()
-            .filter_map(|path| {
-                let view = self.selector.path(path.id)?;
-                Some((path.id, medium_of(&path.route, view.kind)))
-            })
-            .collect();
-        wanted
-            .into_iter()
-            .filter(|(id, medium)| self.set_medium(*id, *medium))
-            .map(|(id, _)| id)
-            .collect()
+        let mut changed = Vec::new();
+        for path in &self.paths {
+            let Some(view) = self.selector.path(path.id) else { continue };
+            let medium = medium_of(&path.route, view.kind);
+            if view.medium != medium && self.selector.set_medium(path.id, medium).is_ok() {
+                changed.push(path.id);
+            }
+        }
+        changed
     }
 
     /// This side's network changed: every path starts probing again (mappings changed;
@@ -413,8 +413,12 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
     /// is the probe outstanding there, recorded in the stats and fed to the selector.
     pub fn answer(&mut self, id: PathId, probe: u64, now: Instant) -> Option<u64> {
         let probes = self.probes;
-        let rtt_us = self.by_id_mut(id)?.watch.answer(&probes, probe, now)?;
-        let _ = self.record(id, ProbeOutcome::Answered { rtt_us }, now);
+        let path = self.by_id_mut(id)?;
+        let rtt_us = path.watch.answer(&probes, probe, now)?;
+        let outcome = ProbeOutcome::Answered { rtt_us };
+        path.stats.record(outcome, now);
+        path.reached(now);
+        let _ = self.selector.on_probe(id, outcome);
         Some(rtt_us)
     }
 
@@ -440,8 +444,9 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
         let current = self.selector.current();
         let chosen = self.selector.chosen();
         let mut due = DueProbes::default();
-        let mut lost = Vec::new();
-        let mut silent = Vec::new();
+        let mut lost = SmallPathIds::new();
+        let mut silent = SmallPathIds::new();
+        let mut chosen_quiet = false;
         let probes = self.probes;
         for path in &mut self.paths {
             let Some(view) = self.selector.path(path.id) else { continue };
@@ -451,9 +456,13 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
             }
             let step = path.watch.step(&probes, &view, roles, &mut self.last_probe_id, now);
             if step.lost {
+                path.stats.record(ProbeOutcome::Lost, now);
                 lost.push(path.id);
             }
             if step.silent {
+                if roles.1 {
+                    chosen_quiet = true;
+                }
                 silent.push(path.id);
             }
             if let Some(probe) = step.ping {
@@ -461,12 +470,11 @@ impl<R: Clone + PartialEq, M> PathSet<R, M> {
             }
             due.next = earliest(due.next, step.next);
         }
-        for id in lost {
-            let _ = self.record(id, ProbeOutcome::Lost, now);
+        for id in lost.as_slice() {
+            let _ = self.selector.on_probe(*id, ProbeOutcome::Lost);
         }
-        let chosen_quiet = chosen.is_some_and(|id| silent.contains(&id));
-        for id in silent {
-            let _ = self.selector.on_silence(id);
+        for id in silent.as_slice() {
+            let _ = self.selector.on_silence(*id);
         }
         let left_current = current.is_some() && self.selector.current() != current;
         if chosen_quiet || left_current {
@@ -501,6 +509,43 @@ pub fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
+    }
+}
+
+/// Inline stack buffer for up to 8 `PathId`s before spilling to the heap,
+/// avoiding allocations during `PathSet::poll_where`.
+enum SmallPathIds {
+    Inline { buf: [PathId; 8], len: usize },
+    Heap(Vec<PathId>),
+}
+
+impl SmallPathIds {
+    const fn new() -> Self {
+        Self::Inline { buf: [PathId(0); 8], len: 0 }
+    }
+
+    fn push(&mut self, id: PathId) {
+        match self {
+            Self::Inline { buf, len } => {
+                if let Some(slot) = buf.get_mut(*len) {
+                    *slot = id;
+                    *len = len.saturating_add(1);
+                } else {
+                    let mut vec = Vec::with_capacity(16);
+                    vec.extend_from_slice(buf);
+                    vec.push(id);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(vec) => vec.push(id),
+        }
+    }
+
+    fn as_slice(&self) -> &[PathId] {
+        match self {
+            Self::Inline { buf, len } => buf.get(..*len).unwrap_or(&[]),
+            Self::Heap(vec) => vec.as_slice(),
+        }
     }
 }
 

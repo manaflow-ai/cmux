@@ -567,7 +567,7 @@ fn inflight_bytes_stay_counted_and_notice_uses_completed_cursor() {
     assert_eq!(state.queued_bytes(), 0);
     let notice = state.take().unwrap();
     let dropped: crate::wire::Dropped =
-        Frame::from_encoded(&notice.bytes).unwrap().decode_json().unwrap();
+        Frame::from_encoded(&notice.raw()).unwrap().decode_json().unwrap();
     assert_eq!(dropped.cursor, Some(Cursor(8)));
     state.written(&notice);
 }
@@ -678,7 +678,7 @@ fn reused_sid_notices_remain_ordered_and_reserve_bounded_slots() {
     assert!(matches!(state.offer("a", frame(40), Cursor(12)), Offer::Dropped { .. }));
     for cursor in [Cursor(1), Cursor(10)] {
         let notice = state.take().unwrap();
-        let frame = Frame::from_encoded(&notice.bytes).unwrap();
+        let frame = Frame::from_encoded(&notice.raw()).unwrap();
         assert_eq!(frame.kind, FrameKind::Dropped);
         assert_eq!(frame.decode_json::<crate::wire::Dropped>().unwrap().cursor, Some(cursor));
         state.written(&notice);
@@ -710,7 +710,7 @@ async fn dropped_anchor_has_no_cursor_and_unstarted_inflight_frame_is_freed() {
     assert!(writing.cancelled);
     state.abandon(&writing.lease);
     let notice = state.take().unwrap();
-    let frame = Frame::from_encoded(&notice.bytes).unwrap();
+    let frame = Frame::from_encoded(&notice.raw()).unwrap();
     assert_eq!(frame.kind, FrameKind::Dropped);
     assert_eq!(frame.decode_json::<crate::wire::Dropped>().unwrap().cursor, None);
     drop(writer);
@@ -736,7 +736,7 @@ async fn source_resume_sent_before_wait_is_not_lost() {
         loop {
             let next = state.lock().unwrap().take();
             if let Some(lease) = next {
-                let frame = Frame::from_encoded(&lease.bytes).unwrap();
+                let frame = Frame::from_encoded(&lease.raw()).unwrap();
                 state.lock().unwrap().written(&lease);
                 if frame.kind == FrameKind::Delta {
                     let delta: DeltaFrame<Summary> = frame.decode_json().unwrap();
@@ -765,7 +765,7 @@ async fn reused_sid_finishes_only_the_started_frame_before_its_notice() {
     let (mut writer, mut reader) = tokio::io::duplex(7);
     let old = state.take().unwrap();
     assert_eq!(
-        Frame::from_encoded(&old.bytes)
+        Frame::from_encoded(&old.raw())
             .unwrap()
             .decode_json::<crate::wire::Dropped>()
             .unwrap()
@@ -792,7 +792,7 @@ async fn reused_sid_finishes_only_the_started_frame_before_its_notice() {
     state.written(&writing.lease);
     let notice = state.take().unwrap();
     assert_eq!(
-        Frame::from_encoded(&notice.bytes)
+        Frame::from_encoded(&notice.raw())
             .unwrap()
             .decode_json::<crate::wire::Dropped>()
             .unwrap()
@@ -875,7 +875,7 @@ async fn source_window_is_exact_when_a_summary_changes_after_first_offer() {
         .unwrap();
     writer.apply(summary(2)).unwrap(); // pump has never been polled
     let first = state.lock().unwrap().take().unwrap();
-    let window: Window<Summary> = Frame::from_encoded(&first.bytes).unwrap().decode_json().unwrap();
+    let window: Window<Summary> = Frame::from_encoded(&first.raw()).unwrap().decode_json().unwrap();
     assert_eq!(window.cursor, 1);
     state.lock().unwrap().written(&first);
     let next = tokio::time::timeout(Duration::from_secs(10), async {
@@ -889,7 +889,7 @@ async fn source_window_is_exact_when_a_summary_changes_after_first_offer() {
     .await
     .unwrap();
     let delta: DeltaFrame<Summary> =
-        Frame::from_encoded(&next.bytes).unwrap().decode_json().unwrap();
+        Frame::from_encoded(&next.raw()).unwrap().decode_json().unwrap();
     assert!(matches!(delta.ops.as_slice(), [DeltaOp::Summary { seq: 2, .. }]));
     source.end("s");
     source.close().await;
@@ -1092,7 +1092,7 @@ fn not_ready_keeps_the_subscription_without_establishing_a_cursor() {
         assert!(matches!(state.offer("s", frame(1024), Cursor(100)), Offer::Dropped { .. }));
         let notice = state.take().unwrap();
         let dropped: crate::wire::Dropped =
-            Frame::from_encoded(&notice.bytes).unwrap().decode_json().unwrap();
+            Frame::from_encoded(&notice.raw()).unwrap().decode_json().unwrap();
         assert_eq!(dropped.cursor, initial);
     }
 }
@@ -1327,7 +1327,7 @@ fn subscription_first_frame_past_remaining_budget_drops_with_named_cursor() {
     state.release_reply();
     let notice = state.take().unwrap();
     let dropped: crate::wire::Dropped =
-        Frame::from_encoded(&notice.bytes).unwrap().decode_json().unwrap();
+        Frame::from_encoded(&notice.raw()).unwrap().decode_json().unwrap();
     assert_eq!(dropped.cursor, Some(Cursor(7)));
     state.written(&notice);
     assert_eq!(state.metrics.notices(), 0);
@@ -1386,7 +1386,7 @@ fn source_failure_frees_queued_frames_and_uses_a_bounded_notice_slot() {
     assert_eq!(state.metrics.notices(), 1);
     assert!(state.metrics.outside_budget_bytes() > 0);
     let notice = state.take().unwrap();
-    assert_eq!(Frame::from_encoded(&notice.bytes).unwrap().kind, FrameKind::Error);
+    assert_eq!(Frame::from_encoded(&notice.raw()).unwrap().kind, FrameKind::Error);
     state.written(&notice);
     assert_eq!(state.metrics.notices(), 0);
     assert_eq!(state.metrics.outside_budget_bytes(), 0);

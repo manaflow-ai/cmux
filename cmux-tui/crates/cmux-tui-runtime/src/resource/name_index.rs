@@ -14,18 +14,28 @@ pub fn resolve_name<T: Clone>(
     selector: &str,
     candidates: impl IntoIterator<Item = (String, Option<String>, T)>,
 ) -> Result<T, ResourceError> {
-    let mut matches = candidates
-        .into_iter()
-        .filter(|(_, name, _)| name.as_deref() == Some(selector))
-        .collect::<Vec<_>>();
-    match matches.len() {
-        0 => Err(ResourceError::not_found(kind, selector)),
-        1 => Ok(matches.pop().expect("one match").2),
-        _ => {
-            let mut ids = matches.into_iter().map(|(id, _, _)| id).collect::<Vec<_>>();
-            ids.sort();
-            Err(ResourceError::ambiguous(kind, selector, ids))
+    let mut first: Option<(String, T)> = None;
+    let mut ambiguous_ids: Vec<String> = Vec::new();
+    for (id, name, value) in candidates {
+        if name.as_deref() != Some(selector) {
+            continue;
         }
+        if !ambiguous_ids.is_empty() {
+            ambiguous_ids.push(id);
+        } else if let Some((first_id, _)) = first.take() {
+            ambiguous_ids.push(first_id);
+            ambiguous_ids.push(id);
+        } else {
+            first = Some((id, value));
+        }
+    }
+    if !ambiguous_ids.is_empty() {
+        ambiguous_ids.sort();
+        return Err(ResourceError::ambiguous(kind, selector, ambiguous_ids));
+    }
+    match first {
+        Some((_, value)) => Ok(value),
+        None => Err(ResourceError::not_found(kind, selector)),
     }
 }
 
