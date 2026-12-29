@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52471056364",
+  "recorded_at": "2026-12-29T07:39:24Z",
+  "reason": "cmux-tui fe9f9113f023 changes the image's cmux-tui (pinned 874e6f3787d4)",
+  "dry_run": false,
+  "cmux_tui": "fe9f9113f023667f35346eb0c2578892a199e7ad",
+  "fixes": [
+    {
+      "sha": "fe9f9113f023667f35346eb0c2578892a199e7ad",
+      "mergedAt": "2026-12-29T06:30:29Z",
+      "subject": "perf(cmux-weft): bitmask ACL evaluation, zero-alloc codecs/verifier, and panic-ratchet burn-down (#90887)"
+    },
+    {
+      "sha": "2e891379e7e88806f4df4b67e93ece9d21c91897",
+      "mergedAt": "2026-12-29T06:23:30Z",
+      "subject": "perf(cmux-tui-remote-access): zero-alloc revocation updates, faster credential auth, and panic-ratchet burn-down (#90915)"
+    },
+    {
+      "sha": "2d66614d2e61b2353d3b9a7060c5468885b5ebac",
+      "mergedAt": "2026-12-29T06:15:29Z",
+      "subject": "build(rust): extract cmux-tui-runtime (20.2k LOC) from cmux-tui-core for parallel builds (Wave 36B) (#90810)"
+    },
+    {
+      "sha": "8d96706d9f66efe3bb83bbd332b20edcf11dcd92",
+      "mergedAt": "2026-12-29T06:08:57Z",
+      "subject": "perf(cmux-tui-hosts): zero-alloc privacy URL/key classification, ASCII palette prefixing, and recycled request_log Data with stack labels (Wave 78) (#90789)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T07:39:24Z",
+    "snapshot_id": "sh-eca04a755ad54bd49282f723a6ada4aa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52471056364): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "22e5c1845b799651f589ed7dd4176d89025db376",
+    "image": "cloud-native-auto-fe9f9113-52471056364-1",
+    "revision": "ci-52471056364-1",
+    "at": "2026-12-29T07:39:24Z"
+  },
+  "rolled_back": false
+}
