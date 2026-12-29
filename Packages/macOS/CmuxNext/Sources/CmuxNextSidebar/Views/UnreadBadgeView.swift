@@ -9,6 +9,37 @@ import QuartzCore
 /// in the Debug Settings look (`NotificationBadgeLook`, cx-epgo). Every look
 /// keeps the same frame, so a switch repaints without moving the row.
 final class UnreadBadgeView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let size: CGSize
+        let font: NSFont
+        let scale: CGFloat
+        let labelHeight: CGFloat
+    }
+
+    private struct ThemeKey: Equatable {
+        let fill: ColorKey?
+        let text: ColorKey
+        let border: ColorKey?
+        let borderWidth: CGFloat
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+    }
+
     private(set) var state: UnreadState = .none
     /// The look painted last.
     private(set) var look = NotificationBadgeLook.classic
@@ -17,6 +48,12 @@ final class UnreadBadgeView: NSView {
     var notificationDot = false { didSet { if notificationDot != oldValue { needsDisplay = true } } }
     private let label = ChromeLabel(labelWithString: "")
     private(set) var cachedCountTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    private var cachedLabelHeight: (text: String, font: NSFont?, height: CGFloat)?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedThemeKey: ThemeKey?
+    var measureLabelHeight: @MainActor (ChromeLabel) -> CGFloat = { $0.intrinsicContentSize.height }
+    var onLayoutPass: (@MainActor () -> Void)?
+    var onUpdateLayer: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -36,14 +73,22 @@ final class UnreadBadgeView: NSView {
         let badgeFont = SidebarStyle.badgeFont
         if self.state == state, label.font == badgeFont, isHidden == !state.isUnread { return }
         self.state = state
-        label.setFont(badgeFont)
+        if label.font != badgeFont {
+            label.setFont(badgeFont)
+            cachedLabelHeight = nil
+        }
         isHidden = !state.isUnread
         if case let .count(n) = state {
-            label.setString(n > 99 ? "99+" : "\(n)")
-            label.isHidden = false
-        } else {
+            let text = n > 99 ? "99+" : "\(n)"
+            if label.stringValue != text {
+                label.setString(text)
+                cachedLabelHeight = nil
+            }
+            if label.isHidden { label.isHidden = false }
+        } else if !label.isHidden {
             label.isHidden = true
         }
+        appliedLayoutKey = nil
         needsDisplay = true
         needsLayout = true
     }
@@ -94,15 +139,49 @@ final class UnreadBadgeView: NSView {
     override func updateLayer() {
         guard let layer else { return }
         look = observedLook()
+        let scale = window?.backingScaleFactor ?? 2
+        let cornerRadius = state == .dot ? bounds.height / 2 : Metrics.chipCornerRadius(height: bounds.height)
         performWithTheme {
             var colors = self.paint(look, dot: state == .dot)
             if notificationDot, state == .dot { colors = Paint(fill: Palette.statusUnread, text: Palette.statusUnread) }
+            let borderWidth: CGFloat = colors.border == nil ? 0 : colors.borderWidth
+            let key: ThemeKey?
+            if let textKey = ColorKey(colors.text) {
+                let fillKey = colors.fill.flatMap(ColorKey.init)
+                let borderKey = colors.border.flatMap(ColorKey.init)
+                if (colors.fill == nil || fillKey != nil) && (colors.border == nil || borderKey != nil) {
+                    key = ThemeKey(fill: fillKey, text: textKey, border: borderKey, borderWidth: borderWidth,
+                                   cornerRadius: cornerRadius, scale: scale)
+                } else {
+                    key = nil
+                }
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
             label.setColor(colors.text)
             layer.backgroundColor = colors.fill?.cgColor
             layer.borderColor = colors.border?.cgColor
-            layer.borderWidth = colors.border == nil ? 0 : colors.borderWidth
+            if layer.borderWidth != borderWidth { layer.borderWidth = borderWidth }
+            if layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
+            appliedThemeKey = key
+            onUpdateLayer?()
         }
-        layer.cornerRadius = state == .dot ? bounds.height / 2 : Metrics.chipCornerRadius(height: bounds.height)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private func resolvedLabelHeight() -> CGFloat {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cachedLabelHeight, cached.text == text, cached.font == font { return cached.height }
+        let height = measureLabelHeight(label)
+        cachedLabelHeight = (text, font, height)
+        return height
     }
 
     /// One look's colors, from this view's Ghostty theme scope.
@@ -130,10 +209,15 @@ final class UnreadBadgeView: NSView {
         super.layout()
         // Optically centered: the digits' cap height sits in the middle of
         // the rect (the label's line box puts them high), on the pixel grid.
-        let h = label.intrinsicContentSize.height, font = label.font ?? SidebarStyle.badgeFont
+        let h = resolvedLabelHeight(), font = label.font ?? SidebarStyle.badgeFont
         let scale = window?.backingScaleFactor ?? 2
+        let key = LayoutKey(size: bounds.size, font: font, scale: scale, labelHeight: h)
+        if appliedLayoutKey == key { return }
         let y = (((bounds.height - font.capHeight) / 2 + font.descender) * scale).rounded() / scale
-        label.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+        let nextFrame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+        if label.frame != nextFrame { label.frame = nextFrame }
+        appliedLayoutKey = key
+        onLayoutPass?()
         needsDisplay = true
     }
 }

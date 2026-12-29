@@ -25,13 +25,29 @@ const MODEL_MAKERS: readonly (readonly [RegExp, string])[] = [
 export function modelMark(model: string | undefined): string | undefined {
   const id = model?.trim().toLowerCase();
   if (!id) return undefined;
-  const last = id.split("/").filter(Boolean).at(-1) ?? id;
-  for (const candidate of [id, last]) {
-    const brand = agentBrand(candidate);
+  const direct = agentBrand(id);
+  if (direct) return direct;
+  let end = id.length;
+  while (end > 0 && id.charCodeAt(end - 1) === 47) end -= 1;
+  const slash = end > 0 ? id.lastIndexOf("/", end - 1) : -1;
+  const last = end > 0 ? (slash >= 0 || end < id.length ? id.slice(slash + 1, end) : id) : id;
+  if (last !== id) {
+    const brand = agentBrand(last);
     if (brand) return brand;
   }
-  const word = last.split(/[\s:]/)[0] ?? last;
-  for (const [pattern, maker] of MODEL_MAKERS) if (pattern.test(word)) return maker;
+  let wordEnd = last.length;
+  for (let i = 0; i < last.length; i += 1) {
+    const c = last.charCodeAt(i);
+    if (c === 58 || c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11) {
+      wordEnd = i;
+      break;
+    }
+  }
+  const word = wordEnd < last.length ? last.slice(0, wordEnd) : last;
+  for (let i = 0; i < MODEL_MAKERS.length; i += 1) {
+    const [pattern, maker] = MODEL_MAKERS[i]!;
+    if (pattern.test(word)) return maker;
+  }
   return undefined;
 }
 
@@ -51,8 +67,10 @@ export function senderAbout(
   listed: { model?: string; effort?: string } | undefined,
   named: { model?: string; effort?: string },
 ): string | undefined {
+  const label = harness ? harnessLabel(harness) : undefined;
   const model = runModel({ model: listed?.model ?? named.model, effort: listed?.effort ?? named.effort });
-  return [harness && harnessLabel(harness), model].filter(Boolean).join(" · ") || undefined;
+  if (label && model) return `${label} · ${model}`;
+  return label || model || undefined;
 }
 
 /// A sender's name as its line shows it beside its machine: a peer's chat comes named
@@ -60,8 +78,6 @@ export function senderAbout(
 /// so the name drops that prefix: "merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout ·
 /// lane-vm-01" (Leo, 2026-11-02, on that line: "these tool call spacing things are still weird").
 export function senderLabel(name: string, host: string | undefined): string {
-  const prefix = host ? `${host}/` : "";
-  return prefix && name.toLowerCase().startsWith(prefix.toLowerCase()) && name.length > prefix.length
-    ? name.slice(prefix.length)
-    : name;
+  if (!host || name.length <= host.length + 1 || name.charCodeAt(host.length) !== 47) return name;
+  return name.slice(0, host.length).toLowerCase() === host.toLowerCase() ? name.slice(host.length + 1) : name;
 }

@@ -16,7 +16,7 @@ struct Count(usize);
 fn keys(list: Option<&Value>, count: &mut Count) -> Option<Vec<String>> {
     let items = list?.as_array()?;
     let keys: Vec<String> = items.iter().filter_map(|v| v.as_str().map(String::from)).collect();
-    count.0 += keys.len();
+    count.0 = count.0.saturating_add(keys.len());
     (keys.len() == items.len() && count.0 <= MAX_ENTRIES).then_some(keys)
 }
 
@@ -26,7 +26,7 @@ fn nodes(list: Option<&Value>, depth: usize, count: &mut Count) -> Option<Vec<Va
     }
     let mut result = Vec::new();
     for item in list?.as_array()? {
-        count.0 += 1;
+        count.0 = count.0.saturating_add(1);
         if count.0 > MAX_ENTRIES {
             return None;
         }
@@ -34,7 +34,8 @@ fn nodes(list: Option<&Value>, depth: usize, count: &mut Count) -> Option<Vec<Va
             result.push(json!(key));
         } else if let Some(key) = item.get("key").and_then(Value::as_str) {
             let empty = json!([]);
-            let children = nodes(Some(item.get("items").unwrap_or(&empty)), depth + 1, count)?;
+            let children =
+                nodes(Some(item.get("items").unwrap_or(&empty)), depth.saturating_add(1), count)?;
             let title = item.get("title").and_then(Value::as_str);
             if key.starts_with("group:") && title.is_none() {
                 return None;

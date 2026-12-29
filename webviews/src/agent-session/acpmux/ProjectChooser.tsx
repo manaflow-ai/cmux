@@ -151,17 +151,25 @@ export function ProjectChooser({
   }, [open]);
 
   // Under the folders (Leo, 2026-11-06: "it's just folder"): Add folder…, then No folder.
-  const pinned = [...(onBrowse ? [ADD_PROJECT_KEY] : []), ...(onNoProject ? [NO_PROJECT_KEY] : [])];
-  const suggestions = [...pinned, ...rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key)];
+  const pinned: string[] = [];
+  if (onBrowse) pinned.push(ADD_PROJECT_KEY);
+  if (onNoProject) pinned.push(NO_PROJECT_KEY);
+  const suggestions = pinned.slice();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.key !== NO_PROJECT_KEY) suggestions.push(row.key);
+  }
   if (typedPath && shown.length === 0) suggestions.push(typedPath);
   const rowLabel = (key: string) => {
     if (key === ADD_PROJECT_KEY) return t("composer.addFolder");
     const project = rowsByKey.get(key)?.project;
-    return project
-      ? [project.label, project.host, project.cwd].filter(Boolean).join(" ")
-      : key === NO_PROJECT_KEY
-        ? t("project.noFolder")
-        : key;
+    if (project) {
+      let text = project.label || "";
+      if (project.host) text = text ? `${text} ${project.host}` : project.host;
+      if (project.cwd) text = text ? `${text} ${project.cwd}` : project.cwd;
+      return text;
+    }
+    return key === NO_PROJECT_KEY ? t("project.noFolder") : key;
   };
 
   // The host's folder panel only answers (deferPick) and the pick commits here, as Add project's

@@ -31,6 +31,7 @@ import { matchesMedia } from "../mediaQuery";
 import { type RefObject, useLayoutEffect } from "react";
 import { getMediaQuery } from "../mediaQuery";
 import { observeRootAttributes } from "../rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
@@ -538,12 +539,22 @@ function activateSeeThroughBlur(
   // the follow loop read in the next frames' animation callbacks, before their style and layout,
   // after a streaming reply had dirtied both: under the rail's card a resize from every streamed line
   // forced the transcript's style and layout (58 recalcs, 37 ms in a 1000-turn run).
+  let pendingKick = false;
+  let pendingMove = false;
   const resized = (): (() => void) | undefined => {
     if (following) return;
     lookDirty = true;
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      return;
+    }
     const plan = planMeasure(true);
     return () => {
-      if (!surface.isConnected) return;
+      if (!surface.isConnected || !attached) return;
+      if (isPageHidden(doc)) {
+        pendingKick = true;
+        return;
+      }
       last = applyMeasure(plan);
     };
   };
@@ -673,6 +684,11 @@ function activateSeeThroughBlur(
 
   const tick = () => {
     frame = 0;
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      following = false;
+      return;
+    }
     const key = measure(true);
     stable = key === last ? stable + 1 : 0;
     last = key;
@@ -685,6 +701,13 @@ function activateSeeThroughBlur(
       moveFrame = 0;
     }
     lookDirty = true;
+    if (isPageHidden(doc)) {
+      pendingKick = true;
+      following = false;
+      return;
+    }
+    pendingKick = false;
+    pendingMove = false;
     following = true;
     stable = 0;
     if (!frame) frame = view.requestAnimationFrame(tick);
@@ -710,6 +733,10 @@ function activateSeeThroughBlur(
   const afterRender = () => {
     posted = false;
     if (!attached || frame || moveFrame) return;
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
     last = measure(lookDirty);
   };
   const ensureChannel = (): MessageChannel | null => {
@@ -723,6 +750,10 @@ function activateSeeThroughBlur(
   };
   const moved = () => {
     if (syncInlineLookSnapshot()) lookDirty = true;
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
     if (frame || moveFrame || posted) return;
     const ch = ensureChannel();
     if (!ch) {
@@ -745,8 +776,37 @@ function activateSeeThroughBlur(
   restyled.observe(surface, { attributes: true, attributeFilter: ["style"] });
   // A popup is placed by its parent's inline style instead (Base UI's positioner, rewritten on scroll).
   restyled.observe(parent, { attributes: true, attributeFilter: ["style"] });
-  last = measure(true);
-  kick();
+  if (isPageHidden(doc)) {
+    pendingKick = true;
+  } else {
+    last = measure(true);
+    kick();
+  }
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!attached) return;
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pendingKick = true;
+      }
+      if (moveFrame) {
+        view.cancelAnimationFrame(moveFrame);
+        moveFrame = 0;
+        pendingMove = true;
+      }
+      following = false;
+      return;
+    }
+    if (pendingKick) {
+      pendingKick = false;
+      pendingMove = false;
+      kick();
+    } else if (pendingMove) {
+      pendingMove = false;
+      moved();
+    }
+  }, doc);
   surface.addEventListener("transitionrun", kick);
   // The loop may stop mid-fade (opacity is not in its key once shown): the fade's end measures again.
   surface.addEventListener("transitionend", kick);
@@ -754,6 +814,7 @@ function activateSeeThroughBlur(
   view.addEventListener("resize", kick, { passive: true });
   return () => {
     attached = false;
+    stopVisibility();
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     if (moveFrame) view.cancelAnimationFrame(moveFrame);

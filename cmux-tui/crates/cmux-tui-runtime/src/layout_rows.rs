@@ -62,7 +62,7 @@ fn fold(rows: &[LayoutRow], trees: Vec<Node>) -> Option<Node> {
     let mut trees = trees.into_iter();
     let mut root = trees.next()?;
     let mut before = f32::from(rows.first()?.height);
-    for (row, tree) in rows[1..].iter().zip(trees) {
+    for (row, tree) in rows.get(1..).unwrap_or_default().iter().zip(trees) {
         let height = f32::from(row.height);
         root = Node::Split {
             id: row.id,
@@ -84,9 +84,14 @@ impl LayoutColumn {
         if self.rows.len() < 2 {
             return Vec::new();
         }
-        let ids = self.rows[1..].iter().map(|row| row.id).collect::<Vec<_>>();
+        let ids =
+            self.rows.get(1..).unwrap_or_default().iter().map(|row| row.id).collect::<Vec<_>>();
         let (base, found) = unfold(&self.root, &ids);
-        debug_assert_eq!(found.len() + 1, self.rows.len(), "column rows are not normalized");
+        debug_assert_eq!(
+            found.len().saturating_add(1),
+            self.rows.len(),
+            "column rows are not normalized"
+        );
         std::iter::once(base)
             .chain(found.into_iter().map(|(_, tree)| tree))
             .zip(self.rows.iter().cloned())
@@ -105,13 +110,14 @@ impl LayoutColumn {
         if self.rows.is_empty() {
             return;
         }
-        let ids = self.rows[1..].iter().map(|row| row.id).collect::<Vec<_>>();
+        let ids =
+            self.rows.get(1..).unwrap_or_default().iter().map(|row| row.id).collect::<Vec<_>>();
         let (base, found) = unfold(&self.root, &ids);
         let positions = found
             .iter()
             .map(|(id, _)| self.rows.iter().position(|row| row.id == *id).unwrap_or(0))
             .collect::<Vec<_>>();
-        if found.is_empty() || !positions.windows(2).all(|pair| pair[0] < pair[1]) {
+        if found.is_empty() || !positions.windows(2).all(|pair| pair.first() < pair.get(1)) {
             // One row left, or a chain no path builds: the tree stays as it
             // is and the column has one implicit row.
             self.rows.clear();
@@ -120,17 +126,26 @@ impl LayoutColumn {
         // The base is one of the rows above the first chain split found.
         // Only the collapse of row 2's split leaves two candidates.
         let base_panes = base.pane_ids_vec();
-        let candidates = &self.rows[..positions[0]];
+        let first_pos = positions.first().copied().unwrap_or(0);
+        let candidates = self.rows.get(..first_pos).unwrap_or_default();
+        let Some(fallback_base) = candidates.first() else {
+            self.rows.clear();
+            return;
+        };
         let base_row = candidates
             .iter()
             .find(|row| row.members.iter().any(|pane| base_panes.contains(pane)))
-            .unwrap_or(&candidates[0])
+            .unwrap_or(fallback_base)
             .clone();
-        let mut rows = vec![base_row];
-        let mut trees = vec![base];
+        let mut rows = Vec::with_capacity(found.len().saturating_add(1));
+        rows.push(base_row);
+        let mut trees = Vec::with_capacity(found.len().saturating_add(1));
+        trees.push(base);
         for ((_, tree), position) in found.into_iter().zip(positions) {
-            rows.push(self.rows[position].clone());
-            trees.push(tree);
+            if let Some(row) = self.rows.get(position) {
+                rows.push(row.clone());
+                trees.push(tree);
+            }
         }
         for (row, tree) in rows.iter_mut().zip(&trees) {
             row.members = tree.pane_ids_vec();
@@ -159,7 +174,7 @@ impl LayoutColumn {
         let Some(index) = rows.iter().position(|(_, candidate)| candidate.contains(target)) else {
             return false;
         };
-        rows.insert(index + 1, (row, tree));
+        rows.insert(index.saturating_add(1), (row, tree));
         let (rows, trees): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         if let Some(root) = fold(&rows, trees) {
             self.root = root;

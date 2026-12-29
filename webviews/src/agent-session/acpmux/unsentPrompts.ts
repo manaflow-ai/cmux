@@ -60,39 +60,41 @@ const HOPS = new Set(["connection", "acpmux", "agent"]);
 export function parseUnsentPrompts(value: unknown): UnsentPromptRecord[] {
   const list = (value as { prompts?: unknown } | null)?.prompts;
   if (!Array.isArray(list)) return [];
-  return list.flatMap((item): UnsentPromptRecord[] => {
-    const record = item as Partial<UnsentPromptRecord> | null;
-    if (!record || typeof record.promptId !== "string" || !record.promptId) return [];
-    if (typeof record.input !== "string" || typeof record.at !== "number") return [];
-    const attachments = Array.isArray(record.attachments)
-      ? record.attachments.filter(
-          (chip): chip is ComposerAttachment =>
-            typeof chip?.id === "string" && typeof chip.kind === "string" && typeof chip.name === "string",
-        )
-      : [];
-    const failure = record.failure && typeof record.failure === "object" ? record.failure : undefined;
-    return [
-      {
-        promptId: record.promptId,
-        input: record.input,
-        attachments,
-        at: record.at,
-        ...(typeof record.error === "string" ? { error: record.error } : {}),
-        ...(record.queued === true ? { queued: true as const } : {}),
-        ...(failure
-          ? {
-              failure: {
-                ...(typeof failure.hop === "string" && HOPS.has(failure.hop) ? { hop: failure.hop } : {}),
-                ...(typeof failure.code === "string" ? { code: failure.code } : {}),
-                ...(typeof failure.reason === "string" ? { reason: failure.reason } : {}),
-                ...(typeof failure.error === "string" ? { error: failure.error } : {}),
-                ...(typeof failure.failedAt === "number" ? { failedAt: failure.failedAt } : {}),
-              },
-            }
-          : {}),
-      },
-    ];
-  });
+  const records: UnsentPromptRecord[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const record = list[i] as Partial<UnsentPromptRecord> | null;
+    if (!record || typeof record.promptId !== "string" || !record.promptId) continue;
+    if (typeof record.input !== "string" || typeof record.at !== "number") continue;
+    const attachments: ComposerAttachment[] = [];
+    if (Array.isArray(record.attachments)) {
+      for (let j = 0; j < record.attachments.length; j += 1) {
+        const chip = record.attachments[j];
+        if (chip && typeof chip.id === "string" && typeof chip.kind === "string" && typeof chip.name === "string") {
+          attachments.push(chip);
+        }
+      }
+    }
+    const parsed: UnsentPromptRecord = {
+      promptId: record.promptId,
+      input: record.input,
+      attachments,
+      at: record.at,
+    };
+    if (typeof record.error === "string") parsed.error = record.error;
+    if (record.queued === true) parsed.queued = true;
+    const rawFailure = record.failure;
+    if (rawFailure && typeof rawFailure === "object") {
+      const failure: NonNullable<UnsentPromptRecord["failure"]> = {};
+      if (typeof rawFailure.hop === "string" && HOPS.has(rawFailure.hop)) failure.hop = rawFailure.hop;
+      if (typeof rawFailure.code === "string") failure.code = rawFailure.code;
+      if (typeof rawFailure.reason === "string") failure.reason = rawFailure.reason;
+      if (typeof rawFailure.error === "string") failure.error = rawFailure.error;
+      if (typeof rawFailure.failedAt === "number") failure.failedAt = rawFailure.failedAt;
+      parsed.failure = failure;
+    }
+    records.push(parsed);
+  }
+  return records;
 }
 
 /// The app host's store (`chat.unsentPrompt.put`, `chat.unsentPrompt.remove`,
