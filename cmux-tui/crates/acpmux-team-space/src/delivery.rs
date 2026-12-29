@@ -6,6 +6,7 @@
 //! Leo has not ruled on wake-by-default yet.
 
 use crate::model::{AgentIdentity, Author, Event, PostKind};
+use std::fmt::Write as _;
 
 /// The agent owner's policy for team-space questions addressed to it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,10 +94,25 @@ pub fn classify(event: &Event, me: &AgentIdentity, policy: WakePolicy) -> Delive
 }
 
 pub(crate) fn cut(text: &str, chars: usize) -> String {
-    let total = text.chars().count();
-    if total <= chars {
+    if text.len() <= chars {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(chars).collect();
-    format!("{kept} [cut {}]", total.saturating_sub(chars))
+    if text.is_ascii() {
+        let kept = text.get(..chars).unwrap_or_default();
+        let omitted = text.len().saturating_sub(chars);
+        let mut out = String::with_capacity(kept.len().saturating_add(24));
+        out.push_str(kept);
+        let _ = write!(out, " [cut {omitted}]");
+        return out;
+    }
+    let mut indices = text.char_indices();
+    let Some((cut_at, _)) = indices.nth(chars) else {
+        return text.to_owned();
+    };
+    let omitted = indices.count().saturating_add(1);
+    let kept = text.get(..cut_at).unwrap_or_default();
+    let mut out = String::with_capacity(kept.len().saturating_add(24));
+    out.push_str(kept);
+    let _ = write!(out, " [cut {omitted}]");
+    out
 }

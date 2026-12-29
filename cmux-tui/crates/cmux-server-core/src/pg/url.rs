@@ -2,19 +2,29 @@
 //! `PGDATABASE`, `PGUSER` and `DATABASE_URL`, never with a password. In user
 //! mode the password reaches libpq only through `PGPASSFILE`.
 
-use super::{AppDb, PgPlan};
+use std::fmt::Write as _;
+
+use super::{AppDb, DbMode, PgPlan, SHARED_DATABASE};
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Percent-encodes everything but RFC 3986 unreserved characters and `/`.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
+fn push_encoded(out: &mut String, value: &str) {
+    let mut start = 0;
+    for (idx, byte) in value.bytes().enumerate() {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/')) {
+            if let Some(chunk) = value.get(start..idx) {
+                out.push_str(chunk);
+            }
+            out.push('%');
+            out.push(char::from(HEX_UPPER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX_UPPER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
+            start = idx + 1;
         }
     }
-    out
+    if let Some(tail) = value.get(start..) {
+        out.push_str(tail);
+    }
 }
 
 impl PgPlan {
@@ -32,14 +42,41 @@ impl PgPlan {
     /// <socket dir>&port=<port>` for a Unix socket, else
     /// `postgresql://<role>@127.0.0.1:<port>/<db>`.
     pub fn database_url(&self, app: &AppDb) -> String {
-        let role = app.id.role();
-        let db = encode(&app.database());
+        let id = app.id.as_str();
         let port = self.spec().port;
         if app.tcp || !self.uses_socket() {
-            format!("postgresql://{role}@127.0.0.1:{port}/{db}")
+            let mut out = String::with_capacity(48 + id.len() * 2);
+            out.push_str("postgresql://app_");
+            out.push_str(id);
+            out.push_str("@127.0.0.1:");
+            let _ = write!(&mut out, "{port}");
+            out.push('/');
+            match app.mode {
+                DbMode::Database => {
+                    out.push_str("app_");
+                    out.push_str(id);
+                }
+                DbMode::Schema => out.push_str(SHARED_DATABASE),
+            }
+            out
         } else {
-            let host = encode(self.spec().socket_dir.as_str());
-            format!("postgresql://{role}@/{db}?host={host}&port={port}")
+            let socket_dir = self.spec().socket_dir.as_str();
+            let mut out = String::with_capacity(48 + id.len() * 2 + socket_dir.len());
+            out.push_str("postgresql://app_");
+            out.push_str(id);
+            out.push_str("@/");
+            match app.mode {
+                DbMode::Database => {
+                    out.push_str("app_");
+                    out.push_str(id);
+                }
+                DbMode::Schema => out.push_str(SHARED_DATABASE),
+            }
+            out.push_str("?host=");
+            push_encoded(&mut out, socket_dir);
+            out.push_str("&port=");
+            let _ = write!(&mut out, "{port}");
+            out
         }
     }
 

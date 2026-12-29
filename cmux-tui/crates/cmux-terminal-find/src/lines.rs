@@ -28,33 +28,71 @@ pub fn find_in_lines<S: AsRef<str>>(
 ) -> (Vec<LineMatch>, bool) {
     let mut out = Vec::new();
     let mut found: Vec<(usize, usize, u32)> = Vec::new();
+    let defer_ascii_check = matcher.is_utf8_agnostic_literal();
     for (index, line) in lines.iter().enumerate().rev() {
         let line = line.as_ref();
         found.clear();
-        if line.is_ascii() {
-            for (start, end) in matcher.ranges(line) {
-                found.push((start, end, u32::try_from(start).unwrap_or(u32::MAX)));
+        let line_is_ascii = if defer_ascii_check {
+            // Avoid scanning every non-matching line with `is_ascii()` when the literal engine
+            // handles all UTF-8 directly; check ASCII only if at least one match is found.
+            let mut ranges = matcher.ranges(line);
+            let Some((first_start, first_end)) = ranges.next() else {
+                continue;
+            };
+            let ascii = line.is_ascii();
+            if ascii {
+                found.push((
+                    first_start,
+                    first_end,
+                    u32::try_from(first_start).unwrap_or(u32::MAX),
+                ));
+                for (start, end) in ranges {
+                    found.push((start, end, u32::try_from(start).unwrap_or(u32::MAX)));
+                }
+            } else {
+                let mut offset = utf16_len(line.get(..first_start).unwrap_or_default());
+                let mut counted_to = first_start;
+                found.push((first_start, first_end, offset));
+                for (start, end) in ranges {
+                    offset = offset
+                        .saturating_add(utf16_len(line.get(counted_to..start).unwrap_or_default()));
+                    counted_to = start;
+                    found.push((start, end, offset));
+                }
             }
+            ascii
         } else {
-            // Each match's UTF-16 offset, counted on from the previous match's end: one pass over
-            // the line, not a count from the line's start per match (quadratic on a long line).
-            let (mut counted_to, mut offset) = (0usize, 0u32);
-            for (start, end) in matcher.ranges(line) {
-                offset = offset
-                    .saturating_add(utf16_len(line.get(counted_to..start).unwrap_or_default()));
-                counted_to = start;
-                found.push((start, end, offset));
+            let ascii = line.is_ascii();
+            if ascii {
+                for (start, end) in matcher.ranges_known_ascii(line, true) {
+                    found.push((start, end, u32::try_from(start).unwrap_or(u32::MAX)));
+                }
+            } else {
+                // Each match's UTF-16 offset, counted on from the previous match's end: one pass over
+                // the line, not a count from the line's start per match (quadratic on a long line).
+                let (mut counted_to, mut offset) = (0usize, 0u32);
+                for (start, end) in matcher.ranges_known_ascii(line, false) {
+                    offset = offset
+                        .saturating_add(utf16_len(line.get(counted_to..start).unwrap_or_default()));
+                    counted_to = start;
+                    found.push((start, end, offset));
+                }
             }
-        }
+            if found.is_empty() {
+                continue;
+            }
+            ascii
+        };
         for &(start, end, start16) in found.iter().rev() {
             if out.len() == max_matches {
                 return (out, true);
             }
-            let (snippet, snippet_start, snippet_len) = snippet(line, start, end);
+            let (snippet, snippet_start, snippet_len) =
+                snippet_with_ascii(line, start, end, line_is_ascii);
             out.push(LineMatch {
                 line: index,
                 start: start16,
-                len: utf16_len(line.get(start..end).unwrap_or_default()),
+                len: snippet_len,
                 snippet,
                 snippet_start,
                 snippet_len,
@@ -73,15 +111,73 @@ fn utf16_len(text: &str) -> u32 {
     }
 }
 
+/// ASCII subset of `char::is_whitespace` (`\t`, `\n`, `\x0B`, `\x0C`, `\r`, `' '`).
+#[inline]
+pub(crate) fn is_ascii_char_whitespace(byte: u8) -> bool {
+    byte == b' ' || (0x09..=0x0D).contains(&byte)
+}
+
+#[inline]
+fn trim_ascii_char_start(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    while bytes.get(start).is_some_and(|&b| is_ascii_char_whitespace(b)) {
+        start += 1;
+    }
+    text.get(start..).unwrap_or_default()
+}
+
+#[inline]
+fn trim_ascii_char_end(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes.get(end - 1).is_some_and(|&b| is_ascii_char_whitespace(b)) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or_default()
+}
+
 /// The part of `line` around bytes `start..end`, at most [`SNIPPET_CHARS`] characters (more
 /// only when the match itself is longer), trimmed of leading blanks, with the match's offset
 /// and length in the snippet in UTF-16 units.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn snippet(line: &str, start: usize, end: usize) -> (String, u32, u32) {
+    snippet_with_ascii(line, start, end, false)
+}
+
+/// Same as [`snippet`] with a `line_is_ascii` fast path that skips all redundant `is_ascii()` and
+/// UTF-16 scans when the caller already knows the entire line is pure ASCII.
+pub(crate) fn snippet_with_ascii(
+    line: &str,
+    start: usize,
+    end: usize,
+    line_is_ascii: bool,
+) -> (String, u32, u32) {
     // `start..end` come from the matcher's ranges, on char boundaries; an empty snippet is the
     // fallback, never a panic. Every scan below is bounded by `SNIPPET_CHARS`, never `line.len()`.
     let matched = line.get(start..end).unwrap_or_default();
     let before = line.get(..start).unwrap_or_default();
     let after = line.get(end..).unwrap_or_default();
+    if line_is_ascii {
+        let room = SNIPPET_CHARS.saturating_sub(matched.len());
+        let before_room = room / 3;
+        let lead_start = before.len().saturating_sub(before_room);
+        let raw_lead = before.get(lead_start..).unwrap_or_default();
+        let after_room = room.saturating_sub(raw_lead.len());
+        let tail_end = after.len().min(after_room);
+        let raw_tail = after.get(..tail_end).unwrap_or_default();
+        let lead = trim_ascii_char_start(raw_lead);
+        let tail = trim_ascii_char_end(raw_tail);
+        let mut text = String::with_capacity(lead.len() + matched.len() + tail.len());
+        text.push_str(lead);
+        text.push_str(matched);
+        text.push_str(tail);
+        return (
+            text,
+            u32::try_from(lead.len()).unwrap_or(u32::MAX),
+            u32::try_from(matched.len()).unwrap_or(u32::MAX),
+        );
+    }
     let matched_chars = if matched.is_ascii() { matched.len() } else { matched.chars().count() };
     let room = SNIPPET_CHARS.saturating_sub(matched_chars);
     // A third of the room before the match, the rest after it: what follows a hit reads on.

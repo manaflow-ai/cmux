@@ -25,6 +25,10 @@
 #                (first/second for first window, settled, prior chat front and prior chat live)
 # Prints GAMUT-ROUND lines, one GAMUT {json} and the table; keeps gamut.json, gamut.md, app.log and videos in report.tgz.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/quit-gamut"
 rm -rf "$out" && mkdir -p "$out"
@@ -165,10 +169,18 @@ text = open(sys.argv[1]).read()
 below = [(int(v.group(1)), e.group(1)) for i in n.ITEM.findall(text)
          for v, e in [(n.VERSION.search(i), n.ENCLOSURE.search(i))] if v and e and n.nightly_offered(i) and int(v.group(1)) < int(sys.argv[2])]
 print(max(below)[1] if below else "")' "$out/feed.xml" "$newest")"
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -o "$out/in.dmg" "$dmg" || { echo "GAMUT download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$out/in.dmg" cmux-quit-gamut/1 "GAMUT" || { echo "GAMUT download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -o "$out/in.dmg" "$dmg" || { echo "GAMUT download failed"; exit 3; }
+fi
 if [[ -n "$older" ]]; then
   echo "GAMUT update-from $older"
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -o "$out/older.dmg" "$older" \
+  if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+    measure_download_nightly_dmg "$older" "$out/older.dmg" cmux-quit-gamut/1 "GAMUT"
+  else
+    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -o "$out/older.dmg" "$older"
+  fi \
     || { echo "GAMUT the older nightly's download failed: the update rounds cannot run"; exit 3; }
   extra+=(--update-dmg "$out/older.dmg")
 else

@@ -179,3 +179,36 @@ fn the_turns_counts_name_the_feature() {
     assert_eq!(c.to_json(), json!({"fired": 2, "saidChars": 90, "deferred": 1}));
     assert_eq!(path_rules::FEATURE, "pathRules");
 }
+
+#[test]
+fn cached_rules_reload_when_a_rule_file_is_added_or_edited() {
+    let r = repo(&[("rust.md", RUST)]);
+    let rules = PathRules::default();
+    let rust_file = r.path().join("cmux-tui/src/lib.rs");
+    assert!(rules.context_for(&touch(&rust_file, None)).is_some());
+    // Unmatched area before rule exists: cache hit returns None.
+    let docs_file = r.path().join("docs/guide.md");
+    assert!(rules.context_for(&touch(&docs_file, None)).is_none());
+    // Add a new rule file: directory scan immediately sees it even within the same fs tick.
+    std::fs::write(
+        r.path().join(path_rules::RULES_DIR).join("docs.md"),
+        "---\npaths: docs/**\n---\nDocs rule v1.",
+    )
+    .unwrap();
+    let said = rules.context_for(&touch(&docs_file, None)).unwrap();
+    assert!(said.contains("Docs rule v1."), "{said}");
+    // Edit an unsaid rule file in place (changing size): file stamp changes and triggers reload.
+    std::fs::write(
+        r.path().join(path_rules::RULES_DIR).join("other.md"),
+        "---\npaths: never/**\n---\nInitial.",
+    )
+    .unwrap();
+    assert!(rules.context_for(&touch(&r.path().join("other/a.txt"), None)).is_none());
+    std::fs::write(
+        r.path().join(path_rules::RULES_DIR).join("other.md"),
+        "---\npaths: other/**\n---\nUpdated in place with a longer rule body.",
+    )
+    .unwrap();
+    let updated = rules.context_for(&touch(&r.path().join("other/a.txt"), None)).unwrap();
+    assert!(updated.contains("Updated in place"), "{updated}");
+}

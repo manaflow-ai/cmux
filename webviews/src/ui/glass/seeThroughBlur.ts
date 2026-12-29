@@ -513,10 +513,14 @@ function activateSeeThroughBlur(
   // the follow loop read in the next frames' animation callbacks, before their style and layout,
   // after a streaming reply had dirtied both: under the rail's card a resize from every streamed line
   // forced the transcript's style and layout (58 recalcs, 37 ms in a 1000-turn run).
-  const resized = () => {
+  const resized = (): (() => void) | undefined => {
     if (following) return;
     lookDirty = true;
-    last = measure(true);
+    const plan = planMeasure(true);
+    return () => {
+      if (!surface.isConnected) return;
+      last = applyMeasure(plan);
+    };
   };
   const resize = createSharedResizeObserver(resized),
     mutations = new view.MutationObserver(kickSoon);
@@ -537,8 +541,15 @@ function activateSeeThroughBlur(
     covered.delete(target);
   };
 
-  // Two-phase pass: every rect and style read first, then only the changed writes.
-  const measure = (readLook: boolean): string => {
+  type MeasurePlan = {
+    over: boolean;
+    unblurrable: boolean;
+    under: { target: HTMLElement; box: DOMRect; hole: BlurHole; key: string }[];
+    summary: string;
+  };
+
+  // Phase 1: every rect and style read without mutating DOM attributes or SVG filters.
+  const planMeasure = (readLook: boolean): MeasurePlan => {
     const rect = surface.getBoundingClientRect();
     let look = cachedLook;
     if (readLook || !look) {
@@ -587,6 +598,17 @@ function activateSeeThroughBlur(
       }
     }
     const over = blurrable && !unblurrable;
+    const summary =
+      under.length === 0
+        ? `${shown}|${blurrable}|${unblurrable}|`
+        : under.length === 1
+          ? `${shown}|${blurrable}|${unblurrable}|${under[0]!.key}`
+          : `${shown}|${blurrable}|${unblurrable}|${under.map((entry) => entry.key).join("|")}`;
+    return { over, unblurrable, under, summary };
+  };
+
+  // Phase 2: apply only the changed attributes, filters, and hole properties.
+  const applyMeasure = ({ over, unblurrable, under, summary }: MeasurePlan): string => {
     if (surface.hasAttribute(OVER_ATTRIBUTE) !== over) surface.toggleAttribute(OVER_ATTRIBUTE, over);
     if (surface.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE) !== unblurrable) {
       surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
@@ -618,10 +640,11 @@ function activateSeeThroughBlur(
         entry.key = key;
       }
     }
-    if (under.length === 0) return `${shown}|${blurrable}|${unblurrable}|`;
-    if (under.length === 1) return `${shown}|${blurrable}|${unblurrable}|${under[0]!.key}`;
-    return `${shown}|${blurrable}|${unblurrable}|${under.map((entry) => entry.key).join("|")}`;
+    return summary;
   };
+
+  // Two-phase pass: every rect and style read first, then only the changed writes.
+  const measure = (readLook: boolean): string => applyMeasure(planMeasure(readLook));
 
   const tick = () => {
     frame = 0;

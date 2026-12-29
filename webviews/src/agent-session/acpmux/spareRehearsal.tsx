@@ -6,6 +6,7 @@
 // The first real open then runs code V8 has already parsed, compiled and gathered type feedback for.
 // Off: `window.__cmuxSpareRehearse = "off"` (the bench's A/B, REHEARSE=off).
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AcpmuxDirectClient, type EventRecord } from "./direct";
 import type { AcpmuxRow } from "./model";
 import { turnView } from "./conversation/turns";
@@ -56,31 +57,34 @@ const REPLY = [
 
 /// The sample chat's records: prompts, a markdown reply, a thought, reads, a command with output, an edit.
 export function rehearsalEvents(turns = 3): EventRecord[] {
-  const steps: [dir: string, kind: string, msg: Record<string, unknown>, at: number][] = [];
+  const events: EventRecord[] = [];
+  const push = (dir: string, kind: string, msg: Record<string, unknown>, at: number) => {
+    events.push({ sessionId: SESSION, seq: events.length + 1, at, dir, kind, msg } as EventRecord);
+  };
   let clock = START;
   for (let turn = 1; turn <= turns; turn++) {
-    steps.push(["mux", "user_message", { text: `Sample question ${turn}: why does the check fail?` }, clock]);
-    steps.push(["mux", "turn_started", {}, clock]);
+    push("mux", "user_message", { text: `Sample question ${turn}: why does the check fail?` }, clock);
+    push("mux", "turn_started", {}, clock);
     clock += 500;
-    steps.push([
+    push(
       "in",
       "agent_thought_chunk",
       update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Reading the module first." } }),
       clock,
-    ]);
-    steps.push(["in", "agent_message_chunk", text("Reading the module first."), (clock += 200)]);
+    );
+    push("in", "agent_message_chunk", text("Reading the module first."), (clock += 200));
     for (const [id, kind, title, status, extra] of [
       [`read-${turn}`, "read", "Read src/sample.ts", "completed", { locations: [{ path: "/sample/src/sample.ts" }] }],
       [`run-${turn}`, "execute", "bun test sample", "completed", { rawInput: { command: "bun test sample" } }],
       [`edit-${turn}`, "edit", "Edit src/sample.ts", "completed", { locations: [{ path: "/sample/src/sample.ts" }] }],
     ] as const) {
-      steps.push([
+      push(
         "in",
         "tool_call",
         update({ sessionUpdate: "tool_call", toolCallId: id, kind, title, status: "in_progress", ...extra }),
         (clock += 300),
-      ]);
-      steps.push([
+      );
+      push(
         "in",
         "tool_call_update",
         update({
@@ -90,15 +94,13 @@ export function rehearsalEvents(turns = 3): EventRecord[] {
           content: output(kind === "execute" ? "1 pass\n0 fail\nRan 1 test in 12 ms" : "export const sample = 1;\n"),
         }),
         (clock += 200),
-      ]);
+      );
     }
-    steps.push(["in", "agent_message_chunk", text(REPLY), (clock += 400)]);
-    steps.push(["mux", "turn_result", { status: "completed" }, (clock += 100)]);
+    push("in", "agent_message_chunk", text(REPLY), (clock += 400));
+    push("mux", "turn_result", { status: "completed" }, (clock += 100));
     clock += 1_000;
   }
-  return steps.map(
-    ([dir, kind, msg, at], index) => ({ sessionId: SESSION, seq: index + 1, at, dir, kind, msg }) as EventRecord,
-  );
+  return events;
 }
 
 /// The sample's rows, folded by the real reducer as a replay (nothing connects or is sent).
@@ -134,23 +136,55 @@ const noToggle = () => {};
 function scheduleRehearsalHold(onEnd: () => void): () => void {
   let frames = HOLD_FRAMES;
   let frame = 0;
+  let done = false;
   let bound: ReturnType<typeof setTimeout> | undefined;
+  let stopVisibility: (() => void) | undefined;
+  const cancelFrame = () => {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+  };
+  const cleanup = () => {
+    cancelFrame();
+    stopVisibility?.();
+    stopVisibility = undefined;
+    if (bound !== undefined) {
+      clearTimeout(bound);
+      bound = undefined;
+    }
+  };
   const end = () => {
-    cancelAnimationFrame(frame);
-    if (bound !== undefined) clearTimeout(bound);
+    if (done) return;
+    done = true;
+    cleanup();
     onEnd();
   };
   const tick = () => {
+    frame = 0;
+    if (done) return;
     frames -= 1;
-    if (frames > 0) frame = requestAnimationFrame(tick);
-    else end();
+    if (frames > 0 && !isPageHidden()) frame = requestAnimationFrame(tick);
+    else if (frames <= 0) end();
   };
-  frame = requestAnimationFrame(tick);
+  if (typeof requestAnimationFrame === "function" && !isPageHidden()) {
+    frame = requestAnimationFrame(tick);
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) {
+        cancelFrame();
+      } else if (!frame && frames > 0 && typeof requestAnimationFrame === "function") {
+        frame = requestAnimationFrame(tick);
+      }
+    }, document);
+  }
   // A page that hides meanwhile draws no frames: the sample still goes now, not on the open's first frame.
   bound = setTimeout(end, HOLD_BOUND_MS);
   return () => {
-    cancelAnimationFrame(frame);
-    if (bound !== undefined) clearTimeout(bound);
+    done = true;
+    cleanup();
   };
 }
 

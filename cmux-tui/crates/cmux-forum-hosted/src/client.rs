@@ -341,12 +341,13 @@ impl<T: Transport> ForumClient<T> {
         extra: &[(String, String)],
     ) -> Result<Response, ForumError> {
         let (bearer, exchanged) = self.bearer().await?;
-        let request = self.request(method, path_and_query, body.clone(), extra, &bearer);
+        let (first_body, retry_body) = if exchanged { (body.clone(), body) } else { (body, None) };
+        let request = self.request(method, path_and_query, first_body, extra, &bearer);
         let resp = self.transport.send(request).await?;
         if resp.status == 401 && exchanged {
             self.tokens.clear();
             let (bearer, _) = self.bearer().await?;
-            let request = self.request(method, path_and_query, body, extra, &bearer);
+            let request = self.request(method, path_and_query, retry_body, extra, &bearer);
             return self.check(self.transport.send(request).await?);
         }
         self.check(resp)
@@ -368,11 +369,18 @@ impl<T: Transport> ForumClient<T> {
         extra: &[(String, String)],
         bearer: &str,
     ) -> Request {
-        let mut headers = vec![
-            ("accept".to_owned(), "application/json".to_owned()),
-            ("authorization".to_owned(), format!("Bearer {bearer}")),
-            (TEAM_HEADER.to_owned(), self.team.clone()),
-        ];
+        let mut auth = String::with_capacity("Bearer ".len().saturating_add(bearer.len()));
+        auth.push_str("Bearer ");
+        auth.push_str(bearer);
+        let cap = 3usize
+            .saturating_add(usize::from(self.host_team.is_some()))
+            .saturating_add(if self.reported.is_some() { 2 } else { 0 })
+            .saturating_add(usize::from(body.is_some()))
+            .saturating_add(extra.len());
+        let mut headers = Vec::with_capacity(cap);
+        headers.push(("accept".to_owned(), "application/json".to_owned()));
+        headers.push(("authorization".to_owned(), auth));
+        headers.push((TEAM_HEADER.to_owned(), self.team.clone()));
         if let Some(host) = &self.host_team {
             headers.push((HOST_TEAM_HEADER.to_owned(), host.clone()));
         }
@@ -426,13 +434,35 @@ impl<T: Transport> ForumClient<T> {
 }
 
 fn path(route: &str, query: &[(&str, &str)]) -> String {
+    let base_len = BASE.len().saturating_add(route.len());
     if query.is_empty() {
-        return format!("{BASE}{route}");
+        let mut out = String::with_capacity(base_len);
+        out.push_str(BASE);
+        out.push_str(route);
+        return out;
     }
-    let q = form_urlencoded::Serializer::new(String::new()).extend_pairs(query).finish();
-    format!("{BASE}{route}?{q}")
+    let mut prefix = String::with_capacity(base_len.saturating_add(32));
+    prefix.push_str(BASE);
+    prefix.push_str(route);
+    prefix.push('?');
+    let start = prefix.len();
+    form_urlencoded::Serializer::for_suffix(prefix, start).extend_pairs(query).finish()
 }
 
 fn decode<R: DeserializeOwned>(resp: &Response) -> Result<R, ForumError> {
     serde_json::from_slice(&resp.body).map_err(|e| ForumError::Decode(e.to_string()))
+}
+
+#[cfg(test)]
+mod path_unit_tests {
+    use super::*;
+
+    #[test]
+    fn path_builds_empty_and_multi_param_queries_exact() {
+        assert_eq!(path("/spaces", &[]), "/v1/forum/spaces");
+        assert_eq!(
+            path("/feed", &[("after", "42"), ("space", "a b&c"), ("limit", "100")]),
+            "/v1/forum/feed?after=42&space=a+b%26c&limit=100"
+        );
+    }
 }

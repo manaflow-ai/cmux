@@ -45,7 +45,7 @@ mod connect;
 pub(crate) mod launch;
 mod pending_control;
 #[cfg(unix)]
-mod room_check;
+use cmux_tui_runtime::terminal_host_shared::room_check;
 pub(crate) use pending_control::PendingControlResponse;
 #[cfg(all(test, target_vendor = "apple"))]
 pub(crate) use room_check::room_check_queues;

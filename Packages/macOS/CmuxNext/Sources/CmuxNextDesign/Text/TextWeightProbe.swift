@@ -135,12 +135,14 @@ public struct TextWeightProbe {
 
     private static func luminance(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     /// How far the cell's pixels (`cell`: row, column) moved from `ground` toward `ink` over `ground`, summed.
     private static func coverage(_ image: CGImage, cell: (row: Int, column: Int), width cellWidth: CGFloat, scale: CGFloat, ground: (Double, Double, Double),
                                  ink: (Double, Double, Double, Double)) -> Double {
         let width = image.width, height = image.height
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  space: srgbSpace,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = ctx.data else { return 0 }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)

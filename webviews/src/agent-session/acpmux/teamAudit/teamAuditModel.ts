@@ -20,6 +20,20 @@ const RANGE_DAYS: Record<TeamAuditRange, number> = { "7d": 7, "30d": 30, "90d": 
 export const TEAM_AUDIT_GROUPS = ["person", "repo", "model", "harness", "machine", "day"] as const;
 export type TeamAuditGroup = (typeof TEAM_AUDIT_GROUPS)[number];
 
+const VALID_GROUP_SET: ReadonlySet<unknown> = new Set<string>([...TEAM_AUDIT_GROUPS, ...USAGE_EXPORT_GROUPS]);
+const VALID_PRIVACY_SET: ReadonlySet<unknown> = new Set<string>(USAGE_PRIVACY_LEVELS);
+const HIT_RATE_OPTIONS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+const DAY_LABEL_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  weekday: "short",
+  timeZone: "UTC",
+};
+const DAY_LABEL_CACHE_LIMIT = 512;
+const DAY_LABEL_CACHE_EPOCH_MS = 60_000;
+const dayLabelCache = new Map<string, string>();
+let dayLabelCacheEpoch = 0;
+
 /// The platform's key for turns from a client that does not send the field a grouping reads.
 export const TEAM_AUDIT_NONE = "none";
 
@@ -65,6 +79,13 @@ export type TeamAuditSaved = { kind: "saved"; path: string } | Exclude<TeamAudit
 const DAY_MS = 86_400_000;
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+function hasOwnKeys(record: Record<string, string>): boolean {
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) return true;
+  }
+  return false;
+}
+
 /// The read for `range` ending today (UTC) grouped by `group`; `csv` asks for the file instead. A
 /// drill-down's slice goes as `where` (an export read only: usageExport.ts).
 export function teamAuditParams(
@@ -79,7 +100,7 @@ export function teamAuditParams(
     until: utcDay(now),
     groupBy: group,
     format,
-    ...(where && Object.keys(where).length > 0 ? { where } : {}),
+    ...(where && hasOwnKeys(where) ? { where } : {}),
   };
 }
 
@@ -100,20 +121,32 @@ const EXPORT_MEASURES = [
   "minutesPerPr",
 ] as const;
 
-function readExportMeasures(body: Record<string, unknown>): UsageExportTotals {
-  const out: UsageExportTotals = {};
-  for (const name of EXPORT_MEASURES) {
+function applyExportMeasures(target: TeamAuditTotals & UsageExportTotals, body: Record<string, unknown>): void {
+  for (let i = 0; i < EXPORT_MEASURES.length; i += 1) {
+    const name = EXPORT_MEASURES[i]!;
     const value = body[name];
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[name] = value;
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) target[name] = value;
   }
-  if (body.outlier === true) out.outlier = true;
-  return out;
+  if (body.outlier === true) target.outlier = true;
 }
 
 function readTotals(value: unknown): TeamAuditTotals & UsageExportTotals {
-  const body = record(value) ?? {};
+  const body = record(value);
+  if (!body) {
+    return {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheHitRate: null,
+      turns: 0,
+      toolCalls: 0,
+      wallMs: 0,
+      sessions: 0,
+    };
+  }
   const rate = body.cacheHitRate;
-  return {
+  const out: TeamAuditTotals & UsageExportTotals = {
     inputTokens: num(body.inputTokens),
     outputTokens: num(body.outputTokens),
     cacheReadTokens: num(body.cacheReadTokens),
@@ -123,11 +156,34 @@ function readTotals(value: unknown): TeamAuditTotals & UsageExportTotals {
     toolCalls: num(body.toolCalls),
     wallMs: num(body.wallMs),
     sessions: num(body.sessions),
-    ...(typeof body.machineMs === "number" && Number.isFinite(body.machineMs) && body.machineMs >= 0
-      ? { machineMs: body.machineMs }
-      : {}),
-    ...readExportMeasures(body),
   };
+  if (typeof body.machineMs === "number" && Number.isFinite(body.machineMs) && body.machineMs >= 0) {
+    out.machineMs = body.machineMs;
+  }
+  applyExportMeasures(out, body);
+  return out;
+}
+
+function readRow(body: Record<string, unknown>, key: string, label: string | undefined): TeamAuditRow {
+  const rate = body.cacheHitRate;
+  const out: TeamAuditRow & UsageExportTotals = {
+    inputTokens: num(body.inputTokens),
+    outputTokens: num(body.outputTokens),
+    cacheReadTokens: num(body.cacheReadTokens),
+    cacheWriteTokens: num(body.cacheWriteTokens),
+    cacheHitRate: typeof rate === "number" && Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : null,
+    turns: num(body.turns),
+    toolCalls: num(body.toolCalls),
+    wallMs: num(body.wallMs),
+    sessions: num(body.sessions),
+    key,
+  };
+  if (typeof body.machineMs === "number" && Number.isFinite(body.machineMs) && body.machineMs >= 0) {
+    out.machineMs = body.machineMs;
+  }
+  applyExportMeasures(out, body);
+  if (label) out.label = label;
+  return out;
 }
 
 function readStatus(body: Record<string, unknown>): Exclude<TeamAuditAnswer, { kind: "ready" }> {
@@ -147,24 +203,27 @@ function readStatus(body: Record<string, unknown>): Exclude<TeamAuditAnswer, { k
 
 /// acpmux's answer, read defensively: anything but `ok` with an audit is one of the reasons.
 export function readTeamAudit(value: unknown): TeamAuditAnswer {
-  const body = record(value) ?? {};
-  const audit = record(body.audit);
-  if (body.status !== "ok" || !audit) return readStatus(body);
-  const range = record(audit.range) ?? {};
-  const groupBy = [...TEAM_AUDIT_GROUPS, ...USAGE_EXPORT_GROUPS].find((group) => group === audit.groupBy) ?? "person";
-  const privacy = USAGE_PRIVACY_LEVELS.find((level) => level === audit.privacy);
-  const rows = (Array.isArray(audit.rows) ? audit.rows : []).flatMap((raw): TeamAuditRow[] => {
-    const row = record(raw);
-    const key = text(row?.key);
-    if (!row || !key) return [];
-    const label = text(row.label);
-    return [{ ...readTotals(row), key, ...(label ? { label } : {}) }];
-  });
+  const body = record(value);
+  const audit = body ? record(body.audit) : undefined;
+  if (!body || body.status !== "ok" || !audit) return readStatus(body ?? {});
+  const range = record(audit.range);
+  const groupBy = VALID_GROUP_SET.has(audit.groupBy) ? (audit.groupBy as UsageGroup) : "person";
+  const privacy = VALID_PRIVACY_SET.has(audit.privacy) ? (audit.privacy as UsagePrivacy) : undefined;
+  const rows: TeamAuditRow[] = [];
+  if (Array.isArray(audit.rows)) {
+    for (let i = 0; i < audit.rows.length; i += 1) {
+      const row = record(audit.rows[i]);
+      if (!row) continue;
+      const key = text(row.key);
+      if (!key) continue;
+      rows.push(readRow(row, key, text(row.label)));
+    }
+  }
   return {
     kind: "ready",
     reply: {
       scope: audit.scope === "team" ? "team" : "self",
-      range: { since: text(range.since) ?? "", until: text(range.until) ?? "" },
+      range: { since: range ? (text(range.since) ?? "") : "", until: range ? (text(range.until) ?? "") : "" },
       groupBy,
       totals: readTotals(audit.totals),
       rows,
@@ -186,29 +245,72 @@ export const auditTokensIn = (totals: TeamAuditTotals) => totals.inputTokens + t
 /// A hit rate as a whole percent in the page's language; a dash when there was no input.
 export function formatHitRate(rate: number | null, locale?: string): string {
   if (rate === null) return "–";
-  return intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rate);
+  return intl.NumberFormat(locale, HIT_RATE_OPTIONS).format(rate);
+}
+
+function isIsoDayKey(key: string): boolean {
+  if (key.length !== 10 || key.charCodeAt(4) !== 45 || key.charCodeAt(7) !== 45) return false;
+  for (let i = 0; i < 10; i += 1) {
+    if (i === 4 || i === 7) continue;
+    const c = key.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+function parseIsoDayNoonUtc(key: string): number {
+  const year =
+    (key.charCodeAt(0) - 48) * 1000 +
+    (key.charCodeAt(1) - 48) * 100 +
+    (key.charCodeAt(2) - 48) * 10 +
+    (key.charCodeAt(3) - 48);
+  const month = (key.charCodeAt(5) - 48) * 10 + (key.charCodeAt(6) - 48);
+  const day = (key.charCodeAt(8) - 48) * 10 + (key.charCodeAt(9) - 48);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return Date.parse(`${key}T12:00:00Z`);
+  const ms = Date.UTC(year, month - 1, day, 12);
+  // Guard against calendar rollovers like 2026-02-31 where Date.parse returns NaN.
+  if (day > 28) {
+    const check = new Date(ms);
+    if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return Date.parse(`${key}T12:00:00Z`);
+  }
+  return ms;
 }
 
 /// What a row's key reads as: a day as a date, a machine that is the person's own as its label, the
 /// platform's `none` as `none` (localized by the screen), anything else as the key.
 export function auditRowLabel(group: UsageGroup, row: TeamAuditRow, locale?: string): string {
-  if (group === "day" && /^\d{4}-\d{2}-\d{2}$/.test(row.key)) {
-    return intl
-      .DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        weekday: "short",
-        timeZone: "UTC",
-      })
-      .format(new Date(`${row.key}T12:00:00Z`));
+  if (group === "day" && isIsoDayKey(row.key)) {
+    const now = Date.now();
+    if (now - dayLabelCacheEpoch >= DAY_LABEL_CACHE_EPOCH_MS || dayLabelCache.size >= DAY_LABEL_CACHE_LIMIT) {
+      if (dayLabelCache.size > 0) dayLabelCache.clear();
+      dayLabelCacheEpoch = now;
+    }
+    const cacheKey = `${locale ?? ""}\u0000${row.key}`;
+    const cached = dayLabelCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const formatted = intl.DateTimeFormat(locale, DAY_LABEL_OPTIONS).format(parseIsoDayNoonUtc(row.key));
+    dayLabelCache.set(cacheKey, formatted);
+    return formatted;
   }
   return row.label ?? row.key;
 }
 
 /// Whether the reply has anything to show: a row with turns or machine time.
-export const auditHasRows = (reply: TeamAuditReply) =>
-  reply.rows.some((row) => row.turns > 0 || (row.machineMs ?? 0) > 0);
+export function auditHasRows(reply: TeamAuditReply): boolean {
+  const rows = reply.rows;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.turns > 0 || (row.machineMs ?? 0) > 0) return true;
+  }
+  return false;
+}
 
 /// Whether any row carries machine time, so the column is shown.
-export const auditHasMachineTime = (reply: TeamAuditReply) =>
-  reply.totals.machineMs !== undefined || reply.rows.some((row) => row.machineMs !== undefined);
+export function auditHasMachineTime(reply: TeamAuditReply): boolean {
+  if (reply.totals.machineMs !== undefined) return true;
+  const rows = reply.rows;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.machineMs !== undefined) return true;
+  }
+  return false;
+}

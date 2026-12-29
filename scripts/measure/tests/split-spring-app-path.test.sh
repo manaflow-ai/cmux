@@ -29,4 +29,12 @@ EOF
   exit 1
 }
 
-echo "PASS split-spring app-path parser: direct and reload-log-prefixed summaries"
+mkdir -p "$work/src.app/Contents"
+printf "ok\n" > "$work/src.app/Contents/marker"
+clone_app "$work/src.app" "$work/dst.app"
+[[ "$(cat "$work/dst.app/Contents/marker")" == "ok" ]] || {
+  echo "FAIL: clone_app did not copy bundle contents" >&2
+  exit 1
+}
+
+echo "PASS split-spring app-path parser and clone_app"

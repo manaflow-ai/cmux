@@ -64,9 +64,11 @@ public final class HarnessIconArtwork {
 
     /// `letters` in white on a rounded square of `hue` (the pages' light-surface color, which
     /// reads on both themes).
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func monogram(_ letters: String, hue: Int) -> CGImage? {
         let side = CGFloat(pixels)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let fill = NSColor(hue: CGFloat(hue) / 360, saturation: 0.62, brightness: 0.70, alpha: 1)

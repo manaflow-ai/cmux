@@ -1,10 +1,5 @@
-import CmuxNextBrowser
-import typealias CmuxNextDaemon.SurfaceID
-import CmuxNextPages
-import CmuxNextRemoteLocalhost
-import CmuxNextSettings
-import CryptoKit
-import Foundation
+import CmuxNextBrowser; import typealias CmuxNextDaemon.SurfaceID; import CmuxNextPages
+import CmuxNextRemoteLocalhost; import CmuxNextSettings; import CryptoKit; import Foundation
 
 /// `browser.tab.open` (a host action of the Cloud page, through
 /// `cmux.app.action.run`): a Chromium tab whose store sends every request,
@@ -40,12 +35,9 @@ enum BrowserTabOpen {
 
         var code: String {
             switch self {
-            case .proxyRequiresCEF: "cmux.browser.proxy_requires_cef"
-            case .proxyInvalid: "cmux.browser.proxy_invalid"
-            case .proxyOriginRefused: "cmux.browser.proxy_origin_refused"
-            case .cefUnavailable: "cmux.browser.cef_unavailable"
-            case .invalidURL: "cmux.browser.invalid_url"
-            case .noWindow: "cmux.browser.no_window"
+            case .proxyRequiresCEF: "cmux.browser.proxy_requires_cef"; case .proxyInvalid: "cmux.browser.proxy_invalid"
+            case .proxyOriginRefused: "cmux.browser.proxy_origin_refused"; case .cefUnavailable: "cmux.browser.cef_unavailable"
+            case .invalidURL: "cmux.browser.invalid_url"; case .noWindow: "cmux.browser.no_window"
             }
         }
 
@@ -53,23 +45,33 @@ enum BrowserTabOpen {
     }
 
     struct Request: Equatable {
-        var url: URL
-        var machine: String
-        var machineName: String
-        var incarnation: UInt64
-        var generation: UInt64
-        var proxyPort: UInt16
-        var credential: ProxyCredential
+        var url: URL; var machine: String; var machineName: String
+        var incarnation: UInt64; var generation: UInt64; var proxyPort: UInt16; var credential: ProxyCredential
     }
 
+    private static let machineKeyPrefixBytes = Array(machineKeyPrefix.utf8)
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     static func machineKey(machine: String) -> String {
-        SHA256.hash(data: Data((machineKeyPrefix + machine).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        var hasher = SHA256(), copy = machine
+        machineKeyPrefixBytes.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        copy.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        return hasher.finalize().withUnsafeBytes { raw in
+            String(unsafeUninitializedCapacity: 16) { buf in
+                for i in 0..<8 { let b = raw[i]; buf[i &<< 1] = hexDigits[Int(b &>> 4)]; buf[(i &<< 1) | 1] = hexDigits[Int(b & 0x0F)] }
+                return 16
+            }
+        }
+    }
+
+    private static func isHTTPScheme(_ scheme: String?) -> Bool {
+        guard var s = scheme else { return false }
+        return s.withUTF8 { b in (b.count == 4 || b.count == 5) && (b[0] | 0x20) == 0x68 && (b[1] | 0x20) == 0x74 && (b[2] | 0x20) == 0x74 && (b[3] | 0x20) == 0x70 && (b.count == 4 || (b[4] | 0x20) == 0x73) }
     }
 
     /// Checks `args` from page `page` (set by the page host, never by the page).
     static func request(args: JSONValue, page: String) throws(Refusal) -> Request {
-        guard page == callerPage else { throw .proxyOriginRefused }
-        return try checked(args)
+        guard page == callerPage else { throw .proxyOriginRefused }; return try checked(args)
     }
 
     /// `cmux cloud open-browser` (CloudHandlers+Browser.swift): `route` is the `cloud.browser.open`
@@ -86,7 +88,7 @@ enum BrowserTabOpen {
     private static func checked(_ args: JSONValue) throws(Refusal) -> Request {
         guard args["engine"]?.stringValue == "cef" else { throw .proxyRequiresCEF }
         guard let text = args["url"]?.stringValue, let url = URL(string: text),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              isHTTPScheme(url.scheme),
               LoopbackHost(url: url)?.isLoopback == true else { throw .invalidURL }
         guard let store = args["machineStore"], let machine = store["machine"]?.stringValue, !machine.isEmpty,
               let proxy = store["proxy"], proxy["kind"]?.stringValue == "http", proxy["host"]?.stringValue == "127.0.0.1",
@@ -99,15 +101,8 @@ enum BrowserTabOpen {
               generation >= 1, generation <= 9_007_199_254_740_991
         else { throw .proxyInvalid }
         let name = store["machineName"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? machine
-        return Request(
-            url: url,
-            machine: machine,
-            machineName: name,
-            incarnation: UInt64(incarnation),
-            generation: UInt64(generation),
-            proxyPort: UInt16(number),
-            credential: ProxyCredential(username: username, password: password)
-        )
+        return Request(url: url, machine: machine, machineName: name, incarnation: UInt64(incarnation),
+                       generation: UInt64(generation), proxyPort: UInt16(number), credential: ProxyCredential(username: username, password: password))
     }
 }
 
@@ -116,12 +111,7 @@ extension BrowserTabOpen {
     /// page's id as the host knows it. A refusal is a typed `PageError`.
     @MainActor
     static func run(args: JSONValue, page: String, services: AppServices) async throws(PageError) -> JSONValue {
-        do {
-            try await open(request(args: args, page: page), services: services)
-            return ["opened": .bool(true)]
-        } catch {
-            throw error.pageError
-        }
+        do { try await open(request(args: args, page: page), services: services); return ["opened": .bool(true)] } catch { throw error.pageError }
     }
 
     /// Opens a checked request in the active window's focused pane: the
@@ -139,37 +129,18 @@ extension BrowserTabOpen {
         let store: BrowserMachineStore
         do {
             store = try await services.remoteLocalhost.cloudBrowserStore(
-                machineKey: machineKey(machine: request.machine),
-                machineName: request.machineName,
-                incarnation: request.incarnation,
-                generation: request.generation,
-                proxyPort: request.proxyPort,
-                proxyUsername: request.credential.username,
-                proxyPassword: request.credential.password
-            )
-        } catch {
-            throw .proxyInvalid
-        }
-        let configuration = BrowserTabConfiguration(
-            initialURL: request.url,
-            machineStore: store,
-            navigationGuard: .loopbackOnly
-        )
+                machineKey: machineKey(machine: request.machine), machineName: request.machineName, incarnation: request.incarnation,
+                generation: request.generation, proxyPort: request.proxyPort, proxyUsername: request.credential.username, proxyPassword: request.credential.password)
+        } catch { throw .proxyInvalid }
+        let configuration = BrowserTabConfiguration(initialURL: request.url, machineStore: store, navigationGuard: .loopbackOnly)
         let page: any BrowserTab
-        do {
-            page = try await services.cache.makeCEFTab(configuration)
-        } catch {
-            throw .cefUnavailable
-        }
+        do { page = try await services.cache.makeCEFTab(configuration) } catch { throw .cefUnavailable }
         // The daemon tab adopts the page (TabContentCache.install records
         // its tab id). The record starts blank: a page made from the record
         // before the adoption lands must not load the URL unproxied.
         services.cache.pageRequests.proxiedTabs.expect(store)
         let open = { pane.newBrowserTab(url: nil, engine: BrowserEngineTag.cef.rawValue, adopting: page, background: background, then: then) }
-        guard reportsRefusal else {
-            open()
-            return nil
-        }
+        guard reportsRefusal else { open(); return nil }
         var opened = false
         let refusal = services.registry.reportingRefusal { opened = open() }
         return opened ? nil : refusal ?? RefusalStrings.chromiumUnavailable

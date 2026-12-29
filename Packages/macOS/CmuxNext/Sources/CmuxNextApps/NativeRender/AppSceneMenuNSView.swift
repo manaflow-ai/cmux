@@ -11,8 +11,15 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
     private let fill = CALayer()
     private var pointerHover: PointerHover?
     private var isHovered = false
+    struct TitleMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     /// The pull-down's target: menu items hold their target weakly.
     private var owner: AppSceneContextMenu?
+    private(set) var cachedTitleSize: (key: TitleMetricsKey, size: NSSize)?
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -48,7 +55,8 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
-        title.stringValue = node.string("title") ?? ""
+        let nextTitle = node.string("title") ?? ""
+        if title.stringValue != nextTitle { title.stringValue = nextTitle }
         setAccessibilityLabel(node.string("title"))
         let entries = AppSceneContextMenu(items: node.props["menu"]?.arrayValue ?? []) { [weak self] path in
             self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
@@ -72,11 +80,24 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         return true
     }
 
-    override var contentNaturalWidth: CGFloat? {
-        ceil(title.naturalSize.width) + Metrics.space1 + ceil(chevronSize.width) + 2 * Metrics.space2
+    private func currentTitleSize() -> NSSize {
+        let key = TitleMetricsKey(text: title.stringValue, font: title.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTitleSize, cached.key == key { return cached.size }
+        let size = title.naturalSize
+        cachedTitleSize = (key, size)
+        return size
     }
 
-    override func contentHeight(width: CGFloat) -> CGFloat { max(ceil(title.naturalSize.height) + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2) }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    override var contentNaturalWidth: CGFloat? {
+        ceil(currentTitleSize().width) + Metrics.space1 + ceil(chevronSize.width) + 2 * Metrics.space2
+    }
+
+    override func contentHeight(width: CGFloat) -> CGFloat { max(ceil(currentTitleSize().height) + 2 * Metrics.space1, Metrics.iconSize + Metrics.space2) }
 
     override func layoutContent(in rect: CGRect) {
         fill.frame = rect
@@ -85,7 +106,7 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         let size = chevronSize
         chevron.frame = CGRect(x: (inner.maxX - size.width).rounded(.down), y: (rect.midY - size.height / 2).rounded(.down),
                                width: size.width, height: size.height)
-        let height = ceil(title.naturalSize.height)
+        let height = ceil(currentTitleSize().height)
         title.frame = CGRect(x: inner.minX, y: rect.midY - height / 2, width: max(0, chevron.frame.minX - Metrics.space1 - inner.minX),
                              height: height).integral
     }

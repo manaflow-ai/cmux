@@ -6,6 +6,7 @@ import { useT } from "./i18n";
 import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { Menu, MenuButton, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../ui/Menu";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { ReasoningSliderStyle } from "./composerSettings";
 
 /// A switch section in the reasoning menu: Claude Code's Fast Mode (On/Off) or Codex's Service
@@ -97,14 +98,40 @@ export function EffortPicker({
   // from the visible choice for both a click and automation opening by label.
   useEffect(() => {
     if (!open || sliding || parked) return;
-    const frame = requestAnimationFrame(() => {
-      const reasoningGroup = document.querySelector<HTMLElement>('.acpmux-effort-menu [role="group"]');
+    const doc = typeof document === "undefined" ? undefined : document;
+    let frame: number | undefined;
+    let done = false;
+    const focusSelected = () => {
+      frame = undefined;
+      if (done) return;
+      done = true;
+      const reasoningGroup = doc?.querySelector<HTMLElement>('.acpmux-effort-menu [role="group"]');
       const selectedReasoning =
         reasoningGroup?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
         reasoningGroup?.querySelector<HTMLElement>('[role="menuitemradio"]');
       selectedReasoning?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    const arm = () => {
+      if (done || frame !== undefined || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(focusSelected);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) {
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+        }
+      } else {
+        arm();
+      }
+    }, doc);
+    arm();
+    return () => {
+      done = true;
+      stopVisibility();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [open, sliding, parked]);
   const levelRow = (choice: Choice) =>
     row(defaulted && choice.id === selectedVisible?.id ? { ...choice, hint: t("picker.default") } : choice);

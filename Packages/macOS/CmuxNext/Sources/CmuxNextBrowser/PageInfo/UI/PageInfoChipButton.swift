@@ -24,7 +24,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         let side = OmnibarStyle.chipSize
         guard labelText != nil else { return side }
         let padding = (side - OmnibarStyle.iconPointSize) / 2
-        return ceil(side + text.intrinsicContentSize.width + padding)
+        return ceil(side + currentTextMetrics().intrinsicWidth + padding)
     }
 
     /// Site icon previewed for the highlighted suggestion row while input is in progress
@@ -37,12 +37,24 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         !indicator.isTriggerable && indicator.symbol == "globe" ? previewFavicon : nil
     }
 
+    struct TextMetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    struct TextMetrics: Equatable {
+        let naturalSize: NSSize
+        let intrinsicWidth: CGFloat
+    }
+
     private struct SymbolKey: Hashable { let symbol: String, side: CGFloat }
     private static let symbolCacheLimit = 16
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    private(set) var cachedTextMetrics: (key: TextMetricsKey, metrics: TextMetrics)?
     var resolveSymbol: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
     /// Where the pointer is now (`OmnibarPointer`); no hover while the chip
     /// opens nothing.
@@ -117,10 +129,20 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         applyTint()
     }
 
+    private func currentTextMetrics() -> TextMetrics {
+        let key = TextMetricsKey(text: text.stringValue, font: text.font, scale: window?.backingScaleFactor ?? WindowlessScale.current ?? 2)
+        if let cached = cachedTextMetrics, cached.key == key { return cached.metrics }
+        let metrics = TextMetrics(naturalSize: text.naturalSize, intrinsicWidth: text.intrinsicContentSize.width)
+        cachedTextMetrics = (key, metrics)
+        return metrics
+    }
+
     private func apply() {
         applyIcon()
-        text.font = OmnibarStyle.font
-        text.stringValue = labelText ?? ""
+        let font = OmnibarStyle.font
+        if text.font != font { text.font = font }
+        let nextText = labelText ?? ""
+        if text.stringValue != nextText { text.stringValue = nextText }
         text.isHidden = labelText == nil || collapsesLabel
         themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
             .compactMap(\.self).joined(separator: ", ") : nil
@@ -138,18 +160,26 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         return NSSize(width: labeledWidth, height: side)
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedTextMetrics = nil
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
         layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide)
-        icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+        icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+        guard !text.isHidden else { return }
         // The label's frame holds its text and its 2 pt padding on each side
         // (`naturalSize`); `intrinsicContentSize` is the text alone, and a
         // frame that narrow cut the last glyph ("File" lost its "e" edge).
         // The text itself still starts `side` points in.
-        let size = text.naturalSize
+        let size = currentTextMetrics().naturalSize
         text.frame = NSRect(x: side - 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
     }
 

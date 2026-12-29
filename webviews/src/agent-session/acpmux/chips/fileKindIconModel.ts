@@ -96,8 +96,14 @@ const EXT_LANG: Readonly<Record<string, FileLang>> = {
   txt: "text",
 };
 
+const QUERY_HASH_RE = /[?#].*$/;
+const LINE_RANGE_RE = /:\d+(?:[-:]\d+)?$/;
+
 function stripPathSuffix(path: string): string {
-  return path.replace(/[?#].*$/, "").replace(/:\d+(?:[-:]\d+)?$/, "");
+  let out = path;
+  if (out.includes("?") || out.includes("#")) out = out.replace(QUERY_HASH_RE, "");
+  if (out.includes(":")) out = out.replace(LINE_RANGE_RE, "");
+  return out;
 }
 
 /** What a path's file is, from its extension (a `:line`, `:start-end`, and query are ignored). */
@@ -111,12 +117,15 @@ export function fileKind(path: string): FileKind {
 /** Specific language or media type for a path's inline icon glyph. */
 export function fileLang(path: string): FileLang {
   const name = stripPathSuffix(path);
-  const base = name.split(/[\\/]/).at(-1) ?? "";
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  const base = slash < 0 ? name : name.slice(slash + 1);
   const dot = base.lastIndexOf(".");
   if (dot > 0 && dot < base.length - 1) {
     const ext = base.slice(dot + 1).toLowerCase();
-    const mapped = EXT_LANG[ext];
-    if (mapped) return mapped;
+    if (Object.prototype.hasOwnProperty.call(EXT_LANG, ext)) {
+      const mapped = EXT_LANG[ext];
+      if (mapped) return mapped;
+    }
   }
   if (CODE.test(name)) return "code";
   return "doc";
