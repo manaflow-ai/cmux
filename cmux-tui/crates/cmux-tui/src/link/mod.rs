@@ -33,6 +33,8 @@ mod process_exit;
 mod state_dir_watch;
 // `cmux link seed plan`; `cmux link seed push|clone|pull|fetch|move|promote` is [`seed_cli`].
 pub(crate) use cmux_tui_link_sync::{seed, seed_cli};
+#[path = "seed_cli/fetch.rs"]
+mod seed_cli_fetch;
 
 /// `cmux ssh --repo` (`remote_cli.rs`): seed `local` into `remote` over the link
 /// `socket` serves, as `cmux link seed push --since-last` and then a full push when
@@ -63,6 +65,7 @@ pub(crate) fn install_sync_hooks() {
         build_time: crate::build_identity::time,
         platform_origin: crate::cli::platform_origin,
         app_access_token: crate::cli::app_access_token,
+        seed_fetch: seed_cli_fetch::run,
     });
 }
 
