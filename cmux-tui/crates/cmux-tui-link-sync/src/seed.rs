@@ -16,6 +16,8 @@ mod github;
 pub mod lfs;
 pub mod plan;
 mod secrets;
+#[cfg(test)]
+mod seed_perf_tests;
 pub mod snapshot;
 #[cfg(test)]
 mod snapshot_tests;
@@ -26,6 +28,29 @@ pub mod workspace_remote;
 use std::path::PathBuf;
 
 use serde_json::json;
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// Encodes a 32-byte digest as 64 lowercase ASCII hex bytes on the stack.
+pub(crate) fn hex_lower_32(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (idx, &byte) in digest.iter().enumerate() {
+        out[idx * 2] = HEX[(byte >> 4) as usize];
+        out[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    out
+}
+
+/// Encodes a 32-byte digest as `<64 lowercase hex>.json` on the stack.
+pub(crate) fn hex_json_name(digest: &[u8; 32]) -> [u8; 69] {
+    let mut out = [0u8; 69];
+    for (idx, &byte) in digest.iter().enumerate() {
+        out[idx * 2] = HEX[(byte >> 4) as usize];
+        out[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    out[64..].copy_from_slice(b".json");
+    out
+}
 
 const USAGE: &str = "usage: cmux link seed plan --local FOLDER --bundle OUT [--base SHA]";
 

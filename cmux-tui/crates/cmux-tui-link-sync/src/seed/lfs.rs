@@ -48,7 +48,7 @@ pub fn enabled() -> bool {
 /// The pointer a file's bytes spell, or None when they are anything else (real content that
 /// was committed without the filter, a text file, a look-alike).
 pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
-    if bytes.len() > POINTER_MAX {
+    if bytes.len() > POINTER_MAX || !bytes.starts_with(VERSION.as_bytes()) {
         return None;
     }
     let text = std::str::from_utf8(bytes).ok()?;
@@ -56,12 +56,12 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     if lines.next()? != VERSION {
         return None;
     }
-    let (mut oid, mut size) = (None, None);
+    let (mut oid, mut size): (Option<&str>, Option<u64>) = (None, None);
     for line in lines {
         if let Some(rest) = line.strip_prefix("oid sha256:") {
             let valid =
                 rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            if !valid || oid.replace(rest.to_owned()).is_some() {
+            if !valid || oid.replace(rest).is_some() {
                 return None;
             }
         } else if let Some(rest) = line.strip_prefix("size ")
@@ -70,7 +70,7 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
             return None;
         }
     }
-    Some(Pointer { oid: oid?, size: size? })
+    Some(Pointer { oid: oid?.to_owned(), size: size? })
 }
 
 /// Where the LFS store keeps an object under `lfs_dir` (`.git/lfs`).
@@ -78,7 +78,23 @@ pub fn object_path(lfs_dir: &Path, oid: &str) -> PathBuf {
     let (Some(first), Some(second)) = (oid.get(0..2), oid.get(2..4)) else {
         return lfs_dir.join("objects").join(oid);
     };
-    lfs_dir.join("objects").join(first).join(second).join(oid)
+    if oid.as_bytes().contains(&b'/') {
+        return lfs_dir.join("objects").join(first).join(second).join(oid);
+    }
+    let base = lfs_dir.as_os_str();
+    let sep = usize::from(!base.is_empty() && !base.as_encoded_bytes().ends_with(b"/"));
+    let mut out = std::ffi::OsString::with_capacity(base.len() + sep + 14 + oid.len());
+    out.push(base);
+    if sep == 1 {
+        out.push("/");
+    }
+    out.push("objects/");
+    out.push(first);
+    out.push("/");
+    out.push(second);
+    out.push("/");
+    out.push(oid);
+    PathBuf::from(out)
 }
 
 fn holds(lfs_dir: &Path, pointer: &Pointer) -> bool {
@@ -92,32 +108,140 @@ pub(super) fn scan(top: &Path, lfs_dir: &Path, commit: &str) -> Vec<LfsFile> {
     scan_inner(top, lfs_dir, commit).unwrap_or_default()
 }
 
-fn scan_inner(top: &Path, lfs_dir: &Path, commit: &str) -> Result<Vec<LfsFile>, String> {
-    let listing = git::output(git::at(top).args(["ls-tree", "-r", "-l", "-z", commit]))?;
+#[inline]
+fn parse_ascii_usize(bytes: &[u8]) -> Option<usize> {
+    let bytes = bytes.strip_prefix(b"+").unwrap_or(bytes);
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut out = 0usize;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        out = out.checked_mul(10)?.checked_add(usize::from(b - b'0'))?;
+    }
+    Some(out)
+}
+
+#[inline]
+fn next_ascii_token<'a>(s: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let mut i = 0;
+    while i < s.len() && s[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i == s.len() {
+        *s = &s[i..];
+        return None;
+    }
+    let start = i;
+    while i < s.len() && !s[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let tok = &s[start..i];
+    *s = &s[i..];
+    Some(tok)
+}
+
+/// Small non-symlink blob `(oid, path)` pairs from `git ls-tree -r -l -z` output.
+pub(crate) fn ls_tree_candidates(listing: &[u8]) -> Vec<(String, String)> {
     // `<mode> blob <oid> <size>\t<path>` per NUL-terminated entry.
     let mut candidates: Vec<(String, String)> = Vec::new();
-    for entry in listing.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
-        let Some(tab) = entry.iter().position(|b| *b == b'\t') else { continue };
-        let (Some(head), Some(name)) = (entry.get(..tab), entry.get(tab + 1..)) else { continue };
-        let meta = String::from_utf8_lossy(head);
-        let fields: Vec<&str> = meta.split_whitespace().collect();
-        let [mode, kind, oid, size] = fields.as_slice() else { continue };
-        let (mode, kind, oid, size) = (*mode, *kind, *oid, *size);
-        if kind != "blob" || mode == "120000" {
-            continue;
+    for entry in listing.split(|&b| b == 0).filter(|entry| !entry.is_empty()) {
+        // Fast path for standard ASCII git ls-tree header: `<mode> blob <oid> <size>\t<path>`
+        let mut cur = entry;
+        let Some(tab) = cur.iter().position(|&b| b == b'\t') else { continue };
+        let (Some(head), Some(name)) = (cur.get(..tab), cur.get(tab + 1..)) else { continue };
+        cur = head;
+        // Standard git ls-tree headers are pure ASCII; check tokens in one pass and only
+        // fall back to Unicode split_whitespace if a non-ASCII byte appears in `head`.
+        let mut saw_non_ascii = false;
+        let mode = next_ascii_token(&mut cur);
+        let kind = next_ascii_token(&mut cur);
+        let oid = next_ascii_token(&mut cur);
+        let size = next_ascii_token(&mut cur);
+        let extra = next_ascii_token(&mut cur);
+        if let (Some(mode), Some(kind), Some(oid), Some(size), None) =
+            (mode, kind, oid, size, extra)
+        {
+            if kind == b"blob" && mode != b"120000" {
+                if parse_ascii_usize(size).is_some_and(|sz| sz <= POINTER_MAX) {
+                    if oid.is_ascii() {
+                        if let Ok(oid_str) = std::str::from_utf8(oid) {
+                            candidates.push((
+                                oid_str.to_owned(),
+                                String::from_utf8_lossy(name).into_owned(),
+                            ));
+                        }
+                    } else {
+                        saw_non_ascii = true;
+                    }
+                }
+            } else if !head.is_ascii() {
+                saw_non_ascii = true;
+            }
+        } else if !head.is_ascii() {
+            saw_non_ascii = true;
         }
-        if size.parse::<usize>().is_ok_and(|size| size <= POINTER_MAX) {
-            candidates.push((oid.to_owned(), String::from_utf8_lossy(name).into_owned()));
+        if saw_non_ascii {
+            let meta = String::from_utf8_lossy(head);
+            let mut fields = meta.split_whitespace();
+            let (Some(mode), Some(kind), Some(oid), Some(size), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if kind != "blob" || mode == "120000" {
+                continue;
+            }
+            if size.parse::<usize>().is_ok_and(|sz| sz <= POINTER_MAX) {
+                candidates.push((oid.to_owned(), String::from_utf8_lossy(name).into_owned()));
+            }
         }
     }
+    candidates
+}
+
+/// Parses `git cat-file --batch` stdout corresponding to `candidates` without per-entry header
+/// allocations, returning `(path, pointer)` pairs in input order.
+pub(crate) fn parse_cat_file_batch(
+    out: &[u8],
+    candidates: Vec<(String, String)>,
+) -> Result<Vec<(String, Pointer)>, String> {
+    let mut pointers = Vec::new();
+    let mut at = 0usize;
+    for (_, path) in candidates {
+        let Some(rest) = out.get(at..) else { break };
+        let Some(nl) = rest.iter().position(|&b| b == b'\n') else { break };
+        let header = rest.get(..nl).unwrap_or_default();
+        at += nl + 1;
+        let Some(len) = header.split(|&b| b == b' ').nth(2).and_then(parse_ascii_usize) else {
+            continue; // `<oid> missing`: no body follows
+        };
+        let end = at.checked_add(len).ok_or("short cat-file answer")?;
+        let body = out.get(at..end).ok_or("short cat-file answer")?;
+        at = end.saturating_add(1);
+        if let Some(pointer) = parse_pointer(body) {
+            pointers.push((path, pointer));
+        }
+    }
+    Ok(pointers)
+}
+
+fn scan_inner(top: &Path, lfs_dir: &Path, commit: &str) -> Result<Vec<LfsFile>, String> {
+    let listing = git::output(git::at(top).args(["ls-tree", "-r", "-l", "-z", commit]))?;
+    let candidates = ls_tree_candidates(&listing);
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
     // The oids go in through a file, so a full pipe cannot stall git.
     let mut input = tempfile::tempfile().map_err(|error| error.to_string())?;
+    let mut oid_buf = Vec::with_capacity(candidates.len().saturating_mul(41));
     for (oid, _) in &candidates {
-        writeln!(input, "{oid}").map_err(|error| error.to_string())?;
+        oid_buf.extend_from_slice(oid.as_bytes());
+        oid_buf.push(b'\n');
     }
+    input.write_all(&oid_buf).map_err(|error| error.to_string())?;
     input.rewind().map_err(|error| error.to_string())?;
     let mut command = git::at(top);
     command.args(["cat-file", "--batch"]).stdin(Stdio::from(input)).stdout(Stdio::piped());
@@ -128,23 +252,13 @@ fn scan_inner(top: &Path, lfs_dir: &Path, commit: &str) -> Result<Vec<LfsFile>, 
     if !status.success() {
         return Err(format!("git cat-file exited with {status}"));
     }
-    let mut files = Vec::new();
-    let mut at = 0;
-    for (_, path) in candidates {
-        let Some(rest) = out.get(at..) else { break };
-        let Some(nl) = rest.iter().position(|b| *b == b'\n') else { break };
-        let header = String::from_utf8_lossy(rest.get(..nl).unwrap_or_default()).into_owned();
-        at += nl + 1;
-        let Some(len) = header.split(' ').nth(2).and_then(|len| len.parse::<usize>().ok()) else {
-            continue; // `<oid> missing`: no body follows
-        };
-        let body = out.get(at..at + len).ok_or("short cat-file answer")?;
-        at += len + 1;
-        if let Some(pointer) = parse_pointer(body) {
+    let mut files: Vec<LfsFile> = parse_cat_file_batch(&out, candidates)?
+        .into_iter()
+        .map(|(path, pointer)| {
             let present = holds(lfs_dir, &pointer);
-            files.push(LfsFile { path, oid: pointer.oid, size: pointer.size, present });
-        }
-    }
+            LfsFile { path, oid: pointer.oid, size: pointer.size, present }
+        })
+        .collect();
     files.sort_by_erased(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
@@ -169,22 +283,66 @@ pub fn skipped(files: &[LfsFile]) -> Vec<Skipped> {
 /// Copies the content of every present file into `dest/objects/aa/bb/<oid>` (the layout of
 /// `.git/lfs`), once per object, after checking its SHA-256 against the pointer. Returns the
 /// bytes staged. A mismatch is an error naming the file: nothing corrupt is sent.
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// Decodes a 64-character lowercase hex SHA-256 string into raw bytes without allocating.
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (dst, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let hi = decode_hex_nibble(pair[0])?;
+        let lo = decode_hex_nibble(pair[1])?;
+        *dst = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
 pub fn stage_objects(files: &[LfsFile], lfs_dir: &Path, dest: &Path) -> Result<u64, String> {
+    const STREAM_BUF_BYTES: usize = 512 * 1024;
     let mut total = 0;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut buf = Vec::new();
     for file in files.iter().filter(|file| file.present) {
         if !seen.insert(file.oid.as_str()) {
             continue;
         }
         let from = object_path(lfs_dir, &file.oid);
-        let bytes = std::fs::read(&from).map_err(|error| format!("{}: {error}", file.path))?;
-        let digest: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-        if digest != file.oid {
+        let mut reader =
+            std::fs::File::open(&from).map_err(|error| format!("{}: {error}", file.path))?;
+        let to = object_path(dest, &file.oid);
+        let parent = to.parent().ok_or("no parent")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|error| format!("{}: {error}", file.path))?;
+        if buf.is_empty() {
+            buf.resize(STREAM_BUF_BYTES, 0);
+        }
+        let mut hasher = Sha256::new();
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(format!("{}: {error}", file.path)),
+            };
+            let chunk = &buf[..n];
+            hasher.update(chunk);
+            tmp.write_all(chunk).map_err(|error| format!("{}: {error}", file.path))?;
+        }
+        let digest: [u8; 32] = hasher.finalize().into();
+        if decode_hex_32(&file.oid).is_none_or(|expected| expected != digest) {
             return Err(format!("{}: LFS object does not match its pointer", file.path));
         }
-        let to = object_path(dest, &file.oid);
-        std::fs::create_dir_all(to.parent().ok_or("no parent")?).map_err(|e| e.to_string())?;
-        std::fs::write(&to, &bytes).map_err(|error| format!("{}: {error}", file.path))?;
+        tmp.persist(&to).map_err(|error| format!("{}: {}", file.path, error.error))?;
         total += file.size;
     }
     Ok(total)
