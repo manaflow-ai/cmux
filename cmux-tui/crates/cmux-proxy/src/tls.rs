@@ -65,6 +65,7 @@ impl fmt::Debug for TlsTrust {
     }
 }
 
+#[allow(deprecated, reason = "cmux-proxy configures rustls with the ring feature")]
 fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     Arc::clone(PROVIDER.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider())))

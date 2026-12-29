@@ -90,10 +90,11 @@ impl ProxyServer {
     /// `http://[user:password@]host:port`, percent-encoded (an HTTP client's
     /// proxy URL).
     pub fn http_url(&self) -> String {
-        let extra = self
-            .credentials
-            .as_ref()
-            .map_or(0, |c| c.username.len().saturating_add(c.password.len()).saturating_add(2));
+        let extra = self.credentials.as_ref().map_or(0, |c| {
+            percent_encoded_len(&c.username)
+                .saturating_add(percent_encoded_len(&c.password))
+                .saturating_add(2)
+        });
         let mut out =
             String::with_capacity(self.host.len().saturating_add(extra).saturating_add(16));
         out.push_str("http://");
@@ -161,6 +162,17 @@ pub(crate) fn authority(host: &str, port: u16) -> String {
     let mut out = String::with_capacity(host.len().saturating_add(8));
     push_authority(&mut out, host, port);
     out
+}
+
+#[inline]
+fn is_unreserved_uri_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
+}
+
+#[inline]
+fn percent_encoded_len(text: &str) -> usize {
+    let escaped = text.bytes().filter(|&b| !is_unreserved_uri_byte(b)).count();
+    text.len().saturating_add(escaped.saturating_mul(2))
 }
 
 #[inline]
@@ -854,54 +866,40 @@ pub(crate) async fn socks5_connect(
     }
     let host_bytes = host.trim_start_matches('[').trim_end_matches(']');
     let mut req_buf = [0u8; 263];
-    let mut req_len = 3usize;
-    if let Some(prefix) = req_buf.get_mut(..3) {
-        prefix.copy_from_slice(&[0x05, 0x01, 0x00]);
-    }
+    let mut req_len = 0usize;
+    let mut push_bytes = |bytes: &[u8]| -> Result<(), EgressError> {
+        let end = req_len
+            .checked_add(bytes.len())
+            .ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+        let dst = req_buf
+            .get_mut(req_len..end)
+            .ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+        dst.copy_from_slice(bytes);
+        req_len = end;
+        Ok(())
+    };
+    push_bytes(&[0x05, 0x01, 0x00])?;
     match host_bytes.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
-            if let Some(slot) = req_buf.get_mut(req_len) {
-                *slot = 0x01;
-            }
-            req_len = req_len.saturating_add(1);
-            if let Some(dst) = req_buf.get_mut(req_len..req_len.saturating_add(4)) {
-                dst.copy_from_slice(&ip.octets());
-            }
-            req_len = req_len.saturating_add(4);
+            push_bytes(&[0x01])?;
+            push_bytes(&ip.octets())?;
         }
         Ok(IpAddr::V6(ip)) => {
-            if let Some(slot) = req_buf.get_mut(req_len) {
-                *slot = 0x04;
-            }
-            req_len = req_len.saturating_add(1);
-            if let Some(dst) = req_buf.get_mut(req_len..req_len.saturating_add(16)) {
-                dst.copy_from_slice(&ip.octets());
-            }
-            req_len = req_len.saturating_add(16);
+            push_bytes(&[0x04])?;
+            push_bytes(&ip.octets())?;
         }
         Err(_) => {
             let Ok(name_len) = u8::try_from(host_bytes.len()) else {
                 return Err(refused("host name too long for SOCKS5".into()));
             };
-            if let Some(slot) = req_buf.get_mut(req_len) {
-                *slot = 0x03;
-            }
-            req_len = req_len.saturating_add(1);
-            if let Some(slot) = req_buf.get_mut(req_len) {
-                *slot = name_len;
-            }
-            req_len = req_len.saturating_add(1);
-            if let Some(dst) = req_buf.get_mut(req_len..req_len.saturating_add(host_bytes.len())) {
-                dst.copy_from_slice(host_bytes.as_bytes());
-            }
-            req_len = req_len.saturating_add(host_bytes.len());
+            push_bytes(&[0x03, name_len])?;
+            push_bytes(host_bytes.as_bytes())?;
         }
     }
-    if let Some(dst) = req_buf.get_mut(req_len..req_len.saturating_add(2)) {
-        dst.copy_from_slice(&port.to_be_bytes());
-    }
-    req_len = req_len.saturating_add(2);
-    stream.write_all(req_buf.get(..req_len).unwrap_or_default()).await.map_err(io)?;
+    push_bytes(&port.to_be_bytes())?;
+    let frame =
+        req_buf.get(..req_len).ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+    stream.write_all(frame).await.map_err(io)?;
     let mut reply = [0u8; 4];
     stream.read_exact(&mut reply).await.map_err(io)?;
     let [_, rep, _, atyp] = reply;
@@ -921,9 +919,10 @@ pub(crate) async fn socks5_connect(
         _ => return Err(refused("SOCKS5 reply with an unknown address type".into())),
     };
     let mut skip = [0u8; 257];
-    if let Some(dst) = skip.get_mut(..rest) {
-        stream.read_exact(dst).await.map_err(io)?;
-    }
+    let dst = skip
+        .get_mut(..rest)
+        .ok_or_else(|| refused("SOCKS5 reply bound address too long".into()))?;
+    stream.read_exact(dst).await.map_err(io)?;
     Ok(stream)
 }
 

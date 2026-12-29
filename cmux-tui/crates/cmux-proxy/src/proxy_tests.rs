@@ -177,3 +177,79 @@ mod perf_parity_tests {
         assert_eq!(parse_proxy_url(&server.http_url()), Some(Hop::Http(server)));
     }
 }
+
+#[cfg(test)]
+mod socks5_and_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn http_url_reserves_exact_encoded_credential_capacity() {
+        let user = "@".repeat(32);
+        let pass = "%".repeat(32);
+        let server = ProxyServer::new("proxy.corp.example", 8080).with_credentials(&user, &pass);
+        let url = server.http_url();
+        assert_eq!(
+            url,
+            format!("http://{}:{}@proxy.corp.example:8080", "%40".repeat(32), "%25".repeat(32))
+        );
+        assert_eq!(parse_proxy_url(&url), Some(Hop::Http(server)));
+    }
+
+    #[cfg(feature = "net")]
+    #[tokio::test]
+    async fn socks5_connect_frames_v4_v6_max_domain_and_drains_max_bound_reply() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let max_domain = "a".repeat(255);
+        let cases: Vec<(&str, u16, Vec<u8>)> = vec![
+            ("198.51.100.7", 443, vec![0x05, 0x01, 0x00, 0x01, 198, 51, 100, 7, 0x01, 0xbb]),
+            (
+                "[2001:db8::1]",
+                8443,
+                vec![
+                    0x05, 0x01, 0x00, 0x04, 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 1, 0x20, 0xfb,
+                ],
+            ),
+            (max_domain.as_str(), 80, {
+                let mut v = vec![0x05, 0x01, 0x00, 0x03, 255];
+                v.extend_from_slice(max_domain.as_bytes());
+                v.extend_from_slice(&80u16.to_be_bytes());
+                v
+            }),
+        ];
+
+        for (host, port, expected_req) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
+            let addr = listener.local_addr().expect("local addr");
+            let expected_len = expected_req.len();
+            let server_task = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut hello = [0u8; 3];
+                sock.read_exact(&mut hello).await.expect("read hello");
+                assert_eq!(hello, [0x05, 0x01, 0x00]);
+                sock.write_all(&[0x05, 0x00]).await.expect("write choice");
+
+                let mut req = vec![0u8; expected_len];
+                sock.read_exact(&mut req).await.expect("read req");
+                assert_eq!(req, expected_req);
+
+                let mut reply = vec![0x05, 0x00, 0x00, 0x03, 255];
+                reply.extend_from_slice(&[b'b'; 255]);
+                reply.extend_from_slice(&1080u16.to_be_bytes());
+                reply.extend_from_slice(b"tunnel-ok");
+                sock.write_all(&reply).await.expect("write reply + tunnel data");
+            });
+
+            let stream = TcpStream::connect(addr).await.expect("connect");
+            let proxy = ProxyServer::new("127.0.0.1", addr.port());
+            let mut tunneled =
+                socks5_connect(stream, &proxy, host, port).await.expect("socks5 connect");
+            let mut payload = [0u8; 9];
+            tunneled.read_exact(&mut payload).await.expect("read tunnel bytes");
+            assert_eq!(&payload, b"tunnel-ok");
+            server_task.await.expect("server task");
+        }
+    }
+}
