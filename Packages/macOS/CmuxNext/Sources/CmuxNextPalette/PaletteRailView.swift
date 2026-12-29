@@ -43,10 +43,10 @@ final class PaletteRailView: NSView {
         }
         for (index, row) in rowViews.enumerated() {
             guard entries.indices.contains(index) else {
-                row.isHidden = true
+                if !row.isHidden { row.isHidden = true }
                 continue
             }
-            row.isHidden = false
+            if row.isHidden { row.isHidden = false }
             row.configure(entries[index], isChosen: entries[index].group == chosen)
             row.onClick = { [weak self] in self?.choose(at: index) }
         }
@@ -64,8 +64,10 @@ final class PaletteRailView: NSView {
         let inset = PaletteLayout.listInset
         let height = PaletteLayout.rowHeight
         var y = inset
+        let rowWidth = max(0, bounds.width - inset)
         for row in rowViews where !row.isHidden {
-            row.frame = NSRect(x: inset, y: y, width: max(0, bounds.width - inset), height: height)
+            let nextFrame = NSRect(x: inset, y: y, width: rowWidth, height: height)
+            if row.frame != nextFrame { row.frame = nextFrame }
             y += height
         }
     }
@@ -111,18 +113,23 @@ final class PaletteRailRowView: NSView {
             lastCount = entry.count
             lastCountText = text
         }
-        if title.stringValue != entry.title || count.stringValue != text {
+        var textChanged = false
+        if title.stringValue != entry.title {
             title.stringValue = entry.title
-            count.stringValue = text
-            needsLayout = true
+            setAccessibilityLabel(entry.title)
+            textChanged = true
         }
+        if count.stringValue != text {
+            count.stringValue = text
+            setAccessibilityValue(text)
+            textChanged = true
+        }
+        if textChanged { needsLayout = true }
         if self.isChosen != isChosen {
             self.isChosen = isChosen
+            setAccessibilitySelected(isChosen)
             needsDisplay = true
         }
-        setAccessibilityLabel(entry.title)
-        setAccessibilityValue(text)
-        setAccessibilitySelected(isChosen)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -173,9 +180,11 @@ final class PaletteRailRowView: NSView {
             titleHeight = PaletteText.height(title)
             cachedMetrics = (key, countWidth, countHeight, titleHeight)
         }
-        count.frame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
-                                          width: countWidth, height: countHeight))
-        title.frame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
-                                          width: max(0, count.frame.minX - side - Metrics.space2), height: titleHeight))
+        let nextCountFrame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
+                                                 width: countWidth, height: countHeight))
+        if count.frame != nextCountFrame { count.frame = nextCountFrame }
+        let nextTitleFrame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
+                                                 width: max(0, nextCountFrame.minX - side - Metrics.space2), height: titleHeight))
+        if title.frame != nextTitleFrame { title.frame = nextTitleFrame }
     }
 }
