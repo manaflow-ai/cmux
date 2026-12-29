@@ -20,7 +20,11 @@ impl Zone {
         match self {
             Zone::Fixed(seconds) => seconds,
             Zone::Named(tz) => {
-                let utc = chrono::DateTime::from_timestamp(t.floor() as i64, 0).unwrap_or_default();
+                let utc = chrono::DateTime::from_timestamp(
+                    crate::value::f64_to_i64_saturating(t.floor()),
+                    0,
+                )
+                .unwrap_or_default();
                 tz.offset_from_utc_datetime(&utc.naive_utc()).fix().local_minus_utc()
             }
         }
@@ -28,8 +32,11 @@ impl Zone {
 
     /// The local calendar date at `t`.
     pub fn date_at(self, t: f64) -> NaiveDate {
-        let local = (t + f64::from(self.offset_at(t))).div_euclid(86_400.0) as i64;
-        NaiveDate::from_num_days_from_ce_opt(local as i32 + 719_163).unwrap_or_default()
+        let local = crate::value::f64_to_i64_saturating(
+            (t + f64::from(self.offset_at(t))).div_euclid(86_400.0),
+        );
+        let ce_days = i32::try_from(local.saturating_add(719_163)).unwrap_or(0);
+        NaiveDate::from_num_days_from_ce_opt(ce_days).unwrap_or_default()
     }
 
     /// The first instant after `after` where the offset differs (Foundation's
@@ -79,7 +86,7 @@ impl Zone {
 
     /// Local midnight of `date` (the first instant of that day).
     pub fn start_of_day(self, date: NaiveDate) -> f64 {
-        let wall = f64::from(date.num_days_from_ce() - 719_163) * 86_400.0;
+        let wall = f64::from(date.num_days_from_ce().saturating_sub(719_163)) * 86_400.0;
         self.local_to_utc(wall)
     }
 }
@@ -106,15 +113,22 @@ impl Rotation {
                 let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
                 let ok = !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
                 let count: i64 = if ok { text.parse().ok()? } else { return None };
-                (1..=1_440).contains(&count).then_some(Rotation::Minutes(count as u32))
+                (1..=1_440)
+                    .contains(&count)
+                    .then(|| u32::try_from(count).ok().map(Rotation::Minutes))
+                    .flatten()
             }
         }
     }
 
     /// A number of minutes, rounded; only 1...1440.
     pub fn from_minutes(minutes: f64) -> Option<Rotation> {
-        (minutes.is_finite() && (1.0..=1_440.0).contains(&minutes))
-            .then(|| Rotation::Minutes(minutes.round() as u32))
+        (minutes.is_finite() && (1.0..=1_440.0).contains(&minutes)).then(|| {
+            let rounded =
+                u32::try_from(crate::value::f64_to_i64_saturating(minutes.round()).max(0))
+                    .unwrap_or(0);
+            Rotation::Minutes(rounded)
+        })
     }
 
     /// The text a settings file holds.
@@ -140,7 +154,9 @@ impl Rotation {
     pub fn period(self, t: f64, zone: Zone) -> i64 {
         match self {
             Rotation::Daily => i64::from(zone.date_at(t).num_days_from_ce()),
-            _ => ((t + f64::from(zone.offset_at(t))) / self.seconds()).floor() as i64,
+            _ => crate::value::f64_to_i64_saturating(
+                ((t + f64::from(zone.offset_at(t))) / self.seconds()).floor(),
+            ),
         }
     }
 
@@ -160,16 +176,21 @@ impl Rotation {
         if count == 0 {
             return None;
         }
-        let n = count as i64;
-        let period = self.period(t, zone).rem_euclid(n);
-        Some((period * daily_stride(count) as i64 % n) as usize)
+        let n = i128::try_from(count).ok()?;
+        let period = i128::from(self.period(t, zone)).rem_euclid(n);
+        let stride = i128::try_from(daily_stride(count)).unwrap_or(1);
+        let idx = period.saturating_mul(stride).checked_rem(n).unwrap_or(0);
+        usize::try_from(idx).ok()
     }
 }
 
 /// The step through a shuffle's pictures: the first of a fixed list coprime to `count`.
 pub fn daily_stride(count: usize) -> usize {
     fn gcd(a: usize, b: usize) -> usize {
-        if b == 0 { a } else { gcd(b, a % b) }
+        match a.checked_rem(b) {
+            Some(rem) => gcd(b, rem),
+            None => a,
+        }
     }
     [97, 89, 83, 79, 73, 71, 67, 61, 59, 53].into_iter().find(|s| gcd(*s, count) == 1).unwrap_or(1)
 }
@@ -357,7 +378,8 @@ impl When {
                 return None;
             }
             let (h, m): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
-            return (h < 24 && m < 60).then_some(When::Clock { minutes: h * 60 + m });
+            return (h < 24 && m < 60)
+                .then_some(When::Clock { minutes: h.saturating_mul(60).saturating_add(m) });
         }
         let sign = text.find(['+', '-']).unwrap_or(text.len());
         let event = match &text[..sign] {
@@ -371,9 +393,9 @@ impl When {
         if sign == text.len() {
             return Some(When::Sun { event, offset: 0.0 });
         }
-        let rest = &text[sign + 1..];
+        let rest = text.get(sign.saturating_add(1)..)?;
         let unit = rest.chars().last()?;
-        let amount = &rest[..rest.len() - unit.len_utf8()];
+        let amount = rest.get(..rest.len().saturating_sub(unit.len_utf8()))?;
         if !(unit == 'm' || unit == 'h') || !digits(amount) {
             return None;
         }
