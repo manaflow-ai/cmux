@@ -6,6 +6,7 @@
 // read slower than OPEN_HOLD_MS shows it at the view's foot, where a chat with turns to load rests.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { fadeInOpenedChat } from "../transcript/openFade";
 import {
   OPEN_HOLD_MS,
@@ -34,12 +35,43 @@ export function useListOpenHold(
   const held = openHeld(state, sessionId);
   useEffect(() => {
     if (!held || sessionId === undefined) return;
-    // timeout: a read slower than this shows the rows at the foot; cleared when the hold ends.
-    const timer = setTimeout(
-      () => set((now) => (openHeld(now, sessionId) ? openHoldRanOut(sessionId) : now)),
-      OPEN_HOLD_MS,
-    );
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + OPEN_HOLD_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expire = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      set((now) => (openHeld(now, sessionId) ? openHoldRanOut(sessionId) : now));
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        expire();
+        return;
+      }
+      // timeout: a read slower than this shows the rows at the foot; hibernates while hidden and clears when the hold ends.
+      timer = setTimeout(expire, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
   }, [held, sessionId]);
   // The chat that waited fades in where its rows are placed. The fade ends with its chat.
   const waited = useRef<string | undefined>(undefined);

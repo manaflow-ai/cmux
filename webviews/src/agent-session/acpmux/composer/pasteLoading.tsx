@@ -8,10 +8,13 @@
 // fires once, or is cleared when the tile leaves (the read ended, or the chip was cancelled). The fades
 // are CSS (composerAttachments.css "Loading"): each runs once and ends.
 import { type ReactNode, useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Spinner } from "../conversation/icons";
 
 /// How long a read runs before its tile shows an indicator: a quick paste never flashes one.
 const LATE_MS = 400;
+const LATE_ATTR = { "data-late": "" } as const;
+const EMPTY_ATTR = {} as const;
 
 /// What a loading tile shows inside its glass: an upload's progress ring (`upload`, its
 /// attachmentIntake.tsx UploadProgress), else the arm's late indicator; both stay hidden until the
@@ -29,11 +32,45 @@ export function PasteLoadingMark({
 }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    // timeout: a quick read shows no indicator at all; cleared when the tile leaves.
-    const timer = setTimeout(() => setLate(true), LATE_MS);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + LATE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const reveal = () => {
+      timer = undefined;
+      if (!active) return;
+      active = false;
+      setLate(true);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        reveal();
+        return;
+      }
+      // timeout: a quick read shows no indicator at all; hibernates while hidden and clears when the tile leaves.
+      timer = setTimeout(reveal, left);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+    if (!isPageHidden()) arm(start);
+    return () => {
+      active = false;
+      clear();
+      unsubscribe();
+    };
   }, []);
-  const lateAttr = late ? { "data-late": "" } : {};
+  const lateAttr = late ? LATE_ATTR : EMPTY_ATTR;
   if (upload)
     return (
       <span className="acpmux-paste-late" {...lateAttr}>
