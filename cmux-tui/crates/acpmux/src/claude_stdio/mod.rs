@@ -29,7 +29,7 @@ pub use acpmux_claude_stdio::{
 };
 
 mod usage_limits_compact;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_compact_tests;
 pub use usage_limits_compact::usage_limit_reached_compact;
 
