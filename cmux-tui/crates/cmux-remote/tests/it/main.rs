@@ -1,5 +1,8 @@
 //! Consolidated integration test harness for `cmux-remote`.
 
+#[cfg(unix)]
+#[path = "../browser_client_e2e.rs"]
+mod browser_client_e2e;
 #[path = "../carrier_grant_e2e.rs"]
 mod carrier_grant_e2e;
 #[cfg(unix)]

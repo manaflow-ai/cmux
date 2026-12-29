@@ -102,6 +102,8 @@ zstd = { workspace = true, optional = true }
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true
 cmux-relay = { path = "../cmux-relay" }
+# The browser client, against the real services (tests/browser_client_e2e.rs).
+cmux-remote-web = { path = "../cmux-remote-web" }
 # The Remote and Cloud fault harness (tests/rc_faults.rs; the carrier simulation's generator).
 cmux-fault.workspace = true
 cmux-unix-socket = { workspace = true, features = ["test-support"] }

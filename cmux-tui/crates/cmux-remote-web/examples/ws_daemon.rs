@@ -1,22 +1,24 @@
-//! A WebSocket front on the daemon's own handshake, for the browser test (browser/run.mjs):
-//! each binary WebSocket message is one link message into `cmux_remote::crypto::accept_secure_link`, the
-//! same accept the daemon runs, so the wasm client in a real Chromium completes the native Noise XX,
-//! hello and welcome. After it, every acpmux payload on the Tunnel lane is answered as a JSON-RPC
-//! result with the request's id, which the test reads back through the client.
+//! A WebSocket front on the real daemon, for the browser test (browser/run.mjs): each binary
+//! WebSocket message is one link message into `RemoteDaemon::accept`, so the wasm client in a real
+//! Chromium completes the native handshake, link-ready and frames. The two services are the echoes of
+//! `tests/support`.
 //!
 //!     cargo run -p cmux-remote-web --example ws_daemon -- [--refuse REASON]
 //!
-//! prints `listening ws://127.0.0.1:PORT` once, then serves until killed.
+//! prints `listening ws://127.0.0.1:PORT/?key=HEX` once (the daemon's Noise public key), then serves
+//! until killed.
 #![cfg(not(target_arch = "wasm32"))]
+
+#[path = "../tests/support/mod.rs"]
+mod support;
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cmux_remote::crypto::{
-    AuthGrant, AuthRequest, CryptoError, InboundAuthEvidence, NetworkPeer, ServerAuthenticator,
-    ServiceAuthority, StaticIdentity, accept_secure_link,
-};
+use cmux_remote::crypto::NetworkPeer;
+use cmux_remote::daemon::{InboundLink, RemoteDaemon};
 use cmux_remote::link::{FrameLink, LinkError};
-use cmux_remote_protocol::{FrameFlags, Lane, WireFrame};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -63,77 +65,14 @@ impl FrameLink for WsLink {
     }
 }
 
-struct Authenticator {
-    refuse: Option<String>,
-}
-
-#[async_trait]
-impl ServerAuthenticator for Authenticator {
-    async fn invitation_secret(&self, _id: &str) -> Result<Option<[u8; 32]>, CryptoError> {
-        Ok(None)
-    }
-
-    async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
-        eprintln!("authorize {} ({:?})", request.device_name, request.mode);
-        match &self.refuse {
-            Some(reason) => Err(reason.clone()),
-            None => Ok(AuthGrant {
-                device_id: "browser-device".into(),
-                daemon_name: "ws-daemon".into(),
-                revocation_generation: 0,
-                authority: ServiceAuthority::default(),
-            }),
-        }
-    }
-}
-
-async fn serve(tcp: TcpStream, identity: StaticIdentity, refuse: Option<String>) {
+async fn serve(tcp: TcpStream, daemon: Arc<RemoteDaemon>) {
     let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else { return };
     let (sink, stream) = ws.split();
     let link = WsLink { sink: Mutex::new(sink), stream: Mutex::new(stream) };
-    let authenticator = Authenticator { refuse };
-    let accepted = match accept_secure_link(
-        Box::new(link),
-        &identity,
-        &authenticator,
-        InboundAuthEvidence::Network(NetworkPeer::Relay),
-    )
-    .await
+    if let Err(error) =
+        daemon.accept(InboundLink::network(Box::new(link), NetworkPeer::Relay)).await
     {
-        Ok(accepted) => accepted,
-        Err(error) => {
-            eprintln!("refused: {error}");
-            return;
-        }
-    };
-    let session = accepted.session;
-    let mut sequence = 0u64;
-    while let Ok(Some(message)) = accepted.link.receive().await {
-        let Ok(frame) = WireFrame::decode(&message) else { continue };
-        if frame.lane != Lane::Tunnel || frame.flags.contains(FrameFlags::OPEN) {
-            continue;
-        }
-        let id = serde_json::from_slice::<serde_json::Value>(&frame.payload)
-            .ok()
-            .and_then(|request| request.get("id").cloned())
-            .unwrap_or(serde_json::Value::Null);
-        let echoed = String::from_utf8_lossy(&frame.payload).into_owned();
-        let answer = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {"echo": echoed}});
-        let reply = WireFrame {
-            session,
-            generation: 0,
-            lane: Lane::Tunnel,
-            flags: FrameFlags::RELIABLE,
-            sequence,
-            acknowledgement: frame.sequence,
-            stream: frame.stream,
-            payload: serde_json::to_vec(&answer).expect("json"),
-        };
-        sequence += 1;
-        let Ok(encoded) = reply.encode() else { break };
-        if accepted.link.send(Bytes::from(encoded)).await.is_err() {
-            break;
-        }
+        eprintln!("refused: {error}");
     }
 }
 
@@ -147,13 +86,21 @@ async fn main() {
             other => panic!("unknown argument {other}"),
         }
     }
-    let identity = StaticIdentity::generate().expect("daemon identity");
+    let mut daemon = support::daemon(refuse);
+    let key = daemon.key.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    println!("listening ws://{}", listener.local_addr().expect("address"));
+    println!("listening ws://{}/?key={key}", listener.local_addr().expect("address"));
     use std::io::Write as _;
     std::io::stdout().flush().expect("stdout");
     loop {
-        let Ok((tcp, _)) = listener.accept().await else { continue };
-        tokio::spawn(serve(tcp, identity.clone(), refuse.clone()));
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((tcp, _)) = accepted else { continue };
+                tokio::spawn(serve(tcp, daemon.daemon.clone()));
+            }
+            Some(client) = daemon.accepted.recv() => {
+                tokio::spawn(support::serve(client));
+            }
+        }
     }
 }

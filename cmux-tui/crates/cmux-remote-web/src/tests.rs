@@ -1,147 +1,127 @@
+//! What a hostile or broken daemon sends. The real daemon is in `tests/daemon_interop.rs`.
+
 use super::*;
+use cmux_remote_protocol::MUX_LINE_MAGIC;
 
-use cmux_remote_protocol::FrameFlags;
-
-const CLIENT_KEY: [u8; 32] = [7; 32];
-const SERVER_KEY: [u8; 32] = [9; 32];
-
-fn client() -> RemoteWebClient {
-    let mut config = RemoteWebConfig::new(CLIENT_KEY, SessionId([3; 16]), "browser-test");
-    config.resume.insert(Lane::Interactive, 17);
-    RemoteWebClient::from_config(config).expect("test config is valid")
-}
-
-fn take(client: &mut RemoteWebClient) -> Vec<u8> {
-    client.next_outbound().expect("client queued a message")
-}
-
-fn server_read(handshake: &mut snow::HandshakeState, message: &[u8]) -> Vec<u8> {
-    let mut output = vec![0; MAX_MESSAGE_BYTES];
-    let size = handshake.read_message(message, &mut output).expect("server reads handshake");
-    output.truncate(size);
-    output
-}
-
-fn server_write(handshake: &mut snow::HandshakeState, payload: &[u8]) -> Vec<u8> {
-    let mut output = vec![0; MAX_MESSAGE_BYTES];
-    let size = handshake.write_message(payload, &mut output).expect("server writes handshake");
-    output.truncate(size);
-    output
-}
-
-fn establish(client: &mut RemoteWebClient) -> snow::StatelessTransportState {
-    client.start().expect("client starts");
-    let prelude = take(client);
-    let params: NoiseParams = NOISE_PATTERN.parse().expect("Noise pattern is valid");
-    let mut server = snow::Builder::new(params)
-        .prologue(&prelude)
-        .expect("server prologue")
-        .local_private_key(&SERVER_KEY)
-        .expect("server key")
-        .build_responder()
-        .expect("server handshake");
-    server_read(&mut server, &take(client));
-    client.receive(&server_write(&mut server, &[])).expect("client reads server handshake");
-    let hello = server_read(&mut server, &take(client));
-    let hello: serde_json::Value = serde_json::from_slice(&hello).expect("hello is JSON");
-    assert_eq!(hello["resume"]["interactive"], 17);
-    let mut transport = server.into_stateless_transport_mode().expect("server transport");
-    let welcome = serde_json::to_vec(&serde_json::json!({
-        "accepted": true,
-        "error": null,
-    }))
-    .expect("welcome JSON");
-    client.receive(&server_encrypt(&mut transport, 0, &welcome)).expect("client reads welcome");
-    assert_eq!(client.state(), ClientState::Established);
-    // The transport is stateless and can continue encrypting with the next nonce.
-    transport
-}
-
-fn server_encrypt(
-    transport: &mut snow::StatelessTransportState,
-    nonce: u64,
-    plaintext: &[u8],
-) -> Vec<u8> {
-    let mut output = vec![0; NONCE_BYTES + plaintext.len() + TAG_BYTES];
-    output[..NONCE_BYTES].copy_from_slice(&nonce.to_be_bytes());
-    let size = transport
-        .write_message(nonce, plaintext, &mut output[NONCE_BYTES..])
-        .expect("server encrypts record");
-    output.truncate(NONCE_BYTES + size);
-    output
-}
-
-#[test]
-fn noise_handshake_accepts_protocol_peer_and_resumes_cursors() {
-    let mut client = client();
-    let _server = establish(&mut client);
-    assert_eq!(client.state(), ClientState::Established);
-}
-
-#[test]
-fn acpmux_open_and_payload_use_wire_frames() {
-    let mut client = client();
-    let mut server = establish(&mut client);
-
-    client.open_acpmux().expect("open acpmux");
-    let encrypted_open = take(&mut client);
-    let open = decrypt_server(&mut server, 0, &encrypted_open);
-    let frame = WireFrame::decode(&open).expect("open is a wire frame");
-    assert_eq!(frame.lane, Lane::Tunnel);
-    assert_eq!(frame.stream, 1);
-    assert!(frame.flags.contains(FrameFlags::OPEN));
-    let control: ServiceControl = serde_json::from_slice(&frame.payload).expect("open control");
-    assert_eq!(
-        control,
-        ServiceControl::Open { service: Service::Acpmux, metadata: BTreeMap::new() }
-    );
-
-    client.send_acpmux(b"request").expect("send acpmux payload");
-    let encrypted_payload = take(&mut client);
-    let payload = decrypt_server(&mut server, 1, &encrypted_payload);
-    let frame = WireFrame::decode(&payload).expect("payload is a wire frame");
-    assert_eq!(frame.lane, Lane::Tunnel);
-    assert_eq!(frame.stream, 1);
-    assert_eq!(frame.payload, b"request");
-
-    let response = WireFrame {
+fn frame(lane: Lane, sequence: u64, acknowledgement: u64) -> WireFrame {
+    WireFrame {
         session: SessionId([3; 16]),
         generation: 0,
-        lane: Lane::Interactive,
+        lane,
         flags: FrameFlags::RELIABLE,
-        sequence: 0,
-        acknowledgement: 2,
+        sequence,
+        acknowledgement,
         stream: 1,
-        payload: b"response".to_vec(),
+        payload: Vec::new(),
     }
-    .encode()
-    .expect("response frame");
-    client.receive(&server_encrypt(&mut server, 1, &response)).expect("client reads response");
-    assert_eq!(client.next_event().as_deref(), Some(&b"response"[..]));
+}
+
+fn packet(message: u64, part: u32, parts: u32, payload: &[u8]) -> Vec<u8> {
+    [
+        &MUX_LINE_MAGIC[..],
+        &message.to_be_bytes(),
+        &part.to_be_bytes(),
+        &parts.to_be_bytes(),
+        payload,
+    ]
+    .concat()
+}
+
+fn opened_control() -> ControlStream {
+    let mut stream = ControlStream::new(1);
+    let opened =
+        serde_json::to_vec(&ServiceControl::Opened { service: Service::MuxControl }).unwrap();
+    for lane in [Lane::Interactive, Lane::Control, Lane::Bulk] {
+        stream.receive(&WireFrame { payload: opened.clone(), ..frame(lane, 1, 0) }).unwrap();
+    }
+    assert_eq!(stream.phase(), &Phase::Open);
+    stream
 }
 
 #[test]
-fn reconnect_starts_a_new_generation_with_the_same_resume_cursors() {
-    let mut client = client();
-    let _server = establish(&mut client);
-    client.begin_reconnect().expect("reconnect starts");
-    let prelude = take(&mut client);
-    let parsed: serde_json::Value = serde_json::from_slice(&prelude).expect("prelude is JSON");
-    assert_eq!(parsed["generation"], 1);
-    assert_eq!(parsed["connection_attempt"].as_array().expect("attempt bytes").len(), 16);
-    assert_eq!(parsed["auth"], "enrolled");
+fn each_lane_counts_its_own_frames_from_one() {
+    let mut lanes = Lanes::default();
+    for lane in [Lane::Bulk, Lane::Interactive, Lane::Interactive] {
+        lanes.queue(lane, 1, FrameFlags::empty(), b"x".to_vec()).unwrap();
+    }
+    let sent = std::iter::from_fn(|| lanes.next(SessionId([3; 16]), 0))
+        .map(|frame| (frame.lane, frame.sequence))
+        .collect::<Vec<_>>();
+    assert_eq!(sent, [(Lane::Interactive, 1), (Lane::Interactive, 2), (Lane::Bulk, 1)]);
 }
 
-fn decrypt_server(
-    transport: &mut snow::StatelessTransportState,
-    nonce: u64,
-    ciphertext: &[u8],
-) -> Vec<u8> {
-    assert_eq!(u64::from_be_bytes(ciphertext[..NONCE_BYTES].try_into().unwrap()), nonce);
-    let mut output = vec![0; ciphertext.len() - NONCE_BYTES];
-    let size = transport
-        .read_message(nonce, &ciphertext[NONCE_BYTES..], &mut output)
-        .expect("server decrypts record");
-    output.truncate(size);
-    output
+#[test]
+fn a_full_window_waits_for_the_daemon_and_a_full_queue_refuses() {
+    let mut lanes = Lanes::default();
+    let session = SessionId([3; 16]);
+    for _ in 0..2_000 {
+        lanes.queue(Lane::Interactive, 1, FrameFlags::empty(), b"x".to_vec()).unwrap();
+    }
+    assert_eq!(std::iter::from_fn(|| lanes.next(session, 0)).count(), 1_024);
+    let ack = WireFrame { flags: FrameFlags::ACK_ONLY, ..frame(Lane::Interactive, 0, 1_000) };
+    assert!(!lanes.admit(&ack).unwrap());
+    assert_eq!(std::iter::from_fn(|| lanes.next(session, 0)).count(), 976);
+    let mib = vec![0; 1024 * 1024];
+    let refused = (0..64)
+        .find_map(|_| lanes.queue(Lane::Interactive, 1, FrameFlags::empty(), mib.clone()).err());
+    assert!(matches!(refused, Some(RemoteWebError::Backpressure)));
+}
+
+#[test]
+fn a_gap_a_zero_and_a_false_acknowledgement_end_the_session() {
+    for bad in [frame(Lane::Control, 2, 0), frame(Lane::Control, 0, 0), frame(Lane::Control, 1, 1)]
+    {
+        assert!(Lanes::default().admit(&bad).is_err(), "{bad:?}");
+    }
+    let mut lanes = Lanes::default();
+    assert!(lanes.admit(&frame(Lane::Control, 1, 0)).unwrap());
+    assert!(!lanes.admit(&frame(Lane::Control, 1, 0)).unwrap(), "a repeat is not read twice");
+    let ack = lanes.next(SessionId([3; 16]), 0).unwrap();
+    assert!(ack.flags.contains(FrameFlags::ACK_ONLY));
+    assert_eq!((ack.lane, ack.acknowledgement), (Lane::Control, 1));
+}
+
+#[test]
+fn packets_that_lie_about_their_size_are_refused() {
+    for bad in [
+        b"CMXL".to_vec(),
+        packet(1, 0, 0, b"x"),
+        packet(1, 1, 1, b"x"),
+        packet(1, 0, u32::MAX, b"x"),
+        [b"CMXZ", &packet(1, 0, 1, b"x")[4..]].concat(),
+    ] {
+        let sent = WireFrame { payload: bad.clone(), ..frame(Lane::Control, 2, 0) };
+        assert!(opened_control().receive(&sent).is_err(), "{bad:?}");
+    }
+    let mut stream = opened_control();
+    let mut part = |lane, payload| stream.receive(&WireFrame { payload, ..frame(lane, 2, 0) });
+    part(Lane::Control, packet(1, 0, 2, b"a")).unwrap();
+    assert!(part(Lane::Control, packet(1, 0, 2, b"a")).is_err(), "a part comes once");
+    assert!(part(Lane::Bulk, packet(1, 1, 2, b"a")).is_err(), "a line keeps its lane");
+    let flood = (2..1_000).find_map(|id| part(Lane::Control, packet(id, 0, 2, b"a")).err());
+    assert!(flood.is_some(), "unfinished lines are bounded");
+}
+
+#[test]
+fn a_refused_open_says_why_and_takes_no_more_lines() {
+    let mut stream = ControlStream::new(1);
+    let refusal = serde_json::to_vec(&ServiceControl::Rejected {
+        code: "permission-denied".into(),
+        message: "not yours".into(),
+    })
+    .unwrap();
+    stream.send(b"{}").unwrap();
+    let out =
+        stream.receive(&WireFrame { payload: refusal, ..frame(Lane::Interactive, 1, 0) }).unwrap();
+    assert!(out.is_empty());
+    assert_eq!(stream.phase(), &Phase::Closed("permission-denied: not yours".into()));
+    assert!(matches!(stream.send(b"{}"), Err(RemoteWebError::StreamClosed(_))));
+}
+
+#[test]
+fn a_message_cannot_smuggle_a_second_line() {
+    let mut control = opened_control();
+    assert!(control.send(b"{}\n{}").is_err());
+    assert_eq!(control.send(b"{}\n").unwrap().len(), 1);
+    assert!(AcpmuxStream::new(1).send(b"{}\n{}").is_err());
 }

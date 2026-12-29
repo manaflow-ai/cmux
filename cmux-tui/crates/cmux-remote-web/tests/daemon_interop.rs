@@ -1,33 +1,26 @@
-//! The browser client against the daemon's own handshake (`cmux_remote::crypto::accept_secure_link`),
-//! not a hand-written peer: the prelude, the Noise XX messages, the hello, the welcome and the
-//! encrypted records must be what the native daemon reads and writes.
+//! The browser client against the real daemon (`support`): a wire change on either side fails here.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::sync::{Arc, Mutex as StdMutex};
+mod support;
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cmux_remote::crypto::{
-    AuthGrant, AuthKind, AuthRequest, CryptoError, InboundAuthEvidence, NetworkPeer,
-    ServerAuthenticator, ServiceAuthority, StaticIdentity, accept_secure_link,
-};
+use cmux_remote::crypto::{NetworkPeer, StaticIdentity};
+use cmux_remote::daemon::InboundLink;
 use cmux_remote::link::{FrameLink, LinkError};
-use cmux_remote_protocol::{FrameFlags, Lane, Service, ServiceControl, SessionId, WireFrame};
+use cmux_remote_protocol::SessionId;
 use cmux_remote_web::{ClientState, RemoteWebClient, RemoteWebConfig};
+use support::{GRANT, TestDaemon, daemon, serve};
 use tokio::sync::{Mutex, mpsc};
+
+const SESSION: SessionId = SessionId([5; 16]);
+const SOON: Duration = Duration::from_secs(20);
 
 struct ChannelLink {
     out: mpsc::UnboundedSender<Bytes>,
     inc: Mutex<mpsc::UnboundedReceiver<Bytes>>,
-}
-
-fn pair() -> (ChannelLink, ChannelLink) {
-    let (a_out, b_in) = mpsc::unbounded_channel();
-    let (b_out, a_in) = mpsc::unbounded_channel();
-    (
-        ChannelLink { out: a_out, inc: Mutex::new(a_in) },
-        ChannelLink { out: b_out, inc: Mutex::new(b_in) },
-    )
 }
 
 #[async_trait]
@@ -54,151 +47,205 @@ impl FrameLink for ChannelLink {
     }
 }
 
-#[derive(Default)]
-struct Authenticator {
-    refuse: Option<&'static str>,
-    seen: StdMutex<Vec<AuthRequest>>,
+/// The page's end of one socket.
+struct Socket {
+    out: mpsc::UnboundedSender<Bytes>,
+    inc: mpsc::UnboundedReceiver<Bytes>,
 }
 
-#[async_trait]
-impl ServerAuthenticator for Authenticator {
-    async fn invitation_secret(&self, _id: &str) -> Result<Option<[u8; 32]>, CryptoError> {
-        Ok(None)
-    }
+fn dial(daemon: &TestDaemon) -> Socket {
+    let (page_out, daemon_in) = mpsc::unbounded_channel();
+    let (daemon_out, page_in) = mpsc::unbounded_channel();
+    let link = ChannelLink { out: daemon_out, inc: Mutex::new(daemon_in) };
+    let daemon = daemon.daemon.clone();
+    tokio::spawn(async move {
+        let _ = daemon.accept(InboundLink::network(Box::new(link), NetworkPeer::Relay)).await;
+    });
+    Socket { out: page_out, inc: page_in }
+}
 
-    async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
-        self.seen.lock().unwrap().push(request);
-        match self.refuse {
-            Some(reason) => Err(reason.into()),
-            None => Ok(AuthGrant {
-                device_id: "browser-device".into(),
-                daemon_name: "daemon".into(),
-                revocation_generation: 0,
-                authority: ServiceAuthority::default(),
-            }),
+impl Socket {
+    fn flush(&self, client: &mut RemoteWebClient) {
+        while let Some(message) = client.next_outbound() {
+            let _ = self.out.send(Bytes::from(message));
         }
     }
-}
 
-const SESSION: SessionId = SessionId([5; 16]);
+    /// One message in, and what it caused out, as the page's `onmessage` does.
+    async fn turn(&mut self, client: &mut RemoteWebClient) -> Result<(), String> {
+        let message = tokio::time::timeout(SOON, self.inc.recv())
+            .await
+            .expect("the daemon answers")
+            .ok_or("the daemon closed the socket")?;
+        client.receive(&message).map_err(|error| error.to_string())?;
+        self.flush(client);
+        Ok(())
+    }
 
-fn browser(key: [u8; 32]) -> RemoteWebClient {
-    let mut config = RemoteWebConfig::new(key, SESSION, "browser-tab");
-    config.resume.insert(Lane::Interactive, 4);
-    RemoteWebClient::from_config(config).unwrap()
-}
+    async fn until<T>(
+        &mut self,
+        client: &mut RemoteWebClient,
+        mut ready: impl FnMut(&mut RemoteWebClient) -> Option<T>,
+    ) -> T {
+        loop {
+            if let Some(value) = ready(client) {
+                return value;
+            }
+            self.turn(client).await.expect("the session goes on");
+        }
+    }
 
-async fn flush(client: &mut RemoteWebClient, link: &ChannelLink) {
-    while let Some(message) = client.next_outbound() {
-        link.send(Bytes::from(message)).await.unwrap();
+    async fn establish(&mut self, client: &mut RemoteWebClient) -> Result<(), String> {
+        self.flush(client);
+        while client.state() != ClientState::Established {
+            self.turn(client).await?;
+        }
+        Ok(())
     }
 }
 
-async fn feed(client: &mut RemoteWebClient, link: &ChannelLink) -> Result<(), String> {
-    let message = link.receive().await.unwrap().expect("daemon sent a message");
-    client.receive(&message).map_err(|error| error.to_string())
+fn browser(daemon_key: [u8; 32], grant: &str) -> RemoteWebClient {
+    let key = StaticIdentity::generate().unwrap();
+    let mut config = RemoteWebConfig::new(*key.private_key(), daemon_key, SESSION, "browser-tab");
+    config.grant = Some(grant.into());
+    let mut client = RemoteWebClient::from_config(config).unwrap();
+    client.start().unwrap();
+    client
 }
 
-/// Prelude and msg1 out, msg2 in, msg3 (the hello) out, the welcome in.
-async fn handshake(client: &mut RemoteWebClient, link: &ChannelLink) -> Result<(), String> {
-    client.start().unwrap();
-    flush(client, link).await;
-    feed(client, link).await?;
-    flush(client, link).await;
-    feed(client, link).await
+async fn connected() -> (TestDaemon, RemoteWebClient, Socket) {
+    let mut daemon = daemon(None);
+    let mut client = browser(daemon.key, GRANT);
+    let mut socket = dial(&daemon);
+    socket.establish(&mut client).await.unwrap();
+    let accepted = tokio::time::timeout(SOON, daemon.accepted.recv()).await.unwrap().unwrap();
+    tokio::spawn(serve(accepted));
+    (daemon, client, socket)
+}
+
+fn numbered(id: u32) -> Vec<u8> {
+    format!(r#"{{"id":{id}}}"#).into_bytes()
 }
 
 #[tokio::test]
-async fn the_daemon_accepts_the_browser_and_acpmux_frames_cross_both_ways() {
-    let daemon = StaticIdentity::generate().unwrap();
-    let browser_key = StaticIdentity::generate().unwrap();
-    let authenticator = Arc::new(Authenticator::default());
-    let (near, far) = pair();
-    let server = tokio::spawn({
-        let daemon = daemon.clone();
-        let authenticator = authenticator.clone();
-        async move {
-            let accepted = accept_secure_link(
-                Box::new(far),
-                &daemon,
-                &*authenticator,
-                InboundAuthEvidence::Network(NetworkPeer::Relay),
-            )
-            .await
-            .expect("daemon accepts the browser");
-            assert_eq!(accepted.session, SESSION);
-            assert_eq!(accepted.resume.get(&Lane::Interactive), Some(&4));
+async fn control_lines_cross_the_real_daemon_both_ways() {
+    let (_daemon, mut client, mut socket) = connected().await;
+    client.open_control().unwrap();
+    // Given before the daemon answered the open, so held until it does.
+    client.send_control(&numbered(1)).unwrap();
+    socket.flush(&mut client);
+    assert_eq!(socket.until(&mut client, RemoteWebClient::next_control).await, numbered(1));
 
-            let open = WireFrame::decode(&accepted.link.receive().await.unwrap().unwrap()).unwrap();
-            assert_eq!(open.lane, Lane::Tunnel);
-            assert!(open.flags.contains(FrameFlags::OPEN));
-            let control: ServiceControl = serde_json::from_slice(&open.payload).unwrap();
-            assert!(matches!(control, ServiceControl::Open { service: Service::Acpmux, .. }));
+    // A line of many packets, then more frames than one window holds.
+    let long = format!(r#"{{"id":2,"text":"{}"}}"#, "x".repeat(9 * 1024 * 1024));
+    client.send_control(long.as_bytes()).unwrap();
+    for id in 0..3_000 {
+        client.send_control(&numbered(id)).unwrap();
+    }
+    socket.flush(&mut client);
+    let line = socket.until(&mut client, RemoteWebClient::next_control).await;
+    assert!(line == long.as_bytes(), "the long line came back changed");
+    for id in 0..3_000 {
+        assert_eq!(socket.until(&mut client, RemoteWebClient::next_control).await, numbered(id));
+    }
+}
 
-            let request =
-                WireFrame::decode(&accepted.link.receive().await.unwrap().unwrap()).unwrap();
-            assert_eq!(request.stream, open.stream);
-            assert_eq!(&request.payload[..], br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#);
-
-            let answer = WireFrame {
-                session: SESSION,
-                generation: 0,
-                lane: Lane::Tunnel,
-                flags: FrameFlags::RELIABLE,
-                sequence: 0,
-                acknowledgement: request.sequence,
-                stream: open.stream,
-                payload: br#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_vec(),
-            };
-            accepted.link.send(Bytes::from(answer.encode().unwrap())).await.unwrap();
-            accepted
-        }
-    });
-
-    let mut client = browser(*browser_key.private_key());
-    handshake(&mut client, &near).await.expect("browser completes the daemon's handshake");
-    assert_eq!(client.state(), ClientState::Established);
-
+#[tokio::test]
+async fn acpmux_and_control_share_one_socket_and_keep_their_own_lines() {
+    let (_daemon, mut client, mut socket) = connected().await;
+    client.open_control().unwrap();
     client.open_acpmux().unwrap();
-    client.send_acpmux(br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).unwrap();
-    flush(&mut client, &near).await;
-    feed(&mut client, &near).await.unwrap();
-    assert_eq!(
-        client.next_event().as_deref(),
-        Some(&br#"{"jsonrpc":"2.0","id":1,"result":{}}"#[..])
-    );
+    client.send_acpmux(br#"{"jsonrpc":"2.0","id":7,"method":"initialize"}"#).unwrap();
+    client.send_control(&numbered(8)).unwrap();
+    socket.flush(&mut client);
+    let event = socket.until(&mut client, RemoteWebClient::next_event).await;
+    let event: serde_json::Value = serde_json::from_slice(&event).unwrap();
+    assert_eq!(event["id"], 7);
+    assert_eq!(socket.until(&mut client, RemoteWebClient::next_control).await, numbered(8));
+}
 
-    let accepted = server.await.unwrap();
-    assert_eq!(accepted.link.remote_static(), browser_key.public_key());
-    let seen = authenticator.seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].mode, AuthKind::Enrolled);
-    assert_eq!(seen[0].device_name, "browser-tab");
-    assert_eq!(seen[0].device_public_key, browser_key.public_key());
+/// A phone changes network: the socket dies with lines on it, both ways.
+#[tokio::test]
+async fn a_dropped_socket_loses_and_repeats_nothing() {
+    let (daemon, mut client, mut socket) = connected().await;
+    client.open_control().unwrap();
+    client.open_acpmux().unwrap();
+    client.send_control(&numbered(0)).unwrap();
+    socket.flush(&mut client);
+    socket.until(&mut client, RemoteWebClient::next_control).await;
+
+    for round in 0..3_u32 {
+        let first = round * 100 + 1;
+        // Sent on a socket the daemon may or may not have read before it died.
+        for id in first..first + 50 {
+            client.send_control(&numbered(id)).unwrap();
+        }
+        socket.flush(&mut client);
+        drop(socket);
+        // Sent while there is no socket.
+        client.begin_reconnect().unwrap();
+        for id in first + 50..first + 100 {
+            client.send_control(&numbered(id)).unwrap();
+        }
+        // The first new socket dies in its handshake; the second one works.
+        dial(&daemon).flush(&mut client);
+        client.begin_reconnect().unwrap();
+        socket = dial(&daemon);
+        socket.establish(&mut client).await.unwrap();
+        for id in first..first + 100 {
+            assert_eq!(
+                socket.until(&mut client, RemoteWebClient::next_control).await,
+                numbered(id)
+            );
+        }
+    }
+    assert_eq!(client.control_closed(), None);
+    // A chat stream does not outlive its connection; it opens again.
+    assert!(client.acpmux_closed().is_some());
+    client.open_acpmux().unwrap();
+    client.send_acpmux(&numbered(9)).unwrap();
+    socket.flush(&mut client);
+    socket.until(&mut client, RemoteWebClient::next_event).await;
+}
+
+#[tokio::test]
+async fn the_daemon_answers_a_heartbeat_and_forgets_a_closed_session() {
+    let (daemon, mut client, mut socket) = connected().await;
+    client.send_heartbeat().unwrap();
+    socket.flush(&mut client);
+    socket.until(&mut client, |client| (client.heartbeats() == 1).then_some(())).await;
+
+    client.close().unwrap();
+    socket.flush(&mut client);
+    while tokio::time::timeout(SOON, socket.inc.recv()).await.unwrap().is_some() {}
+    client.begin_reconnect().unwrap();
+    let error = dial(&daemon).establish(&mut client).await.expect_err("the session is gone");
+    assert!(error.contains("session-unavailable"), "{error}");
+}
+
+/// The relay between the page and the machine answers with its own key.
+#[tokio::test]
+async fn another_machines_key_is_refused_before_the_grant_is_sent() {
+    let real = daemon(None);
+    let mut impostor = daemon(None);
+    let mut client = browser(real.key, GRANT);
+    let error = dial(&impostor).establish(&mut client).await.expect_err("the key is pinned");
+    assert!(error.contains("pinned"), "{error}");
+    assert_eq!(client.state(), ClientState::Closed);
+    assert!(client.next_outbound().is_none(), "nothing more leaves");
+    assert!(impostor.accepted.try_recv().is_err());
 }
 
 #[tokio::test]
 async fn a_refused_browser_hears_the_daemons_reason() {
-    let daemon = StaticIdentity::generate().unwrap();
-    let browser_key = StaticIdentity::generate().unwrap();
-    let authenticator =
-        Arc::new(Authenticator { refuse: Some("device revoked"), ..Default::default() });
-    let (near, far) = pair();
-    let server = tokio::spawn({
-        let authenticator = authenticator.clone();
-        async move {
-            accept_secure_link(
-                Box::new(far),
-                &daemon,
-                &*authenticator,
-                InboundAuthEvidence::Network(NetworkPeer::Relay),
-            )
-            .await
-        }
-    });
-
-    let mut client = browser(*browser_key.private_key());
-    let error = handshake(&mut client, &near).await.expect_err("a refused browser fails");
+    let mut refusing = daemon(Some("device revoked".into()));
+    let mut client = browser(refusing.key, GRANT);
+    let error = dial(&refusing).establish(&mut client).await.expect_err("a refused browser fails");
     assert!(error.contains("device revoked"), "{error}");
-    assert!(matches!(server.await.unwrap(), Err(CryptoError::Unauthorized(_))));
+    assert!(refusing.accepted.try_recv().is_err());
+
+    let mut strict = daemon(None);
+    let mut client = browser(strict.key, "forged");
+    dial(&strict).establish(&mut client).await.expect_err("a forged grant fails");
+    assert!(strict.accepted.try_recv().is_err());
 }
