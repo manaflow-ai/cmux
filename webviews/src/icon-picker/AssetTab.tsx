@@ -4,12 +4,16 @@
 // sanitized again by the owner. The host stores the asset (`IconAssetSink`) and returns the value.
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Strings } from "../pages/shared/i18n";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import type { IconValue } from "./iconValue";
 import { sanitizeSVG } from "./svgSanitize";
 
 export const MAX_IMAGE_SIDE = 256;
 export const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/heic"];
+const IMAGE_TYPE_SET: ReadonlySet<string> = new Set(IMAGE_TYPES);
+const IMAGE_ACCEPT = IMAGE_TYPES.join(",");
+const HTTPS_RE = /^https:\/\//i;
 
 export type AssetKind = "image" | "svg";
 
@@ -71,9 +75,17 @@ export function AssetTab({
   useEffect(() => {
     if (!dragging) return;
     const clear = () => setDragging(false);
+    if (isPageHidden()) {
+      clear();
+      return;
+    }
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clear();
+    });
     return () => {
+      stopVisibility();
       window.removeEventListener("dragend", clear);
       window.removeEventListener("blur", clear);
     };
@@ -113,7 +125,7 @@ export function AssetTab({
           );
         return sink!.put("svg", new Blob([result.svg], { type: "image/svg+xml" }));
       }
-      if (!IMAGE_TYPES.includes(file.type)) throw new RefusalError("iconPicker.error.notImage");
+      if (!IMAGE_TYPE_SET.has(file.type)) throw new RefusalError("iconPicker.error.notImage");
       if (file.size > MAX_IMAGE_INPUT_BYTES) throw new RefusalError("iconPicker.error.imageTooLarge");
       return sink!.put("image", await prepare(file));
     });
@@ -125,7 +137,7 @@ export function AssetTab({
     accept(event.dataTransfer.files[0]);
   };
   const onPaste = (event: ClipboardEvent) => {
-    const file = [...event.clipboardData.files][0];
+    const file = event.clipboardData.files[0];
     if (!file) return;
     event.preventDefault();
     accept(file);
@@ -133,7 +145,7 @@ export function AssetTab({
   const submitURL = () => {
     if (busyRef.current) return;
     const text = url.trim();
-    if (!/^https:\/\//i.test(text)) {
+    if (!HTTPS_RE.test(text)) {
       onTry?.();
       return setError(t("iconPicker.error.badURL"));
     }
@@ -160,7 +172,7 @@ export function AssetTab({
             type="file"
             hidden
             aria-label={t("iconPicker.asset.choose")}
-            accept={kind === "svg" ? "image/svg+xml,.svg" : IMAGE_TYPES.join(",")}
+            accept={kind === "svg" ? "image/svg+xml,.svg" : IMAGE_ACCEPT}
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.currentTarget.value = "";

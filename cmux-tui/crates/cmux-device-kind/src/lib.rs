@@ -353,10 +353,15 @@ pub fn linux_facts(root: &std::path::Path) -> LinuxFacts {
 /// [`linux_facts`], and whether a screen host is set up under `config_home` (the user's config
 /// home; a fixture directory in tests).
 fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
+    let Some((&first, _)) = needle.split_first() else {
         return true;
+    };
+    if haystack.len() < needle.len() {
+        return false;
     }
-    haystack.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+    haystack.windows(needle.len()).any(|w| {
+        w.first().is_some_and(|b| b.eq_ignore_ascii_case(&first)) && w.eq_ignore_ascii_case(needle)
+    })
 }
 
 fn read_small_trimmed_u8(path: &std::path::Path) -> Option<u8> {
@@ -388,20 +393,71 @@ fn has_non_empty_trimmed_file(path: &std::path::Path) -> bool {
     }
 }
 
+fn line_has_hypervisor_token(line: &[u8]) -> bool {
+    line.split(|b| b.is_ascii_whitespace()).any(|tok| tok == b"hypervisor")
+}
+
 fn cpu_flags_has_hypervisor(root: &std::path::Path) -> bool {
-    use std::io::BufRead as _;
-    let Ok(file) = std::fs::File::open(root.join("proc/cpuinfo")) else {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(root.join("proc/cpuinfo")) else {
         return false;
     };
-    let mut reader = std::io::BufReader::new(file);
-    let mut line = String::new();
-    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
-        if line.starts_with("flags") {
-            return line.split_whitespace().any(|f| f == "hypervisor");
+    let mut buf = [0_u8; 4096];
+    let mut used = 0_usize;
+    loop {
+        let Some(dst) = buf.get_mut(used..) else {
+            return false;
+        };
+        let n = match file.read(dst) {
+            Ok(0) => {
+                if used > 0 {
+                    let tail = buf.get(..used).unwrap_or(&[]);
+                    if tail.starts_with(b"flags") {
+                        return line_has_hypervisor_token(tail);
+                    }
+                }
+                return false;
+            }
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        let end = used.saturating_add(n);
+        let filled = buf.get(..end).unwrap_or(&[]);
+        let mut start = 0_usize;
+        for (idx, &b) in filled.iter().enumerate() {
+            if b == b'\n' {
+                let line = filled.get(start..idx).unwrap_or(&[]);
+                if line.starts_with(b"flags") {
+                    return line_has_hypervisor_token(line);
+                }
+                start = idx.saturating_add(1);
+            }
         }
-        line.clear();
+        if start == 0 && end == buf.len() {
+            if filled.starts_with(b"flags") {
+                if line_has_hypervisor_token(filled) {
+                    return true;
+                }
+                let mut rest = String::new();
+                let _ = file.read_to_string(&mut rest);
+                let first_line = rest.split('\n').next().unwrap_or("");
+                return first_line.split_whitespace().any(|f| f == "hypervisor");
+            }
+            used = 0;
+        } else {
+            let rem = end.saturating_sub(start);
+            if start > 0 && rem > 0 {
+                for offset in 0..rem {
+                    if let Some(&byte) = buf.get(start.saturating_add(offset))
+                        && let Some(dst) = buf.get_mut(offset)
+                    {
+                        *dst = byte;
+                    }
+                }
+            }
+            used = rem;
+        }
     }
-    false
 }
 
 fn dmi_has_vm_word(root: &std::path::Path) -> bool {
@@ -561,21 +617,10 @@ fn mac_model() -> Option<String> {
 /// The kind-to-symbol table as JSON (`{"macbook": "macbook.gen2", …}`, in [`DeviceKind::ALL`]'s
 /// order): the web's copy, `webviews/src/ui/deviceGlyphKinds.json`, is this text, and a test here
 /// keeps it so.
+const GLYPH_TABLE_JSON: &str = "{\n  \"macbook\": \"macbook.gen2\",\n  \"mac-mini\": \"macmini\",\n  \"imac\": \"desktopcomputer\",\n  \"mac-studio\": \"macstudio\",\n  \"mac-pro\": \"macpro.gen3\",\n  \"linux-desktop\": \"pc\",\n  \"linux-server\": \"server.rack\",\n  \"cloud\": \"cloud\",\n  \"iphone\": \"iphone\",\n  \"ipad\": \"ipad\",\n  \"generic\": \"display\"\n}\n";
+
 pub fn glyph_table_json() -> String {
-    let mut out = String::with_capacity(384);
-    out.push_str("{\n");
-    for (idx, kind) in DeviceKind::ALL.iter().enumerate() {
-        if idx > 0 {
-            out.push_str(",\n");
-        }
-        out.push_str("  \"");
-        out.push_str(kind.as_str());
-        out.push_str("\": \"");
-        out.push_str(kind.symbol());
-        out.push('"');
-    }
-    out.push_str("\n}\n");
-    out
+    GLYPH_TABLE_JSON.to_owned()
 }
 
 /// What the Screen Sharing page offers for a machine of each kind.
