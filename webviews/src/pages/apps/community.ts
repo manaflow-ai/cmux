@@ -92,8 +92,16 @@ interface WireCommunityPage {
   on_other_devices?: unknown[];
 }
 
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+function text(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  const last = value.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 
@@ -119,6 +127,14 @@ export function communityRow(value: unknown): CommunityRow | undefined {
   const install = text(item.install_app);
   const commit = text(item.commit);
   if (!ref || !name || !install || !commit) return undefined;
+  const categories: string[] = [];
+  const rawCategories = item.categories;
+  if (Array.isArray(rawCategories)) {
+    for (let i = 0; i < rawCategories.length; i += 1) {
+      const c = rawCategories[i];
+      if (typeof c === "string") categories.push(c);
+    }
+  }
   return {
     source: "community",
     ref,
@@ -132,7 +148,7 @@ export function communityRow(value: unknown): CommunityRow | undefined {
     repository: text(item.repository) ?? "",
     page_url: text(item.page_url),
     icon_url: text(item.icon_url),
-    categories: Array.isArray(item.categories) ? item.categories.filter((c): c is string => typeof c === "string") : [],
+    categories,
     downloads: count(item.downloads),
     stars: count(item.stars),
     updated_at: text(item.updated_at),
@@ -149,18 +165,29 @@ export function communityDetail(value: unknown): CommunityDetail | undefined {
   const row = communityRow(value);
   if (!row) return undefined;
   const item = value as Record<string, unknown>;
-  return {
-    ...row,
-    readme: typeof item.readme === "string" ? item.readme : "",
-    changelog: text(item.changelog),
-    screenshots: Array.isArray(item.screenshots)
-      ? item.screenshots.filter((s): s is string => typeof s === "string" && s !== "")
-      : [],
-    license: text(item.license),
-    versions: Array.isArray(item.versions)
-      ? item.versions.map(releaseFrom).filter((r): r is CommunityRelease => !!r)
-      : [],
-  };
+  const screenshots: string[] = [];
+  const rawScreenshots = item.screenshots;
+  if (Array.isArray(rawScreenshots)) {
+    for (let i = 0; i < rawScreenshots.length; i += 1) {
+      const s = rawScreenshots[i];
+      if (typeof s === "string" && s.length > 0) screenshots.push(s);
+    }
+  }
+  const versions: CommunityRelease[] = [];
+  const rawVersions = item.versions;
+  if (Array.isArray(rawVersions)) {
+    for (let i = 0; i < rawVersions.length; i += 1) {
+      const release = releaseFrom(rawVersions[i]);
+      if (release) versions.push(release);
+    }
+  }
+  const detail = row as CommunityDetail;
+  detail.readme = typeof item.readme === "string" ? item.readme : "";
+  detail.changelog = text(item.changelog);
+  detail.screenshots = screenshots;
+  detail.license = text(item.license);
+  detail.versions = versions;
+  return detail;
 }
 
 export function elsewhereRow(value: unknown): CommunityElsewhere | undefined {
@@ -215,12 +242,49 @@ export interface CommunitySnapshot {
 const PAGE = 100;
 const MAX_PAGES = 10;
 
+function extractRefParam(hash: string, searchStart: number): string | undefined {
+  const len = hash.length;
+  let pos = searchStart;
+  while (pos < len) {
+    let amp = hash.indexOf("&", pos);
+    if (amp === -1) amp = len;
+    const eq = hash.indexOf("=", pos);
+    const keyEnd = eq === -1 || eq > amp ? amp : eq;
+    const keyLen = keyEnd - pos;
+    if (
+      keyLen === 3 &&
+      hash.charCodeAt(pos) === 114 &&
+      hash.charCodeAt(pos + 1) === 101 &&
+      hash.charCodeAt(pos + 2) === 102
+    ) {
+      if (keyEnd === amp) return undefined;
+      const valStart = keyEnd + 1;
+      if (valStart === amp) return undefined;
+      for (let i = valStart; i < amp; i += 1) {
+        const c = hash.charCodeAt(i);
+        if (c === 37 || c === 43) {
+          return new URLSearchParams(hash.slice(searchStart)).get("ref") || undefined;
+        }
+      }
+      return hash.slice(valStart, amp);
+    }
+    pos = amp + 1;
+  }
+  return undefined;
+}
+
 export function parseCommunityRoute(hash: string): { active: boolean; ref?: string } {
-  const raw = hash.replace(/^#/, "");
-  const [path, search = ""] = raw.split("?");
-  const active = path?.replace(/^\/+/, "").split("/")[0] === "community";
-  const ref = active ? (new URLSearchParams(search).get("ref") ?? undefined) : undefined;
-  return { active, ref: ref || undefined };
+  const len = hash.length;
+  let pos = len > 0 && hash.charCodeAt(0) === 35 ? 1 : 0;
+  const q = hash.indexOf("?", pos);
+  const pathEnd = q === -1 ? len : q;
+  while (pos < pathEnd && hash.charCodeAt(pos) === 47) pos += 1;
+  const nextSlash = hash.indexOf("/", pos);
+  const segEnd = nextSlash === -1 || nextSlash > pathEnd ? pathEnd : nextSlash;
+  const active = segEnd - pos === 9 && hash.startsWith("community", pos);
+  if (!active) return { active: false, ref: undefined };
+  if (q === -1 || q + 1 >= len) return { active: true, ref: undefined };
+  return { active: true, ref: extractRefParam(hash, q + 1) };
 }
 
 export class CommunityStore {
@@ -245,7 +309,7 @@ export class CommunityStore {
     this.snapshot = {
       active: route.active,
       query: "",
-      kinds: [...ALWAYS_OFFERED],
+      kinds: ALWAYS_OFFERED.slice(),
       sort: "featured",
       status: "idle",
       rows: [],
@@ -339,8 +403,9 @@ export class CommunityStore {
     this.dirty = false;
     if (this.snapshot.status === "idle") this.set({ status: "loading" });
     const { query, kind, sort } = this.snapshot;
+    const trimmedQuery = query.trim();
     const rows: CommunityRow[] = [];
-    let elsewhere: CommunityElsewhere[] = [];
+    const elsewhere: CommunityElsewhere[] = [];
     let refreshing = false;
     let error: string | undefined;
     let community = false;
@@ -348,20 +413,27 @@ export class CommunityStore {
       let cursor: string | null | undefined;
       for (let page = 0; page < MAX_PAGES; page += 1) {
         const params: Record<string, unknown> = { source: "community", sort, limit: PAGE };
-        if (query.trim()) params.query = query.trim();
+        if (trimmedQuery) params.query = trimmedQuery;
         if (kind) params.kind = kind;
         if (cursor) params.cursor = cursor;
         const answer = await this.client.call<WireCommunityPage>(AppsOps.catalogList, params);
         if (generation !== this.generation) return;
         community = community || answer?.source === "community";
-        for (const value of answer?.listings ?? []) {
-          const row = communityRow(value);
-          if (row) rows.push(row);
+        const listings = answer?.listings;
+        if (listings) {
+          for (let i = 0; i < listings.length; i += 1) {
+            const row = communityRow(listings[i]);
+            if (row) rows.push(row);
+          }
         }
         if (page === 0) {
-          elsewhere = (answer?.on_other_devices ?? [])
-            .map(elsewhereRow)
-            .filter((row): row is CommunityElsewhere => !!row);
+          const otherDevices = answer?.on_other_devices;
+          if (otherDevices) {
+            for (let i = 0; i < otherDevices.length; i += 1) {
+              const row = elsewhereRow(otherDevices[i]);
+              if (row) elsewhere.push(row);
+            }
+          }
           refreshing = answer?.refreshing === true;
           error = text(answer?.error);
         }
@@ -382,13 +454,20 @@ export class CommunityStore {
       if (isPageError(failure) && failure.retryable) this.dirty = true;
       return;
     }
-    if (!kind) for (const row of rows) this.seenKinds.add(row.kind);
+    if (!kind) {
+      for (let i = 0; i < rows.length; i += 1) this.seenKinds.add(rows[i]!.kind);
+    }
+    const kinds: CommunityKind[] = [];
+    for (let i = 0; i < COMMUNITY_KINDS.length; i += 1) {
+      const offered = COMMUNITY_KINDS[i]!;
+      if (offered === "extension" || offered === "setup" || offered === kind || this.seenKinds.has(offered)) {
+        kinds.push(offered);
+      }
+    }
     this.set({
       status: "ready",
       rows,
-      kinds: COMMUNITY_KINDS.filter(
-        (offered) => ALWAYS_OFFERED.includes(offered) || offered === kind || this.seenKinds.has(offered),
-      ),
+      kinds,
       elsewhere,
       refreshing,
       unavailable: !community || (rows.length === 0 && !!error),
