@@ -7,15 +7,54 @@ import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { agentBrand } from "../shared/agentBrands.generated";
 import { agentKey } from "../shared/agentKey";
 
+const LAUNCH_WS_RE = /\s/;
+
+function isLaunchWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || (c >= 9 && c <= 13);
+  if (c < 128) return false;
+  return c === 0x00a0 || c === 0xfeff || (c >= 0x2000 && c <= 0x200a) || LAUNCH_WS_RE.test(text[index]!);
+}
+
+function startsWithLowerBase(id: string, base: string): boolean {
+  const bLen = base.length;
+  if (id.length < bLen) return false;
+  for (let i = 0; i < bLen; i += 1) {
+    const c = id.charCodeAt(i);
+    if (c >= 128) return id.toLowerCase().startsWith(base);
+    const lc = c >= 65 && c <= 90 ? c + 32 : c;
+    if (lc !== base.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 export function readableLaunchId(id: string): string | undefined {
-  return id.length <= 32 && /^[a-z][a-z0-9_-]*$/i.test(id) ? id : undefined;
+  const len = id.length;
+  if (len === 0 || len > 32) return undefined;
+  const first = id.charCodeAt(0);
+  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) return undefined;
+  for (let i = 1; i < len; i += 1) {
+    const c = id.charCodeAt(i);
+    if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 /* _ */ || c === 45 /* - */) {
+      continue;
+    }
+    return undefined;
+  }
+  return id;
 }
 
 export function launchSuffix(id: string): string | undefined {
   const base = agentKey(id);
-  if (!agentBrand(id) || !base || !id.toLowerCase().startsWith(base)) return undefined;
-  const suffix = id.slice(base.length).replace(/^[-_\s]+/, "");
-  return readableLaunchId(suffix);
+  if (!base || id.length <= base.length || !agentBrand(id) || !startsWithLowerBase(id, base)) return undefined;
+  let pos = base.length;
+  const len = id.length;
+  while (pos < len) {
+    const c = id.charCodeAt(pos);
+    if (c === 45 /* - */ || c === 95 /* _ */ || isLaunchWsAt(id, pos)) pos += 1;
+    else break;
+  }
+  if (pos >= len || len - pos > 32) return undefined;
+  return readableLaunchId(id.slice(pos));
 }
 import type { HarnessChoice } from "./modelPickerModel";
 import type { QuickFamily } from "./quickModelMenuModel";
@@ -48,15 +87,33 @@ const SIGN_IN_RE =
  * expired" stays unreachable, matching Rust `claude_auth::explains`), and billing/402 or CLI-missing
  * errors are never misclassified as sign-in refusals.
  */
+const EXPIRED_WORD_HINT_RE = /expired/i;
+const PICKER_CLASS_CACHE_LIMIT = 256;
+const pickerClassCache = new Map<string, PickerFailureClass>();
+
+function hasNonWhitespace(text: string): boolean {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    if (!isLaunchWsAt(text, i)) return true;
+  }
+  return false;
+}
+
 export function classifyPickerUnavailable(message: string | undefined): PickerFailureClass {
-  const text = message?.trim();
-  if (!text) return "other";
-  if (UNREACHABLE_RE.test(text)) return "unreachable";
-  if (BILLING_RE.test(text)) return "billing";
-  if (CLI_MISSING_RE.test(text)) return "cliMissing";
-  if (EXPIRED_RE.test(text)) return "expired";
-  if (SIGN_IN_RE.test(text)) return "signIn";
-  return "other";
+  if (!message) return "other";
+  const cached = pickerClassCache.get(message);
+  if (cached !== undefined) return cached;
+  let cls: PickerFailureClass = "other";
+  if (hasNonWhitespace(message)) {
+    if (UNREACHABLE_RE.test(message)) cls = "unreachable";
+    else if (BILLING_RE.test(message)) cls = "billing";
+    else if (CLI_MISSING_RE.test(message)) cls = "cliMissing";
+    else if (EXPIRED_WORD_HINT_RE.test(message) && EXPIRED_RE.test(message)) cls = "expired";
+    else if (SIGN_IN_RE.test(message)) cls = "signIn";
+  }
+  if (pickerClassCache.size >= PICKER_CLASS_CACHE_LIMIT) pickerClassCache.clear();
+  pickerClassCache.set(message, cls);
+  return cls;
 }
 
 /** Whether `message` is an authentication/expired-credential refusal that calls for Log In. */
@@ -93,7 +150,10 @@ export function isTransportConnectError(error: unknown): boolean {
   }
   const message =
     error instanceof Error ? error.message : typeof fields.message === "string" ? fields.message : undefined;
-  return classifyPickerUnavailable(message) === "unreachable";
+  if (!message) return false;
+  const cached = pickerClassCache.get(message);
+  if (cached !== undefined) return cached === "unreachable";
+  return hasNonWhitespace(message) && UNREACHABLE_RE.test(message);
 }
 
 export type PickerLoginCatalogEntry = {
@@ -154,13 +214,28 @@ export function hasSignedInEvidence(
   entry: Pick<HarnessChoice, "id" | "ids" | "acpmuxHarness" | "family">,
   ctx: Pick<PickerEntryAuthContext, "harnessAuth" | "harness" | "sessionAuth">,
 ): boolean {
+  const harnessAuth = ctx.harnessAuth;
+  if (!harnessAuth) return true;
   const id = entry.acpmuxHarness ?? entry.id;
-  const keys = [id, ...entry.ids, ...(entry.family ? [entry.family] : [])];
-  const health = keys.map((key) => ctx.harnessAuth?.[key]).filter((state) => state !== undefined);
-  if (health.length === 0 || health.includes("signedIn")) return true;
+  let sawDefined = false;
+  const idState = harnessAuth[id];
+  if (idState === "signedIn") return true;
+  if (idState !== undefined) sawDefined = true;
+  const ids = entry.ids;
+  for (let i = 0; i < ids.length; i += 1) {
+    const state = harnessAuth[ids[i]!];
+    if (state === "signedIn") return true;
+    if (state !== undefined) sawDefined = true;
+  }
+  if (entry.family) {
+    const famState = harnessAuth[entry.family];
+    if (famState === "signedIn") return true;
+    if (famState !== undefined) sawDefined = true;
+  }
+  if (!sawDefined) return true;
   return (
     !!ctx.harness &&
-    entry.ids.includes(ctx.harness) &&
+    ids.includes(ctx.harness) &&
     (ctx.sessionAuth?.state === "ready" || Boolean(ctx.sessionAuth?.routeId))
   );
 }
@@ -196,17 +271,27 @@ export function resolveEntryLogin(
   );
   const fixedOwn = Boolean(ctx.harnessFixed && entry.ids.includes(ctx.harness ?? ""));
   if (!coveredByRoute && !fixedOwn && ctx.signedOut) {
-    for (const candidate of [id, ...entry.ids]) {
-      if (Object.hasOwn(ctx.signedOut, candidate)) {
-        return ctx.signedOut[candidate] || fallback();
+    const signedOut = ctx.signedOut;
+    if (Object.hasOwn(signedOut, id)) {
+      return signedOut[id] || fallback();
+    }
+    const ids = entry.ids;
+    for (let i = 0; i < ids.length; i += 1) {
+      const candidate = ids[i]!;
+      if (Object.hasOwn(signedOut, candidate)) {
+        return signedOut[candidate] || fallback();
       }
     }
   }
   if (!coveredByRoute && !fixedOwn && ctx.harnessAuth) {
-    const health = [id, ...entry.ids]
-      .map((candidate) => ctx.harnessAuth?.[candidate])
-      .find((state) => state === "signedOut" || state === "expired");
-    if (health) return fallback();
+    const harnessAuth = ctx.harnessAuth;
+    const idHealth = harnessAuth[id];
+    if (idHealth === "signedOut" || idHealth === "expired") return fallback();
+    const ids = entry.ids;
+    for (let i = 0; i < ids.length; i += 1) {
+      const state = harnessAuth[ids[i]!];
+      if (state === "signedOut" || state === "expired") return fallback();
+    }
   }
   // OpenCode can start without a Copilot account. Its unrelated free models are not evidence of a
   // connected Copilot provider.

@@ -5022,6 +5022,7 @@ scripts/ci/new_red_only.sh "ObjC selector table" -- python3 -I scripts/cmux-next
 
 # The job's 2026-11 runs took about 2 min (its bound was 30). Its tests need no database.
 [step.cmux-vm-cloud]
+reads_diff = false
 job = "linux"
 # reuse = false: narrow routing inputs (workers/cmux-vm/ and team-vm-api*) intentionally omit
 # backend/**, clients/ts/cloud/**, and cmux-tui/crates/cmux-cloud-wire/** that typecheck,

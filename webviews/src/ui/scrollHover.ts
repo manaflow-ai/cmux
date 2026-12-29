@@ -18,6 +18,7 @@ let lastX = 0;
 let lastY = 0;
 let installedOn: Document | undefined;
 const wheelListeners = new Set<(target: EventTarget | null) => void>();
+let wheelSnapshot: ((target: EventTarget | null) => void)[] | null = null;
 
 function install(doc: Document) {
   if (installedOn === doc) return;
@@ -43,8 +44,13 @@ function install(doc: Document) {
         wheelListeners.values().next().value!(event.target);
         return;
       }
-      // A copy: a card's listener may unsubscribe (unmount) while the wheel is handled.
-      for (const listener of Array.from(wheelListeners)) listener(event.target);
+      // Cached snapshot: a card's listener may unsubscribe (unmount) while the wheel is handled.
+      if (wheelSnapshot === null) {
+        wheelSnapshot = [];
+        for (const listener of wheelListeners) wheelSnapshot.push(listener);
+      }
+      const snapshot = wheelSnapshot;
+      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(event.target);
     },
     { capture: true, passive: true },
   );
@@ -79,7 +85,10 @@ export function movedFrom(from: PointerPlace | undefined, event: { clientX: numb
 export function onWheel(listener: (target: EventTarget | null) => void): () => void {
   trackPointerRest();
   wheelListeners.add(listener);
-  return () => wheelListeners.delete(listener);
+  wheelSnapshot = null;
+  return () => {
+    if (wheelListeners.delete(listener)) wheelSnapshot = null;
+  };
 }
 
 /** @internal Tests: forget the pointer and the document. */
@@ -87,4 +96,5 @@ export function resetPointerRestForTests() {
   hasLast = false;
   installedOn = undefined;
   wheelListeners.clear();
+  wheelSnapshot = null;
 }

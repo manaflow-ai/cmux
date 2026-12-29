@@ -20,7 +20,7 @@
 //! string belongs to the caller, who frees it with
 //! `cmux_launch_draft_string_free`.
 
-use crate::{HeldSend, HoldOutcome, LaunchDraft, Parked, Part, append_draft, text_of};
+use crate::{HeldSend, HoldOutcome, LaunchDraft, Parked, Part, append_draft};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -47,15 +47,28 @@ pub struct CmuxLaunchDraft {
     draft: LaunchDraft,
 }
 
-/// A caller-owned copy of `text`. A NUL inside (no C string can carry one)
-/// is dropped.
-fn to_c(text: String) -> *mut c_char {
-    let text = CString::new(text).unwrap_or_else(|error| {
+/// A caller-owned C string from `bytes`. Interior NUL bytes (which no C string
+/// can carry) are dropped.
+fn to_c_bytes(bytes: Vec<u8>) -> *mut c_char {
+    let text = CString::new(bytes).unwrap_or_else(|error| {
         let mut bytes = error.into_vec();
         bytes.retain(|&b| b != 0);
         CString::new(bytes).unwrap_or_default()
     });
     text.into_raw()
+}
+
+/// A caller-owned copy of `text`. A NUL inside (no C string can carry one)
+/// is dropped.
+fn to_c(text: String) -> *mut c_char {
+    to_c_bytes(text.into_bytes())
+}
+
+/// A caller-owned copy of borrowed `text`, allocating once for payload + NUL.
+fn to_c_str(text: &str) -> *mut c_char {
+    let mut bytes = Vec::with_capacity(text.len().saturating_add(1));
+    bytes.extend_from_slice(text.as_bytes());
+    to_c_bytes(bytes)
 }
 
 /// `ptr` as UTF-8; None when null or not UTF-8.
@@ -76,39 +89,125 @@ fn guarded(body: impl FnOnce() -> *mut c_char) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(std::ptr::null_mut())
 }
 
-/// One part: a one-key object; a `"text"` part's text is a string or its
-/// `"_0"` string.
-fn part_from_json(item: &Value) -> Option<Part> {
+/// Validates one part value and borrows its text without re-serializing JSON.
+fn part_text_ref(item: &Value) -> Option<Option<&str>> {
     let object = item.as_object()?;
     let mut entries = object.iter();
     let (Some((kind, value)), None) = (entries.next(), entries.next()) else {
         return None;
     };
-    let text = match (kind.as_str(), value) {
-        ("text", Value::String(text)) => Some(text.clone()),
-        ("text", Value::Object(fields)) => Some(fields.get("_0")?.as_str()?.to_owned()),
-        ("text", _) => return None,
-        _ => None,
-    };
-    Some(Part { text, raw: item.to_string() })
+    match (kind.as_str(), value) {
+        ("text", Value::String(text)) => Some(Some(text.as_str())),
+        ("text", Value::Object(fields)) => Some(Some(fields.get("_0")?.as_str()?)),
+        ("text", _) => None,
+        _ => Some(None),
+    }
 }
 
-fn parts_from_value(value: &Value) -> Option<Vec<Part>> {
-    value.as_array()?.iter().map(part_from_json).collect()
+/// One part: a one-key object; a `"text"` part's text is a string or its
+/// `"_0"` string. Consumes `item` after serializing `raw` so text is moved
+/// without cloning.
+fn part_from_value(item: Value) -> Option<Part> {
+    let is_text = part_text_ref(&item)?.is_some();
+    let raw = item.to_string();
+    let text = if is_text {
+        let Value::Object(mut object) = item else { return None };
+        match object.remove("text")? {
+            Value::String(text) => Some(text),
+            Value::Object(mut fields) => match fields.remove("_0")? {
+                Value::String(text) => Some(text),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    } else {
+        None
+    };
+    Some(Part { text, raw })
 }
 
 fn parts_from_json(json: &str) -> Option<Vec<Part>> {
-    parts_from_value(&serde_json::from_str(json).ok()?)
+    let Value::Array(items) = serde_json::from_str::<Value>(json).ok()? else {
+        return None;
+    };
+    let mut parts = Vec::with_capacity(items.len());
+    for item in items {
+        parts.push(part_from_value(item)?);
+    }
+    Some(parts)
 }
 
-/// `{"key": ..., "parts": [...]}`, each part's JSON as it came.
-fn send_json(send: &HeldSend) -> String {
-    let parts: Vec<&str> = send.parts.iter().map(|part| part.raw.as_str()).collect();
-    format!(r#"{{"key":{},"parts":[{}]}}"#, Value::String(send.key.clone()), parts.join(","))
+/// Validates `[[part, ...], ...]` and extracts paragraph-joined text directly
+/// without re-serializing every part to a `raw` JSON string.
+fn extract_sends_text(json: &str) -> Option<String> {
+    let value = serde_json::from_str::<Value>(json).ok()?;
+    let sends = value.as_array()?;
+    let mut out = String::new();
+    for send in sends {
+        let parts = send.as_array()?;
+        let mut send_has_text = false;
+        for part in parts {
+            let Some(text) = part_text_ref(part)? else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            if !send_has_text {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                send_has_text = true;
+            }
+            out.push_str(text);
+        }
+    }
+    Some(out)
 }
 
-fn sends_json(sends: &[HeldSend]) -> String {
-    format!("[{}]", sends.iter().map(send_json).collect::<Vec<_>>().join(","))
+fn send_json_estimate(send: &HeldSend) -> usize {
+    let parts_len = send
+        .parts
+        .iter()
+        .fold(0usize, |acc, part| acc.saturating_add(part.raw.len()).saturating_add(1));
+    20usize.saturating_add(send.key.len()).saturating_add(parts_len)
+}
+
+fn write_send_json(out: &mut Vec<u8>, send: &HeldSend) {
+    out.extend_from_slice(br#"{"key":"#);
+    let _ = serde_json::to_writer(&mut *out, &send.key);
+    out.extend_from_slice(br#","parts":["#);
+    for (idx, part) in send.parts.iter().enumerate() {
+        if idx != 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(part.raw.as_bytes());
+    }
+    out.extend_from_slice(b"]}");
+}
+
+/// `{"key": ..., "parts": [...]}`, each part's JSON as it came, with +1 byte
+/// reserved so `CString::new` can append NUL in place without reallocating.
+fn send_json_bytes(send: &HeldSend) -> Vec<u8> {
+    let mut out = Vec::with_capacity(send_json_estimate(send).saturating_add(1));
+    write_send_json(&mut out, send);
+    out
+}
+
+fn sends_json_bytes(sends: &[HeldSend]) -> Vec<u8> {
+    let cap = sends
+        .iter()
+        .fold(3usize, |acc, send| acc.saturating_add(send_json_estimate(send)).saturating_add(1));
+    let mut out = Vec::with_capacity(cap);
+    out.push(b'[');
+    for (idx, send) in sends.iter().enumerate() {
+        if idx != 0 {
+            out.push(b',');
+        }
+        write_send_json(&mut out, send);
+    }
+    out.push(b']');
+    out
 }
 
 /// `CMUX_LAUNCH_DRAFT_ABI_VERSION`.
@@ -244,7 +343,7 @@ pub unsafe extern "C" fn cmux_launch_draft_next(draft: *const CmuxLaunchDraft) -
     guarded(|| {
         // SAFETY: a live handle, one thread at a time.
         match unsafe { &(*draft).draft }.next() {
-            Some(send) => to_c(send_json(send)),
+            Some(send) => to_c_bytes(send_json_bytes(send)),
             None => std::ptr::null_mut(),
         }
     })
@@ -289,7 +388,7 @@ pub unsafe extern "C" fn cmux_launch_draft_held(draft: *const CmuxLaunchDraft) -
         return std::ptr::null_mut();
     }
     // SAFETY: a live handle, one thread at a time.
-    guarded(|| to_c(sends_json(unsafe { &(*draft).draft }.held())))
+    guarded(|| to_c_bytes(sends_json_bytes(unsafe { &(*draft).draft }.held())))
 }
 
 /// Ends the hold before the Chief was named (later sends are CANCELLED) and
@@ -306,7 +405,7 @@ pub unsafe extern "C" fn cmux_launch_draft_cancel(draft: *mut CmuxLaunchDraft) -
         return std::ptr::null_mut();
     }
     // SAFETY: a live handle, one thread at a time.
-    guarded(|| to_c(sends_json(&unsafe { &mut (*draft).draft }.cancel())))
+    guarded(|| to_c_bytes(sends_json_bytes(&unsafe { &mut (*draft).draft }.cancel())))
 }
 
 /// True once the hold was cancelled (by `_cancel` or `_park`); false before,
@@ -339,11 +438,8 @@ pub unsafe extern "C" fn cmux_launch_draft_text_of(sends_json: *const c_char) ->
         let Some(json) = (unsafe { str_arg(sends_json) }) else {
             return std::ptr::null_mut();
         };
-        let sends = serde_json::from_str::<Value>(json).ok().and_then(|value| {
-            value.as_array()?.iter().map(parts_from_value).collect::<Option<Vec<_>>>()
-        });
-        match sends {
-            Some(sends) => to_c(text_of(sends.iter().map(Vec::as_slice))),
+        match extract_sends_text(json) {
+            Some(text) => to_c(text),
             None => std::ptr::null_mut(),
         }
     })
@@ -362,7 +458,7 @@ pub unsafe extern "C" fn cmux_launch_draft_chief(draft: *const CmuxLaunchDraft) 
     guarded(|| {
         // SAFETY: a live handle, one thread at a time.
         match unsafe { &(*draft).draft }.chief() {
-            Some(chief) => to_c(chief.to_owned()),
+            Some(chief) => to_c_str(chief),
             None => std::ptr::null_mut(),
         }
     })
@@ -683,6 +779,33 @@ mod tests {
             take(unsafe { cmux_launch_draft_text_of(text_of.as_ptr()) }).as_deref(),
             Some("ab")
         );
+        unsafe { cmux_launch_draft_free(draft) };
+    }
+
+    #[test]
+    fn direct_json_and_text_of_match_wire_edge_cases() {
+        let draft = cmux_launch_draft_new();
+        // Key requiring JSON escaping (quote, backslash, newline) + multi-part send.
+        let key = "k\"\\\n1";
+        let parts = r#"[{"text":{"_0":"hi","mentions":[]}},{"attachment":"a1"}]"#;
+        assert_eq!(hold(draft, key, parts), (CMUX_LAUNCH_DRAFT_HELD, None));
+        assert!(resolve(draft, "chief-esc"));
+        let next = take_json(unsafe { cmux_launch_draft_next(draft) }).unwrap();
+        assert_eq!(next["key"], json!(key));
+        assert_eq!(next["parts"], serde_json::from_str::<Value>(parts).unwrap());
+        let held = take_json(unsafe { cmux_launch_draft_held(draft) }).unwrap();
+        assert_eq!(held, json!([next]));
+
+        // text_of skips empty/non-text sends and rejects invalid later parts.
+        let mixed = c(
+            r#"[[{"text":""},{"attachment":1}],[{"text":"a"},{"text":{"_0":"b"}}],[{"text":"c"}]]"#,
+        );
+        assert_eq!(
+            take(unsafe { cmux_launch_draft_text_of(mixed.as_ptr()) }).as_deref(),
+            Some("ab\nc")
+        );
+        let bad_later = c(r#"[[{"text":"ok"}],[{"text":123}]]"#);
+        assert!(take(unsafe { cmux_launch_draft_text_of(bad_later.as_ptr()) }).is_none());
         unsafe { cmux_launch_draft_free(draft) };
     }
 }

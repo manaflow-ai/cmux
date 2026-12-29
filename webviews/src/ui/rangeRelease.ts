@@ -19,6 +19,7 @@
 //   (a driver that sends no button state) ends a drag here as it does in Chromium.
 
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { onPageVisibilityChange } from "./visibleInterval";
 
 export interface RangeDrag {
   /** A primary press on the slider started a drag. */
@@ -65,12 +66,20 @@ export function watchRangePress(input: HTMLInputElement): () => void {
   const moved = (event: MouseEvent) => {
     if (event.buttons === 0) lose();
   };
+  let stopped = false;
+  let unsubscribe: () => void = () => {};
   function stop() {
+    if (stopped) return;
+    stopped = true;
+    unsubscribe();
     for (const type of RELEASES) doc.removeEventListener(type, released, true);
     doc.removeEventListener("pointermove", moved, true);
     doc.removeEventListener("mousemove", moved, true);
     view?.removeEventListener("blur", lose);
   }
+  unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) lose();
+  }, doc);
   for (const type of RELEASES) doc.addEventListener(type, released, true);
   doc.addEventListener("pointermove", moved, { capture: true, passive: true });
   doc.addEventListener("mousemove", moved, { capture: true, passive: true });
