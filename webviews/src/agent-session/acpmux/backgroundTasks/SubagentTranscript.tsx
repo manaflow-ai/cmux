@@ -179,6 +179,7 @@ export function SubagentTranscript({
   }
   const placed = useRef(false);
   const pendingPlaceRead = useRef(false);
+  const lastVisibleScrollHeight = useRef(0);
   const pendingVisibleSync = useRef(false);
   const stopVisibleSync = useRef<(() => void) | null>(null);
   const first = Math.min(range.start, Math.max(0, units.length - 1));
@@ -206,23 +207,31 @@ export function SubagentTranscript({
           : null;
         if (target) liveView.scrollTop = Math.max(0, target.offsetTop - liveView.clientHeight / 3);
         else liveView.scrollTop = liveView.scrollHeight;
+        lastVisibleScrollHeight.current = liveView.scrollHeight;
         return;
       }
       // Flush any rAF-coalesced or hidden-deferred scroll read before checking pin-to-bottom or row replacement.
       if (cancelPlaceFrame.current || pendingPlaceRead.current) {
+        const wasDeferred = pendingPlaceRead.current;
         cancelPlaceFrame.current?.();
         cancelPlaceFrame.current = null;
         pendingPlaceRead.current = false;
-        atBottom.current = liveView.scrollHeight - liveView.scrollTop - liveView.clientHeight <= BOTTOM_SLACK;
+        const baselineHeight =
+          wasDeferred && lastVisibleScrollHeight.current > 0
+            ? Math.min(liveView.scrollHeight, lastVisibleScrollHeight.current)
+            : liveView.scrollHeight;
+        atBottom.current = baselineHeight - liveView.scrollTop - liveView.clientHeight <= BOTTOM_SLACK;
         if (!atBottom.current && held.current === undefined) place.current = capture(liveView, true);
       }
       // The window moved: hold what the reader sees where it was.
       if (held.current !== undefined) {
         restore(liveView, held.current);
         if (held.current.settled) held.current = undefined;
+        lastVisibleScrollHeight.current = liveView.scrollHeight;
         return;
       }
       if (atBottom.current && currentLast === undefined) liveView.scrollTop = liveView.scrollHeight;
+      lastVisibleScrollHeight.current = liveView.scrollHeight;
     };
     if (isPageHidden(view.ownerDocument)) {
       if (cancelPlaceFrame.current) {
@@ -389,7 +398,11 @@ export function SubagentTranscript({
                 if (!view.isConnected || isPageHidden(view.ownerDocument)) return;
                 if (pendingPlaceRead.current) {
                   pendingPlaceRead.current = false;
-                  atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+                  const baselineHeight =
+                    lastVisibleScrollHeight.current > 0
+                      ? Math.min(view.scrollHeight, lastVisibleScrollHeight.current)
+                      : view.scrollHeight;
+                  atBottom.current = baselineHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
                   if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
                 }
                 if (!pendingVisibleSync.current) return;
@@ -400,11 +413,13 @@ export function SubagentTranscript({
                 } else if (atBottom.current && layoutState.current.last === undefined) {
                   view.scrollTop = view.scrollHeight;
                 }
+                lastVisibleScrollHeight.current = view.scrollHeight;
               }, view.ownerDocument);
             }
             return;
           }
           pendingPlaceRead.current = false;
+          lastVisibleScrollHeight.current = view.scrollHeight;
           atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
           if (!atBottom.current) place.current = capture(view, true);
         };

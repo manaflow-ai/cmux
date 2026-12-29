@@ -277,6 +277,49 @@ describe("Wave 43: hidden-tab streaming scroll, composer lift, and keep-in-view 
     expect(env.getVisibilityCounts().active).toBe(0);
   });
 
+  test("SubagentTranscript keeps following live replies when hidden with a bottom-scroll frame pending", async () => {
+    const env = setupDom(false);
+
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first")]} running />);
+    });
+
+    const scroller = env.container.querySelector<HTMLDivElement>(".acpmux-bg__transcript")!;
+    let scrollHeight = 1000;
+    const clientHeight = 200;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => clientHeight });
+
+    // Initial visible stream pins to bottom (1000), browser clamps scrollTop to 800 and fires onScroll (queues rAF).
+    await act(async () => {
+      env.root.render(<SubagentTranscript rows={[makeRow("r1", "first"), makeRow("r2", "second")]} running />);
+    });
+    scroller.scrollTop = 800;
+    await act(async () => {
+      scroller.dispatchEvent(new env.win.Event("scroll"));
+    });
+    expect(env.getRafCount()).toBe(1);
+
+    // Tab hides before the scroll rAF runs, and a new reply grows scrollHeight well past BOTTOM_SLACK.
+    await act(async () => {
+      env.setHidden(true);
+    });
+    scrollHeight = 1600;
+    await act(async () => {
+      env.root.render(
+        <SubagentTranscript rows={[makeRow("r1", "first"), makeRow("r2", "second"), makeRow("r3", "third")]} running />,
+      );
+    });
+    expect(scroller.scrollTop).toBe(800);
+
+    // Returning to visible recognizes the reader was at the pre-hidden bottom and catches up to 1600.
+    await act(async () => {
+      env.setHidden(false);
+    });
+    expect(scroller.scrollTop).toBe(1600);
+    expect(env.getVisibilityCounts().active).toBe(0);
+  });
+
   test("SubagentTranscript registers zero idle visibility listeners when mounted visible", async () => {
     const env = setupDom(false);
     await act(async () => {
