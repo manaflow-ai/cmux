@@ -23,6 +23,9 @@ import cargo_affected  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import multiprocessing
+import threading
+import time
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -209,6 +212,53 @@ class CargoAffectedTest(unittest.TestCase):
         self.assert_crates(["cmux-tui/crates/lonely/src/lib.rs", "cmux-tui/crates/testkit/src/lib.rs"],
                            ["lonely", "testkit", "top"])
 
+    def add_shared_source_package(self, name: str, source: str) -> dict:
+        shared = package(name, f"crates/{name}", targets=[("lib", source)])
+        self.meta["packages"].append(shared)
+        self.meta["workspace_members"].append(shared["id"])
+        return shared
+
+    def test_shared_target_directory_selects_all_owners_and_dependents(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        # A dependent reachable only through the second owner.
+        lonely = next(p for p in self.meta["packages"] if p["name"] == "lonely")
+        lonely["dependencies"].append({
+            "name": "shared", "kind": None, "path": f"{HOST_WS}/crates/shared", "source": None,
+        })
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared"])
+            self.assertEqual(result.crates, ["base", "lonely", "mid", "shared", "top"])
+            self.meta["packages"].reverse()
+
+    def test_nested_target_directory_wins_over_shared_parent(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        self.add_shared_source_package("nested", "../base/src/bin/main.rs")
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/bin/main.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["nested"])
+            self.assertEqual(result.crates, ["nested"])
+            self.meta["packages"].reverse()
+
+    def test_shared_protocol_owner_escalates_in_either_order(self) -> None:
+        self.add_shared_source_package("shared-protocol", "../base/src/shared.rs")
+        for _ in range(2):
+            self.assert_workspace("cmux-tui/crates/base/src/lib.rs")
+            self.meta["packages"].reverse()
+
+    def test_reference_inside_either_shared_owner_is_retained(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        (self.root / "cmux-tui/crates/testkit/src/more.rs").write_text(
+            'const SOURCE: &str = include_str!("../../base/src/lib.rs");\n')
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared", "testkit"])
+            self.assertEqual(result.crates, ["base", "mid", "shared", "testkit", "top"])
+            self.meta["packages"].reverse()
+
     def test_cargo_args(self) -> None:
         self.assertEqual(self.plan("cmux-tui/crates/testkit/src/lib.rs").cargo_args(),
                          ["-p", "testkit", "-p", "top"])
@@ -306,7 +356,7 @@ class CargoAffectedTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "ci" / "cargo_affected.py"), "--root", str(self.root),
              "--metadata", str(meta), *args],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
     def test_cli_prints_cargo_args(self) -> None:
         out = self.run_cli("--changed", "cmux-tui/crates/testkit/src/lib.rs")
@@ -342,6 +392,163 @@ class CargoAffectedTest(unittest.TestCase):
         self.assertEqual(data["changed"], ["cmux-tui/crates/testkit/src/lib.rs"])
         self.assertFalse(data["workspace"])
 
+    def test_cli_git_diff_preserves_exact_source_paths(self) -> None:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t",
+               "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], check=True, env=env)
+        subprocess.run([*git, "add", "-A"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "base"], check=True, env=env)
+        subprocess.run([*git, "branch", "base"], check=True, env=env)
+        prefix = "cmux-tui/crates/testkit/src/"
+        changed = [prefix + name for name in ("plain.rs", "with space.rs", "普通.rs",
+                                               "tab\tname.rs", "new\nline.rs", 'quote".rs', "CR\rfile.rs")]
+        for path in changed:
+            (self.root / path).write_text("pub fn fixture() {}\n", encoding="utf-8")
+        # Treat a rename as both the old and new path, as the existing planner intends.
+        (self.root / (prefix + "lib.rs")).rename(self.root / (prefix + "renamed.rs"))
+        changed.extend([prefix + "lib.rs", prefix + "renamed.rs"])
+        subprocess.run([*git, "add", "-A"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "edit"], check=True, env=env)
+        for quote in ("true", "false"):
+            subprocess.run([*git, "config", "core.quotePath", quote], check=True, env=env)
+            with self.subTest(quote=quote):
+                out = self.run_cli("--base", "base", "--format", "json")
+                self.assertEqual(out.returncode, 0, out.stderr)
+                data = json.loads(out.stdout)
+                self.assertEqual(data["changed"], sorted(changed))
+                self.assertEqual(data["crates"], ["testkit", "top"])
+                self.assertFalse(data["workspace"])
+
+
+
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main():
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    work = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test methods
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test methods
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
 
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get('TEST_CI_CARGO_AFFECTED_SERIAL') != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

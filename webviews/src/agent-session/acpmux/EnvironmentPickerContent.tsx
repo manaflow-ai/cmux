@@ -17,6 +17,7 @@ import { KeyHint } from "../../ui/KeyHint";
 import { Popover } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { translate as t, type StringKey, usePaneLanguage } from "./i18n";
 import { experimentArm } from "../../experiments/experiment";
@@ -429,14 +430,25 @@ function EnvironmentPickerRows({
       current = next;
       setAlternate(next);
     };
-    const onKey = (event: KeyboardEvent | PointerEvent) => sync(event.altKey);
+    const doc = typeof document === "undefined" ? undefined : document;
+    const onKey = (event: KeyboardEvent | PointerEvent) => {
+      if (isPageHidden(doc)) return;
+      sync(event.altKey);
+    };
     const onBlur = () => sync(false);
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) sync(false);
+          }, doc)
+        : undefined;
     // ui-allow: ⌥ shows a menu row's alternate while open, like a Mac menu.
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKey, true);
     window.addEventListener("pointermove", onKey, { capture: true, passive: true });
     window.addEventListener("blur", onBlur);
     return () => {
+      stopVisibility?.();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKey, true);
       window.removeEventListener("pointermove", onKey, true);

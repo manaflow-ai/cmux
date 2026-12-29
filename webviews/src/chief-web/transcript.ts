@@ -54,26 +54,59 @@ export class ChiefTranscript {
   }
 
   update = (committed: readonly AcpmuxRow[], live: readonly AcpmuxRow[]) => {
-    let structural = committed !== this.committed || live.length !== this.live.length;
-    let working = false;
-    const previous = this.current;
-    const nextCurrent = new Map<string, AcpmuxRow>();
-    for (let i = 0; i < live.length; i += 1) {
-      const row = live[i]!;
-      nextCurrent.set(row.id, row);
-      if (row.streaming) working = true;
-      if (!structural) {
-        const prevRow = this.live[i];
-        if (!prevRow || row.id !== prevRow.id || row.streaming !== prevRow.streaming) {
+    const prevLive = this.live;
+    const liveLen = live.length;
+    let structural = committed !== this.committed || liveLen !== prevLive.length;
+    if (!structural) {
+      for (let i = 0; i < liveLen; i += 1) {
+        const row = live[i]!;
+        const prev = prevLive[i]!;
+        if (row.id !== prev.id || row.streaming !== prev.streaming) {
           structural = true;
+          break;
         }
       }
     }
-    this.current = nextCurrent;
     this.committed = committed;
     this.live = live;
+    if (!structural && liveLen === this.current.size) {
+      const current = this.current;
+      const rowListeners = this.rowListeners;
+      const hasRowListeners = rowListeners.size > 0;
+      let changedId: string | undefined;
+      let changedIds: string[] | undefined;
+      for (let i = 0; i < liveLen; i += 1) {
+        const row = live[i]!;
+        const id = row.id;
+        if (current.get(id) !== row) {
+          current.set(id, row);
+          if (hasRowListeners && rowListeners.has(id)) {
+            if (changedId === undefined) changedId = id;
+            else {
+              if (!changedIds) changedIds = [changedId];
+              changedIds.push(id);
+            }
+          }
+        }
+      }
+      if (changedIds) {
+        for (let i = 0; i < changedIds.length; i += 1) this.notifyRow(changedIds[i]!);
+      } else if (changedId !== undefined) {
+        this.notifyRow(changedId);
+      }
+      return;
+    }
+    const previous = this.current;
+    const nextCurrent = new Map<string, AcpmuxRow>();
     if (structural) {
-      const rows = committed.length === 0 ? live : live.length === 0 ? committed : [...committed, ...live];
+      const rows = committed.length === 0 ? live : liveLen === 0 ? committed : [...committed, ...live];
+      let working = false;
+      for (let i = 0; i < liveLen; i += 1) {
+        const row = live[i]!;
+        nextCurrent.set(row.id, row);
+        if (row.streaming) working = true;
+      }
+      this.current = nextCurrent;
       this.value = { rows, working };
       if (this.listeners.size > 0) {
         if (this.listenersSnapshot === null) {
@@ -82,6 +115,12 @@ export class ChiefTranscript {
         const snapshot = this.listenersSnapshot;
         for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
       }
+    } else {
+      for (let i = 0; i < liveLen; i += 1) {
+        const row = live[i]!;
+        nextCurrent.set(row.id, row);
+      }
+      this.current = nextCurrent;
     }
     if (this.rowListeners.size === 0) return;
     for (const [id, prevRow] of previous) {

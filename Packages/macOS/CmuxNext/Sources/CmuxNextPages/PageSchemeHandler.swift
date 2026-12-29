@@ -2,7 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
-import CmuxNextFirstPartyPages
+import CmuxNextPageContract
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -323,7 +323,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         // only this sibling asset directory is mounted, never another page's resources. JavaScript
         // chunks and the shared stylesheet are the only formats this mount exposes.
         // `root` is already the page's pinned bundle/update/overlay, so chunks follow that tree.
-        if components.first == "__shared", FirstPartyPages.shippedIDs.contains(page.id.lowercased()),
+        if components.first == "__shared", PageID.shipped.contains(page.id.lowercased()),
            root.lastPathComponent == page.resource, root.deletingLastPathComponent().lastPathComponent == "pages" {
             guard components.count == 2, ["js", "css"].contains((components[1] as NSString).pathExtension.lowercased()) else { return nil }
             let shared = root.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()

@@ -90,12 +90,13 @@ export function peerLink(snapshot: LinkSnapshot): PeerLink | null {
   if (!known.stuck && known.link !== "connected" && toldAbove) return null;
   const why: LinkWhy | undefined =
     known.why ?? (known.link !== "connected" && detail?.cause === LOCAL ? LOCAL : undefined);
-  return {
+  const result: PeerLink = {
     machine: peer,
     link: known.link,
-    ...(known.reconnecting ? { reconnecting: true } : {}),
-    ...(why ? { why } : {}),
-    ...(known.stuck ? { stuck: true } : {}),
-    ...(known.link !== "connected" && detail?.since !== undefined ? { since: detail.since } : {}),
   };
+  if (known.reconnecting) result.reconnecting = true;
+  if (why) result.why = why;
+  if (known.stuck) result.stuck = true;
+  if (known.link !== "connected" && detail?.since !== undefined) result.since = detail.since;
+  return result;
 }
