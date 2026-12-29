@@ -11,12 +11,25 @@ export function sameValue(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
     const other = b as unknown[];
-    return a.length === other.length && a.every((value, index) => sameValue(value, other[index]));
+    if (a.length !== other.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameValue(a[i], other[i])) return false;
+    }
+    return true;
   }
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => sameValue(left[key], right[key]));
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key) || !sameValue(left[key], right[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /** `next` with each item that says the same as the previous item of its key kept as that one; the
@@ -27,12 +40,31 @@ export function keepUnchanged<T>(
   key: (item: T, index: number) => string,
 ): readonly T[] {
   if (!previous) return next;
-  const held = new Map(previous.map((item, index) => [key(item, index), item]));
-  const kept = next.map((item, index) => {
-    const old = held.get(key(item, index));
-    return old !== undefined && sameValue(old, item) ? old : item;
-  });
-  return kept.length === previous.length && kept.every((item, index) => item === previous[index]) ? previous : kept;
+  if (previous.length === next.length) {
+    let exactMatch = true;
+    for (let i = 0; i < next.length; i += 1) {
+      if (key(previous[i]!, i) !== key(next[i]!, i) || !sameValue(previous[i], next[i])) {
+        exactMatch = false;
+        break;
+      }
+    }
+    if (exactMatch) return previous;
+  }
+  const held = new Map<string, T>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const item = previous[i]!;
+    held.set(key(item, i), item);
+  }
+  const kept = new Array<T>(next.length);
+  let allSame = next.length === previous.length;
+  for (let i = 0; i < next.length; i += 1) {
+    const item = next[i]!;
+    const old = held.get(key(item, i));
+    const chosen = old !== undefined && sameValue(old, item) ? old : item;
+    kept[i] = chosen;
+    if (allSame && chosen !== previous[i]) allSame = false;
+  }
+  return allSame ? previous : kept;
 }
 
 /** A pull request's new answer with its files and checks kept where they did not change. */
