@@ -5,6 +5,7 @@
 //! `ChromiumExtensionsReader.swift`).
 
 use crate::json::{self, Object};
+use crate::json_scan::{Cursor, ScanError};
 use crate::model::{
     Bookmark, Extension, HistoryEntry, InstalledExtension, ReadError, SearchEngine, Tab,
 };
@@ -12,53 +13,178 @@ use crate::pickle::{self, Pickle};
 use crate::place::Place;
 use crate::sqlite;
 use crate::{search, time, url};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 // MARK: Bookmarks
 
+enum ChromiumKind {
+    Url,
+    Folder,
+    Other,
+}
+
+struct ChromiumNode<'a> {
+    kind: ChromiumKind,
+    name: Option<Cow<'a, str>>,
+    url: Option<Cow<'a, str>>,
+    date_added: Option<Cow<'a, str>>,
+    children: Option<Vec<ChromiumNode<'a>>>,
+}
+
 /// A `Bookmarks` file (JSON: `roots.bookmark_bar`, `roots.other`, `roots.synced`, each a folder
 /// of `url` and `folder` nodes).
 pub fn bookmarks(data: &[u8]) -> Result<Vec<Bookmark>, ReadError> {
-    let root = json::parse_object(data).map_err(|e| ReadError::Syntax(e.to_string()))?;
-    let roots = root
-        .as_ref()
-        .and_then(|root| json::object(root.get("roots")))
-        .ok_or(ReadError::Shape("notBookmarks"))?;
+    let mut cursor = Cursor::new(data);
+    let roots = parse_bookmarks_roots(&mut cursor)
+        .map_err(|e| ReadError::Syntax(e.message().to_owned()))?;
+    cursor.expect_eof().map_err(|e| ReadError::Syntax(e.message().to_owned()))?;
+    let [bookmark_bar, other, synced] = roots.ok_or(ReadError::Shape("notBookmarks"))?;
+
     let mut result = Vec::new();
-    for key in ["bookmark_bar", "other", "synced"] {
-        let Some(folder) = json::object(roots.get(key)) else { continue };
-        let name = json::non_empty(folder.get("name")).unwrap_or(key);
-        walk_bookmarks(folder, &[name.to_owned()], &mut result);
+    let mut path = Vec::with_capacity(8);
+    for (key, folder) in [("bookmark_bar", bookmark_bar), ("other", other), ("synced", synced)] {
+        let Some(folder) = folder else { continue };
+        let name = folder.name.as_deref().filter(|s| !s.is_empty()).unwrap_or(key);
+        path.clear();
+        path.push(name.to_owned());
+        walk_bookmarks(&folder, &mut path, &mut result);
     }
     Ok(result)
 }
 
-fn walk_bookmarks(node: &Object, path: &[String], result: &mut Vec<Bookmark>) {
-    for child in json::objects(node.get("children")).unwrap_or_default() {
-        let name = json::string(child.get("name")).unwrap_or_default();
-        match json::string(child.get("type")) {
-            Some("url") => {
-                let Some(text) = json::string(child.get("url")).and_then(url::importable) else {
+fn parse_bookmarks_roots<'a>(
+    cursor: &mut Cursor<'a>,
+) -> Result<Option<[Option<ChromiumNode<'a>>; 3]>, ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'{') {
+        cursor.skip_value()?;
+        return Ok(None);
+    }
+    let mut roots: Option<[Option<ChromiumNode<'a>>; 3]> = None;
+    cursor.for_each_object_entry(|cur, key| {
+        if key == "roots" {
+            cur.skip_ws();
+            if cur.peek() == Some(b'{') {
+                let mut slots: [Option<ChromiumNode<'a>>; 3] = [None, None, None];
+                cur.for_each_object_entry(|c, k| {
+                    let slot = match k.as_ref() {
+                        "bookmark_bar" => Some(0usize),
+                        "other" => Some(1usize),
+                        "synced" => Some(2usize),
+                        _ => None,
+                    };
+                    if let Some(idx) = slot {
+                        c.skip_ws();
+                        if c.peek() == Some(b'{') {
+                            let node = parse_chromium_node(c)?;
+                            if let Some(entry) = slots.get_mut(idx) {
+                                *entry = Some(node);
+                            }
+                        } else {
+                            if let Some(entry) = slots.get_mut(idx) {
+                                *entry = None;
+                            }
+                            c.skip_value()?;
+                        }
+                    } else {
+                        c.skip_value()?;
+                    }
+                    Ok(())
+                })?;
+                roots = Some(slots);
+            } else {
+                roots = None;
+                cur.skip_value()?;
+            }
+        } else {
+            cur.skip_value()?;
+        }
+        Ok(())
+    })?;
+    Ok(roots)
+}
+
+fn parse_chromium_node<'a>(cursor: &mut Cursor<'a>) -> Result<ChromiumNode<'a>, ScanError> {
+    let mut kind = ChromiumKind::Other;
+    let mut name = None;
+    let mut url = None;
+    let mut date_added = None;
+    let mut children = None;
+
+    cursor.for_each_object_entry(|cur, key| {
+        match key.as_ref() {
+            "type" => {
+                kind = match cur.read_opt_str()?.as_deref() {
+                    Some("url") => ChromiumKind::Url,
+                    Some("folder") => ChromiumKind::Folder,
+                    _ => ChromiumKind::Other,
+                };
+            }
+            "name" => name = cur.read_opt_str()?,
+            "url" => url = cur.read_opt_str()?,
+            "date_added" => date_added = cur.read_opt_str()?,
+            "children" => children = parse_chromium_children(cur)?,
+            _ => cur.skip_value()?,
+        }
+        Ok(())
+    })?;
+
+    Ok(ChromiumNode { kind, name, url, date_added, children })
+}
+
+fn parse_chromium_children<'a>(
+    cursor: &mut Cursor<'a>,
+) -> Result<Option<Vec<ChromiumNode<'a>>>, ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'[') {
+        cursor.skip_value()?;
+        return Ok(None);
+    }
+    let mut all_objects = true;
+    let mut list = Vec::new();
+    cursor.for_each_array_elem(|cur| {
+        cur.skip_ws();
+        if all_objects && cur.peek() == Some(b'{') {
+            list.push(parse_chromium_node(cur)?);
+            Ok(())
+        } else {
+            all_objects = false;
+            cur.skip_value()
+        }
+    })?;
+    Ok(all_objects.then_some(list))
+}
+
+fn walk_bookmarks<'a>(node: &ChromiumNode<'a>, path: &mut Vec<String>, result: &mut Vec<Bookmark>) {
+    let Some(children) = node.children.as_deref() else { return };
+    for child in children {
+        let name = child.name.as_deref().unwrap_or_default();
+        match child.kind {
+            ChromiumKind::Url => {
+                let Some(text) = child.url.as_deref().and_then(url::importable) else {
                     continue;
                 };
-                let added = json::string(child.get("date_added"))
+                let added = child
+                    .date_added
+                    .as_deref()
                     .and_then(|t| t.parse::<i64>().ok())
                     .and_then(time::chromium);
                 result.push(Bookmark {
                     title: if name.is_empty() { text } else { name }.to_owned(),
                     url: text.to_owned(),
-                    folder_path: path.to_vec(),
+                    folder_path: path.clone(),
                     date_added: added,
                 });
             }
-            Some("folder") => {
-                let mut inner = path.to_vec();
-                inner.push(name.to_owned());
-                walk_bookmarks(child, &inner, result);
+            ChromiumKind::Folder => {
+                path.push(name.to_owned());
+                walk_bookmarks(child, path, result);
+                path.pop();
             }
-            _ => {}
+            ChromiumKind::Other => {}
         }
     }
 }

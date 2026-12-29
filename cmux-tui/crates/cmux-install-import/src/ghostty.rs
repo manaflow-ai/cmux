@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// One mapped setting and the Ghostty line it came from.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -63,21 +63,27 @@ fn read_file(
         return;
     }
     let Ok(text) = std::fs::read_to_string(file) else { return };
-    let base = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let base = file.parent();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let (key, value) = (key.trim().to_owned(), unquote(value.trim()).to_owned());
+        let Some((raw_key, raw_value)) = line.split_once('=') else { continue };
+        let key = raw_key.trim();
+        let value = unquote(raw_value.trim());
         if key == "config-file" {
-            let path = value.strip_prefix('?').unwrap_or(&value);
-            let path = PathBuf::from(path);
-            let path = if path.is_absolute() { path } else { base.join(path) };
-            read_file(&path, depth + 1, seen, out);
+            let include = Path::new(value.strip_prefix('?').unwrap_or(value));
+            let resolved = if include.is_absolute() {
+                include.to_path_buf()
+            } else if let Some(parent) = base {
+                parent.join(include)
+            } else {
+                include.to_path_buf()
+            };
+            read_file(&resolved, depth.saturating_add(1), seen, out);
         } else {
-            out.push((key, value));
+            out.push((key.to_owned(), value.to_owned()));
         }
     }
 }
@@ -86,26 +92,47 @@ fn unquote(value: &str) -> &str {
     value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(value)
 }
 
+const SETTING_KEYS: [&str; 6] = [
+    "terminal.fontFamily",
+    "terminal.fontSize",
+    "appearance.theme",
+    "terminal.cursorStyle",
+    "terminal.cursorBlink",
+    "appearance.surfaces.terminal.opacity",
+];
+
+enum PendingValue<'a> {
+    Str(&'a str),
+    Float(f64),
+}
+
+impl PendingValue<'_> {
+    fn into_value(self) -> Value {
+        match self {
+            Self::Str(s) => Value::String(s.to_owned()),
+            Self::Float(n) => number(n),
+        }
+    }
+}
+
 /// The cmux settings `lines` map to; the last line of a key wins.
 pub fn map(lines: &[(String, String)]) -> Vec<Mapped> {
-    let mut by_setting: Vec<Mapped> = Vec::new();
-    let mut put = |setting: &str, value: Value, key: &str, raw: &str| {
-        by_setting.retain(|mapped| mapped.setting != setting);
-        by_setting.push(Mapped { setting: setting.into(), value, from: format!("{key} = {raw}") });
-    };
-    for (key, raw) in lines {
+    let mut slots: [Option<(usize, PendingValue<'_>)>; 6] = [None, None, None, None, None, None];
+    for (idx, (key, raw)) in lines.iter().enumerate() {
         match key.as_str() {
-            "font-family" if !raw.is_empty() => put("terminal.fontFamily", json!(raw), key, raw),
+            "font-family" if !raw.is_empty() => {
+                slots[0] = Some((idx, PendingValue::Str(raw.as_str())));
+            }
             "font-size" => {
                 if let Ok(size) = raw.parse::<f64>()
                     && (4.0..=96.0).contains(&size)
                 {
-                    put("terminal.fontSize", number(size), key, raw);
+                    slots[1] = Some((idx, PendingValue::Float(size)));
                 }
             }
             // A plain theme name; `light:A,dark:B` pairs have no single cmux value.
             "theme" if !raw.is_empty() && !raw.contains(':') && !raw.contains(',') => {
-                put("appearance.theme", json!(raw), key, raw);
+                slots[2] = Some((idx, PendingValue::Str(raw.as_str())));
             }
             "cursor-style" => {
                 let style = match raw.as_str() {
@@ -116,33 +143,56 @@ pub fn map(lines: &[(String, String)]) -> Vec<Mapped> {
                     _ => None,
                 };
                 if let Some(style) = style {
-                    put("terminal.cursorStyle", json!(style), key, raw);
+                    slots[3] = Some((idx, PendingValue::Str(style)));
                 }
             }
             "cursor-style-blink" => match raw.as_str() {
-                "true" => put("terminal.cursorBlink", json!("on"), key, raw),
-                "false" => put("terminal.cursorBlink", json!("off"), key, raw),
+                "true" => slots[4] = Some((idx, PendingValue::Str("on"))),
+                "false" => slots[4] = Some((idx, PendingValue::Str("off"))),
                 _ => {}
             },
             "background-opacity" => {
                 if let Ok(opacity) = raw.parse::<f64>()
                     && (0.0..=1.0).contains(&opacity)
                 {
-                    put("appearance.surfaces.terminal.opacity", number(opacity), key, raw);
+                    slots[5] = Some((idx, PendingValue::Float(opacity)));
                 }
             }
             _ => {}
         }
     }
-    by_setting
+
+    let mut winners: Vec<(usize, usize, PendingValue<'_>)> = Vec::with_capacity(6);
+    for (slot_idx, entry) in slots.into_iter().enumerate() {
+        if let Some((line_idx, value)) = entry {
+            winners.push((line_idx, slot_idx, value));
+        }
+    }
+    winners.sort_unstable_by_key(|(line_idx, _, _)| *line_idx);
+
+    let mut out = Vec::with_capacity(winners.len());
+    for (line_idx, slot_idx, pending) in winners {
+        let Some(setting) = SETTING_KEYS.get(slot_idx).copied() else { continue };
+        let Some((key, raw)) = lines.get(line_idx) else { continue };
+        let mut from = String::with_capacity(key.len().saturating_add(raw.len()).saturating_add(3));
+        from.push_str(key);
+        from.push_str(" = ");
+        from.push_str(raw);
+        out.push(Mapped { setting: setting.to_owned(), value: pending.into_value(), from });
+    }
+    out
 }
 
 fn number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         // Whole numbers as integers, as the settings file writes them.
-        json!(value as i64)
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "checked integral and |value| < 1e15, well within i64 range"
+        )]
+        Value::from(value as i64)
     } else {
-        json!(value)
+        serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
     }
 }
 

@@ -3,10 +3,12 @@
 //! `FirefoxSearchEngineReader.swift`).
 
 use crate::json::{self, Object};
+use crate::json_scan::{Cursor, ScanError};
 use crate::model::{Bookmark, HistoryEntry, ReadError, SearchEngine, Tab};
 use crate::place::Place;
 use crate::sqlite;
 use crate::{lz4, search, time, url};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -127,36 +129,176 @@ pub fn session_file<'a>(profile: impl Into<Place<'a>>) -> Option<PathBuf> {
 /// The open tabs of a session store (mozLz4 JSON, `windows[].tabs[].entries[]`, `index`
 /// 1-based and clamped to the entries).
 pub fn session(data: &[u8]) -> Vec<Tab> {
-    let Some(root) = lz4::decompress(data).and_then(|j| json::object_or_none(&j)) else {
+    let Some(json_bytes) = lz4::decompress(data) else {
         return Vec::new();
     };
-    let mut tabs = Vec::new();
-    for (window_index, window) in
-        json::objects(root.get("windows")).unwrap_or_default().into_iter().enumerate()
-    {
-        for tab in json::objects(window.get("tabs")).unwrap_or_default() {
-            let entries = json::objects(tab.get("entries")).unwrap_or_default();
-            let count = i64::try_from(entries.len()).unwrap_or(i64::MAX);
-            if count == 0 {
-                continue;
-            }
-            let index =
-                json::int(tab.get("index")).unwrap_or(count).clamp(1, count).saturating_sub(1);
-            let Some(entry) = usize::try_from(index).ok().and_then(|i| entries.get(i)) else {
-                continue;
-            };
-            let Some(text) = json::string(entry.get("url")).and_then(url::importable) else {
-                continue;
-            };
-            tabs.push(Tab {
-                url: text.to_owned(),
-                title: json::non_empty(entry.get("title")).map(str::to_owned),
-                window: window_index,
-                pinned: json::boolean(tab.get("pinned")).unwrap_or(false),
-            });
-        }
+    let mut cursor = Cursor::new(&json_bytes);
+    match parse_session_tabs(&mut cursor) {
+        Ok(tabs) if cursor.expect_eof().is_ok() => tabs,
+        _ => Vec::new(),
     }
-    tabs
+}
+
+fn parse_session_tabs(cursor: &mut Cursor<'_>) -> Result<Vec<Tab>, ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'{') {
+        cursor.skip_value()?;
+        return Ok(Vec::new());
+    }
+    let mut tabs = Vec::new();
+    cursor.for_each_object_entry(|cur, key| {
+        if key == "windows" {
+            tabs.clear();
+            parse_windows(cur, &mut tabs)?;
+        } else {
+            cur.skip_value()?;
+        }
+        Ok(())
+    })?;
+    Ok(tabs)
+}
+
+fn parse_windows(cursor: &mut Cursor<'_>, out: &mut Vec<Tab>) -> Result<(), ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'[') {
+        return cursor.skip_value();
+    }
+    let mut all_objects = true;
+    let mut window_index = 0usize;
+    cursor.for_each_array_elem(|cur| {
+        cur.skip_ws();
+        if all_objects && cur.peek() == Some(b'{') {
+            parse_window(cur, window_index, out)?;
+            window_index = window_index.saturating_add(1);
+            Ok(())
+        } else {
+            all_objects = false;
+            out.clear();
+            cur.skip_value()
+        }
+    })?;
+    if !all_objects {
+        out.clear();
+    }
+    Ok(())
+}
+
+fn parse_window(
+    cursor: &mut Cursor<'_>,
+    window_index: usize,
+    out: &mut Vec<Tab>,
+) -> Result<(), ScanError> {
+    let start_len = out.len();
+    cursor.for_each_object_entry(|cur, key| {
+        if key == "tabs" {
+            out.truncate(start_len);
+            parse_window_tabs(cur, window_index, out)?;
+        } else {
+            cur.skip_value()?;
+        }
+        Ok(())
+    })
+}
+
+fn parse_window_tabs(
+    cursor: &mut Cursor<'_>,
+    window_index: usize,
+    out: &mut Vec<Tab>,
+) -> Result<(), ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'[') {
+        return cursor.skip_value();
+    }
+    let start_len = out.len();
+    let mut all_objects = true;
+    cursor.for_each_array_elem(|cur| {
+        cur.skip_ws();
+        if all_objects && cur.peek() == Some(b'{') {
+            if let Some(tab) = parse_tab(cur, window_index)? {
+                out.push(tab);
+            }
+            Ok(())
+        } else {
+            all_objects = false;
+            out.truncate(start_len);
+            cur.skip_value()
+        }
+    })?;
+    if !all_objects {
+        out.truncate(start_len);
+    }
+    Ok(())
+}
+
+struct TabEntry<'a> {
+    url: Option<Cow<'a, str>>,
+    title: Option<Cow<'a, str>>,
+}
+
+fn parse_tab(cursor: &mut Cursor<'_>, window_index: usize) -> Result<Option<Tab>, ScanError> {
+    let mut entries: Option<Vec<TabEntry<'_>>> = None;
+    let mut index: Option<i64> = None;
+    let mut pinned: Option<bool> = None;
+
+    cursor.for_each_object_entry(|cur, key| {
+        match key.as_ref() {
+            "entries" => entries = parse_tab_entries(cur)?,
+            "index" => index = cur.read_swift_int()?,
+            "pinned" => pinned = cur.read_swift_bool()?,
+            _ => cur.skip_value()?,
+        }
+        Ok(())
+    })?;
+
+    let Some(entries) = entries else { return Ok(None) };
+    let count = i64::try_from(entries.len()).unwrap_or(i64::MAX);
+    if count == 0 {
+        return Ok(None);
+    }
+    let idx = index.unwrap_or(count).clamp(1, count).saturating_sub(1);
+    let Some(entry) = usize::try_from(idx).ok().and_then(|i| entries.get(i)) else {
+        return Ok(None);
+    };
+    let Some(text) = entry.url.as_deref().and_then(url::importable) else {
+        return Ok(None);
+    };
+    Ok(Some(Tab {
+        url: text.to_owned(),
+        title: entry.title.as_deref().filter(|t| !t.is_empty()).map(str::to_owned),
+        window: window_index,
+        pinned: pinned.unwrap_or(false),
+    }))
+}
+
+fn parse_tab_entries<'a>(cursor: &mut Cursor<'a>) -> Result<Option<Vec<TabEntry<'a>>>, ScanError> {
+    cursor.skip_ws();
+    if cursor.peek() != Some(b'[') {
+        cursor.skip_value()?;
+        return Ok(None);
+    }
+    let mut all_objects = true;
+    let mut entries = Vec::new();
+    cursor.for_each_array_elem(|cur| {
+        cur.skip_ws();
+        if all_objects && cur.peek() == Some(b'{') {
+            let mut url = None;
+            let mut title = None;
+            cur.for_each_object_entry(|c, k| {
+                match k.as_ref() {
+                    "url" => url = c.read_opt_str()?,
+                    "title" => title = c.read_opt_str()?,
+                    _ => c.skip_value()?,
+                }
+                Ok(())
+            })?;
+            entries.push(TabEntry { url, title });
+            Ok(())
+        } else {
+            all_objects = false;
+            cur.skip_value()
+        }
+    })?;
+    Ok(all_objects.then_some(entries))
 }
 
 /// A profile's default search engine from `search.json.mozlz4`.
@@ -206,16 +348,40 @@ pub fn search_engine_json(data: &[u8]) -> Option<SearchEngine> {
 /// query.
 fn template(entry: &Object) -> Option<String> {
     let template = json::string(entry.get("template"))?;
-    let params: Vec<String> = json::objects(entry.get("params"))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|p| {
-            Some(format!("{}={}", json::string(p.get("name"))?, json::string(p.get("value"))?))
-        })
-        .collect();
-    if params.is_empty() {
+    let Some(raw_params) = entry.get("params").and_then(serde_json::Value::as_array) else {
+        return Some(template.to_owned());
+    };
+    if !raw_params.iter().all(serde_json::Value::is_object) {
         return Some(template.to_owned());
     }
-    let joiner = if template.contains('?') { '&' } else { '?' };
-    Some(format!("{template}{joiner}{}", params.join("&")))
+    let mut out: Option<String> = None;
+    for value in raw_params {
+        let Some(p) = value.as_object() else { continue };
+        let (Some(name), Some(val)) = (json::string(p.get("name")), json::string(p.get("value")))
+        else {
+            continue;
+        };
+        let buf = match out.as_mut() {
+            Some(buf) => {
+                buf.push('&');
+                buf
+            }
+            None => {
+                let mut buf = String::with_capacity(
+                    template
+                        .len()
+                        .saturating_add(name.len())
+                        .saturating_add(val.len())
+                        .saturating_add(16),
+                );
+                buf.push_str(template);
+                buf.push(if template.contains('?') { '&' } else { '?' });
+                out.insert(buf)
+            }
+        };
+        buf.push_str(name);
+        buf.push('=');
+        buf.push_str(val);
+    }
+    Some(out.unwrap_or_else(|| template.to_owned()))
 }

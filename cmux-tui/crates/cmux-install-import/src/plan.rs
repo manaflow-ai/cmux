@@ -76,16 +76,42 @@ impl Category {
     /// A category id; `chief` names both Chief categories' first,
     /// `profiles` the browser profiles.
     pub fn from_id(id: &str) -> Option<Category> {
-        let id = id.trim().to_ascii_lowercase();
-        Category::ALL.into_iter().find(|category| category.id() == id).or(match id.as_str() {
-            "profiles" | "browser" => Some(Category::BrowserProfiles),
-            "memory" => Some(Category::ChiefMemory),
-            "chief" => Some(Category::ChiefProfile),
-            "theme" => Some(Category::Themes),
-            "keys" | "shortcuts" => Some(Category::Keybindings),
-            "layouts" => Some(Category::Workspaces),
-            _ => None,
-        })
+        let id = id.trim();
+        for category in Category::ALL {
+            if category.id().eq_ignore_ascii_case(id) {
+                return Some(category);
+            }
+        }
+        if id.eq_ignore_ascii_case("profiles") || id.eq_ignore_ascii_case("browser") {
+            Some(Category::BrowserProfiles)
+        } else if id.eq_ignore_ascii_case("memory") {
+            Some(Category::ChiefMemory)
+        } else if id.eq_ignore_ascii_case("chief") {
+            Some(Category::ChiefProfile)
+        } else if id.eq_ignore_ascii_case("theme") {
+            Some(Category::Themes)
+        } else if id.eq_ignore_ascii_case("keys") || id.eq_ignore_ascii_case("shortcuts") {
+            Some(Category::Keybindings)
+        } else if id.eq_ignore_ascii_case("layouts") {
+            Some(Category::Workspaces)
+        } else {
+            None
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Category::Settings => 0,
+            Category::Keybindings => 1,
+            Category::Themes => 2,
+            Category::Config => 3,
+            Category::Harnesses => 4,
+            Category::BrowserProfiles => 5,
+            Category::Workspaces => 6,
+            Category::ChiefProfile => 7,
+            Category::ChiefMemory => 8,
+            Category::Automations => 9,
+        }
     }
 
     /// Whether two shipped builds keep this apart (they share the config
@@ -276,26 +302,33 @@ impl Plan {
 }
 
 pub(crate) fn summarize(items: &[Item], steps: &[Step]) -> Vec<Count> {
-    Category::ALL
-        .into_iter()
-        .filter_map(|category| {
-            let mut count = Count { category: Some(category), ..Count::default() };
-            for item in items.iter().filter(|item| item.category == category) {
-                match item.action {
-                    Action::Add => count.add += 1,
-                    Action::Merge => {
-                        count.add += item.added.len();
-                        count.differs += item.differing.len();
-                    }
-                    Action::Differs => count.differs += 1,
-                    Action::Same => count.same += 1,
-                    Action::Shared => count.shared += 1,
-                    Action::Skip => {}
+    let mut counts: [Count; 10] = std::array::from_fn(|i| Count {
+        category: Category::ALL.get(i).copied(),
+        ..Count::default()
+    });
+    for item in items {
+        if let Some(count) = counts.get_mut(item.category.index()) {
+            match item.action {
+                Action::Add => count.add = count.add.saturating_add(1),
+                Action::Merge => {
+                    count.add = count.add.saturating_add(item.added.len());
+                    count.differs = count.differs.saturating_add(item.differing.len());
                 }
+                Action::Differs => count.differs = count.differs.saturating_add(1),
+                Action::Same => count.same = count.same.saturating_add(1),
+                Action::Shared => count.shared = count.shared.saturating_add(1),
+                Action::Skip => {}
             }
-            count.steps = steps.iter().filter(|step| step.category() == category).count();
-            (count != Count { category: Some(category), ..Count::default() }).then_some(count)
-        })
+        }
+    }
+    for step in steps {
+        if let Some(count) = counts.get_mut(step.category().index()) {
+            count.steps = count.steps.saturating_add(1);
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|c| c.add != 0 || c.differs != 0 || c.same != 0 || c.shared != 0 || c.steps != 0)
         .collect()
 }
 

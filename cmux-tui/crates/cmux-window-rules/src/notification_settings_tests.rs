@@ -578,3 +578,12 @@ fn css_hex_refuses_anything_else() {
         assert_eq!(css_hex(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn css_hex_and_quiet_hours_handle_unicode_blanks_and_signs() {
+    assert_eq!(css_hex("\u{00A0}#0fA\u{2003}"), Some(Rgb { hex: 0x00FFAA, alpha: 1.0 }));
+    assert_eq!(quiet_hours_minutes("12::30"), Some(12 * 60 + 30));
+    assert_eq!(quiet_hours_minutes("+07:+05"), Some(7 * 60 + 5));
+    assert_eq!(quiet_hours_minutes("-1:00"), None);
+    assert_eq!(quiet_hours_minutes("12:30:00"), None);
+}

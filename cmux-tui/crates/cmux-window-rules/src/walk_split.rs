@@ -57,11 +57,12 @@ pub struct Bundle {
 
 fn fnv1a(parts: &[&[u8]]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in parts {
-        for byte in part.iter().chain(std::iter::once(&0u8)) {
-            hash ^= u64::from(*byte);
+    for &part in parts {
+        for &byte in part {
+            hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
 }
@@ -78,16 +79,21 @@ fn arm_index(slot: &Slot, install_key: &str) -> usize {
 }
 
 fn bundle_for(slots: &[Slot], install_key: &str) -> Bundle {
-    let indices: Vec<usize> = slots.iter().map(|slot| arm_index(slot, install_key)).collect();
-    let id = format!("wb{VERSION}-{}", indices.iter().map(|i| i.to_string()).collect::<String>());
-    let arms = slots
-        .iter()
-        .zip(&indices)
-        .map(|(slot, &i)| {
-            let arm = slot.arms.get(i).or_else(|| slot.arms.first()).copied().unwrap_or_default();
-            (slot.id.to_string(), arm.to_string())
-        })
-        .collect();
+    use std::fmt::Write as _;
+    let mut id = String::with_capacity(4usize.saturating_add(slots.len()));
+    let _ = write!(id, "wb{VERSION}-");
+    let mut arms = BTreeMap::new();
+    for slot in slots {
+        let i = arm_index(slot, install_key);
+        if i < 10 {
+            #[allow(clippy::cast_possible_truncation, reason = "i < 10 fits in u8")]
+            id.push((b'0' + i as u8) as char);
+        } else {
+            let _ = write!(id, "{i}");
+        }
+        let arm = slot.arms.get(i).or_else(|| slot.arms.first()).copied().unwrap_or_default();
+        arms.insert(slot.id.to_owned(), arm.to_owned());
+    }
     Bundle { id, arms }
 }
 
@@ -133,7 +139,10 @@ pub struct Tally {
 pub fn tally(records: &[Outcome]) -> BTreeMap<String, Tally> {
     let mut counts: BTreeMap<String, Tally> = BTreeMap::new();
     for record in records.iter().filter(|record| record.version == VERSION) {
-        let entry = counts.entry(record.bundle.clone()).or_default();
+        let entry = match counts.get_mut(record.bundle.as_str()) {
+            Some(entry) => entry,
+            None => counts.entry(record.bundle.clone()).or_default(),
+        };
         match record.ending {
             Ending::Started => entry.started += 1,
             Ending::Completed => entry.completed += 1,
@@ -141,6 +150,36 @@ pub fn tally(records: &[Outcome]) -> BTreeMap<String, Tally> {
         }
     }
     counts
+}
+
+/// Strips `"wb{VERSION}-"` without allocating.
+#[inline]
+fn strip_version_prefix(bundle: &str) -> Option<&[u8]> {
+    let rest = bundle.strip_prefix("wb")?;
+    let (ver, digits) = rest.split_once('-')?;
+    if ver.parse::<u32>().ok() != Some(VERSION) {
+        return None;
+    }
+    Some(digits.as_bytes())
+}
+
+/// Validates that `bundle` decodes against `slots` and returns the raw ASCII digit slice.
+#[inline]
+fn decode_digits<'a>(slots: &[Slot], bundle: &'a str) -> Option<&'a [u8]> {
+    let digits = strip_version_prefix(bundle)?;
+    if digits.len() != slots.len() {
+        return None;
+    }
+    for (slot, &b) in slots.iter().zip(digits) {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        let idx = usize::from(b - b'0');
+        if idx >= slot.arms.len() {
+            return None;
+        }
+    }
+    Some(digits)
 }
 
 /// The arm each slot shows for `bundle` (`wb1-` then one arm index per slot),
@@ -151,18 +190,13 @@ pub fn arms_of(bundle: &str) -> Option<BTreeMap<String, String>> {
 }
 
 fn arms_of_in(slots: &[Slot], bundle: &str) -> Option<BTreeMap<String, String>> {
-    let digits = bundle.strip_prefix(&format!("wb{VERSION}-"))?;
-    if digits.len() != slots.len() {
-        return None;
+    let digits = decode_digits(slots, bundle)?;
+    let mut map = BTreeMap::new();
+    for (slot, &b) in slots.iter().zip(digits) {
+        let arm = slot.arms.get(usize::from(b - b'0'))?;
+        map.insert(slot.id.to_owned(), (*arm).to_owned());
     }
-    slots
-        .iter()
-        .zip(digits.chars())
-        .map(|(slot, digit)| {
-            let arm = slot.arms.get(digit.to_digit(10)? as usize)?;
-            Some((slot.id.to_string(), arm.to_string()))
-        })
-        .collect()
+    Some(map)
 }
 
 /// What a split is read on, per arm: every slot, every arm it showed, the
@@ -187,13 +221,22 @@ fn readback_in(slots: &[Slot], records: &[Outcome]) -> ArmReadback {
     let mut out = ArmReadback::default();
     for record in records {
         out.records += 1;
-        let arms = if record.version == VERSION { arms_of_in(slots, &record.bundle) } else { None };
-        let Some(arms) = arms else {
+        let digits =
+            if record.version == VERSION { decode_digits(slots, &record.bundle) } else { None };
+        let Some(digits) = digits else {
             out.unread += 1;
             continue;
         };
-        for (slot, arm) in arms {
-            let entry = out.by_arm.entry(slot).or_default().entry(arm).or_default();
+        for (slot, &b) in slots.iter().zip(digits) {
+            let Some(&arm) = slot.arms.get(usize::from(b - b'0')) else { continue };
+            let arm_map = match out.by_arm.get_mut(slot.id) {
+                Some(m) => m,
+                None => out.by_arm.entry(slot.id.to_owned()).or_default(),
+            };
+            let entry = match arm_map.get_mut(arm) {
+                Some(t) => t,
+                None => arm_map.entry(arm.to_owned()).or_default(),
+            };
             match record.ending {
                 Ending::Started => entry.started += 1,
                 Ending::Completed => entry.completed += 1,

@@ -81,46 +81,137 @@ pub struct Rgb {
     pub alpha: f64,
 }
 
+const HEX_LUT: [u8; 256] = [
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+];
+
+#[inline]
+fn trim_swift_whitespaces(text: &str) -> &str {
+    if text.is_ascii() {
+        let bytes = text.as_bytes();
+        let mut start = 0usize;
+        let mut end = bytes.len();
+        while let Some(&b) = bytes.get(start) {
+            if b == b' ' || b == b'\t' {
+                start = start.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        while end > start {
+            if let Some(&b) = bytes.get(end.saturating_sub(1))
+                && (b == b' ' || b == b'\t')
+            {
+                end = end.saturating_sub(1);
+            } else {
+                break;
+            }
+        }
+        text.get(start..end).unwrap_or("")
+    } else {
+        text.trim_matches(|c: char| {
+            c.is_whitespace()
+                && !matches!(
+                    c,
+                    '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                )
+        })
+    }
+}
+
 /// `ThemeRGB(cssHex:)`: the `#` is optional, blanks around it (`CharacterSet.whitespaces`: tabs
 /// and space separators, not line breaks) are trimmed; nil for anything else.
 pub fn css_hex(text: &str) -> Option<Rgb> {
-    let trimmed = text.trim_matches(|c: char| {
-        c.is_whitespace()
-            && !matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}')
-    });
-    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
-    let count = digits.chars().count();
-    if ![3, 6, 8].contains(&count) || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+    let trimmed = trim_swift_whitespaces(text);
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed).as_bytes();
+    let count = digits.len();
+    if !matches!(count, 3 | 6 | 8) {
         return None;
     }
-    let mut value = u64::from_str_radix(digits, 16).ok()?;
+    let mut value = 0u32;
+    for &b in digits {
+        let nibble = HEX_LUT.get(usize::from(b)).copied().unwrap_or(0xFF);
+        if nibble == 0xFF {
+            return None;
+        }
+        value = (value << 4) | u32::from(nibble);
+    }
     if count == 3 {
         let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
         value = ((r * 17) << 16) | ((g * 17) << 8) | (b * 17);
     }
-    let alpha = if count == 8 { (value & 0xFF) as f64 / 255.0 } else { 1.0 };
+    let alpha = if count == 8 { f64::from(value & 0xFF) / 255.0 } else { 1.0 };
     if count == 8 {
         value >>= 8;
     }
-    Some(Rgb { hex: value as u32, alpha })
+    Some(Rgb { hex: value, alpha })
 }
 
 /// `QuietHours.minutes`: `"HH:MM"` as minutes after midnight. As Swift's `split(separator:)`,
 /// empty pieces are skipped (`"12::30"` reads as 12:30) and a number may carry a sign.
 pub fn quiet_hours_minutes(text: &str) -> Option<i64> {
-    let parts: Vec<&str> = text.split(':').filter(|part| !part.is_empty()).collect();
-    let [hour, minute] = parts.as_slice() else { return None };
+    // Fast path for standard 5-byte "HH:MM" (e.g. "22:30", "08:00").
+    if let [h0, h1, b':', m0, m1] = *text.as_bytes()
+        && h0.is_ascii_digit()
+        && h1.is_ascii_digit()
+        && m0.is_ascii_digit()
+        && m1.is_ascii_digit()
+    {
+        let hour = i64::from(h0 - b'0') * 10 + i64::from(h1 - b'0');
+        let minute = i64::from(m0 - b'0') * 10 + i64::from(m1 - b'0');
+        return ((0..=23).contains(&hour) && (0..=59).contains(&minute))
+            .then_some(hour * 60 + minute);
+    }
+    let mut parts = text.split(':').filter(|part| !part.is_empty());
+    let hour = parts.next()?;
+    let minute = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
     let (hour, minute) = (swift_int(hour)?, swift_int(minute)?);
     ((0..=23).contains(&hour) && (0..=59).contains(&minute)).then_some(hour * 60 + minute)
 }
 
 /// Swift's `Int(String)`: optional sign, ASCII digits only.
 fn swift_int(text: &str) -> Option<i64> {
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    let (neg, digits) = if let Some(rest) = text.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = text.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, text)
+    };
+    if digits.is_empty() {
         return None;
     }
-    text.parse().ok()
+    let mut acc: i64 = 0;
+    for &b in digits.as_bytes() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        let d = i64::from(b - b'0');
+        acc = if neg {
+            acc.checked_mul(10)?.checked_sub(d)?
+        } else {
+            acc.checked_mul(10)?.checked_add(d)?
+        };
+    }
+    Some(acc)
 }
 
 /// A daily quiet window, minutes after midnight.
@@ -147,9 +238,8 @@ impl SoundRule {
     }
 }
 
-fn unknown_event_message() -> String {
-    format!("unknown event; expected one of {}", SOUND_EVENTS.join(", "))
-}
+const UNKNOWN_EVENT_MESSAGE: &str =
+    "unknown event; expected one of finished, needsInput, error, bell, message";
 
 /// `NotificationSoundRule.parse`: a plain string is `{"sound": value}`; nil, with a problem, when
 /// `value` is neither a string nor an object; a bad member is dropped with a problem and the rest
@@ -163,42 +253,40 @@ pub fn parse_sound_rule(value: &Value, problems: &mut Vec<String>) -> Option<Sou
         return None;
     };
     let mut rule = SoundRule::default();
-    for (key, member) in sorted(members) {
-        match key.as_str() {
-            "sound" => match member.as_str() {
-                Some(text) => rule.sound = Some(text.to_owned()),
-                None => problems.push("sound: expected a string".to_owned()),
-            },
-            "volume" => match member.as_f64().filter(|number| number.is_finite()) {
-                Some(number) => {
-                    rule.volume = Some(number.clamp(0.0, 1.0));
-                    if !(0.0..=1.0).contains(&number) {
-                        problems.push("volume: clamped to 0...1".to_owned());
-                    }
-                }
-                None => problems.push("volume: expected a number from 0 to 1".to_owned()),
-            },
-            "events" => {
-                let Some(events) = member.as_object() else {
-                    problems.push("events: expected an object".to_owned());
-                    continue;
-                };
-                for (name, sound) in sorted(events) {
-                    if !SOUND_EVENTS.contains(&name.as_str()) {
-                        problems.push(format!("events.{name}: {}", unknown_event_message()));
-                        continue;
-                    }
-                    match sound.as_str() {
-                        Some(text) => {
-                            rule.events.insert(name.clone(), text.to_owned());
-                        }
-                        None => problems.push(format!("events.{name}: expected a string")),
-                    }
+    for_each_sorted(members, |key, member| match key {
+        "sound" => match member.as_str() {
+            Some(text) => rule.sound = Some(text.to_owned()),
+            None => problems.push("sound: expected a string".to_owned()),
+        },
+        "volume" => match member.as_f64().filter(|number| number.is_finite()) {
+            Some(number) => {
+                rule.volume = Some(number.clamp(0.0, 1.0));
+                if !(0.0..=1.0).contains(&number) {
+                    problems.push("volume: clamped to 0...1".to_owned());
                 }
             }
-            _ => problems.push(format!("{key}: unknown key")),
+            None => problems.push("volume: expected a number from 0 to 1".to_owned()),
+        },
+        "events" => {
+            let Some(events) = member.as_object() else {
+                problems.push("events: expected an object".to_owned());
+                return;
+            };
+            for_each_sorted(events, |name, sound| {
+                if !SOUND_EVENTS.contains(&name) {
+                    problems.push(format!("events.{name}: {UNKNOWN_EVENT_MESSAGE}"));
+                    return;
+                }
+                match sound.as_str() {
+                    Some(text) => {
+                        rule.events.insert(name.to_owned(), text.to_owned());
+                    }
+                    None => problems.push(format!("events.{name}: expected a string")),
+                }
+            });
         }
-    }
+        _ => problems.push(format!("{key}: unknown key")),
+    });
     Some(rule)
 }
 
@@ -315,10 +403,33 @@ pub struct Parsed {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-fn sorted(members: &Map<String, Value>) -> Vec<(&String, &Value)> {
-    let mut entries: Vec<_> = members.iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(b.0));
-    entries
+/// Visits `(key, value)` pairs in sorted key order with zero allocations when the map is already
+/// sorted (always true for `serde_json`'s default `BTreeMap` backing), falling back to a sorted
+/// temporary vec if `preserve_order` is enabled.
+fn for_each_sorted(members: &Map<String, Value>, mut f: impl FnMut(&str, &Value)) {
+    let mut prev: Option<&str> = None;
+    let mut is_sorted = true;
+    for k in members.keys() {
+        if let Some(p) = prev
+            && p > k.as_str()
+        {
+            is_sorted = false;
+            break;
+        }
+        prev = Some(k.as_str());
+    }
+    if is_sorted {
+        for (k, v) in members {
+            f(k.as_str(), v);
+        }
+    } else {
+        let mut entries: Vec<(&str, &Value)> =
+            members.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        entries.sort_unstable_by_key(|&(k, _)| k);
+        for (k, v) in entries {
+            f(k, v);
+        }
+    }
 }
 
 fn value_at<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
@@ -335,27 +446,50 @@ fn swift_double(value: f64) -> String {
 }
 
 /// `ConfigFieldReader`: one cmux.json object's typed fields; each bad value records a diagnostic
-/// in `diagnostics` (appended to the parse's where the Swift reader appended its own).
-struct Reader<'a> {
+/// directly into `diagnostics` without allocating a dotted prefix unless a diagnostic fires.
+struct Reader<'a, 'd> {
     members: &'a Map<String, Value>,
-    path: String,
-    diagnostics: Vec<Diagnostic>,
+    path: &'a [&'a str],
+    diagnostics: &'d mut Vec<Diagnostic>,
 }
 
-impl<'a> Reader<'a> {
-    /// The object at `path`, or nil (with a diagnostic when it is not an object).
-    fn at(root: &'a Value, path: &[&str], diagnostics: &mut Vec<Diagnostic>) -> Option<Self> {
-        let value = value_at(root, path)?;
-        let dotted = path.join(".");
+fn format_path(prefix: &[&str], leaf: Option<&str>) -> String {
+    let mut len = leaf.map_or(0, |l| l.len().saturating_add(1));
+    for seg in prefix {
+        len = len.saturating_add(seg.len()).saturating_add(1);
+    }
+    let mut out = String::with_capacity(len);
+    for (i, seg) in prefix.iter().enumerate() {
+        if i > 0 {
+            out.push('.');
+        }
+        out.push_str(seg);
+    }
+    if let Some(leaf) = leaf {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(leaf);
+    }
+    out
+}
+
+impl<'a, 'd> Reader<'a, 'd> {
+    /// The object at `value`, or nil (with a diagnostic when it is not an object).
+    fn from_value(
+        value: &'a Value,
+        path: &'a [&'a str],
+        diagnostics: &'d mut Vec<Diagnostic>,
+    ) -> Option<Self> {
         let Some(members) = value.as_object() else {
-            diagnostics.push(Diagnostic::invalid(dotted, "expected an object"));
+            diagnostics.push(Diagnostic::invalid(format_path(path, None), "expected an object"));
             return None;
         };
-        Some(Self { members, path: dotted, diagnostics: Vec::new() })
+        Some(Self { members, path, diagnostics })
     }
 
     fn fail(&mut self, key: &str, message: impl Into<String>) {
-        self.diagnostics.push(Diagnostic::invalid(format!("{}.{key}", self.path), message));
+        self.diagnostics.push(Diagnostic::invalid(format_path(self.path, Some(key)), message));
     }
 
     fn bool(&mut self, key: &str) -> Option<bool> {
@@ -384,8 +518,16 @@ impl<'a> Reader<'a> {
         match value.as_str().filter(|text| cases.contains(text)) {
             Some(text) => Some(text.to_owned()),
             None => {
-                let listed: Vec<String> = cases.iter().map(|case| format!("\"{case}\"")).collect();
-                self.fail(key, format!("expected one of {}", listed.join(", ")));
+                let mut msg = String::from("expected one of ");
+                for (i, case) in cases.iter().enumerate() {
+                    if i > 0 {
+                        msg.push_str(", ");
+                    }
+                    msg.push('"');
+                    msg.push_str(case);
+                    msg.push('"');
+                }
+                self.fail(key, msg);
                 None
             }
         }
@@ -427,57 +569,71 @@ impl<'a> Reader<'a> {
 pub fn parse(root: &Value) -> Parsed {
     let mut diagnostics = Vec::new();
     let mut prefs = Prefs { feed_mirror: feed_mirror(root, &mut diagnostics), ..Prefs::default() };
-    let Some(mut reader) = Reader::at(root, &["notifications"], &mut diagnostics) else {
+    let Some(notif_val) = root.as_object().and_then(|o| o.get("notifications")) else {
         return Parsed { prefs, diagnostics };
     };
-    if let Some(value) = reader.choice("dismissal", &DISMISSALS) {
-        prefs.dismissal = value;
-    }
-    if let Some(value) = reader.number("timeoutSeconds", TIMEOUT_RANGE) {
-        prefs.timeout_seconds = value;
-    }
-    if let Some(value) = reader.choice("desktop", &DESKTOP_MODES) {
-        prefs.desktop = value;
-    }
-    if let Some(value) = reader.string("sound") {
-        prefs.sound = value;
-    }
-    if let Some(value) = reader.number("suppressWhileTypingSeconds", TYPING_RANGE) {
-        prefs.suppress_while_typing_seconds = value;
-    }
-    if let Some(value) = reader.bool("dockBadge") {
-        prefs.dock_badge = value;
-    }
-    if let Some(value) = reader.choice("dockBounce", &DOCK_BOUNCES) {
-        prefs.dock_bounce = value;
-    }
-    if let Some(value) = reader.choice("showPreviews", &PREVIEWS) {
-        prefs.show_previews = value;
-    }
-    diagnostics.append(&mut reader.diagnostics);
-    if let Some(mut toast) = Reader::at(root, &["notifications", "toast"], &mut diagnostics) {
-        if let Some(value) = toast.choice("style", &TOAST_STYLES) {
-            prefs.toast_style = value;
-        }
-        diagnostics.append(&mut toast.diagnostics);
-    }
-    prefs.quiet_hours = quiet_hours(root, &mut diagnostics);
-    prefs.muted_workspaces = muted_workspaces(root, &mut diagnostics);
-    prefs.sounds = sounds(root, &mut diagnostics);
-    for source in SOURCES {
-        let Some(mut entry) =
-            Reader::at(root, &["notifications", "sources", source], &mut diagnostics)
+    let notif_members = {
+        let Some(mut reader) = Reader::from_value(notif_val, &["notifications"], &mut diagnostics)
         else {
-            continue;
+            return Parsed { prefs, diagnostics };
         };
-        let overrides = SourceOverrides {
-            dismissal: entry.choice("dismissal", &DISMISSALS),
-            color: entry.color("color").flatten(),
-            sound: entry.string("sound"),
-            desktop: entry.bool("desktop"),
-        };
-        diagnostics.append(&mut entry.diagnostics);
-        prefs.sources.insert(source.to_owned(), overrides);
+        if let Some(value) = reader.choice("dismissal", &DISMISSALS) {
+            prefs.dismissal = value;
+        }
+        if let Some(value) = reader.number("timeoutSeconds", TIMEOUT_RANGE) {
+            prefs.timeout_seconds = value;
+        }
+        if let Some(value) = reader.choice("desktop", &DESKTOP_MODES) {
+            prefs.desktop = value;
+        }
+        if let Some(value) = reader.string("sound") {
+            prefs.sound = value;
+        }
+        if let Some(value) = reader.number("suppressWhileTypingSeconds", TYPING_RANGE) {
+            prefs.suppress_while_typing_seconds = value;
+        }
+        if let Some(value) = reader.bool("dockBadge") {
+            prefs.dock_badge = value;
+        }
+        if let Some(value) = reader.choice("dockBounce", &DOCK_BOUNCES) {
+            prefs.dock_bounce = value;
+        }
+        if let Some(value) = reader.choice("showPreviews", &PREVIEWS) {
+            prefs.show_previews = value;
+        }
+        reader.members
+    };
+    if let Some(toast_val) = notif_members.get("toast")
+        && let Some(mut toast) =
+            Reader::from_value(toast_val, &["notifications", "toast"], &mut diagnostics)
+        && let Some(value) = toast.choice("style", &TOAST_STYLES)
+    {
+        prefs.toast_style = value;
+    }
+    if let Some(qh_val) = notif_members.get("quietHours") {
+        prefs.quiet_hours = quiet_hours_value(qh_val, &mut diagnostics);
+    }
+    if let Some(muted_val) = notif_members.get("mutedWorkspaces") {
+        prefs.muted_workspaces = muted_workspaces_value(muted_val, &mut diagnostics);
+    }
+    if let Some(sounds_val) = notif_members.get("sounds") {
+        prefs.sounds = sounds_from_value(sounds_val, &mut diagnostics);
+    }
+    if let Some(sources_map) = notif_members.get("sources").and_then(Value::as_object) {
+        for source in SOURCES {
+            let Some(src_val) = sources_map.get(source) else { continue };
+            let path = ["notifications", "sources", source];
+            let Some(mut entry) = Reader::from_value(src_val, &path, &mut diagnostics) else {
+                continue;
+            };
+            let overrides = SourceOverrides {
+                dismissal: entry.choice("dismissal", &DISMISSALS),
+                color: entry.color("color").flatten(),
+                sound: entry.string("sound"),
+                desktop: entry.bool("desktop"),
+            };
+            prefs.sources.insert(source.to_owned(), overrides);
+        }
     }
     Parsed { prefs, diagnostics }
 }
@@ -485,13 +641,24 @@ pub fn parse(root: &Value) -> Parsed {
 /// `feed.mirrorNotifications.{agents, terminal}` and `feed.agentPermissionPrompts`.
 pub fn feed_mirror(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> FeedMirror {
     let mut mirror = FeedMirror::default();
-    if let Some(mut feed) = Reader::at(root, &["feed"], diagnostics) {
+    let Some(feed_val) = root.as_object().and_then(|o| o.get("feed")) else {
+        return mirror;
+    };
+    let feed_members = {
+        let Some(mut feed) = Reader::from_value(feed_val, &["feed"], diagnostics) else {
+            return mirror;
+        };
         if let Some(value) = feed.bool("agentPermissionPrompts") {
             mirror.agent_permission_prompts = value;
         }
-        diagnostics.append(&mut feed.diagnostics);
-    }
-    let Some(mut reader) = Reader::at(root, &["feed", "mirrorNotifications"], diagnostics) else {
+        feed.members
+    };
+    let Some(mirror_val) = feed_members.get("mirrorNotifications") else {
+        return mirror;
+    };
+    let Some(mut reader) =
+        Reader::from_value(mirror_val, &["feed", "mirrorNotifications"], diagnostics)
+    else {
         return mirror;
     };
     if let Some(value) = reader.bool("agents") {
@@ -500,12 +667,10 @@ pub fn feed_mirror(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> FeedMirro
     if let Some(value) = reader.choice("terminal", &TERMINAL_MIRRORS) {
         mirror.terminal = value;
     }
-    diagnostics.append(&mut reader.diagnostics);
     mirror
 }
 
-fn quiet_hours(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> Option<QuietHours> {
-    let value = value_at(root, &["notifications", "quietHours"])?;
+fn quiet_hours_value(value: &Value, diagnostics: &mut Vec<Diagnostic>) -> Option<QuietHours> {
     if value.is_null() {
         return None;
     }
@@ -522,10 +687,7 @@ fn quiet_hours(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> Option<QuietH
     }
 }
 
-fn muted_workspaces(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> BTreeSet<String> {
-    let Some(value) = value_at(root, &["notifications", "mutedWorkspaces"]) else {
-        return BTreeSet::new();
-    };
+fn muted_workspaces_value(value: &Value, diagnostics: &mut Vec<Diagnostic>) -> BTreeSet<String> {
     let Some(items) = value.as_array() else {
         diagnostics.push(Diagnostic::invalid(
             "notifications.mutedWorkspaces",
@@ -534,85 +696,126 @@ fn muted_workspaces(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> BTreeSet
         return BTreeSet::new();
     };
     // A bad item is dropped with a diagnostic; the valid ids still apply.
-    let ids: Vec<&str> =
-        items.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).collect();
-    if ids.len() != items.len() {
+    let mut set = BTreeSet::new();
+    let mut had_bad = false;
+    for item in items {
+        if let Some(id) = item.as_str().filter(|id| !id.is_empty()) {
+            if !set.contains(id) {
+                set.insert(id.to_owned());
+            }
+        } else {
+            had_bad = true;
+        }
+    }
+    if had_bad {
         diagnostics.push(Diagnostic::invalid(
             "notifications.mutedWorkspaces",
             "expected workspace ids (non-empty strings)",
         ));
     }
-    ids.into_iter().map(str::to_owned).collect()
+    set
 }
 
 /// `notifications.sounds`.
 pub fn sounds(root: &Value, diagnostics: &mut Vec<Diagnostic>) -> SoundPrefs {
+    match value_at(root, &["notifications", "sounds"]) {
+        Some(value) => sounds_from_value(value, diagnostics),
+        None => SoundPrefs::default(),
+    }
+}
+
+fn sounds_from_value(sounds_val: &Value, diagnostics: &mut Vec<Diagnostic>) -> SoundPrefs {
     let mut sounds = SoundPrefs::default();
-    let Some(mut reader) = Reader::at(root, &["notifications", "sounds"], diagnostics) else {
-        return sounds;
-    };
-    if let Some(value) = reader.number("volume", VOLUME_RANGE) {
-        sounds.volume = value;
-    }
-    if let Some(value) = reader.number("maxSeconds", MAX_SECONDS_RANGE) {
-        sounds.max_seconds = value;
-    }
-    if let Some(value) = reader.choice("when", &SOUND_TIMINGS) {
-        sounds.when = value;
-    }
-    if let Some(value) = reader.number("cooldownSeconds", COOLDOWN_RANGE) {
-        sounds.cooldown_seconds = value;
-    }
-    diagnostics.append(&mut reader.diagnostics);
-    if let Some(mut events) = Reader::at(root, &["notifications", "sounds", "events"], diagnostics)
-    {
-        let names: Vec<String> = events.members.keys().cloned().collect();
-        let mut sorted_names = names;
-        sorted_names.sort();
-        for name in sorted_names {
-            if !SOUND_EVENTS.contains(&name.as_str()) {
-                diagnostics.push(Diagnostic::invalid(
-                    format!("notifications.sounds.events.{name}"),
-                    unknown_event_message(),
-                ));
-                continue;
-            }
-            if let Some(sound) = events.string(&name) {
-                sounds.events.insert(name, sound);
-            }
+    let sounds_members = {
+        let Some(mut reader) =
+            Reader::from_value(sounds_val, &["notifications", "sounds"], diagnostics)
+        else {
+            return sounds;
+        };
+        if let Some(value) = reader.number("volume", VOLUME_RANGE) {
+            sounds.volume = value;
         }
-        diagnostics.append(&mut events.diagnostics);
+        if let Some(value) = reader.number("maxSeconds", MAX_SECONDS_RANGE) {
+            sounds.max_seconds = value;
+        }
+        if let Some(value) = reader.choice("when", &SOUND_TIMINGS) {
+            sounds.when = value;
+        }
+        if let Some(value) = reader.number("cooldownSeconds", COOLDOWN_RANGE) {
+            sounds.cooldown_seconds = value;
+        }
+        reader.members
+    };
+    if let Some(events_val) = sounds_members.get("events") {
+        if let Some(events_map) = events_val.as_object() {
+            let mut deferred_diags: Vec<Diagnostic> = Vec::new();
+            for_each_sorted(events_map, |name, val| {
+                if !SOUND_EVENTS.contains(&name) {
+                    diagnostics.push(Diagnostic::invalid(
+                        format!("notifications.sounds.events.{name}"),
+                        UNKNOWN_EVENT_MESSAGE,
+                    ));
+                    return;
+                }
+                match val.as_str() {
+                    Some(sound) => {
+                        sounds.events.insert(name.to_owned(), sound.to_owned());
+                    }
+                    None => {
+                        deferred_diags.push(Diagnostic::invalid(
+                            format!("notifications.sounds.events.{name}"),
+                            "expected a string",
+                        ));
+                    }
+                }
+            });
+            diagnostics.append(&mut deferred_diags);
+        } else {
+            diagnostics
+                .push(Diagnostic::invalid("notifications.sounds.events", "expected an object"));
+        }
     }
-    sounds.groups = rules(root, "groups", diagnostics);
-    sounds.workspaces = rules(root, "workspaces", diagnostics);
+    sounds.groups = rules_from_parent(sounds_members, "groups", diagnostics);
+    sounds.workspaces = rules_from_parent(sounds_members, "workspaces", diagnostics);
     // Lowercased; of two names that lowercase alike, the first in sorted order wins.
-    for (name, rule) in rules(root, "agents", diagnostics) {
-        sounds.agents.entry(name.to_lowercase()).or_insert(rule);
+    for (name, rule) in rules_from_parent(sounds_members, "agents", diagnostics) {
+        let key = if name.bytes().all(|b| !b.is_ascii_uppercase()) && name.is_ascii() {
+            name
+        } else {
+            name.to_lowercase()
+        };
+        sounds.agents.entry(key).or_insert(rule);
     }
     sounds
 }
 
 /// The rules of one level map (`notifications.sounds.<key>`), by id or name; an empty rule is dropped.
-fn rules(
-    root: &Value,
+fn rules_from_parent(
+    sounds_members: &Map<String, Value>,
     key: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> BTreeMap<String, SoundRule> {
     let mut rules = BTreeMap::new();
-    let Some(reader) = Reader::at(root, &["notifications", "sounds", key], diagnostics) else {
+    let Some(val) = sounds_members.get(key) else {
         return rules;
     };
-    for (name, value) in sorted(reader.members) {
-        let mut problems = Vec::new();
+    let Some(members) = val.as_object() else {
+        diagnostics
+            .push(Diagnostic::invalid(format!("notifications.sounds.{key}"), "expected an object"));
+        return rules;
+    };
+    let mut problems = Vec::new();
+    for_each_sorted(members, |name, value| {
+        problems.clear();
         let rule = parse_sound_rule(value, &mut problems);
-        for problem in problems {
+        for problem in problems.drain(..) {
             diagnostics
                 .push(Diagnostic::invalid(format!("notifications.sounds.{key}.{name}"), problem));
         }
         if let Some(rule) = rule.filter(|rule| !rule.is_empty()) {
-            rules.insert(name.clone(), rule);
+            rules.insert(name.to_owned(), rule);
         }
-    }
+    });
     rules
 }
 
