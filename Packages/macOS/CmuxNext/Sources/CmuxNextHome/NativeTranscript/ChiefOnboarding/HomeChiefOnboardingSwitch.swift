@@ -7,6 +7,7 @@ final class HomeChiefOnboardingSwitch: NSView {
     private let knob = CALayer()
     private var scale: CGFloat = 1
     private var colors: (on: NSColor, off: NSColor) = (.systemGreen, .tertiaryLabelColor)
+    private(set) var cachedKnobShadowSide: CGFloat?
     var onToggle: (Bool) -> Void = { _ in }
     var isOn = false { didSet { if isOn != oldValue { paint(animated: window != nil); setAccessibilityValue(isOn) } } }
 
@@ -34,6 +35,7 @@ final class HomeChiefOnboardingSwitch: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func applyScale(_ scale: CGFloat) {
+        guard self.scale != scale else { return }
         self.scale = scale
         needsLayout = true
     }
@@ -56,7 +58,13 @@ final class HomeChiefOnboardingSwitch: NSView {
         let side = Self.knobSide * scale, inset = Self.knobInset * scale
         knob.frame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
         knob.cornerRadius = side / 2
-        knob.shadowPath = side > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: side, height: side)), cornerWidth: side / 2, cornerHeight: side / 2, transform: nil) : nil
+        if side <= 0 {
+            knob.shadowPath = nil
+            cachedKnobShadowSide = nil
+        } else if cachedKnobShadowSide != side || knob.shadowPath == nil {
+            cachedKnobShadowSide = side
+            knob.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: side, height: side)), cornerWidth: side / 2, cornerHeight: side / 2, transform: nil)
+        }
     }
 
     override func layout() {
