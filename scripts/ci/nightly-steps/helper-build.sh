@@ -60,6 +60,24 @@ if [[ "$helper_prefetches" != true && "${HELPER_CACHE_HIT:-false}" != true && "$
     bash scripts/ci/seed-zig-package-archives.sh "$zig_cache" ghostty || echo "::warning title=Ghostty CLI helper::seeding Zig's package cache from the mirror failed; Zig fetches what is missing"
   fi
 fi
-build_helper nightly-helper/ghostty
+scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-ghostty-helper.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+build_log="$scratch/build.log"
+if build_helper nightly-helper/ghostty 2>&1 | tee "$build_log"; then
+  :
+else
+  status=$?
+  # Zig can still have a cache manifest for a compiler-runtime archive that
+  # has disappeared. Retry the helper once with empty generated caches.
+  # Its existing package prefetch seeds the retry from the verified mirror.
+  if [[ "$helper_prefetches" != true || -z "${ZIG_GLOBAL_CACHE_DIR:-}" ]] ||
+      ! grep -Fq 'error: failed to parse archive: FileNotFound' "$build_log" ||
+      ! grep -F "note: while parsing ${ZIG_GLOBAL_CACHE_DIR%/}/o/" "$build_log" |
+        grep -E '/lib(compiler_rt|ubsan_rt)\.a$' >/dev/null; then
+    exit "$status"
+  fi
+  echo "::warning title=Ghostty CLI helper::Zig runtime archive missing from the shared cache; retrying once in job scratch"
+  ZIG_GLOBAL_CACHE_DIR="$scratch/global" ZIG_LOCAL_CACHE_DIR="$scratch/local" build_helper nightly-helper/ghostty
+fi
 # The provenance line resolve-nightly-ghostty-cli-helper reads later.
 echo "ghostty-cli-helper-build=$(git rev-parse HEAD)"
