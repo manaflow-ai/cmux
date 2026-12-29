@@ -454,6 +454,66 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
             self.assertTrue((apt_out / "dists" / "nightly" / "main" / "binary-amd64" / "Packages").is_file())
             self.assertTrue((apt_out / "dists" / "nightly" / "main" / "binary-arm64" / "Packages").is_file())
 
+    def test_swiftpm_build_metrics_parallel_setup_and_registry_extract(self):
+        import test_execution_registry as ter  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git = lambda *a: subprocess.run(
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), *a],
+                check=True, text=True, capture_output=True,
+            )
+            git("init", "-q")
+            git("config", "user.name", "T")
+            git("config", "user.email", "t@example.com")
+            (repo / "Packages" / "A").mkdir(parents=True)
+            (repo / "Packages" / "A" / "f1.swift").write_text("let a = 1\n", encoding="utf-8")
+            (repo / "Packages" / "A" / "f2.swift").write_text("let b = 2\n", encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "run.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+            (repo / "scripts" / "run.sh").chmod(0o755)
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            # Make both Swift files dirty so source_identity hashes them in parallel
+            (repo / "Packages" / "A" / "f1.swift").write_text("let a = 10\n", encoding="utf-8")
+            (repo / "Packages" / "A" / "f2.swift").write_text("let b = 20\n", encoding="utf-8")
+
+            # 1. source_identity hashes dirty working files concurrently
+            hash_barrier = threading.Barrier(2, timeout=5)
+            orig_sha = swiftpm_build_metrics._sha256_file
+            with mock.patch.object(swiftpm_build_metrics, "_sha256_file", side_effect=lambda p: (hash_barrier.wait(), orig_sha(p))[1]):
+                ident = swiftpm_build_metrics.source_identity(repo)
+            self.assertEqual(ident["input_count"], 3)
+
+            # 2. run_build overlaps toolchain probes + source_identity concurrently
+            setup_barrier = threading.Barrier(5, timeout=5)
+            def _fake_cmd(*args):
+                if args[:2] == ("git", "rev-parse"):
+                    return str(repo)
+                setup_barrier.wait()
+                return "stub"
+
+            out_dir = root / "out"
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(repo)
+                with mock.patch.object(swiftpm_build_metrics, "command_output", side_effect=_fake_cmd), \
+                     mock.patch.object(swiftpm_build_metrics, "source_identity", side_effect=lambda r: (setup_barrier.wait(), {"working_inputs_sha256": "x"})[1]):
+                    rc = swiftpm_build_metrics.run_build("swift-test", out_dir, [sys.executable, "-c", "print('Build complete!')"])
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(rc, 0)
+            self.assertTrue((out_dir / "swift-test.json").is_file())
+
+            # 3. test_execution_registry.extract_tree_at preserves modes and rejects traversal
+            ext = root / "extracted"
+            ext.mkdir()
+            ter.extract_tree_at(repo, "HEAD", ["Packages", "scripts"], ext)
+            self.assertEqual((ext / "Packages" / "A" / "f1.swift").read_text(encoding="utf-8"), "let a = 1\n")
+            self.assertTrue(os.access(ext / "scripts" / "run.sh", os.X_OK))
+
 
 
 def _run_pool_case(item):

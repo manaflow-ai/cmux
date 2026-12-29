@@ -113,8 +113,10 @@ def registry_sources(root: Path) -> list[tuple[str, str]]:
         sources.append((LEGACY, legacy.read_text(encoding="utf-8")))
     directory = root / FRAGMENTS
     if directory.is_dir():
-        for fragment in sorted(directory.glob("*.toml"), key=lambda item: item.name):
-            sources.append((f"{FRAGMENTS}/{fragment.name}", fragment.read_text(encoding="utf-8")))
+        with os.scandir(directory) as it:
+            names = sorted(entry.name for entry in it if entry.name.endswith(".toml"))
+        for name in names:
+            sources.append((f"{FRAGMENTS}/{name}", (directory / name).read_text(encoding="utf-8")))
     if not sources:
         raise FileNotFoundError(f"{root / FRAGMENTS}: no test execution registry (nor {LEGACY})")
     return sources
@@ -182,6 +184,9 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
     ).stdout
     offset = 0
     base = dest.resolve()
+    base_str = os.fspath(base)
+    base_prefix = base_str + os.sep
+    created_dirs: set[str] = {base_str}
     for mode, oid, path in files:
         end = batch.index(b"\n", offset)
         header = batch[offset:end].decode().split()
@@ -190,13 +195,17 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
         size = int(header[2])
         body = batch[end + 1:end + 1 + size]
         offset = end + 1 + size + 1
-        target = (base / path).resolve()
-        if base not in target.parents:
+        target_str = os.path.normpath(os.path.join(base_str, path))
+        if not target_str.startswith(base_prefix):
             raise ValueError(f"{ref}:{path}: path leaves the extraction directory")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(body)
+        parent_str = os.path.dirname(target_str)
+        if parent_str not in created_dirs:
+            os.makedirs(parent_str, exist_ok=True)
+            created_dirs.add(parent_str)
+        with open(target_str, "wb") as out_fh:
+            out_fh.write(body)
         if mode == "100755":
-            target.chmod(0o755)
+            os.chmod(target_str, 0o755)
 
 
 def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
