@@ -334,8 +334,7 @@ impl CookieBackups {
             let cookies = record.get("cookies").and_then(Value::as_array);
             let all_expired =
                 cookies.is_none_or(|list| list.iter().all(|cookie| expired(cookie, now_secs)));
-            if all_expired {
-                let _ = self.remove(&id);
+            if all_expired && self.remove(&id).is_ok() {
                 continue;
             }
             out.push(json!({

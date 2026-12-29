@@ -396,7 +396,6 @@ impl Masker {
             .iter()
             .chain(inner.numbers.iter())
             .map(|(value, _)| value.clone())
-            .filter(|value| value.len() >= 4)
             .collect();
         out.sort();
         out.dedup();

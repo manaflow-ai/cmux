@@ -129,3 +129,12 @@ fn vault_masker_cache_invalidates_and_bigram_index_handles_len1_overflow_and_esc
     assert_eq!(m_many.mask("hit secret_value_068 end"), "hit <secret:k68> end");
     assert_eq!(m_many.mask("no match here"), "no match here");
 }
+
+#[test]
+fn capture_needles_keeps_short_secrets() {
+    let mut vault = Vault::default();
+    let dom = vec!["example.com".to_owned()];
+    vault.set("pin", "a1b", &dom, false, false).expect("set short secret");
+    let needles = vault.masker().capture_needles();
+    assert!(needles.iter().any(|n| n == "a1b"));
+}
