@@ -203,3 +203,25 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() -> Res<()> 
     }
     Ok(())
 }
+
+#[test]
+fn parse_response_handles_mixed_case_headers_and_word_masked_frames() {
+    let r =
+        parse_response(b"HTTP/1.1 200 OK\r\ncOnTeNt-LeNgTh: 5\r\nX-Custom: ok\r\n\r\nhelloEXTRA")
+            .unwrap();
+    assert_eq!((r.status, r.body.as_slice()), (200, b"hello".as_slice()));
+    let c = parse_response(
+        b"HTTP/1.1 200 OK\r\ntRaNsFeR-eNcOdInG: gzip, ChUnKeD\r\n\r\n4\r\nrust\r\n0\r\n\r\n",
+    )
+    .unwrap();
+    assert_eq!(c.body, b"rust");
+
+    // Verify 8-byte word XOR masking across every remainder alignment (0..17 bytes).
+    for len in 0..=17 {
+        let payload: Vec<u8> = (0..len).map(|i| (i * 19 + 3) as u8).collect();
+        let frame = encode_frame(0x1, &payload).unwrap();
+        let (fin, op, back, used) = decode_frame(&frame).unwrap().unwrap();
+        assert!(fin);
+        assert_eq!((op, back, used), (0x1, payload, frame.len()));
+    }
+}
