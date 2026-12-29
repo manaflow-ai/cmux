@@ -50,7 +50,7 @@ pub enum Invocation {
 
 /// Reads the arguments after the executable's own name.
 pub fn parse(args: &[OsString]) -> Invocation {
-    if args.iter().all(|arg| arg.to_string_lossy().starts_with("-psn_")) {
+    if args.iter().all(|arg| arg.as_encoded_bytes().starts_with(b"-psn_")) {
         return Invocation::LaunchServicesOpen;
     }
     let Some((role, rest)) = args.split_first() else {
@@ -70,13 +70,19 @@ pub fn parse(args: &[OsString]) -> Invocation {
     }
 }
 
-/// The outermost `.app` directory among `path` and its ancestors: the app a nested helper, or a
-/// binary in `Contents/Resources/bin`, belongs to.
-pub fn outermost_app(path: &Path) -> Option<PathBuf> {
+/// Borrowed outermost `.app` ancestor, avoiding `PathBuf` allocation when callers only inspect
+/// or join against it.
+#[inline]
+fn outermost_app_ref(path: &Path) -> Option<&Path> {
     path.ancestors()
         .filter(|ancestor| ancestor.extension().is_some_and(|extension| extension == "app"))
         .last()
-        .map(Path::to_path_buf)
+}
+
+/// The outermost `.app` directory among `path` and its ancestors: the app a nested helper, or a
+/// binary in `Contents/Resources/bin`, belongs to.
+pub fn outermost_app(path: &Path) -> Option<PathBuf> {
+    outermost_app_ref(path).map(Path::to_path_buf)
 }
 
 /// The bundle whose main executable `executable` is (`X.app/Contents/MacOS/<executable>`).
@@ -88,8 +94,9 @@ pub fn own_bundle(executable: &Path) -> Option<PathBuf> {
 
 /// Whether `bundle` sits inside another app. macOS checks code that runs from inside an app
 /// bundle as that outer app, so such a copy is never the host.
+#[inline]
 pub fn nested_in_app(bundle: &Path) -> bool {
-    bundle.parent().is_some_and(|parent| outermost_app(parent).is_some())
+    bundle.parent().is_some_and(|parent| outermost_app_ref(parent).is_some())
 }
 
 /// The copy of an app's embedded helper bundle that the launcher stages: in cmux NEXT's own
@@ -117,12 +124,72 @@ pub fn allowed_program(program: &OsStr, own: &Path) -> Option<PathBuf> {
         return None;
     }
     let canonical = std::fs::canonicalize(program).ok()?;
-    let app = outermost_app(&canonical)?;
+    let app = outermost_app_ref(&canonical)?;
     same_bytes(&app.join(EMBEDDED_EXECUTABLE), own).then_some(canonical)
 }
 
+fn read_chunk(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read as _;
+    let mut filled = 0_usize;
+    while filled < buf.len() {
+        let Some(rest) = buf.get_mut(filled..) else {
+            break;
+        };
+        match file.read(rest) {
+            Ok(0) => break,
+            Ok(n) => filled = filled.saturating_add(n),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
 fn same_bytes(left: &Path, right: &Path) -> bool {
-    matches!((std::fs::read(left), std::fs::read(right)), (Ok(a), Ok(b)) if a == b)
+    let (Ok(meta_l), Ok(meta_r)) = (std::fs::metadata(left), std::fs::metadata(right)) else {
+        return false;
+    };
+    if !meta_l.is_file() || !meta_r.is_file() || meta_l.len() != meta_r.len() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if meta_l.dev() == meta_r.dev() && meta_l.ino() == meta_r.ino() {
+            return true;
+        }
+    }
+    let (Ok(mut file_l), Ok(mut file_r)) = (std::fs::File::open(left), std::fs::File::open(right))
+    else {
+        return false;
+    };
+    // Fast-path small files and early mismatches (e.g. differing Mach-O headers) on a 16 KiB (page-aligned)
+    // stack buffer with zero heap allocation; only read the remainder when the prefix matches.
+    use std::io::Read as _;
+    let file_len = usize::try_from(meta_l.len()).unwrap_or(usize::MAX);
+    if file_len == 0 {
+        return true;
+    }
+    let mut head_l = [0_u8; 16_384];
+    let mut head_r = [0_u8; 16_384];
+    let (Ok(n_l), Ok(n_r)) =
+        (read_chunk(&mut file_l, &mut head_l), read_chunk(&mut file_r, &mut head_r))
+    else {
+        return false;
+    };
+    if n_l != n_r || head_l.get(..n_l) != head_r.get(..n_r) {
+        return false;
+    }
+    if n_l < head_l.len() {
+        return true;
+    }
+    let rem = file_len.saturating_sub(n_l);
+    let mut tail_l = Vec::with_capacity(rem.saturating_add(1));
+    let mut tail_r = Vec::with_capacity(rem.saturating_add(1));
+    matches!(
+        (file_l.read_to_end(&mut tail_l), file_r.read_to_end(&mut tail_r)),
+        (Ok(_), Ok(_)) if tail_l == tail_r
+    )
 }
 
 /// A verified copy of `bundle` under `root` (one per content digest, checked by `check`), and
@@ -153,20 +220,18 @@ pub fn inherited_descriptors() -> Vec<i32> {
     let Ok(entries) = std::fs::read_dir("/dev/fd") else {
         return Vec::new();
     };
-    let listed: Vec<i32> = entries
+    let mut listed: Vec<i32> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
         .filter(|fd| *fd > 2)
         .collect();
     // The listing's own descriptor is closed by now; F_GETFD fails on it.
+    listed.retain(|fd| {
+        // SAFETY: F_GETFD only reads the descriptor's flags.
+        let flags = unsafe { libc::fcntl(*fd, libc::F_GETFD) };
+        flags >= 0 && flags & libc::FD_CLOEXEC == 0
+    });
     listed
-        .into_iter()
-        .filter(|fd| {
-            // SAFETY: F_GETFD only reads the descriptor's flags.
-            let flags = unsafe { libc::fcntl(*fd, libc::F_GETFD) };
-            flags >= 0 && flags & libc::FD_CLOEXEC == 0
-        })
-        .collect()
 }
 
 #[cfg(test)]

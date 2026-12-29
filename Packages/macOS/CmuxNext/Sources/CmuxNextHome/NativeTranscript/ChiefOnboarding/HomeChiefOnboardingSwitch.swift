@@ -4,10 +4,41 @@ import CmuxNextDesign
 /// The lab's macOS switch (`.mac-switch`): 32 by 19 points, a 15 point knob 2 points in, green when on. A click,
 /// Space or Return while it has keyboard focus, or VoiceOver's press flips it and reports the new value.
 final class HomeChiefOnboardingSwitch: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let on: ColorKey
+        let off: ColorKey
+    }
+
+    private struct KnobLayoutKey: Equatable {
+        let width: CGFloat
+        let scale: CGFloat
+        let isOn: Bool
+    }
+
     private let knob = CALayer()
     private var scale: CGFloat = 1
     private var colors: (on: NSColor, off: NSColor) = (.systemGreen, .tertiaryLabelColor)
+    private var appliedColorKey: AppliedColorKey?
+    private var appliedBackgroundKey: ColorKey?
+    private var appliedKnobLayoutKey: KnobLayoutKey?
     private(set) var cachedKnobShadowSide: CGFloat?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onKnobLayout: (@MainActor () -> Void)?
     var onToggle: (Bool) -> Void = { _ in }
     var isOn = false { didSet { if isOn != oldValue { paint(animated: window != nil); setAccessibilityValue(isOn) } } }
 
@@ -37,40 +68,68 @@ final class HomeChiefOnboardingSwitch: NSView {
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
         self.scale = scale
+        appliedKnobLayoutKey = nil
         needsLayout = true
     }
 
     func applyColors(on: NSColor, off: NSColor) { // theme-scoped
+        let key: AppliedColorKey?
+        if let onKey = ColorKey(on), let offKey = ColorKey(off) {
+            key = AppliedColorKey(on: onKey, off: offKey)
+        } else {
+            key = nil
+        }
+        if let key, appliedColorKey == key { return }
         colors = (on, off)
+        appliedColorKey = key
         paint(animated: false)
+        onApplyColors?()
     }
 
     override var intrinsicContentSize: NSSize { NSSize(width: Self.size.width * scale, height: Self.size.height * scale) }
 
     private func paint(animated: Bool) {
+        let nextColor = isOn ? colors.on : colors.off
+        let nextBgKey = ColorKey(nextColor)
+        let knobKey = KnobLayoutKey(width: bounds.width, scale: scale, isOn: isOn)
+        let bgUnchanged = nextBgKey != nil && appliedBackgroundKey == nextBgKey
+        let knobUnchanged = appliedKnobLayoutKey == knobKey
+        if bgUnchanged, knobUnchanged { return }
         Motion.home.transaction(animated ? .hover : nil) {
-            layer?.backgroundColor = (isOn ? colors.on : colors.off).cgColor
+            if !bgUnchanged {
+                layer?.backgroundColor = nextColor.cgColor
+                appliedBackgroundKey = nextBgKey
+            }
             layoutKnob()
         }
     }
 
     private func layoutKnob() {
+        let key = KnobLayoutKey(width: bounds.width, scale: scale, isOn: isOn)
+        if appliedKnobLayoutKey == key { return }
         let side = Self.knobSide * scale, inset = Self.knobInset * scale
-        let knobFrame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
-        if knob.frame != knobFrame { knob.frame = knobFrame }
-        if knob.cornerRadius != side / 2 { knob.cornerRadius = side / 2 }
+        let nextFrame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
+        if knob.frame != nextFrame { knob.frame = nextFrame }
+        let radius = side / 2
+        if knob.cornerRadius != radius { knob.cornerRadius = radius }
         if side <= 0 {
             knob.shadowPath = nil
             cachedKnobShadowSide = nil
         } else if cachedKnobShadowSide != side || knob.shadowPath == nil {
             cachedKnobShadowSide = side
-            knob.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: side, height: side)), cornerWidth: side / 2, cornerHeight: side / 2, transform: nil)
+            knob.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: side, height: side)),
+                                     cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
+        appliedKnobLayoutKey = key
+        onKnobLayout?()
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        let cornerRadius = bounds.height / 2
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
+        let key = KnobLayoutKey(width: bounds.width, scale: scale, isOn: isOn)
+        guard appliedKnobLayoutKey != key else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutKnob()

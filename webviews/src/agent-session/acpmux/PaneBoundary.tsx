@@ -18,6 +18,7 @@ import { useT } from "./i18n";
 import { paneFailureLine } from "./paneFailureLine";
 import { LASTING_MS } from "../../ui/lasting";
 import { writeStorageIfChanged } from "../../ui/runtimeCache";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { clearSnapshot } from "./snapshotCache";
 
 type Props = {
@@ -72,23 +73,64 @@ declare global {
 
 export class PaneBoundary extends Component<Props, State> {
   state: State = { failed: false };
-  private stable: ReturnType<typeof setTimeout> | undefined;
+  private stopStable: (() => void) | undefined;
 
   static getDerivedStateFromError(): State {
     return { failed: true };
   }
 
   componentDidMount() {
-    this.stable = setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + STABLE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+      this.stopStable = undefined;
+    };
+    const finish = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
       if (!this.state.failed) writeReloads(undefined);
-    }, STABLE_MS);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: 30s pane stability window before clearing reload backoff; hibernates while hidden.
+      timer = setTimeout(finish, left);
+    };
+    this.stopStable = stop;
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
   }
 
   componentWillUnmount() {
-    if (this.stable !== undefined) clearTimeout(this.stable);
+    this.stopStable?.();
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
+    this.stopStable?.();
     window.__cmuxPaneFailure = {
       message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
       ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),

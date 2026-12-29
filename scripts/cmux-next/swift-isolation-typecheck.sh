@@ -341,7 +341,7 @@ invoke_swift_build() {
   local pkg="$1" log="$2"
   shift 2
   local extra_args=()
-  if [ "$warm_guard_ready" -eq 1 ] && [ -f "$pkg/.build/workspace-state.json" ]; then
+  if [ "$warm_guard_ready" -eq 1 ] && { [ -f "$pkg/.build/workspace-state.json" ] || [ -f "$pkg/Package.resolved" ]; }; then
     extra_args+=(--skip-update)
   fi
   swift build --package-path "$pkg" "$@" ${extra_args[@]+"${extra_args[@]}"} ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1
@@ -381,14 +381,85 @@ run_swift_build() {
   return "$status"
 }
 
-fail=0
-count=0
-start=$SECONDS
-while IFS= read -r pair; do
+find_warm_umbrella() {
+  local pkg="$1"
+  shift
+  [ -z "${TYPECHECK_TARGETS:-}" ] || return 1
+  [ -f "$pkg/ci-target-graph.json" ] || return 1
+  [ -s "$pkg/.build/.cmux-ci-built-ref" ] || return 1
+  ! has_prior_unverified_build "$pkg/.build" || return 1
+  python3 -c '
+import glob, json, os, sys
+
+NONTEST_KINDS = ("regular", "library", "executable")
+pkg = sys.argv[1]
+req = set(sys.argv[2:])
+if len(req) < 2:
+    sys.exit(1)
+try:
+    data = json.load(open(os.path.join(pkg, "ci-target-graph.json")))
+except Exception:
+    sys.exit(1)
+targets_meta = data.get("targets")
+if not isinstance(targets_meta, dict):
+    sys.exit(1)
+
+memo = {}
+def closure(name, stack=()):
+    if name in memo:
+        return memo[name]
+    if name in stack:
+        return frozenset()
+    entry = targets_meta.get(name)
+    if not isinstance(entry, dict):
+        return frozenset()
+    deps = set()
+    for dep in entry.get("targets") or ():
+        deps.add(dep)
+        deps.update(closure(dep, stack + (name,)))
+    res = frozenset(deps)
+    memo[name] = res
+    return res
+
+def has_warm_module(target_name):
+    build_dir = os.path.join(pkg, ".build")
+    patterns = (
+        os.path.join(build_dir, "out", "Products", "Debug", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "out", "Products", "Debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "*-apple-*", "debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "*-apple-*", "debug", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "debug", "Modules", f"{target_name}.swiftmodule"),
+        os.path.join(build_dir, "debug", f"{target_name}.swiftmodule"),
+    )
+    for pat in patterns:
+        if glob.glob(pat):
+            return True
+    return False
+
+best = None
+best_size = None
+for name, meta in targets_meta.items():
+    if not isinstance(meta, dict) or meta.get("kind") not in NONTEST_KINDS:
+        continue
+    cov = closure(name) | {name}
+    if not req.issubset(cov):
+        continue
+    if not has_warm_module(name):
+        continue
+    sz = len(cov)
+    if best_size is None or sz < best_size or (sz == best_size and name < best):
+        best = name
+        best_size = sz
+
+if best is None:
+    sys.exit(1)
+print(best)
+' "$pkg" "$@"
+}
+
+run_single_target() {
+  local pkg="$1" tgt="$2" t0 log
   count=$((count + 1))
-  pkg="${pair%%:*}"
-  tgt="${pair#*:}"
-  [ -f "$pkg/Package.swift" ] || { echo "skip $pair: no $pkg/Package.swift"; continue; }
   t0=$SECONDS
   if [ "$tgt" = "*" ]; then
     echo "::group::swift build ($pkg)"
@@ -412,6 +483,63 @@ while IFS= read -r pair; do
     fi
   fi
   echo "::endgroup::"
+}
+
+run_package_targets() {
+  local pkg="$1"
+  shift
+  local pkg_targets=("$@")
+  local t warm_min="${TYPECHECK_WARM_COLLAPSE_MIN_TARGETS:-2}" umbrella="" t0 log has_wildcard=0
+  if [ ! -f "$pkg/Package.swift" ]; then
+    for t in "${pkg_targets[@]}"; do
+      count=$((count + 1))
+      echo "skip ${pkg}:${t}: no $pkg/Package.swift"
+    done
+    return 0
+  fi
+  for t in "${pkg_targets[@]}"; do
+    [ "$t" = "*" ] && has_wildcard=1
+  done
+  if [ "$has_wildcard" -eq 0 ]       && [[ "$warm_min" =~ ^[1-9][0-9]*$ ]]       && [ "${#pkg_targets[@]}" -ge "$warm_min" ]; then
+    guard_package "$pkg"
+    if umbrella="$(find_warm_umbrella "$pkg" "${pkg_targets[@]}" 2>/dev/null)" && [ -n "$umbrella" ]; then
+      echo "swift-isolation-typecheck: warm .build has $umbrella for $pkg: collapsing ${#pkg_targets[@]} targets into one swift build --target $umbrella"
+      count=$((count + 1))
+      t0=$SECONDS
+      echo "::group::swift build --target $umbrella ($pkg)"
+      log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-warm-${umbrella}.log"
+      if run_swift_build "$pkg" "$log" --target "$umbrella"; then
+        echo "typecheck ok: $umbrella (warm collapse of ${#pkg_targets[@]} targets) in $((SECONDS - t0)) s"
+        echo "::endgroup::"
+        return 0
+      fi
+      echo "::warning title=Warm umbrella fallback::$pkg: single-pass --target $umbrella failed; falling back to ${#pkg_targets[@]} targeted build(s)"
+      echo "::endgroup::"
+    fi
+  fi
+  for t in "${pkg_targets[@]}"; do
+    run_single_target "$pkg" "$t"
+  done
+}
+
+fail=0
+count=0
+start=$SECONDS
+cur_pkg=""
+cur_targets=()
+while IFS= read -r pair; do
+  [ -n "$pair" ] || continue
+  pkg="${pair%%:*}"
+  tgt="${pair#*:}"
+  if [ -n "$cur_pkg" ] && [ "$pkg" != "$cur_pkg" ]; then
+    run_package_targets "$cur_pkg" "${cur_targets[@]}"
+    cur_targets=()
+  fi
+  cur_pkg="$pkg"
+  cur_targets+=("$tgt")
 done < <(printf '%s\n' "$targets")
+if [ -n "$cur_pkg" ] && [ "${#cur_targets[@]}" -gt 0 ]; then
+  run_package_targets "$cur_pkg" "${cur_targets[@]}"
+fi
 echo "swift-isolation-typecheck: $count invocation(s) for $raw_count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
 exit $fail

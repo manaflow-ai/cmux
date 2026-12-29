@@ -38,7 +38,7 @@ pub fn pruned_gap(connection: &Connection, after: u64, next: u64) -> anyhow::Res
     if next <= first_missing {
         return Ok(false);
     }
-    let last_missing = next - 1;
+    let last_missing = next.saturating_sub(1);
     let end = connection
         .query_row(
             "SELECT end_sequence FROM journal_pruned_ranges

@@ -4,6 +4,7 @@
 // "Press Esc again to stop"; a second inside the window stops the turn. Any other key, a click, focus moving or the
 // window ending disarms it and puts Stop back.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long after the first Esc a second one still stops the turn: browser focus mode's Esc Esc
 /// window (plans/cmux-next/focus.md, `KeyRouter.routesFocusModeEscape`).
@@ -101,18 +102,72 @@ export function useEscapeStop({
     disarmRef.current();
   }, [stoppable, session]);
 
-  // The window ending puts Stop back.
+  // The window ending puts Stop back; hibernate while the tab is hidden.
   useEffect(() => {
     if (armed === undefined) return;
-    const timer = window.setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + ESCAPE_STOP_WINDOW_MS;
+    let timer: number | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let done = false;
+    const clear = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const detach = () => {
+      if (unsubscribe !== undefined) {
+        const stop = unsubscribe;
+        unsubscribe = undefined;
+        stop();
+      }
+    };
+    const expire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      detach();
       if (armedAt.current === armed) armedAt.current = undefined;
       setArmed((current) => (current === armed ? undefined : current));
-    }, ESCAPE_STOP_WINDOW_MS);
-    return () => window.clearTimeout(timer);
+    };
+    const onTimer = () => {
+      timer = undefined;
+      if (done) return;
+      const now = Date.now();
+      if (dueAt - now > 0) {
+        if (!isPageHidden()) arm(now);
+        return;
+      }
+      expire();
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        expire();
+        return;
+      }
+      // timeout: double-Esc stop window expiry; hibernates while hidden.
+      timer = window.setTimeout(onTimer, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      detach();
+    };
   }, [armed]);
 
   // Any other key, a click or focus moving between the presses starts the double press over. The
-  // listeners capture, so a control that stops a key or click still disarms.
+  // listeners capture, so a control that stops a key or click still disarms; detached while hidden.
   useEffect(() => {
     if (armed === undefined) return;
     const doc = document;
@@ -128,18 +183,34 @@ export function useEscapeStop({
       if (!isPlainEscape && !MODIFIERS.has(event.key)) disarmRef.current();
     };
     const other = () => disarmRef.current();
-    // ui-allow: any key between the two presses disarms the stop, wherever focus is; no src/ui widget watches the page's keys.
-    doc.addEventListener("keydown", key, true);
-    doc.addEventListener("pointerdown", other, true);
-    doc.addEventListener("focusin", other, true);
-    doc.addEventListener("focusout", other, true);
-    window.addEventListener("blur", other);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      // ui-allow: any key between the two presses disarms the stop, wherever focus is; no src/ui widget watches the page's keys.
+      doc.addEventListener("keydown", key, true);
+      doc.addEventListener("pointerdown", other, true);
+      doc.addEventListener("focusin", other, true);
+      doc.addEventListener("focusout", other, true);
+      window.addEventListener("blur", other);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
       doc.removeEventListener("keydown", key, true);
       doc.removeEventListener("pointerdown", other, true);
       doc.removeEventListener("focusin", other, true);
       doc.removeEventListener("focusout", other, true);
       window.removeEventListener("blur", other);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    if (!isPageHidden(doc)) attach();
+    return () => {
+      detach();
+      unsubscribe();
     };
   }, [armed]);
 
@@ -149,23 +220,45 @@ export function useEscapeStop({
   // and the key stays unclaimed, so the pane's own listeners still see it as the card left it.
   useEffect(() => {
     if (!pageEscape || !stoppable) return;
+    const doc = document;
     const timers = new Set<number>();
+    const clearTimers = () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
       if (!countsPageEscape(event.target)) return;
+      // timeout: defer double-Esc check until keydown dispatch finishes.
       const timer = window.setTimeout(() => {
         timers.delete(timer);
         if (!event.defaultPrevented) pressRef.current(event.repeat);
       }, 0);
       timers.add(timer);
     };
-    // ui-allow: an Esc no control claimed is a press of the double press (as useEscapeToDismiss reads it); no src/ui widget offers this.
-    window.addEventListener("keydown", onKey);
-    return () => {
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      // ui-allow: an Esc no control claimed is a press of the double press (as useEscapeToDismiss reads it); no src/ui widget offers this.
+      window.addEventListener("keydown", onKey);
+    };
+    const detach = () => {
+      clearTimers();
+      if (!attached) return;
+      attached = false;
       window.removeEventListener("keydown", onKey);
-      for (const timer of timers) window.clearTimeout(timer);
+    };
+    const unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    if (!isPageHidden(doc)) attach();
+    return () => {
+      detach();
+      unsubscribe();
     };
   }, [pageEscape, stoppable]);
 
