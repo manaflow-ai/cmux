@@ -32,6 +32,10 @@ export const QUEUE_KINDS = ["queue_order", "queue_updated", "prompt_refused"];
 /// acpmux's sub-session records (hub/subsessions.rs `RECORD_KIND`): a child started or ended, and
 /// the chat's `limits` changing.
 export const SUBSESSION_KIND = "subsession";
+/// Where the chat shows since it moved to Cloud or came home (acpmux hub/in_cloud.rs), read by followToCloud.ts: not
+/// transcript, so an attach that does not name it never hears a move. Only this computer's acpmux moves its own
+/// chats, so only a local attach asks for it.
+export const IN_CLOUD_KIND = "in_cloud";
 
 /// The keys a plain attach sends, and only those: the relay params contract
 /// (test/agent-pane-relay-params-contract.test.ts) reads them off this type.
@@ -85,7 +89,7 @@ export function plainAttach(
       ...SECRET_KINDS,
       // The chat's sub-session records: its running limit's `limits` changes (the eighth kind).
       SUBSESSION_KIND,
-      ...(options.local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS] : []),
+      ...(options.local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS, IN_CLOUD_KIND] : []),
     ],
     eventStream: true,
     // On screen (`visible`) apart from the reader's hand on it (`attending`, attention.ts): acpmux keeps

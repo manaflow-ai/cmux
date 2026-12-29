@@ -935,7 +935,7 @@ impl Hub {
             // A launch credential only this daemon's memory holds (`credentials.rs`).
             credential_only_here: self.credential_only_here(session, &m),
             // Being moved to another daemon (`transfer_out.rs`): it takes no prompt meanwhile.
-            moving: session.moving().is_some() && m.moved_to.is_none(),
+            moving: session.move_under_way(),
             // Moved away for good (`transfer_out.rs` commit): where it runs now.
             moved_to: m.moved_to.clone(),
             // Shows a conversation another app runs (`watch.rs`): it takes no prompt until taken over.

@@ -158,6 +158,10 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     PeerFeature { id: crate::hub::stop_if_idle::FEATURE, gates: &["param:_acpmux/kill#ifIdle"] },
     PeerFeature { id: crate::hub::pause::FEATURE, gates: &[m::MUX_PAUSE, m::MUX_WAKE] },
     PeerFeature {
+        id: crate::hub::in_cloud::FEATURE,
+        gates: &["param:_acpmux/pause#inCloud", "param:_acpmux/wake#fromCloud"],
+    },
+    PeerFeature {
         id: crate::hub::session_hold::FEATURE,
         gates: &[m::MUX_SESSION_HOLD, m::MUX_FLEET_HOLD],
     },
