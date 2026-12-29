@@ -7,6 +7,7 @@ import {
 } from "./store";
 import { receiveSessionList, addSessionListHost, removeSessionListHost } from "./receiver";
 import { chatRowsNamer } from "../rows/host";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 export type SessionListPost = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 export type SessionListOpen = { sid: string } | { fallen: string };
@@ -73,9 +74,45 @@ export class SessionListHost {
   async open(view: "live" | "all" | "folders" = "all"): Promise<SessionListOpen> {
     const sid = this.name();
     this.store.open(sid);
+    const start = Date.now();
+    const waitMs = this.answerMs;
+    let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
     const late = new Promise<typeof SESSION_LIST_LATE>((resolve) => {
-      timer = setTimeout(() => resolve(SESSION_LIST_LATE), this.answerMs);
+      const finish = () => {
+        if (done) return;
+        done = true;
+        timer = undefined;
+        unsubscribe();
+        resolve(SESSION_LIST_LATE);
+      };
+      const arm = (now = Date.now()) => {
+        if (done || timer !== undefined || isPageHidden()) return;
+        const remaining = Math.max(0, waitMs - Math.max(0, now - start));
+        if (remaining === 0) {
+          finish();
+          return;
+        }
+        // timeout: bound list.open wait to SESSION_LIST_OPEN_MS before falling back (hibernates while hidden)
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (!done && !isPageHidden()) finish();
+        }, remaining);
+      };
+      arm(start);
+      if (!done) {
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+            return;
+          }
+          arm();
+        });
+      }
     });
     try {
       const reply = await Promise.race([this.post("list.open", { sid, view }), late]);
@@ -93,7 +130,12 @@ export class SessionListHost {
       this.store.close(sid);
       return { fallen: refusalCode(error) };
     } finally {
-      clearTimeout(timer);
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     }
   }
 
