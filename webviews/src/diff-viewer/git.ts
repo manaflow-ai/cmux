@@ -22,12 +22,23 @@ export const DIFF_GIT_OPS = {
   pullRequest: "cmux.diff.git.pullRequest",
 } as const;
 
+const REQUIRED_DIFF_GIT_OPS = [
+  DIFF_GIT_OPS.status,
+  DIFF_GIT_OPS.diff,
+  DIFF_GIT_OPS.commit,
+  DIFF_GIT_OPS.push,
+  DIFF_GIT_OPS.stage,
+  DIFF_GIT_OPS.unstage,
+] as const;
+
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
+
 /** The viewer's git, when the host lists every op it needs; undefined otherwise. */
 export function diffGitSource(page: PageClient | null, ops: readonly string[] | undefined): ChangesSource | undefined {
-  const required = Object.entries(DIFF_GIT_OPS)
-    .filter(([name]) => name !== "pullRequest")
-    .map(([, op]) => op);
-  if (!page || !required.every((op) => ops?.includes(op))) return undefined;
+  if (!page || !ops) return undefined;
+  for (let i = 0; i < REQUIRED_DIFF_GIT_OPS.length; i += 1) {
+    if (!ops.includes(REQUIRED_DIFF_GIT_OPS[i]!)) return undefined;
+  }
   installGitStrings();
   const call = (op: string, params: Record<string, unknown> = {}) => page.call<unknown>(op, params);
   return {
@@ -85,8 +96,13 @@ export function useDiffStageAction(
 /// The paths a `git.diff` read names.
 function changedPaths(value: unknown): ReadonlySet<string> {
   const files = (value as { files?: unknown } | null)?.files;
-  if (!Array.isArray(files)) return new Set();
-  return new Set(files.flatMap((file) => (typeof file?.path === "string" ? [file.path] : [])));
+  if (!Array.isArray(files) || files.length === 0) return EMPTY_PATHS;
+  const out = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i] as { path?: unknown } | null | undefined;
+    if (typeof file?.path === "string") out.add(file.path);
+  }
+  return out.size > 0 ? out : EMPTY_PATHS;
 }
 
 /// The reused components read the agent pane's string tables; the viewer's table carries their

@@ -24,15 +24,26 @@ export function resolveDiffItemLanguage(item: DiffItem): void {
 
 /// The items whose language changed under the current language registry, as new objects.
 export function relanguagedItems(items: DiffItem[]): DiffItem[] {
-  return items.map((item) => {
+  let result: DiffItem[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const diff = item.fileDiff;
     if (diff == null) {
-      return item;
+      if (result) result.push(item);
+      continue;
     }
-    const next = { ...item, fileDiff: { ...diff } };
+    const parsedLang = "cmuxParsedLanguage" in diff ? diff.cmuxParsedLanguage : diff.lang;
+    const lang = resolveDiffFileLanguage(fileName(diff, ""), parsedLang, diff);
+    if (lang === diff.lang) {
+      if (result) result.push(item);
+      continue;
+    }
+    if (!result) result = items.slice(0, i);
+    const next = { ...item, fileDiff: { ...diff }, version: (item.version ?? 0) + 1 };
     resolveDiffItemLanguage(next);
-    return next.fileDiff.lang === diff.lang ? item : { ...next, version: (item.version ?? 0) + 1 };
-  });
+    result.push(next);
+  }
+  return result ?? items;
 }
 
 export function diffItemPreloadLanguages(item: DiffItem): string[] {
@@ -43,12 +54,51 @@ export function diffItemPreloadLanguages(item: DiffItem): string[] {
   return resolveDiffPreloadLanguages(fileName(diff, ""), diff.lang, diff);
 }
 
-export function mergeLanguages(current: string[], next: string[]): string[] {
-  const languages = new Set(current);
-  for (const language of next) {
-    if (language.trim().length > 0) {
-      languages.add(language);
+export function mergeLanguages(current: string[], next: readonly string[]): string[] {
+  if (next.length === 0) return current;
+  let result: string[] | undefined;
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < next.length; i += 1) {
+    const language = next[i]!;
+    if (language.trim().length === 0) continue;
+    if (!seen) {
+      if (current.includes(language)) continue;
+      seen = new Set(current);
+      if (seen.has(language)) continue;
+      seen.add(language);
+      result = current.slice();
+      result.push(language);
+    } else if (!seen.has(language)) {
+      seen.add(language);
+      result!.push(language);
     }
   }
-  return Array.from(languages);
+  return result ?? current;
+}
+
+export function mergeItemPreloadLanguages(current: string[], items: readonly DiffItem[]): string[] {
+  if (items.length === 0) return current;
+  let result: string[] | undefined;
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const diff = items[i]!.fileDiff;
+    if (diff == null) continue;
+    const preloads = resolveDiffPreloadLanguages(fileName(diff, ""), diff.lang, diff);
+    for (let j = 0; j < preloads.length; j += 1) {
+      const language = preloads[j]!;
+      if (language.trim().length === 0) continue;
+      if (!seen) {
+        if (current.includes(language)) continue;
+        seen = new Set(current);
+        if (seen.has(language)) continue;
+        seen.add(language);
+        result = current.slice();
+        result.push(language);
+      } else if (!seen.has(language)) {
+        seen.add(language);
+        result!.push(language);
+      }
+    }
+  }
+  return result ?? current;
 }

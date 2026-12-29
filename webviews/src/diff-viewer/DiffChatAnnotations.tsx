@@ -113,27 +113,46 @@ function shadowOf(element: HTMLElement): ShadowRoot | null {
 }
 
 function shadowRoots(host: DiffAnnotationHost): ShadowRoot[] {
-  return host.files().flatMap(({ element }) => {
-    const shadow = shadowOf(element);
-    return shadow ? [shadow] : [];
-  });
+  const files = host.files();
+  const out: ShadowRoot[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const shadow = shadowOf(files[i]!.element);
+    if (shadow) out.push(shadow);
+  }
+  return out;
 }
 
 /** The file whose rows hold `node`. */
 function fileOf(host: DiffAnnotationHost, node: Node): RenderedDiffFile | undefined {
   const shadow = node.getRootNode();
-  return host.files().find(({ element }) => shadowOf(element) === shadow);
+  const files = host.files();
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    if (shadowOf(file.element) === shadow) return file;
+  }
+  return undefined;
 }
 
 /** The drawn line of `path` with number `line` on `side`. */
 function findLine(host: DiffAnnotationHost, path: string, side: DiffSide, line: number): HTMLElement | undefined {
-  const file = host.files().find(({ item }) => fileName(item.fileDiff) === path);
+  const files = host.files();
+  let file: RenderedDiffFile | undefined;
+  for (let i = 0; i < files.length; i += 1) {
+    const candidate = files[i]!;
+    if (fileName(candidate.item.fileDiff) === path) {
+      file = candidate;
+      break;
+    }
+  }
   const rows = (file ? shadowOf(file.element) : null)?.querySelectorAll<HTMLElement>(
     `[data-line-type][data-line="${line}"], [data-line-type][data-alt-line="${line}"]`,
   );
-  return Array.from(rows ?? []).find(
-    (row) => lineNumber(row, side) === line && !row.hasAttribute("data-column-number"),
-  );
+  if (!rows) return undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (lineNumber(row, side) === line && !row.hasAttribute("data-column-number")) return row;
+  }
+  return undefined;
 }
 
 function diffSurface(host: DiffAnnotationHost): AnnotationSurface<DiffAnnotation, Candidate> {
